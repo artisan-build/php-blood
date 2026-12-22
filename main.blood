@@ -1,0 +1,210 @@
+namespace php_blood
+
+priv struct Output { data: std.bytes.Bytes, errors: std.bytes.Bytes, inline_errors: bool, line: u64 }
+
+priv fn diagnose(mut out: Output, message: str) {
+    let line = out.line
+    let text = "$message in Standard input code on line $line\n"
+    if out.inline_errors {
+        out.data.push_str("\n")
+        out.data.push_str(text)
+    } else { out.errors.push_str(text) }
+}
+
+priv fn literal(s: str) -> Value {
+    match s.byte(0) {
+        'i' => .Int(std.num.parse_i64(s[1..]) ?? std.i64.MIN),
+        's' => .Binary(std.enc.hex_decode_vec(s[1..]) ?? []),
+        'd' => .Double((std.num.parse_f64(s[1..]) ?? 0.0).to_bits()),
+        'n' => .Null,
+        't' => .Bool(true),
+        'f' => .Bool(false),
+        _ => .Undefined,
+    }
+}
+
+priv fn key_of(s: str, mut out: Output) -> Value {
+    let v = literal(s)
+    match v {
+        .Binary(bytes) => {
+            let text = std.text.from_utf8_slice(bytes) ?? ""
+            let n = std.num.parse_i64(text) ?? 0
+            if text == "$n" { return .Int(n) }
+        },
+        .Null => {
+            diagnose(mut out, "Deprecated: Using null as an array offset is deprecated, use an empty string instead")
+            return .Binary([])
+        },
+        .Bool(b) => { return .Int(if b { 1 } else { 0 }) },
+        .Double(bits) => {
+            let x = std.f64.from_bits(bits)
+            let n = x.to_i64()
+            if n.to_f64() != x {
+                let text = s[1..]
+                diagnose(mut out, "Deprecated: Implicit conversion from float $text to int loses precision")
+            }
+            return .Int(n)
+        },
+        _ => {},
+    }
+    v
+}
+
+priv fn observe(mut out: std.bytes.Bytes, v: Value) {
+    match v {
+        .Int(n) => { let text = "$n"; out.push_str("i${text.len()}:$text") },
+        .Binary(b) => { out.push_str("s${b.len()}:"); out.push_bytes(b) },
+        .Bool(b) => { out.push_str(if b { "b1:1" } else { "b1:0" }) },
+        .Double(bits) => { out.push_str("d8:"); out.push_u64_be(bits) },
+        .Null => { out.push_str("n0:") },
+        _ => { assert false },
+    }
+}
+
+priv fn variable(s: str) -> u64 { (s.byte(0) - 'a').to_u64() }
+
+priv fn destination(mut h: Heap, path: str, removing: bool, mut out: Output) -> Option<Place> {
+    let parts = path.split("/")
+    let p = Place.Var(variable(parts[0]))
+    if lookup(h, p) == 0 {
+        if removing { return .None }
+        let c = create(mut h, .Null)
+        h.vars[variable(parts[0])] = c
+    }
+    for i in 1..parts.len() {
+        let parent = lookup(h, p)
+        let id = writable(mut h, parent)
+        let next = h.tables[id].next
+        let key = if parts[i] == "+" {
+            Value.Int(if next == std.i64.MIN { 0 } else { next })
+        } else if removing && parts[i] == "n" {
+            Value.Binary([])
+        } else { key_of(parts[i], mut out) }
+        let pos = position(h.tables[id], key)
+        if pos == h.tables[id].entries.len() {
+            if removing { return .None }
+            let c = create(mut h, .Null)
+            insert(mut h, id, move key, c)
+        }
+        p = .Item { table: id, index: pos }
+    }
+    .Some(p)
+}
+
+priv fn read_value(h: Heap, path: str, mut out: Output) -> Value {
+    let parts = path.split("/")
+    let c = h.vars[variable(parts[0])]
+    for i in 1..parts.len() {
+        let .Array(id) = h.cells[c].value else { assert false; return .Undefined }
+        let key = key_of(parts[i], mut out)
+        let pos = position(h.tables[id], key)
+        if pos == h.tables[id].entries.len() {
+            let name = match key {
+                .Int(n) => "$n",
+                .Binary(b) => { let text = std.text.from_utf8_slice(b) ?? ""; "\"$text\"" },
+                _ => "",
+            }
+            diagnose(mut out, "Warning: Undefined array key $name")
+            return .Null
+        }
+        c = h.tables[id].entries[pos].cell
+    }
+    h.cells[c].value.clone()
+}
+
+priv fn iterate(mut h: Heap, src: u64, dst: u64, by_ref: bool) {
+    let root = h.vars[src]
+    let id = if by_ref { writable(mut h, root) } else {
+        let .Array(a) = h.cells[root].value else { assert false; return }
+        a
+    }
+    let count = h.tables[id].entries.len()
+    for i in 0..count {
+        let c = h.tables[id].entries[i].cell
+        if c == 0 { continue }
+        if by_ref { bind(mut h, .Var(dst), c) } else {
+            let v = h.cells[c].value.clone()
+            let target = h.vars[dst]
+            if target == 0 {
+                let new_cell = create(mut h, move v)
+                h.vars[dst] = new_cell
+            } else { assign(mut h, target, move v) }
+        }
+    }
+}
+
+priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
+    let op = words[0]
+    let path = words[1]
+    if op == "local" { assert h.vars[variable(path)] == 0; return }
+    if op == "show" || op == "keys" {
+        let v = read_value(h, path, mut out)
+        if op == "show" { observe(mut out.data, v) } else {
+            let .Array(id) = v else { assert false; return }
+            for e in h.tables[id].entries {
+                if e.cell != 0 { observe(mut out.data, e.key) }
+            }
+            out.data.push_str(";")
+        }
+        return
+    }
+    if op == "refs" || op == "values" {
+        iterate(mut h, variable(path), variable(words[2]), op == "refs")
+        return
+    }
+    let .Some(p) = destination(mut h, path, op == "unset", mut out) else { return }
+    let c = lookup(h, p)
+    if op == "unset" { bind(mut h, p, 0); return }
+    if op == "ref" {
+        let .Some(src) = destination(mut h, words[2], false, mut out) else { assert false; return }
+        let target = lookup(h, src)
+        bind(mut h, p, target)
+        return
+    }
+    let v = match op {
+        "array" => Value.Array(allocate(mut h)),
+        "set" => literal(words[2]),
+        "copy" => read_value(h, words[2], mut out),
+        "return" => read_value(h, words[2], mut out),
+        _ => { assert false; Value.Undefined },
+    }
+    assign(mut h, c, move v)
+    if op == "return" { bind(mut h, .Var(variable(words[2])), 0) }
+}
+
+priv fn run(lines: Vec<str>) -> Output {
+    let h = fresh()
+    let out = Output { data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors: lines[0] == "inline", line: 1 }
+    for i in 1..lines.len() {
+        if lines[i].is_empty() { continue }
+        out.line += 1
+        let words = lines[i].split(" ")
+        execute(mut h, words, mut out)
+        audit(h)
+    }
+    out
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() == 2 && args[0] == "stress" {
+        let workload = args[1].lines()
+        let control = std.bytes.Bytes.new()
+        while std.sys.Stdio.read_in_max(mut control, 1)? != 0 {
+            control.clear()
+            for _ in 0..100 {
+                let result = run(workload)
+                assert result.errors.is_empty() && !result.data.is_empty()
+            }
+            std.sys.Stdio.write_out("ok\n")?
+        }
+        return
+    }
+    let input = std.sys.Stdio.read_all_bytes(1048576)?
+    let text = input.to_str() ?? ""
+    let lines = text.lines()
+    if lines.is_empty() { return }
+    let out = run(lines)
+    std.sys.Stdio.write_out(out.data)?
+    std.sys.Stdio.write_err_bytes(out.errors)?
+}

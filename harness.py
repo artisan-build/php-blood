@@ -1,0 +1,169 @@
+"""Compare independent programs as bytes. Run from the package root."""
+
+import argparse
+from collections import Counter
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+
+import cases
+
+PHP = os.getenv('PHP', '.tools/php-8.5.7/sapi/cli/php')
+ENV = {'LC_ALL': 'C', 'TZ': 'UTC'}
+FLAGS = ['-n', '-d', 'log_errors=0', '-d', 'error_reporting=-1', '-d', 'opcache.enable_cli=0']
+HEADER = '''<?php function emit($x){
+    $tag = match(gettype($x)) {
+        'integer'=>'i', 'string'=>'s', 'double'=>'d', 'boolean'=>'b', 'NULL'=>'n'
+    };
+    $data = match($tag) {'d'=>pack('E',$x), 'b'=>(string)(int)$x, default=>(string)$x};
+    echo $tag, strlen($data), ':', $data;
+}'''.replace('\n', ' ')
+
+
+def literal(token):
+    if token.startswith('s'):
+        return f"hex2bin('{token[1:]}')"
+    if token.startswith(('i', 'd')):
+        return token[1:]
+    return {'t': 'true', 'f': 'false', 'n': 'null', '+': ''}[token]
+
+
+def path(text):
+    name, *keys = text.split('/')
+    return '$' + name + ''.join(f'[{literal(k)}]' for k in keys)
+
+
+def translate(line):
+    op, dst, *args = line.split()
+    x = path(dst)
+    if op == 'set':
+        return f'{x} = {literal(args[0])};'
+    y = path(args[0]) if args else ''
+    return {
+        'array': f'{x} = [];', 'copy': f'{x} = {y};', 'ref': f'{x} =& {y};',
+        'unset': f'unset({x});', 'show': f'emit({x});',
+        'keys': f'foreach (array_keys({x}) as $key) emit($key); echo ";";',
+        'refs': f'foreach ({x} as &{y}) {{}}', 'values': f'foreach ({x} as {y}) {{}}',
+        'local': 'function &frame() {', 'return': f'return {y}; }} {x} = frame();',
+    }[op]
+
+
+def run(cmd, data):
+    try:
+        p = subprocess.run(cmd, input=data, capture_output=True, env=ENV, timeout=2)
+        return p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired as e:
+        return None, e.stdout or b'', e.stderr or b''
+
+
+def compare(expected, actual):
+    if expected[0] != 0:
+        return 'oracle-error'
+    if actual[0] is None:
+        return 'timeout'
+    if actual[0] < 0 or actual[0] == 101:
+        return 'crash'
+    return 'pass' if expected == actual else 'mismatch'
+
+
+def controls():
+    good = (0, b'\xff', b'warning line 2\n')
+    for bad in [(0, b'\xfe', good[2]), (0, b'\xff\n', good[2]),
+                (0, good[1] + good[2], b''), (0, good[1], b'warning line 3\n'),
+                (1, *good[1:])]:
+        if compare(good, bad) != 'mismatch':
+            raise RuntimeError('Comparator accepted a negative control')
+
+
+def check(name, ops, mode, explain=False):
+    source = ('\n'.join([HEADER, *map(translate, ops)]) + '\n').encode()
+    stream = ('\n'.join([mode, *ops]) + '\n').encode()
+    cmd = [PHP, *FLAGS, '-d', 'display_errors=' + ('1' if mode == 'inline' else 'stderr')]
+    oracle = run(cmd, source)
+    actual = run(['./php_blood'], stream)
+    if explain:
+        print(f'{name} ({mode})  instruction             PHP')
+        for line, op in enumerate(ops, 2):
+            print(f'{line:3}  {op:<30} {translate(op)}')
+        print('        status, stdout, stderr')
+        print('PHP    ', oracle)
+        print('Blood  ', actual)
+    status = compare(oracle, actual)
+    if oracle != run(cmd, source):
+        status = 'unstable-oracle'
+    if status != 'pass':
+        folder = Path('results', name, mode)
+        folder.mkdir(parents=True, exist_ok=True)
+        for field, left, right in zip(('stdout', 'stderr'), oracle[1:], actual[1:]):
+            if left != right:
+                offset = next((i for i, (a, b) in enumerate(zip(left, right)) if a != b),
+                              min(len(left), len(right)))
+                (folder / f'{field}.offset').write_text(str(offset))
+        (folder / 'case.php').write_bytes(source)
+        (folder / 'instructions').write_bytes(stream)
+        for side, (code, stdout, stderr) in [('php', oracle), ('blood', actual)]:
+            (folder / f'{side}.status').write_text(str(code))
+            (folder / f'{side}.stdout').write_bytes(stdout)
+            (folder / f'{side}.stderr').write_bytes(stderr)
+        print(name, mode, status, repr(oracle)[:180], repr(actual)[:180], flush=True)
+    return status, bool(oracle[2])
+
+
+def corpus():
+    for fn, size, digest in [
+        (cases.curated, 100, '7bbf13bf43b7012e2378b4b1d9985170c5632708e221a131b84c3aec9152b82b'),
+        (cases.generated, 10000, '18271e4bcc17fa82f1ffd93ddc37a998be271c308e42a96f4f62c6d59ae07e5f'),
+    ]:
+        manifest = dict(fn())
+        if len(set(map(tuple, manifest.values()))) != size or hashlib.sha256(
+                json.dumps(manifest, sort_keys=True).encode()).hexdigest() != digest:
+            raise RuntimeError(f'{fn.__name__} manifest drift')
+        for name, ops in manifest.items():
+            group = 'curated' if '-' not in name else ('holdout' if int(name[-4:]) >= 2000 else 'dev')
+            yield group, name, ops
+
+
+def environment():
+    blood = os.getenv('BLOOD', '.tools/blood')
+    pins = {name: hashlib.sha256(Path(path).read_bytes()).hexdigest()
+            for name, path in [('php', PHP), ('blood', blood), ('candidate', 'php_blood')]}
+    if pins['blood'] != '64eca06fd298496edcc7b99600f6f7dbee20939b64cfa46b2c255155e76c573d':
+        raise SystemExit('Requires the pinned Blood 0.0.19 Linux x86-64 compiler')
+    php_info = subprocess.check_output([PHP, *FLAGS, '-d', 'display_errors=stderr', '-r',
+        'echo json_encode([get_loaded_extensions(),ini_get_all(null,false)],JSON_THROW_ON_ERROR);'], env=ENV)
+    return dict(pins=pins, php=json.loads(php_info), flags=FLAGS, env=ENV,
+                host=platform.machine(), python=platform.python_version())
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('selection', nargs='?', default='curated', help='curated, dev, holdout, all or one ID')
+    selection = parser.parse_args().selection
+    controls()
+    if run([PHP, *FLAGS, '-r', 'echo PHP_VERSION, ":", PHP_INT_SIZE;'], b'') != (0, b'8.5.7:8', b''):
+        raise SystemExit('Requires 64-bit PHP 8.5.7 CLI')
+    metadata = environment()
+    results = {}
+    for group, name, ops in corpus():
+        if selection not in ('all', group, name):
+            continue
+        status, diagnostics = check(name, ops, 'stderr', selection == name)
+        if status == 'pass' and diagnostics:
+            status, _ = check(name, ops, 'inline', selection == name)
+        results[name] = status
+    if not results:
+        raise SystemExit('Unknown selection')
+    if metadata != environment():
+        raise SystemExit('Toolchain or configuration changed during the run')
+    Path('results').mkdir(exist_ok=True)
+    Path('results', selection + '.environment.json').write_text(json.dumps(metadata, indent=2))
+    Path('results', selection + '.json').write_text(json.dumps(results, indent=2))
+    print(selection, len(results), dict(Counter(results.values())))
+    return int(any(s != 'pass' for s in results.values()))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

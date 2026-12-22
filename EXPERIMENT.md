@@ -1,0 +1,47 @@
+# What went wrong first
+
+The first curated run matched 97 of 100 cases. Two failures (`K08`, `O12`) had the right values but missed a PHP 8.5 deprecation. The third (`O06`) appended at zero after a string key and a negative integer key. PHP appended at `-2`. A string key takes up a position in the array but doesn't initialize its integer cursor.
+
+Those fixes brought the curated run to 100/100. Then the first development run matched 7,997 of 8,000 programs. `order-0017`, `order-1394` and `order-1713` exposed a different mistake in our model of append.
+
+## Deleting the only key doesn't erase its history
+
+Run this on 64-bit PHP 8.5.7:
+
+```php
+<?php
+foreach ([1, 7, 8] as $index) {
+    $a = [];
+    $a[$index] = 9;
+    unset($a[$index]);
+    $a[0] = 1;
+    $a[] = 2;
+    echo $index, ': ', implode(',', array_keys($a)), "\n";
+}
+```
+
+```text
+1: 0,1
+7: 0,1
+8: 0,9
+```
+
+All three arrays look identical just before the append. A rule like “take the greatest integer key ever written and add one” predicts `2`, `8` and `9`. A rule based on the current maximum predicts `1` three times. Neither works.
+
+The difference is observable storage history. In this example the small indexes fit the initial packed array. Writing index zero after the deletion resets its append cursor. Starting at eight puts PHP on the mixed-array path, where writing zero leaves the old high-water mark in force. See [Zend's array implementation](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_hash.c) for the reference behavior.
+
+Blood still stores entries in a linear vector. We track whether the sequence of writes would have kept PHP's packed representation, solely to reproduce the observable behavior. The [reduced tests](regressions.py) keep both sides of that boundary. They run in addition to the original seeds and do not inflate the frozen corpus score.
+
+## When does a reference stop being shared?
+
+Compare `python3 harness.py R13` and `python3 harness.py R14`. In both cases `$c` points at `$a[0]` when `$a` is copied to `$b`. In R13 the alias disappears before the first write. In R14 an append to `$b` forces separation while `$c` is still alive.
+
+In R13 writing `$b[0]` leaves `$a[0]` at `7`. In R14 the same write changes `$a[0]` to `3`. Separation happens on the first write to the array, even if that write touches a different element. That is why the heap tracks references to each element separately from owners of the array.
+
+## What the independent evaluation means
+
+After fixing the append behavior, the first run on the reserved 2,000 seeds matched all 2,000. These seeds are new combinations from the same four generators, not a new language surface. Now that those results are public, future changes should treat them as regressions rather than unseen data.
+
+The clean rerun on Debian 13 x86-64 (Blood 0.0.19, Clang 19, PHP 8.5.7 CLI, Python 3.13.5) matched **10,100/10,100** cases. All 100 RSS samples measured 1,516 KiB after warm-up. A separate AddressSanitizer build completed the same 11,000 requests with leak detection enabled and no reported errors. RSS and leak detection do not measure the exact live allocation count at each reset.
+
+Running `make verify` from a fresh build is the acceptance test. A clean result supports trying a PHP frontend for these operations. It cannot establish parser compatibility, automatic cycle collection, PHP application support or performance parity.

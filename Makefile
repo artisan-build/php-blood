@@ -1,0 +1,26 @@
+TOOLS := $(CURDIR)/.tools
+BLOOD ?= $(TOOLS)/blood
+PHP ?= $(TOOLS)/php-8.5.7/sapi/cli/php
+export BLOOD_CC ?= clang-19
+export PHP BLOOD
+
+.PHONY: build check setup test verify
+build:
+	echo '64eca06fd298496edcc7b99600f6f7dbee20939b64cfa46b2c255155e76c573d  $(BLOOD)' | sha256sum -c -
+	$(BLOOD) build
+check:
+	$(BLOOD) check
+	$(BLOOD) lint
+	$(BLOOD) test
+setup:
+	mkdir -p $(TOOLS)
+	cd $(TOOLS) && curl -fLsS https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz -o blood.tar.gz && echo '1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8  blood.tar.gz' | sha256sum -c - && tar xzf blood.tar.gz
+	cd $(TOOLS) && curl -fLsS https://www.php.net/distributions/php-8.5.7.tar.xz -o php.tar.xz && echo '01ba2ed1c2658dacf91bebc8be6a4885f69b811c7993831fc48e26107ab29985  php.tar.xz' | sha256sum -c - && tar xJf php.tar.xz
+	cd $(TOOLS)/php-8.5.7 && ./configure --disable-all --enable-cli --disable-cgi --disable-phpdbg CFLAGS=-O0 && $(MAKE) -j2 sapi/cli/php
+test: check build
+	python3 harness.py
+	python3 regressions.py
+verify: check build
+	python3 harness.py all
+	python3 regressions.py
+	python3 stress.py

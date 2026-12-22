@@ -1,0 +1,35 @@
+namespace php_blood
+
+// Recount graph edges independently, including unreachable cycles. Dead slots
+// may retain their index until request end but must not retain payloads.
+priv fn audit(h: Heap) {
+    let refs: Vec<u64> = []
+    let arrays: Vec<u64> = []
+    for _ in h.cells { refs.push(0) }
+    for _ in h.tables { arrays.push(0) }
+    for c in h.vars { if c != 0 { refs[c] += 1 } }
+    for t in h.tables {
+        if t.owners == 0 { assert t.entries.is_empty() }
+        for e in t.entries { if e.cell != 0 { refs[e.cell] += 1 } }
+    }
+    for i in 0..h.cells.len() {
+        assert refs[i] == h.cells[i].owners
+        if refs[i] == 0 { assert h.cells[i].value == Value.Undefined }
+        if h.cells[i].value is .Array(id) { arrays[id] += 1 }
+    }
+    for i in 0..h.tables.len() { assert arrays[i] == h.tables[i].owners }
+}
+
+test "acyclic payloads are released before request reset" {
+    let h = fresh()
+    for _ in 0..1000 {
+        let id = allocate(mut h)
+        let root = create(mut h, .Array(id))
+        let leaf = create(mut h, .Binary([0,255]))
+        insert(mut h, id, .Int(0), leaf)
+        release(mut h, root)
+        assert h.tables[id].owners == 0
+        assert h.cells[leaf].owners == 0
+    }
+    audit(h)
+}

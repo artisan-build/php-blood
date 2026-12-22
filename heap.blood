@@ -1,0 +1,159 @@
+namespace php_blood
+
+@derive(Eq)
+priv enum Value {
+    Undefined, Null, Bool(bool), Int(i64), Double(u64), Binary(Vec<u8>), Array(u64)
+}
+
+priv struct Cell { owners: u64, value: Value }
+priv struct Entry { key: Value, cell: u64 }
+priv struct Table { owners: u64, next: i64, packed_capacity: i64, entries: Vec<Entry> }
+priv struct Heap { vars: Vec<u64>, cells: Vec<Cell>, tables: Vec<Table> }
+
+// Slot zero is reserved for an unbound name or a deleted entry.
+priv fn fresh() -> Heap {
+    Heap { vars: [0,0,0,0,0,0,0], cells: [Cell { owners: 0, value: .Undefined }], tables: [] }
+}
+
+priv fn allocate(mut h: Heap) -> u64 {
+    let id = h.tables.len()
+    h.tables.push(Table { owners: 0, next: std.i64.MIN, packed_capacity: 8, entries: [] })
+    id
+}
+
+priv fn retain(mut h: Heap, v: Value) {
+    if v is .Array(id) { h.tables[id].owners += 1 }
+}
+
+priv fn create(mut h: Heap, move v: Value) -> u64 {
+    retain(mut h, v)
+    let id = h.cells.len()
+    h.cells.push(Cell { owners: 1, value: move v })
+    id
+}
+
+priv fn release_array(mut h: Heap, id: u64) {
+    h.tables[id].owners -= 1
+    if h.tables[id].owners != 0 { return }
+    let count = h.tables[id].entries.len()
+    for i in 0..count {
+        let child = h.tables[id].entries[i].cell
+        release(mut h, child)
+    }
+    h.tables[id].entries = []
+}
+
+priv fn release(mut h: Heap, cell: u64) {
+    if cell == 0 { return }
+    h.cells[cell].owners -= 1
+    if h.cells[cell].owners == 0 {
+        let old = h.cells[cell].value.clone()
+        h.cells[cell].value = .Undefined
+        if old is .Array(id) { release_array(mut h, id) }
+    }
+}
+
+priv fn assign(mut h: Heap, cell: u64, move v: Value) {
+    assert cell != 0
+    retain(mut h, v)
+    let old = h.cells[cell].value.clone()
+    h.cells[cell].value = move v
+    if old is .Array(id) { release_array(mut h, id) }
+}
+
+// Separate array storage only on a write. A reference back to the source
+// survives duplication even after its local variable has gone out of scope.
+priv fn writable(mut h: Heap, cell: u64) -> u64 {
+    let .Array(src) = h.cells[cell].value else { assert false; return 0 }
+    let id: u64 = src
+    if h.tables[id].owners == 1 { return id }
+    let dst = allocate(mut h)
+    h.tables[dst].next = h.tables[id].next
+    h.tables[dst].packed_capacity = h.tables[id].packed_capacity
+    let count = h.tables[id].entries.len()
+    for i in 0..count {
+        let c = h.tables[id].entries[i].cell
+        if c == 0 { continue }
+        let k = h.tables[id].entries[i].key.clone()
+        let target = if h.cells[c].owners > 1 || h.cells[c].value == Value.Array(id) {
+            h.cells[c].owners += 1
+            c
+        } else {
+            let v = h.cells[c].value.clone()
+            create(mut h, move v)
+        }
+        h.tables[dst].entries.push(Entry { key: move k, cell: target })
+    }
+    assign(mut h, cell, .Array(dst))
+    dst
+}
+
+priv fn position(t: Table, key: Value) -> u64 {
+    for i in 0..t.entries.len() {
+        if t.entries[i].cell != 0 && t.entries[i].key == key { return i }
+    }
+    t.entries.len()
+}
+
+// PHP's dense representation resets the append cursor on extension, even
+// below the historical maximum. Converting to mixed keys changes that rule.
+priv fn capacity_after_insert(t: Table, n: i64) -> i64 {
+    let cap = t.packed_capacity
+    if cap == 0 || n < 0 { return 0 }
+    let live: i64 = 0
+    for e in t.entries {
+        if e.cell == 0 { continue }
+        if e.key is .Int(k) { if k > n { return 0 } }
+        live += 1
+    }
+    if n < cap { return cap }
+    if n < cap * 2 && live > cap / 2 { return cap * 2 }
+    0
+}
+
+priv fn insert(mut h: Heap, id: u64, move key: Value, c: u64) {
+    if key is .Int(n) {
+        let cap = capacity_after_insert(h.tables[id], n)
+        h.tables[id].packed_capacity = cap
+        if cap != 0 || n >= h.tables[id].next {
+            h.tables[id].next = if n == std.i64.MAX { n } else { n + 1 }
+        }
+    } else { h.tables[id].packed_capacity = 0 }
+    h.tables[id].entries.push(Entry { key: move key, cell: c })
+}
+
+// A location is either a variable or a position in a separated array.
+@derive(Copy)
+priv enum Place { Var(u64), Item { table: u64, index: u64 } }
+
+priv fn lookup(h: Heap, p: Place) -> u64 {
+    match p {
+        .Var(i) => h.vars[i],
+        .Item { table, index } => h.tables[table].entries[index].cell,
+    }
+}
+
+priv fn bind(mut h: Heap, p: Place, c: u64) {
+    let old = lookup(h, p)
+    if c != 0 { h.cells[c].owners += 1 }
+    match p {
+        .Var(i) => { h.vars[i] = c },
+        .Item { table, index } => { h.tables[table].entries[index].cell = c },
+    }
+    release(mut h, old)
+}
+
+test "copy separates ordinary cells" {
+    let h = fresh()
+    let a = allocate(mut h)
+    let x = create(mut h, .Int(7))
+    insert(mut h, a, .Int(0), x)
+    let first = create(mut h, .Array(a))
+    let second = create(mut h, .Array(a))
+    let b = writable(mut h, second)
+    assert a != b
+    assert h.tables[b].entries[0].cell != x
+    release(mut h, first)
+    release(mut h, second)
+    assert h.cells[x].owners == 0
+}
