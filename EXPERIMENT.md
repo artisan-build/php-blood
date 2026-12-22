@@ -44,4 +44,6 @@ After fixing the append behavior, the first run on the reserved 2,000 seeds matc
 
 The clean rerun on Debian 13 x86-64 (Blood 0.0.19, Clang 19, PHP 8.5.7 CLI, Python 3.13.5) matched **10,100/10,100** cases. All 100 RSS samples measured 1,516 KiB after warm-up. A separate AddressSanitizer build completed the same 11,000 requests with leak detection enabled and no reported errors. RSS and leak detection do not measure the exact live allocation count at each reset.
 
+`make allocations` checks a stronger condition. The [test-only package](tests/alloc.blood.in) reads AddressSanitizer's live byte counter before the loop, while each result is still in use and after each request returns. All 11,000 requests increased the count while the result was live and returned to the original baseline afterward. Reading the counter **after** the last use of the result made the positive control fail: Blood can release the buffer before the closing brace. The ordinary executable has no sanitizer dependency.
+
 Running `make verify` from a fresh build is the acceptance test. A clean result supports trying a PHP frontend for these operations. It cannot establish parser compatibility, automatic cycle collection, PHP application support or performance parity.
