@@ -1,0 +1,89 @@
+namespace php_blood
+
+// A simple variable stays live while PHP evaluates the conditions. A computed
+// subject, including an array offset, is evaluated once before the first arm.
+priv fn match_expr(mut p: Parser, line: u64) -> str fails { std.Malformed } {
+    expect(mut p, "(")?
+    let expr = expression(mut p)?
+    expect(mut p, ")")?
+    expect(mut p, "{")?
+    let subject = if expr.contains("/") {
+        let tmp = temporary(mut p)
+        emit(mut p, line, ["copy", tmp.clone(), move expr])
+        tmp
+    } else { move expr }
+    let result = temporary(mut p)
+    let fallback = std.u64.MAX
+    let exits: Vec<u64> = []
+    while !accept(mut p, "}") {
+        let at = row(p)
+        let otherwise = accept(mut p, "default")
+        let hits: Vec<u64> = []
+        if otherwise {
+            if fallback != std.u64.MAX { fail std.Malformed { at } }
+            let _ = accept(mut p, ",")
+        } else {
+            loop {
+                let candidate = expression(mut p)?
+                let equal = temporary(mut p)
+                emit(mut p, at, ["===", equal.clone(), subject.clone(), move candidate])
+                hits.push(p.code.len())
+                emit(mut p, at, ["when", move equal])
+                if !accept(mut p, ",") || peek(p) == "=>" { break }
+            }
+        }
+        expect(mut p, "=>")?
+        let miss = p.code.len()
+        jump(mut p, 0)
+        for hit in hits { patch_here(mut p, hit) }
+        if otherwise { fallback = p.code.len() }
+        let value = expression(mut p)?
+        emit(mut p, at, ["copy", result.clone(), move value])
+        exits.push(p.code.len())
+        jump(mut p, 0)
+        patch_here(mut p, miss)
+        if !accept(mut p, ",") { expect(mut p, "}")?; break }
+    }
+    if fallback == std.u64.MAX { emit(mut p, line, ["unmatched", move subject]) }
+    else { jump(mut p, fallback) }
+    for exit in exits { patch_here(mut p, exit) }
+    result
+}
+
+priv fn quiet_read(mut p: Parser, line: u64, move path: str) -> str {
+    let dst = temporary(mut p)
+    let valid = temporary(mut p)
+    emit(mut p, line, ["set", dst.clone(), "n"])
+    emit(mut p, line, ["isset", path.clone(), valid.clone()])
+    let branch = p.code.len()
+    emit(mut p, line, ["unless", move valid])
+    let src = fetch_fields(mut p, line, move path)
+    emit(mut p, line, ["copy", dst.clone(), move src])
+    patch_here(mut p, branch)
+    dst
+}
+
+priv fn coalesce_assign(mut p: Parser, line: u64, move path: str) -> str fails { std.Malformed } {
+    let dst = quiet_read(mut p, line, path.clone())
+    let end = p.code.len()
+    emit(mut p, line, ["not_null", dst.clone()])
+    let rhs = expression(mut p)?
+    emit(mut p, line, ["copy", dst.clone(), move rhs])
+    emit(mut p, line, ["copy", move path, dst.clone()])
+    patch_here(mut p, end)
+    dst
+}
+
+priv fn coalesce_expr(mut p: Parser) -> str fails { std.Malformed } {
+    let line = row(p)
+    let lhs = binary_expr(mut p, 1)?
+    if !accept(mut p, "??") { return lhs }
+    let dst = temporary(mut p)
+    emit(mut p, line, ["copy", dst.clone(), move lhs])
+    let end = p.code.len()
+    emit(mut p, line, ["not_null", dst.clone()])
+    let rhs = coalesce_expr(mut p)?
+    emit(mut p, line, ["copy", dst.clone(), move rhs])
+    patch_here(mut p, end)
+    dst
+}

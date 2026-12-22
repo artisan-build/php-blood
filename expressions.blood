@@ -67,14 +67,38 @@ priv fn stringify(mut p: Parser, line: u64, move path: str) -> str {
 
 priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
+    if accept(mut p, "match") { return match_expr(mut p, line)? }
+    if accept(mut p, "print") {
+        let value = expression(mut p)?
+        let text = stringify(mut p, line, move value)
+        emit(mut p, line, ["echo", move text])
+        let result = temporary(mut p)
+        emit(mut p, line, ["set", result.clone(), "i1"])
+        return result
+    }
     if accept(mut p, "$$GLOBALS") {
         expect(mut p, "[")?
         let key = scalar(mut p)?
         let .Binary(bytes) = literal(key) else { fail std.Malformed { at: line } }
         let name = std.text.from_utf8_slice(bytes) ?? ""
         expect(mut p, "]")?
+        if accept(mut p, "=") {
+            let src = expression(mut p)?
+            emit(mut p, line, ["global_write", "$$$name", src.clone()])
+            return src
+        }
         let dst = temporary(mut p)
-        emit(mut p, line, ["global_read", "$$$name", dst.clone()])
+        if peek(p) == "??" || peek(p) == "??=" {
+            emit(mut p, line, ["global_read", "$$$name", dst.clone(), "quiet"])
+            if accept(mut p, "??=") {
+                let end = p.code.len()
+                emit(mut p, line, ["not_null", dst.clone()])
+                let rhs = expression(mut p)?
+                emit(mut p, line, ["copy", dst.clone(), move rhs])
+                emit(mut p, line, ["global_write", "$$$name", dst.clone()])
+                patch_here(mut p, end)
+            }
+        } else { emit(mut p, line, ["global_read", "$$$name", dst.clone()]) }
         return members(mut p, move dst)?
     }
     if peek(p) == "fn" || peek(p) == "function" || (peek(p) == "static" && p.tokens[p.cursor+1].text != "::") {
@@ -114,6 +138,21 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     if is_variable(p) {
         let name = peek(p).to_owned()
         let path = path_of(mut p)?
+        if accept(mut p, "=") {
+            if path == "this" { fail std.Malformed { at: line } }
+            let rhs = expression(mut p)?
+            let result = temporary(mut p)
+            emit(mut p, line, ["copy", result.clone(), move rhs])
+            emit(mut p, line, ["copy", move path, result.clone()])
+            return result
+        }
+        if peek(p) == "??" { return quiet_read(mut p, line, move path) }
+        if accept(mut p, "??=") { return coalesce_assign(mut p, line, move path)? }
+        if peek(p) == "?->" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "??" {
+            p.cursor += 1
+            let field = identifier(mut p)?
+            return quiet_read(mut p, line, "$path/.$field")
+        }
         if name != "$$this" { emit(mut p, line, ["check_var", path.clone(), move name]) }
         if peek(p) != "++" && peek(p) != "--" { return members(mut p, move path)? }
         let op = take_token(mut p)?
@@ -216,6 +255,16 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         }
         expect(mut p, ")")?
         emit(mut p, line, move call)
+    } else if peek(p) == "range" || peek(p) == "str_repeat" {
+        let op = take_token(mut p)?
+        expect(mut p, "(")?
+        let first = expression(mut p)?
+        let saved = temporary(mut p)
+        emit(mut p, line, ["copy", saved.clone(), move first])
+        expect(mut p, ",")?
+        let last = expression(mut p)?
+        expect(mut p, ")")?
+        emit(mut p, line, [move op, dst.clone(), move saved, move last])
     } else if peek(p) == "array_keys" || peek(p) == "array_values" || peek(p) == "array_reverse" {
         let op = take_token(mut p)?
         expect(mut p, "(")?
@@ -282,12 +331,33 @@ priv fn binary_expr(mut p: Parser, minimum: u64) -> str fails { std.Malformed } 
 }
 
 priv fn expression(mut p: Parser) -> str fails { std.Malformed } {
-    if is_variable(p) && p.tokens[p.cursor+1].text == "=" {
-        let name = name_of(mut p)?
-        expect(mut p, "=")?
-        let rhs = expression(mut p)?
-        emit(mut p, row(p), ["copy", name.clone(), move rhs])
-        return name
+    if destructuring(p) { return unpack_expr(mut p)? }
+    let line = row(p)
+    let value = coalesce_expr(mut p)?
+    while accept(mut p, "?") {
+        let dst = temporary(mut p)
+        if accept(mut p, ":") {
+            emit(mut p, line, ["copy", dst.clone(), move value])
+            let end = p.code.len()
+            emit(mut p, line, ["when", dst.clone()])
+            let other = coalesce_expr(mut p)?
+            emit(mut p, line, ["copy", dst.clone(), move other])
+            patch_here(mut p, end)
+        } else {
+            let branch = p.code.len()
+            emit(mut p, line, ["unless", move value])
+            let yes = expression(mut p)?
+            expect(mut p, ":")?
+            emit(mut p, line, ["copy", dst.clone(), move yes])
+            let end = p.code.len()
+            jump(mut p, 0)
+            patch_here(mut p, branch)
+            let no = coalesce_expr(mut p)?
+            emit(mut p, line, ["copy", dst.clone(), move no])
+            patch_here(mut p, end)
+            if peek(p) == "?" { fail std.Malformed { at: line } }
+        }
+        value = move dst
     }
-    binary_expr(mut p, 1)?
+    value
 }

@@ -1,0 +1,78 @@
+namespace php_blood
+
+priv struct Target { path: str, suffix: str, reference: bool }
+
+// A short list is indistinguishable from an array until the matching ']'.
+priv fn destructuring(p: Parser) -> bool {
+    if peek(p) == "list" { return true }
+    if peek(p) != "[" { return false }
+    let depth: u64 = 0
+    for i in p.cursor..p.tokens.len()-1 {
+        if p.tokens[i].text == "[" { depth += 1 }
+        if p.tokens[i].text == "]" {
+            depth -= 1
+            if depth == 0 { return p.tokens[i+1].text == "=" }
+        }
+    }
+    false
+}
+
+priv fn targets(mut p: Parser, prefix: str, mut items: Vec<Target>) -> bool fails { std.Malformed } {
+    let end = if accept(mut p, "list") { expect(mut p, "(")?; ")" } else { expect(mut p, "[")?; "]" }
+    let index: u64 = 0
+    let keyed = false
+    let references = false
+    let base = items.len()
+    while !accept(mut p, end) {
+        let line = row(p)
+        if !keyed && accept(mut p, ",") { index += 1; continue }
+        let explicit = p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "=>"
+        if index == 0 { keyed = explicit }
+        if explicit != keyed { fail std.Malformed { at: line } }
+        let key = if explicit {
+            let name = key_operand(mut p)?
+            expect(mut p, "=>")?
+            name
+        } else { "i$index" }
+        let suffix = "$prefix/$key"
+        if peek(p) == "list" || peek(p) == "[" {
+            if targets(mut p, suffix, mut items)? { references = true }
+        } else {
+            let reference = accept(mut p, "&")
+            let path = path_of(mut p)?
+            if path == "this" { fail std.Malformed { at: line } }
+            if reference { references = true }
+            items.push(Target { path: move path, suffix: move suffix, reference })
+        }
+        index += 1
+        if !accept(mut p, ",") { expect(mut p, end)?; break }
+    }
+    if items.len() == base { fail std.Malformed { at: row(p) } }
+    references
+}
+
+priv fn unpack_into(mut p: Parser, line: u64, items: Vec<Target>, src: str) {
+    for item in items {
+        let path = "$src${item.suffix}"
+        if item.reference { emit(mut p, line, ["ref", item.path.clone(), move path]) }
+        else {
+            let value = temporary(mut p)
+            emit(mut p, line, ["extract", value.clone(), move path])
+            emit(mut p, line, ["copy", item.path.clone(), move value])
+        }
+    }
+}
+
+priv fn unpack_expr(mut p: Parser) -> str fails { std.Malformed } {
+    let line = row(p)
+    let items: Vec<Target> = []
+    let refs = targets(mut p, "", mut items)?
+    expect(mut p, "=")?
+    let rhs = expression(mut p)?
+    let src = temporary(mut p)
+    // Snapshot before writing any target, even when the first target aliases
+    // the entire RHS. Reference targets instead need the original storage.
+    emit(mut p, line, [if refs { "ref" } else { "copy" }, src.clone(), move rhs])
+    unpack_into(mut p, line, items, src)
+    src
+}

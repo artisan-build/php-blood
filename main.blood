@@ -101,11 +101,18 @@ priv fn destination(mut h: Heap, path: str, removing: bool, mut out: Output) -> 
             p = field
             continue
         }
-        if h.cells[parent].value is .Object(_) { out.unsupported = true; return .Some(p) }
-        if h.cells[parent].value == Value.Null {
+        if h.cells[parent].value == Value.Null || h.cells[parent].value == Value.Bool(false) {
             if removing { return .None }
+            if h.cells[parent].value == Value.Bool(false) { diagnose(mut out, "Deprecated: Automatic conversion of false to array is deprecated") }
             let child = allocate(mut h)
             assign(mut h, parent, .Array(child))
+        }
+        if !(h.cells[parent].value is .Array(_)) {
+            if removing { return .None }
+            out.fatal = if h.cells[parent].value is .Object(obj) { "Error: Cannot use object of type ${h.tables[obj].lineage[0]} as array" }
+                else if h.cells[parent].value is .Binary(_) { "Error: Cannot create references to/from string offsets" }
+                else { "Error: Cannot use a scalar value as an array" }
+            return .None
         }
         let id = writable(mut h, parent)
         let next = h.tables[id].next
@@ -263,7 +270,44 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         return
     }
     let v = match op {
+        "extract" => {
+            let root = h.cells[h.vars[variable(words[2].split("/")[0])]].value
+            if root is .Array(_) { read_value(h, words[2], mut out) }
+            else if root is .Object(id) { out.fatal = "Error: Cannot use object of type ${h.tables[id].lineage[0]} as array"; Value.Null }
+            else {
+                if root != Value.Null { diagnose(mut out, "Warning: Cannot use ${type_name(root)} as array") }
+                Value.Null
+            }
+        },
         "array" => Value.Array(allocate(mut h)),
+        "range" => {
+            let .Int(first) = read_value(h, words[2], mut out) else { out.unsupported = true; return }
+            let .Int(last) = read_value(h, words[3], mut out) else { out.unsupported = true; return }
+            let delta = std.i64.checked_sub(last, first) catch { std.Overflow => { out.unsupported = true; return } }
+            if delta < -4095 || delta > 4095 { out.unsupported = true; return }
+            let id = allocate(mut h)
+            let n = first
+            loop {
+                let index = h.tables[id].entries.len().to_i64()
+                let cell = create(mut h, .Int(n))
+                insert(mut h, id, .Int(index), cell)
+                if n == last { break }
+                if n < last { n += 1 } else { n -= 1 }
+            }
+            Value.Array(id)
+        },
+        "str_repeat" => {
+            let .Binary(bytes) = read_value(h, words[2], mut out) else { out.unsupported = true; return }
+            let .Int(count) = read_value(h, words[3], mut out) else { out.unsupported = true; return }
+            if count < 0 { out.fatal = "ValueError: str_repeat(): Argument #2 ($$times) must be greater than or equal to 0"; return }
+            let result: Vec<u8> = []
+            if !bytes.is_empty() {
+                if count.to_u64() > 1048576 / bytes.len() { out.unsupported = true; return }
+                result.reserve(bytes.len() * count.to_u64())
+                for _ in 0..count.to_u64() { for b in bytes { result.push(b) } }
+            }
+            Value.Binary(move result)
+        },
         "set" => literal(words[2]),
         "cast" => {
             let arg = read_value(h, words[2], mut out)

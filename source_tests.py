@@ -76,6 +76,19 @@ closures/closure_get_current closures/closure_invoke_case_insensitive closures/c
 closures/closure_058 closures/gh8083 inheritance/bug63468
 first_class_callable/first_class_callable_014 first_class_callable/first_class_callable_dynamic
 first_class_callable/first_class_callable_optimization first_class_callable/gh18062
+closures/closure_004 ternary_operator_basic ternary_associativity
+match/001 match/002 match/003 match/004 match/005 match/008 match/011 match/012
+match/017 match/023 match/024 match/039 match/040 match/041 match/043 match/044
+coalesce/bug69889 coalesce/bug81684
+list/bug27598 list/bug40899 list/bug65969 list/bug72395 list/destruct_null
+list/gh11320_1 list/gh11320_2 list/list_001 list/list_002 list/list_004 list/list_keyed
+list/list_keyed_evaluation_order_2 list/list_keyed_trailing_comma list/list_mixed_nested_keyed_unkeyed
+list/list_reference_001 list/list_reference_004 list/list_reference_008 list/list_self_assign
+nullsafe_operator/002 nullsafe_operator/012 nullsafe_operator/014 nullsafe_operator/032
+nullsafe_operator/035 nullsafe_operator/036 nullsafe_operator/039 nullsafe_operator/bug81216_2
+nullsafe_operator/constant_propagation nullsafe_operator/gh8661
+magic_methods/bug75420.4 magic_methods/bug75420.7
+try/bug70228 try/bug70228_5 try/bug70228_6 try/bug70228_7
 '''.split()
 
 
@@ -162,6 +175,10 @@ if __name__ == '__main__':
     group.add_argument('--survey-closures', dest='survey', action='store_const', const='closures')
     group.add_argument('--survey-arrows', dest='survey', action='store_const', const='arrow_functions')
     group.add_argument('--survey-callables', dest='survey', action='store_const', const='first_class_callable')
+    group.add_argument('--survey-match', dest='survey', action='store_const', const='match')
+    group.add_argument('--survey-coalesce', dest='survey', action='store_const', const='coalesce')
+    group.add_argument('--survey-nullsafe', dest='survey', action='store_const', const='nullsafe_operator')
+    group.add_argument('--survey-list', dest='survey', action='store_const', const='list')
     if directory := parser.parse_args().survey:
         raise SystemExit(survey(root / directory))
     for case in ZEND_CASES:
@@ -172,6 +189,29 @@ if __name__ == '__main__':
         compare_source(name, *parts)
     print(f'{len(ZEND_CASES)} selected Zend tests passed')
     check_loop_exits()
+
+    compare_source('live match slot versus computed values', b'''<?php
+        $x = 0; echo match ($x) { ++$x => 'first', 0 => 'zero', 1 => 'one' };
+        $x = 0; echo match ($x + 0) { ++$x => 'first', 0 => 'zero', 1 => 'one' };
+        $a = [0]; echo match ($a[0]) { ++$a[0] => 'first', 0 => 'zero', 1 => 'one' };''', b'firstzerozero')
+    compare_source('match skips default, grouped alternatives and throwing arms', b'''<?php
+        $x = 1; echo match ($x) { default => throw new Error(), '1' => 0, 1, ++$x => 42 };
+        var_dump($x, false ? ++$x : 7, $x ?: ++$x, $x);''')
+    compare_source('quiet missing paths, false and zero', b'''<?php
+        $a = [0, false, null]; $i = 0;
+        $a[0] ??= ++$i; $a[1] ??= ++$i; $a[2] ??= ++$i;
+        $GLOBALS['x'] ??= ++$i; $GLOBALS['x'] ??= ++$i;
+        var_dump($a, $missing[1] ?? $a[3] ?? 7, $x, $i);''')
+    compare_source('nested destructuring separates the original copy', b'''<?php
+        $a = [[1,2],3]; $b = $a; [[$x,&$y],$z] = $a;
+        $y = 9; var_dump($a, $b, $x, $z);''')
+    compare_source('invalid destructuring references are catchable', b'''<?php
+        foreach ([1, true, 'abc', new stdClass] as $v) {
+            try { [&$x] = $v; } catch (Error $e) { echo $e->getMessage(); }
+        }''')
+    compare_source('descending and single ranges, binary repetition', b'''<?php
+        var_dump(range(2,-2), range(3,3), str_repeat(hex2bin('ff00'), 2), str_repeat('x', 0));
+        try { str_repeat('x', -1); } catch (ValueError $e) { echo $e->getMessage(); }''')
 
     compare_source('recursive forward call with isolated locals', b'''<?php
         $n = 99; var_dump(FACT(6), $n);
