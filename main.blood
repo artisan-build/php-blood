@@ -73,6 +73,11 @@ priv fn destination(mut h: Heap, path: str, removing: bool, mut out: Output) -> 
     }
     for i in 1..parts.len() {
         let parent = lookup(h, p)
+        if h.cells[parent].value == Value.Null {
+            if removing { return .None }
+            let child = allocate(mut h)
+            assign(mut h, parent, .Array(child))
+        }
         let id = writable(mut h, parent)
         let next = h.tables[id].next
         let key = if parts[i] == "+" {
@@ -137,6 +142,18 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
     let op = words[0]
     let path = words[1]
     if op == "local" { assert h.vars[variable(path)] == 0; return }
+    if op == "print_r" {
+        let v = read_value(h, path, mut out)
+        let seen: Vec<u64> = []
+        print_value(h, v, "", mut seen, mut out.data)
+        return
+    }
+    if op == "dump" || op == "dump_keys" {
+        let v = read_value(h, path, mut out)
+        let seen: Vec<u64> = []
+        dump(h, v, op == "dump_keys", "", mut seen, mut out.data)
+        return
+    }
     if op == "show" || op == "keys" {
         let v = read_value(h, path, mut out)
         if op == "show" { observe(mut out.data, v) } else {
@@ -152,15 +169,16 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         iterate(mut h, variable(path), variable(words[2]), op == "refs")
         return
     }
-    let .Some(p) = destination(mut h, path, op == "unset", mut out) else { return }
-    let c = lookup(h, p)
-    if op == "unset" { bind(mut h, p, 0); return }
     if op == "ref" {
         let .Some(src) = destination(mut h, words[2], false, mut out) else { assert false; return }
         let target = lookup(h, src)
+        let .Some(p) = destination(mut h, path, false, mut out) else { assert false; return }
         bind(mut h, p, target)
         return
     }
+    let .Some(p) = destination(mut h, path, op == "unset", mut out) else { return }
+    let c = lookup(h, p)
+    if op == "unset" { bind(mut h, p, 0); return }
     let v = match op {
         "array" => Value.Array(allocate(mut h)),
         "set" => literal(words[2]),
@@ -185,7 +203,7 @@ priv fn run(lines: Vec<str>) -> Output {
     out
 }
 
-pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let args = std.os.args()
     if args.len() == 2 && args[0] == "stress" {
         let workload = args[1].lines()
@@ -198,13 +216,32 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
             }
             std.sys.Stdio.write_out("ok\n")?
         }
-        return
+        return 0
     }
     let input = std.sys.Stdio.read_all_bytes(1048576)?
     let text = input.to_str() ?? ""
-    let lines = text.lines()
-    if lines.is_empty() { return }
-    let out = run(lines)
+    let out = if !args.is_empty() && args[0] == "--php" {
+        let code = compile_php(text) catch {
+            std.Malformed { at } => {
+                std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line $at\n")?
+                return 2
+            }
+        }
+        let h = fresh()
+        let inline_errors = args.len() == 2 && args[1] == "--inline"
+        let result = Output { data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1 }
+        for ins in code {
+            result.line = ins.line
+            execute(mut h, ins.words, mut result)
+            audit(h)
+        }
+        move result
+    } else {
+        let lines = text.lines()
+        if lines.is_empty() { return 0 }
+        run(lines)
+    }
     std.sys.Stdio.write_out(out.data)?
     std.sys.Stdio.write_err_bytes(out.errors)?
+    0
 }

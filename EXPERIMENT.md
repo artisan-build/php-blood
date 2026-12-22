@@ -46,4 +46,16 @@ The clean rerun on Debian 13 x86-64 (Blood 0.0.19, Clang 19, PHP 8.5.7 CLI, Pyth
 
 `make allocations` checks a stronger condition. The [test-only package](tests/alloc.blood.in) reads AddressSanitizer's live byte counter before the loop, while each result is still in use and after each request returns. All 11,000 requests increased the count while the result was live and returned to the original baseline afterward. Reading the counter **after** the last use of the result made the positive control fail: Blood can release the buffer before the closing brace. The ordinary executable has no sanitizer dependency.
 
-Running `make verify` from a fresh build is the acceptance test. A clean result supports trying a PHP frontend for these operations. It cannot establish parser compatibility, automatic cycle collection, PHP application support or performance parity.
+## The same cases now run from PHP source
+
+After the value model passed, we added a small PHP frontend. The same executable matched 10,100/10,100 cases via instructions and 10,100/10,100 via PHP source. The second run uses PHP's own `var_dump` instead of the harness's record format. The two runs share the same cases, so the second result checks translation and display, not another 10,100 distinct behaviors.
+
+Three upstream tests provide a separate check against programs we did not generate. `python3 source_tests.py` reads their original file bodies from the pinned archive, passes each one unchanged to both executables and compares both results with the upstream expectations. All three matched:
+
+| PHP 8.5.7 regression | What it caught or confirmed |
+| --- | --- |
+| [#69376](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug69376.phpt) | A self-reference survives the local return and copy. The original uses `print_r`, unlike our generated probe. |
+| [#71539.5](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug71539_5.phpt) | In a reference assignment the right-hand element must exist before the nested destination is created. Getting this backward changes the order of the keys. |
+| [#79364](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug79364.phpt) | After deleting both elements, each copy still appends at index two. |
+
+These three were selected because they exercise the value model. They are not a random sample of the Zend suite. General syntax, automatic cycle collection, application support and performance parity remain unproven.

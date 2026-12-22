@@ -2,7 +2,7 @@
 
 Can a language with one owner per value reproduce PHP's shared references, including the surprising ones? This experiment implements a small part of the PHP 8.5.7 value model in [Blood](https://blood-lang.org/). When intuition disagrees with PHP, PHP wins.
 
-**This is a runtime experiment, not a PHP interpreter.** The Blood executable reads a small instruction stream. A separate test harness translates the same instructions into real PHP and compares the two processes. There is no PHP parser in Blood yet, and no Zend or Rust code linked into the candidate.
+**The executable can run a small subset of PHP source.** It has a [lexer and parser](source.blood) written in Blood and a separate instruction input for isolating runtime bugs. It never invokes PHP or Rust. The harness needs PHP only to establish what each program should do.
 
 ## Start with a surprising copy
 
@@ -24,14 +24,28 @@ Use x86-64 Linux with glibc, a Haswell or Zen CPU or newer, Python 3.13, GNU Mak
 
 ```sh
 make setup
-make test                     # native checks and 100 curated comparisons
+make test                     # native checks, curated cases and selected Zend tests
 python3 harness.py L01        # one case
+python3 harness.py --php L01  # the same PHP source goes to both executables
 python3 harness.py order-0017 # one deterministic generated case
 make allocations              # check live bytes at each reset with AddressSanitizer
 make verify                   # all comparisons, allocation checks and RSS stress
 ```
 
-To see what Blood actually executes, run this after building:
+Try the copy example with real PHP input. Delete the line containing the reference and compare the two runs.
+
+```sh
+./php_blood --php <<'PHP'
+<?php
+$basket = [7];
+$alias =& $basket[0];
+$copy = $basket;
+$copy[0] = 123;
+var_dump($basket[0], $copy[0]);
+PHP
+```
+
+For the same experiment without the PHP frontend, run:
 
 ```sh
 printf 'stderr\narray a\nset a/i0 i7\nref c a/i0\ncopy b a\nset b/i0 i123\nshow a/i0\nshow b/i0\n' | ./php_blood
@@ -40,6 +54,8 @@ printf 'stderr\narray a\nset a/i0 i7\nref c a/i0\ncopy b a\nset b/i0 i123\nshow 
 Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a decimal byte count, a colon and that many bytes. Floats use big-endian binary64. `keys` emits ordered key records followed by `;`. Input `s00ff` denotes two bytes, not Unicode text. The instruction format is internal and assumes trusted, well-formed test programs. Do not expose it to untrusted input.
 
 ## How to read a result
+
+`make verify` runs two comparisons for each case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of three chosen upstream regressions and check both interpreters against literal `--EXPECT--` bytes. This is not a general PHPT runner.
 
 [The harness](harness.py) runs PHP twice with `-n`, all diagnostics, a fixed locale and timezone, then checks the Blood result against PHP. It compares raw stdout, stderr and exit status. Cases that produce diagnostics also run with errors displayed inline to check ordering. A PHP failure, unstable reference, crash, timeout or single differing byte fails the run. No skipped cases count as passes.
 
@@ -54,7 +70,11 @@ The 100 curated programs cover keys, order, nested copies, references, loop alia
 - [audit.blood](audit.blood) recounts all graph edges after each instruction. [stress.py](stress.py) exercises 12 mutual cycles per request in one process. It warms up for 1,000 requests, then samples RSS every 100 for 10,000 more. A rise above 8 MiB between the first and last ten-sample medians fails the check.
 - [Experiment notes](EXPERIMENT.md) record the initial mismatches and what changed. The [Rust port](https://github.com/francescotinti/php-rust) inspired the differential approach. PHP itself decides outcomes.
 
-The model has seven variable slots, one local-return pattern, restricted loops and selected diagnostics. It does not implement general PHP expressions, objects, extensions, destructors, in-request cycle collection or the full range of numeric conversions. Dead slot indices remain allocated until the request ends. The stress test measures bounded process memory, not arbitrary-script safety.
+## Where this stops
+
+`--php` accepts trusted UTF-8 snippets on stdin, up to 1 MiB. It supports six named globals, simple literals, scalar lists, indexed access, assignment, references, `unset`, empty `foreach` bodies, one single-local reference-returning function pattern, `var_dump`, `print_r`, `array_keys` inside `var_dump` and literal `hex2bin` calls. The compiler expands the restricted function body at the call site. It does not implement a general call stack.
+
+Syntax outside this grammar can produce an experimental error (exit 2). Unsupported runtime combinations can still trap or return incorrect results. There is no general expression engine, object system, extension support, destructor handling, automatic cycle collection or complete number formatting. Dead slot indices remain allocated until the request ends. Do not run applications or untrusted scripts with this prototype.
 
 ## License
 
