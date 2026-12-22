@@ -73,6 +73,9 @@ closures/closure_055 closures/closure_056 closures/closure_bindTo_preserves_used
 closures/closure_bug66622 closures/closure_call_bind closures/closure_extra_args
 closures/closure_from_callable_lsb closures/closure_from_callable_non_static_statically
 closures/closure_get_current closures/closure_invoke_case_insensitive closures/closure_use_trailing_comma
+closures/closure_058 closures/gh8083 inheritance/bug63468
+first_class_callable/first_class_callable_014 first_class_callable/first_class_callable_dynamic
+first_class_callable/first_class_callable_optimization first_class_callable/gh18062
 '''.split()
 
 

@@ -26,6 +26,7 @@ priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
         if ch == '?' && i < source.len() && source.byte(i) == '>' {
             let rest = source[i+1..]
             if rest.contains("<?") { fail std.Malformed { at: line } }
+            tokens.push(Token { text: ";", line })
             let skip: u64 = if rest.starts_with("\r\n") { 2 } else if rest.starts_with("\n") { 1 } else { 0 }
             if rest.len() > skip {
                 tokens.push(Token { text: "?>", line })
@@ -47,8 +48,8 @@ priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
             while i < source.len() && source.byte(i) != '\n' { i += 1 }
             continue
         }
-        if i + 1 < source.len() && (ch == '.' || ch == '=' || ch == '!' || ch == '<') && source.byte(i) < 128 && source.byte(i+1) < 128 &&
-            (source[start..i+2] == "..." || source[start..i+2] == "===" || source[start..i+2] == "!==" || source[start..i+2] == "<=>") {
+        if i + 1 < source.len() && (ch == '.' || ch == '=' || ch == '!' || ch == '<' || ch == '?') && source.byte(i) < 128 && source.byte(i+1) < 128 &&
+            (source[start..i+2] == "..." || source[start..i+2] == "===" || source[start..i+2] == "!==" || source[start..i+2] == "<=>" || source[start..i+2] == "?->") {
             i += 2
         } else if i < source.len() && source.byte(i) < 128 && ch < 128 &&
             pairs.contains(source[start..i+1]) {
@@ -226,7 +227,8 @@ priv fn assignment(mut p: Parser) fails { std.Malformed } {
         return
     }
     let dst = path_of(mut p)?
-    if peek(p) == "->" || peek(p) == "(" || (peek(p) == ";" && dst.contains("/.")) {
+    if peek(p) == ";" && !dst.contains("/") { return }
+    if peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" || (peek(p) == ";" && dst.contains("/.")) {
         let _ = members(mut p, move dst)?
         return
     }
@@ -293,7 +295,8 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
             let slot = name_of(mut p)?
             if slot == "this" { fail std.Malformed { at: line } }
             let initial = if accept(mut p, "=") { scalar(mut p)? } else { "n" }
-            emit(mut p, line, ["static_local", move slot, move initial])
+            let name = p.names[variable(slot)].clone()
+            emit(mut p, line, ["static_local", move slot, move initial, move name])
             if !accept(mut p, ",") { break }
         }
     } else if accept(mut p, "return") {

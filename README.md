@@ -55,7 +55,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 ## How to read a result
 
-`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 238 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs and compare their return values and final counters against PHP. This is not a general PHPT runner.
+`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 245 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs and compare their return values and final counters against PHP. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 typed calls, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
 
@@ -65,18 +65,18 @@ Run `python3 exception_tests.py` for 60 combinations of control flow, catch type
 
 Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones and rebinding. Separate cases cover recursion, static locals, method scope, callback identity, errors and cleanup. The allocation suite runs 100 requests with a recursive closure and a shutdown callback that captures it.
 
-To see the gaps, run `python3 source_tests.py` with one of the flags below. All ten surveys exit nonzero. The matches are already in the 238 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
+To see the gaps, run `python3 source_tests.py` with one of the flags below. All ten surveys exit nonzero. The matches are already in the 245 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
-| `--survey-closures` | 39 | 31 | 62 | 3 |
+| `--survey-closures` | 41 | 29 | 62 | 3 |
 | `--survey-arrows` | 2 | 2 | 5 | 0 |
-| `--survey-callables` | 3 | 10 | 44 | 8 |
+| `--survey-callables` | 7 | 6 | 44 | 8 |
 | `--survey-try` | 26 | 19 | 24 | 11 |
 | `--survey-exceptions` | 19 | 14 | 54 | 7 |
 | `--survey-magic` | 26 | 51 | 73 | 7 |
 | `--survey-traits` | 39 | 27 | 117 | 33 |
-| `--survey-inheritance` | 14 | 14 | 36 | 6 |
+| `--survey-inheritance` | 15 | 13 | 36 | 6 |
 | `--survey-coercion` | 1 | 27 | 39 | 5 |
 | `--survey-unpack` | 3 | 4 | 6 | 0 |
 
@@ -154,7 +154,9 @@ The [expression parser](expressions.blood) accepts simple literals, nested array
 
 [Error handling](errors.blood) covers selected engine diagnostics, `trigger_error`, `error_reporting`, `@`, `error_get_last`, `error_clear_last`, and setting, getting and restoring error and exception handlers. Handlers can retain captured variables and object-method pairs. Shutdown callbacks take no arguments here. Some diagnostic ordering still differs from PHP.
 
-[Closures](closures.blood) support `use`, `use (&$x)`, arrow functions, scalar static locals, `Closure::getCurrent()`, selected forms of `bind`, `bindTo` and `call`, and first-class callables such as `$object->method(...)`. Try `$x = 1; $f = fn() => [$x, $GLOBALS['x']]; $x = 9; var_dump($f());`. The arrow captures `1` but reads `9` from the global table. Only literal string keys work for globals. Double-quoted strings support simple `$name` interpolation. Dynamic calls support user functions and selected forms of `strlen`, `count`, `strtolower` and `strtoupper`. Reflection, closure debug output, most internal callbacks, binding restrictions and invalid argument diagnostics remain incomplete.
+[Closures](closures.blood) support `use`, `use (&$x)`, arrow functions, scalar static locals, `Closure::getCurrent()`, selected forms of `bind`, `bindTo` and `call`, and first-class callables such as `$object->method(...)` and `$class::$method(...)`. Try `$x = 1; $f = fn() => [$x, $GLOBALS['x']]; $x = 9; var_dump($f());`. The arrow captures `1` but reads `9` from the global table. Only literal string keys work for globals. Double-quoted strings support simple `$name` interpolation.
+
+Dynamic calls support user functions and selected forms of `call_user_func`, `strlen`, `count`, `strtolower` and `strtoupper`. A null receiver in a `?->` chain skips argument evaluation. Direct [closure dumps](closure_debug.blood) show parameters, captures, receivers and static locals. `is_callable` accepts `callable_name: $name` for closures and strings. Reflection, nested debug views, most internal callbacks, binding restrictions and invalid argument diagnostics remain incomplete.
 
 Syntax outside this grammar can produce an experimental error (exit 2). Unsupported runtime combinations can still trap or return incorrect results. There is no extension support, automatic cycle collection or complete number formatting. Union type declarations, resources, generators and named arguments remain outside this subset. Dead slot indices remain allocated until the request ends. Do not run applications or untrusted scripts with this prototype.
 

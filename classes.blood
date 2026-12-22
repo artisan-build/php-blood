@@ -124,30 +124,46 @@ priv fn fetch_fields(mut p: Parser, line: u64, move path: str) -> str {
 priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
     let first = row(p)
     path = fetch_fields(mut p, first, move path)
-    while peek(p) == "->" || peek(p) == "(" {
+    let skips: Vec<u64> = []
+    while peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" {
         let line = row(p)
         let direct = peek(p) == "("
+        let qualified = peek(p) == "::"
+        if peek(p) == "?->" {
+            skips.push(p.code.len())
+            emit(mut p, line, ["skip_null", path.clone(), ""])
+        }
         if !direct { p.cursor += 1 }
-        if !direct && (is_variable(p) || peek(p) == "{") {
+        if !direct && (qualified || is_variable(p) || peek(p) == "{") {
             let receiver = temporary(mut p)
             emit(mut p, line, ["copy", receiver.clone(), move path])
             let slot = if accept(mut p, "{") {
                 let expr = expression(mut p)?
                 expect(mut p, "}")?
                 expr
-            } else { name_of(mut p)? }
+            } else if is_variable(p) { name_of(mut p)? } else {
+                let method = identifier(mut p)?
+                let tmp = temporary(mut p)
+                emit(mut p, line, ["set", tmp.clone(), "s${std.enc.hex_str(method)}"])
+                tmp
+            }
             path = temporary(mut p)
-            emit(mut p, line, ["first", ":$slot", path.clone(), move receiver])
+            emit(mut p, line, ["first", if qualified { "::$slot" } else { ":$slot" }, path.clone(), move receiver])
             if peek(p) != "(" { fail std.Malformed { at: line } }
             continue
         }
         let name = if direct { "__invoke" } else { identifier(mut p)? }
         if peek(p) != "(" { path = fetch_fields(mut p, line, "$path/.$name"); continue }
+        if !skips.is_empty() && p.tokens[p.cursor+1].text == "..." { fail std.Malformed { at: line } }
         let receiver = temporary(mut p)
         emit(mut p, line, ["copy", receiver.clone(), move path])
         path = temporary(mut p)
         let invoke = direct || std.text.eq_ignore_ascii_case(name, "__invoke")
         arguments(mut p, line, [if invoke { "callable" } else { "invoke" }, if invoke { "__invoke" } else { move name }, path.clone(), move receiver])?
+    }
+    for index in skips {
+        p.code[index].words[2] = path.clone()
+        patch_here(mut p, index)
     }
     path
 }

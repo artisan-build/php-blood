@@ -260,6 +260,12 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         let next = pc+1
         if op == "class" { validate_class(code, pc, mut out); next = ins.target }
         else if op == "function" || op == "lambda" { next = ins.target }
+        else if op == "skip_null" {
+            if read_value(h, ins.words[1], mut out) == Value.Null {
+                write_slot(mut h, ins.words[2], .Null, mut out)
+                next = ins.target
+            }
+        }
         else if op == "static_local" { static_local(mut h, pc, ins.words) }
         else if op == "invoke" && ins.words[1] == "Closure::getCurrent" && ins.words.len() == 4 {
             if h.vars[27] == 0 { out.fatal = "Error: Current function is not a closure" }
@@ -277,6 +283,12 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         else if op == "is_callable" {
             let v = read_value(h, ins.words[2], mut out)
             let valid = callable_value(h, code, v)
+            if ins.words.len() == 4 {
+                let name = if v is .Object(id) && h.tables[id].closure is .Some(b) { closure_name(code, b) }
+                    else if v is .Binary(_) { binary_text(v) }
+                    else { out.unsupported = true; break }
+                write_slot(mut h, ins.words[3], .Binary(std.bytes.of_str(name)), mut out)
+            }
             write_slot(mut h, ins.words[1], .Bool(valid), mut out)
         }
         else if op == "jump" { next = transfer(mut h, code, .Jump(ins.target), "", mut out) }
@@ -332,7 +344,10 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             if v is .Object(id) {
                 let owner = h.tables[id].lineage[0].clone()
                 let target = implementation(code, owner, "__debugInfo")
-                if target < code.len() { next = hook_frame(mut h, code, pc, target, v, owner, .Debug, [], mut out) }
+                if h.tables[id].closure is .Some(b) {
+                    let info = b.clone()
+                    display_closure(mut h, code, id, info, op == "dump", mut out)
+                } else if target < code.len() { next = hook_frame(mut h, code, pc, target, v, owner, .Debug, [], mut out) }
                 else { execute(mut h, ins.words, mut out) }
             } else { execute(mut h, ins.words, mut out) }
         }

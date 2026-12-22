@@ -47,6 +47,24 @@ if __name__ == '__main__':
         class A {static function who(){return static::class;} function __invoke($n){return $n+1;}}
         class B extends A {} $x=new B; $y=$x(...); $z=B::who(...);
         var_dump($y(4),$z(),is_callable($x),is_callable([$x,'missing']),call_user_func([$x,'who']));''')
+    compare_source('class and object callbacks see different private methods', b'''<?php
+        class A {private static function f(){echo 'a';} function run(){
+            $this->f(); B::f();call_user_func(['B','f']);['B','f']();B::f(...)();
+            call_user_func([$this,'f']); $this->f(...)();}}
+        class B extends A {public static function f(){echo 'b';}} (new B)->run();''', b'abbbbaa')
+    compare_source('dynamic class and method are resolved at acquisition', b'''<?php
+        class A {static function f(){echo 'A';}} class B {static function g(){echo 'B';}}
+        $class='A';$method='f';$f=$class::$method(...);$class='B';$method='g';$f();$class::$method();''', b'AB')
+    compare_source('nullsafe chain skips acquisition and argument side effects', b'''<?php
+        class A {public $v=4; function take($x){return $this;}}
+        $n=1;foreach([null,new A,null] as $x){var_dump($x?->take($n++)->v,$n);}''')
+    compare_source('debug view before and after a call', b'''<?php
+        $x=2;$y=3;$f=function(&$a,$b=1)use(&$x,$y){static $count=4;$count++;$x++;};
+        var_dump($f);$f($y);var_dump($f);unset($x);print_r($f);''')
+    compare_source('method, builtin and magic callback names', b'''<?php
+        class A {function m($x){} function __call($n,$args){}}
+        $a=new A;var_dump($a->m(...),$a->missing(...),count(...),strlen(...));
+        $f=fn()=>1;var_dump(is_callable($f,false,$name),$name);''')
     compare_source('reference argument and returned alias', b'''<?php
         function bump(&$n){$n++;} $inc=bump(...); $x=2; $inc($x);
         $f=function &() use (&$x){return $x;}; $alias=&$f(); $alias++; echo $x;''', b'4')

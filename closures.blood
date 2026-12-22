@@ -146,7 +146,7 @@ priv fn resolve_callable(h: Heap, code: Vec<Instruction>, input: Value, mut out:
         let b = binding(callback_at(code, name))
         if b.target == code.len() {
             let lower = std.text.ascii_lower_str(name)
-            if lower == "strlen" || lower == "strtoupper" || lower == "strtolower" || lower == "count" { b.builtin = lower.clone() }
+            if lower == "strlen" || lower == "strtoupper" || lower == "strtolower" || lower == "count" || lower == "call_user_func" { b.builtin = lower.clone() }
             else { out.fatal = "Error: Call to undefined function $name()" }
         }
         return b
@@ -178,6 +178,10 @@ priv fn first_class(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
         let source = closure_source(h, v)
         if source is .Object(id) && h.tables[id].closure is .Some(_) { return source }
         resolve_callable(h, code, v, mut out)
+    } else if w[1].starts_with("::") {
+        let method = read_value(h, w[1][2..], mut out)
+        let owner = if v is .Object(id) { h.tables[id].lineage[0].clone() } else { binary_text(v) }
+        resolve_method(h, code, .Null, "$owner::${binary_text(method)}", mut out)
     } else if w[1].starts_with(":") {
         let method = read_value(h, w[1][1..], mut out)
         resolve_method(h, code, v, binary_text(method), mut out)
@@ -189,6 +193,7 @@ priv fn first_class(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
         out.fatal = "TypeError: Failed to create closure from callable: function \"${binary_text(v)}\" not found or invalid function name"
     }
     if !out.fatal.is_empty() { return .Null }
+    if b.target >= code.len() && b.builtin.is_empty() { out.unsupported = true; return .Null }
     closure_object(mut h, move b)
 }
 
@@ -285,7 +290,14 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     let source = closure_source(h, input)
     let b = resolve_callable(h, code, source, mut out)
     if !out.fatal.is_empty() { return pc+1 }
-    if w[0] == "invoke" && w[1] == "call" {
+    if b.builtin == "call_user_func" {
+        if w.len() < 5 { out.unsupported = true; return pc }
+        let callback = read_value(h, w[4], mut out)
+        source = closure_source(h, callback)
+        b = resolve_callable(h, code, source, mut out)
+        if !out.fatal.is_empty() { return pc+1 }
+        call.words[0] = "bound_call"
+    } else if w[0] == "invoke" && w[1] == "call" {
         if w.len() < 5 { out.unsupported = true; return pc }
         let receiver = read_value(h, w[4], mut out)
         if !rebind(h, code, mut b, receiver, receiver, mut out) {
@@ -294,15 +306,15 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         }
         call.words[0] = "bound_call"
     } else { call.words[0] = "callable" }
+    let offset = argument_offset(call.words)
     if !b.builtin.is_empty() {
-        if w.len() != 5 { out.unsupported = true; return pc }
-        let arg = read_value(h, w[4], mut out)
+        if w.len() != offset+1 { out.unsupported = true; return pc }
+        let arg = read_value(h, w[offset], mut out)
         let result = internal_call(h, b.builtin, arg, mut out)
         write_slot(mut h, w[2], move result, mut out)
         return pc+1
     }
     if b.target >= code.len() { out.unsupported = true; return pc }
-    let offset = argument_offset(call.words)
     if !b.magic.is_empty() {
         let list = allocate(mut h)
         for i in offset..w.len() {
