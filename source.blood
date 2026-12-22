@@ -1,0 +1,230 @@
+namespace php_blood
+
+// Compile the supported PHP subset before executing any of it. Unsupported
+// syntax is a frontend error, never a request to fall back to the PHP CLI.
+priv struct Token { text: str, line: u64 }
+priv struct Instruction { words: Vec<str>, line: u64 }
+priv struct Parser {
+    tokens: Vec<Token>, cursor: u64, names: Vec<str>, code: Vec<Instruction>,
+    function: str, local: str, body: Vec<Instruction>
+}
+
+priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
+    if !source.starts_with("<?php") || source.len() <= 5 || !std.text.is_ascii_space(source.byte(5)) {
+        fail std.Malformed { at: 1 }
+    }
+    let tokens: Vec<Token> = []
+    let line: u64 = 1
+    let i: u64 = 5
+    while i < source.len() {
+        let start = i
+        let ch = source.byte(i)
+        i += 1
+        if ch == '\n' { line += 1; continue }
+        if std.text.is_ascii_space(ch) { continue }
+        if ch == '?' && i < source.len() && source.byte(i) == '>' {
+            let rest = source[i+1..]
+            if !rest.is_empty() && rest != "\n" && rest != "\r\n" { fail std.Malformed { at: line } }
+            break
+        }
+        if ch == '#' || (ch == '/' && i < source.len() && source.byte(i) == '/') {
+            while i < source.len() && source.byte(i) != '\n' { i += 1 }
+            continue
+        }
+        if ch == 39 || ch == 34 {
+            while i < source.len() && source.byte(i) != ch {
+                let b = source.byte(i)
+                if b == '\\' || b == '\n' || (ch == 34 && b == 36) { fail std.Malformed { at: line } }
+                i += 1
+            }
+            if i == source.len() { fail std.Malformed { at: line } }
+            i += 1
+        } else if std.text.is_ascii_alpha(ch) || ch == '_' || ch == 36 {
+            while i < source.len() && (std.text.is_ascii_alnum(source.byte(i)) || source.byte(i) == '_') { i += 1 }
+        } else if std.text.is_ascii_digit(ch) || ch == '-' {
+            while i < source.len() && (std.text.is_ascii_digit(source.byte(i)) || source.byte(i) == '.') { i += 1 }
+        } else if ch > 127 { fail std.Malformed { at: line } }
+        tokens.push(Token { text: source[start..i].clone(), line })
+    }
+    tokens.push(Token { text: "", line })
+    tokens
+}
+
+priv fn peek(p: Parser) -> view str { p.tokens[p.cursor].text }
+priv fn row(p: Parser) -> u64 { p.tokens[p.cursor].line }
+
+priv fn accept(mut p: Parser, text: str) -> bool {
+    if peek(p) != text { return false }
+    p.cursor += 1
+    true
+}
+
+priv fn expect(mut p: Parser, text: str) fails { std.Malformed } {
+    if !accept(mut p, text) { fail std.Malformed { at: row(p) } }
+}
+
+priv fn take_token(mut p: Parser) -> str fails { std.Malformed } {
+    if peek(p).is_empty() { fail std.Malformed { at: row(p) } }
+    let token = peek(p).to_owned()
+    p.cursor += 1
+    token
+}
+
+priv fn scalar(mut p: Parser) -> str fails { std.Malformed } {
+    let line = row(p)
+    let token = take_token(mut p)?
+    if token == "true" { return "t" }
+    if token == "false" { return "f" }
+    if token == "null" { return "n" }
+    if token == "hex2bin" {
+        expect(mut p, "(")?
+        let raw = take_token(mut p)?
+        expect(mut p, ")")?
+        if raw.byte(0) != 39 && raw.byte(0) != 34 { fail std.Malformed { at: line } }
+        let bytes = std.enc.hex_decode_vec(raw[1..raw.len()-1]) catch { _ => fail std.Malformed { at: line } }
+        return "s${std.enc.hex_str(bytes)}"
+    }
+    if token.byte(0) == 39 || token.byte(0) == 34 {
+        return "s${std.enc.hex_str(token[1..token.len()-1])}"
+    }
+    if token.contains(".") {
+        let number = std.num.parse_f64(token) catch { _ => fail std.Malformed { at: line } }
+        if number != number { fail std.Malformed { at: line } }
+        return "d$token"
+    }
+    let n = std.num.parse_i64(token) catch { _ => fail std.Malformed { at: line } }
+    if "$n" != token { fail std.Malformed { at: line } }
+    "i$token"
+}
+
+priv fn name_of(mut p: Parser) -> str fails { std.Malformed } {
+    let token = take_token(mut p)?
+    if token.len() < 2 || token.byte(0) != 36 || std.text.is_ascii_digit(token.byte(1)) {
+        fail std.Malformed { at: row(p) }
+    }
+    if !p.local.is_empty() {
+        if token != p.local { fail std.Malformed { at: row(p) } }
+        return "g"
+    }
+    let slots = "abcdef"
+    for i in 0..p.names.len() {
+        if token == p.names[i] { return slots[i..i+1].clone() }
+    }
+    let i = p.names.len()
+    if i == slots.len() { fail std.Malformed { at: row(p) } }
+    p.names.push(move token)
+    slots[i..i+1].clone()
+}
+
+priv fn path_of(mut p: Parser) -> str fails { std.Malformed } {
+    let path = name_of(mut p)?
+    while accept(mut p, "[") {
+        if accept(mut p, "]") { path.push("/+"); break }
+        let key = scalar(mut p)?
+        expect(mut p, "]")?
+        path.push("/$key")
+    }
+    path
+}
+
+priv fn emit(mut p: Parser, line: u64, move words: Vec<str>) {
+    let op = Instruction { words: move words, line }
+    if p.local.is_empty() { p.code.push(move op) } else { p.body.push(move op) }
+}
+
+priv fn statement(mut p: Parser) fails { std.Malformed } {
+    let line = row(p)
+    if accept(mut p, "foreach") {
+        expect(mut p, "(")?
+        let src = name_of(mut p)?
+        expect(mut p, "as")?
+        let op = if accept(mut p, "&") { "refs" } else { "values" }
+        let dst = name_of(mut p)?
+        expect(mut p, ")")?
+        expect(mut p, "{")?
+        expect(mut p, "}")?
+        emit(mut p, line, [move op, move src, move dst])
+        return
+    }
+    if accept(mut p, "unset") {
+        expect(mut p, "(")?
+        loop {
+            let dst = path_of(mut p)?
+            emit(mut p, line, ["unset", move dst])
+            if !accept(mut p, ",") { break }
+        }
+        expect(mut p, ")")?
+    } else if accept(mut p, "print_r") {
+        expect(mut p, "(")?
+        let path = path_of(mut p)?
+        expect(mut p, ")")?
+        emit(mut p, line, ["print_r", move path])
+    } else if accept(mut p, "var_dump") {
+        expect(mut p, "(")?
+        loop {
+            let keys = accept(mut p, "array_keys")
+            if keys { expect(mut p, "(")? }
+            let path = path_of(mut p)?
+            if keys { expect(mut p, ")")? }
+            emit(mut p, line, [if keys { "dump_keys" } else { "dump" }, move path])
+            if !accept(mut p, ",") { break }
+        }
+        expect(mut p, ")")?
+    } else {
+        let dst = path_of(mut p)?
+        expect(mut p, "=")?
+        let long_array = accept(mut p, "array")
+        if long_array || accept(mut p, "[") {
+            if long_array { expect(mut p, "(")? }
+            let close = if long_array { ")" } else { "]" }
+            emit(mut p, line, ["array", dst.clone()])
+            while !accept(mut p, close) {
+                if dst.ends_with("/+") { fail std.Malformed { at: line } }
+                let item = scalar(mut p)?
+                emit(mut p, line, ["set", "$dst/+", move item])
+                if !accept(mut p, ",") { expect(mut p, close)?; break }
+            }
+        } else if !p.function.is_empty() && peek(p) == p.function && p.local.is_empty() {
+            p.cursor += 1
+            expect(mut p, "(")?
+            expect(mut p, ")")?
+            for ins in p.body { p.code.push(ins.clone()) }
+            emit(mut p, line, ["return", move dst, "g"])
+        } else if accept(mut p, "&") {
+            let src = path_of(mut p)?
+            emit(mut p, line, ["ref", move dst, move src])
+        } else if !peek(p).is_empty() && peek(p).byte(0) == 36 {
+            let src = path_of(mut p)?
+            emit(mut p, line, ["copy", move dst, move src])
+        } else {
+            let item = scalar(mut p)?
+            emit(mut p, line, ["set", move dst, move item])
+        }
+    }
+    expect(mut p, ";")?
+}
+
+priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
+    let p = Parser { tokens: lex(source)?, cursor: 0, names: [], code: [], function: "", local: "", body: [] }
+    while !peek(p).is_empty() {
+        if accept(mut p, ";") { continue }
+        if accept(mut p, "function") {
+            if !p.function.is_empty() { fail std.Malformed { at: row(p) } }
+            expect(mut p, "&")?
+            let name = take_token(mut p)?
+            p.function = move name
+            expect(mut p, "(")?
+            expect(mut p, ")")?
+            expect(mut p, "{")?
+            let local = peek(p).to_owned()
+            p.local = move local
+            while !accept(mut p, "return") { statement(mut p)? }
+            let returned = name_of(mut p)?
+            if returned != "g" { fail std.Malformed { at: row(p) } }
+            expect(mut p, ";")?
+            expect(mut p, "}")?
+            p.local = ""
+        } else { statement(mut p)? }
+    }
+    move p.code
+}

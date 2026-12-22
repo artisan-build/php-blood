@@ -19,14 +19,18 @@ setup:
 	cd $(TOOLS)/php-8.5.7 && ./configure --disable-all --enable-cli --disable-cgi --disable-phpdbg CFLAGS=-O0 && $(MAKE) -j2 sapi/cli/php
 test: check build
 	python3 harness.py
+	python3 harness.py --php
+	python3 source_tests.py
 	python3 regressions.py
 allocations:
 	mkdir -p $(TOOLS)/alloc-test
-	cp heap.blood main.blood audit.blood $(TOOLS)/alloc-test/
+	cp heap.blood main.blood audit.blood source.blood dump.blood $(TOOLS)/alloc-test/
 	cp tests/package.blood.in $(TOOLS)/alloc-test/package.blood
 	cp tests/alloc.blood.in $(TOOLS)/alloc-test/alloc_tests.blood
 	cd $(TOOLS)/alloc-test && BLOOD_NO_VERDICT_CACHE=1 $(abspath $(BLOOD)) test --asan --timeout 90
 verify: check build allocations
 	python3 harness.py all
+	python3 harness.py --php all
+	python3 source_tests.py
 	python3 regressions.py
 	python3 stress.py

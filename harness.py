@@ -36,9 +36,11 @@ def path(text):
     return '$' + name + ''.join(f'[{literal(k)}]' for k in keys)
 
 
-def translate(line):
+def translate(line, source_mode=False):
     op, dst, *args = line.split()
     x = path(dst)
+    if source_mode and op in ('keys', 'show'):
+        return f'var_dump(array_keys({x}));' if op == 'keys' else f'var_dump({x});'
     if op == 'set':
         return f'{x} = {literal(args[0])};'
     y = path(args[0]) if args else ''
@@ -78,16 +80,22 @@ def controls():
             raise RuntimeError('Comparator accepted a negative control')
 
 
-def check(name, ops, mode, explain=False):
-    source = ('\n'.join([HEADER, *map(translate, ops)]) + '\n').encode()
-    stream = ('\n'.join([mode, *ops]) + '\n').encode()
+def check(name, ops, mode, explain=False, source_mode=False):
+    statements = [translate(op, source_mode) for op in ops]
+    source = ('\n'.join(['<?php' if source_mode else HEADER, *statements]) + '\n').encode()
+    stream = source if source_mode else ('\n'.join([mode, *ops]) + '\n').encode()
+    candidate = ['./php_blood']
+    if source_mode:
+        candidate.append('--php')
+        if mode == 'inline':
+            candidate.append('--inline')
     cmd = [PHP, *FLAGS, '-d', 'display_errors=' + ('1' if mode == 'inline' else 'stderr')]
     oracle = run(cmd, source)
-    actual = run(['./php_blood'], stream)
+    actual = run(candidate, stream)
     if explain:
         print(f'{name} ({mode})  instruction             PHP')
         for line, op in enumerate(ops, 2):
-            print(f'{line:3}  {op:<30} {translate(op)}')
+            print(f'{line:3}  {op:<30} {statements[line-2]}')
         print('        status, stdout, stderr')
         print('PHP    ', oracle)
         print('Blood  ', actual)
@@ -95,7 +103,7 @@ def check(name, ops, mode, explain=False):
     if oracle != run(cmd, source):
         status = 'unstable-oracle'
     if status != 'pass':
-        folder = Path('results', name, mode)
+        folder = Path('results', 'source' if source_mode else 'runtime', name, mode)
         folder.mkdir(parents=True, exist_ok=True)
         for field, left, right in zip(('stdout', 'stderr'), oracle[1:], actual[1:]):
             if left != right:
@@ -141,7 +149,9 @@ def environment():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('selection', nargs='?', default='curated', help='curated, dev, holdout, all or one ID')
-    selection = parser.parse_args().selection
+    parser.add_argument('--php', action='store_true', help='send the same PHP source to both processes')
+    args = parser.parse_args()
+    selection = args.selection
     controls()
     if run([PHP, *FLAGS, '-r', 'echo PHP_VERSION, ":", PHP_INT_SIZE;'], b'') != (0, b'8.5.7:8', b''):
         raise SystemExit('Requires 64-bit PHP 8.5.7 CLI')
@@ -150,14 +160,16 @@ def main():
     for group, name, ops in corpus():
         if selection not in ('all', group, name):
             continue
-        status, diagnostics = check(name, ops, 'stderr', selection == name)
+        status, diagnostics = check(name, ops, 'stderr', selection == name, args.php)
         if status == 'pass' and diagnostics:
-            status, _ = check(name, ops, 'inline', selection == name)
+            status, _ = check(name, ops, 'inline', selection == name, args.php)
         results[name] = status
     if not results:
         raise SystemExit('Unknown selection')
     if metadata != environment():
         raise SystemExit('Toolchain or configuration changed during the run')
+    if args.php:
+        selection = 'source-' + selection
     Path('results').mkdir(exist_ok=True)
     Path('results', selection + '.environment.json').write_text(json.dumps(metadata, indent=2))
     Path('results', selection + '.json').write_text(json.dumps(results, indent=2))
