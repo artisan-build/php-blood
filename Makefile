@@ -4,7 +4,7 @@ PHP ?= $(TOOLS)/php-8.5.7/sapi/cli/php
 export BLOOD_CC ?= clang-19
 export PHP BLOOD
 
-.PHONY: build check setup test verify
+.PHONY: build check setup test verify allocations
 build:
 	echo '64eca06fd298496edcc7b99600f6f7dbee20939b64cfa46b2c255155e76c573d  $(BLOOD)' | sha256sum -c -
 	$(BLOOD) build
@@ -20,7 +20,13 @@ setup:
 test: check build
 	python3 harness.py
 	python3 regressions.py
-verify: check build
+allocations:
+	mkdir -p $(TOOLS)/alloc-test
+	cp heap.blood main.blood audit.blood $(TOOLS)/alloc-test/
+	cp tests/package.blood.in $(TOOLS)/alloc-test/package.blood
+	cp tests/alloc.blood.in $(TOOLS)/alloc-test/alloc_tests.blood
+	cd $(TOOLS)/alloc-test && BLOOD_NO_VERDICT_CACHE=1 $(abspath $(BLOOD)) test --asan --timeout 90
+verify: check build allocations
 	python3 harness.py all
 	python3 regressions.py
 	python3 stress.py

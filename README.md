@@ -27,7 +27,8 @@ make setup
 make test                     # native checks and 100 curated comparisons
 python3 harness.py L01        # one case
 python3 harness.py order-0017 # one deterministic generated case
-make verify                   # all 10,100 comparisons and request stress
+make allocations              # check live bytes at each reset with AddressSanitizer
+make verify                   # all comparisons, allocation checks and RSS stress
 ```
 
 To see what Blood actually executes, run this after building:

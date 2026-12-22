@@ -1,0 +1,28 @@
+namespace php_blood
+
+priv extern service Allocator {
+    fn live() -> u64 = "__sanitizer_get_current_allocated_bytes"
+}
+
+priv fn request(lines: Vec<str>) needs { Allocator } {
+    let before = Allocator.live()
+    let result = run(lines)
+    assert Allocator.live() > before
+    assert !result.data.is_empty() && result.errors.is_empty()
+}
+
+test "cycles return to the original allocation count" {
+    let text = "stderr\n"
+    for _ in 0..12 {
+        text.push("array a\narray b\nref a/+ b\nref b/+ a\nkeys a\nkeys b\nunset a\nunset b\n")
+    }
+    let lines = text.lines()
+    provide { Allocator } {
+        let baseline = Allocator.live()
+        for _ in 0..11000 {
+            request(lines)
+            let after = Allocator.live()
+            assert after == baseline
+        }
+    }
+}
