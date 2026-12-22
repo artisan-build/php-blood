@@ -76,7 +76,7 @@ priv fn observe(mut out: std.bytes.Bytes, v: Value) {
 
 priv fn variable(s: str) -> u64 {
     if s == "this" { return 26 }
-    if s.byte(0) == '@' { return 27 + (std.num.parse_u64_radix(s[1..], 10) ?? 0) }
+    if s.byte(0) == '@' { return 28 + (std.num.parse_u64_radix(s[1..], 10) ?? 0) }
     (s.byte(0) - 'a').to_u64()
 }
 
@@ -226,10 +226,10 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         return
     }
     if op == "ref" {
-        let .Some(src) = destination(mut h, words[2], false, mut out) else { assert false; return }
+        let .Some(src) = destination(mut h, words[2], false, mut out) else { assert !out.fatal.is_empty(); return }
         let target = lookup(h, src)
         h.cells[target].reference = true
-        let .Some(p) = destination(mut h, path, false, mut out) else { assert false; return }
+        let .Some(p) = destination(mut h, path, false, mut out) else { assert !out.fatal.is_empty(); return }
         bind(mut h, p, target)
         return
     }
@@ -305,7 +305,11 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
     }
     // Keep the RHS alive across writes that may separate its own array.
     retain(mut h, v)
-    let .Some(p) = destination(mut h, path, false, mut out) else { assert false; return }
+    let .Some(p) = destination(mut h, path, false, mut out) else {
+        drop_value(mut h, v)
+        assert !out.fatal.is_empty()
+        return
+    }
     let c = lookup(h, p)
     if p is .Item { table, index } && h.tables[table].handle != 0 {
         let field = h.tables[table].fields[index].clone()

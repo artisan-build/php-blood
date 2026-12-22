@@ -127,12 +127,14 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     let owner = if class_index == std.u64.MAX { "" } else { p.code[class_index].words[1].clone() }
     let line = row(p)
     let by_ref = accept(mut p, "&")
-    let name = if access == "closure" { "{closure:${p.code.len()}}" } else { identifier(mut p)? }
+    let lambda = access == "function" || access == "fn"
+    let name = if lambda { "{closure:${p.context}:$line}" } else { identifier(mut p)? }
     let constructor = !owner.is_empty() && std.text.eq_ignore_ascii_case(name, "__construct")
     let promoted: Vec<str> = []
     if !owner.is_empty() && by_ref { fail std.Malformed { at: line } }
     let globals = std.mem.take(mut p.names)
     let header: Vec<str> = ["function", move name, if by_ref { "ref" } else { "copy" }, ""]
+    if lambda { header[0] = "lambda" }
     if !owner.is_empty() {
         header[0] = "method"
         let full = "$owner::${header[1]}"
@@ -159,6 +161,17 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         header.push(move hint)
         if !accept(mut p, ",") { expect(mut p, ")")?; break }
     }
+    let params = p.names.len()
+    let refs: Vec<bool> = []
+    if access == "function" && accept(mut p, "use") {
+        expect(mut p, "(")?
+        while !accept(mut p, ")") {
+            refs.push(accept(mut p, "&"))
+            let slot = name_of(mut p)?
+            if variable(slot)+1 != params+refs.len() || slot == "this" { fail std.Malformed { at: line } }
+            if !accept(mut p, ",") { expect(mut p, ")")?; break }
+        }
+    }
     if accept(mut p, ":") {
         if by_ref { fail std.Malformed { at: line } }
         header[3] = type_hint(mut p)?
@@ -175,13 +188,35 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         let param = p.names[variable(slot)].clone()
         emit(mut p, line, ["copy", "this/.${param[1..]}", slot.clone()])
     }
-    expect(mut p, "{")?
-    while peek(p) != "}" { statement(mut p)? }
-    let end = row(p)
-    expect(mut p, "}")?
-    emit(mut p, end, ["leave", ""])
+    let context = std.mem.take(mut p.context)
+    p.context = "${p.code[start].words[1]}()"
+    if access == "fn" {
+        expect(mut p, "=>")?
+        let result = expression(mut p)?
+        emit(mut p, line, ["leave", move result])
+        while params+refs.len() < p.names.len() { refs.push(false) }
+    } else {
+        expect(mut p, "{")?
+        while peek(p) != "}" { statement(mut p)? }
+        let end = row(p)
+        expect(mut p, "}")?
+        emit(mut p, end, ["leave", ""])
+    }
+    p.context = move context
     patch_here(mut p, start)
+    let inner = std.mem.take(mut p.names)
     p.names = move globals
+    if lambda {
+        let words: Vec<str> = ["capture", "", ""]
+        for i in 0..refs.len() {
+            let name = inner[params+i].clone()
+            let outer = slot_for(mut p, name.clone())?
+            words.push(move outer)
+            words.push(if refs[i] { "ref" } else if access == "fn" { "implicit" } else { "copy" })
+            words.push(move name)
+        }
+        p.code.push(Instruction { words: move words, line, target: start })
+    }
 }
 
 // Resolve forward calls before any output, including calls in untaken branches.

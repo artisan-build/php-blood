@@ -43,6 +43,7 @@ priv fn advance_iterator(mut h: Heap, words: Vec<str>, mut out: Output) -> bool 
     let root = h.vars[variable(words[1])]
     let cursor = h.vars[variable(words[2])]
     let .Int(n) = h.cells[cursor].value else { assert false; return false }
+    if h.cells[root].value is .Object(obj) && h.tables[obj].closure is .Some(_) { return false }
     let .Array(src) = h.cells[root].value else { out.unsupported = true; return false }
     let by_ref = words[0] == "next_ref"
     let id = if by_ref { writable(mut h, root) } else { src }
@@ -61,13 +62,14 @@ priv fn advance_iterator(mut h: Heap, words: Vec<str>, mut out: Output) -> bool 
     false
 }
 
-priv fn enter_frame(mut h: Heap, caller: u64, call: Instruction, target: u64, header: Vec<str>, mut out: Output) {
+priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Instruction, target: u64, mut out: Output) {
+    let header = code[target].words
     let locals = slots()
     let strict = h.strict
-    let offset: u64 = if header[0] == "function" { 3 } else { 4 }
+    let offset = argument_offset(call.words)
     let scope = ""
     let called = ""
-    if offset == 4 {
+    if call.words[0] == "invoke" || call.words[0] == "construct" {
         let receiver = h.cells[h.vars[variable(call.words[3])]].value.clone()
         let qualifier = call.words[1].split("::")
         if header[0] == "static_method" && qualifier.len() == 2 {
@@ -95,7 +97,9 @@ priv fn enter_frame(mut h: Heap, caller: u64, call: Instruction, target: u64, he
             let v = h.cells[c].value.clone()
             if v == Value.Null && header[5+3*i] == "n" { continue }
             let kind = if hint == "self" { scope.clone() } else { hint.clone() }
-            let coerced = declared_value(mut h, v, kind, strict, mut out)
+            let coerced = if kind == "callable" || kind == "?callable" {
+                if callable_value(h, code, v) || (kind == "?callable" && v == Value.Null) { v.clone() } else { Value.Undefined }
+            } else { declared_value(mut h, v, kind, strict, mut out) }
             if coerced == Value.Undefined {
                 let param = header[4+3*i].replace("&", "")
                 out.fatal = "TypeError: ${header[1]}(): Argument #${i+1} ($param) must be of type $kind, ${given_type(h, v)} given, called in Standard input code on line ${call.line}"
@@ -112,7 +116,7 @@ priv fn enter_frame(mut h: Heap, caller: u64, call: Instruction, target: u64, he
 
 priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool, mut out: Output) -> u64 {
     let caller = h.frames[h.frames.len()-1].caller
-    let result = if caller < code.len() && code[caller].words[0] == "call_ref" && !src.is_empty() {
+    let result = if caller < code.len() && (code[caller].words[0] == "call_ref" || code[caller].words[0] == "callable_ref") && !src.is_empty() {
         let .Some(place) = destination(mut h, src, false, mut out) else { assert false; return 0 }
         let c = lookup(h, place)
         h.cells[c].owners += 1
@@ -123,7 +127,10 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         let header = code[h.frames[h.frames.len()-1].target].words
         let hint = if header[3].is_empty() && std.text.ascii_lower_str(header[1]).ends_with("::__tostring") { "string" } else { header[3].clone() }
         let kind = class_name(h, code, hint)
-        let result_value = if hint == "void" && src.is_empty() { Value.Null } else { declared_value(mut h, value, kind, strict, mut out) }
+        let result_value = if hint == "void" && src.is_empty() { Value.Null }
+            else if kind == "callable" || kind == "?callable" {
+                if callable_value(h, code, value) || (kind == "?callable" && value == Value.Null) { value.clone() } else { Value.Undefined }
+            } else { declared_value(mut h, value, kind, strict, mut out) }
         if result_value == Value.Undefined || (src.is_empty() && !hint.is_empty() && hint != "void") {
             let got = if src.is_empty() { "none" } else { given_type(h, value) }
             out.fatal = "TypeError: ${header[1]}(): Return value must be of type $hint, $got returned"
@@ -156,8 +163,8 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         release(mut h, result)
         return caller
     }
-    if frame.resume is .Handled { index, name } {
-        if out.exceptions.len() == index+1 && out.exceptions[index].name.is_empty() { out.exceptions[index].name = name.clone() }
+    if frame.resume is .Handled { index, root } {
+        if out.exceptions.len() == index+1 && out.exceptions[index].root == 0 { out.exceptions[index].root = root }
         release(mut h, result)
         return caller
     }
@@ -252,7 +259,26 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         if steps > 100000 { return false }
         let next = pc+1
         if op == "class" { validate_class(code, pc, mut out); next = ins.target }
-        else if op == "function" { next = ins.target }
+        else if op == "function" || op == "lambda" { next = ins.target }
+        else if op == "static_local" { static_local(mut h, pc, ins.words) }
+        else if op == "invoke" && ins.words[1] == "Closure::getCurrent" && ins.words.len() == 4 {
+            if h.vars[27] == 0 { out.fatal = "Error: Current function is not a closure" }
+            else {
+                let current = h.cells[h.vars[27]].value.clone()
+                write_slot(mut h, ins.words[2], move current, mut out)
+            }
+        } else if op == "capture" {
+            let value = capture(mut h, ins, mut out)
+            write_slot(mut h, ins.words[1], move value, mut out)
+        } else if op == "first" || (op == "invoke" && ins.words[1] == "Closure::fromCallable") {
+            let value = first_class(mut h, code, ins.words, mut out)
+            write_slot(mut h, ins.words[2], move value, mut out)
+        } else if op == "dynamic_arg" { dynamic_argument(mut h, code, ins, mut out) }
+        else if op == "is_callable" {
+            let v = read_value(h, ins.words[2], mut out)
+            let valid = callable_value(h, code, v)
+            write_slot(mut h, ins.words[1], .Bool(valid), mut out)
+        }
         else if op == "jump" { next = transfer(mut h, code, .Jump(ins.target), "", mut out) }
         else if op == "try" { push_region(mut h, code, pc, out.suppression) }
         else if op == "check_var" {
@@ -277,6 +303,20 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             write_slot(mut h, ins.words[2], move value, mut out)
         }
         else if op == "html" { out.data.push_str(ins.words[1]) }
+        else if op == "called_class" {
+            if h.frames.is_empty() || h.frames[h.frames.len()-1].called.is_empty() {
+                out.fatal = "Error: get_called_class() must be called from within a class"
+            } else {
+                let name = h.frames[h.frames.len()-1].called.clone()
+                write_slot(mut h, ins.words[1], .Binary(std.bytes.of_str(name)), mut out)
+            }
+        }
+        else if op == "global_read" {
+            let cell = if h.frames.is_empty() { h.vars[ins.target] } else { h.frames[0].vars[ins.target] }
+            if cell == 0 { diagnose(mut out, "Warning: Undefined global variable ${ins.words[1]}") }
+            let value = if cell == 0 { Value.Null } else { h.cells[cell].value.clone() }
+            write_slot(mut h, ins.words[2], move value, mut out)
+        }
         else if op == "global_write" {
             let value = read_value(h, ins.words[2], mut out)
             let slot = ins.target
@@ -335,7 +375,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let full = if ins.words.len() == 4 { ins.words[3].clone() } else if h.frames.is_empty() { "" } else { code[h.frames[h.frames.len()-1].target].words[1].clone() }
             let parts = full.split("::")
             let name = if ins.words[2] == "__TRAIT__" { if ins.words.len() == 4 { parts[0].clone() } else { "" } }
-                else if ins.words[2] == "__CLASS__" { scope_of(h) } else if ins.words[2] == "__FUNCTION__" { parts[parts.len()-1].clone() } else { full.clone() }
+                else if ins.words[2] == "__CLASS__" { scope_of(h) } else if ins.words[2] == "__FUNCTION__" && !full.starts_with("{closure:") { parts[parts.len()-1].clone() } else { full.clone() }
             write_slot(mut h, ins.words[1], .Binary(std.bytes.of_str(name)), mut out)
         } else if op == "constructed" {
             let .Object(id) = read_value(h, ins.words[1], mut out) else { out.unsupported = true; break }
@@ -374,15 +414,21 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let .Array(id) = read_value(h, ins.words[2], mut out) else { out.unsupported = true; break }
             let count = live_count(h.tables[id])
             write_slot(mut h, ins.words[1], .Int(count), mut out)
-        } else if op == "call" || op == "call_ref" || op == "construct" || op == "invoke" || op == "callable" {
+        } else if op == "invoke" && (ins.words[1] == "Closure::bind" || (ins.words[1] == "bindTo" && h.cells[h.vars[variable(ins.words[3])]].value is .Object(id) && h.tables[id].closure is .Some(_))) {
+            let result = bind_closure(mut h, code, ins.words, mut out)
+            write_slot(mut h, ins.words[2], move result, mut out)
+        } else if op == "callable" || op == "callable_ref" || (op == "invoke" && ins.words[1] == "call" && h.cells[h.vars[variable(ins.words[3])]].value is .Object(id) && h.tables[id].closure is .Some(_)) {
+            if h.frames.len() >= 256 { return false }
+            next = invoke_callable(mut h, code, pc, mut out)
+        } else if op == "call" || op == "call_ref" || op == "construct" || op == "invoke" {
             if h.frames.len() >= 256 { return false }
             let target = if op == "call" || op == "call_ref" { ins.target } else { method_target(h, code, ins, mut out) }
             if target < code.len() {
-                let conversion = if strict { pc } else { string_argument(mut h, code, pc, target, mut out) }
+                let conversion = if strict { pc } else { string_argument(mut h, code, pc, target, argument_offset(ins.words), mut out) }
                 if conversion != pc { next = conversion }
                 else {
                     out.line = code[target].line
-                    enter_frame(mut h, pc, ins, target, code[target].words, mut out)
+                    enter_frame(mut h, code, pc, ins, target, mut out)
                     next = target+1
                 }
             } else if !exception_call(mut h, ins.words, mut out) && op == "invoke" && out.fatal.starts_with("Error: Call to ") { next = missing_call(mut h, code, pc, mut out) }

@@ -24,6 +24,7 @@ test: check build
 	python3 coercion_tests.py
 	python3 object_tests.py
 	python3 exception_tests.py
+	python3 closure_tests.py
 	python3 regressions.py
 allocations:
 	mkdir -p $(TOOLS)/alloc-test
@@ -38,5 +39,6 @@ verify: check build allocations
 	python3 coercion_tests.py
 	python3 object_tests.py
 	python3 exception_tests.py
+	python3 closure_tests.py
 	python3 regressions.py
 	python3 stress.py
