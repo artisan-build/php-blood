@@ -57,6 +57,9 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     let number = handle(mut h)
     h.tables[id].handle = number
     h.tables[id].lineage = move lineage
+    let destructor = implementation(code, name, "__destruct")
+    if destructor < code.len() { h.tables[id].destructor = destructor }
+    if implementation(code, name, "__toString") < code.len() { h.tables[id].interfaces.push("Stringable") }
     for base in bases(code, name) {
         if code[base].words[3] == "interface" { h.tables[id].interfaces.push(code[base].words[1].clone()) }
     }
@@ -82,6 +85,7 @@ priv fn clone_object(mut h: Heap, src: u64) -> Value {
     let number = handle(mut h)
     let lineage = h.tables[src].lineage.clone()
     let interfaces = h.tables[src].interfaces.clone()
+    h.tables[id].destructor = h.tables[src].destructor
     h.tables[id].interfaces = move interfaces
     h.tables[id].materialized = h.tables[src].materialized
     h.tables[id].lineage = move lineage

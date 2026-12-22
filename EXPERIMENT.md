@@ -129,9 +129,31 @@ PHP 8.5.7 and Kin both print `int(42)`. Move the public requirement to an interf
 
 An alias has three identities. Import `T::f` into `A` as `other`, then call `(new B)->other()` on a subclass. `__METHOD__` reports `T::f`, `__CLASS__` reports `A` and `static::class` reports `B`. [Kin](traits.blood) gives the alias its own call frame in `A` and jumps to the original body. The [tests](object_tests.py) exercise both quirks and compare 72 combinations of visibility, staticness, parameter types and declaration kind, including failures with diagnostics inline and on stderr.
 
+## An alias you already unset can reverse shutdown order
+
+```php
+<?php
+class X {
+    function __construct(public $n) {}
+    function __destruct() { echo $this->n; }
+}
+$a = new X(1);
+$b = new X(2);
+$c = $b;
+unset($c);
+```
+
+PHP 8.5.7 and Kin print `21`. Change one line to `$c =& $b;` and both print `12`. By shutdown, `$c` is gone in both programs. What survives in the second program is the reference wrapper around `$b`.
+
+[Zend walks global variables in reverse](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_execute_API.c#L210-L221) and drops direct, singly owned objects. It skips the reference wrapper. That lets `$a` go first. PHP then [walks the remaining objects in handle order](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_objects_API.c#L43-L60). Kin originally printed `21` in both cases because it only counted owners. The [shutdown pass](lifetime.blood) now checks whether the cell became a reference, even if only one name still points at it.
+
+Calling `$a->__destruct()` yourself doesn't cancel automatic destruction. But if the automatic destructor saves `$this` in a global, dropping that saved object later **doesn't** trigger a second automatic call. Kin marks an object before entering the automatic destructor and keeps its properties and handle alive through the call. [Regression tests](object_tests.py) cover both cases.
+
 ## What the selection hides
 
-The selected set now includes 114 programs. `python3 source_tests.py --survey-traits` checks all 216 files in [Zend/tests/traits](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/traits). Kin matched 31 and failed 35. Of those failures, 31 hit unsupported syntax, two used traits before declaration and two missed destructor output. Another 117 files needed other PHPT sections and 33 disagreed with PHP under our CLI setup.
+The selected set now includes 131 programs. `python3 source_tests.py --survey-magic` checks all 157 files in [Zend/tests/magic_methods](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/magic_methods). Kin matched 14 and failed 63. Of those failures, 56 hit unsupported syntax, six needed `ArrayAccess` or `ReflectionClass`, and [bug47353](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/magic_methods/bug47353.phpt) exceeded the two-second limit. That destructor creates 3,000 objects. A separate run produced the expected bytes in 7.42 seconds, which still counts as a failure. Another 73 files needed other PHPT sections and seven disagreed with our PHP CLI setup.
+
+`python3 source_tests.py --survey-traits` checks all 216 files in [Zend/tests/traits](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/traits). Kin matched 34, including both previously missing destructor outputs. Of 32 failures, 30 hit unsupported syntax and two used traits before declaration. Another 117 files needed other PHPT sections and 33 disagreed with PHP under our CLI setup.
 
 `python3 source_tests.py --survey-inheritance` checks all 70 files in [Zend/tests/inheritance](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/inheritance). Thirteen matched, 14 hit unsupported syntax, one needed `Traversable`, 36 needed other PHPT sections and six disagreed with the literal expectation on our PHP CLI setup. For example, [bug38772](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/inheritance/bug38772.phpt) prints CRLF but its expected bytes contain LF. The survey does not normalize line endings.
 

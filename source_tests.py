@@ -39,6 +39,11 @@ traits/bug78787 traits/bug80055 traits/gh14009_003 traits/gh14009_005 traits/gh1
 traits/gh15753 traits/gh18295 traits/interface_001 traits/language020 traits/property006
 traits/property007 traits/property008 traits/property009 traits/trait_constant_001
 traits/trait_constant_002 traits/trait_exists_001 traits/trait_exists_003
+traits/gh16198_2 traits/methods_001 traits/methods_003
+magic_methods/bug24635 magic_methods/bug36006 magic_methods/bug36759 magic_methods/bug37707
+magic_methods/bug52879 magic_methods/bug53826 magic_methods/bug61782 magic_methods/bug69025
+magic_methods/bug74862 magic_methods/bug74862_2 magic_methods/bug75420.3 magic_methods/bug75420.6
+magic_methods/bug75420.8 magic_methods/magic_get_destroy_object
 '''.split()
 
 
@@ -119,6 +124,7 @@ if __name__ == '__main__':
     group.add_argument('--survey-coercion', dest='survey', action='store_const', const='type_coercion')
     group.add_argument('--survey-inheritance', dest='survey', action='store_const', const='inheritance')
     group.add_argument('--survey-traits', dest='survey', action='store_const', const='traits')
+    group.add_argument('--survey-magic', dest='survey', action='store_const', const='magic_methods')
     if directory := parser.parse_args().survey:
         raise SystemExit(survey(root / directory))
     for case in ZEND_CASES:

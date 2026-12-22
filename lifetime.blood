@@ -1,0 +1,55 @@
+namespace php_blood
+
+// Zend first drops singly owned objects from the global symbol table in
+// reverse order. Shared objects and cycles then get a turn in handle order.
+priv fn shutdown_object(mut h: Heap) -> bool {
+    for offset in 0..h.vars.len() {
+        let i = h.vars.len()-1-offset
+        let c = h.vars[i]
+        // Unsetting the last alias does not unwrap a PHP reference.
+        if h.cells[c].owners != 1 || h.cells[c].reference { continue }
+        if h.cells[c].value is .Object(id) && h.tables[id].owners == 1 && !h.tables[id].finalized {
+            bind(mut h, .Var(i), 0)
+            if !h.pending.is_empty() { return true }
+        }
+    }
+    let next = h.tables.len()
+    let lowest = h.next_handle
+    for i in 0..h.tables.len() {
+        let t = h.tables[i]
+        if t.destructor != 0 && !t.finalized && t.owners > 0 && t.handle < lowest {
+            next = i
+            lowest = t.handle
+        }
+    }
+    if next == h.tables.len() { return false }
+    let root = create(mut h, .Object(next))
+    h.pending.push(root)
+    true
+}
+
+priv fn enter_destructor(mut h: Heap, code: Vec<Instruction>, caller: u64, base: u64, shutdown: bool, mut out: Output) -> u64 {
+    let root = h.pending[base]
+    for i in base+1..h.pending.len() { h.pending[i-1] = h.pending[i] }
+    let _ = h.pending.pop() ?? 0
+    let .Object(id) = h.cells[root].value else { assert false; return caller }
+    let target = h.tables[id].destructor
+    let scope = code[target].words[1].split("::")[0].clone()
+    let called = h.tables[id].lineage[0].clone()
+    h.tables[id].finalized = true
+    let access = code[target].words[2]
+    if access != "public" && scope_of(h) != scope && !(access == "protected" && inherits(h.tables[id], scope_of(h))) {
+        if shutdown {
+            out.line = 0
+            diagnose(mut out, "Warning: Call to $access $scope::__destruct() from global scope during shutdown ignored")
+        } else { out.fatal = "Error: Call to $access $scope::__destruct() from global scope" }
+        release(mut h, root)
+        return caller
+    }
+    let frame = Frame { vars: std.mem.take(mut h.vars), caller, target, scope: move scope, called: move called,
+        resume: .Destructor, argc: 0, line: out.line, pending_base: h.pending.len() }
+    h.frames.push(move frame)
+    h.vars = slots()
+    h.vars[26] = root
+    target+1
+}

@@ -1,0 +1,196 @@
+namespace php_blood
+
+priv fn magic_signature(w: Vec<str>, mut out: Output) -> str {
+    let name = std.text.ascii_lower_str(w[1].split("::")[1])
+    let arity: u64 = match name {
+        "__get" | "__isset" | "__unset" => 1,
+        "__set" | "__call" | "__callstatic" => 2,
+        "__clone" | "__destruct" | "__tostring" | "__debuginfo" => 0,
+        "__construct" | "__invoke" => std.u64.MAX,
+        _ => return "",
+    }
+    if name != "__construct" && name != "__destruct" && name != "__clone" && w[2] != "public" {
+        diagnose(mut out, "Warning: The magic method ${w[1]}() must have public visibility")
+    }
+    if arity != std.u64.MAX && (w.len()-4)/3 != arity {
+        if arity == 0 { return "Method ${w[1]}() cannot take arguments" }
+        let noun = if arity == 1 { "argument" } else { "arguments" }
+        return "Method ${w[1]}() must take exactly $arity $noun"
+    }
+    if w[0] == "static_method" && name != "__callstatic" { return "Method ${w[1]}() cannot be static" }
+    if w[0] != "static_method" && name == "__callstatic" { return "Method ${w[1]}() must be static" }
+    if arity == 1 || arity == 2 {
+        if w[6] != "" && w[6] != "mixed" && w[6] != "string" && w[6] != "?string" {
+            return "${w[1]}(): Parameter #1 (${w[4]}) must be of type string when declared"
+        }
+        if arity == 2 && name != "__set" && w[9] != "" && w[9] != "mixed" && w[9] != "array" && w[9] != "?array" {
+            return "${w[1]}(): Parameter #2 (${w[7]}) must be of type array when declared"
+        }
+    }
+    if w[3].is_empty() { return "" }
+    let expected = match name {
+        "__construct" | "__destruct" => return "Method ${w[1]}() cannot declare a return type",
+        "__clone" | "__set" | "__unset" => "void",
+        "__isset" => "bool",
+        "__tostring" => "string",
+        "__debuginfo" => "?array",
+        _ => return "",
+    }
+    if w[3] == expected || (expected == "?array" && w[3] == "array") || w[3] == "never" { return "" }
+    "${w[1]}(): Return type must be $expected when declared"
+}
+
+// Implicit calls use the regular instruction loop and share its step limit.
+// A guard belongs to one operation on one property of one object.
+priv fn hook_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, target: u64, receiver: Value, called: str,
+    move resume: Resume, move args: Vec<Value>, mut out: Output) -> u64 {
+    let header = code[target].words
+    if (header.len()-4)/3 != args.len() || h.frames.len() >= 256 { out.unsupported = true; return pc }
+    let locals = slots()
+    if header[0] == "method" { locals[26] = create(mut h, receiver.clone()) }
+    for i in 0..args.len() {
+        let c = create(mut h, args[i].clone())
+        locals[i] = c
+    }
+    let scope = header[1].split("::")[0].clone()
+    let frame = Frame { vars: std.mem.take(mut h.vars), caller: pc, target, scope: move scope,
+        called: called.clone(), resume: move resume, argc: args.len(), line: out.line, pending_base: h.pending.len() }
+    h.frames.push(move frame)
+    h.vars = move locals
+    if code[pc].words[0] == "copy" && !header[9].is_empty() {
+        let strict = h.strict
+        let checked = declared_value(mut h, args[1], header[9], strict, mut out)
+        if checked == Value.Undefined {
+            out.fatal = "TypeError: ${header[1]}(): Argument #2 (${header[7]}) must be of type ${header[9]}, ${given_type(h, args[1])} given, called in Standard input code on line ${out.line} and defined"
+            out.line = code[target].line
+        } else {
+            let c = h.vars[1]
+            assign(mut h, c, move checked)
+        }
+    }
+    target+1
+}
+
+// Convert a captured argument, then resume the original call. Replacing the
+// captured cell must not replace the object in the caller's variable.
+priv fn string_argument(mut h: Heap, code: Vec<Instruction>, pc: u64, target: u64, mut out: Output) -> u64 {
+    let header = code[target].words
+    let call = code[pc].words
+    let offset: u64 = if header[0] == "function" { 3 } else { 4 }
+    for i in 0..(header.len()-4)/3 {
+        if i+offset >= call.len() { break }
+        let kind = header[6+i*3]
+        if (kind != "string" && kind != "?string") || header[4+i*3].starts_with("&") { continue }
+        let slot = call[i+offset]
+        let v = h.cells[h.vars[variable(slot)]].value.clone()
+        if v is .Object(id) {
+            let owner = h.tables[id].lineage[0].clone()
+            let method = implementation(code, owner, "__toString")
+            if method < code.len() { return hook_frame(mut h, code, pc, method, v, owner, .Argument(variable(slot)), [], mut out) }
+        }
+    }
+    pc
+}
+
+priv fn missing_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let parts = w[1].split("::")
+    let receiver = h.cells[h.vars[variable(w[3])]].value.clone()
+    let owner = if parts.len() == 2 { class_name(h, code, parts[0]) }
+        else if receiver is .Object(id) { h.tables[id].lineage[0].clone() } else { return pc+1 }
+    let hook = if parts.len() == 2 && !(receiver is .Object(obj) && inherits(h.tables[obj], owner)) { "__callStatic" } else { "__call" }
+    let target = implementation(code, owner, hook)
+    if target == code.len() { return pc+1 }
+    out.fatal = ""
+    let list = allocate(mut h)
+    for j in 4..w.len() {
+        let v = h.cells[h.vars[variable(w[j])]].value.clone()
+        let c = create(mut h, move v)
+        insert(mut h, list, .Int((j-4).to_i64()), c)
+    }
+    let args: Vec<Value> = [.Binary(std.bytes.of_str(parts[parts.len()-1])), .Array(list)]
+    hook_frame(mut h, code, pc, target, receiver, owner, .Store, move args, mut out)
+}
+
+priv fn is_set(h: Heap, path: str, mut out: Output) -> bool {
+    let parts = path.split("/")
+    let c = h.vars[variable(parts[0])]
+    for i in 1..parts.len() {
+        if c == 0 { return false }
+        if parts[i].starts_with(".") {
+            let .Object(obj) = h.cells[c].value else { return false }
+            let field = field_index(h, obj, parts[i][1..], mut out)
+            if !out.fatal.is_empty() { out.fatal = ""; return false }
+            if field == h.tables[obj].fields.len() { return false }
+            c = h.tables[obj].entries[field].cell
+            continue
+        }
+        let key = key_of(h, parts[i], mut out)
+        if h.cells[c].value is .Binary(b) && key is .Int(n) {
+            return i+1 == parts.len() && n >= -b.len().to_i64() && n < b.len().to_i64()
+        }
+        let .Array(id) = h.cells[c].value else { return false }
+        let pos = position(h.tables[id], key)
+        if pos == h.tables[id].entries.len() { return false }
+        c = h.tables[id].entries[pos].cell
+    }
+    c != 0 && h.cells[c].value != Value.Null && h.cells[c].value != Value.Undefined
+}
+
+priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let op = w[0]
+    let parts = w[1].split("/.")
+    let direct = parts.len() == 2 && !parts[1].contains("/")
+    if op == "isset" && !direct {
+        let valid = is_set(h, w[1], mut out)
+        write_slot(mut h, w[2], .Bool(valid), mut out)
+        return pc+1
+    }
+    if op != "fetch" && !direct {
+        execute(mut h, w, mut out)
+        return pc+1
+    }
+    let field = if op == "fetch" { w[3].clone() } else { parts[1].clone() }
+    let name = if field.starts_with(":") {
+        let .Binary(bytes) = read_value(h, field[1..], mut out) else { out.unsupported = true; return pc }
+        std.text.from_utf8_slice(bytes) ?? ""
+    } else { field.clone() }
+    if name.contains("/") { out.unsupported = true; return pc }
+    let obj = read_value(h, parts[0], mut out)
+    let .Object(id) = obj else {
+        if op == "isset" { write_slot(mut h, w[2], .Bool(false), mut out) } else { out.unsupported = true }
+        return pc+1
+    }
+    let owner = h.tables[id].lineage[0].clone()
+    let index = field_index(h, id, name, mut out)
+    let inaccessible = !out.fatal.is_empty()
+    let missing = index == h.tables[id].fields.len()
+    let undefined = !missing && h.cells[h.tables[id].entries[index].cell].value == Value.Undefined
+    let hook = if op == "fetch" { "__get" } else if op == "isset" { "__isset" } else if op == "unset" { "__unset" } else { "__set" }
+    if missing || inaccessible || (undefined && h.tables[id].fields[index].hint.is_empty()) {
+        let target = implementation(code, owner, hook)
+        let guard = "$id:$hook:$name"
+        let guarded = for frame in h.frames { if frame.resume is .Property(key) && key == guard { break true } } else { false }
+        if target < code.len() && !guarded {
+            out.fatal = ""
+            let args: Vec<Value> = [.Binary(std.bytes.of_str(name))]
+            if op == "copy" { args.push(read_value(h, w[2], mut out)) }
+            return hook_frame(mut h, code, pc, target, obj, owner, .Property(move guard), move args, mut out)
+        }
+    }
+    if op == "isset" {
+        out.fatal = ""
+        let valid = !inaccessible && !missing && !undefined && h.cells[h.tables[id].entries[index].cell].value != Value.Null
+        write_slot(mut h, w[2], .Bool(valid), mut out)
+    } else if op == "fetch" {
+        let c = property_read(h, id, name, mut out)
+        let v = if c == 0 { Value.Null } else { h.cells[c].value.clone() }
+        write_slot(mut h, w[2], move v, mut out)
+    } else if !inaccessible {
+        let words = w.clone()
+        words[1] = "${parts[0]}/.$name"
+        execute(mut h, words, mut out)
+    }
+    pc+1
+}

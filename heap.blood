@@ -5,16 +5,23 @@ priv enum Value {
     Undefined, Null, Bool(bool), Int(i64), Double(u64), Binary(Vec<u8>), Array(u64), Object(u64)
 }
 
-priv struct Cell { owners: u64, value: Value }
+priv struct Cell { owners: u64, value: Value, reference: bool }
 priv struct Entry { key: Value, cell: u64 }
 priv struct Table {
     owners: u64, next: i64, packed_capacity: i64, entries: Vec<Entry>,
-    handle: u64, lineage: Vec<str>, interfaces: Vec<str>, fields: Vec<Field>, materialized: bool
+    handle: u64, lineage: Vec<str>, interfaces: Vec<str>, fields: Vec<Field>, materialized: bool,
+    destructor: u64, finalized: bool
 }
-priv struct Frame { vars: Vec<u64>, caller: u64, target: u64, scope: str, called: str }
+priv enum Resume {
+    Store, Destructor, Debug, Property(str), Argument(u64), Compare { left: bool, bytes: Vec<u8> }
+}
+priv struct Frame {
+    vars: Vec<u64>, caller: u64, target: u64, scope: str, called: str,
+    resume: Resume, argc: u64, line: u64, pending_base: u64
+}
 priv struct Heap {
     vars: Vec<u64>, frames: Vec<Frame>, cells: Vec<Cell>, tables: Vec<Table>,
-    handles: Vec<u64>, next_handle: u64, strict: bool
+    handles: Vec<u64>, next_handle: u64, strict: bool, pending: Vec<u64>
 }
 
 priv fn slots() -> Vec<u64> {
@@ -25,12 +32,12 @@ priv fn slots() -> Vec<u64> {
 
 // Slot zero is reserved for an unbound name or a deleted entry.
 priv fn fresh() -> Heap {
-    Heap { vars: slots(), frames: [], cells: [Cell { owners: 0, value: .Undefined }], tables: [], handles: [], next_handle: 1, strict: false }
+    Heap { vars: slots(), frames: [], cells: [Cell { owners: 0, value: .Undefined, reference: false }], tables: [], handles: [], next_handle: 1, strict: false, pending: [] }
 }
 
 priv fn allocate(mut h: Heap) -> u64 {
     let id = h.tables.len()
-    h.tables.push(Table { owners: 0, next: std.i64.MIN, packed_capacity: 8, entries: [], handle: 0, lineage: [], interfaces: [], fields: [], materialized: false })
+    h.tables.push(Table { owners: 0, next: std.i64.MIN, packed_capacity: 8, entries: [], handle: 0, lineage: [], interfaces: [], fields: [], materialized: false, destructor: 0, finalized: false })
     id
 }
 
@@ -42,13 +49,19 @@ priv fn retain(mut h: Heap, v: Value) {
 priv fn create(mut h: Heap, move v: Value) -> u64 {
     retain(mut h, v)
     let id = h.cells.len()
-    h.cells.push(Cell { owners: 1, value: move v })
+    h.cells.push(Cell { owners: 1, value: move v, reference: false })
     id
 }
 
 priv fn release_table(mut h: Heap, id: u64) {
     h.tables[id].owners -= 1
     if h.tables[id].owners != 0 { return }
+    if h.tables[id].destructor != 0 && !h.tables[id].finalized {
+        // Keep the properties and handle alive until the VM can enter user code.
+        let root = create(mut h, .Object(id))
+        h.pending.push(root)
+        return
+    }
     let count = h.tables[id].entries.len()
     for i in 0..count {
         let child = h.tables[id].entries[i].cell

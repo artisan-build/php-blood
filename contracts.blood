@@ -98,6 +98,7 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
         if w[0] == "collision" { out.fatal = "Fatal error: ${w[1]}"; return }
         if i != at && w[0] != "implements" && w[0] != "use" { continue }
         if w[2].is_empty() || (i == at && w[2] == "stdClass") { continue }
+        if w[0] == "implements" && std.text.eq_ignore_ascii_case(w[2], "Stringable") { continue }
         let base = class_at(code, w[2])
         if base == code.len() {
             let label = if i == at { "Class" } else if w[0] == "use" { "Trait" } else { "Interface" }
@@ -118,6 +119,12 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
         let from_trait = code[base].words[3] == "trait"
         for i in base+1..code[base].target {
             let w = code[i].words
+            if w[0] == "implements" && std.text.eq_ignore_ascii_case(w[2], "Stringable") && !missing.contains("__tostring") && implementation(code, owner, "__toString") == code.len() {
+                if !missing.is_empty() { names.push(", ") }
+                names.push("Stringable::__toString")
+                missing.push("__tostring")
+                continue
+            }
             if w[0] != "abstract_method" && w[0] != "abstract_static" { continue }
             let name = w[1].split("::")[1].clone()
             if base == at && kind != "abstract" {
