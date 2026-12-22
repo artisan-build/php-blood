@@ -24,7 +24,7 @@ test: check build
 	python3 regressions.py
 allocations:
 	mkdir -p $(TOOLS)/alloc-test
-	cp heap.blood main.blood audit.blood source.blood dump.blood $(TOOLS)/alloc-test/
+	cp $(filter-out package.blood,$(wildcard *.blood)) $(TOOLS)/alloc-test/
 	cp tests/package.blood.in $(TOOLS)/alloc-test/package.blood
 	cp tests/alloc.blood.in $(TOOLS)/alloc-test/alloc_tests.blood
 	cd $(TOOLS)/alloc-test && BLOOD_NO_VERDICT_CACHE=1 $(abspath $(BLOOD)) test --asan --timeout 90
