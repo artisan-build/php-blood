@@ -55,18 +55,22 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 ## How to read a result
 
-`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 131 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs and compare their return values and final counters against PHP. This is not a general PHPT runner.
+`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 182 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs and compare their return values and final counters against PHP. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 typed calls, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
 
 Run `python3 object_tests.py` for 108 dispatch combinations, 72 method contracts and 48 destructor order comparisons. Targeted cases cover resurrection, magic properties, callable objects, debug views and string conversion. The allocation suite includes 100 requests where a destructor reads a missing property through a cycle and invokes `__get`.
 
-To see the gaps, run `python3 source_tests.py` with one of the flags below. All five surveys exit nonzero. The matches are already in the 131 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
+Run `python3 exception_tests.py` for 60 combinations of control flow, catch types and `finally` blocks. Separate cases check rethrows, destructor failures, suppressed warnings, handler return values and uncaught traces. The allocation suite checks 100 requests that chain an `Error` to an `Exception` across frames.
+
+To see the gaps, run `python3 source_tests.py` with one of the flags below. All seven surveys exit nonzero. The matches are already in the 182 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
-| `--survey-magic` | 14 | 63 | 73 | 7 |
-| `--survey-traits` | 34 | 32 | 117 | 33 |
+| `--survey-try` | 26 | 19 | 24 | 11 |
+| `--survey-exceptions` | 16 | 17 | 54 | 7 |
+| `--survey-magic` | 20 | 57 | 73 | 7 |
+| `--survey-traits` | 37 | 29 | 117 | 33 |
 | `--survey-inheritance` | 13 | 15 | 36 | 6 |
 | `--survey-coercion` | 1 | 27 | 39 | 5 |
 | `--survey-unpack` | 3 | 4 | 6 | 0 |
@@ -141,7 +145,11 @@ The [class parser](classes.blood) accepts named classes, single inheritance, sca
 
 The [expression parser](expressions.blood) accepts simple literals, nested arrays with explicit keys, references and unpacking, variable offsets, integer string offsets, parentheses, array union or integer addition (`+`), and strict comparisons (`===`, `!==`). Try `var_dump(array_keys([5 => 'a'] + [5 => 'b', 9 => 'c']));` and compare it with `var_dump(array_keys([...[5 => 'a'], ...[5 => 'b', 9 => 'c']]));`. Union keeps keys 5 and 9. Unpacking produces 0, 1 and 2. Other supported forms include `echo`, `print_r`, `array_values`, `array_reverse`, `__LINE__`, `PHP_EOL` and literal `hex2bin` calls.
 
-Syntax outside this grammar can produce an experimental error (exit 2). Unsupported runtime combinations can still trap or return incorrect results. There is no extension support, automatic cycle collection or complete number formatting. Union types, resources, generators, closures, named arguments and catching exceptions remain outside this subset. Dead slot indices remain allocated until the request ends. Do not run applications or untrusted scripts with this prototype.
+[Exceptions](exceptions.blood) support `throw` expressions, nested `try`, multiple catches, `catch (A|B)` without a variable, and `finally` across returns and loop exits. Kin distinguishes `Exception` from `Error`, catches both via `Throwable`, and preserves the original location and formatted trace across rethrows. Built-in throwable coverage is partial. Structured `getTrace()` arrays, exact exception dumps and argument validation remain incomplete.
+
+[Error handling](errors.blood) covers selected engine diagnostics, `trigger_error`, `error_reporting`, `@`, `error_get_last`, `error_clear_last`, and setting, getting and restoring error and exception handlers. Use a named function or pass a noncapturing anonymous function directly. Shutdown callbacks take no arguments here. Callback arrays, captured variables, general closure values, callback identity and some diagnostic ordering still differ from PHP.
+
+Syntax outside this grammar can produce an experimental error (exit 2). Unsupported runtime combinations can still trap or return incorrect results. There is no extension support, automatic cycle collection or complete number formatting. Union type declarations, resources, generators and named arguments remain outside this subset. Dead slot indices remain allocated until the request ends. Do not run applications or untrusted scripts with this prototype.
 
 ## License
 

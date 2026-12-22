@@ -109,6 +109,9 @@ priv fn scalar(mut p: Parser) -> str fails { std.Malformed } {
         token = "-$magnitude"
     }
     if token == "__LINE__" { return "i$line" }
+    if token == "__FILE__" { return "s${std.enc.hex_str("Standard input code")}" }
+    let severity = error_constant(token)
+    if severity != 0 { return "i$severity" }
     if token == "PHP_EOL" { return "s0a" }
     if token == "PHP_INT_MAX" { return "i${std.i64.MAX}" }
     if token == "PHP_INT_MIN" { return "i${std.i64.MIN}" }
@@ -240,6 +243,7 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         while !accept(mut p, "}") { statement(mut p)? }
         return
     }
+    if accept(mut p, "try") { try_statement(mut p, line)?; return }
     if accept(mut p, "if") { conditional(mut p)?; return }
     if peek(p) == "foreach" || peek(p) == "while" || peek(p) == "for" || peek(p) == "do" { repetition(mut p)?; return }
     if peek(p) == "break" || peek(p) == "continue" {

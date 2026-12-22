@@ -149,11 +149,28 @@ PHP 8.5.7 and Kin print `21`. Change one line to `$c =& $b;` and both print `12`
 
 Calling `$a->__destruct()` yourself doesn't cancel automatic destruction. But if the automatic destructor saves `$this` in a global, dropping that saved object later **doesn't** trigger a second automatic call. Kin marks an object before entering the automatic destructor and keeps its properties and handle alive through the call. [Regression tests](object_tests.py) cover both cases.
 
+## PHP adds two words when you print a TypeError
+
+```php
+<?php
+$e = new TypeError('coffee, called in sick');
+echo $e->getMessage(), PHP_EOL;
+echo $e;
+```
+
+The first line says `coffee, called in sick`. The second starts `TypeError: coffee, called in sick and defined in Standard input code:2`. No function call failed. Nobody even threw the error.
+
+We found this while catching an argument type error. Kin used to include `and defined` in the message because that matched the fatal diagnostic. But [Zend adds it when formatting the exception](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_exceptions.c#L740-L745) if the class is exactly `TypeError` or `ArgumentCountError` and the message contains `, called in `, spaces included. Remove the comma or use a subclass and the extra words disappear. [Kin tests all three cases](exception_tests.py).
+
+`finally` can change what escapes a function. A return in `finally` replaces a pending exception. A throw in `finally` makes the original exception available via `getPrevious()`. A return by reference keeps the original cell alive even if `finally` rebinds the local variable. Compare Zend's [write through a reference](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/try/bug72215_1.phpt) with [rebinding the variable](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/try/bug72215_2.phpt). Kin originally returned a copy in both cases.
+
 ## What the selection hides
 
-The selected set now includes 131 programs. `python3 source_tests.py --survey-magic` checks all 157 files in [Zend/tests/magic_methods](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/magic_methods). Kin matched 14 and failed 63. Of those failures, 56 hit unsupported syntax, six needed `ArrayAccess` or `ReflectionClass`, and [bug47353](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/magic_methods/bug47353.phpt) exceeded the two-second limit. That destructor creates 3,000 objects. A separate run produced the expected bytes in 7.42 seconds, which still counts as a failure. Another 73 files needed other PHPT sections and seven disagreed with our PHP CLI setup.
+The selected set now includes 182 programs. Run `python3 source_tests.py --survey-try` and `--survey-exceptions` separately for all 174 files in [try](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/try) and [exceptions](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/exceptions). Kin matched 42 and failed 36. The harness excluded 78 files with other PHPT sections. PHP disagreed with 18 literal expectations under our CLI setup. Kin now handles [two throwing destructors in one operation](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/try/bug73337.phpt) but still cannot register [an object-method pair as an exception handler](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/exceptions/exception_handler/exception_handler_003.phpt).
 
-`python3 source_tests.py --survey-traits` checks all 216 files in [Zend/tests/traits](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/traits). Kin matched 34, including both previously missing destructor outputs. Of 32 failures, 30 hit unsupported syntax and two used traits before declaration. Another 117 files needed other PHPT sections and 33 disagreed with PHP under our CLI setup.
+`python3 source_tests.py --survey-magic` checks all 157 files in [Zend/tests/magic_methods](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/magic_methods). Kin matched 20 and failed 57. Of those failures, 47 hit unsupported syntax. [bug47353](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/magic_methods/bug47353.phpt) exceeded the two-second limit. That destructor creates 3,000 objects. Another 73 files needed other PHPT sections and seven disagreed with our PHP CLI setup.
+
+`python3 source_tests.py --survey-traits` checks all 216 files in [Zend/tests/traits](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/traits). Kin matched 37 and failed 29. One failure, [GH-17728](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/traits/gh_17728.phpt), calls a static method directly on a trait. Kin reaches `__callStatic` instead of raising the deprecation that the handler converts to an exception. Another 117 files needed other PHPT sections and 33 disagreed with PHP under our CLI setup.
 
 `python3 source_tests.py --survey-inheritance` checks all 70 files in [Zend/tests/inheritance](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/inheritance). Thirteen matched, 14 hit unsupported syntax, one needed `Traversable`, 36 needed other PHPT sections and six disagreed with the literal expectation on our PHP CLI setup. For example, [bug38772](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/inheritance/bug38772.phpt) prints CRLF but its expected bytes contain LF. The survey does not normalize line endings.
 

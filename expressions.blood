@@ -67,13 +67,28 @@ priv fn stringify(mut p: Parser, line: u64, move path: str) -> str {
 
 priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
+    if accept(mut p, "throw") {
+        let value = expression(mut p)?
+        emit(mut p, line, ["throw", value.clone()])
+        return value
+    }
+    if accept(mut p, "@") {
+        emit(mut p, line, ["suppress"])
+        let value = primary(mut p)?
+        let dst = temporary(mut p)
+        emit(mut p, line, ["copy", dst.clone(), move value])
+        emit(mut p, line, ["restore"])
+        return dst
+    }
     if peek(p) == "++" || peek(p) == "--" {
         let op = take_token(mut p)?
         let path = path_of(mut p)?
         return increment(mut p, line, path, op, false)
     }
     if is_variable(p) {
+        let name = peek(p).to_owned()
         let path = path_of(mut p)?
+        if name != "$$this" { emit(mut p, line, ["check_var", path.clone(), move name]) }
         if peek(p) != "++" && peek(p) != "--" { return members(mut p, move path)? }
         let op = take_token(mut p)?
         return increment(mut p, line, path, op, true)
@@ -137,6 +152,8 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let ignored = temporary(mut p)
         let call: Vec<str> = ["construct", "__construct", move ignored, dst.clone()]
         if peek(p) == "(" { arguments(mut p, line, move call)? } else { emit(mut p, line, move call) }
+        // Argument evaluation and the constructor can both throw.
+        emit(mut p, line, ["constructed", dst.clone()])
     } else if accept(mut p, "clone") {
         let src = primary(mut p)?
         emit(mut p, line, ["clone", dst.clone(), move src])
@@ -168,7 +185,8 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         emit(mut p, line, [move op, dst.clone(), move arg])
     } else if peek(p) != "hex2bin" && p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" {
         let name = take_token(mut p)?
-        arguments(mut p, line, ["call", move name, dst.clone()])?
+        let op = if error_builtin(name) { "error_api" } else { "call" }
+        arguments(mut p, line, [op, move name, dst.clone()])?
     } else {
         let item = scalar(mut p)?
         emit(mut p, line, ["set", dst.clone(), move item])
@@ -224,5 +242,12 @@ priv fn binary_expr(mut p: Parser, minimum: u64) -> str fails { std.Malformed } 
 }
 
 priv fn expression(mut p: Parser) -> str fails { std.Malformed } {
+    if is_variable(p) && p.tokens[p.cursor+1].text == "=" {
+        let name = name_of(mut p)?
+        expect(mut p, "=")?
+        let rhs = expression(mut p)?
+        emit(mut p, row(p), ["copy", name.clone(), move rhs])
+        return name
+    }
     binary_expr(mut p, 1)?
 }

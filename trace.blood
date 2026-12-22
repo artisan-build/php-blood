@@ -45,7 +45,7 @@ priv fn trace_value(h: Heap, v: Value) -> str {
 
 // PHP displays the current parameter slots, including earlier coercions,
 // but leaves out default arguments the caller didn't supply.
-priv fn stack_trace(h: Heap, code: Vec<Instruction>) -> str {
+priv fn numbered_trace(h: Heap, code: Vec<Instruction>, first: u64) -> str {
     let text = std.bytes.Bytes.new()
     let depth = h.frames.len()
     for i in 0..depth {
@@ -54,8 +54,9 @@ priv fn stack_trace(h: Heap, code: Vec<Instruction>) -> str {
         let header = code[h.frames[index].target].words
         let offset: u64 = if header[0] == "function" { 3 } else { 4 }
         let name = if header[0] == "method" { header[1].replace("::", "->") } else { header[1].clone() }
-        if frame.caller == code.len() { text.push_str("#$i [internal function]: $name(") }
-        else { text.push_str("#$i Standard input code(${frame.line}): $name(") }
+        let number = first+i
+        if frame.caller == code.len() { text.push_str("#$number [internal function]: $name(") }
+        else { text.push_str("#$number Standard input code(${frame.line}): $name(") }
         for j in 0..frame.argc {
             if j != 0 { text.push_str(", ") }
             let c = if j >= (header.len()-4)/3 { frame.vars[variable(code[frame.caller].words[j+offset])] }
@@ -64,6 +65,10 @@ priv fn stack_trace(h: Heap, code: Vec<Instruction>) -> str {
         }
         text.push_str(")\n")
     }
-    text.push_str("#$depth {main}")
+    text.push_str("#${depth+first} {main}")
     text.to_str() ?? ""
+}
+
+priv fn stack_trace(h: Heap, code: Vec<Instruction>) -> str {
+    numbered_trace(h, code, 0)
 }

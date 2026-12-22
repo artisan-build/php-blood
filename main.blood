@@ -1,14 +1,27 @@
 namespace php_blood
 
-priv struct Output { data: std.bytes.Bytes, errors: std.bytes.Bytes, inline_errors: bool, line: u64, unsupported: bool, fatal: str }
+priv struct Output {
+    data: std.bytes.Bytes, errors: std.bytes.Bytes, inline_errors: bool, line: u64, unsupported: bool, fatal: str,
+    uncaught: str, file: str, reporting: i64, suppression: u64, handling: bool, handlers: Vec<Callback>, exceptions: Vec<Callback>,
+    notices: Vec<Notice>, last: Option<Notice>, shutdown: Vec<u64>, shutdown_index: u64
+}
 
 priv fn output(inline_errors: bool) -> Output {
-    Output { data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1, unsupported: false, fatal: "" }
+    Output { data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1, unsupported: false, fatal: "",
+        uncaught: "", file: "Standard input code", reporting: -1, suppression: 0, handling: false, handlers: [], exceptions: [], notices: [], last: .None,
+        shutdown: [], shutdown_index: 0 }
 }
 
 priv fn diagnose(mut out: Output, message: str) {
-    let line = out.line
-    let file = if line == 0 { "Unknown" } else { "Standard input code" }
+    let level: i64 = if message.starts_with("Deprecated:") { 8192 } else if message.starts_with("Warning:") { 2 }
+        else if message.starts_with("Notice:") { 8 } else { 1 }
+    if level == 1 { display_error(mut out, message, out.line); return }
+    let split = if level == 2 { 9 } else if level == 8 { 8 } else { 12 }
+    report(mut out, Notice { level, text: message[split..].clone(), line: out.line })
+}
+
+priv fn display_error(mut out: Output, message: str, line: u64) {
+    let file = if line == 0 { "Unknown" } else { out.file.clone() }
     let text = "$message in $file on line $line\n"
     if out.inline_errors {
         out.data.push_str("\n")
@@ -133,7 +146,11 @@ priv fn read_value(h: Heap, path: str, mut out: Output) -> Value {
             }
             return .Binary([bytes[offset.to_u64()]])
         }
-        let .Array(id) = h.cells[c].value else { assert false; return .Undefined }
+        let .Array(id) = h.cells[c].value else {
+            let name = if c == 0 { "null" } else { type_name(h.cells[c].value) }
+            diagnose(mut out, "Warning: Trying to access array offset on $name")
+            return .Null
+        }
         let pos = position(h.tables[id], key)
         if pos == h.tables[id].entries.len() {
             let name = match key {
@@ -146,7 +163,7 @@ priv fn read_value(h: Heap, path: str, mut out: Output) -> Value {
         }
         c = h.tables[id].entries[pos].cell
     }
-    h.cells[c].value.clone()
+    if c == 0 { .Null } else { h.cells[c].value.clone() }
 }
 
 priv fn iterate(mut h: Heap, src: u64, dst: u64, by_ref: bool) {
@@ -357,11 +374,16 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         if result.fatal.starts_with("Fatal error:") {
             let message = result.fatal.clone()
             diagnose(mut result, message)
-            if inline_errors { result.data.push_str("Stack trace:\n#0 {main}\n") }
-            else { result.errors.push_str("Stack trace:\n#0 {main}\n") }
+            let trace = if result.last is .Some(n) && n.level == 256 {
+                let arg = trace_string(std.bytes.of_str(n.text))
+                "Stack trace:\n#0 Standard input code(${n.line}): trigger_error($arg, 256)\n${numbered_trace(h, code, 1)}\n"
+            } else { "Stack trace:\n#0 {main}\n" }
+            if inline_errors { result.data.push_str(trace) } else { result.errors.push_str(trace) }
         } else if !result.fatal.is_empty() {
-            let message = "Fatal error: Uncaught ${result.fatal} in Standard input code:${result.line}\nStack trace:\n${stack_trace(h, code)}\n  thrown"
+            let description = if result.uncaught.is_empty() { "${result.fatal} in Standard input code:${result.line}\nStack trace:\n${stack_trace(h, code)}" } else { result.uncaught.clone() }
+            let message = "Fatal error: Uncaught $description\n  thrown"
             diagnose(mut result, message)
+            result.file = "Standard input code"
             if h.frames.is_empty() {
                 let original = std.mem.take(mut result.fatal)
                 if !execute_code(mut h, code, code.len(), mut result) || result.unsupported {
