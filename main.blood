@@ -63,7 +63,7 @@ priv fn observe(mut out: std.bytes.Bytes, v: Value) {
 }
 
 priv fn variable(s: str) -> u64 {
-    if s.byte(0) == '@' { return 7 + (std.num.parse_u64_radix(s[1..], 10) ?? 0) }
+    if s.byte(0) == '@' { return 26 + (std.num.parse_u64_radix(s[1..], 10) ?? 0) }
     (s.byte(0) - 'a').to_u64()
 }
 
@@ -203,6 +203,15 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         if destination(mut h, path, true, mut out) is .Some(p) { bind(mut h, p, 0) }
         return
     }
+    if op == "subtract" || op == "*" || op == "%" {
+        let src = read_value(h, words[2], mut out)
+        let dst = h.vars[variable(path)]
+        let .Int(x) = h.cells[dst].value else { out.unsupported = true; return }
+        let .Int(y) = src else { out.unsupported = true; return }
+        let value = integer_op(op, x, y, mut out)
+        assign(mut h, dst, move value)
+        return
+    }
     if op == "spread" || op == "union" || op == "array_values" || op == "array_keys" || op == "array_reverse" {
         let src = read_value(h, words[2], mut out)
         let dst = h.vars[variable(path)]
@@ -221,11 +230,11 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         "array" => Value.Array(allocate(mut h)),
         "set" => literal(words[2]),
         "element" => read_value(h, words[2], mut out),
-        "===" => compare_paths(h, words, mut out),
-        "!==" => compare_paths(h, words, mut out),
+        "bool" => Value.Bool(truth(h, read_value(h, words[2], mut out))),
+        "not" => Value.Bool(!truth(h, read_value(h, words[2], mut out))),
         "copy" => read_value(h, words[2], mut out),
         "return" => read_value(h, words[2], mut out),
-        _ => { assert false; Value.Undefined },
+        _ => compare_paths(h, words, mut out),
     }
     // Keep the RHS alive across writes that may separate its own array.
     retain(mut h, v)
@@ -280,14 +289,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         let h = fresh()
         let inline_errors = args.len() == 2 && args[1] == "--inline"
         let result = Output { data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1, unsupported: false }
-        for ins in code {
-            result.line = ins.line
-            execute(mut h, ins.words, mut result)
-            if result.unsupported {
-                std.sys.Stdio.write_err_bytes("Unsupported PHP operands on line ${ins.line}\n")?
-                return 2
-            }
-            audit(h)
+        if !interpret(mut h, code, mut result) {
+            std.sys.Stdio.write_err_bytes("Prototype execution limit on line ${result.line}\n")?
+            return 2
+        }
+        if result.unsupported {
+            std.sys.Stdio.write_err_bytes("Unsupported PHP operands on line ${result.line}\n")?
+            return 2
         }
         move result
     } else {

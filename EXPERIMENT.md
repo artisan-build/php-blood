@@ -64,7 +64,20 @@ These three were selected because they exercise the value model. They are not a 
 
 We expanded the [selection](source_tests.py) by 23 programs. Before changing the grammar, six already matched, 16 stopped at the parser and one ran but printed the wrong value. That last case, [#72543.1](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug72543_1.phpt), exposed a runtime bug. The assignment `$arr[0][0] = $arr[0]` starts with a null element. Resolving the destination first turned that null into an array before we read it. PHP stores the original null.
 
-We now read the value first and keep its storage alive until the write finishes. The same rule lets `$a = [$a]` capture the old array. Array literals build in temporary slots that disappear at the end of the statement. All 26 selected programs now match both PHP 8.5.7 and the upstream expected bytes.
+We now read the value first and keep its storage alive until the write finishes. The same rule lets `$a = [$a]` capture the old array. Array literals build in temporary slots that disappear at the end of the statement. All 26 programs in that selection matched both PHP 8.5.7 and the upstream expected bytes.
+
+## A later argument can change an earlier one
+
+```php
+function pair($x, $y) { return [$x, $y]; }
+function bump(&$x) { $x++; return $x; }
+$a = 1;
+var_dump(pair($a, bump($a)));
+```
+
+Our first call stack produced `[2, 2]`. It waited until `pair` began to read both arguments. PHP captures the first value before `bump` runs, so the result is `[1, 2]`. The [compiler](control.blood) now looks up each parameter's passing mode before execution. It emits a copy or a reference where the argument appears. The [interpreter](vm.blood) transfers those captured cells into the callee's local slots. `var_dump` also waits until all arguments finish before printing anything.
+
+The selection grew to 38 programs, including [nested `continue 2`](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug44913.phpt), [a short-circuit condition inside `do…while`](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug80255.phpt) and [deleting and appending during reference iteration](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/gh13178_1.phpt). A separate [candidate](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/foreach/foreach_by_ref_repacking_insert.phpt) has a blank line before `<?php`. PHP prints that newline but the literal expectation omits it. We left it out of the passing count rather than trimming the output.
 
 ## What the selection hides
 

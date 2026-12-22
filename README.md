@@ -55,9 +55,9 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 ## How to read a result
 
-`make verify` runs two comparisons for each case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 26 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. This is not a general PHPT runner.
+`make verify` runs two comparisons for each case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 38 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs and compare their return values and final counters against PHP. This is not a general PHPT runner.
 
-To see the gaps, run `python3 source_tests.py --survey-unpack`. It examines the whole [array_unpack directory](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/array_unpack) and exits nonzero on mismatches. Three tests match, four fail and six require PHPT sections we cannot run. The three matches are already in the 26 above.
+To see the gaps, run `python3 source_tests.py --survey-unpack`. It examines the whole [array_unpack directory](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/array_unpack) and exits nonzero on mismatches. Three tests match, four fail and six require PHPT sections we cannot run. The three matches are already in the 38 above.
 
 [The harness](harness.py) runs PHP twice with `-n`, all diagnostics, a fixed locale and timezone, then checks the Blood result against PHP. It compares raw stdout, stderr and exit status. Cases that produce diagnostics also run with errors displayed inline to check ordering. A PHP failure, unstable reference, crash, timeout or single differing byte fails the run. No skipped cases count as passes.
 
@@ -72,9 +72,31 @@ The 100 curated programs cover keys, order, nested copies, references, loop alia
 - [audit.blood](audit.blood) recounts all graph edges after each instruction. [stress.py](stress.py) exercises 12 mutual cycles per request in one process. It warms up for 1,000 requests, then samples RSS every 100 for 10,000 more. A rise above 8 MiB between the first and last ten-sample medians fails the check.
 - [Experiment notes](EXPERIMENT.md) record the initial mismatches and what changed. The [Rust port](https://github.com/francescotinti/php-rust) inspired the differential approach. PHP itself decides outcomes.
 
+## Try a function that changes its input
+
+```sh
+./php_blood --php <<'PHP'
+<?php
+function raiseOdd(&$items) {
+    foreach ($items as &$item) {
+        if ($item % 2 === 0) continue;
+        $item += 10;
+    }
+    return $items;
+}
+$items = [1, 2, 3];
+$before = $items;
+var_dump(raiseOdd($items), $before);
+PHP
+```
+
+The function returns `[11, 2, 13]`. The copy still holds `[1, 2, 3]`. The loop variable aliases the last element until the function returns, when the [interpreter](vm.blood) releases that local along with the other frame slots.
+
 ## Where this stops
 
-`--php` accepts trusted UTF-8 snippets on stdin, up to 1 MiB. It supports six named globals, assignment, references, `unset`, empty `foreach` bodies and one single-local reference-returning function pattern. The compiler expands that function body at the call site. It does not implement a general call stack.
+`--php` accepts trusted UTF-8 snippets on stdin, up to 1 MiB. The [compiler](control.blood) supports top-level named functions, forward calls, recursion, positional parameters, scalar defaults, references and early returns. Each call has its own locals. The prototype allows 26 named variables per scope, 256 active calls and 100,000 instructions per program. These are prototype limits, not PHP rules.
+
+Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while`, `for` with one statement per clause, and array `foreach` with optional keys and by-reference values. `break` and `continue` accept a positive literal depth. Integer expressions support `+`, `-`, `*`, `%`, comparisons, `++`, `--`, `+=` and `-=`. `count` accepts an array. Mixed-type loose comparisons, generators, closures, named arguments and type declarations remain outside this subset.
 
 The [expression parser](expressions.blood) accepts simple literals, nested arrays with explicit keys, references and unpacking, variable offsets, integer string offsets, parentheses, array union or integer addition (`+`), and strict comparisons (`===`, `!==`). Try `var_dump(array_keys([5 => 'a'] + [5 => 'b', 9 => 'c']));` and compare it with `var_dump(array_keys([...[5 => 'a'], ...[5 => 'b', 9 => 'c']]));`. Union keeps keys 5 and 9. Unpacking produces 0, 1 and 2. Other supported forms include `echo`, `print_r`, `array_values`, `array_reverse`, `__LINE__`, `PHP_EOL` and literal `hex2bin` calls.
 

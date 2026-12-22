@@ -1,6 +1,7 @@
 """Run selected upstream FILE sections unchanged. No vendored PHP fixtures."""
 
 import argparse
+from itertools import product
 from pathlib import Path
 
 from harness import FLAGS, PHP, run
@@ -12,6 +13,8 @@ array_with_refs_identical assign_to_var_001 assign_to_var_002 bug33282 bug35163
 bug55135 bug67985 bug69376 bug69376_2 bug69893 bug71539 bug71539_2 bug71539_3
 bug71539_4 bug71539_5 bug72543_1 bug79364 constants/line_const_in_array
 foreach/foreach_reference unset/bug34518 unset/unset_cv11
+array_append_by_reference assign_dim_op_same_var bug30407 bug38469 bug44913 bug80255
+foreach/bug35106 foreach/foreach gh11171 gh13178_1 gh13178_2 gh13178_5
 '''.split()
 
 
@@ -28,6 +31,25 @@ def compare_source(name, source, expected=None):
     if error := mismatch(name, source, expected):
         raise SystemExit(error)
     print('PASS', name)
+
+
+def check_loop_exits():
+    loops = [('while ($i < $n) { $i++;', ''), ('for (; $i < $n;) { ++$i;', ''),
+             ('do { $i++;', 'while ($i < $n);')]
+    predicates = ['$i % 2 === 0', '$i < 2 || $i > 4', '$i && $i !== 3', '!$i']
+    actions = ['break;', 'continue;', 'return $i;', '$x += 10;']
+    cases = product([-3, 0, 2, 5], [0, 2, 4, 8], loops, predicates, actions)
+    for number, (start, end, (loop, tail), predicate, action) in enumerate(cases, 1):
+        source = f'''<?php
+            function go(&$i, $n) {{
+                $x = 0;
+                {loop} if ({predicate}) {{ {action} }} $x += $i; }} {tail}
+                return $x;
+            }}
+            $i = {start}; var_dump(go($i, {end}), $i);'''
+        if error := mismatch(f'loop-{number}', source.encode()):
+            raise SystemExit(f'{error}\n{source}')
+    print(f'{number} loop exit comparisons passed')
 
 
 def fixture_parts(path):
@@ -69,6 +91,60 @@ if __name__ == '__main__':
             raise SystemExit(f'{name}: unexpected PHPT sections')
         compare_source(name, *parts)
     print(f'{len(ZEND_CASES)} selected Zend tests passed')
+    check_loop_exits()
+
+    compare_source('recursive forward call with isolated locals', b'''<?php
+        $n = 99; var_dump(FACT(6), $n);
+        function fact($n) { if ($n <= 1) return 1; return $n * fact($n - 1); }''')
+    compare_source('capture earlier arguments before mutation', b'''<?php
+        function pair($x, $y) { return [$x, $y]; }
+        function bump(&$x) { $x++; return $x; }
+        $a = 1; var_dump(pair($a, bump($a)), $a);''')
+    compare_source('all arguments run before dump output', b'''<?php
+        function bump(&$x) { echo $x; $x++; return $x; }
+        $a = 4; var_dump($a, bump($a), $a);''')
+    compare_source('reference return survives frame teardown', b'''<?php
+        function &first(&$a) { return $a[0]; }
+        $a = [4]; $copy = first($a); $alias =& first($a); $alias++;
+        var_dump($a, $copy, $alias);''')
+    compare_source('return in nested loops unwinds local aliases', b'''<?php
+        function find($a, $limit = 4) {
+            foreach ($a as &$x) { while ($x > 0) { if ($x < $limit) return $x; $x--; } }
+        }
+        $a = [0, 7]; var_dump(find($a), find([]), $a);''')
+    compare_source('for step after continue and innermost break', b'''<?php
+        $sum = 0; $a = [3, 4, 5, 6, 7];
+        for ($i = 0; $i < count($a); $i++) {
+            if ($i % 2 == 0) continue;
+            for ($j = 3; $j > 0; $j--) { if ($j === 1) break; $sum += $a[$i] * $j; }
+        }
+        var_dump($sum, $i, $j);''')
+    compare_source('while and do check at different times', b'''<?php
+        $i = 3; while ($i < 3) echo 0;
+        do { $i--; if ($i == 1) continue; echo $i; } while ($i > 0);
+        while ($i < 4) { $i += 2; echo $i; }''')
+    compare_source('numbered jumps release inner iterators', b'''<?php
+        $a = [2, 3]; for ($i = 0; $i < 4; ++$i) {
+            foreach ($a as $v) { if ($i < 2) continue 2; echo $v; break 2; }
+            echo 9;
+        }
+        while ($i++ < 4) echo $i; var_dump($i, $a);''')
+    compare_source('short circuit skips side effects', b'''<?php
+        function mark(&$x) { $x++; return true; }
+        $x = 0; if (false && mark($x) || true || mark($x)) echo $x;
+        if (!mark($x)) echo 9; elseif ($x === 1) echo 1; else echo 2;''')
+    compare_source('PHP truthiness including string zero', b'''<?php
+        foreach ([false, true, null, 0, -1, 0.0, '', '0', '00', [], [0]] as $i => $v) {
+            if ($v) echo $i, ':'; else echo '-';
+        }''')
+    compare_source('by-value iteration reads the original table', b'''<?php
+        $a = [3, 4, 5]; foreach ($a as $k => $v) {
+            if ($k === 0) { unset($a[1]); $a[] = 9; } echo $v;
+        } var_dump($a);''')
+    compare_source('live by-reference iteration separates the copy', b'''<?php
+        $a = [1, 2]; $b = $a;
+        foreach ($a as $k => &$v) { if ($k === 0) $a[] = 3; $v += 10; }
+        $v = 42; var_dump($a, $b);''')
 
     compare_source('literal evaluation before reassignment', b'''<?php
         $a = [7]; $a = ["old" => $a, 5 => [$a[0], 2]]; var_dump($a);''')
@@ -105,8 +181,14 @@ if __name__ == '__main__':
     compare_source('binary and nested arrays', b'''<?php
         $a = array(); $a['key'][2] = hex2bin('6100ff');
         print_r($a); var_dump($a);''')
-    for suffix in [b'unsupported();', b'$a = [', b"$a = 'unterminated"]:
+    for suffix in [b'unsupported();', b'$a = [', b"$a = 'unterminated", b'break;',
+                   b'if (false) { unknown(); }', b'function f($x) {} f();',
+                   b'function f(&$x) {} f(3);', b'function f() {} function F() {}']:
         source = b'<?php $a = [1]; var_dump($a);\n' + suffix
         status, output, error = run(['./php_blood', '--php'], source)
         if (status, output, error) != (2, b'', b'Unsupported PHP syntax on line 2\n'):
             raise SystemExit(f'Expected rejection before execution: {status}, {output!r}, {error!r}')
+    for source in [b'<?php for (;;) {}', b'<?php function f() { f(); } f();']:
+        actual = run(['./php_blood', '--php'], source)
+        if actual != (2, b'', b'Prototype execution limit on line 1\n'):
+            raise SystemExit(f'Expected bounded execution: {actual!r}')
