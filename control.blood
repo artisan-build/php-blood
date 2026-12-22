@@ -113,28 +113,46 @@ priv fn repetition(mut p: Parser) fails { std.Malformed } {
     cleanup(mut p, base, line)
 }
 
+priv fn type_hint(mut p: Parser) -> str fails { std.Malformed } {
+    let nullable = accept(mut p, "?")
+    let kind = std.text.ascii_lower_str(take_token(mut p)?)
+    if kind == "mixed" && !nullable { return kind }
+    if !cast_type(kind) { fail std.Malformed { at: row(p) } }
+    if nullable { return "?$kind" }
+    kind
+}
+
 priv fn declaration(mut p: Parser) fails { std.Malformed } {
     let line = row(p)
     let by_ref = accept(mut p, "&")
     let name = take_token(mut p)?
     if !std.text.is_ascii_alpha(name.byte(0)) && name.byte(0) != '_' { fail std.Malformed { at: line } }
     let globals = std.mem.take(mut p.names)
-    let header: Vec<str> = ["function", move name, if by_ref { "ref" } else { "copy" }]
+    let header: Vec<str> = ["function", move name, if by_ref { "ref" } else { "copy" }, ""]
     expect(mut p, "(")?
     while !accept(mut p, ")") {
-        let mode = if accept(mut p, "&") { "ref" } else { "copy" }
+        let hint = if is_variable(p) || peek(p) == "&" { "" } else { type_hint(mut p)? }
+        let reference = accept(mut p, "&")
         let slot = name_of(mut p)?
-        if variable(slot) != (header.len() - 3) / 2 { fail std.Malformed { at: line } }
+        if variable(slot) != (header.len() - 4) / 3 { fail std.Malformed { at: line } }
         let fallback = if accept(mut p, "=") { scalar(mut p)? } else { "" }
-        header.push(move mode)
+        let param = p.names[variable(slot)].clone()
+        header.push(if reference { "&$param" } else { param.clone() })
         header.push(move fallback)
+        header.push(move hint)
         if !accept(mut p, ",") { expect(mut p, ")")?; break }
+    }
+    if accept(mut p, ":") {
+        if by_ref { fail std.Malformed { at: line } }
+        header[3] = type_hint(mut p)?
     }
     let start = p.code.len()
     emit(mut p, line, move header)
     expect(mut p, "{")?
-    while !accept(mut p, "}") { statement(mut p)? }
-    emit(mut p, line, ["leave", ""])
+    while peek(p) != "}" { statement(mut p)? }
+    let end = row(p)
+    expect(mut p, "}")?
+    emit(mut p, end, ["leave", ""])
     patch_here(mut p, start)
     p.names = move globals
 }
@@ -154,11 +172,11 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
         }
         if target == std.u64.MAX { fail std.Malformed { at } }
         if op == "function" { continue }
-        let count = (p.code[target].words.len() - 3) / 2
+        let count = (p.code[target].words.len() - 4) / 3
         if op == "send" {
             // Capture each argument before evaluating later calls that can mutate it.
             let index = p.code[i].target
-            let by_ref = index < count && p.code[target].words[3+2*index] == "ref"
+            let by_ref = index < count && p.code[target].words[4+3*index].starts_with("&")
             if by_ref && p.code[i].words[2].starts_with("@") { fail std.Malformed { at } }
             p.code[i].words[0] = if by_ref { "ref" } else { "copy" }
             continue
@@ -166,7 +184,7 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
         if op == "call_ref" && p.code[target].words[2] != "ref" { fail std.Malformed { at } }
         let given = p.code[i].words.len() - 3
         for j in 0..count {
-            if j >= given && p.code[target].words[4+2*j].is_empty() { fail std.Malformed { at } }
+            if j >= given && p.code[target].words[5+3*j].is_empty() { fail std.Malformed { at } }
         }
         p.code[i].target = target
     }

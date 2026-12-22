@@ -6,9 +6,7 @@ priv fn print_value(h: Heap, v: Value, indent: str, mut seen: Vec<u64>, mut out:
         .Binary(b) => { out.push_bytes(b) },
         .Bool(b) => { if b { out.push_byte('1') } },
         .Double(bits) => {
-            let text = ""
-            std.text.push_f64_shortest(mut text, std.f64.from_bits(bits))
-            out.push_str(text)
+            out.push_str(float_text(std.f64.from_bits(bits), false))
         },
         .Array(id) => {
             out.push_str("Array\n")
@@ -41,16 +39,14 @@ priv fn dump(h: Heap, v: Value, indent: str, mut seen: Vec<u64>, mut out: std.by
         },
         .Bool(b) => { out.push_str(if b { "bool(true)\n" } else { "bool(false)\n" }) },
         .Double(bits) => {
-            let text = ""
-            std.text.push_f64_shortest(mut text, std.f64.from_bits(bits))
+            let text = float_text(std.f64.from_bits(bits), true)
             out.push_str("float($text)\n")
         },
         .Null => { out.push_str("NULL\n") },
         .Array(id) => {
             if seen.contains(id) { out.push_str("*RECURSION*\n"); return }
             seen.push(id)
-            let count: u64 = 0
-            for e in h.tables[id].entries { if e.cell != 0 { count += 1 } }
+            let count = live_count(h.tables[id])
             out.push_str("array($count) {\n")
             let pad = "$indent  "
             for e in h.tables[id].entries {

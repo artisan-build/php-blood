@@ -1,6 +1,10 @@
 namespace php_blood
 
-priv struct Output { data: std.bytes.Bytes, errors: std.bytes.Bytes, inline_errors: bool, line: u64, unsupported: bool }
+priv struct Output { data: std.bytes.Bytes, errors: std.bytes.Bytes, inline_errors: bool, line: u64, unsupported: bool, fatal: str }
+
+priv fn output(inline_errors: bool) -> Output {
+    Output { data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1, unsupported: false, fatal: "" }
+}
 
 priv fn diagnose(mut out: Output, message: str) {
     let line = out.line
@@ -13,6 +17,9 @@ priv fn diagnose(mut out: Output, message: str) {
 
 priv fn literal(s: str) -> Value {
     match s.byte(0) {
+        'I' => .Double(std.f64.INFINITY.to_bits()),
+        '-' => .Double((-std.f64.INFINITY).to_bits()),
+        'N' => .Double(std.f64.NAN.to_bits()),
         'i' => .Int(std.num.parse_i64(s[1..]) ?? std.i64.MIN),
         's' => .Binary(std.enc.hex_decode_vec(s[1..]) ?? []),
         'd' => .Double((std.num.parse_f64(s[1..]) ?? 0.0).to_bits()),
@@ -36,16 +43,7 @@ priv fn key_of(h: Heap, s: str, mut out: Output) -> Value {
             return .Binary([])
         },
         .Bool(b) => { return .Int(if b { 1 } else { 0 }) },
-        .Double(bits) => {
-            let x = std.f64.from_bits(bits)
-            let n = x.to_i64()
-            if n.to_f64() != x {
-                let text = ""
-                std.text.push_f64_shortest(mut text, x)
-                diagnose(mut out, "Deprecated: Implicit conversion from float $text to int loses precision")
-            }
-            return .Int(n)
-        },
+        .Double(_) => { return operand(v, true, mut out) },
         _ => {},
     }
     v
@@ -162,6 +160,7 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
     if op == "local" { assert h.vars[variable(path)] == 0; return }
     if op == "print_r" || op == "echo" {
         let v = read_value(h, path, mut out)
+        if op == "echo" { warn_nan(v, "string", mut out) }
         if op == "echo" && v is .Array(_) {
             diagnose(mut out, "Warning: Array to string conversion")
             out.data.push_str("Array")
@@ -203,35 +202,45 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         if destination(mut h, path, true, mut out) is .Some(p) { bind(mut h, p, 0) }
         return
     }
-    if op == "subtract" || op == "*" || op == "%" {
+    if op == "union" || op == "subtract" || op == "*" || op == "%" || op == "/" {
         let src = read_value(h, words[2], mut out)
         let dst = h.vars[variable(path)]
-        let .Int(x) = h.cells[dst].value else { out.unsupported = true; return }
-        let .Int(y) = src else { out.unsupported = true; return }
-        let value = integer_op(op, x, y, mut out)
+        if op == "union" && src is .Array(a) && h.cells[dst].value is .Array(_) {
+            combine(mut h, dst, a, op)
+            return
+        }
+        let value = arithmetic(op, h.cells[dst].value, src, mut out)
         assign(mut h, dst, move value)
         return
     }
-    if op == "spread" || op == "union" || op == "array_values" || op == "array_keys" || op == "array_reverse" {
+    if op == "spread" || op == "array_values" || op == "array_keys" || op == "array_reverse" {
         let src = read_value(h, words[2], mut out)
         let dst = h.vars[variable(path)]
         if src is .Array(a) && h.cells[dst].value is .Array(_) {
             combine(mut h, dst, a, op)
-        } else if op == "union" && src is .Int(y) && h.cells[dst].value is .Int(x) {
-            let sum = std.i64.checked_add(x, y) catch { std.Overflow => {
-                assign(mut h, dst, .Double((x.to_f64() + y.to_f64()).to_bits()))
-                return
-            } }
-            assign(mut h, dst, .Int(sum))
         } else { out.unsupported = true }
         return
     }
     let v = match op {
         "array" => Value.Array(allocate(mut h)),
         "set" => literal(words[2]),
+        "cast" => {
+            let arg = read_value(h, words[2], mut out)
+            convert(mut h, arg, words[3], mut out)
+        },
+        "is_numeric" => Value.Bool(is_numeric(read_value(h, words[2], mut out))),
         "element" => read_value(h, words[2], mut out),
-        "bool" => Value.Bool(truth(h, read_value(h, words[2], mut out))),
-        "not" => Value.Bool(!truth(h, read_value(h, words[2], mut out))),
+        "bool" => { let v = read_value(h, words[2], mut out); Value.Bool(boolean(h, v, mut out)) },
+        "not" => { let v = read_value(h, words[2], mut out); Value.Bool(!boolean(h, v, mut out)) },
+        "." => {
+            let left = read_value(h, words[2], mut out)
+            let right = read_value(h, words[3], mut out)
+            let .Binary(a) = convert(mut h, left, "string", mut out) else { assert false; return }
+            let .Binary(b) = convert(mut h, right, "string", mut out) else { assert false; return }
+            let bytes = std.bytes.Bytes.from_vec(move a)
+            bytes.push_bytes(b)
+            Value.Binary(bytes.into_vec())
+        },
         "copy" => read_value(h, words[2], mut out),
         "return" => read_value(h, words[2], mut out),
         _ => compare_paths(h, words, mut out),
@@ -251,7 +260,7 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
 
 priv fn run(lines: Vec<str>) -> Output {
     let h = fresh()
-    let out = Output { data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors: lines[0] == "inline", line: 1, unsupported: false }
+    let out = output(lines[0] == "inline")
     for i in 1..lines.len() {
         if lines[i].is_empty() { continue }
         out.line += 1
@@ -288,7 +297,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         }
         let h = fresh()
         let inline_errors = args.len() == 2 && args[1] == "--inline"
-        let result = Output { data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1, unsupported: false }
+        let result = output(inline_errors)
         if !interpret(mut h, code, mut result) {
             std.sys.Stdio.write_err_bytes("Prototype execution limit on line ${result.line}\n")?
             return 2
@@ -296,6 +305,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         if result.unsupported {
             std.sys.Stdio.write_err_bytes("Unsupported PHP operands on line ${result.line}\n")?
             return 2
+        }
+        if !result.fatal.is_empty() {
+            let message = "Fatal error: Uncaught ${result.fatal} in Standard input code:${result.line}\nStack trace:\n${stack_trace(h, code)}\n  thrown"
+            diagnose(mut result, message)
         }
         move result
     } else {
@@ -305,5 +318,5 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
     }
     std.sys.Stdio.write_out(out.data)?
     std.sys.Stdio.write_err_bytes(out.errors)?
-    0
+    if out.fatal.is_empty() { 0 } else { 255 }
 }

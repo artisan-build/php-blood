@@ -15,6 +15,11 @@ bug71539_4 bug71539_5 bug72543_1 bug79364 constants/line_const_in_array
 foreach/foreach_reference unset/bug34518 unset/unset_cv11
 array_append_by_reference assign_dim_op_same_var bug30407 bug38469 bug44913 bug80255
 foreach/bug35106 foreach/foreach gh11171 gh13178_1 gh13178_2 gh13178_5
+bug69891 bug80404 numeric_strings/explicit_cast_leading_numeric_must_work
+type_coercion/float_to_int/negative_zero_check
+bug78271 nullable_types/array nullable_types/float nullable_types/int nullable_types/string
+type_declarations/default_boolean_hint_values type_declarations/scalar_float_with_integer_default_weak
+type_declarations/scalar_float_with_integer_default_strict type_declarations/scalar_weak_reference
 '''.split()
 
 
@@ -61,29 +66,40 @@ def fixture_parts(path):
     return body.split(b'--EXPECT--\n')
 
 
-def survey_unpack(root):
-    passed = failed = excluded = 0
-    for path in sorted((root / 'array_unpack').glob('*.phpt')):
+def survey(directory):
+    passed = failed = excluded = disputed = 0
+    for path in sorted(directory.rglob('*.phpt')):
+        name = path.relative_to(directory)
         parts = fixture_parts(path)
         if parts is None:
-            print('EXCLUDED', path.name, 'unsupported PHPT sections')
+            print('EXCLUDED', name, 'unsupported PHPT sections')
             excluded += 1
-        elif error := mismatch(path.name, *parts):
-            print('FAIL', error)
+            continue
+        source, expected = parts
+        reference = run([PHP, *FLAGS, '-d', 'display_errors=stderr'], source)
+        if reference != (0, expected, b''):
+            print('DISPUTED', name, 'PHP CLI disagrees with literal EXPECT')
+            disputed += 1
+            continue
+        actual = run(['./php_blood', '--php'], source)
+        if actual != reference:
+            print('FAIL', name, actual)
             failed += 1
         else:
-            print('PASS', path.name)
+            print('PASS', name)
             passed += 1
-    print(f'array_unpack: {passed} passed, {failed} failed, {excluded} excluded')
-    return 1 if failed or not passed else 0
+    print(f'{directory.name}: {passed} passed, {failed} failed, {excluded} excluded, {disputed} disputed')
+    return 1 if failed or disputed or not passed else 0
 
 
 if __name__ == '__main__':
     root = Path('.tools/php-8.5.7/Zend/tests')
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--survey-unpack', action='store_true', help='report the whole array_unpack directory, including failures')
-    if parser.parse_args().survey_unpack:
-        raise SystemExit(survey_unpack(root))
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--survey-unpack', dest='survey', action='store_const', const='array_unpack')
+    group.add_argument('--survey-coercion', dest='survey', action='store_const', const='type_coercion')
+    if directory := parser.parse_args().survey:
+        raise SystemExit(survey(root / directory))
     for case in ZEND_CASES:
         name = case + '.phpt'
         parts = fixture_parts(root / name)
