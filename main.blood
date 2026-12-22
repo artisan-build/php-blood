@@ -1,6 +1,6 @@
 namespace php_blood
 
-priv struct Output { data: std.bytes.Bytes, errors: std.bytes.Bytes, inline_errors: bool, line: u64 }
+priv struct Output { data: std.bytes.Bytes, errors: std.bytes.Bytes, inline_errors: bool, line: u64, unsupported: bool }
 
 priv fn diagnose(mut out: Output, message: str) {
     let line = out.line
@@ -23,8 +23,8 @@ priv fn literal(s: str) -> Value {
     }
 }
 
-priv fn key_of(s: str, mut out: Output) -> Value {
-    let v = literal(s)
+priv fn key_of(h: Heap, s: str, mut out: Output) -> Value {
+    let v = if s.byte(0) == ':' { h.cells[h.vars[variable(s[1..])]].value.clone() } else { literal(s) }
     match v {
         .Binary(bytes) => {
             let text = std.text.from_utf8_slice(bytes) ?? ""
@@ -40,7 +40,8 @@ priv fn key_of(s: str, mut out: Output) -> Value {
             let x = std.f64.from_bits(bits)
             let n = x.to_i64()
             if n.to_f64() != x {
-                let text = s[1..]
+                let text = ""
+                std.text.push_f64_shortest(mut text, x)
                 diagnose(mut out, "Deprecated: Implicit conversion from float $text to int loses precision")
             }
             return .Int(n)
@@ -61,15 +62,23 @@ priv fn observe(mut out: std.bytes.Bytes, v: Value) {
     }
 }
 
-priv fn variable(s: str) -> u64 { (s.byte(0) - 'a').to_u64() }
+priv fn variable(s: str) -> u64 {
+    if s.byte(0) == '@' { return 7 + (std.num.parse_u64_radix(s[1..], 10) ?? 0) }
+    (s.byte(0) - 'a').to_u64()
+}
 
 priv fn destination(mut h: Heap, path: str, removing: bool, mut out: Output) -> Option<Place> {
     let parts = path.split("/")
-    let p = Place.Var(variable(parts[0]))
+    let slot = variable(parts[0])
+    if slot >= h.vars.len() {
+        h.vars.reserve(slot + 1 - h.vars.len())
+        while h.vars.len() <= slot { h.vars.push(0) }
+    }
+    let p = Place.Var(slot)
     if lookup(h, p) == 0 {
         if removing { return .None }
         let c = create(mut h, .Null)
-        h.vars[variable(parts[0])] = c
+        h.vars[slot] = c
     }
     for i in 1..parts.len() {
         let parent = lookup(h, p)
@@ -84,7 +93,7 @@ priv fn destination(mut h: Heap, path: str, removing: bool, mut out: Output) -> 
             Value.Int(if next == std.i64.MIN { 0 } else { next })
         } else if removing && parts[i] == "n" {
             Value.Binary([])
-        } else { key_of(parts[i], mut out) }
+        } else { key_of(h, parts[i], mut out) }
         let pos = position(h.tables[id], key)
         if pos == h.tables[id].entries.len() {
             if removing { return .None }
@@ -100,8 +109,17 @@ priv fn read_value(h: Heap, path: str, mut out: Output) -> Value {
     let parts = path.split("/")
     let c = h.vars[variable(parts[0])]
     for i in 1..parts.len() {
+        let key = key_of(h, parts[i], mut out)
+        if h.cells[c].value is .Binary(bytes) {
+            let .Int(n) = key else { assert false; return .Undefined }
+            let offset = if n < 0 { bytes.len().to_i64() + n } else { n }
+            if offset < 0 || offset.to_u64() >= bytes.len() {
+                diagnose(mut out, "Warning: Uninitialized string offset $n")
+                return .Binary([])
+            }
+            return .Binary([bytes[offset.to_u64()]])
+        }
         let .Array(id) = h.cells[c].value else { assert false; return .Undefined }
-        let key = key_of(parts[i], mut out)
         let pos = position(h.tables[id], key)
         if pos == h.tables[id].entries.len() {
             let name = match key {
@@ -142,16 +160,21 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
     let op = words[0]
     let path = words[1]
     if op == "local" { assert h.vars[variable(path)] == 0; return }
-    if op == "print_r" {
+    if op == "print_r" || op == "echo" {
         let v = read_value(h, path, mut out)
+        if op == "echo" && v is .Array(_) {
+            diagnose(mut out, "Warning: Array to string conversion")
+            out.data.push_str("Array")
+            return
+        }
         let seen: Vec<u64> = []
         print_value(h, v, "", mut seen, mut out.data)
         return
     }
-    if op == "dump" || op == "dump_keys" {
+    if op == "dump" {
         let v = read_value(h, path, mut out)
         let seen: Vec<u64> = []
-        dump(h, v, op == "dump_keys", "", mut seen, mut out.data)
+        dump(h, v, "", mut seen, mut out.data)
         return
     }
     if op == "show" || op == "keys" {
@@ -176,23 +199,50 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         bind(mut h, p, target)
         return
     }
-    let .Some(p) = destination(mut h, path, op == "unset", mut out) else { return }
-    let c = lookup(h, p)
-    if op == "unset" { bind(mut h, p, 0); return }
+    if op == "unset" {
+        if destination(mut h, path, true, mut out) is .Some(p) { bind(mut h, p, 0) }
+        return
+    }
+    if op == "spread" || op == "union" || op == "array_values" || op == "array_keys" || op == "array_reverse" {
+        let src = read_value(h, words[2], mut out)
+        let dst = h.vars[variable(path)]
+        if src is .Array(a) && h.cells[dst].value is .Array(_) {
+            combine(mut h, dst, a, op)
+        } else if op == "union" && src is .Int(y) && h.cells[dst].value is .Int(x) {
+            let sum = std.i64.checked_add(x, y) catch { std.Overflow => {
+                assign(mut h, dst, .Double((x.to_f64() + y.to_f64()).to_bits()))
+                return
+            } }
+            assign(mut h, dst, .Int(sum))
+        } else { out.unsupported = true }
+        return
+    }
     let v = match op {
         "array" => Value.Array(allocate(mut h)),
         "set" => literal(words[2]),
+        "element" => read_value(h, words[2], mut out),
+        "===" => compare_paths(h, words, mut out),
+        "!==" => compare_paths(h, words, mut out),
         "copy" => read_value(h, words[2], mut out),
         "return" => read_value(h, words[2], mut out),
         _ => { assert false; Value.Undefined },
     }
-    assign(mut h, c, move v)
+    // Keep the RHS alive across writes that may separate its own array.
+    retain(mut h, v)
+    let .Some(p) = destination(mut h, path, false, mut out) else { assert false; return }
+    let c = lookup(h, p)
+    if op == "element" && h.cells[c].owners > 1 {
+        let replacement = create(mut h, v.clone())
+        bind(mut h, p, replacement)
+        release(mut h, replacement)
+    } else { assign(mut h, c, v.clone()) }
+    if v is .Array(id) { release_array(mut h, id) }
     if op == "return" { bind(mut h, .Var(variable(words[2])), 0) }
 }
 
 priv fn run(lines: Vec<str>) -> Output {
     let h = fresh()
-    let out = Output { data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors: lines[0] == "inline", line: 1 }
+    let out = Output { data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors: lines[0] == "inline", line: 1, unsupported: false }
     for i in 1..lines.len() {
         if lines[i].is_empty() { continue }
         out.line += 1
@@ -229,10 +279,14 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         }
         let h = fresh()
         let inline_errors = args.len() == 2 && args[1] == "--inline"
-        let result = Output { data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1 }
+        let result = Output { data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1, unsupported: false }
         for ins in code {
             result.line = ins.line
             execute(mut h, ins.words, mut result)
+            if result.unsupported {
+                std.sys.Stdio.write_err_bytes("Unsupported PHP operands on line ${ins.line}\n")?
+                return 2
+            }
             audit(h)
         }
         move result

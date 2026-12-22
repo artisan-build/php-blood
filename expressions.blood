@@ -1,0 +1,98 @@
+namespace php_blood
+
+// Build literals in independent slots: $a = [$a] reads the old binding.
+priv fn temporary(mut p: Parser) -> str {
+    let index = p.temps
+    p.temps += 1
+    "@$index"
+}
+
+priv fn is_variable(p: Parser) -> bool { !peek(p).is_empty() && peek(p).byte(0) == 36 }
+
+priv fn key_operand(mut p: Parser) -> str fails { std.Malformed } {
+    if is_variable(p) {
+        let name = name_of(mut p)?
+        return ":$name"
+    }
+    scalar(mut p)?
+}
+
+priv fn array_literal(mut p: Parser, line: u64, close: str) -> str fails { std.Malformed } {
+    let target = temporary(mut p)
+    emit(mut p, line, ["array", target.clone()])
+    while !accept(mut p, close) {
+        let at = row(p)
+        if accept(mut p, "...") {
+            let src = expression(mut p)?
+            emit(mut p, at, ["spread", target.clone(), move src])
+        } else {
+            let key = if p.cursor + 1 < p.tokens.len() && p.tokens[p.cursor+1].text == "=>" {
+                let k = key_operand(mut p)?
+                expect(mut p, "=>")?
+                move k
+            } else { "+" }
+            let dst = "$target/$key"
+            if accept(mut p, "&") {
+                let src = path_of(mut p)?
+                emit(mut p, at, ["ref", move dst, move src])
+            } else {
+                let src = expression(mut p)?
+                emit(mut p, at, ["element", move dst, move src])
+            }
+        }
+        if !accept(mut p, ",") { expect(mut p, close)?; break }
+    }
+    target
+}
+
+priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
+    let line = row(p)
+    if is_variable(p) { return path_of(mut p)? }
+    if accept(mut p, "(") {
+        let inner = expression(mut p)?
+        expect(mut p, ")")?
+        return inner
+    }
+    if accept(mut p, "[") { return array_literal(mut p, line, "]")? }
+    if accept(mut p, "array") {
+        expect(mut p, "(")?
+        return array_literal(mut p, line, ")")?
+    }
+    let dst = temporary(mut p)
+    if peek(p) == "array_keys" || peek(p) == "array_values" || peek(p) == "array_reverse" {
+        let op = take_token(mut p)?
+        expect(mut p, "(")?
+        let arg = expression(mut p)?
+        expect(mut p, ")")?
+        emit(mut p, line, ["array", dst.clone()])
+        emit(mut p, line, [move op, dst.clone(), move arg])
+    } else {
+        let item = scalar(mut p)?
+        emit(mut p, line, ["set", dst.clone(), move item])
+    }
+    dst
+}
+
+priv fn union_expr(mut p: Parser) -> str fails { std.Malformed } {
+    let lhs = primary(mut p)?
+    while accept(mut p, "+") {
+        let line = row(p)
+        let rhs = primary(mut p)?
+        let dst = temporary(mut p)
+        emit(mut p, line, ["copy", dst.clone(), move lhs])
+        emit(mut p, line, ["union", dst.clone(), move rhs])
+        lhs = move dst
+    }
+    lhs
+}
+
+priv fn expression(mut p: Parser) -> str fails { std.Malformed } {
+    let left = union_expr(mut p)?
+    if peek(p) != "===" && peek(p) != "!==" { return left }
+    let line = row(p)
+    let op = take_token(mut p)?
+    let right = union_expr(mut p)?
+    let dst = temporary(mut p)
+    emit(mut p, line, [move op, dst.clone(), move left, move right])
+    dst
+}

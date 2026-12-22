@@ -6,7 +6,7 @@ priv struct Token { text: str, line: u64 }
 priv struct Instruction { words: Vec<str>, line: u64 }
 priv struct Parser {
     tokens: Vec<Token>, cursor: u64, names: Vec<str>, code: Vec<Instruction>,
-    function: str, local: str, body: Vec<Instruction>
+    function: str, local: str, body: Vec<Instruction>, temps: u64
 }
 
 priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
@@ -31,9 +31,18 @@ priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
             while i < source.len() && source.byte(i) != '\n' { i += 1 }
             continue
         }
-        if ch == 39 || ch == 34 {
+        if i + 1 < source.len() && (ch == '.' || ch == '=' || ch == '!') && source.byte(i) < 128 && source.byte(i+1) < 128 &&
+            (source[start..i+2] == "..." || source[start..i+2] == "===" || source[start..i+2] == "!==") {
+            i += 2
+        } else if ch == '=' && i < source.len() && source.byte(i) == '>' {
+            i += 1
+        } else if ch == 39 || ch == 34 {
             while i < source.len() && source.byte(i) != ch {
                 let b = source.byte(i)
+                if b == '\\' && ch == 34 && i+1 < source.len() && source.byte(i+1) == 'n' {
+                    i += 2
+                    continue
+                }
                 if b == '\\' || b == '\n' || (ch == 34 && b == 36) { fail std.Malformed { at: line } }
                 i += 1
             }
@@ -73,6 +82,8 @@ priv fn take_token(mut p: Parser) -> str fails { std.Malformed } {
 priv fn scalar(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
     let token = take_token(mut p)?
+    if token == "__LINE__" { return "i$line" }
+    if token == "PHP_EOL" { return "s0a" }
     if token == "true" { return "t" }
     if token == "false" { return "f" }
     if token == "null" { return "n" }
@@ -85,7 +96,8 @@ priv fn scalar(mut p: Parser) -> str fails { std.Malformed } {
         return "s${std.enc.hex_str(bytes)}"
     }
     if token.byte(0) == 39 || token.byte(0) == 34 {
-        return "s${std.enc.hex_str(token[1..token.len()-1])}"
+        let text = token[1..token.len()-1].clone().replace("\\n", "\n")
+        return "s${std.enc.hex_str(text)}"
     }
     if token.contains(".") {
         let number = std.num.parse_f64(token) catch { _ => fail std.Malformed { at: line } }
@@ -120,7 +132,7 @@ priv fn path_of(mut p: Parser) -> str fails { std.Malformed } {
     let path = name_of(mut p)?
     while accept(mut p, "[") {
         if accept(mut p, "]") { path.push("/+"); break }
-        let key = scalar(mut p)?
+        let key = key_operand(mut p)?
         expect(mut p, "]")?
         path.push("/$key")
     }
@@ -134,6 +146,7 @@ priv fn emit(mut p: Parser, line: u64, move words: Vec<str>) {
 
 priv fn statement(mut p: Parser) fails { std.Malformed } {
     let line = row(p)
+    let base = p.temps
     if accept(mut p, "foreach") {
         expect(mut p, "(")?
         let src = name_of(mut p)?
@@ -154,37 +167,29 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
             if !accept(mut p, ",") { break }
         }
         expect(mut p, ")")?
+    } else if accept(mut p, "echo") {
+        loop {
+            let path = expression(mut p)?
+            emit(mut p, line, ["echo", move path])
+            if !accept(mut p, ",") { break }
+        }
     } else if accept(mut p, "print_r") {
         expect(mut p, "(")?
-        let path = path_of(mut p)?
+        let path = expression(mut p)?
         expect(mut p, ")")?
         emit(mut p, line, ["print_r", move path])
     } else if accept(mut p, "var_dump") {
         expect(mut p, "(")?
         loop {
-            let keys = accept(mut p, "array_keys")
-            if keys { expect(mut p, "(")? }
-            let path = path_of(mut p)?
-            if keys { expect(mut p, ")")? }
-            emit(mut p, line, [if keys { "dump_keys" } else { "dump" }, move path])
+            let path = expression(mut p)?
+            emit(mut p, line, ["dump", move path])
             if !accept(mut p, ",") { break }
         }
         expect(mut p, ")")?
     } else {
         let dst = path_of(mut p)?
         expect(mut p, "=")?
-        let long_array = accept(mut p, "array")
-        if long_array || accept(mut p, "[") {
-            if long_array { expect(mut p, "(")? }
-            let close = if long_array { ")" } else { "]" }
-            emit(mut p, line, ["array", dst.clone()])
-            while !accept(mut p, close) {
-                if dst.ends_with("/+") { fail std.Malformed { at: line } }
-                let item = scalar(mut p)?
-                emit(mut p, line, ["set", "$dst/+", move item])
-                if !accept(mut p, ",") { expect(mut p, close)?; break }
-            }
-        } else if !p.function.is_empty() && peek(p) == p.function && p.local.is_empty() {
+        if !p.function.is_empty() && peek(p) == p.function && p.local.is_empty() {
             p.cursor += 1
             expect(mut p, "(")?
             expect(mut p, ")")?
@@ -193,19 +198,21 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         } else if accept(mut p, "&") {
             let src = path_of(mut p)?
             emit(mut p, line, ["ref", move dst, move src])
-        } else if !peek(p).is_empty() && peek(p).byte(0) == 36 {
-            let src = path_of(mut p)?
-            emit(mut p, line, ["copy", move dst, move src])
         } else {
-            let item = scalar(mut p)?
-            emit(mut p, line, ["set", move dst, move item])
+            let src = expression(mut p)?
+            emit(mut p, line, ["copy", move dst, move src])
         }
     }
     expect(mut p, ";")?
+    while p.temps > base {
+        p.temps -= 1
+        let slot = "@${p.temps}"
+        emit(mut p, line, ["unset", move slot])
+    }
 }
 
 priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
-    let p = Parser { tokens: lex(source)?, cursor: 0, names: [], code: [], function: "", local: "", body: [] }
+    let p = Parser { tokens: lex(source)?, cursor: 0, names: [], code: [], function: "", local: "", body: [], temps: 0 }
     while !peek(p).is_empty() {
         if accept(mut p, ";") { continue }
         if accept(mut p, "function") {

@@ -59,3 +59,13 @@ Three upstream tests provide a separate check against programs we did not genera
 | [#79364](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug79364.phpt) | After deleting both elements, each copy still appends at index two. |
 
 These three were selected because they exercise the value model. They are not a random sample of the Zend suite. General syntax, automatic cycle collection, application support and performance parity remain unproven.
+
+## A nested write changed its own input
+
+We expanded the [selection](source_tests.py) by 23 programs. Before changing the grammar, six already matched, 16 stopped at the parser and one ran but printed the wrong value. That last case, [#72543.1](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug72543_1.phpt), exposed a runtime bug. The assignment `$arr[0][0] = $arr[0]` starts with a null element. Resolving the destination first turned that null into an array before we read it. PHP stores the original null.
+
+We now read the value first and keep its storage alive until the write finishes. The same rule lets `$a = [$a]` capture the old array. Array literals build in temporary slots that disappear at the end of the statement. All 26 selected programs now match both PHP 8.5.7 and the upstream expected bytes.
+
+## What the selection hides
+
+`python3 source_tests.py --survey-unpack` reports every file under [Zend/tests/array_unpack](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/array_unpack). The PHP CLI matched all seven literal expectations we could run. Blood matched three, all already counted above. Four failed at the parser: `basic` uses functions and generators, `classes` uses class constants, `non_integer_keys` uses a generator and exception handling, and `string_keys` constructs an iterator. We left their source intact. Five other files need formatted expectations (`EXPECTF`) and one needs a conditional skip (`SKIPIF`). We count those six separately because we did not execute them.

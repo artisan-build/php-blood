@@ -1,0 +1,66 @@
+namespace php_blood
+
+priv fn combine(mut h: Heap, dst: u64, a: u64, op: str) {
+    let b = writable(mut h, dst)
+    let count = h.tables[a].entries.len()
+    for j in 0..count {
+        let i = if op == "array_reverse" { count - 1 - j } else { j }
+        let c = h.tables[a].entries[i].cell
+        if c == 0 { continue }
+        let key = h.tables[a].entries[i].key.clone()
+        if op == "array_values" || op == "array_keys" || (op != "union" && key is .Int(_)) {
+            let next = h.tables[b].next
+            key = .Int(if next == std.i64.MIN { 0 } else { next })
+        }
+        let pos = position(h.tables[b], key)
+        let exists = pos != h.tables[b].entries.len()
+        if exists && op == "union" { continue }
+        let target = if op == "array_keys" {
+            let k = h.tables[a].entries[i].key.clone()
+            create(mut h, move k)
+        } else if h.cells[c].owners > 1 {
+            h.cells[c].owners += 1
+            c
+        } else {
+            let value = h.cells[c].value.clone()
+            create(mut h, move value)
+        }
+        if exists {
+            bind(mut h, .Item { table: b, index: pos }, target)
+            release(mut h, target)
+        } else { insert(mut h, b, move key, target) }
+    }
+}
+
+priv fn identical(h: Heap, left: Value, right: Value, mut seen: Vec<u64>) -> bool {
+    if left is .Double(x) && right is .Double(y) { return std.f64.from_bits(x) == std.f64.from_bits(y) }
+    if left == right { return true }
+    let .Array(a) = left else { return false }
+    let .Array(b) = right else { return false }
+    if seen.contains(a) { return false }
+    seen.push(a)
+    let j: u64 = 0
+    for entry in h.tables[a].entries {
+        if entry.cell == 0 { continue }
+        while j < h.tables[b].entries.len() && h.tables[b].entries[j].cell == 0 { j += 1 }
+        if j == h.tables[b].entries.len() { return false }
+        let other = h.tables[b].entries[j].cell
+        if entry.key != h.tables[b].entries[j].key { return false }
+        if !identical(h, h.cells[entry.cell].value, h.cells[other].value, mut seen) { return false }
+        j += 1
+    }
+    while j < h.tables[b].entries.len() {
+        if h.tables[b].entries[j].cell != 0 { return false }
+        j += 1
+    }
+    let last = seen.pop() ?? std.u64.MAX
+    assert last == a
+    true
+}
+
+priv fn compare_paths(h: Heap, words: Vec<str>, mut out: Output) -> Value {
+    let left = read_value(h, words[2], mut out)
+    let right = read_value(h, words[3], mut out)
+    let seen: Vec<u64> = []
+    .Bool(identical(h, left, right, mut seen) == (words[0] == "==="))
+}

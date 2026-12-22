@@ -55,7 +55,9 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 ## How to read a result
 
-`make verify` runs two comparisons for each case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of three chosen upstream regressions and check both interpreters against literal `--EXPECT--` bytes. This is not a general PHPT runner.
+`make verify` runs two comparisons for each case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 26 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. This is not a general PHPT runner.
+
+To see the gaps, run `python3 source_tests.py --survey-unpack`. It examines the whole [array_unpack directory](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/array_unpack) and exits nonzero on mismatches. Three tests match, four fail and six require PHPT sections we cannot run. The three matches are already in the 26 above.
 
 [The harness](harness.py) runs PHP twice with `-n`, all diagnostics, a fixed locale and timezone, then checks the Blood result against PHP. It compares raw stdout, stderr and exit status. Cases that produce diagnostics also run with errors displayed inline to check ordering. A PHP failure, unstable reference, crash, timeout or single differing byte fails the run. No skipped cases count as passes.
 
@@ -72,7 +74,9 @@ The 100 curated programs cover keys, order, nested copies, references, loop alia
 
 ## Where this stops
 
-`--php` accepts trusted UTF-8 snippets on stdin, up to 1 MiB. It supports six named globals, simple literals, scalar lists, indexed access, assignment, references, `unset`, empty `foreach` bodies, one single-local reference-returning function pattern, `var_dump`, `print_r`, `array_keys` inside `var_dump` and literal `hex2bin` calls. The compiler expands the restricted function body at the call site. It does not implement a general call stack.
+`--php` accepts trusted UTF-8 snippets on stdin, up to 1 MiB. It supports six named globals, assignment, references, `unset`, empty `foreach` bodies and one single-local reference-returning function pattern. The compiler expands that function body at the call site. It does not implement a general call stack.
+
+The [expression parser](expressions.blood) accepts simple literals, nested arrays with explicit keys, references and unpacking, variable offsets, integer string offsets, parentheses, array union or integer addition (`+`), and strict comparisons (`===`, `!==`). Try `var_dump(array_keys([5 => 'a'] + [5 => 'b', 9 => 'c']));` and compare it with `var_dump(array_keys([...[5 => 'a'], ...[5 => 'b', 9 => 'c']]));`. Union keeps keys 5 and 9. Unpacking produces 0, 1 and 2. Other supported forms include `echo`, `print_r`, `array_values`, `array_reverse`, `__LINE__`, `PHP_EOL` and literal `hex2bin` calls.
 
 Syntax outside this grammar can produce an experimental error (exit 2). Unsupported runtime combinations can still trap or return incorrect results. There is no general expression engine, object system, extension support, destructor handling, automatic cycle collection or complete number formatting. Dead slot indices remain allocated until the request ends. Do not run applications or untrusted scripts with this prototype.
 
