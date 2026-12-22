@@ -21,6 +21,7 @@ test: check build
 	python3 harness.py
 	python3 harness.py --php
 	python3 source_tests.py
+	python3 coercion_tests.py
 	python3 regressions.py
 allocations:
 	mkdir -p $(TOOLS)/alloc-test
@@ -32,5 +33,6 @@ verify: check build allocations
 	python3 harness.py all
 	python3 harness.py --php all
 	python3 source_tests.py
+	python3 coercion_tests.py
 	python3 regressions.py
 	python3 stress.py

@@ -1,0 +1,100 @@
+"""Compare ordered operand pairs, including cases where both directions return 1."""
+
+from itertools import product
+
+from harness import FLAGS, PHP, run
+from source_tests import compare_source
+
+VALUES = [
+    'null', 'false', 'true', '0', '1', '-1', '42', '-0.0', '1.5', '42.0',
+    'INF', '-INF', 'NAN', "''", "'0'", "'00'", "'0e123'", "'0E456'", "'+42.0E0'",
+    "' 42 '", "'42abc'", "'abc'", "'1.5'", "'.5'", "'1.'", "'1e'", "'INF'", "'NAN'",
+    "hex2bin('3100ff')", "hex2bin('203432090a0d0b0c')", '[]', '[0]', "['0']",
+    "['k'=>[1]]", "['k'=>['1']]", '[1,2]', '[1=>2,0=>1]', '[1=>3,0=>0]',
+    '9007199254740993', '9007199254740992', 'PHP_INT_MAX', 'PHP_INT_MIN',
+    "'9223372036854775807'", "'9223372036854775808'", "'9223372036854775809'",
+    "'-9223372036854775809'", "'1e500'", "'2e500'", "'0e214987142012'",
+]
+OPS = ['==', '!=', '<>', '===', '!==', '<', '<=', '>', '>=', '<=>']
+
+
+def comparisons():
+    expressions = ','.join(f'$a {op} $b' for op in OPS)
+    for left in VALUES:
+        source = f"<?php $a={left}; foreach ([{','.join(VALUES)}] as $b) var_dump({expressions});".encode()
+        ref = run([PHP, *FLAGS, '-d', 'display_errors=stderr'], source)
+        actual = run(['./php_blood', '--php'], source)
+        if ref[0] or ref[2] or actual != ref:
+            for right in VALUES:
+                probe = f'<?php $a={left}; $b={right}; var_dump({expressions});'
+                compare_source(f'{left} vs {right}', probe.encode())
+            raise SystemExit(f'iteration mismatch for {left}: {actual[0]}, {actual[2]!r}')
+    print(f'{len(VALUES)**2} ordered pairs matched across {len(OPS)} operators')
+
+
+def declarations():
+    types = ['int', 'float', 'bool', 'string', 'array', 'mixed']
+    cases = product([0, 1], types, VALUES, ['argument', 'return'])
+    failures = 0
+    for count, (strict, hint, value, position) in enumerate(cases, 1):
+        signature = f'({hint} $x)' if position == 'argument' else f'($x): {hint}'
+        source = f'''<?php declare(strict_types={strict});
+            function f{signature} {{return $x;}}
+            var_dump(f({value}));'''.encode()
+        ref = run([PHP, *FLAGS, '-d', 'display_errors=stderr'], source)
+        actual = run(['./php_blood', '--php'], source)
+        if ref[0] == 255 and b'Uncaught TypeError:' in ref[2]:
+            failures += 1
+        elif ref[0]:
+            raise SystemExit(f'Unexpected reference failure: {source!r}: {ref!r}')
+        if actual != ref:
+            raise SystemExit(f'{source!r}: PHP {ref!r}, Blood {actual!r}')
+    print(f'{count} typed calls matched, including {failures} TypeErrors')
+
+
+def diagnostics(name, source, status=0):
+    for mode, args in [('stderr', []), ('1', ['--inline'])]:
+        reference = run([PHP, *FLAGS, '-d', 'display_errors=' + mode], source)
+        actual = run(['./php_blood', '--php', *args], source)
+        if reference[0] != status or actual != reference:
+            raise SystemExit(f'{name} ({mode}): PHP {reference!r}, Blood {actual!r}')
+    print('PASS', name)
+
+
+if __name__ == '__main__':
+    comparisons()
+    declarations()
+    for value in VALUES + ["'2.5px'", "'  -.5e2abc'", "'+'", "'0x20'", "'000123'", "'-0'",
+                           '1e-5', '1e16', '1e17', '1.2345678901234567', '1e20']:
+        diagnostics(f'casts of {value}', f'''<?php $x={value};
+            var_dump((int)$x, (float)$x, (bool)$x, (string)$x, (array)$x, is_numeric($x));'''.encode())
+    diagnostics('arithmetic conversions', b'''<?php
+        foreach ([null,true,false,4,3.5,' 2 ', '1.5', '2e2', '7px'] as $x) {
+            var_dump($x+2, 1-$x, $x*2, $x/2, $x%2);
+        }''')
+    compare_source('array comparison skips deleted keys', b'''<?php
+        $x=[1,2,3]; unset($x[1]); $y=[2=>'3', 0=>1]; var_dump($x==$y, $x===$y, $x<=>$y);''')
+    compare_source('concatenation precedence', b"<?php var_dump('a' . 1+2, '2' . 3 == 23);")
+    diagnostics('weak reference and return', b'''<?php
+        function f(int &$i, float $j, bool $b): string {var_dump($i,$j,$b); return $i+$j;}
+        $x='2.5'; var_dump(f($x,'3','0'),$x);''')
+    diagnostics('compile time deprecations', b'''<?php
+        echo 'first'; if(false) var_dump((integer)2, (binary)2, (double)2, (boolean)2);
+        function f(int $x=null): ?int {return $x;} var_dump(f(), f(null), f('2'));''')
+    diagnostics('precision loss', b'''<?php
+        var_dump('2.5'%2, 3.5%2, '2.5px'%2, PHP_INT_MAX+1, PHP_INT_MIN / -1, PHP_INT_MIN % -1);''')
+    for expr in ['1/0', '1%0', "'abc'+1", '[]-1', "'23px'/0", 'true+[]']:
+        diagnostics(expr, f"<?php echo 'before';\nvar_dump({expr}); echo 'after';".encode(), 255)
+    diagnostics('invalid second argument', b'''<?php
+        function f(int $i, ?string $x) {}
+        f('2', []);''', 255)
+    diagnostics('missing typed return', b'''<?php function f(): ?int {
+        } f();''', 255)
+    diagnostics('nested invalid return', b'''<?php
+        function foo(string $x): int {
+            return $x;
+        }
+        function bar() {foo('x');} bar();''', 255)
+    diagnostics('trace arguments', b'''<?php
+        function f($x,$a,$b,$c,$d,$e,$f,$g,$h) {return 1/0;}
+        f('01234567890123456789', false, true, null, 0.0, 1.2345678901234567, NAN, INF, "a'b",hex2bin('010a00ff5c'));''', 255)

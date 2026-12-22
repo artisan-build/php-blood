@@ -79,6 +79,23 @@ Our first call stack produced `[2, 2]`. It waited until `pair` began to read bot
 
 The selection grew to 38 programs, including [nested `continue 2`](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug44913.phpt), [a short-circuit condition inside `do…while`](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug80255.phpt) and [deleting and appending during reference iteration](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/gh13178_1.phpt). A separate [candidate](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/foreach/foreach_by_ref_repacking_insert.phpt) has a blank line before `<?php`. PHP prints that newline but the literal expectation omits it. We left it out of the passing count rather than trimming the output.
 
+## One string, three conversion rules
+
+```php
+$x = '2px';
+var_dump((int)$x); // int(2), silently
+var_dump($x + 1);  // warning, then int(3)
+var_dump($x == 2); // bool(false)
+```
+
+The [scanner](coercion.blood) records both the numeric prefix and whether it consumed the whole string apart from whitespace. Comparing two numbers after casting both sides would give the wrong answer here. Another trap: `['a'=>1] <=> ['b'=>1]` returns `1` **in both directions**. The [comparator](comparison.blood) looks up the left array's keys in the right array. A missing key stops the search. Reversing the operands and negating the result would disagree with PHP.
+
+The [matrix](coercion_tests.py) checks 2,401 ordered pairs across ten operators. It also passes each value through six argument and return declarations in weak and strict mode. Of 1,176 calls, 574 should end in a `TypeError`. The [trace formatter](trace.blood) reads live parameter slots: if an earlier argument changed from `'2'` to `2` before a later argument failed, the trace must show `2` without quotes.
+
+The selected set grew to 51 Zend programs, including [weak coercion through references](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/type_declarations/scalar_weak_reference.phpt) and [integer defaults for strict float parameters](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/type_declarations/scalar_float_with_integer_default_strict.phpt).
+
 ## What the selection hides
+
+`python3 source_tests.py --survey-coercion` scans all 72 files under [Zend/tests/type_coercion](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/type_coercion). Only [negative zero](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/type_coercion/float_to_int/negative_zero_check.phpt) matched. The parser rejected 27 programs, including ones with closures, error handlers and bitwise assignments. Another 39 use unsupported PHPT sections. For five, PHP itself disagreed with the literal expected bytes under our stdin setup. For example, `fopen(__FILE__, "r")` cannot open the input script by name. We keep those disagreements separate from Blood failures.
 
 `python3 source_tests.py --survey-unpack` reports every file under [Zend/tests/array_unpack](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/array_unpack). The PHP CLI matched all seven literal expectations we could run. Blood matched three, all already counted above. Four failed at the parser: `basic` uses functions and generators, `classes` uses class constants, `non_integer_keys` uses a generator and exception handling, and `string_keys` constructs an iterator. We left their source intact. Five other files need formatted expectations (`EXPECTF`) and one needs a conditional skip (`SKIPIF`). We count those six separately because we did not execute them.

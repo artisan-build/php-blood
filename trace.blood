@@ -1,0 +1,64 @@
+namespace php_blood
+
+priv fn trace_string(bytes: Vec<u8>) -> str {
+    let text = std.bytes.Bytes.new()
+    text.push_str("'")
+    for i in 0..bytes.len() {
+        if i == 15 { text.push_str("..."); break }
+        let b = bytes[i]
+        if b == 10 { text.push_str("\\n") }
+        else if b == 13 { text.push_str("\\r") }
+        else if b == 9 { text.push_str("\\t") }
+        else if b == 11 { text.push_str("\\v") }
+        else if b == 12 { text.push_str("\\f") }
+        else if b == 27 { text.push_str("\\e") }
+        else if b == 92 { text.push_str("\\\\") }
+        else if b < 32 || b >= 127 {
+            text.push_str("\\x")
+            text.push_str(std.text.ascii_upper_str(std.enc.hex_str(bytes[i..i+1])))
+        } else { text.push_bytes(bytes[i..i+1]) }
+    }
+    text.push_str("'")
+    text.to_str() ?? ""
+}
+
+priv fn given_type(v: Value) -> str {
+    if v is .Bool(b) { return if b { "true" } else { "false" } }
+    type_name(v)
+}
+
+priv fn trace_value(v: Value) -> str {
+    match v {
+        .Binary(b) => trace_string(b), .Array(_) => "Array", .Int(n) => "$n",
+        .Bool(b) => if b { "true" } else { "false" },
+        .Double(bits) => {
+            let x = std.f64.from_bits(bits)
+            let s = float_text(x, false)
+            if x.is_finite() && !s.contains(".") && !s.contains("E") { return "$s.0" }
+            s
+        },
+        _ => "NULL",
+    }
+}
+
+// PHP displays the current parameter slots, including earlier coercions,
+// but leaves out default arguments the caller didn't supply.
+priv fn stack_trace(h: Heap, code: Vec<Instruction>) -> str {
+    let text = std.bytes.Bytes.new()
+    let depth = h.frames.len()
+    for i in 0..depth {
+        let index = depth-1-i
+        let call = code[h.frames[index].caller]
+        let header = code[call.target].words
+        text.push_str("#$i Standard input code(${call.line}): ${header[1]}(")
+        for j in 0..call.words.len()-3 {
+            if j != 0 { text.push_str(", ") }
+            let c = if j >= (header.len()-4)/3 { h.frames[index].vars[variable(call.words[j+3])] }
+                else if i == 0 { h.vars[j] } else { h.frames[index+1].vars[j] }
+            text.push_str(trace_value(h.cells[c].value))
+        }
+        text.push_str(")\n")
+    }
+    text.push_str("#$depth {main}")
+    text.to_str() ?? ""
+}
