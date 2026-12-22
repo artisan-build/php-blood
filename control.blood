@@ -123,7 +123,7 @@ priv fn type_hint(mut p: Parser) -> str fails { std.Malformed } {
     kind
 }
 
-priv fn declaration(mut p: Parser, class_index: u64, access: str) fails { std.Malformed } {
+priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: bool) fails { std.Malformed } {
     let owner = if class_index == std.u64.MAX { "" } else { p.code[class_index].words[1].clone() }
     let line = row(p)
     let by_ref = accept(mut p, "&")
@@ -165,6 +165,12 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str) fails { std.Ma
     }
     let start = p.code.len()
     emit(mut p, line, move header)
+    if prototype {
+        expect(mut p, ";")?
+        p.code[start].words[0] = "abstract_method"
+        p.names = move globals
+        return
+    }
     for slot in promoted {
         let param = p.names[variable(slot)].clone()
         emit(mut p, line, ["copy", "this/.${param[1..]}", slot.clone()])

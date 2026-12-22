@@ -264,10 +264,6 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
             let .Object(id) = read_value(h, words[2], mut out) else { out.unsupported = true; return }
             Value.Binary(std.bytes.of_str(h.tables[id].lineage[0]))
         },
-        "get_parent_class" => {
-            let .Object(id) = read_value(h, words[2], mut out) else { out.unsupported = true; return }
-            if h.tables[id].lineage.len() < 2 { Value.Bool(false) } else { Value.Binary(std.bytes.of_str(h.tables[id].lineage[1])) }
-        },
         "spl_object_id" => {
             let .Object(id) = read_value(h, words[2], mut out) else { out.unsupported = true; return }
             Value.Int(h.tables[id].handle.to_i64())
@@ -356,7 +352,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             std.sys.Stdio.write_err_bytes("Unsupported PHP operands on line ${result.line}\n")?
             return 2
         }
-        if !result.fatal.is_empty() {
+        if result.fatal.starts_with("Fatal error:") {
+            let message = result.fatal.clone()
+            diagnose(mut result, message)
+            if inline_errors { result.data.push_str("Stack trace:\n#0 {main}\n") }
+            else { result.errors.push_str("Stack trace:\n#0 {main}\n") }
+        } else if !result.fatal.is_empty() {
             let message = "Fatal error: Uncaught ${result.fatal} in Standard input code:${result.line}\nStack trace:\n${stack_trace(h, code)}\n  thrown"
             diagnose(mut result, message)
         }

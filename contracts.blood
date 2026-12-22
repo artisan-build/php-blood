@@ -1,0 +1,145 @@
+namespace php_blood
+
+// Visit a shared interface only once, even across a diamond.
+priv fn bases(code: Vec<Instruction>, name: str) -> Vec<u64> {
+    let pending: Vec<u64> = []
+    let first = class_at(code, name)
+    if first == code.len() { return pending }
+    pending.push(first)
+    let cursor: u64 = 0
+    while cursor < pending.len() {
+        let at = pending[cursor]
+        cursor += 1
+        for i in at..code[at].target {
+            let op = code[i].words[0]
+            if i != at && op != "implements" && op != "use" { continue }
+            if code[i].words[2].is_empty() { continue }
+            let base = class_at(code, code[i].words[2])
+            if base < code.len() && !pending.contains(base) { pending.push(base) }
+        }
+    }
+    pending
+}
+
+priv fn subtype(code: Vec<Instruction>, narrow: str, broad: str) -> bool {
+    if broad.is_empty() || broad == "mixed" || std.text.eq_ignore_ascii_case(narrow, broad) { return true }
+    if narrow.is_empty() || (narrow.starts_with("?") && !broad.starts_with("?")) { return false }
+    let child = narrow.replace("?", "")
+    let parent = broad.replace("?", "")
+    if std.text.eq_ignore_ascii_case(child, parent) { return true }
+    for base in bases(code, child) {
+        if code[base].words[3] == "trait" { continue }
+        if parent == "object" || std.text.eq_ignore_ascii_case(code[base].words[1], parent) { return true }
+    }
+    false
+}
+
+priv fn compatible(code: Vec<Instruction>, impl: Vec<str>, spec: Vec<str>) -> bool {
+    if impl.len() < spec.len() || (!spec[3].is_empty() && impl[3].is_empty()) || !subtype(code, impl[3], spec[3]) { return false }
+    for i in 0..(impl.len()-4)/3 {
+        let j = 4+3*i
+        if impl[j+1].is_empty() && (j >= spec.len() || !spec[j+1].is_empty()) { return false }
+        if j < spec.len() && !subtype(code, spec[j+2], impl[j+2]) { return false }
+    }
+    true
+}
+
+priv fn signature(w: Vec<str>) -> str {
+    let text = "${w[1]}("
+    for i in 0..(w.len()-4)/3 {
+        let j = 4+3*i
+        if i > 0 { text.push(", ") }
+        if !w[j+2].is_empty() { text.push("${w[j+2]} ") }
+        text.push(w[j])
+        if !w[j+1].is_empty() {
+            let value = literal(w[j+1])
+            let label = if value is .Binary(bytes) { trace_string(bytes) } else if value is .Null { "null" }
+                else if value is .Bool(b) { if b { "true" } else { "false" } } else { w[j+1][1..].clone() }
+            text.push(" = $label")
+        }
+    }
+    text.push(")")
+    if !w[3].is_empty() { text.push(": ${w[3]}") }
+    text
+}
+
+priv fn implementation(code: Vec<Instruction>, owner: str, name: str) -> u64 {
+    let current = owner.clone()
+    for _ in code {
+        let at = class_at(code, current)
+        if at == code.len() { break }
+        for i in at+1..code[at].target {
+            let w = code[i].words
+            if concrete(w[0]) && std.text.eq_ignore_ascii_case(w[1], "$current::$name") { return i }
+        }
+        current = code[at].words[2].clone()
+        if current.is_empty() { break }
+    }
+    code.len()
+}
+
+priv fn contract_error(code: Vec<Instruction>, spec: Vec<str>, impl: Vec<str>, origin: str, from_trait: bool) -> str {
+    if spec[0] == "abstract_static" && impl[0] != "static_method" { return "Cannot make static method ${spec[1]}() non static in class ${impl[1].split("::")[0]}" }
+    if spec[0] == "abstract_method" && impl[0] == "static_method" { return "Cannot make non static method ${spec[1]}() static in class ${impl[1].split("::")[0]}" }
+    // PHP checks a trait requirement's signature but permits a private implementation.
+    if !from_trait && spec[2] != impl[2] && (spec[2] == "public" || impl[2] == "private") {
+        let suffix = if spec[2] == "protected" { " or weaker" } else { "" }
+        return "Access level to ${impl[1]}() must be ${spec[2]} (as in class $origin)$suffix"
+    }
+    if !compatible(code, impl, spec) { return "Declaration of ${signature(impl)} must be compatible with ${signature(spec)}" }
+    ""
+}
+
+priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
+    let owner = code[at].words[1]
+    let kind = code[at].words[3]
+    for i in at..code[at].target {
+        let w = code[i].words
+        if w[0] == "collision" { out.fatal = "Fatal error: ${w[1]}"; return }
+        if i != at && w[0] != "implements" && w[0] != "use" { continue }
+        if w[2].is_empty() || (i == at && w[2] == "stdClass") { continue }
+        let base = class_at(code, w[2])
+        if base == code.len() {
+            let label = if i == at { "Class" } else if w[0] == "use" { "Trait" } else { "Interface" }
+            out.fatal = "Error: $label \"${w[2]}\" not found"
+            return
+        }
+        let other = code[base].words[3]
+        if i == at && other == "final" { out.fatal = "Fatal error: Class $owner cannot extend final class ${w[2]}"; return }
+        if i == at && (other == "trait" || other == "interface") { out.fatal = "Fatal error: Class $owner cannot extend $other ${w[2]}"; return }
+        if w[0] == "implements" && other != "interface" { out.fatal = "Fatal error: $owner cannot implement ${w[2]} - it is not an interface"; return }
+        if w[0] == "use" && base >= at { out.unsupported = true; return }
+    }
+    if kind == "interface" || kind == "trait" { return }
+    let missing: Vec<str> = []
+    let names = ""
+    for base in bases(code, owner) {
+        let origin = code[base].words[1]
+        let from_trait = code[base].words[3] == "trait"
+        for i in base+1..code[base].target {
+            let w = code[i].words
+            if w[0] != "abstract_method" && w[0] != "abstract_static" { continue }
+            let name = w[1].split("::")[1].clone()
+            if base == at && kind != "abstract" {
+                out.line = code[i].line
+                out.fatal = "Fatal error: Class $owner declares abstract method $name() and must therefore be declared abstract"
+                return
+            }
+            let found = implementation(code, owner, name)
+            if found == code.len() {
+                let key = std.text.ascii_lower_str(name)
+                if missing.contains(key) { continue }
+                if !missing.is_empty() { names.push(", ") }
+                names.push(if from_trait { "$owner::$name" } else { w[1].clone() })
+                missing.push(move key)
+                continue
+            }
+            let error = contract_error(code, w, code[found].words, origin, from_trait)
+            if !error.is_empty() { out.line = code[found].line; out.fatal = "Fatal error: $error"; return }
+        }
+    }
+    if kind != "abstract" && !missing.is_empty() {
+        let noun = if missing.len() == 1 { "method" } else { "methods" }
+        out.fatal = "Fatal error: Class $owner contains ${missing.len()} abstract $noun and must therefore be declared abstract or implement the remaining $noun ($names)"
+    }
+}

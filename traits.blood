@@ -1,0 +1,151 @@
+namespace php_blood
+
+priv fn trait_use(mut p: Parser, owner: str) fails { std.Malformed } {
+    let line = row(p)
+    loop {
+        let name = identifier(mut p)?
+        emit(mut p, line, ["use", owner.clone(), move name])
+        if !accept(mut p, ",") { break }
+    }
+    if accept(mut p, ";") { return }
+    expect(mut p, "{")?
+    while !accept(mut p, "}") {
+        let first = identifier(mut p)?
+        let origin = if accept(mut p, "::") { first.clone() } else { "" }
+        let name = if origin.is_empty() { first.clone() } else { identifier(mut p)? }
+        if accept(mut p, "insteadof") {
+            if origin.is_empty() { fail std.Malformed { at: line } }
+            loop {
+                let other = identifier(mut p)?
+                emit(mut p, line, ["exclude", move other, name.clone(), origin.clone()])
+                if !accept(mut p, ",") { break }
+            }
+        } else {
+            expect(mut p, "as")?
+            let access = if peek(p) == "public" || peek(p) == "protected" || peek(p) == "private" { take_token(mut p)? } else { "" }
+            let alias = if !access.is_empty() && peek(p) == ";" { "" } else { identifier(mut p)? }
+            emit(mut p, line, ["alias", move origin, move name, move alias, move access])
+        }
+        expect(mut p, ";")?
+    }
+}
+
+priv fn class_at(code: Vec<Instruction>, name: str) -> u64 {
+    for i in 0..code.len() {
+        if code[i].words[0] == "class" && std.text.eq_ignore_ascii_case(code[i].words[1], name) { return i }
+    }
+    code.len()
+}
+
+priv fn concrete(op: str) -> bool { op == "method" || op == "static_method" }
+
+// The consuming class owns the call frame. The body stays at its original
+// address so branches and lexical magic constants survive aliasing.
+priv fn import_method(mut p: Parser, start: u64, end: u64, src: u64, name: str, access: str) {
+    let full = "${p.code[start].words[1]}::$name"
+    for i in start+1..p.code.len() {
+        if !concrete(p.code[i].words[0]) || !std.text.eq_ignore_ascii_case(p.code[i].words[1], full) { continue }
+        if i < end { return }
+        let previous = p.code[i+1].target-1
+        if previous == src { return }
+        let message = "Trait method ${p.code[src].words[1]} has not been applied as $full, because of collision with ${p.code[previous].words[1]}"
+        let line = p.code[start].line
+        emit(mut p, line, ["collision", move message])
+        return
+    }
+    let header = p.code[src].words.clone()
+    header[1] = move full
+    if !access.is_empty() { header[2] = access.clone() }
+    let line = p.code[src].line
+    emit(mut p, line, move header)
+    jump(mut p, src+1)
+}
+
+priv fn adaptation_error(code: Vec<Instruction>, start: u64, rule: Vec<str>) -> str {
+    let first = ""
+    let name = rule[2]
+    let selected = if rule[0] == "exclude" { rule[3].clone() } else { rule[1].clone() }
+    let excluded = false
+    for i in start+1..code.len() {
+        if code[i].words[0] != "use" { continue }
+        let origin = code[i].words[2]
+        if std.text.eq_ignore_ascii_case(origin, rule[1]) { excluded = true }
+        if !selected.is_empty() && !std.text.eq_ignore_ascii_case(origin, selected) { continue }
+        if implementation(code, origin, name) == code.len() { continue }
+        if !first.is_empty() { return "An alias was defined for method $name(), which exists in both $first and $origin. Use $first::$name or $origin::$name to resolve the ambiguity" }
+        first = origin.clone()
+    }
+    if rule[0] == "exclude" {
+        if !excluded { return "Could not find trait ${rule[1]}" }
+        if first.is_empty() { return "A precedence rule was defined for $selected::$name but this method does not exist" }
+    } else if first.is_empty() {
+        if !selected.is_empty() { return "An alias was defined for $selected::$name but this method does not exist" }
+        return "An alias (${rule[3]}) was defined for method $name(), but this method does not exist"
+    }
+    ""
+}
+
+priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
+    let end = p.code.len()
+    let owner = p.code[start].words[1].clone()
+    for i in start+1..end {
+        if p.code[i].words[0] != "alias" && p.code[i].words[0] != "exclude" { continue }
+        let error = adaptation_error(p.code, start, p.code[i].words)
+        if !error.is_empty() {
+            let line = p.code[start].line
+            emit(mut p, line, ["collision", move error])
+            return
+        }
+    }
+    for i in start+1..end {
+        if p.code[i].words[0] != "use" { continue }
+        let src = class_at(p.code, p.code[i].words[2])
+        if src == p.code.len() { continue }
+        if src >= start || p.code[src].words[3] != "trait" { fail std.Malformed { at: p.code[i].line } }
+        let origin = p.code[src].words[1].clone()
+        for field in 0..(p.code[src].words.len()-4)/4 {
+            let j = 4+4*field
+            let name = p.code[src].words[j].clone()
+            let duplicate = false
+            for slot in 0..(p.code[start].words.len()-4)/4 {
+                let k = 4+4*slot
+                if p.code[start].words[k] != name { continue }
+                duplicate = true
+                for offset in 1..4 {
+                    if p.code[start].words[k+offset] == p.code[src].words[j+offset] { continue }
+                    let line = p.code[start].line
+                    emit(mut p, line, ["collision", "$owner and $origin define the same property ($$$name) in the composition of $owner. However, the definition differs and is considered incompatible. Class was composed"])
+                    break
+                }
+            }
+            if duplicate { continue }
+            for offset in 0..4 {
+                let word = p.code[src].words[j+offset].clone()
+                p.code[start].words.push(move word)
+            }
+        }
+        for j in src+1..p.code[src].target {
+            let op = p.code[j].words[0].clone()
+            if op == "constant" {
+                let words = p.code[j].words.clone()
+                words[1] = owner.clone()
+                let line = p.code[j].line
+                emit(mut p, line, move words)
+            }
+            if !concrete(op) { continue }
+            let name = p.code[j].words[1].split("::")[1].clone()
+            let access = ""
+            let excluded = false
+            for k in start+1..end {
+                if p.code[k].words[0] != "exclude" && p.code[k].words[0] != "alias" { continue }
+                let rule = p.code[k].words.clone()
+                if !rule[1].is_empty() && !std.text.eq_ignore_ascii_case(origin, rule[1]) { continue }
+                if !std.text.eq_ignore_ascii_case(name, rule[2]) { continue }
+                if rule[0] == "exclude" { excluded = true }
+                else if rule[3].is_empty() { access = rule[4].clone() }
+                else { import_method(mut p, start, end, j, rule[3], rule[4]) }
+            }
+            if !excluded { import_method(mut p, start, end, j, name, access) }
+        }
+    }
+}
