@@ -15,12 +15,23 @@ priv fn declare_field(mut p: Parser, start: u64, move field: Field, move initial
 
 priv fn class_decl(mut p: Parser) fails { std.Malformed } {
     let line = row(p)
+    let kind = take_token(mut p)?
+    if kind == "abstract" || kind == "final" { expect(mut p, "class")? }
     let owner = identifier(mut p)?
-    let parent = if accept(mut p, "extends") { identifier(mut p)? } else { "" }
+    let parent = if kind != "interface" && kind != "trait" && accept(mut p, "extends") { identifier(mut p)? } else { "" }
     let start = p.code.len()
-    emit(mut p, line, ["class", owner.clone(), move parent])
+    emit(mut p, line, ["class", owner.clone(), move parent, kind.clone()])
+    if kind != "trait" && accept(mut p, if kind == "interface" { "extends" } else { "implements" }) {
+        loop {
+            let base = identifier(mut p)?
+            emit(mut p, line, ["implements", owner.clone(), move base])
+            if !accept(mut p, ",") { break }
+        }
+    }
     expect(mut p, "{")?
     while !accept(mut p, "}") {
+        if kind != "interface" && accept(mut p, "use") { trait_use(mut p, owner)?; continue }
+        let abstract_first = accept(mut p, "abstract")
         let access = if accept(mut p, "private") { "private" } else if accept(mut p, "protected") { "protected" }
             else { let _ = accept(mut p, "public") || accept(mut p, "var"); "public" }
         if accept(mut p, "const") {
@@ -31,14 +42,23 @@ priv fn class_decl(mut p: Parser) fails { std.Malformed } {
             emit(mut p, line, ["constant", owner.clone(), move key, move value, move access])
             continue
         }
+        let prototype = abstract_first || accept(mut p, "abstract") || kind == "interface"
         let static_method = accept(mut p, "static")
         if accept(mut p, "function") {
             let method = p.code.len()
-            declaration(mut p, start, access)?
-            if static_method { p.code[method].words[0] = "static_method" }
+            declaration(mut p, start, access, prototype)?
+            if static_method { p.code[method].words[0] = if prototype { "abstract_static" } else { "static_method" } }
+            if kind == "trait" {
+                for i in method+1..p.code.len() {
+                    if p.code[i].words[0] == "magic" {
+                        let full = p.code[method].words[1].clone()
+                        p.code[i].words.push(move full)
+                    }
+                }
+            }
             continue
         }
-        if static_method { fail std.Malformed { at: row(p) } }
+        if static_method || prototype { fail std.Malformed { at: row(p) } }
         let hint = if is_variable(p) { "" } else { type_hint(mut p)? }
         loop {
             if !is_variable(p) { fail std.Malformed { at: row(p) } }
@@ -51,6 +71,7 @@ priv fn class_decl(mut p: Parser) fails { std.Malformed } {
         }
         expect(mut p, ";")?
     }
+    compose(mut p, start)?
     patch_here(mut p, start)
 }
 

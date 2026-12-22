@@ -110,9 +110,30 @@ On the pinned PHP 8.5.7 CLI, removing the middle dump makes both comparisons ret
 
 The [dispatch tests](object_tests.py) vary which of three classes gets instantiated, whether the child overrides a method or constructor, the original method's visibility and the argument. All 108 combinations matched. A private call inside the parent stays bound to its own method, even when a child exposes a public method of the same name. A protected call can reach an override through a shared ancestor, as in [Zend's grandparent test](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/inheritance/grandparent_prototype.phpt).
 
+## A private method can satisfy a public trait requirement
+
+```php
+<?php
+trait T {
+    abstract public function f();
+    function call() { return $this->f(); }
+}
+class C {
+    use T;
+    private function f() { return 42; }
+}
+var_dump((new C)->call());
+```
+
+PHP 8.5.7 and Kin both print `int(42)`. Move the public requirement to an interface and the class declaration fails. The trait still checks the signature. [Zend's source](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_inheritance.c#L2383-L2393) explains why it skips visibility: before PHP 8, traits could not declare private abstract methods. Code used protected requirements with private implementations. [Zend's own regression](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/traits/abstract_method_4.phpt) also covers public requirements.
+
+An alias has three identities. Import `T::f` into `A` as `other`, then call `(new B)->other()` on a subclass. `__METHOD__` reports `T::f`, `__CLASS__` reports `A` and `static::class` reports `B`. [Kin](traits.blood) gives the alias its own call frame in `A` and jumps to the original body. The [tests](object_tests.py) exercise both quirks and compare 72 combinations of visibility, staticness, parameter types and declaration kind, including failures with diagnostics inline and on stderr.
+
 ## What the selection hides
 
-The selected set now includes 76 programs. `python3 source_tests.py --survey-inheritance` checks all 70 files in [Zend/tests/inheritance](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/inheritance). Six matched, 22 hit unsupported syntax, 36 needed other PHPT sections and six disagreed with the literal expectation on our PHP CLI setup. For example, [bug38772](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/inheritance/bug38772.phpt) prints CRLF but its expected bytes contain LF. The survey does not normalize line endings.
+The selected set now includes 114 programs. `python3 source_tests.py --survey-traits` checks all 216 files in [Zend/tests/traits](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/traits). Kin matched 31 and failed 35. Of those failures, 31 hit unsupported syntax, two used traits before declaration and two missed destructor output. Another 117 files needed other PHPT sections and 33 disagreed with PHP under our CLI setup.
+
+`python3 source_tests.py --survey-inheritance` checks all 70 files in [Zend/tests/inheritance](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/inheritance). Thirteen matched, 14 hit unsupported syntax, one needed `Traversable`, 36 needed other PHPT sections and six disagreed with the literal expectation on our PHP CLI setup. For example, [bug38772](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/inheritance/bug38772.phpt) prints CRLF but its expected bytes contain LF. The survey does not normalize line endings.
 
 `python3 source_tests.py --survey-coercion` scans all 72 files under [Zend/tests/type_coercion](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/type_coercion). Only [negative zero](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/type_coercion/float_to_int/negative_zero_check.phpt) matched. The parser rejected 27 programs, including ones with closures, error handlers and bitwise assignments. Another 39 use unsupported PHPT sections. For five, PHP itself disagreed with the literal expected bytes under our stdin setup. For example, `fopen(__FILE__, "r")` cannot open the input script by name. We keep those disagreements separate from Blood failures.
 

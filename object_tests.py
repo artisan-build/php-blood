@@ -27,7 +27,74 @@ def dispatch():
     print(f'{count} dispatch comparisons passed')
 
 
+def composition():
+    cases = product(['interface', 'abstract class', 'trait'], ['public', 'protected', 'private'],
+                    ['', 'static'], ['', 'static'], ['int', 'string'])
+    for count, (kind, access, required, actual, hint) in enumerate(cases, 1):
+        abstract = '' if kind == 'interface' else 'abstract'
+        base = {'interface': 'implements I', 'abstract class': 'extends I', 'trait': ''}[kind]
+        use = 'use I;' if kind == 'trait' else ''
+        source = f'''<?php
+            {kind} I {{ {abstract} public {required} function f(int $x): int; }}
+            class C {base} {{ {use}
+                {access} {actual} function f({hint} $x): int {{return 42;}}
+            }}
+            echo 'ok';'''.encode()
+        valid = (kind == 'trait' or access == 'public') and required == actual and hint == 'int'
+        diagnostics(f'{kind} contract {count}', source, 0 if valid else 255)
+    print(f'{count} composition comparisons passed')
+
+    compare_source('interface diamond, abstract base and clone', b'''<?php
+        interface Root { const N=7; function work(int $x): int; }
+        interface Left extends Root {} interface Right extends Root {}
+        interface Both extends Left, Right {} interface Other {}
+        abstract class Base implements Both, Other { abstract protected function value(): int;
+            function work($x): int {return $this->value()+$x;} }
+        final class Child extends Base {protected function value(): int {return self::N;}}
+        function go(Root $a): Right {return clone $a;}
+        $c=go(new Child); var_dump($c->work(3), $c instanceof left, $c instanceof Other,
+            $c instanceof Root, get_parent_class($c), interface_exists('ROOT'), class_exists('Root'));''')
+    compare_source('trait alias keeps lexical names', b'''<?php
+        trait T { function f(){var_dump(__TRAIT__,__CLASS__,__METHOD__,__FUNCTION__,static::class);} }
+        class A {use T {f as other;}} class B extends A {} (new B)->other();''')
+    compare_source('public trait requirement with private implementation', b'''<?php
+        trait T {abstract public function f(); function call(){return $this->f();}}
+        class C {use T; private function f(){return 42;}} var_dump((new C)->call());''')
+    compare_source('trait precedence and separate property slots', b'''<?php
+        trait T {private int $n=2; function f(){return ++$this->n;}}
+        trait U {function f(){return 11;}} trait V {use U;}
+        class A {function f(){return 3;}}
+        class B extends A {use T,V {T::f insteadof V; V::f as other;}}
+        class C extends A {use T {f as original;} function f(){return 9;}}
+        $b=new B; $c=new C; var_dump($b->f(),$b->f(),$b->other(),$c->f(),$c->original(),$b instanceof T);''')
+    compare_source('contravariant argument and covariant return', b'''<?php
+        interface Animal {} class Cat implements Animal {}
+        interface I {function take(Cat $x): Animal;}
+        class C implements I {function take(Animal $x): Cat {return $x;}}
+        $c=new C; var_dump($c->take(new Cat));''')
+    for name, body in {
+        'interface instance': 'interface I{} new I;',
+        'trait instance': 'trait T{} new T;',
+        'abstract instance': 'abstract class A{} new A;',
+        'abstract call': 'abstract class A{abstract static function f();} A::f();',
+        'final parent': 'final class A{} class B extends A{}',
+        'unresolved interface': 'class A implements Missing{}',
+        'unresolved trait': 'class A{use Missing;}',
+        'wrong kind': 'class A{} class B implements A{}',
+        'two requirements': 'interface I{function f();function g();} class C implements I{}',
+        'missing inherited method': 'abstract class A{abstract function f();} class B extends A{}',
+        'missing trait method': 'trait T{abstract function f();} class C{use T;}',
+        'missing alias': 'trait T{} class C{use T{f as g;}}',
+        'optional to required': 'interface I{function f(int $x=3);} class C implements I{function f(int $x){}}',
+        'method collision': 'trait T{function f(){}} trait U{function f(){}} class C{use T,U;}',
+        'property collision': 'trait T{public $x=2;} class C{use T;public $x=3;}',
+        'alias ambiguity': 'trait T{function f(){}} trait U{function f(){}} class C{use T,U{f as g;}}',
+    }.items():
+        diagnostics(name, ('<?php\n' + body).encode(), 255)
+
+
 if __name__ == '__main__':
+    composition()
     dispatch()
     compare_source('inherited static factories and constants', b'''<?php
         class A { const X=2; static function make(): static {return new static;}

@@ -9,6 +9,7 @@ priv fn scope_of(h: Heap) -> str {
 
 priv fn inherits(t: Table, name: str) -> bool {
     for owner in t.lineage { if std.text.eq_ignore_ascii_case(owner, name) { return true } }
+    for owner in t.interfaces { if std.text.eq_ignore_ascii_case(owner, name) { return true } }
     false
 }
 
@@ -40,11 +41,13 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     let next = name.clone()
     while !next.is_empty() {
         if std.text.eq_ignore_ascii_case(next, "stdClass") { lineage.push("stdClass"); break }
-        let at = code.len()
-        for i in 0..code.len() {
-            if code[i].words[0] == "class" && std.text.eq_ignore_ascii_case(code[i].words[1], next) { at = i; break }
-        }
+        let at = class_at(code, next)
         if at == code.len() { out.fatal = "Error: Class \"$next\" not found"; return .Null }
+        if chain.is_empty() && code[at].words[3] != "class" && code[at].words[3] != "final" {
+            let kind = if code[at].words[3] == "abstract" { "abstract class" } else { code[at].words[3].clone() }
+            out.fatal = "Error: Cannot instantiate $kind ${code[at].words[1]}"
+            return .Null
+        }
         if chain.contains(at) { out.unsupported = true; return .Null }
         chain.push(at)
         lineage.push(code[at].words[1].clone())
@@ -54,13 +57,16 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     let number = handle(mut h)
     h.tables[id].handle = number
     h.tables[id].lineage = move lineage
+    for base in bases(code, name) {
+        if code[base].words[3] == "interface" { h.tables[id].interfaces.push(code[base].words[1].clone()) }
+    }
     // Inherited slots precede child slots. Only private names get a separate
     // key when a subclass declares another property with the same spelling.
     while !chain.is_empty() {
         let at = chain.pop() ?? 0
         let words = code[at].words
-        for j in 0..(words.len()-3)/4 {
-            let i = 3+j*4
+        for j in 0..(words.len()-4)/4 {
+            let i = 4+j*4
             let field = Field { name: words[i].clone(), owner: words[1].clone(), access: words[i+1].clone(), hint: words[i+2].clone() }
             let init = words[i+3]
             let value = if init.is_empty() { Value.Undefined } else if init == "[]" { Value.Array(allocate(mut h)) } else { literal(init) }
@@ -75,6 +81,8 @@ priv fn clone_object(mut h: Heap, src: u64) -> Value {
     let id = duplicate(mut h, src)
     let number = handle(mut h)
     let lineage = h.tables[src].lineage.clone()
+    let interfaces = h.tables[src].interfaces.clone()
+    h.tables[id].interfaces = move interfaces
     h.tables[id].materialized = h.tables[src].materialized
     h.tables[id].lineage = move lineage
     h.tables[id].handle = number

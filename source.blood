@@ -25,8 +25,23 @@ priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
         if std.text.is_ascii_space(ch) { continue }
         if ch == '?' && i < source.len() && source.byte(i) == '>' {
             let rest = source[i+1..]
-            if !rest.is_empty() && rest != "\n" && rest != "\r\n" { fail std.Malformed { at: line } }
+            if rest.contains("<?") { fail std.Malformed { at: line } }
+            let skip: u64 = if rest.starts_with("\r\n") { 2 } else if rest.starts_with("\n") { 1 } else { 0 }
+            if rest.len() > skip {
+                tokens.push(Token { text: "?>", line })
+                tokens.push(Token { text: rest[skip..].clone(), line })
+            }
             break
+        }
+        if ch == '/' && i < source.len() && source.byte(i) == '*' {
+            i += 1
+            while i+1 < source.len() && !(source.byte(i) == '*' && source.byte(i+1) == '/') {
+                if source.byte(i) == '\n' { line += 1 }
+                i += 1
+            }
+            if i+1 >= source.len() { fail std.Malformed { at: line } }
+            i += 2
+            continue
         }
         if ch == '#' || (ch == '/' && i < source.len() && source.byte(i) == '/') {
             while i < source.len() && source.byte(i) != '\n' { i += 1 }
@@ -283,8 +298,12 @@ priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
         expect(mut p, ";")?
     }
     while !peek(p).is_empty() {
-        if accept(mut p, "function") { declaration(mut p, std.u64.MAX, "")? }
-        else if accept(mut p, "class") { class_decl(mut p)? }
+        if accept(mut p, "?>") {
+            let line = row(p)
+            let text = take_token(mut p)?
+            emit(mut p, line, ["html", move text])
+        } else if accept(mut p, "function") { declaration(mut p, std.u64.MAX, "", false)? }
+        else if peek(p) == "class" || peek(p) == "abstract" || peek(p) == "final" || peek(p) == "trait" || peek(p) == "interface" { class_decl(mut p)? }
         else { statement(mut p)? }
     }
     link_calls(mut p)?

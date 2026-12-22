@@ -42,6 +42,17 @@ test "clones and self-referential objects release their request storage" {
     }
 }
 
+test "trait aliases and cloned interface memberships release request storage" {
+    let code = compile_php("<?php interface I { function f(): int; } trait T { private int $$x=5; function read(): int {return $$this->x;} } abstract class A implements I {} class C extends A { use T {read as f;} } $$a=new C; $$b=clone $$a; if ($$b instanceof I) echo $$b->f();")?
+    provide { Allocator } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {

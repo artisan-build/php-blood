@@ -55,17 +55,18 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 ## How to read a result
 
-`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 76 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs and compare their return values and final counters against PHP. This is not a general PHPT runner.
+`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 114 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs and compare their return values and final counters against PHP. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 typed calls, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
 
-Run `python3 object_tests.py` for 108 combinations of inheritance, constructor chaining, method visibility and overrides, plus controls for cloning, typed properties, late static binding and errors. The allocation suite checks 100 additional requests with a self-referential object, a clone and a parent method call.
+Run `python3 object_tests.py` for 108 dispatch combinations and 72 method contracts across interfaces, abstract classes and traits. The allocation suite checks clones, cycles, parent calls, trait aliases and interface membership.
 
-To see the gaps, run `python3 source_tests.py` with one of the flags below. All three surveys exit nonzero. The matches are already in the 76 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
+To see the gaps, run `python3 source_tests.py` with one of the flags below. All four surveys exit nonzero. The matches are already in the 114 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
-| `--survey-inheritance` | 6 | 22 | 36 | 6 |
+| `--survey-traits` | 31 | 35 | 117 | 33 |
+| `--survey-inheritance` | 13 | 15 | 36 | 6 |
 | `--survey-coercion` | 1 | 27 | 39 | 5 |
 | `--survey-unpack` | 3 | 4 | 6 | 0 |
 
@@ -131,7 +132,9 @@ Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while
 
 [Coercion](coercion.blood) covers casts to `int`, `float`, `bool`, `string` and `array`, `is_numeric`, arithmetic (`+`, `-`, `*`, `/`, `%`) and concatenation (`.`). [Comparisons](comparison.blood) include loose equality, identity, ordering and `<=>` for scalars, null and arrays. Functions accept those five declared types, nullable forms and `mixed` for parameters and by-value returns. A leading `declare(strict_types=1);` switches the snippet to strict checking.
 
-The [class parser](classes.blood) accepts named classes, single inheritance, scalar constants, instance properties with scalar or empty-array defaults, promoted constructor parameters and methods. [Method lookup](dispatch.blood) distinguishes public, protected and private access, instance and static calls, `self`, `parent` and `static`. The [object runtime](objects.blood) supports `stdClass`, `instanceof`, class type hints, `clone`, `__clone`, `get_class`, `get_parent_class` on objects, `is_object` and `spl_object_id`. It does not fully validate class declarations, override signatures or writes through references to typed properties. Static properties, reference parameters on methods, interfaces, traits, abstract and final declarations, and most magic methods remain unsupported.
+The [class parser](classes.blood) accepts named classes, single inheritance, scalar constants, instance properties with scalar or empty-array defaults, promoted constructor parameters and methods. [Method lookup](dispatch.blood) distinguishes public, protected and private access, instance and static calls, `self`, `parent` and `static`. The [object runtime](objects.blood) supports `stdClass`, `instanceof`, class and interface type hints, `clone`, `__clone`, `get_class`, `get_parent_class`, `is_object` and `spl_object_id`.
+
+[Contracts](contracts.blood) cover multiple inherited interfaces, abstract methods, final classes and selected parameter and return type rules. [Trait composition](traits.blood) supports nested uses, aliases, visibility changes, `insteadof`, instance properties and scalar constants. Declare traits before using them. Validation remains incomplete for conflicts, overrides, variance and references to typed properties. Built-in interfaces, autoloading, static properties, reference parameters on methods, final methods and most magic methods (including destructors) remain unsupported.
 
 The [expression parser](expressions.blood) accepts simple literals, nested arrays with explicit keys, references and unpacking, variable offsets, integer string offsets, parentheses, array union or integer addition (`+`), and strict comparisons (`===`, `!==`). Try `var_dump(array_keys([5 => 'a'] + [5 => 'b', 9 => 'c']));` and compare it with `var_dump(array_keys([...[5 => 'a'], ...[5 => 'b', 9 => 'c']]));`. Union keeps keys 5 and 9. Unpacking produces 0, 1 and 2. Other supported forms include `echo`, `print_r`, `array_values`, `array_reverse`, `__LINE__`, `PHP_EOL` and literal `hex2bin` calls.
 
