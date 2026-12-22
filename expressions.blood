@@ -26,7 +26,8 @@ priv fn array_literal(mut p: Parser, line: u64, close: str) -> str fails { std.M
             let src = expression(mut p)?
             emit(mut p, at, ["spread", target.clone(), move src])
         } else {
-            let key = if p.cursor + 1 < p.tokens.len() && p.tokens[p.cursor+1].text == "=>" {
+            let arrow = p.cursor + if peek(p) == "-" { 2 } else { 1 }
+            let key = if arrow < p.tokens.len() && p.tokens[arrow].text == "=>" {
                 let k = key_operand(mut p)?
                 expect(mut p, "=>")?
                 move k
@@ -45,9 +46,32 @@ priv fn array_literal(mut p: Parser, line: u64, close: str) -> str fails { std.M
     target
 }
 
+priv fn increment(mut p: Parser, line: u64, path: str, op: str) {
+    let one = temporary(mut p)
+    let result = temporary(mut p)
+    emit(mut p, line, ["set", one.clone(), "i1"])
+    emit(mut p, line, ["copy", result.clone(), path.clone()])
+    emit(mut p, line, [if op == "++" { "union" } else { "subtract" }, result.clone(), move one])
+    emit(mut p, line, ["copy", path.clone(), move result])
+}
+
 priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
-    if is_variable(p) { return path_of(mut p)? }
+    if peek(p) == "++" || peek(p) == "--" {
+        let op = take_token(mut p)?
+        let path = path_of(mut p)?
+        increment(mut p, line, path, op)
+        return path
+    }
+    if is_variable(p) {
+        let path = path_of(mut p)?
+        if peek(p) != "++" && peek(p) != "--" { return path }
+        let op = take_token(mut p)?
+        let old = temporary(mut p)
+        emit(mut p, line, ["copy", old.clone(), path.clone()])
+        increment(mut p, line, path, op)
+        return old
+    }
     if accept(mut p, "(") {
         let inner = expression(mut p)?
         expect(mut p, ")")?
@@ -59,13 +83,35 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         return array_literal(mut p, line, ")")?
     }
     let dst = temporary(mut p)
-    if peek(p) == "array_keys" || peek(p) == "array_values" || peek(p) == "array_reverse" {
+    if accept(mut p, "!") {
+        let arg = primary(mut p)?
+        emit(mut p, line, ["not", dst.clone(), move arg])
+    } else if accept(mut p, "count") {
+        expect(mut p, "(")?
+        let arg = expression(mut p)?
+        expect(mut p, ")")?
+        emit(mut p, line, ["count", dst.clone(), move arg])
+    } else if peek(p) == "array_keys" || peek(p) == "array_values" || peek(p) == "array_reverse" {
         let op = take_token(mut p)?
         expect(mut p, "(")?
         let arg = expression(mut p)?
         expect(mut p, ")")?
         emit(mut p, line, ["array", dst.clone()])
         emit(mut p, line, [move op, dst.clone(), move arg])
+    } else if peek(p) != "hex2bin" && p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" {
+        let name = take_token(mut p)?
+        let call: Vec<str> = ["call", move name, dst.clone()]
+        expect(mut p, "(")?
+        while !accept(mut p, ")") {
+            let arg = expression(mut p)?
+            let captured = temporary(mut p)
+            let target = call.len() - 3
+            let words: Vec<str> = ["send", captured.clone(), move arg, call[1].clone()]
+            p.code.push(Instruction { words: move words, line, target })
+            call.push(move captured)
+            if !accept(mut p, ",") { expect(mut p, ")")?; break }
+        }
+        emit(mut p, line, move call)
     } else {
         let item = scalar(mut p)?
         emit(mut p, line, ["set", dst.clone(), move item])
@@ -73,26 +119,43 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     dst
 }
 
-priv fn union_expr(mut p: Parser) -> str fails { std.Malformed } {
+priv fn precedence(op: str) -> u64 {
+    if op == "||" { return 1 }
+    if op == "&&" { return 2 }
+    if op == "===" || op == "!==" || op == "==" || op == "!=" { return 3 }
+    if op == "<" || op == "<=" || op == ">" || op == ">=" { return 4 }
+    if op == "+" || op == "-" { return 5 }
+    if op == "*" || op == "%" { return 6 }
+    0
+}
+
+priv fn binary_expr(mut p: Parser, minimum: u64) -> str fails { std.Malformed } {
     let lhs = primary(mut p)?
-    while accept(mut p, "+") {
+    while precedence(peek(p)) >= minimum {
         let line = row(p)
-        let rhs = primary(mut p)?
+        let op = take_token(mut p)?
+        let level = precedence(op)
         let dst = temporary(mut p)
-        emit(mut p, line, ["copy", dst.clone(), move lhs])
-        emit(mut p, line, ["union", dst.clone(), move rhs])
+        if level <= 2 {
+            emit(mut p, line, ["bool", dst.clone(), move lhs])
+            let branch = p.code.len()
+            emit(mut p, line, [if op == "&&" { "unless" } else { "when" }, dst.clone()])
+            let rhs = binary_expr(mut p, level+1)?
+            emit(mut p, line, ["bool", dst.clone(), move rhs])
+            patch_here(mut p, branch)
+        } else {
+            let rhs = binary_expr(mut p, level+1)?
+            if level >= 5 {
+                emit(mut p, line, ["copy", dst.clone(), move lhs])
+                let arithmetic = if op == "+" { "union" } else if op == "-" { "subtract" } else { op.clone() }
+                emit(mut p, line, [move arithmetic, dst.clone(), move rhs])
+            } else { emit(mut p, line, [move op, dst.clone(), move lhs, move rhs]) }
+        }
         lhs = move dst
     }
     lhs
 }
 
 priv fn expression(mut p: Parser) -> str fails { std.Malformed } {
-    let left = union_expr(mut p)?
-    if peek(p) != "===" && peek(p) != "!==" { return left }
-    let line = row(p)
-    let op = take_token(mut p)?
-    let right = union_expr(mut p)?
-    let dst = temporary(mut p)
-    emit(mut p, line, [move op, dst.clone(), move left, move right])
-    dst
+    binary_expr(mut p, 1)?
 }

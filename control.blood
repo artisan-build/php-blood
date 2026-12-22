@@ -1,0 +1,173 @@
+namespace php_blood
+
+priv fn jump(mut p: Parser, target: u64) {
+    let line = row(p)
+    p.code.push(Instruction { words: ["jump"], line, target })
+}
+
+priv fn patch_here(mut p: Parser, index: u64) {
+    let end = p.code.len()
+    p.code[index].target = end
+}
+
+priv fn condition(mut p: Parser) -> u64 fails { std.Malformed } {
+    let line = row(p)
+    let predicate = expression(mut p)?
+    let index = p.code.len()
+    emit(mut p, line, ["unless", move predicate])
+    index
+}
+
+priv fn conditional(mut p: Parser) fails { std.Malformed } {
+    let base = p.temps
+    let line = row(p)
+    expect(mut p, "(")?
+    let branch = condition(mut p)?
+    expect(mut p, ")")?
+    let high = p.temps
+    cleanup(mut p, base, line)
+    statement(mut p)?
+    let end = p.code.len()
+    jump(mut p, 0)
+    patch_here(mut p, branch)
+    p.temps = high
+    cleanup(mut p, base, line)
+    if accept(mut p, "elseif") { conditional(mut p)? }
+    else if accept(mut p, "else") { statement(mut p)? }
+    patch_here(mut p, end)
+}
+
+priv fn iterator_start(mut p: Parser, line: u64) -> u64 fails { std.Malformed } {
+    let source = expression(mut p)?
+    expect(mut p, "as")?
+    let key = ""
+    if is_variable(p) && p.tokens[p.cursor+1].text == "=>" {
+        key = name_of(mut p)?
+        expect(mut p, "=>")?
+    }
+    let by_ref = accept(mut p, "&")
+    let value = name_of(mut p)?
+    let array = temporary(mut p)
+    let index = temporary(mut p)
+    emit(mut p, line, [if by_ref { "ref" } else { "copy" }, array.clone(), move source])
+    emit(mut p, line, ["set", index.clone(), "i0"])
+    let start = p.code.len()
+    emit(mut p, line, [if by_ref { "next_ref" } else { "next" }, move array, move index, move key, move value])
+    start
+}
+
+priv fn repetition(mut p: Parser) fails { std.Malformed } {
+    let line = row(p)
+    let base = p.temps
+    let kind = take_token(mut p)?
+    let exit = std.u64.MAX
+    let advance = p.code.len()
+    if kind != "do" {
+        expect(mut p, "(")?
+        if kind == "foreach" {
+            exit = iterator_start(mut p, line)?
+            advance = exit
+        } else {
+            if kind == "for" {
+                if peek(p) != ";" { assignment(mut p)?; cleanup(mut p, base, line) }
+                expect(mut p, ";")?
+            }
+            let check_at = p.code.len()
+            if kind != "for" || peek(p) != ";" { exit = condition(mut p)? }
+            advance = check_at
+            if kind == "for" {
+                expect(mut p, ";")?
+                let first = p.code.len()
+                jump(mut p, 0)
+                advance = p.code.len()
+                let step = p.temps
+                if peek(p) != ")" { assignment(mut p)?; cleanup(mut p, step, line) }
+                jump(mut p, check_at)
+                patch_here(mut p, first)
+            }
+        }
+        expect(mut p, ")")?
+    }
+    let body = p.code.len()
+    p.loops.push(p.temps)
+    statement(mut p)?
+    let high = p.loops.pop() ?? std.u64.MAX
+    assert high == p.temps
+    if kind == "do" {
+        advance = p.code.len()
+        expect(mut p, "while")?
+        expect(mut p, "(")?
+        exit = condition(mut p)?
+        expect(mut p, ")")?
+        expect(mut p, ";")?
+        jump(mut p, body)
+    } else { jump(mut p, advance) }
+    if exit != std.u64.MAX { patch_here(mut p, exit) }
+    for i in body..p.code.len() {
+        let op = p.code[i].words[0]
+        if op != "break" && op != "continue" { continue }
+        if p.code[i].target > 1 { p.code[i].target -= 1; continue }
+        if op == "break" { patch_here(mut p, i) } else { p.code[i].target = advance }
+        p.code[i].words[0] = "jump"
+    }
+    cleanup(mut p, base, line)
+}
+
+priv fn declaration(mut p: Parser) fails { std.Malformed } {
+    let line = row(p)
+    let by_ref = accept(mut p, "&")
+    let name = take_token(mut p)?
+    if !std.text.is_ascii_alpha(name.byte(0)) && name.byte(0) != '_' { fail std.Malformed { at: line } }
+    let globals = std.mem.take(mut p.names)
+    let header: Vec<str> = ["function", move name, if by_ref { "ref" } else { "copy" }]
+    expect(mut p, "(")?
+    while !accept(mut p, ")") {
+        let mode = if accept(mut p, "&") { "ref" } else { "copy" }
+        let slot = name_of(mut p)?
+        if variable(slot) != (header.len() - 3) / 2 { fail std.Malformed { at: line } }
+        let fallback = if accept(mut p, "=") { scalar(mut p)? } else { "" }
+        header.push(move mode)
+        header.push(move fallback)
+        if !accept(mut p, ",") { expect(mut p, ")")?; break }
+    }
+    let start = p.code.len()
+    emit(mut p, line, move header)
+    expect(mut p, "{")?
+    while !accept(mut p, "}") { statement(mut p)? }
+    emit(mut p, line, ["leave", ""])
+    patch_here(mut p, start)
+    p.names = move globals
+}
+
+// Resolve forward calls before any output, including calls in untaken branches.
+priv fn link_calls(mut p: Parser) fails { std.Malformed } {
+    for i in 0..p.code.len() {
+        let op = p.code[i].words[0].clone()
+        if op != "call" && op != "call_ref" && op != "send" && op != "function" { continue }
+        let name = p.code[i].words[if op == "send" { 3 } else { 1 }].clone()
+        let at = p.code[i].line
+        let target = std.u64.MAX
+        for j in 0..p.code.len() {
+            if p.code[j].words[0] != "function" || !std.text.eq_ignore_ascii_case(p.code[j].words[1], name) { continue }
+            if target != std.u64.MAX { fail std.Malformed { at } }
+            target = j
+        }
+        if target == std.u64.MAX { fail std.Malformed { at } }
+        if op == "function" { continue }
+        let count = (p.code[target].words.len() - 3) / 2
+        if op == "send" {
+            // Capture each argument before evaluating later calls that can mutate it.
+            let index = p.code[i].target
+            let by_ref = index < count && p.code[target].words[3+2*index] == "ref"
+            if by_ref && p.code[i].words[2].starts_with("@") { fail std.Malformed { at } }
+            p.code[i].words[0] = if by_ref { "ref" } else { "copy" }
+            continue
+        }
+        if op == "call_ref" && p.code[target].words[2] != "ref" { fail std.Malformed { at } }
+        let given = p.code[i].words.len() - 3
+        for j in 0..count {
+            if j >= given && p.code[target].words[4+2*j].is_empty() { fail std.Malformed { at } }
+        }
+        p.code[i].target = target
+    }
+}

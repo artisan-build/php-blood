@@ -11,6 +11,26 @@ priv fn request(lines: Vec<str>) needs { Allocator } {
     assert !result.data.is_empty() && result.errors.is_empty()
 }
 
+priv fn call_request(code: Vec<Instruction>) {
+    let h = fresh()
+    let out = Output { data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors: false, line: 1, unsupported: false }
+    assert interpret(mut h, code, mut out)
+    assert h.frames.is_empty() && !out.unsupported && out.errors.is_empty()
+    assert (out.data.to_str() ?? "") == "5"
+    audit(h)
+}
+
+test "early returns release suspended frames and live iterators" {
+    let code = compile_php("<?php function f(&$$a, $$n) { foreach ($$a as &$$x) { if (!$$n) return; $$x++; return f($$a, $$n-1); } } $$a = [1]; f($$a, 4); echo $$a[0];")?
+    provide { Allocator } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {
