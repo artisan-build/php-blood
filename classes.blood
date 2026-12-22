@@ -1,0 +1,85 @@
+namespace php_blood
+
+priv fn identifier(mut p: Parser) -> str fails { std.Malformed } {
+    let name = take_token(mut p)?
+    if !std.text.is_ascii_alpha(name.byte(0)) && name.byte(0) != '_' { fail std.Malformed { at: row(p) } }
+    name
+}
+
+priv fn declare_field(mut p: Parser, start: u64, move field: Field, move initial: str) {
+    p.code[start].words.push(move field.name)
+    p.code[start].words.push(move field.access)
+    p.code[start].words.push(move field.hint)
+    p.code[start].words.push(move initial)
+}
+
+priv fn class_decl(mut p: Parser) fails { std.Malformed } {
+    let line = row(p)
+    let owner = identifier(mut p)?
+    let parent = if accept(mut p, "extends") { identifier(mut p)? } else { "" }
+    let start = p.code.len()
+    emit(mut p, line, ["class", owner.clone(), move parent])
+    expect(mut p, "{")?
+    while !accept(mut p, "}") {
+        let access = if accept(mut p, "private") { "private" } else if accept(mut p, "protected") { "protected" }
+            else { let _ = accept(mut p, "public") || accept(mut p, "var"); "public" }
+        if accept(mut p, "const") {
+            let key = identifier(mut p)?
+            expect(mut p, "=")?
+            let value = scalar(mut p)?
+            expect(mut p, ";")?
+            emit(mut p, line, ["constant", owner.clone(), move key, move value, move access])
+            continue
+        }
+        let static_method = accept(mut p, "static")
+        if accept(mut p, "function") {
+            let method = p.code.len()
+            declaration(mut p, start, access)?
+            if static_method { p.code[method].words[0] = "static_method" }
+            continue
+        }
+        if static_method { fail std.Malformed { at: row(p) } }
+        let hint = if is_variable(p) { "" } else { type_hint(mut p)? }
+        loop {
+            if !is_variable(p) { fail std.Malformed { at: row(p) } }
+            let field = take_token(mut p)?
+            let initial = if accept(mut p, "=") {
+                if accept(mut p, "[") { expect(mut p, "]")?; "[]" } else { scalar(mut p)? }
+            } else if hint.is_empty() { "n" } else { "" }
+            declare_field(mut p, start, Field { name: field[1..].clone(), owner: owner.clone(), access: access.clone(), hint: hint.clone() }, move initial)
+            if !accept(mut p, ",") { break }
+        }
+        expect(mut p, ";")?
+    }
+    patch_here(mut p, start)
+}
+
+priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Malformed } {
+    expect(mut p, "(")?
+    while !accept(mut p, ")") {
+        let arg = expression(mut p)?
+        let captured = temporary(mut p)
+        if call[0] == "call" {
+            let target = call.len() - 3
+            let words: Vec<str> = ["send", captured.clone(), move arg, call[1].clone()]
+            p.code.push(Instruction { words: move words, line, target })
+        } else { emit(mut p, line, ["copy", captured.clone(), move arg]) }
+        call.push(move captured)
+        if !accept(mut p, ",") { expect(mut p, ")")?; break }
+    }
+    emit(mut p, line, move call)
+}
+
+priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
+    while peek(p) == "->" {
+        let line = row(p)
+        p.cursor += 1
+        let name = identifier(mut p)?
+        if peek(p) != "(" { path.push("/.$name"); continue }
+        let receiver = temporary(mut p)
+        emit(mut p, line, ["copy", receiver.clone(), move path])
+        path = temporary(mut p)
+        arguments(mut p, line, ["invoke", move name, path.clone(), move receiver])?
+    }
+    path
+}

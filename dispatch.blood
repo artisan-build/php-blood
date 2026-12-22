@@ -1,0 +1,89 @@
+namespace php_blood
+
+priv fn parent_name(code: Vec<Instruction>, name: str) -> str {
+    for ins in code {
+        if ins.words[0] == "class" && std.text.eq_ignore_ascii_case(ins.words[1], name) { return ins.words[2].clone() }
+    }
+    ""
+}
+
+priv fn derives(code: Vec<Instruction>, child: str, ancestor: str) -> bool {
+    let current = child.clone()
+    for _ in code {
+        if current.is_empty() { break }
+        if std.text.eq_ignore_ascii_case(current, ancestor) { return true }
+        current = parent_name(code, current)
+    }
+    false
+}
+
+priv fn class_name(h: Heap, code: Vec<Instruction>, name: str) -> str {
+    if name == "self" { return scope_of(h) }
+    if name == "parent" { return parent_name(code, scope_of(h)) }
+    if name == "static" && !h.frames.is_empty() { return h.frames[h.frames.len()-1].called.clone() }
+    name.clone()
+}
+
+priv fn constant_value(h: Heap, code: Vec<Instruction>, name: str, key: str, mut out: Output) -> Value {
+    let owner = name.clone()
+    let scope = scope_of(h)
+    for _ in code {
+        if owner.is_empty() { break }
+        for ins in code {
+            let w = ins.words
+            if w[0] != "constant" || !std.text.eq_ignore_ascii_case(w[1], owner) || w[2] != key { continue }
+            if w[4] != "public" && scope != owner && !(w[4] == "protected" && derives(code, scope, owner)) {
+                out.fatal = "Error: Cannot access ${w[4]} constant $owner::$key"
+                return .Null
+            }
+            return literal(w[3])
+        }
+        owner = parent_name(code, owner)
+    }
+    out.fatal = "Error: Undefined constant $name::$key"
+    .Null
+}
+
+priv fn method_target(h: Heap, code: Vec<Instruction>, call: Instruction, mut out: Output) -> u64 {
+    let obj = h.cells[h.vars[variable(call.words[3])]].value
+    let scope = scope_of(h)
+    let parts = call.words[1].split("::")
+    let name = parts[parts.len()-1]
+    let start = if parts.len() == 2 { class_name(h, code, parts[0]) }
+        else if obj is .Object(id) { h.tables[id].lineage[0].clone() }
+        else { out.unsupported = true; return code.len() }
+    let owner = start.clone()
+    let prototype = ""
+    let target = code.len()
+    for _ in code {
+        if owner.is_empty() { break }
+        let full = "$owner::$name"
+        for i in 0..code.len() {
+            let header = code[i].words
+            if (header[0] != "method" && header[0] != "static_method") || !std.text.eq_ignore_ascii_case(header[1], full) { continue }
+            // A private method belongs to its declaring scope, even when a
+            // child happens to declare a public method with the same name.
+            if owner == scope && header[2] == "private" && call.words[0] != "construct" { target = i }
+            if target == code.len() { target = i }
+            if header[2] != "private" { prototype = owner.clone() }
+        }
+        owner = parent_name(code, owner)
+    }
+    if target == code.len() {
+        if call.words[0] != "construct" { out.fatal = "Error: Call to undefined method $start::$name()" }
+        return target
+    }
+    let header = code[target].words
+    let declaring = header[1].split("::")[0].clone()
+    if (header[2] == "private" && scope != declaring) || (header[2] == "protected" && !derives(code, scope, prototype) && !derives(code, prototype, scope)) {
+        let from = if scope.is_empty() { "global scope" } else { "scope $scope" }
+        let label = if name == "__construct" { "" } else { "method " }
+        out.fatal = "Error: Call to ${header[2]} $label${header[1]}() from $from"
+        return code.len()
+    }
+    if header[0] == "method" && !(obj is .Object(receiver) && inherits(h.tables[receiver], declaring)) {
+        out.fatal = "Error: Non-static method ${header[1]}() cannot be called statically"
+        return code.len()
+    }
+    target
+}

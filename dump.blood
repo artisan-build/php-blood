@@ -25,6 +25,7 @@ priv fn print_value(h: Heap, v: Value, indent: str, mut seen: Vec<u64>, mut out:
             let last = seen.pop() ?? std.u64.MAX
             assert last == id
         },
+        .Object(id) => { display_object(h, id, indent, mut seen, mut out, false) },
         _ => {},
     }
 }
@@ -63,6 +64,44 @@ priv fn dump(h: Heap, v: Value, indent: str, mut seen: Vec<u64>, mut out: std.by
             let last = seen.pop() ?? std.u64.MAX
             assert last == id
         },
+        .Object(id) => { display_object(h, id, indent, mut seen, mut out, true) },
         .Undefined => { assert false },
     }
+}
+
+priv fn display_object(h: Heap, id: u64, indent: str, mut seen: Vec<u64>, mut out: std.bytes.Bytes, verbose: bool) {
+    let t = h.tables[id]
+    if !verbose { out.push_str("${t.lineage[0]} Object\n") }
+    if seen.contains(id) { out.push_str(if verbose { "*RECURSION*\n" } else { " *RECURSION*" }); return }
+    seen.push(id)
+    let pad = if verbose { "$indent  " } else { "$indent    " }
+    if verbose {
+        let count: u64 = 0
+        for e in t.entries { if h.cells[e.cell].value != Value.Undefined { count += 1 } }
+        out.push_str("object(${t.lineage[0]})#${t.handle} ($count) {\n")
+    } else { out.push_str("$indent(\n") }
+    for i in 0..t.entries.len() {
+        let c = t.entries[i].cell
+        if c == 0 { continue }
+        let v = h.cells[c].value
+        let f = t.fields[i]
+        if v == Value.Undefined && (!verbose || f.hint.is_empty()) { continue }
+        let quote = if verbose { "\"" } else { "" }
+        out.push_str("$pad[$quote${f.name}$quote")
+        if f.access == "private" { out.push_str(":$quote${f.owner}$quote:private") }
+        if f.access == "protected" { out.push_str(":protected") }
+        if verbose {
+            out.push_str("]=>\n$pad")
+            if v == Value.Undefined { out.push_str("uninitialized(${f.hint})\n"); continue }
+            if h.cells[c].owners > 1 { out.push_str("&") }
+            dump(h, v, pad, mut seen, mut out)
+        } else {
+            out.push_str("] => ")
+            print_value(h, v, "$pad    ", mut seen, mut out)
+            out.push_str("\n")
+        }
+    }
+    out.push_str(if verbose { "$indent}\n" } else { "$indent)\n" })
+    let last = seen.pop() ?? std.u64.MAX
+    assert last == id
 }

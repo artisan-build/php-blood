@@ -94,8 +94,26 @@ The [matrix](coercion_tests.py) checks 2,401 ordered pairs across ten operators.
 
 The selected set grew to 51 Zend programs, including [weak coercion through references](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/type_declarations/scalar_weak_reference.phpt) and [integer defaults for strict float parameters](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/type_declarations/scalar_float_with_integer_default_strict.phpt).
 
+## Printing an object changes a later comparison
+
+```php
+class Box { public int $n; }
+$a = new Box;
+$b = new Box;
+$b->n = 7;
+var_dump($a <=> $b); // int(1)
+var_dump($a);        // n is still uninitialized
+var_dump($a <=> $b); // int(-1)
+```
+
+On the pinned PHP 8.5.7 CLI, removing the middle dump makes both comparisons return `1`. Inspecting either object builds a property table. [Zend takes a different comparison path](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_object_handlers.c#L2283) once that table exists. Our [runtime](objects.blood) records that change even when the object appears inside a dumped array. The [regression test](object_tests.py) compares both directions before and after inspection. This is why adding a debug print to a failing case can hide the failure.
+
+The [dispatch tests](object_tests.py) vary which of three classes gets instantiated, whether the child overrides a method or constructor, the original method's visibility and the argument. All 108 combinations matched. A private call inside the parent stays bound to its own method, even when a child exposes a public method of the same name. A protected call can reach an override through a shared ancestor, as in [Zend's grandparent test](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/inheritance/grandparent_prototype.phpt).
+
 ## What the selection hides
+
+The selected set now includes 76 programs. `python3 source_tests.py --survey-inheritance` checks all 70 files in [Zend/tests/inheritance](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/inheritance). Six matched, 22 hit unsupported syntax, 36 needed other PHPT sections and six disagreed with the literal expectation on our PHP CLI setup. For example, [bug38772](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/inheritance/bug38772.phpt) prints CRLF but its expected bytes contain LF. The survey does not normalize line endings.
 
 `python3 source_tests.py --survey-coercion` scans all 72 files under [Zend/tests/type_coercion](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/type_coercion). Only [negative zero](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/type_coercion/float_to_int/negative_zero_check.phpt) matched. The parser rejected 27 programs, including ones with closures, error handlers and bitwise assignments. Another 39 use unsupported PHPT sections. For five, PHP itself disagreed with the literal expected bytes under our stdin setup. For example, `fopen(__FILE__, "r")` cannot open the input script by name. We keep those disagreements separate from Blood failures.
 
-`python3 source_tests.py --survey-unpack` reports every file under [Zend/tests/array_unpack](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/array_unpack). The PHP CLI matched all seven literal expectations we could run. Blood matched three, all already counted above. Four failed at the parser: `basic` uses functions and generators, `classes` uses class constants, `non_integer_keys` uses a generator and exception handling, and `string_keys` constructs an iterator. We left their source intact. Five other files need formatted expectations (`EXPECTF`) and one needs a conditional skip (`SKIPIF`). We count those six separately because we did not execute them.
+`python3 source_tests.py --survey-unpack` reports every file under [Zend/tests/array_unpack](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/array_unpack). The PHP CLI matched all seven literal expectations we could run. Blood matched three, all already counted above. Four failed at the parser: `basic` uses generators, `classes` uses array-valued class constants and static properties, `non_integer_keys` uses a generator and exception handling, and `string_keys` constructs an iterator. We left their source intact. Five other files need formatted expectations (`EXPECTF`) and one needs a conditional skip (`SKIPIF`). We count those six separately because we did not execute them.

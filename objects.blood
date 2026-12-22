@@ -1,0 +1,179 @@
+namespace php_blood
+
+priv struct Field { name: str, owner: str, access: str, hint: str }
+
+priv fn scope_of(h: Heap) -> str {
+    if h.frames.is_empty() { return "" }
+    h.frames[h.frames.len()-1].scope.clone()
+}
+
+priv fn inherits(t: Table, name: str) -> bool {
+    for owner in t.lineage { if std.text.eq_ignore_ascii_case(owner, name) { return true } }
+    false
+}
+
+priv fn handle(mut h: Heap) -> u64 {
+    if !h.handles.is_empty() { return h.handles.pop() ?? 0 }
+    let n = h.next_handle
+    h.next_handle += 1
+    n
+}
+
+priv fn add_field(mut h: Heap, id: u64, move field: Field, move value: Value) {
+    let key = if field.access == "private" { "${field.owner}::${field.name}" } else { field.name.clone() }
+    let k = Value.Binary(std.bytes.of_str(key))
+    let pos = position(h.tables[id], k)
+    if pos < h.tables[id].entries.len() {
+        let c = h.tables[id].entries[pos].cell
+        assign(mut h, c, move value)
+        h.tables[id].fields[pos] = move field
+    } else {
+        let c = create(mut h, move value)
+        insert(mut h, id, move k, c)
+        h.tables[id].fields.push(move field)
+    }
+}
+
+priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Output) -> Value {
+    let chain: Vec<u64> = []
+    let lineage: Vec<str> = []
+    let next = name.clone()
+    while !next.is_empty() {
+        if std.text.eq_ignore_ascii_case(next, "stdClass") { lineage.push("stdClass"); break }
+        let at = code.len()
+        for i in 0..code.len() {
+            if code[i].words[0] == "class" && std.text.eq_ignore_ascii_case(code[i].words[1], next) { at = i; break }
+        }
+        if at == code.len() { out.fatal = "Error: Class \"$next\" not found"; return .Null }
+        if chain.contains(at) { out.unsupported = true; return .Null }
+        chain.push(at)
+        lineage.push(code[at].words[1].clone())
+        next = code[at].words[2].clone()
+    }
+    let id = allocate(mut h)
+    let number = handle(mut h)
+    h.tables[id].handle = number
+    h.tables[id].lineage = move lineage
+    // Inherited slots precede child slots. Only private names get a separate
+    // key when a subclass declares another property with the same spelling.
+    while !chain.is_empty() {
+        let at = chain.pop() ?? 0
+        let words = code[at].words
+        for j in 0..(words.len()-3)/4 {
+            let i = 3+j*4
+            let field = Field { name: words[i].clone(), owner: words[1].clone(), access: words[i+1].clone(), hint: words[i+2].clone() }
+            let init = words[i+3]
+            let value = if init.is_empty() { Value.Undefined } else if init == "[]" { Value.Array(allocate(mut h)) } else { literal(init) }
+            if field.hint == "float" && value is .Int(n) { value = .Double(n.to_f64().to_bits()) }
+            add_field(mut h, id, move field, move value)
+        }
+    }
+    .Object(id)
+}
+
+priv fn clone_object(mut h: Heap, src: u64) -> Value {
+    let id = duplicate(mut h, src)
+    let number = handle(mut h)
+    let lineage = h.tables[src].lineage.clone()
+    h.tables[id].materialized = h.tables[src].materialized
+    h.tables[id].lineage = move lineage
+    h.tables[id].handle = number
+    for i in 0..h.tables[src].entries.len() {
+        if h.tables[src].entries[i].cell == 0 { continue }
+        let field = h.tables[src].fields[i].clone()
+        h.tables[id].fields.push(move field)
+    }
+    .Object(id)
+}
+
+priv fn field_index(h: Heap, id: u64, name: str, mut out: Output) -> u64 {
+    let t = h.tables[id]
+    let scope = scope_of(h)
+    let found = t.fields.len()
+    for i in 0..t.fields.len() {
+        let field = t.fields[i]
+        if field.name != name || t.entries[i].cell == 0 { continue }
+        if field.access == "private" && field.owner == scope { return i }
+        if field.access != "private" || field.owner == t.lineage[0] { found = i }
+    }
+    if found < t.fields.len() {
+        let field = t.fields[found]
+        if field.access == "private" || (field.access == "protected" && !inherits(t, scope)) {
+            out.fatal = "Error: Cannot access ${field.access} property ${t.lineage[0]}::$$$name"
+        }
+    }
+    found
+}
+
+priv fn property_read(h: Heap, id: u64, name: str, mut out: Output) -> u64 {
+    let i = field_index(h, id, name, mut out)
+    let t = h.tables[id]
+    if i == t.fields.len() {
+        diagnose(mut out, "Warning: Undefined property: ${t.lineage[0]}::$$$name")
+        return 0
+    }
+    let c = t.entries[i].cell
+    if h.cells[c].value == Value.Undefined && out.fatal.is_empty() {
+        if t.fields[i].hint.is_empty() {
+            diagnose(mut out, "Warning: Undefined property: ${t.lineage[0]}::$$$name")
+            return 0
+        }
+        out.fatal = "Error: Typed property ${t.fields[i].owner}::$$$name must not be accessed before initialization"
+        return 0
+    }
+    c
+}
+
+priv fn property_write(mut h: Heap, id: u64, name: str, removing: bool, mut out: Output) -> Option<Place> {
+    let i = field_index(h, id, name, mut out)
+    if i == h.tables[id].fields.len() {
+        if removing { return .None }
+        let owner = h.tables[id].lineage[0].clone()
+        h.tables[id].materialized = true
+        if !inherits(h.tables[id], "stdClass") {
+            diagnose(mut out, "Deprecated: Creation of dynamic property $owner::$$$name is deprecated")
+        }
+        add_field(mut h, id, Field { name: name.clone(), owner: "", access: "public", hint: "" }, .Null)
+    }
+    .Some(.Item { table: id, index: i })
+}
+
+priv fn property_array(mut h: Heap, id: u64) -> u64 {
+    let dst = allocate(mut h)
+    for i in 0..h.tables[id].entries.len() {
+        let c = h.tables[id].entries[i].cell
+        if h.cells[c].value == Value.Undefined { continue }
+        let field = h.tables[id].fields[i].clone()
+        let key: Vec<u8> = []
+        if field.access != "public" {
+            key.push(0)
+            key.push_str(if field.access == "private" { field.owner.clone() } else { "*" })
+            key.push(0)
+        }
+        key.push_str(field.name)
+        let target = if h.cells[c].owners > 1 { h.cells[c].owners += 1; c } else {
+            let v = h.cells[c].value.clone()
+            create(mut h, move v)
+        }
+        insert(mut h, dst, .Binary(move key), target)
+    }
+    dst
+}
+
+// Inspecting an object builds PHP's property hash, even inside an array.
+// That changes the ordering of uninitialized fields in later comparisons.
+priv fn materialize(mut h: Heap, v: Value, mut seen: Vec<u64>) {
+    let id = match v { .Object(i) => i, .Array(i) => i, _ => return }
+    if seen.contains(id) { return }
+    seen.push(id)
+    if v is .Object(_) { h.tables[id].materialized = true }
+    let count = h.tables[id].entries.len()
+    for i in 0..count {
+        let c = h.tables[id].entries[i].cell
+        let child = h.cells[c].value
+        if child is .Array(_) || child is .Object(_) {
+            let next = child.clone()
+            materialize(mut h, next, mut seen)
+        }
+    }
+}
