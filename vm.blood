@@ -104,14 +104,15 @@ priv fn enter_frame(mut h: Heap, caller: u64, call: Instruction, target: u64, he
             assign(mut h, c, move coerced)
         }
     }
-    let frame = Frame { vars: std.mem.take(mut h.vars), caller, target, scope: move scope, called: move called }
+    let frame = Frame { vars: std.mem.take(mut h.vars), caller, target, scope: move scope, called: move called,
+        resume: .Store, argc: call.words.len()-offset, line: call.line, pending_base: h.pending.len() }
     h.frames.push(move frame)
     h.vars = move locals
 }
 
 priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool, mut out: Output) -> u64 {
     let caller = h.frames[h.frames.len()-1].caller
-    let result = if code[caller].words[0] == "call_ref" && !src.is_empty() {
+    let result = if caller < code.len() && code[caller].words[0] == "call_ref" && !src.is_empty() {
         let .Some(place) = destination(mut h, src, false, mut out) else { assert false; return 0 }
         let c = lookup(h, place)
         h.cells[c].owners += 1
@@ -120,7 +121,7 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         let value = if src.is_empty() { Value.Null } else { read_value(h, src, mut out) }
         if !out.fatal.is_empty() { return caller }
         let header = code[h.frames[h.frames.len()-1].target].words
-        let hint = header[3]
+        let hint = if header[3].is_empty() && std.text.ascii_lower_str(header[1]).ends_with("::__tostring") { "string" } else { header[3].clone() }
         let kind = class_name(h, code, hint)
         let result_value = if hint == "void" && src.is_empty() { Value.Null } else { declared_value(mut h, value, kind, strict, mut out) }
         if result_value == Value.Undefined || (src.is_empty() && !hint.is_empty() && hint != "void") {
@@ -131,11 +132,46 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         create(mut h, move result_value)
     }
     let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
+    if frame.resume is .Debug {
+        let .Object(id) = h.cells[h.vars[26]].value else { assert false; return caller }
+        out.line = frame.line
+        if h.cells[result].value == Value.Null {
+            diagnose(mut out, "Deprecated: Returning null from ${frame.scope}::__debugInfo() is deprecated, return an empty array instead")
+            let empty = allocate(mut h)
+            assign(mut h, result, .Array(empty))
+        }
+        if h.cells[result].value is .Array(properties) {
+            let seen: Vec<u64> = []
+            display_object(h, id, properties, "", mut seen, mut out.data, code[caller].words[0] == "dump")
+        } else { out.unsupported = true }
+    }
     for i in 0..h.vars.len() {
         let local = h.vars[i]
         release(mut h, local)
     }
     h.vars = move frame.vars
+    if frame.resume is .Destructor { release(mut h, result); return caller }
+    if frame.resume is .Argument(slot) {
+        bind(mut h, .Var(slot), result)
+        release(mut h, result)
+        return caller
+    }
+    if frame.resume is .Compare { left, bytes } {
+        let w = code[caller].words
+        let text = h.cells[result].value.clone()
+        let other = Value.Binary(bytes.clone())
+        let v = if left { compare_values(h, w[0], text, other, mut out) }
+            else { compare_values(h, w[0], other, text, mut out) }
+        write_slot(mut h, w[1], move v, mut out)
+        release(mut h, result)
+        return caller+1
+    }
+    let op = code[caller].words[0]
+    if op == "copy" || op == "unset" || frame.resume is .Debug { release(mut h, result); return caller+1 }
+    if op == "isset" {
+        let yes = truth(h, h.cells[result].value)
+        assign(mut h, result, .Bool(yes))
+    }
     let .Some(dst) = destination(mut h, code[caller].words[2], false, mut out) else { assert false; return 0 }
     bind(mut h, dst, result)
     release(mut h, result)
@@ -145,6 +181,11 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
 priv fn interpret(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> bool {
     // PHP deprecates noncanonical casts even in branches that never run.
     for ins in code {
+        if concrete(ins.words[0]) && ins.words[1].contains("::__") && ins.target != 0 {
+            out.line = ins.line
+            let error = magic_signature(ins.words, mut out)
+            if !error.is_empty() { out.fatal = "Fatal error: $error"; return true }
+        }
         if ins.words[0] == "function" {
             for i in 0..(ins.words.len()-4)/3 {
                 let hint = ins.words[6+3*i]
@@ -162,9 +203,22 @@ priv fn interpret(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> bool 
     }
     let strict = !code.is_empty() && code[0].words[0] == "strict"
     h.strict = strict
-    let pc: u64 = if strict { 1 } else { 0 }
+    execute_code(mut h, code, if strict { 1 } else { 0 }, mut out)
+}
+
+priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: Output) -> bool {
+    let strict = h.strict
+    let pc = start
     let steps: u64 = 0
-    while pc < code.len() && !out.unsupported && out.fatal.is_empty() {
+    while !out.unsupported && out.fatal.is_empty() {
+        let base = if h.frames.is_empty() { 0 } else { h.frames[h.frames.len()-1].pending_base }
+        let shutdown = pc == code.len() && h.pending.is_empty()
+        if shutdown && !shutdown_object(mut h) { break }
+        if h.pending.len() > base {
+            if h.frames.len() >= 256 { return false }
+            pc = enter_destructor(mut h, code, pc, base, shutdown, mut out)
+            continue
+        }
         let ins = code[pc]
         let op = ins.words[0]
         out.line = ins.line
@@ -174,6 +228,51 @@ priv fn interpret(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> bool 
         if op == "class" { validate_class(code, pc, mut out); next = ins.target }
         else if op == "function" || op == "jump" { next = ins.target }
         else if op == "html" { out.data.push_str(ins.words[1]) }
+        else if op == "global_write" {
+            let value = read_value(h, ins.words[2], mut out)
+            let slot = ins.target
+            let cell = if h.frames.is_empty() { h.vars[slot] } else { h.frames[0].vars[slot] }
+            if cell != 0 { assign(mut h, cell, move value) }
+            else {
+                let root = create(mut h, move value)
+                if h.frames.is_empty() { h.vars[slot] = root } else { h.frames[0].vars[slot] = root }
+            }
+        }
+        else if (op == "dump" || op == "print_r") && !ins.words[1].contains("/") {
+            let v = read_value(h, ins.words[1], mut out)
+            if v is .Object(id) {
+                let owner = h.tables[id].lineage[0].clone()
+                let target = implementation(code, owner, "__debugInfo")
+                if target < code.len() { next = hook_frame(mut h, code, pc, target, v, owner, .Debug, [], mut out) }
+                else { execute(mut h, ins.words, mut out) }
+            } else { execute(mut h, ins.words, mut out) }
+        }
+        else if (precedence(op) == 3 || precedence(op) == 4) && op != "===" && op != "!==" {
+            let a = read_value(h, ins.words[2], mut out)
+            let b = read_value(h, ins.words[3], mut out)
+            let obj = if a is .Object(_) { a.clone() } else { b.clone() }
+            let other = if a is .Object(_) { b.clone() } else { a.clone() }
+            if obj is .Object(id) && other is .Binary(bytes) && inherits(h.tables[id], "Stringable") {
+                let owner = h.tables[id].lineage[0].clone()
+                let target = implementation(code, owner, "__toString")
+                let resume = Resume.Compare { left: a is .Object(_), bytes: bytes.clone() }
+                next = hook_frame(mut h, code, pc, target, obj, owner, move resume, [], mut out)
+            } else {
+                let v = compare_values(h, op, a, b, mut out)
+                write_slot(mut h, ins.words[1], move v, mut out)
+            }
+        }
+        else if op == "fetch" || op == "isset" || ((op == "copy" || op == "unset") && ins.words[1].contains("/.")) {
+            next = property_op(mut h, code, pc, mut out)
+        } else if op == "stringify" {
+            let value = read_value(h, ins.words[1], mut out)
+            if value is .Object(id) {
+                let owner = h.tables[id].lineage[0].clone()
+                let target = implementation(code, owner, "__toString")
+                if target == code.len() { out.fatal = "Error: Object of class $owner could not be converted to string" }
+                else { next = hook_frame(mut h, code, pc, target, value, owner, .Store, [], mut out) }
+            } else { write_slot(mut h, ins.words[2], move value, mut out) }
+        }
         else if op == "magic" {
             let full = if ins.words.len() == 4 { ins.words[3].clone() } else if h.frames.is_empty() { "" } else { code[h.frames[h.frames.len()-1].target].words[1].clone() }
             let parts = full.split("::")
@@ -200,7 +299,7 @@ priv fn interpret(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> bool 
             let value = if op == "get_parent_class" {
                 if parent.is_empty() { Value.Bool(false) } else { Value.Binary(std.bytes.of_str(parent)) }
             } else if op == "class_exists" { Value.Bool(kind == "class" || kind == "abstract" || kind == "final" || std.text.eq_ignore_ascii_case(name, "stdClass")) }
-            else { Value.Bool(op == "${kind}_exists") }
+            else { Value.Bool(op == "${kind}_exists" || (op == "interface_exists" && std.text.eq_ignore_ascii_case(name, "Stringable"))) }
             write_slot(mut h, ins.words[1], move value, mut out)
         }
         else if op == "when" || op == "unless" {
@@ -212,16 +311,20 @@ priv fn interpret(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> bool 
             let .Array(id) = read_value(h, ins.words[2], mut out) else { out.unsupported = true; break }
             let count = live_count(h.tables[id])
             write_slot(mut h, ins.words[1], .Int(count), mut out)
-        } else if op == "call" || op == "call_ref" || op == "construct" || op == "invoke" {
+        } else if op == "call" || op == "call_ref" || op == "construct" || op == "invoke" || op == "callable" {
             if h.frames.len() >= 256 { return false }
-            let target = if op == "construct" || op == "invoke" { method_target(h, code, ins, mut out) } else { ins.target }
+            let target = if op == "call" || op == "call_ref" { ins.target } else { method_target(h, code, ins, mut out) }
             if target < code.len() {
-                out.line = code[target].line
-                enter_frame(mut h, pc, ins, target, code[target].words, mut out)
-                next = target+1
-            }
+                let conversion = if strict { pc } else { string_argument(mut h, code, pc, target, mut out) }
+                if conversion != pc { next = conversion }
+                else {
+                    out.line = code[target].line
+                    enter_frame(mut h, pc, ins, target, code[target].words, mut out)
+                    next = target+1
+                }
+            } else if op == "invoke" && out.fatal.starts_with("Error: Call to ") { next = missing_call(mut h, code, pc, mut out) }
         } else if op == "leave" {
-            if h.frames.is_empty() { break }
+            if h.frames.is_empty() { pc = code.len(); continue }
             next = leave_frame(mut h, code, ins.words[1], strict, mut out)
         } else { execute(mut h, ins.words, mut out) }
         audit(h)

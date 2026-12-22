@@ -46,13 +46,23 @@ priv fn array_literal(mut p: Parser, line: u64, close: str) -> str fails { std.M
     target
 }
 
-priv fn increment(mut p: Parser, line: u64, path: str, op: str) {
+priv fn increment(mut p: Parser, line: u64, path: str, op: str, postfix: bool) -> str {
+    let src = fetch_fields(mut p, line, path.clone())
     let one = temporary(mut p)
     let result = temporary(mut p)
     emit(mut p, line, ["set", one.clone(), "i1"])
-    emit(mut p, line, ["copy", result.clone(), path.clone()])
+    emit(mut p, line, ["copy", result.clone(), move src])
+    let old = if postfix { temporary(mut p) } else { "" }
+    if postfix { emit(mut p, line, ["copy", old.clone(), result.clone()]) }
     emit(mut p, line, [if op == "++" { "union" } else { "subtract" }, result.clone(), move one])
-    emit(mut p, line, ["copy", path.clone(), move result])
+    emit(mut p, line, ["copy", path.clone(), result.clone()])
+    if postfix { old } else { result }
+}
+
+priv fn stringify(mut p: Parser, line: u64, move path: str) -> str {
+    let dst = temporary(mut p)
+    emit(mut p, line, ["stringify", move path, dst.clone()])
+    dst
 }
 
 priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
@@ -60,18 +70,13 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     if peek(p) == "++" || peek(p) == "--" {
         let op = take_token(mut p)?
         let path = path_of(mut p)?
-        increment(mut p, line, path, op)
-        return path
+        return increment(mut p, line, path, op, false)
     }
     if is_variable(p) {
         let path = path_of(mut p)?
-        if peek(p) == "->" { return members(mut p, move path)? }
-        if peek(p) != "++" && peek(p) != "--" { return path }
+        if peek(p) != "++" && peek(p) != "--" { return members(mut p, move path)? }
         let op = take_token(mut p)?
-        let old = temporary(mut p)
-        emit(mut p, line, ["copy", old.clone(), path.clone()])
-        increment(mut p, line, path, op)
-        return old
+        return increment(mut p, line, path, op, true)
     }
     if accept(mut p, "(") {
         let spelling = std.text.ascii_lower_str(p.tokens[p.cursor].text)
@@ -80,6 +85,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
             p.cursor += 1
             expect(mut p, ")")?
             let arg = primary(mut p)?
+            if kind == "string" { arg = stringify(mut p, line, move arg) }
             let result = temporary(mut p)
             emit(mut p, line, ["cast", result.clone(), move arg, move kind, move spelling])
             return result
@@ -94,6 +100,34 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         return array_literal(mut p, line, ")")?
     }
     let dst = temporary(mut p)
+    if peek(p) == "isset" || peek(p) == "empty" {
+        let empty = take_token(mut p)? == "empty"
+        expect(mut p, "(")?
+        let path = path_of(mut p)?
+        expect(mut p, ")")?
+        // __isset can replace both the receiver and the property name before __get.
+        if empty && path.contains("/.") {
+            let parts = path.split("/.")
+            if parts.len() != 2 { fail std.Malformed { at: line } }
+            let receiver = temporary(mut p)
+            emit(mut p, line, ["copy", receiver.clone(), parts[0].clone()])
+            if parts[1].starts_with(":") {
+                let key = temporary(mut p)
+                emit(mut p, line, ["copy", key.clone(), parts[1][1..].clone()])
+                path = "$receiver/.:$key"
+            } else { path = "$receiver/.${parts[1]}" }
+        }
+        emit(mut p, line, ["isset", path.clone(), dst.clone()])
+        if empty {
+            let branch = p.code.len()
+            emit(mut p, line, ["unless", dst.clone()])
+            let value = fetch_fields(mut p, line, move path)
+            emit(mut p, line, ["bool", dst.clone(), move value])
+            patch_here(mut p, branch)
+            emit(mut p, line, ["not", dst.clone(), dst.clone()])
+        }
+        return dst
+    }
     if peek(p) == "__CLASS__" || peek(p) == "__METHOD__" || peek(p) == "__FUNCTION__" || peek(p) == "__TRAIT__" {
         let name = take_token(mut p)?
         emit(mut p, line, ["magic", dst.clone(), move name])
@@ -173,6 +207,10 @@ priv fn binary_expr(mut p: Parser, minimum: u64) -> str fails { std.Malformed } 
             patch_here(mut p, branch)
         } else {
             let rhs = binary_expr(mut p, level+1)?
+            if op == "." {
+                lhs = stringify(mut p, line, move lhs)
+                rhs = stringify(mut p, line, move rhs)
+            }
             if level >= 6 {
                 emit(mut p, line, ["copy", dst.clone(), move lhs])
                 let arithmetic = if op == "+" { "union" } else if op == "-" { "subtract" } else { op.clone() }

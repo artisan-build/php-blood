@@ -93,7 +93,83 @@ def composition():
         diagnostics(name, ('<?php\n' + body).encode(), 255)
 
 
+def lifetime():
+    prefix = b'''<?php class X {
+        public $p;
+        function __construct(public $n) {}
+        function __destruct() {echo $this->n;}
+    } '''
+    cases = product(['', '$c=$a;', '$c=$b;', '$c=&$b;', '$c=clone $a;', '$a->p=$b;',
+                     '$b->p=$b;', '$c=[$a,$b];'],
+                    ['', 'unset($a);', 'unset($b);', 'unset($a,$b);', '$a=new X(3);', '$b=new X(3);'])
+    for count, (share, drop) in enumerate(cases, 1):
+        source = prefix + f'$a=new X(1);$b=new X(2);{share}{drop}echo 0;'.encode()
+        if error := mismatch(f'lifetime-{count}', source):
+            raise SystemExit(f'{error}\n{source}')
+    print(f'{count} destructor comparisons passed')
+    for alias, order in [(b'$c=$b;', b'21'), (b'$c=&$b;', b'12')]:
+        compare_source('discarded alias changes shutdown order',
+                       prefix + b'$a=new X(1);$b=new X(2);' + alias + b'unset($c);', order)
+    compare_source('calling a destructor explicitly does not cancel it',
+                   prefix + b'$a=new X(1);$a->__destruct();echo 0;', b'101')
+    compare_source('locals and nested array cleanup', prefix + b'''
+        function go(){ $a=new X(1);$b=new X(2); } go(); echo 0;
+        $x=[new X(3),new X(4)];unset($x);echo 5;''', b'120345')
+    compare_source('resurrection only runs the destructor once', b'''<?php
+        class X {function __destruct(){echo 'D';$GLOBALS['saved']=$this;}}
+        $x=new X;unset($x);echo spl_object_id($saved);unset($saved);echo 'E';''', b'D1E')
+    diagnostics('fatal before global shutdown', prefix + b'$a=new X(1); $a->missing();', 255)
+    diagnostics('private destructor at shutdown', b'<?php class X{private function __destruct(){}}$x=new X;')
+    diagnostics('private destructor on unset', b'<?php class X{private function __destruct(){}}$x=new X;unset($x);', 255)
+
+
+def magic():
+    compare_source('property overloading and visibility', b'''<?php
+        class Box {
+            private $hidden=3; private array $items=[];
+            function __get(string $name): mixed {echo 'G',$name;return $this->items[$name];}
+            function __set(string $name, int $value): void {echo 'S',$name;$this->items[$name]=$value;}
+            function __isset($name): bool {echo 'I',$name;return isset($this->items[$name]);}
+            function __unset($name): void {echo 'U',$name;unset($this->items[$name]);}
+        }
+        $x=new Box; $x->hidden='4'; $x->zero=0;
+        var_dump($x->hidden,isset($x->zero),empty($x->zero),empty($x->absent));
+        unset($x->hidden);var_dump(isset($x->hidden),$x);''')
+    compare_source('one read and one write per increment', b'''<?php
+        class A{function __get($n){echo 'G';return 4;}function __set($n,$v){echo 'S',$v;}}
+        $a=new A;var_dump($a->x++,++$a->y);$a->z+=3;''')
+    diagnostics('recursion guard is per property', b'''<?php
+        class X {function __get($key){echo $key;if($key==='a')return $this->b;return $this->$key;}}
+        $x=new X;var_dump($x->a);''')
+    compare_source('inherited magic calls preserve spelling and scope', b'''<?php
+        class A {private function hidden(){}
+            function __call($name,$args){return [__METHOD__,$name,$args];}
+            static function __callStatic($name,$args){return [static::class,$name,$args];}
+            function __invoke(int $x){return $x+2;}}
+        class B extends A {} $b=new B; var_dump($b->hidden(),$b->NoSuch(1,'abc'),B::NoSuch(4),$b('3'));''')
+    compare_source('implicit Stringable and weak argument conversion', b'''<?php
+        class X {function __toString(){return 123;}}
+        function f(string $s, Stringable $x){var_dump($s,$x instanceof Stringable);}
+        $x=new X;echo $x,'a'.$x;var_dump((string)$x,interface_exists('Stringable'));f($x,$x);var_dump($x);
+        var_dump($x=='123',$x==='123','120'<=>$x,$x>'124');''')
+    compare_source('debug view leaves real properties intact', b'''<?php
+        class A {private $secret=3;function __debugInfo(){return ['safe'=>42,7];}}
+        $x=new A; var_dump($x); print_r($x); var_dump((array)$x);''')
+    diagnostics('null debug view', b'<?php class C{function __debugInfo(){return null;}}var_dump(new C);')
+    for body in [
+        'class X{function __toString(){return [];}} echo new X;',
+        'class X{function __set($n,int $v){}} $x=new X;$x->p=[];',
+        'class X{function __get(){}}', 'class X{function __get(int $n){}}',
+        'class X{function __callStatic($name,$args){}}', 'class X{function __destruct():void{}}',
+        'class X{function __isset($n):int{}}', 'class X implements Stringable{}',
+        'class X{} $x=new X;$x();',
+    ]:
+        diagnostics(body, ('<?php\n'+body).encode(), 255)
+
+
 if __name__ == '__main__':
+    lifetime()
+    magic()
     composition()
     dispatch()
     compare_source('inherited static factories and constants', b'''<?php

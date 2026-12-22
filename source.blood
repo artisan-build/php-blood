@@ -160,7 +160,7 @@ priv fn path_of(mut p: Parser) -> str fails { std.Malformed } {
         if peek(p) == "->" {
             if p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "(" { break }
             p.cursor += 1
-            let field = identifier(mut p)?
+            let field = if is_variable(p) { let slot = name_of(mut p)?; ":$slot" } else { identifier(mut p)? }
             path.push("/.$field")
             continue
         }
@@ -179,12 +179,26 @@ priv fn emit(mut p: Parser, line: u64, move words: Vec<str>) {
 
 priv fn assignment(mut p: Parser) fails { std.Malformed } {
     let line = row(p)
+    if accept(mut p, "$$GLOBALS") {
+        expect(mut p, "[")?
+        let key = scalar(mut p)?
+        let .Binary(bytes) = literal(key) else { fail std.Malformed { at: line } }
+        let name = std.text.from_utf8_slice(bytes) ?? ""
+        expect(mut p, "]")?
+        expect(mut p, "=")?
+        let src = expression(mut p)?
+        emit(mut p, line, ["global_write", "$$$name", move src])
+        return
+    }
     if !is_variable(p) {
         let _ = expression(mut p)?
         return
     }
     let dst = path_of(mut p)?
-    if peek(p) == "->" { let _ = members(mut p, move dst)?; return }
+    if peek(p) == "->" || peek(p) == "(" || (peek(p) == ";" && dst.contains("/.")) {
+        let _ = members(mut p, move dst)?
+        return
+    }
     if dst == "this" { fail std.Malformed { at: line } }
     if accept(mut p, "=") {
         if accept(mut p, "&") {
@@ -206,13 +220,14 @@ priv fn assignment(mut p: Parser) fails { std.Malformed } {
     }
     let op = take_token(mut p)?
     if op == "++" || op == "--" {
-        increment(mut p, line, dst, op)
+        let _ = increment(mut p, line, dst, op, false)
         return
     }
     if op != "+=" && op != "-=" { fail std.Malformed { at: line } }
     let rhs = expression(mut p)?
     let result = temporary(mut p)
-    emit(mut p, line, ["copy", result.clone(), dst.clone()])
+    let src = fetch_fields(mut p, line, dst.clone())
+    emit(mut p, line, ["copy", result.clone(), move src])
     emit(mut p, line, [if op.byte(0) == '+' { "union" } else { "subtract" }, result.clone(), move rhs])
     emit(mut p, line, ["copy", move dst, move result])
 }
@@ -253,7 +268,8 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
     } else if accept(mut p, "echo") || accept(mut p, "print") {
         loop {
             let path = expression(mut p)?
-            emit(mut p, line, ["echo", move path])
+            let value = stringify(mut p, line, move path)
+            emit(mut p, line, ["echo", move value])
             if !accept(mut p, ",") { break }
         }
     } else if accept(mut p, "print_r") {
@@ -307,5 +323,12 @@ priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
         else { statement(mut p)? }
     }
     link_calls(mut p)?
+    for i in 0..p.code.len() {
+        if p.code[i].words[0] != "global_write" { continue }
+        let name = p.code[i].words[1].clone()
+        if !p.names.contains(name) { p.names.push(name.clone()) }
+        if p.names.len() > 26 { fail std.Malformed { at: p.code[i].line } }
+        for j in 0..p.names.len() { if p.names[j] == name { p.code[i].target = j; break } }
+    }
     move p.code
 }
