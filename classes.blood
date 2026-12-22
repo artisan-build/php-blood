@@ -78,22 +78,22 @@ priv fn class_decl(mut p: Parser) fails { std.Malformed } {
 
 priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Malformed } {
     expect(mut p, "(")?
+    if accept(mut p, "...") {
+        if call[0] == "construct" { fail std.Malformed { at: line } }
+        expect(mut p, ")")?
+        if call.len() == 3 { call.push("") }
+        call[0] = "first"
+        emit(mut p, line, move call)
+        return
+    }
     while !accept(mut p, ")") {
-        let arg = if call[0] == "error_api" && call.len() == 3 && accept(mut p, "function") {
-            let start = p.code.len()
-            let temps = p.temps
-            let loops = std.mem.take(mut p.loops)
-            p.temps = 0
-            declaration(mut p, std.u64.MAX, "closure", false)?
-            p.temps = temps
-            p.loops = move loops
-            let slot = temporary(mut p)
-            let name = p.code[start].words[1].clone()
-            emit(mut p, line, ["set", slot.clone(), "s${std.enc.hex_str(name)}"])
-            move slot
-        } else { expression(mut p)? }
+        let arg = expression(mut p)?
         let captured = temporary(mut p)
-        if call[0] == "call" {
+        if call[0] == "callable" && call[1] != "call_user_func" {
+            let target = call.len()-4
+            let words: Vec<str> = ["dynamic_arg", captured.clone(), move arg, call[3].clone()]
+            p.code.push(Instruction { words: move words, line, target })
+        } else if call[0] == "call" {
             let target = call.len() - 3
             let words: Vec<str> = ["send", captured.clone(), move arg, call[1].clone()]
             p.code.push(Instruction { words: move words, line, target })
@@ -101,6 +101,7 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
         call.push(move captured)
         if !accept(mut p, ",") { expect(mut p, ")")?; break }
     }
+    if call[0] == "callable" && call.len() < 4 { fail std.Malformed { at: line } }
     if call[0] == "error_api" && (call[1] == "trigger_error" || call[1] == "user_error") && call.len() == 5 {
         emit(mut p, line, ["check_level", call[4].clone()])
     }
@@ -123,15 +124,46 @@ priv fn fetch_fields(mut p: Parser, line: u64, move path: str) -> str {
 priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
     let first = row(p)
     path = fetch_fields(mut p, first, move path)
-    while peek(p) == "->" || peek(p) == "(" {
+    let skips: Vec<u64> = []
+    while peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" {
         let line = row(p)
         let direct = peek(p) == "("
-        let name = if direct { "__invoke" } else { p.cursor += 1; identifier(mut p)? }
+        let qualified = peek(p) == "::"
+        if peek(p) == "?->" {
+            skips.push(p.code.len())
+            emit(mut p, line, ["skip_null", path.clone(), ""])
+        }
+        if !direct { p.cursor += 1 }
+        if !direct && (qualified || is_variable(p) || peek(p) == "{") {
+            let receiver = temporary(mut p)
+            emit(mut p, line, ["copy", receiver.clone(), move path])
+            let slot = if accept(mut p, "{") {
+                let expr = expression(mut p)?
+                expect(mut p, "}")?
+                expr
+            } else if is_variable(p) { name_of(mut p)? } else {
+                let method = identifier(mut p)?
+                let tmp = temporary(mut p)
+                emit(mut p, line, ["set", tmp.clone(), "s${std.enc.hex_str(method)}"])
+                tmp
+            }
+            path = temporary(mut p)
+            emit(mut p, line, ["first", if qualified { "::$slot" } else { ":$slot" }, path.clone(), move receiver])
+            if peek(p) != "(" { fail std.Malformed { at: line } }
+            continue
+        }
+        let name = if direct { "__invoke" } else { identifier(mut p)? }
         if peek(p) != "(" { path = fetch_fields(mut p, line, "$path/.$name"); continue }
+        if !skips.is_empty() && p.tokens[p.cursor+1].text == "..." { fail std.Malformed { at: line } }
         let receiver = temporary(mut p)
         emit(mut p, line, ["copy", receiver.clone(), move path])
         path = temporary(mut p)
-        arguments(mut p, line, [if direct { "callable" } else { "invoke" }, move name, path.clone(), move receiver])?
+        let invoke = direct || std.text.eq_ignore_ascii_case(name, "__invoke")
+        arguments(mut p, line, [if invoke { "callable" } else { "invoke" }, if invoke { "__invoke" } else { move name }, path.clone(), move receiver])?
+    }
+    for index in skips {
+        p.code[index].words[2] = path.clone()
+        patch_here(mut p, index)
     }
     path
 }

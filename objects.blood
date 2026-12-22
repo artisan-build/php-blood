@@ -94,6 +94,8 @@ priv fn clone_object(mut h: Heap, src: u64) -> Value {
     let number = handle(mut h)
     let lineage = h.tables[src].lineage.clone()
     let interfaces = h.tables[src].interfaces.clone()
+    let closure = h.tables[src].closure.clone()
+    h.tables[id].closure = move closure
     h.tables[id].destructor = h.tables[src].destructor
     h.tables[id].interfaces = move interfaces
     h.tables[id].materialized = h.tables[src].materialized
@@ -111,6 +113,7 @@ priv fn field_index(h: Heap, id: u64, name: str, mut out: Output) -> u64 {
     let t = h.tables[id]
     let scope = scope_of(h)
     let found = t.fields.len()
+    if t.closure is .Some(_) { return found }
     for i in 0..t.fields.len() {
         let field = t.fields[i]
         if field.name != name || t.entries[i].cell == 0 { continue }
@@ -150,6 +153,10 @@ priv fn property_write(mut h: Heap, id: u64, name: str, removing: bool, mut out:
     if i == h.tables[id].fields.len() {
         if removing { return .None }
         let owner = h.tables[id].lineage[0].clone()
+        if h.tables[id].closure is .Some(_) {
+            out.fatal = "Error: Cannot create dynamic property Closure::$$$name"
+            return .None
+        }
         h.tables[id].materialized = true
         if !inherits(h.tables[id], "stdClass") {
             diagnose(mut out, "Deprecated: Creation of dynamic property $owner::$$$name is deprecated")
@@ -161,6 +168,11 @@ priv fn property_write(mut h: Heap, id: u64, name: str, removing: bool, mut out:
 
 priv fn property_array(mut h: Heap, id: u64) -> u64 {
     let dst = allocate(mut h)
+    if h.tables[id].closure is .Some(_) {
+        let c = create(mut h, .Object(id))
+        insert(mut h, dst, .Int(0), c)
+        return dst
+    }
     for i in 0..h.tables[id].entries.len() {
         let c = h.tables[id].entries[i].cell
         if h.cells[c].value == Value.Undefined { continue }

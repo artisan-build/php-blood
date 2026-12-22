@@ -75,6 +75,17 @@ test "exception chains and handler frames die with the request" {
     }
 }
 
+test "escaping recursive closures and captured handlers release their roots" {
+    let code = compile_php("<?php $$f=function($$n)use(&$$f){if($$n<1)return 0;return 1+$$f($$n-1);}; register_shutdown_function(fn()=>$$f(2));echo $$f(5);")?
+    provide { Allocator } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {

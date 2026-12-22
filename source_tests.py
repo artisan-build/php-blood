@@ -56,6 +56,26 @@ try/bug72215_2 try/bug72215_3 try/bug72216 try/bug72629 try/bug73337 try/catch_0
 try/catch_004 try/catch_finally_002 try/catch_finally_003 try/catch_finally_004 try/catch_finally_006
 try/catch_novar_1 try/try_finally_002 try/try_finally_010 try/try_finally_013 try/try_finally_014
 try/try_finally_015 try/try_finally_020 try/try_finally_021
+exceptions/bug32226 exceptions/exception_handler/exception_handler_003 exceptions/gh13446_2
+inheritance/unused_shared_static_variables traits/bug55825 traits/language012
+magic_methods/bug30889 magic_methods/bug38146 magic_methods/bug47801 magic_methods/bug69212
+magic_methods/bug77613 magic_methods/bug80045 arrow_functions/001 arrow_functions/004
+first_class_callable/first_class_callable_005 first_class_callable/first_class_callable_errors
+first_class_callable/first_class_callable_refs
+closures/bug53958 closures/bug54358 closures/bug70987 closures/bug78689
+closures/closure_001 closures/closure_002 closures/closure_003 closures/closure_006
+closures/closure_007 closures/closure_009 closures/closure_010 closures/closure_011
+closures/closure_013 closures/closure_015 closures/closure_017 closures/closure_021
+closures/closure_024 closures/closure_028 closures/closure_029 closures/closure_036
+closures/closure_037 closures/closure_045 closures/closure_049 closures/closure_050
+closures/closure_051 closures/closure_052 closures/closure_053 closures/closure_054
+closures/closure_055 closures/closure_056 closures/closure_bindTo_preserves_used_variables
+closures/closure_bug66622 closures/closure_call_bind closures/closure_extra_args
+closures/closure_from_callable_lsb closures/closure_from_callable_non_static_statically
+closures/closure_get_current closures/closure_invoke_case_insensitive closures/closure_use_trailing_comma
+closures/closure_058 closures/gh8083 inheritance/bug63468
+first_class_callable/first_class_callable_014 first_class_callable/first_class_callable_dynamic
+first_class_callable/first_class_callable_optimization first_class_callable/gh18062
 '''.split()
 
 
@@ -139,6 +159,9 @@ if __name__ == '__main__':
     group.add_argument('--survey-magic', dest='survey', action='store_const', const='magic_methods')
     group.add_argument('--survey-exceptions', dest='survey', action='store_const', const='exceptions')
     group.add_argument('--survey-try', dest='survey', action='store_const', const='try')
+    group.add_argument('--survey-closures', dest='survey', action='store_const', const='closures')
+    group.add_argument('--survey-arrows', dest='survey', action='store_const', const='arrow_functions')
+    group.add_argument('--survey-callables', dest='survey', action='store_const', const='first_class_callable')
     if directory := parser.parse_args().survey:
         raise SystemExit(survey(root / directory))
     for case in ZEND_CASES:

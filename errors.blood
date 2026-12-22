@@ -1,7 +1,8 @@
 namespace php_blood
 
 priv struct Notice { level: i64, text: str, line: u64 }
-priv struct Callback { name: str, mask: i64 }
+@derive(Copy)
+priv struct Callback { root: u64, mask: i64 }
 
 priv fn error_constant(name: str) -> i64 {
     match name {
@@ -38,7 +39,7 @@ priv fn fallback(mut out: Output, notice: Notice) {
 priv fn report(mut out: Output, move notice: Notice) {
     if !out.handling && !out.handlers.is_empty() {
         let handler = out.handlers[out.handlers.len()-1]
-        if !handler.name.is_empty() && (handler.mask & notice.level) != 0 {
+        if handler.root != 0 && (handler.mask & notice.level) != 0 {
             out.notices.push(move notice)
             return
         }
@@ -53,8 +54,11 @@ priv fn callback_at(code: Vec<Instruction>, name: str) -> u64 {
     code.len()
 }
 
-priv fn callback_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, target: u64, move resume: Resume, move args: Vec<Value>, mut out: Output) -> u64 {
-    if target == code.len() || h.frames.len() >= 256 { out.unsupported = true; return pc }
+priv fn callback_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, move resume: Resume, move args: Vec<Value>, mut out: Output) -> u64 {
+    let source = closure_source(h, h.cells[h.callbacks[root-1]].value)
+    let b = resolve_callable(h, code, source, mut out)
+    let target = b.target
+    if target == code.len() || !b.magic.is_empty() || h.frames.len() >= 256 { out.unsupported = true; return pc }
     let count = (code[target].words.len()-4)/3
     if count > args.len() { out.unsupported = true; return pc }
     let locals = slots()
@@ -63,6 +67,7 @@ priv fn callback_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, target: u64
         resume: move resume, argc: count, line: out.line, pending_base: h.pending.len() }
     h.frames.push(move frame)
     h.vars = move locals
+    install_binding(mut h, b, source, count)
     target+1
 }
 
@@ -70,20 +75,25 @@ priv fn dispatch_notice(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     let notice = out.notices[0].clone()
     for i in 1..out.notices.len() { out.notices[i-1] = out.notices[i].clone() }
     let _ = out.notices.pop() ?? Notice { level: 0, text: "", line: 0 }
-    let target = callback_at(code, out.handlers[out.handlers.len()-1].name)
+    let root = out.handlers[out.handlers.len()-1].root
     out.handling = true
     let args: Vec<Value> = [.Int(notice.level), .Binary(std.bytes.of_str(notice.text)), .Binary(std.bytes.of_str("Standard input code")), .Int(notice.line.to_i64())]
-    callback_frame(mut h, code, pc, target, .Warning(move notice), move args, mut out)
+    callback_frame(mut h, code, pc, root, .Warning(move notice), move args, mut out)
 }
 
-priv fn callback_stack(mut stack: Vec<Callback>, op: str, move item: Callback) -> Value {
+priv fn callback_stack(mut h: Heap, mut stack: Vec<Callback>, op: str, move item: Callback) -> Value {
     if op.starts_with("restore") {
-        let _ = stack.pop() ?? Callback { name: "", mask: 0 }
+        let old = stack.pop() ?? Callback { root: 0, mask: 0 }
+        if old.root != 0 {
+            let c = h.callbacks[old.root-1]
+            h.callbacks[old.root-1] = 0
+            release(mut h, c)
+        }
         return .Bool(true)
     }
-    let old = if stack.is_empty() { "" } else { stack[stack.len()-1].name.clone() }
+    let old = if stack.is_empty() { 0 } else { stack[stack.len()-1].root }
     if op.starts_with("set") { stack.push(move item) }
-    if old.is_empty() { .Null } else { .Binary(std.bytes.of_str(old)) }
+    if old == 0 { .Null } else { h.cells[h.callbacks[old-1]].value.clone() }
 }
 
 priv fn error_api(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> Value {
@@ -122,19 +132,24 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Out
         report(mut out, Notice { level, text: move name, line })
         return .Bool(true)
     }
-    if op == "register_shutdown_function" {
-        let target = callback_at(code, name)
-        if w.len() != 4 || target == code.len() { out.unsupported = true; return .Null }
-        out.shutdown.push(target)
-        return .Null
-    }
-    if arg != Value.Null && callback_at(code, name) == code.len() {
+    if arg != Value.Null && !callable_value(h, code, arg) {
         if arg is .Binary(_) { out.fatal = "TypeError: $op(): Argument #1 ($$callback) must be a valid callback or null, function \"$name\" not found or invalid function name" }
         else { out.unsupported = true }
         return .Null
     }
-    let item = Callback { name: move name, mask: level }
-    if op.contains("exception") { return callback_stack(mut out.exceptions, op, move item) }
+    let root: u64 = 0
+    if arg != Value.Null && (op.starts_with("set") || op == "register_shutdown_function") {
+        let c = create(mut h, move arg)
+        h.callbacks.push(c)
+        root = h.callbacks.len()
+    }
+    if op == "register_shutdown_function" {
+        if w.len() != 4 || root == 0 { out.unsupported = true; return .Null }
+        out.shutdown.push(root)
+        return .Null
+    }
+    let item = Callback { root, mask: level }
+    if op.contains("exception") { return callback_stack(mut h, mut out.exceptions, op, move item) }
     if out.handling && op == "get_error_handler" { return .Null }
-    callback_stack(mut out.handlers, op, move item)
+    callback_stack(mut h, mut out.handlers, op, move item)
 }

@@ -1,0 +1,76 @@
+namespace php_blood
+
+priv fn closure_name(code: Vec<Instruction>, b: Binding) -> str {
+    if !b.builtin.is_empty() { return b.builtin.clone() }
+    if !b.magic.is_empty() { return "${b.scope}::${b.magic}" }
+    code[b.target].words[1].clone()
+}
+
+priv fn debug_item(mut h: Heap, table: u64, name: str, move value: Value) {
+    let c = create(mut h, move value)
+    insert(mut h, table, .Binary(std.bytes.of_str(name)), c)
+}
+
+priv fn debug_param(mut h: Heap, table: u64, name: str, required: bool) {
+    let label = if required { "<required>" } else { "<optional>" }
+    debug_item(mut h, table, name, .Binary(std.bytes.of_str(label)))
+}
+
+// Build a transient view just like __debugInfo. Reading a static before the
+// first call must show the initializer without executing the closure body.
+priv fn display_closure(mut h: Heap, code: Vec<Instruction>, id: u64, b: Binding, verbose: bool, mut out: Output) {
+    let view_id = allocate(mut h)
+    let root = create(mut h, .Array(view_id))
+    let name = closure_name(code, b)
+    debug_item(mut h, view_id, if b.literal { "name" } else { "function" }, .Binary(std.bytes.of_str(name)))
+    let vars = allocate(mut h)
+    let params = allocate(mut h)
+    if b.literal {
+        debug_item(mut h, view_id, "file", .Binary(std.bytes.of_str("Standard input code")))
+        debug_item(mut h, view_id, "line", .Int(code[b.target].line.to_i64()))
+        let start: u64 = if b.receiver == Value.Null { 0 } else { 1 }
+        for i in 0..b.refs.len() {
+            let c = h.tables[id].entries[start+i].cell
+            let key = h.tables[id].fields[start+i].name.clone()
+            if b.refs[i] && h.cells[c].owners > 1 {
+                h.cells[c].owners += 1
+                insert(mut h, vars, .Binary(std.bytes.of_str(key[1..])), c)
+            } else if h.cells[c].value != Value.Undefined {
+                let value = h.cells[c].value.clone()
+                debug_item(mut h, vars, key[1..], move value)
+            }
+        }
+    }
+    if b.builtin == "call_user_func" {
+        debug_param(mut h, params, "$$callback", true)
+        debug_param(mut h, params, "$$args", false)
+    } else if b.builtin == "count" {
+        debug_param(mut h, params, "$$value", true)
+        debug_param(mut h, params, "$$mode", false)
+    } else if !b.builtin.is_empty() { debug_param(mut h, params, "$$string", true) }
+    else if !b.magic.is_empty() { debug_param(mut h, params, "$$arguments", false) }
+    else {
+        let header = code[b.target].words
+        for i in 0..(header.len()-4)/3 { debug_param(mut h, params, header[4+i*3], header[5+i*3].is_empty()) }
+        let pc = b.target+1
+        while pc < code[b.target].target {
+            let w = code[pc].words
+            if w[0] == "lambda" { pc = code[pc].target; continue }
+            if w[0] == "static_local" {
+                let c = if b.literal {
+                    let pos = position(h.tables[id], .Int(pc.to_i64()))
+                    if pos < h.tables[id].entries.len() { h.tables[id].entries[pos].cell } else { 0 }
+                } else if pc < h.statics.len() { h.statics[pc] } else { 0 }
+                let value = if c == 0 { literal(w[2]) } else { h.cells[c].value.clone() }
+                debug_item(mut h, vars, w[3][1..], move value)
+            }
+            pc += 1
+        }
+    }
+    if !h.tables[vars].entries.is_empty() { debug_item(mut h, view_id, "static", .Array(vars)) }
+    if b.receiver != Value.Null { debug_item(mut h, view_id, "this", b.receiver.clone()) }
+    if !h.tables[params].entries.is_empty() { debug_item(mut h, view_id, "parameter", .Array(params)) }
+    let seen: Vec<u64> = []
+    display_object(h, id, view_id, "", mut seen, mut out.data, verbose)
+    release(mut h, root)
+}
