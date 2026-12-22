@@ -20,6 +20,16 @@ type_coercion/float_to_int/negative_zero_check
 bug78271 nullable_types/array nullable_types/float nullable_types/int nullable_types/string
 type_declarations/default_boolean_hint_values type_declarations/scalar_float_with_integer_default_weak
 type_declarations/scalar_float_with_integer_default_strict type_declarations/scalar_weak_reference
+bug21888 prototype_range bug79155 object-null object_property_ref_incdec
+inheritance/bug72496 inheritance/bug22725 inheritance/bug33277 objects/objects_010
+inheritance/bug48215 inheritance/bug70997 inheritance/grandparent_prototype
+clone/bug68262 clone/bug69996
+type_declarations/typed_properties_011 type_declarations/typed_properties_016
+type_declarations/typed_properties_027 type_declarations/typed_properties_028
+type_declarations/typed_properties_031 type_declarations/typed_properties_041
+type_declarations/typed_properties_042 type_declarations/typed_properties_088
+type_declarations/typed_properties_090 type_declarations/typed_properties_092
+type_declarations/typed_properties_099
 '''.split()
 
 
@@ -98,6 +108,7 @@ if __name__ == '__main__':
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--survey-unpack', dest='survey', action='store_const', const='array_unpack')
     group.add_argument('--survey-coercion', dest='survey', action='store_const', const='type_coercion')
+    group.add_argument('--survey-inheritance', dest='survey', action='store_const', const='inheritance')
     if directory := parser.parse_args().survey:
         raise SystemExit(survey(root / directory))
     for case in ZEND_CASES:

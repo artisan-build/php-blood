@@ -22,13 +22,15 @@ priv fn trace_string(bytes: Vec<u8>) -> str {
     text.to_str() ?? ""
 }
 
-priv fn given_type(v: Value) -> str {
+priv fn given_type(h: Heap, v: Value) -> str {
+    if v is .Object(id) { return h.tables[id].lineage[0].clone() }
     if v is .Bool(b) { return if b { "true" } else { "false" } }
     type_name(v)
 }
 
-priv fn trace_value(v: Value) -> str {
+priv fn trace_value(h: Heap, v: Value) -> str {
     match v {
+        .Object(id) => "Object(${h.tables[id].lineage[0]})",
         .Binary(b) => trace_string(b), .Array(_) => "Array", .Int(n) => "$n",
         .Bool(b) => if b { "true" } else { "false" },
         .Double(bits) => {
@@ -49,13 +51,15 @@ priv fn stack_trace(h: Heap, code: Vec<Instruction>) -> str {
     for i in 0..depth {
         let index = depth-1-i
         let call = code[h.frames[index].caller]
-        let header = code[call.target].words
-        text.push_str("#$i Standard input code(${call.line}): ${header[1]}(")
-        for j in 0..call.words.len()-3 {
+        let header = code[h.frames[index].target].words
+        let offset: u64 = if header[0] == "function" { 3 } else { 4 }
+        let name = if header[0] == "method" { header[1].replace("::", "->") } else { header[1].clone() }
+        text.push_str("#$i Standard input code(${call.line}): $name(")
+        for j in 0..call.words.len()-offset {
             if j != 0 { text.push_str(", ") }
-            let c = if j >= (header.len()-4)/3 { h.frames[index].vars[variable(call.words[j+3])] }
+            let c = if j >= (header.len()-4)/3 { h.frames[index].vars[variable(call.words[j+offset])] }
                 else if i == 0 { h.vars[j] } else { h.frames[index+1].vars[j] }
-            text.push_str(trace_value(h.cells[c].value))
+            text.push_str(trace_value(h, h.cells[c].value))
         }
         text.push_str(")\n")
     }

@@ -115,28 +115,45 @@ priv fn repetition(mut p: Parser) fails { std.Malformed } {
 
 priv fn type_hint(mut p: Parser) -> str fails { std.Malformed } {
     let nullable = accept(mut p, "?")
-    let kind = std.text.ascii_lower_str(take_token(mut p)?)
+    let name = identifier(mut p)?
+    let kind = std.text.ascii_lower_str(name)
     if kind == "mixed" && !nullable { return kind }
-    if !cast_type(kind) { fail std.Malformed { at: row(p) } }
+    if !cast_type(kind) && kind != "object" { return if nullable { "?$name" } else { name.clone() } }
     if nullable { return "?$kind" }
     kind
 }
 
-priv fn declaration(mut p: Parser) fails { std.Malformed } {
+priv fn declaration(mut p: Parser, class_index: u64, access: str) fails { std.Malformed } {
+    let owner = if class_index == std.u64.MAX { "" } else { p.code[class_index].words[1].clone() }
     let line = row(p)
     let by_ref = accept(mut p, "&")
-    let name = take_token(mut p)?
-    if !std.text.is_ascii_alpha(name.byte(0)) && name.byte(0) != '_' { fail std.Malformed { at: line } }
+    let name = identifier(mut p)?
+    let constructor = !owner.is_empty() && std.text.eq_ignore_ascii_case(name, "__construct")
+    let promoted: Vec<str> = []
+    if !owner.is_empty() && by_ref { fail std.Malformed { at: line } }
     let globals = std.mem.take(mut p.names)
     let header: Vec<str> = ["function", move name, if by_ref { "ref" } else { "copy" }, ""]
+    if !owner.is_empty() {
+        header[0] = "method"
+        let full = "$owner::${header[1]}"
+        header[1] = move full
+        header[2] = access.clone()
+    }
     expect(mut p, "(")?
     while !accept(mut p, ")") {
+        let visibility = if constructor && (peek(p) == "public" || peek(p) == "private" || peek(p) == "protected") { take_token(mut p)? } else { "" }
         let hint = if is_variable(p) || peek(p) == "&" { "" } else { type_hint(mut p)? }
         let reference = accept(mut p, "&")
+        if reference && !owner.is_empty() { fail std.Malformed { at: line } }
         let slot = name_of(mut p)?
         if variable(slot) != (header.len() - 4) / 3 { fail std.Malformed { at: line } }
         let fallback = if accept(mut p, "=") { scalar(mut p)? } else { "" }
         let param = p.names[variable(slot)].clone()
+        if !visibility.is_empty() {
+            let field = Field { name: param[1..].clone(), owner: owner.clone(), access: move visibility, hint: hint.clone() }
+            declare_field(mut p, class_index, move field, if hint.is_empty() { "n" } else { "" })
+            promoted.push(move slot)
+        }
         header.push(if reference { "&$param" } else { param.clone() })
         header.push(move fallback)
         header.push(move hint)
@@ -148,6 +165,10 @@ priv fn declaration(mut p: Parser) fails { std.Malformed } {
     }
     let start = p.code.len()
     emit(mut p, line, move header)
+    for slot in promoted {
+        let param = p.names[variable(slot)].clone()
+        emit(mut p, line, ["copy", "this/.${param[1..]}", slot.clone()])
+    }
     expect(mut p, "{")?
     while peek(p) != "}" { statement(mut p)? }
     let end = row(p)

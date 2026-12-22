@@ -39,6 +39,9 @@ priv fn array_order(h: Heap, a: u64, b: u64, mut seen: Vec<u64>, mut out: Output
         let i = position(h.tables[b], e.key)
         if i == h.tables[b].entries.len() { return 1 }
         let other = h.tables[b].entries[i].cell
+        if h.tables[a].materialized || h.tables[b].materialized {
+            if h.cells[e.cell].value == Value.Undefined && h.cells[other].value != Value.Undefined { return -1 }
+        }
         let order = loose(h, h.cells[e.cell].value, h.cells[other].value, mut seen, mut out)
         if order != 0 { return order }
     }
@@ -48,12 +51,31 @@ priv fn array_order(h: Heap, a: u64, b: u64, mut seen: Vec<u64>, mut out: Output
 }
 
 priv fn loose(h: Heap, a: Value, b: Value, mut seen: Vec<u64>, mut out: Output) -> i64 {
+    if a == Value.Undefined || b == Value.Undefined { return if a == b { 0 } else { 1 } }
     if a == Value.Null && b is .Binary(s) { return if s.is_empty() { 0 } else { -1 } }
     if b == Value.Null && a is .Binary(s) { return if s.is_empty() { 0 } else { 1 } }
     if a is .Bool(_) || b is .Bool(_) || a == Value.Null || b == Value.Null {
         let x = truth(h, a)
         let y = truth(h, b)
         return if x == y { 0 } else if x { 1 } else { -1 }
+    }
+    if a is .Object(x) {
+        if b is .Object(y) {
+            if h.tables[x].lineage[0] != h.tables[y].lineage[0] { return 1 }
+            return array_order(h, x, y, mut seen, mut out)
+        }
+        if b is .Int(_) || b is .Double(_) {
+            diagnose(mut out, "Notice: Object of class ${h.tables[x].lineage[0]} could not be converted to ${type_name(b)}")
+            return number_order(.Int(1), b)
+        }
+        return 1
+    }
+    if b is .Object(y) {
+        if a is .Int(_) || a is .Double(_) {
+            diagnose(mut out, "Notice: Object of class ${h.tables[y].lineage[0]} could not be converted to ${type_name(a)}")
+            return number_order(a, .Int(1))
+        }
+        return -1
     }
     if a is .Array(x) {
         if b is .Array(y) { return array_order(h, x, y, mut seen, mut out) }

@@ -14,7 +14,7 @@ priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
         fail std.Malformed { at: 1 }
     }
     let tokens: Vec<Token> = []
-    let pairs: Vec<str> = ["=>", "++", "--", "<=", ">=", "==", "!=", "<>", "&&", "||", "+=", "-="]
+    let pairs: Vec<str> = ["=>", "->", "::", "++", "--", "<=", ">=", "==", "!=", "<>", "&&", "||", "+=", "-="]
     let line: u64 = 1
     let i: u64 = 5
     while i < source.len() {
@@ -41,7 +41,7 @@ priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
         } else if ch == 39 || ch == 34 {
             while i < source.len() && source.byte(i) != ch {
                 let b = source.byte(i)
-                if b == '\\' && ch == 34 && i+1 < source.len() && source.byte(i+1) == 'n' {
+                if b == '\\' && ch == 34 && i+1 < source.len() && (source.byte(i+1) == 'n' || source.byte(i+1) == 'r') {
                     i += 2
                     continue
                 }
@@ -110,7 +110,7 @@ priv fn scalar(mut p: Parser) -> str fails { std.Malformed } {
         return "s${std.enc.hex_str(bytes)}"
     }
     if token.byte(0) == 39 || token.byte(0) == 34 {
-        let text = token[1..token.len()-1].clone().replace("\\n", "\n")
+        let text = token[1..token.len()-1].clone().replace("\\n", "\n").replace("\\r", "\r")
         return "s${std.enc.hex_str(text)}"
     }
     if token.contains(".") || token.contains("e") || token.contains("E") {
@@ -125,6 +125,7 @@ priv fn scalar(mut p: Parser) -> str fails { std.Malformed } {
 
 priv fn name_of(mut p: Parser) -> str fails { std.Malformed } {
     let token = take_token(mut p)?
+    if token == "$$this" { return "this" }
     if token.len() < 2 || token.byte(0) != 36 || std.text.is_ascii_digit(token.byte(1)) {
         fail std.Malformed { at: row(p) }
     }
@@ -140,7 +141,15 @@ priv fn name_of(mut p: Parser) -> str fails { std.Malformed } {
 
 priv fn path_of(mut p: Parser) -> str fails { std.Malformed } {
     let path = name_of(mut p)?
-    while accept(mut p, "[") {
+    while peek(p) == "[" || peek(p) == "->" {
+        if peek(p) == "->" {
+            if p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "(" { break }
+            p.cursor += 1
+            let field = identifier(mut p)?
+            path.push("/.$field")
+            continue
+        }
+        p.cursor += 1
         if accept(mut p, "]") { path.push("/+"); break }
         let key = key_operand(mut p)?
         expect(mut p, "]")?
@@ -160,6 +169,8 @@ priv fn assignment(mut p: Parser) fails { std.Malformed } {
         return
     }
     let dst = path_of(mut p)?
+    if peek(p) == "->" { let _ = members(mut p, move dst)?; return }
+    if dst == "this" { fail std.Malformed { at: line } }
     if accept(mut p, "=") {
         if accept(mut p, "&") {
             let src = if is_variable(p) { path_of(mut p)? } else {
@@ -272,7 +283,9 @@ priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
         expect(mut p, ";")?
     }
     while !peek(p).is_empty() {
-        if accept(mut p, "function") { declaration(mut p)? } else { statement(mut p)? }
+        if accept(mut p, "function") { declaration(mut p, std.u64.MAX, "")? }
+        else if accept(mut p, "class") { class_decl(mut p)? }
+        else { statement(mut p)? }
     }
     link_calls(mut p)?
     move p.code

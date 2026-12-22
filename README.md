@@ -55,11 +55,19 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 ## How to read a result
 
-`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 51 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs and compare their return values and final counters against PHP. This is not a general PHPT runner.
+`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 76 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs and compare their return values and final counters against PHP. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 typed calls, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
 
-To see the gaps, run `python3 source_tests.py --survey-coercion` or `--survey-unpack`. Both exit nonzero. In [type_coercion](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/type_coercion), just one test matches, 27 hit unsupported syntax, 39 require unsupported PHPT sections and five disagree with our PHP CLI setup. In [array_unpack](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/array_unpack), three match, four fail and six require unsupported sections. The four matches are already in the 51 above.
+Run `python3 object_tests.py` for 108 combinations of inheritance, constructor chaining, method visibility and overrides, plus controls for cloning, typed properties, late static binding and errors. The allocation suite checks 100 additional requests with a self-referential object, a clone and a parent method call.
+
+To see the gaps, run `python3 source_tests.py` with one of the flags below. All three surveys exit nonzero. The matches are already in the 76 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
+
+| Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
+|---|---:|---:|---:|---:|
+| `--survey-inheritance` | 6 | 22 | 36 | 6 |
+| `--survey-coercion` | 1 | 27 | 39 | 5 |
+| `--survey-unpack` | 3 | 4 | 6 | 0 |
 
 [The harness](harness.py) runs PHP twice with `-n`, all diagnostics, a fixed locale and timezone, then checks the Blood result against PHP. It compares raw stdout, stderr and exit status. Cases that produce diagnostics also run with errors displayed inline to check ordering. A PHP failure, unstable reference, crash, timeout or single differing byte fails the run. No skipped cases count as passes.
 
@@ -94,17 +102,40 @@ PHP
 
 The function returns `[11, 2, 13]`. The copy still holds `[1, 2, 3]`. The loop variable aliases the last element until the function returns, when the [interpreter](vm.blood) releases that local along with the other frame slots.
 
+## An object copy keeps the same counter
+
+```sh
+./php_blood --php <<'PHP'
+<?php
+class Counter {
+    function __construct(protected int $n) {}
+    function next(): int { return ++$this->n; }
+}
+class DoubleCounter extends Counter {
+    function next(): int { return 2 * parent::next(); }
+}
+$a = new DoubleCounter(3);
+$b = $a;
+$c = clone $a;
+var_dump($a->next(), $b->next(), $c->next());
+PHP
+```
+
+The first two calls return `8` and `10` because `$a` and `$b` share the same object. The clone starts with its own copy of `3`, so its call returns `8`. Nested objects and active references can still be shared after a shallow clone.
+
 ## Where this stops
 
 `--php` accepts trusted UTF-8 snippets on stdin, up to 1 MiB. The [compiler](control.blood) supports top-level named functions, forward calls, recursion, positional parameters, scalar defaults, references and early returns. Each call has its own locals. The prototype allows 26 named variables per scope, 256 active calls and 100,000 instructions per program. These are prototype limits, not PHP rules.
 
 Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while`, `for` with one statement per clause, and array `foreach` with optional keys and by-reference values. `break` and `continue` accept a positive literal depth. Integer counters support `++`, `--`, `+=` and `-=`. `count` accepts an array.
 
-[Coercion](coercion.blood) covers casts to `int`, `float`, `bool`, `string` and `array`, `is_numeric`, arithmetic (`+`, `-`, `*`, `/`, `%`) and concatenation (`.`). [Comparisons](comparison.blood) include loose equality, identity, ordering and `<=>` for scalars, null and arrays. Functions accept those five declared types, nullable forms and `mixed` for parameters and by-value returns. A leading `declare(strict_types=1);` switches the snippet to strict checking. Union types, objects, resources, generators, closures, named arguments and catching exceptions remain outside this subset.
+[Coercion](coercion.blood) covers casts to `int`, `float`, `bool`, `string` and `array`, `is_numeric`, arithmetic (`+`, `-`, `*`, `/`, `%`) and concatenation (`.`). [Comparisons](comparison.blood) include loose equality, identity, ordering and `<=>` for scalars, null and arrays. Functions accept those five declared types, nullable forms and `mixed` for parameters and by-value returns. A leading `declare(strict_types=1);` switches the snippet to strict checking.
+
+The [class parser](classes.blood) accepts named classes, single inheritance, scalar constants, instance properties with scalar or empty-array defaults, promoted constructor parameters and methods. [Method lookup](dispatch.blood) distinguishes public, protected and private access, instance and static calls, `self`, `parent` and `static`. The [object runtime](objects.blood) supports `stdClass`, `instanceof`, class type hints, `clone`, `__clone`, `get_class`, `get_parent_class` on objects, `is_object` and `spl_object_id`. It does not fully validate class declarations, override signatures or writes through references to typed properties. Static properties, reference parameters on methods, interfaces, traits, abstract and final declarations, and most magic methods remain unsupported.
 
 The [expression parser](expressions.blood) accepts simple literals, nested arrays with explicit keys, references and unpacking, variable offsets, integer string offsets, parentheses, array union or integer addition (`+`), and strict comparisons (`===`, `!==`). Try `var_dump(array_keys([5 => 'a'] + [5 => 'b', 9 => 'c']));` and compare it with `var_dump(array_keys([...[5 => 'a'], ...[5 => 'b', 9 => 'c']]));`. Union keeps keys 5 and 9. Unpacking produces 0, 1 and 2. Other supported forms include `echo`, `print_r`, `array_values`, `array_reverse`, `__LINE__`, `PHP_EOL` and literal `hex2bin` calls.
 
-Syntax outside this grammar can produce an experimental error (exit 2). Unsupported runtime combinations can still trap or return incorrect results. There is no general expression engine, object system, extension support, destructor handling, automatic cycle collection or complete number formatting. Dead slot indices remain allocated until the request ends. Do not run applications or untrusted scripts with this prototype.
+Syntax outside this grammar can produce an experimental error (exit 2). Unsupported runtime combinations can still trap or return incorrect results. There is no extension support, destructor handling, automatic cycle collection or complete number formatting. Union types, resources, generators, closures, named arguments and catching exceptions remain outside this subset. Dead slot indices remain allocated until the request ends. Do not run applications or untrusted scripts with this prototype.
 
 ## License
 

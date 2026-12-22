@@ -2,34 +2,41 @@ namespace php_blood
 
 @derive(Eq)
 priv enum Value {
-    Undefined, Null, Bool(bool), Int(i64), Double(u64), Binary(Vec<u8>), Array(u64)
+    Undefined, Null, Bool(bool), Int(i64), Double(u64), Binary(Vec<u8>), Array(u64), Object(u64)
 }
 
 priv struct Cell { owners: u64, value: Value }
 priv struct Entry { key: Value, cell: u64 }
-priv struct Table { owners: u64, next: i64, packed_capacity: i64, entries: Vec<Entry> }
-priv struct Frame { vars: Vec<u64>, caller: u64 }
-priv struct Heap { vars: Vec<u64>, frames: Vec<Frame>, cells: Vec<Cell>, tables: Vec<Table> }
+priv struct Table {
+    owners: u64, next: i64, packed_capacity: i64, entries: Vec<Entry>,
+    handle: u64, lineage: Vec<str>, fields: Vec<Field>, materialized: bool
+}
+priv struct Frame { vars: Vec<u64>, caller: u64, target: u64, scope: str, called: str }
+priv struct Heap {
+    vars: Vec<u64>, frames: Vec<Frame>, cells: Vec<Cell>, tables: Vec<Table>,
+    handles: Vec<u64>, next_handle: u64, strict: bool
+}
 
 priv fn slots() -> Vec<u64> {
     let names: Vec<u64> = []
-    for _ in 0..26 { names.push(0) }
+    for _ in 0..27 { names.push(0) }
     names
 }
 
 // Slot zero is reserved for an unbound name or a deleted entry.
 priv fn fresh() -> Heap {
-    Heap { vars: slots(), frames: [], cells: [Cell { owners: 0, value: .Undefined }], tables: [] }
+    Heap { vars: slots(), frames: [], cells: [Cell { owners: 0, value: .Undefined }], tables: [], handles: [], next_handle: 1, strict: false }
 }
 
 priv fn allocate(mut h: Heap) -> u64 {
     let id = h.tables.len()
-    h.tables.push(Table { owners: 0, next: std.i64.MIN, packed_capacity: 8, entries: [] })
+    h.tables.push(Table { owners: 0, next: std.i64.MIN, packed_capacity: 8, entries: [], handle: 0, lineage: [], fields: [], materialized: false })
     id
 }
 
 priv fn retain(mut h: Heap, v: Value) {
     if v is .Array(id) { h.tables[id].owners += 1 }
+    if v is .Object(id) { h.tables[id].owners += 1 }
 }
 
 priv fn create(mut h: Heap, move v: Value) -> u64 {
@@ -39,7 +46,7 @@ priv fn create(mut h: Heap, move v: Value) -> u64 {
     id
 }
 
-priv fn release_array(mut h: Heap, id: u64) {
+priv fn release_table(mut h: Heap, id: u64) {
     h.tables[id].owners -= 1
     if h.tables[id].owners != 0 { return }
     let count = h.tables[id].entries.len()
@@ -48,6 +55,17 @@ priv fn release_array(mut h: Heap, id: u64) {
         release(mut h, child)
     }
     h.tables[id].entries = []
+    let handle = h.tables[id].handle
+    if handle != 0 {
+        h.handles.push(handle)
+        h.tables[id].lineage = []
+        h.tables[id].fields = []
+    }
+}
+
+priv fn drop_value(mut h: Heap, v: Value) {
+    if v is .Array(id) { release_table(mut h, id) }
+    if v is .Object(id) { release_table(mut h, id) }
 }
 
 priv fn release(mut h: Heap, cell: u64) {
@@ -56,7 +74,7 @@ priv fn release(mut h: Heap, cell: u64) {
     if h.cells[cell].owners == 0 {
         let old = h.cells[cell].value.clone()
         h.cells[cell].value = .Undefined
-        if old is .Array(id) { release_array(mut h, id) }
+        drop_value(mut h, old)
     }
 }
 
@@ -65,7 +83,7 @@ priv fn assign(mut h: Heap, cell: u64, move v: Value) {
     retain(mut h, v)
     let old = h.cells[cell].value.clone()
     h.cells[cell].value = move v
-    if old is .Array(id) { release_array(mut h, id) }
+    drop_value(mut h, old)
 }
 
 // Separate array storage only on a write. A reference back to the source
@@ -74,6 +92,12 @@ priv fn writable(mut h: Heap, cell: u64) -> u64 {
     let .Array(src) = h.cells[cell].value else { assert false; return 0 }
     let id: u64 = src
     if h.tables[id].owners == 1 { return id }
+    let dst = duplicate(mut h, id)
+    assign(mut h, cell, .Array(dst))
+    dst
+}
+
+priv fn duplicate(mut h: Heap, id: u64) -> u64 {
     let dst = allocate(mut h)
     h.tables[dst].next = h.tables[id].next
     h.tables[dst].packed_capacity = h.tables[id].packed_capacity
@@ -91,7 +115,6 @@ priv fn writable(mut h: Heap, cell: u64) -> u64 {
         }
         h.tables[dst].entries.push(Entry { key: move k, cell: target })
     }
-    assign(mut h, cell, .Array(dst))
     dst
 }
 
