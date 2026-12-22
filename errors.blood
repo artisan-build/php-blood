@@ -1,0 +1,140 @@
+namespace php_blood
+
+priv struct Notice { level: i64, text: str, line: u64 }
+priv struct Callback { name: str, mask: i64 }
+
+priv fn error_constant(name: str) -> i64 {
+    match name {
+        "E_ERROR" => 1, "E_WARNING" => 2, "E_PARSE" => 4, "E_NOTICE" => 8,
+        "E_USER_ERROR" => 256, "E_USER_WARNING" => 512, "E_USER_NOTICE" => 1024,
+        "E_DEPRECATED" => 8192, "E_USER_DEPRECATED" => 16384, "E_ALL" => 30719,
+        _ => 0,
+    }
+}
+
+priv fn error_builtin(name: str) -> bool {
+    match name {
+        "trigger_error" | "user_error" | "error_reporting" | "error_get_last" | "error_clear_last" | "register_shutdown_function" |
+        "set_exception_handler" | "restore_exception_handler" | "get_exception_handler" |
+        "set_error_handler" | "restore_error_handler" | "get_error_handler" => true,
+        _ => false,
+    }
+}
+
+priv fn fallback(mut out: Output, notice: Notice) {
+    out.last = .Some(notice.clone())
+    if notice.level == 256 {
+        out.line = notice.line
+        out.fatal = "Fatal error: ${notice.text}"
+        return
+    }
+    if out.suppression != 0 || (out.reporting & notice.level) == 0 { return }
+    let label = match notice.level {
+        8 | 1024 => "Notice", 8192 | 16384 => "Deprecated", _ => "Warning",
+    }
+    display_error(mut out, "$label: ${notice.text}", notice.line)
+}
+
+priv fn report(mut out: Output, move notice: Notice) {
+    if !out.handling && !out.handlers.is_empty() {
+        let handler = out.handlers[out.handlers.len()-1]
+        if !handler.name.is_empty() && (handler.mask & notice.level) != 0 {
+            out.notices.push(move notice)
+            return
+        }
+    }
+    fallback(mut out, notice)
+}
+
+priv fn callback_at(code: Vec<Instruction>, name: str) -> u64 {
+    for i in 0..code.len() {
+        if code[i].words[0] == "function" && std.text.eq_ignore_ascii_case(code[i].words[1], name) { return i }
+    }
+    code.len()
+}
+
+priv fn callback_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, target: u64, move resume: Resume, move args: Vec<Value>, mut out: Output) -> u64 {
+    if target == code.len() || h.frames.len() >= 256 { out.unsupported = true; return pc }
+    let count = (code[target].words.len()-4)/3
+    if count > args.len() { out.unsupported = true; return pc }
+    let locals = slots()
+    for i in 0..count { locals[i] = create(mut h, args[i].clone()) }
+    let frame = Frame { vars: std.mem.take(mut h.vars), caller: pc, target, scope: "", called: "",
+        resume: move resume, argc: count, line: out.line, pending_base: h.pending.len() }
+    h.frames.push(move frame)
+    h.vars = move locals
+    target+1
+}
+
+priv fn dispatch_notice(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let notice = out.notices[0].clone()
+    for i in 1..out.notices.len() { out.notices[i-1] = out.notices[i].clone() }
+    let _ = out.notices.pop() ?? Notice { level: 0, text: "", line: 0 }
+    let target = callback_at(code, out.handlers[out.handlers.len()-1].name)
+    out.handling = true
+    let args: Vec<Value> = [.Int(notice.level), .Binary(std.bytes.of_str(notice.text)), .Binary(std.bytes.of_str("Standard input code")), .Int(notice.line.to_i64())]
+    callback_frame(mut h, code, pc, target, .Warning(move notice), move args, mut out)
+}
+
+priv fn callback_stack(mut stack: Vec<Callback>, op: str, move item: Callback) -> Value {
+    if op.starts_with("restore") {
+        let _ = stack.pop() ?? Callback { name: "", mask: 0 }
+        return .Bool(true)
+    }
+    let old = if stack.is_empty() { "" } else { stack[stack.len()-1].name.clone() }
+    if op.starts_with("set") { stack.push(move item) }
+    if old.is_empty() { .Null } else { .Binary(std.bytes.of_str(old)) }
+}
+
+priv fn error_api(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> Value {
+    let op = w[1]
+    let arg = if w.len() > 3 { read_value(h, w[3], mut out) } else { Value.Null }
+    if op == "error_reporting" {
+        let old = if out.suppression == 0 { out.reporting } else { out.reporting & 4437 }
+        if arg is .Int(mask) { out.reporting = mask }
+        return .Int(old)
+    }
+    if op == "error_clear_last" { out.last = .None; return .Null }
+    if op == "error_get_last" {
+        let .Some(n) = out.last else { return .Null }
+        let id = allocate(mut h)
+        let keys: Vec<str> = ["type", "message", "file", "line"]
+        let values: Vec<Value> = [.Int(n.level), .Binary(std.bytes.of_str(n.text)), .Binary(std.bytes.of_str("Standard input code")), .Int(n.line.to_i64())]
+        for i in 0..keys.len() {
+            let c = create(mut h, values[i].clone())
+            insert(mut h, id, .Binary(std.bytes.of_str(keys[i])), c)
+        }
+        return .Array(id)
+    }
+    let trigger = op == "trigger_error" || op == "user_error"
+    let level: i64 = if trigger { 1024 } else { 30719 }
+    if w.len() > 4 {
+        let .Int(mask) = read_value(h, w[4], mut out) else { out.unsupported = true; return .Null }
+        level = mask
+    }
+    let name = binary_text(arg)
+    if trigger {
+        if level != 256 && level != 512 && level != 1024 && level != 16384 {
+            out.fatal = "ValueError: $op(): Argument #2 ($$error_level) must be one of E_USER_ERROR, E_USER_WARNING, E_USER_NOTICE, or E_USER_DEPRECATED"
+            return .Null
+        }
+        let line = out.line
+        report(mut out, Notice { level, text: move name, line })
+        return .Bool(true)
+    }
+    if op == "register_shutdown_function" {
+        let target = callback_at(code, name)
+        if w.len() != 4 || target == code.len() { out.unsupported = true; return .Null }
+        out.shutdown.push(target)
+        return .Null
+    }
+    if arg != Value.Null && callback_at(code, name) == code.len() {
+        if arg is .Binary(_) { out.fatal = "TypeError: $op(): Argument #1 ($$callback) must be a valid callback or null, function \"$name\" not found or invalid function name" }
+        else { out.unsupported = true }
+        return .Null
+    }
+    let item = Callback { name: move name, mask: level }
+    if op.contains("exception") { return callback_stack(mut out.exceptions, op, move item) }
+    if out.handling && op == "get_error_handler" { return .Null }
+    callback_stack(mut out.handlers, op, move item)
+}

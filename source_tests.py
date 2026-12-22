@@ -44,6 +44,18 @@ magic_methods/bug24635 magic_methods/bug36006 magic_methods/bug36759 magic_metho
 magic_methods/bug52879 magic_methods/bug53826 magic_methods/bug61782 magic_methods/bug69025
 magic_methods/bug74862 magic_methods/bug74862_2 magic_methods/bug75420.3 magic_methods/bug75420.6
 magic_methods/bug75420.8 magic_methods/magic_get_destroy_object
+magic_methods/bug26166 magic_methods/bug29368 magic_methods/bug29368_1 magic_methods/bug29368_3
+magic_methods/bug38234 magic_methods/bug43175 traits/flattening001 traits/gh14009_001 traits/gh14009_004
+exceptions/bug26698 exceptions/bug30161 exceptions/bug30707 exceptions/bug33802 exceptions/bug47771
+exceptions/bug70012 exceptions/exception_during_property_assign_op
+exceptions/exception_handler/exception_handler_001 exceptions/exception_handler/exception_handler_005
+exceptions/exception_handler/exception_handler_006 exceptions/gh10695_1 exceptions/gh10695_5
+exceptions/gh10695_7 exceptions/gh13446_1 exceptions/gh13446_3 exceptions/gh13446_4
+try/bug70228_2 try/bug70228_3 try/bug70228_4 try/bug72213 try/bug72215 try/bug72215_1
+try/bug72215_2 try/bug72215_3 try/bug72216 try/bug72629 try/bug73337 try/catch_002 try/catch_003
+try/catch_004 try/catch_finally_002 try/catch_finally_003 try/catch_finally_004 try/catch_finally_006
+try/catch_novar_1 try/try_finally_002 try/try_finally_010 try/try_finally_013 try/try_finally_014
+try/try_finally_015 try/try_finally_020 try/try_finally_021
 '''.split()
 
 
@@ -125,6 +137,8 @@ if __name__ == '__main__':
     group.add_argument('--survey-inheritance', dest='survey', action='store_const', const='inheritance')
     group.add_argument('--survey-traits', dest='survey', action='store_const', const='traits')
     group.add_argument('--survey-magic', dest='survey', action='store_const', const='magic_methods')
+    group.add_argument('--survey-exceptions', dest='survey', action='store_const', const='exceptions')
+    group.add_argument('--survey-try', dest='survey', action='store_const', const='try')
     if directory := parser.parse_args().survey:
         raise SystemExit(survey(root / directory))
     for case in ZEND_CASES:

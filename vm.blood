@@ -98,7 +98,7 @@ priv fn enter_frame(mut h: Heap, caller: u64, call: Instruction, target: u64, he
             let coerced = declared_value(mut h, v, kind, strict, mut out)
             if coerced == Value.Undefined {
                 let param = header[4+3*i].replace("&", "")
-                out.fatal = "TypeError: ${header[1]}(): Argument #${i+1} ($param) must be of type $kind, ${given_type(h, v)} given, called in Standard input code on line ${call.line} and defined"
+                out.fatal = "TypeError: ${header[1]}(): Argument #${i+1} ($param) must be of type $kind, ${given_type(h, v)} given, called in Standard input code on line ${call.line}"
                 continue
             }
             assign(mut h, c, move coerced)
@@ -150,7 +150,19 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         release(mut h, local)
     }
     h.vars = move frame.vars
-    if frame.resume is .Destructor { release(mut h, result); return caller }
+    if frame.resume is .Warning(notice) {
+        out.handling = false
+        if h.cells[result].value == Value.Bool(false) { fallback(mut out, notice) }
+        release(mut h, result)
+        return caller
+    }
+    if frame.resume is .Handled { index, name } {
+        if out.exceptions.len() == index+1 && out.exceptions[index].name.is_empty() { out.exceptions[index].name = name.clone() }
+        release(mut h, result)
+        return caller
+    }
+    if frame.resume is .Shutdown { release(mut h, result); return caller }
+    if frame.resume is .Destructor(root) { h.raised = root; release(mut h, result); return caller }
     if frame.resume is .Argument(slot) {
         bind(mut h, .Var(slot), result)
         release(mut h, result)
@@ -211,8 +223,22 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
     let pc = start
     let steps: u64 = 0
     while !out.unsupported && out.fatal.is_empty() {
+        if h.raised != 0 {
+            pc = unwind(mut h, code, mut out)
+            continue
+        }
+        if !out.handling && !out.notices.is_empty() {
+            pc = dispatch_notice(mut h, code, pc, mut out)
+            continue
+        }
         let base = if h.frames.is_empty() { 0 } else { h.frames[h.frames.len()-1].pending_base }
         let shutdown = pc == code.len() && h.pending.is_empty()
+        if shutdown && out.shutdown_index < out.shutdown.len() {
+            let target = out.shutdown[out.shutdown_index]
+            out.shutdown_index += 1
+            pc = callback_frame(mut h, code, pc, target, .Shutdown, [], mut out)
+            continue
+        }
         if shutdown && !shutdown_object(mut h) { break }
         if h.pending.len() > base {
             if h.frames.len() >= 256 { return false }
@@ -226,7 +252,30 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         if steps > 100000 { return false }
         let next = pc+1
         if op == "class" { validate_class(code, pc, mut out); next = ins.target }
-        else if op == "function" || op == "jump" { next = ins.target }
+        else if op == "function" { next = ins.target }
+        else if op == "jump" { next = transfer(mut h, code, .Jump(ins.target), "", mut out) }
+        else if op == "try" { push_region(mut h, code, pc, out.suppression) }
+        else if op == "check_var" {
+            let by_ref = next < code.len() && (code[next].words[0] == "ref" || (code[next].words[0] == "leave" && !h.frames.is_empty() && code[h.frames[h.frames.len()-1].target].words[2] == "ref"))
+            if !by_ref && h.vars[variable(ins.words[1])] == 0 { diagnose(mut out, "Warning: Undefined variable ${ins.words[2]}") }
+        }
+        else if op == "complete" { next = transfer(mut h, code, .Normal, "", mut out) }
+        else if op == "resume" { next = resume_exit(mut h, code, pc, mut out) }
+        else if op == "throw" {
+            let value = read_value(h, ins.words[1], mut out)
+            if out.fatal.is_empty() { raise_value(mut h, move value, mut out) }
+        }
+        else if op == "suppress" { out.suppression += 1 }
+        else if op == "restore" { out.suppression -= 1 }
+        else if op == "check_level" {
+            if read_value(h, ins.words[1], mut out) == Value.Int(256) {
+                diagnose(mut out, "Deprecated: Passing E_USER_ERROR to trigger_error() is deprecated since 8.4, throw an exception or call exit with a string message instead")
+            }
+        }
+        else if op == "error_api" {
+            let value = error_api(mut h, code, ins.words, mut out)
+            write_slot(mut h, ins.words[2], move value, mut out)
+        }
         else if op == "html" { out.data.push_str(ins.words[1]) }
         else if op == "global_write" {
             let value = read_value(h, ins.words[2], mut out)
@@ -255,8 +304,14 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             if obj is .Object(id) && other is .Binary(bytes) && inherits(h.tables[id], "Stringable") {
                 let owner = h.tables[id].lineage[0].clone()
                 let target = implementation(code, owner, "__toString")
-                let resume = Resume.Compare { left: a is .Object(_), bytes: bytes.clone() }
-                next = hook_frame(mut h, code, pc, target, obj, owner, move resume, [], mut out)
+                if target == code.len() {
+                    let text = Value.Binary(std.bytes.of_str(exception_text(h, id)))
+                    let value = if a is .Object(_) { compare_values(h, op, text, b, mut out) } else { compare_values(h, op, a, text, mut out) }
+                    write_slot(mut h, ins.words[1], move value, mut out)
+                } else {
+                    let resume = Resume.Compare { left: a is .Object(_), bytes: bytes.clone() }
+                    next = hook_frame(mut h, code, pc, target, obj, owner, move resume, [], mut out)
+                }
             } else {
                 let v = compare_values(h, op, a, b, mut out)
                 write_slot(mut h, ins.words[1], move v, mut out)
@@ -269,7 +324,10 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             if value is .Object(id) {
                 let owner = h.tables[id].lineage[0].clone()
                 let target = implementation(code, owner, "__toString")
-                if target == code.len() { out.fatal = "Error: Object of class $owner could not be converted to string" }
+                if target == code.len() && inherits(h.tables[id], "Throwable") {
+                    let text = exception_text(h, id)
+                    write_slot(mut h, ins.words[2], .Binary(std.bytes.of_str(text)), mut out)
+                } else if target == code.len() { out.fatal = "Error: Object of class $owner could not be converted to string" }
                 else { next = hook_frame(mut h, code, pc, target, value, owner, .Store, [], mut out) }
             } else { write_slot(mut h, ins.words[2], move value, mut out) }
         }
@@ -279,6 +337,10 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let name = if ins.words[2] == "__TRAIT__" { if ins.words.len() == 4 { parts[0].clone() } else { "" } }
                 else if ins.words[2] == "__CLASS__" { scope_of(h) } else if ins.words[2] == "__FUNCTION__" { parts[parts.len()-1].clone() } else { full.clone() }
             write_slot(mut h, ins.words[1], .Binary(std.bytes.of_str(name)), mut out)
+        } else if op == "constructed" {
+            let .Object(id) = read_value(h, ins.words[1], mut out) else { out.unsupported = true; break }
+            let target = implementation(code, h.tables[id].lineage[0], "__destruct")
+            if target < code.len() { h.tables[id].destructor = target }
         } else if op == "new" || op == "class_name" || op == "class_const" {
             let name = class_name(h, code, ins.words[2])
             if name.is_empty() { out.unsupported = true; break }
@@ -294,7 +356,8 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 else if arg is .Int(_) && !strict && op != "get_parent_class" { "" }
                 else { out.unsupported = true; break }
             let at = class_at(code, name)
-            let kind = if at == code.len() { "" } else { code[at].words[3].clone() }
+            let kind = if at < code.len() { code[at].words[3].clone() } else if !exception_type(name).is_empty() { "class" }
+                else if std.text.eq_ignore_ascii_case(name, "Throwable") { "interface" } else { "" }
             let parent = parent_name(code, name)
             let value = if op == "get_parent_class" {
                 if parent.is_empty() { Value.Bool(false) } else { Value.Binary(std.bytes.of_str(parent)) }
@@ -322,11 +385,11 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                     enter_frame(mut h, pc, ins, target, code[target].words, mut out)
                     next = target+1
                 }
-            } else if op == "invoke" && out.fatal.starts_with("Error: Call to ") { next = missing_call(mut h, code, pc, mut out) }
+            } else if !exception_call(mut h, ins.words, mut out) && op == "invoke" && out.fatal.starts_with("Error: Call to ") { next = missing_call(mut h, code, pc, mut out) }
         } else if op == "leave" {
-            if h.frames.is_empty() { pc = code.len(); continue }
-            next = leave_frame(mut h, code, ins.words[1], strict, mut out)
+            next = transfer(mut h, code, .Returning(!ins.words[1].is_empty()), ins.words[1], mut out)
         } else { execute(mut h, ins.words, mut out) }
+        if !out.fatal.is_empty() && !out.fatal.starts_with("Fatal error:") { engine_error(mut h, code, mut out) }
         audit(h)
         pc = next
     }

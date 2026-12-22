@@ -1,0 +1,85 @@
+"""Compare control transfers and diagnostics with the pinned PHP CLI."""
+
+from itertools import product
+
+from coercion_tests import diagnostics
+from source_tests import compare_source, mismatch
+
+
+def transfers():
+    bodies = ['echo 1;', 'return 2;', 'throw new RuntimeException("x");', 'echo 1/0;', 'throw 4;']
+    handlers = ['Exception', 'ArithmeticError', 'LogicException|Error', 'Throwable']
+    endings = ['echo 3;', 'return 4;', 'throw new LogicException("z");']
+    for count, (body, handler, ending) in enumerate(product(bodies, handlers, endings), 1):
+        source = f'''<?php
+            function f() {{
+                try {{ {body} }} catch ({handler} $e) {{echo get_class($e); return 5;}}
+                finally {{ {ending} }}
+                return 6;
+            }}
+            try {{var_dump(f());}} catch (Throwable $e) {{
+                echo get_class($e), $e->getMessage();
+                if ($e->getPrevious()) echo get_class($e->getPrevious());
+            }} finally {{echo 7;}}'''.encode()
+        if error := mismatch(f'transfer-{count}', source):
+            raise SystemExit(f'{error}\n{source}')
+    print(f'{count} exception transfers passed')
+
+
+if __name__ == '__main__':
+    transfers()
+    compare_source('cross-frame rethrow preserves identity and creation site', b'''<?php
+        class Problem extends RuntimeException {}
+        function make($x){return new Problem($x,42);}
+        function go($e){try{throw $e;}catch(Exception $a){throw $a;}finally{echo 'F';}}
+        $p=make('oops');try{go($p);}catch(LogicException){echo 'wrong';}catch(Throwable $e){
+            var_dump($p===$e,$e instanceof Exception,$e->getMessage(),$e->getCode(),
+                $e->getFile(),$e->getLine(),$e->getTraceAsString(),(string)$e);
+        }''')
+    compare_source('continue and break cross finally', b'''<?php
+        for($i=0;$i<5;$i++){try{if($i==1)continue;if($i==3)break;echo $i;}finally{echo 'F';}}''', b'0FF2FF')
+    compare_source('destructor throws while unwinding', b'''<?php
+        class X {function __destruct(){throw new Exception('second');}}
+        function f(){$x=new X;throw new Error('first');}
+        try{f();}catch(Throwable $e){echo $e->getMessage(),$e->getPrevious()->getMessage();}''', b'secondfirst')
+    compare_source('catch engine errors across frames', b'''<?php
+        function f(int $n){return $n;}
+        try{f([]);}catch(TypeError $e){echo $e->getMessage();}
+        try{throw new stdClass;}catch(Error $e){echo $e->getMessage();}
+        try{trigger_error('no',0);}catch(ValueError $e){echo $e->getMessage();}''')
+    compare_source('TypeError formatting is a substring test', b'''<?php
+        class Mine extends TypeError {}
+        foreach([new TypeError('coffee, called in sick'),new Mine('coffee, called in sick'),
+            new TypeError('coffee called in sick')] as $e){echo $e->getMessage(),PHP_EOL,$e,PHP_EOL;}''')
+    compare_source('handler can throw even under suppression', b'''<?php
+        set_error_handler(function($n,$s,$file,$line){echo error_reporting();throw new ErrorException($s,0,$n,$file,$line);});
+        try{@trigger_error('quiet',E_USER_WARNING);}catch(ErrorException $e){
+            var_dump($e->getMessage(),$e->getSeverity(),$e->getFile(),$e->getLine(),error_reporting(),error_get_last());
+        }''')
+    diagnostics('handler stack and strict false fallback', b'''<?php
+        function a($n,$s){echo 'A',$n,$s;return 0;}
+        function b($n,$s){echo 'B',$n,$s;return false;}
+        var_dump(set_error_handler('a'),set_error_handler('b',E_USER_WARNING),get_error_handler());
+        trigger_error('first');trigger_error('second',E_USER_WARNING);
+        var_dump(restore_error_handler(),get_error_handler());error_clear_last();trigger_error('third');
+        var_dump(error_get_last());restore_error_handler();@trigger_error('fourth');var_dump(error_get_last());''')
+    diagnostics('reentrancy and reporting mask', b'''<?php
+        function h($n,$s){echo $s;trigger_error('inner');}
+        set_error_handler('h');$a=[];echo $a[5];restore_error_handler();
+        $old=error_reporting(0);trigger_error('hidden');var_dump(error_get_last());error_reporting($old);''')
+    diagnostics('undefined variable and missing offset', b'''<?php
+        var_dump($missing);echo $absent[0];var_dump(@$muted,error_get_last());''')
+    diagnostics('user fatal bypasses catch', b'''<?php
+        function f(){trigger_error('bad',E_USER_ERROR);}
+        try{f();}catch(Throwable $e){echo 'wrong';}''', 255)
+    diagnostics('handler receives both deprecation and user fatal', b'''<?php
+        set_error_handler(function($n,$s){var_dump($n,$s,get_error_handler());});
+        trigger_error('handled',E_USER_ERROR);echo 'after';''')
+    diagnostics('custom source location', b'''<?php
+        throw new ErrorException('bad',0,2,'custom.php',75);''', 255)
+    diagnostics('uncaught chain keeps both traces', b'''<?php
+        function f($v){try{throw new Exception($v);}finally{throw new Error('second');}}
+        f('first');''', 255)
+    diagnostics('throwing an object created earlier', b'''<?php
+        $e=new Exception('old');
+        throw $e;''', 255)

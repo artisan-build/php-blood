@@ -1,6 +1,7 @@
 namespace php_blood
 
 priv fn identifier(mut p: Parser) -> str fails { std.Malformed } {
+    let _ = accept(mut p, "\\")
     let name = take_token(mut p)?
     if !std.text.is_ascii_alpha(name.byte(0)) && name.byte(0) != '_' { fail std.Malformed { at: row(p) } }
     name
@@ -78,7 +79,19 @@ priv fn class_decl(mut p: Parser) fails { std.Malformed } {
 priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Malformed } {
     expect(mut p, "(")?
     while !accept(mut p, ")") {
-        let arg = expression(mut p)?
+        let arg = if call[0] == "error_api" && call.len() == 3 && accept(mut p, "function") {
+            let start = p.code.len()
+            let temps = p.temps
+            let loops = std.mem.take(mut p.loops)
+            p.temps = 0
+            declaration(mut p, std.u64.MAX, "closure", false)?
+            p.temps = temps
+            p.loops = move loops
+            let slot = temporary(mut p)
+            let name = p.code[start].words[1].clone()
+            emit(mut p, line, ["set", slot.clone(), "s${std.enc.hex_str(name)}"])
+            move slot
+        } else { expression(mut p)? }
         let captured = temporary(mut p)
         if call[0] == "call" {
             let target = call.len() - 3
@@ -87,6 +100,9 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
         } else { emit(mut p, line, ["copy", captured.clone(), move arg]) }
         call.push(move captured)
         if !accept(mut p, ",") { expect(mut p, ")")?; break }
+    }
+    if call[0] == "error_api" && (call[1] == "trigger_error" || call[1] == "user_error") && call.len() == 5 {
+        emit(mut p, line, ["check_level", call[4].clone()])
     }
     emit(mut p, line, move call)
 }
