@@ -325,7 +325,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         }
         else if op == "global_read" {
             let cell = if h.frames.is_empty() { h.vars[ins.target] } else { h.frames[0].vars[ins.target] }
-            if cell == 0 { diagnose(mut out, "Warning: Undefined global variable ${ins.words[1]}") }
+            if cell == 0 && ins.words.len() == 3 { diagnose(mut out, "Warning: Undefined global variable ${ins.words[1]}") }
             let value = if cell == 0 { Value.Null } else { h.cells[cell].value.clone() }
             write_slot(mut h, ins.words[2], move value, mut out)
         }
@@ -419,6 +419,14 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             } else if op == "class_exists" { Value.Bool(kind == "class" || kind == "abstract" || kind == "final" || std.text.eq_ignore_ascii_case(name, "stdClass")) }
             else { Value.Bool(op == "${kind}_exists" || (op == "interface_exists" && std.text.eq_ignore_ascii_case(name, "Stringable"))) }
             write_slot(mut h, ins.words[1], move value, mut out)
+        }
+        else if op == "unmatched" {
+            let v = read_value(h, ins.words[1], mut out)
+            let label = if v is .Object(_) || v is .Array(_) { "of type ${given_type(h, v)}" } else { trace_value(h, v) }
+            out.fatal = "UnhandledMatchError: Unhandled match case $label"
+        }
+        else if op == "not_null" {
+            if read_value(h, ins.words[1], mut out) != Value.Null { next = ins.target }
         }
         else if op == "when" || op == "unless" {
             let v = read_value(h, ins.words[1], mut out)

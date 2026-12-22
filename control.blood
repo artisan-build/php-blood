@@ -45,14 +45,17 @@ priv fn iterator_start(mut p: Parser, line: u64) -> u64 fails { std.Malformed } 
         key = name_of(mut p)?
         expect(mut p, "=>")?
     }
-    let by_ref = accept(mut p, "&")
-    let value = name_of(mut p)?
+    let items: Vec<Target> = []
+    let unpack = peek(p) == "list" || peek(p) == "["
+    let by_ref = if unpack { targets(mut p, "", mut items)? } else { accept(mut p, "&") }
+    let value = if unpack { temporary(mut p) } else { name_of(mut p)? }
     let array = temporary(mut p)
     let index = temporary(mut p)
     emit(mut p, line, [if by_ref { "ref" } else { "copy" }, array.clone(), move source])
     emit(mut p, line, ["set", index.clone(), "i0"])
     let start = p.code.len()
-    emit(mut p, line, [if by_ref { "next_ref" } else { "next" }, move array, move index, move key, move value])
+    emit(mut p, line, [if by_ref { "next_ref" } else { "next" }, move array, move index, move key, value.clone()])
+    if unpack { unpack_into(mut p, line, items, value) }
     start
 }
 

@@ -14,7 +14,7 @@ priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
         fail std.Malformed { at: 1 }
     }
     let tokens: Vec<Token> = []
-    let pairs: Vec<str> = ["=>", "->", "::", "++", "--", "<=", ">=", "==", "!=", "<>", "&&", "||", "+=", "-="]
+    let pairs: Vec<str> = ["=>", "->", "::", "++", "--", "<=", ">=", "==", "!=", "<>", "&&", "||", "+=", "-=", "??"]
     let line: u64 = 1
     let i: u64 = 5
     while i < source.len() {
@@ -49,7 +49,7 @@ priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
             continue
         }
         if i + 1 < source.len() && (ch == '.' || ch == '=' || ch == '!' || ch == '<' || ch == '?') && source.byte(i) < 128 && source.byte(i+1) < 128 &&
-            (source[start..i+2] == "..." || source[start..i+2] == "===" || source[start..i+2] == "!==" || source[start..i+2] == "<=>" || source[start..i+2] == "?->") {
+            (source[start..i+2] == "..." || source[start..i+2] == "===" || source[start..i+2] == "!==" || source[start..i+2] == "<=>" || source[start..i+2] == "?->" || source[start..i+2] == "??=") {
             i += 2
         } else if i < source.len() && source.byte(i) < 128 && ch < 128 &&
             pairs.contains(source[start..i+1]) {
@@ -211,18 +211,7 @@ priv fn emit(mut p: Parser, line: u64, move words: Vec<str>) {
 
 priv fn assignment(mut p: Parser) fails { std.Malformed } {
     let line = row(p)
-    if accept(mut p, "$$GLOBALS") {
-        expect(mut p, "[")?
-        let key = scalar(mut p)?
-        let .Binary(bytes) = literal(key) else { fail std.Malformed { at: line } }
-        let name = std.text.from_utf8_slice(bytes) ?? ""
-        expect(mut p, "]")?
-        expect(mut p, "=")?
-        let src = expression(mut p)?
-        emit(mut p, line, ["global_write", "$$$name", move src])
-        return
-    }
-    if !is_variable(p) {
+    if !is_variable(p) || peek(p) == "$$GLOBALS" || p.tokens[p.cursor+1].text == "?->" {
         let _ = expression(mut p)?
         return
     }
@@ -233,6 +222,10 @@ priv fn assignment(mut p: Parser) fails { std.Malformed } {
         return
     }
     if dst == "this" { fail std.Malformed { at: line } }
+    if accept(mut p, "??=") {
+        let _ = coalesce_assign(mut p, line, move dst)?
+        return
+    }
     if accept(mut p, "=") {
         if accept(mut p, "&") {
             let src = if is_variable(p) && p.tokens[p.cursor+1].text != "(" { path_of(mut p)? } else {
