@@ -145,6 +145,20 @@ type_declarations/intersection_types/variance/valid8 type_declarations/dnf_types
 type_declarations/dnf_types/variance/valid2 type_declarations/dnf_types/variance/valid4
 type_declarations/dnf_types/variance/valid5 type_declarations/dnf_types/variance/valid6
 type_declarations/dnf_types/variance/valid7 type_declarations/dnf_types/variance/valid8
+assign_typed_ref_result write_property_ref_overwrite_return type_declarations/intersection_types/typed_reference
+type_declarations/union_types/prop_ref_assign type_declarations/union_types/incdec_prop
+type_declarations/typed_properties_010 type_declarations/typed_properties_012
+type_declarations/typed_properties_019 type_declarations/typed_properties_020
+type_declarations/typed_properties_036 type_declarations/typed_properties_045
+type_declarations/typed_properties_047 type_declarations/typed_properties_048
+type_declarations/typed_properties_050 type_declarations/typed_properties_056
+type_declarations/typed_properties_057 type_declarations/typed_properties_059
+type_declarations/typed_properties_066 type_declarations/typed_properties_071
+type_declarations/typed_properties_077 type_declarations/typed_properties_081
+type_declarations/typed_properties_096 type_declarations/typed_properties_098
+type_declarations/typed_properties_100 type_declarations/typed_properties_104
+type_declarations/typed_properties_106 type_declarations/typed_properties_cache_slot_opt
+type_declarations/typed_properties_failed_assign_is_not_init type_declarations/typed_properties_reference_coercion_leak
 '''.split()
 
 
@@ -299,6 +313,7 @@ if __name__ == '__main__':
     group.add_argument('--survey-args', dest='survey', action='store_const', const='arg_unpack')
     group.add_argument('--survey-named', dest='survey', action='store_const', const='named_params')
     group.add_argument('--survey-anon', dest='survey', action='store_const', const='anon')
+    group.add_argument('--survey-types', dest='survey', action='store_const', const='type_declarations')
     group.add_argument('--survey-intersections', dest='survey', action='store_const', const='type_declarations/intersection_types')
     group.add_argument('--survey-dnf', dest='survey', action='store_const', const='type_declarations/dnf_types')
     group.add_argument('--survey-nullable', dest='survey', action='store_const', const='nullable_types')

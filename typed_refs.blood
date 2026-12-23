@@ -1,0 +1,92 @@
+namespace php_blood
+
+// Backlinks do not retain objects. Preserve binding order for Zend's diagnostics.
+priv fn detach_source(mut h: Heap, cell: u64, table: u64, index: u64) {
+    if h.cells[cell].sources.is_empty() { return }
+    let old = std.mem.take(mut h.cells[cell].sources)
+    for src in old {
+        if src.table != table || src.index != index { h.cells[cell].sources.push(src) }
+    }
+}
+
+priv fn property_label(f: Field) -> str { "property ${f.owner}::$$${f.name} of type ${f.hint}" }
+
+priv fn source_field(h: Heap, src: SourceProperty) -> Field {
+    h.tables[src.table].fields[src.index].clone()
+}
+
+priv fn take_reference(mut h: Heap, cell: u64, mut out: Output) {
+    if h.cells[cell].value == Value.Undefined {
+        if !h.cells[cell].sources.is_empty() {
+            let f = source_field(h, h.cells[cell].sources[0])
+            if f.hint != "mixed" && !type_members(f.hint).contains("null") {
+                out.fatal = "Error: Cannot access uninitialized non-nullable property ${f.owner}::$$${f.name} by reference"
+                return
+            }
+        }
+        assign(mut h, cell, .Null)
+    }
+    h.cells[cell].reference = true
+}
+
+priv fn bind_reference(mut h: Heap, dst: Place, cell: u64, mut out: Output) {
+    if dst is .Item { table, index } && h.tables[table].handle != 0 {
+        let f = h.tables[table].fields[index].clone()
+        let value = h.cells[cell].value.clone()
+        let strict = h.strict
+        let checked = declared_value(mut h, value, f.hint, strict, mut out)
+        if checked == Value.Undefined {
+            out.fatal = "TypeError: Cannot assign ${given_type(h, value)} to ${property_label(f)}"
+            return
+        }
+        if checked != value {
+            if !h.cells[cell].sources.is_empty() {
+                let first = source_field(h, h.cells[cell].sources[0])
+                out.fatal = "TypeError: Reference with value of type ${given_type(h, value)} held by ${property_label(first)} is not compatible with ${property_label(f)}"
+                return
+            }
+            assign(mut h, cell, move checked)
+        }
+    }
+    bind(mut h, dst, cell)
+}
+
+priv fn check_overflow(h: Heap, cell: u64, op: str, mut out: Output) {
+    let .Int(n) = h.cells[cell].value else { return }
+    if !((op == "++" && n == std.i64.MAX) || (op == "--" && n == std.i64.MIN)) { return }
+    for src in h.cells[cell].sources {
+        let f = source_field(h, src)
+        if f.hint == "mixed" || type_members(f.hint).contains("float") { continue }
+        let what = if op == "++" { "increment" } else { "decrement" }
+        let limit = if op == "++" { "maximal" } else { "minimal" }
+        let prefix = if h.cells[cell].reference || h.cells[cell].owners > 1 { "a reference held by " } else { "" }
+        out.fatal = "TypeError: Cannot $what $prefix${property_label(f)} past its $limit value"
+        return
+    }
+}
+
+// Each property gets the original operand, never another property's conversion.
+priv fn store_cell(mut h: Heap, cell: u64, move value: Value, mut out: Output) {
+    if h.cells[cell].sources.is_empty() { assign(mut h, cell, move value); return }
+    let strict = h.strict
+    let result = Value.Undefined
+    for i in 0..h.cells[cell].sources.len() {
+        let f = source_field(h, h.cells[cell].sources[i])
+        // After an exact match Zend reports a conflict before attempting a weak scalar cast.
+        let members = type_members(f.hint)
+        let can_coerce = !strict && (members.contains("int") || members.contains("string") || members.contains("float") || members.contains("bool"))
+        let exact_only = i > 0 && result == value && can_coerce
+        let checked = declared_value(mut h, value, f.hint, strict || exact_only, mut out)
+        if checked == Value.Undefined && !exact_only {
+            out.fatal = "TypeError: Cannot assign ${given_type(h, value)} to reference held by ${property_label(f)}"
+            return
+        }
+        if i > 0 && result != checked {
+            let first = source_field(h, h.cells[cell].sources[0])
+            out.fatal = "TypeError: Cannot assign ${given_type(h, value)} to reference held by ${property_label(first)} and ${property_label(f)}, as this would result in an inconsistent type conversion"
+            return
+        }
+        result = move checked
+    }
+    assign(mut h, cell, move result)
+}

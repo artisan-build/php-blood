@@ -57,7 +57,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 468 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 497 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -78,8 +78,9 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | `--survey-variadic` | 9 | 0 | 12 | 0 |
 | `--survey-args` | 7 | 5 | 2 | 0 |
 | `--survey-named` | 9 | 12 | 12 | 0 |
-| `--survey-unions` | 6 | 3 | 38 | 0 |
-| `--survey-intersections` | 10 | 4 | 44 | 0 |
+| `--survey-types` (includes unions, intersections and DNF) | 102 | 84 | 298 | 12 |
+| `--survey-unions` | 8 | 1 | 38 | 0 |
+| `--survey-intersections` | 11 | 3 | 44 | 0 |
 | `--survey-dnf` | 7 | 2 | 23 | 0 |
 | `--survey-nullable` | 7 | 0 | 4 | 0 |
 | `--survey-callbacks` | 2 | 6 | 11 | 0 |
@@ -167,7 +168,7 @@ Functions, closures and methods accept variadic parameters, including `int ...$a
 
 Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while`, `for` with one statement per clause, and array `foreach` with optional keys and by-reference values. `break` and `continue` accept a positive literal depth. Integer counters support `++`, `--`, `+=` and `-=`. `count` accepts an array.
 
-`foreach` also visits visible, initialized object properties, including new properties added during iteration. User-defined iterators and references to typed properties in loops are unsupported. Casting an array to `object` turns integer keys into string property names. Casting back to `array` restores canonical integer keys. Property names starting with NUL or containing invalid UTF-8 aren't supported in this conversion.
+`foreach` also visits visible, initialized object properties, including new properties added during iteration. By-reference loops preserve property types. User-defined iterators are unsupported. Casting an array to `object` turns integer keys into string property names. Casting back to `array` restores canonical integer keys. Property names starting with NUL or containing invalid UTF-8 aren't supported in this conversion.
 
 `switch` uses loose comparison and supports fallthrough, `default` anywhere and `endswitch`. A `continue` targeting the switch warns even in unreachable code. [String offsets](strings.blood) support negative reads, repeated indexing and single-level writes below 1 MiB. Writes take one byte and pad gaps with spaces. Nested writes, quiet reads with unusual keys and mutations inside error handlers remain incomplete.
 
@@ -179,7 +180,9 @@ PHP 8.5 pipes (`|>`) evaluate stages left to right through the [callable dispatc
 
 Anonymous classes support constructor arguments, inheritance, interfaces and traits. Each declaration has one identity across repeated executions. `get_class` includes a NUL byte and a source suffix that `var_dump` hides. [Type checks](coercion.blood) such as `is_null`, `is_int`, `is_scalar` and `is_object` work directly and as first-class callables.
 
-Union declarations like `int|float` and `Text|string|null` prefer exact matches before weak conversions. Kin supports `true`, `false` and `null` as literal types. `A&B` requires both interfaces, while `(A&B)|null` also allows null. Parameters, returns and instance properties check these constraints. Invalid declarations, relative class names inside unions and multiple property types on one reference remain incomplete or unsupported.
+Union declarations like `int|float` and `Text|string|null` prefer exact matches before weak conversions. Kin supports `true`, `false` and `null` as literal types. `A&B` requires both interfaces, while `(A&B)|null` also allows null. Parameters, returns and instance properties check these constraints. Invalid declarations and relative class names inside unions remain incomplete.
+
+[Shared references](typed_refs.blood) track which typed instance properties still point to the same cell. A write through an alias must satisfy all of them with the same value. Cloning an object can keep a restriction alive after the original object disappears. See [the differential tests](object_tests.py) for 54 combinations of types, binding order and write destination.
 
 [Constants](constants.blood) cover top-level `const`, `define`, `defined` and `constant`. [Initializers](defaults.blood) accept nested literal arrays. Class declarations also allow selected references like `self::NAME` and concatenation. General constant expressions, forward dependencies and validation remain incomplete.
 

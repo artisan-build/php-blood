@@ -30,6 +30,7 @@ priv fn add_field(mut h: Heap, id: u64, move field: Field, move value: Value) {
         h.tables[id].fields[pos] = move field
     } else {
         let c = create(mut h, move value)
+        if !field.hint.is_empty() { h.cells[c].sources.push(SourceProperty { table: id, index: pos }) }
         insert(mut h, id, move k, c)
         h.tables[id].fields.push(move field)
     }
@@ -108,6 +109,11 @@ priv fn clone_object(mut h: Heap, src: u64) -> Value {
     for i in 0..h.tables[src].entries.len() {
         if h.tables[src].entries[i].cell == 0 { continue }
         let field = h.tables[src].fields[i].clone()
+        if !field.hint.is_empty() {
+            let index = h.tables[id].fields.len()
+            let c = h.tables[id].entries[index].cell
+            h.cells[c].sources.push(SourceProperty { table: id, index })
+        }
         h.tables[id].fields.push(move field)
     }
     .Object(id)

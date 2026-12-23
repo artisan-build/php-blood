@@ -5,7 +5,9 @@ priv enum Value {
     Undefined, Null, Bool(bool), Int(i64), Double(u64), Binary(Vec<u8>), Array(u64), Object(u64)
 }
 
-priv struct Cell { owners: u64, value: Value, reference: bool }
+@derive(Copy)
+priv struct SourceProperty { table: u64, index: u64 }
+priv struct Cell { owners: u64, value: Value, reference: bool, sources: Vec<SourceProperty> }
 priv struct Entry { key: Value, cell: u64 }
 priv struct Table {
     owners: u64, next: i64, packed_capacity: i64, entries: Vec<Entry>,
@@ -35,7 +37,7 @@ priv fn slots() -> Vec<u64> {
 
 // Slot zero is reserved for an unbound name or a deleted entry.
 priv fn fresh() -> Heap {
-    Heap { vars: slots(), frames: [], cells: [Cell { owners: 0, value: .Undefined, reference: false }], tables: [], handles: [], next_handle: 1, strict: false, pending: [], regions: [], raised: 0, callbacks: [], statics: [], constants: [], functions: [] }
+    Heap { vars: slots(), frames: [], cells: [Cell { owners: 0, value: .Undefined, reference: false, sources: [] }], tables: [], handles: [], next_handle: 1, strict: false, pending: [], regions: [], raised: 0, callbacks: [], statics: [], constants: [], functions: [] }
 }
 
 priv fn allocate(mut h: Heap) -> u64 {
@@ -52,7 +54,7 @@ priv fn retain(mut h: Heap, v: Value) {
 priv fn create(mut h: Heap, move v: Value) -> u64 {
     retain(mut h, v)
     let id = h.cells.len()
-    h.cells.push(Cell { owners: 1, value: move v, reference: false })
+    h.cells.push(Cell { owners: 1, value: move v, reference: false, sources: [] })
     id
 }
 
@@ -68,6 +70,7 @@ priv fn release_table(mut h: Heap, id: u64) {
     let count = h.tables[id].entries.len()
     for i in 0..count {
         let child = h.tables[id].entries[i].cell
+        if h.tables[id].handle != 0 { detach_source(mut h, child, id, i) }
         release(mut h, child)
     }
     h.tables[id].entries = []
@@ -194,7 +197,15 @@ priv fn bind(mut h: Heap, p: Place, c: u64) {
     if c != 0 { h.cells[c].owners += 1 }
     match p {
         .Var(i) => { h.vars[i] = c },
-        .Item { table, index } => { h.tables[table].entries[index].cell = c },
+        .Item { table, index } => {
+            if h.tables[table].handle != 0 && old != c {
+                detach_source(mut h, old, table, index)
+                if c != 0 && !h.tables[table].fields[index].hint.is_empty() {
+                    h.cells[c].sources.push(SourceProperty { table, index })
+                }
+            }
+            h.tables[table].entries[index].cell = c
+        },
     }
     release(mut h, old)
 }
