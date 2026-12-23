@@ -1,0 +1,91 @@
+namespace php_blood
+
+priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label: str, args: Vec<Value>, mut out: Output) -> Binding {
+    let owner = binary_text(detail(h, id, 1))
+    let name = binary_text(detail(h, id, 0))
+    let target = implementation(code, owner, name)
+    let b = binding(target)
+    let closure = label == "getClosure"
+    if target == code.len() {
+        if closure { out.unsupported = true }
+        else { out.fatal = "ReflectionException: Trying to invoke abstract method $owner::$name()" }
+        return b
+    }
+    if closure && args.len() > 1 {
+        out.fatal = "ArgumentCountError: ReflectionMethod::getClosure() expects at most 1 argument, ${args.len()} given"
+        return b
+    }
+    if !closure && args.is_empty() {
+        out.fatal = "ArgumentCountError: ReflectionMethod::invoke() expects at least 1 argument, 0 given"
+        return b
+    }
+    let obj = if args.is_empty() { Value.Null } else { args[0].clone() }
+    if obj != Value.Null && !(obj is .Object(_)) {
+        out.fatal = "TypeError: ReflectionMethod::$label(): Argument #1 ($$object) must be of type ?object, ${given_type(h, obj)} given"
+        return b
+    }
+    b.scope = owner.clone()
+    if code[target].words[0] == "static_method" {
+        // invoke retains the lookup class; getClosure binds the declaration.
+        b.called = if closure { owner.clone() } else { code[h.tables[id].reflected_scope].words[1].clone() }
+        b.unbound = true
+    } else if obj is .Object(receiver) {
+        if !inherits(h.tables[receiver], owner) {
+            out.fatal = "ReflectionException: Given object is not an instance of the class this method was declared in"
+            return b
+        }
+        b.called = h.tables[receiver].lineage[0].clone()
+        b.receiver = obj.clone()
+    } else if closure {
+        out.fatal = "ValueError: ReflectionMethod::getClosure(): Argument #1 ($$object) cannot be null for non-static methods"
+    } else { out.fatal = "ReflectionException: Trying to invoke non static method $owner::$name() without an object" }
+    b
+}
+
+priv fn reflection_invoker(h: Heap, words: Vec<str>, vars: Vec<u64>) -> u64 {
+    if words[0] != "invoke" || !std.text.eq_ignore_ascii_case(words[1], "invoke") { return 0 }
+    let c = vars[variable(words[3])]
+    if h.cells[c].value is .Object(id) {
+        let kind = h.tables[id].lineage[0]
+        if kind == "ReflectionMethod" || kind == "ReflectionFunction" { return c }
+    }
+    0
+}
+
+priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let call = code[pc].clone()
+    let w = code[pc].words
+    let receiver = h.vars[variable(w[3])]
+    let .Object(id) = h.cells[receiver].value else { assert false; return pc }
+    let method = h.tables[id].lineage[0] == "ReflectionMethod"
+    if w[w.len()-1].starts_with("...") { out.unsupported = true; return pc }
+    let source = Value.Null
+    let b = binding(h.tables[id].reflected_scope)
+    if method {
+        let args: Vec<Value> = []
+        for i in 4..w.len() { args.push(read_value(h, w[i], mut out)) }
+        b = reflected_method_binding(h, code, id, "invoke", args, mut out)
+        if !out.fatal.is_empty() {
+            let list = allocate(mut h)
+            for v in args { let c = create(mut h, v.clone()); append_dense(mut h, list, c) }
+            internal_exception(mut h, code, "invoke", "ReflectionMethod", receiver, list, mut out)
+            return pc+1
+        }
+    } else if h.tables[id].reflected_closure != 0 {
+        source = h.cells[h.tables[id].reflected_closure].value.clone()
+        b = resolve_callable(h, code, source, mut out)
+    }
+    if b.target >= code.len() || !b.magic.is_empty() { out.unsupported = true; return pc }
+    call.words[0] = if method { "bound_call" } else { "callable" }
+    call.words[1] = "invoke"
+    let header = code[b.target].words
+    for i in 0..w.len()-argument_offset(call.words) {
+        if reference_parameter(header, i) { warn_reference_argument(header, header[1], i, mut out) }
+    }
+    let depth = h.frames.len()
+    out.line = code[b.target].line
+    enter_frame(mut h, code, pc, call, b.target, b.scope, b.called, mut out)
+    if h.frames.len() == depth { return pc+1 }
+    install_binding(mut h, b, source, (header.len()-4)/3)
+    b.target+1
+}

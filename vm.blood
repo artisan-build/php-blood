@@ -341,7 +341,8 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
     if h.raised != 0 || !out.fatal.is_empty() { return }
     let header = code[target].words
     let locals = slots()
-    let wrapped = invoke_receiver(h, call.words, h.vars) != 0
+    let reflected = reflection_invoker(h, code[caller].words, h.vars) != 0
+    let wrapped = invoke_receiver(h, call.words, h.vars) != 0 || reflected
     let mapping = wrapped || (call.words[0] == "callable" && array_callback(call.words[1])) || (call.words[0] == "bound_call" && call.words[1] == "call")
     let strict = h.strict && !mapping
     let offset = argument_offset(call.words)
@@ -401,8 +402,8 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
             create(mut h, move value)
         } else {
             let cell = if i >= fixed { h.tables[spread].entries[i-fixed].cell } else { h.vars[variable(call.words[i+offset])] }
-            // Keep the original argument for Closure::__invoke's outer trace.
-            if wrapped && !tail && !reference_parameter(header, i) {
+            // Internal invocation wrappers retain the original arguments for their trace.
+            if wrapped && !tail && (reflected || !reference_parameter(header, i)) {
                 let value = h.cells[cell].value.clone()
                 create(mut h, move value)
             } else {
@@ -1064,6 +1065,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             else { extract_call(mut h, ins, mut out) }
             if !out.fatal.is_empty() { builtin_error(mut h, code, pc, op, 2, mut out) }
         }
+        else if op == "check_this" {
+            if h.vars[receiver_slot()] == 0 { out.fatal = "Error: Using $$this when not in object context" }
+        }
         else if op == "check_var" {
             if h.vars[variable(ins.words[1])] == 0 {
                 let by_ref = next < code.len() && (code[next].words[0] == "ref" ||
@@ -1320,6 +1324,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             next = invoke_callable(mut h, code, pc, mut out)
         } else if op == "invoke" && h.cells[h.vars[variable(ins.words[3])]].value is .Object(id) && h.tables[id].generator != 0 {
             next = drive_generator(mut h, code, pc, id, mut out)
+        } else if op == "invoke" && reflection_invoker(h, ins.words, h.vars) != 0 {
+            if h.frames.len() >= 256 { return false }
+            next = invoke_reflector(mut h, code, pc, mut out)
         } else if (op == "invoke" || op == "construct") && (array_iterator_call(mut h, ins.words, mut out) || sensitive_call(mut h, ins.words, mut out) || reflection_call(mut h, code, ins.words, mut out)) {
             next = pc+1
         } else if op == "invoke" && enum_call(mut h, code, ins.words, mut out) {
