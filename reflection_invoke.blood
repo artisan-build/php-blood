@@ -90,12 +90,34 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         if !args.is_empty() { out.fatal = "ArgumentCountError: ReflectionAttribute::newInstance() expects exactly 0 arguments, ${args.len()} given" }
         else {
             let at = h.tables[id].reflected_scope
+            if at == code.len() {
+                let scope = h.tables[id].attribute_scope.clone()
+                let marker = binary_text(detail(h, id, 0))
+                let value = internal_marker(mut h, marker, internal_attribute_flags(scope))
+                write_slot(mut h, w[2], move value, mut out)
+                return pc+1
+            }
             let owner = reflected_name(h, code, code[at].words[1])
             let values = attribute_arguments(mut h, code, id, owner, mut out)
-            if values is .Array(_) {
+            if values is .Array(src) {
                 input = create(mut h, values.clone())
                 let ctor = implementation(code, owner, "__construct")
-                if ctor == code.len() {
+                if internal_attribute_flags(owner) != 0 {
+                    let flags: i64 = 127
+                    if owner == "NoDiscard" || owner == "Deprecated" { out.unsupported = true }
+                    if !h.tables[src].entries.is_empty() {
+                        let key = h.tables[src].entries[0].key
+                        if owner != "Attribute" || h.tables[src].entries.len() != 1 || (key != Value.Int(0) && binary_text(key) != "flags") { out.unsupported = true }
+                        else if declared_value(mut h, detail(h, src, 0), "int", h.strict, mut out) is .Int(n) { flags = n }
+                        else { out.unsupported = true }
+                    }
+                    release(mut h, input)
+                    if !out.unsupported {
+                        let value = internal_marker(mut h, owner, flags)
+                        write_slot(mut h, w[2], move value, mut out)
+                    }
+                    return pc+1
+                } else if ctor == code.len() {
                     release(mut h, input)
                     input = 0
                     let value = reflection_query(mut h, code, owner, "newinstance", mut out)

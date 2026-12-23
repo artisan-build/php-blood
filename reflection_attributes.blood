@@ -54,6 +54,25 @@ priv fn attribute_record(mut p: Parser, line: u64, name: str, target: str, owner
     Instruction { words: move words, line, target: 0 }
 }
 
+priv fn internal_attribute_flags(name: str) -> i64 {
+    match name {
+        "Attribute" | "AllowDynamicProperties" => 1, "Override" => 12, "ReturnTypeWillChange" => 4,
+        "SensitiveParameter" => 32, "NoDiscard" => 6, "Deprecated" => 87, _ => 0,
+    }
+}
+
+priv fn internal_marker(mut h: Heap, name: str, flags: i64) -> Value {
+    let id = allocate(mut h)
+    let number = handle(mut h)
+    h.tables[id].handle = number
+    h.tables[id].lineage.push(name.clone())
+    if name == "Attribute" {
+        let field = Field { name: "flags", owner: "Attribute", access: "public", hint: "int", setter: "", locked: false, hooks: no_hooks() }
+        add_field(mut h, id, move field, .Int(flags))
+    }
+    .Object(id)
+}
+
 priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind: str, args: Vec<Value>, mut out: Output) -> Value {
     let scope = if kind == "ReflectionMethod" || kind == "ReflectionFunction" { "ReflectionFunctionAbstract" } else { kind.clone() }
     if args.len() > 2 {
@@ -101,8 +120,21 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
     }
     let target = match kind {
         "ReflectionClass" => {
-            if name == "stdClass" { return .Array(allocate(mut h)) }
             site = class_at(code, name)
+            if site == code.len() && (name == "stdClass" || internal_attribute_flags(name) != 0) {
+                let marker = if name == "stdClass" { "AllowDynamicProperties" } else { "Attribute" }
+                let dst = allocate(mut h)
+                if !filter || std.text.eq_ignore_ascii_case(key, marker) {
+                    let item = reflector(mut h, "ReflectionAttribute", .Binary(std.bytes.of_str(marker)), "")
+                    if item is .Object(obj) {
+                        h.tables[obj].reflected_scope = site
+                        h.tables[obj].attribute_scope = name.clone()
+                    }
+                    let root = create(mut h, move item)
+                    append_dense(mut h, dst, root)
+                }
+                return .Array(dst)
+            }
             "1"
         },
         "ReflectionFunction" | "ReflectionMethod" => {
@@ -201,8 +233,8 @@ priv fn attribute_arguments(mut h: Heap, code: Vec<Instruction>, id: u64, owner:
     let name = record[1]
     if owner.is_empty() { out.fatal = "Error: Attribute class \"$name\" not found"; return .Null }
     let site = class_at(code, owner)
-    if site == code.len() { out.unsupported = true; return .Null }
-    let flags = attribute_flags(mut h, code, site, name, mut out)
+    let flags = if site == code.len() { internal_attribute_flags(owner) } else { attribute_flags(mut h, code, site, name, mut out) }
+    if site == code.len() && flags == 0 { out.fatal = "Error: Attempting to use non-attribute class \"$name\" as attribute"; return .Null }
     if !out.fatal.is_empty() || out.unsupported { return .Null }
     let target = std.num.parse_i64(record[2]) ?? 0
     if (flags & target) == 0 {
@@ -218,6 +250,18 @@ priv fn attribute_arguments(mut h: Heap, code: Vec<Instruction>, id: u64, owner:
 
 priv fn attribute_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
     let at = h.tables[id].reflected_scope
+    if at == code.len() {
+        let flags = internal_attribute_flags(h.tables[id].attribute_scope)
+        return match method {
+            "getname" => detail(h, id, 0).clone(), "gettarget" => .Int(1), "isrepeated" => .Bool(false),
+            "getarguments" => {
+                let dst = allocate(mut h)
+                if flags != 0 { let c = create(mut h, .Int(flags)); append_dense(mut h, dst, c) }
+                .Array(dst)
+            },
+            _ => { out.unsupported = true; .Null },
+        }
+    }
     let w = code[at].words
     match method {
         "getname" => detail(h, id, 0).clone(),
