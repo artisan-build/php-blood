@@ -12,6 +12,7 @@ ZEND_CASES = '''
 ctor_promotion/bug79897 ctor_promotion/ctor_promotion_attributes
 attributes/004_name_resolution attributes/006_filter attributes/017_closure_scope
 attributes/011_inheritance attributes/014_class_const_group attributes/015_property_group
+attributes/013_class_scope
 attributes/027_trailing_comma_args attributes/034_target_values
 ctor_promotion/ctor_promotion_basic ctor_promotion/ctor_promotion_by_ref
 ctor_promotion/ctor_promotion_defaults ctor_promotion/ctor_promotion_trait
@@ -682,6 +683,9 @@ if __name__ == '__main__':
                  'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321', 'gh16135']:
         compare_source('output '+case, *fixture_parts(output / (case+'.phpt')))
     reflection = root.parents[1] / 'ext/reflection/tests'
+    for case in ['double_construct', 'getName_basic', 'getConstants_basic', 'getConstructor_basic',
+                 'isInstance_basic', 'isInstantiable_basic', 'isInstantiable_variation', 'isSubclassOf_basic']:
+        compare_source('ReflectionObject '+case, *fixture_parts(reflection / ('ReflectionObject_'+case+'.phpt')))
     for case in ['closures_002', 'closures_003', 'closures_004', 'parameters_001']:
         compare_source('reflection '+case, *fixture_parts(reflection / (case+'.phpt')))
     for case in ['getPosition_basic', 'isVariadic_basic', 'invalidMethodInConstructor',
