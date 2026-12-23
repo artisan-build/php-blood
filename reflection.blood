@@ -9,12 +9,12 @@ priv fn reflector(mut h: Heap, kind: str, move name: Value, owner: str) -> Value
     let number = handle(mut h)
     h.tables[id].handle = number
     h.tables[id].lineage.push(kind.clone())
-    if kind == "ReflectionMethod" { h.tables[id].lineage.push("ReflectionFunctionAbstract") }
+    if kind == "ReflectionMethod" || kind == "ReflectionFunction" { h.tables[id].lineage.push("ReflectionFunctionAbstract") }
     h.tables[id].interfaces.push("Reflector")
     h.tables[id].interfaces.push("Stringable")
     let field = Field { name: "name", owner: kind.clone(), access: "public", hint: "string", setter: "", locked: false, hooks: no_hooks() }
     add_field(mut h, id, field.clone(), move name)
-    if kind != "ReflectionClass" {
+    if kind != "ReflectionClass" && kind != "ReflectionFunction" {
         field.name = "class"
         add_field(mut h, id, move field, .Binary(std.bytes.of_str(owner)))
     }
@@ -183,6 +183,10 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
     if factory {
         label = "createFromMethodName"
         result = method_from_name(mut h, code, mut actual, mut out)
+    } else if kind == "ReflectionFunction" {
+        if method == "__construct" { construct_function(mut h, code, id, mut actual, mut out) }
+        else if actual.is_empty() { result = function_metadata(mut h, code, id, method, mut out) }
+        else { out.unsupported = true }
     } else if kind == "ReflectionMethod" {
         if method == "__construct" { construct_method(mut h, code, id, mut actual, mut out) }
         else if actual.is_empty() {

@@ -16,6 +16,22 @@ priv fn debug_param(mut h: Heap, table: u64, name: str, required: bool) {
     debug_item(mut h, table, name, .Binary(std.bytes.of_str(label)))
 }
 
+priv fn captured_variables(mut h: Heap, id: u64, b: Binding, vars: u64, reflect: bool) {
+    let start: u64 = if b.receiver == Value.Null { 0 } else { 1 }
+    for i in 0..b.refs.len() {
+        let c = h.tables[id].entries[start+i].cell
+        let key = h.tables[id].fields[start+i].name.clone()
+        // Reflection exposes even a sole surviving reference; debug output hides it.
+        if b.refs[i] && (reflect || h.cells[c].owners > 1) {
+            h.cells[c].owners += 1
+            insert(mut h, vars, .Binary(std.bytes.of_str(key[1..])), c)
+        } else if h.cells[c].value != Value.Undefined {
+            let value = h.cells[c].value.clone()
+            debug_item(mut h, vars, key[1..], move value)
+        }
+    }
+}
+
 // Build a transient view just like __debugInfo. Reading a static before the
 // first call must show the initializer without executing the closure body.
 priv fn closure_view(mut h: Heap, code: Vec<Instruction>, id: u64, b: Binding, mut out: Output) -> u64 {
@@ -27,18 +43,7 @@ priv fn closure_view(mut h: Heap, code: Vec<Instruction>, id: u64, b: Binding, m
     if b.literal {
         debug_item(mut h, view_id, "file", .Binary(std.bytes.of_str("Standard input code")))
         debug_item(mut h, view_id, "line", .Int(code[b.target].line.to_i64()))
-        let start: u64 = if b.receiver == Value.Null { 0 } else { 1 }
-        for i in 0..b.refs.len() {
-            let c = h.tables[id].entries[start+i].cell
-            let key = h.tables[id].fields[start+i].name.clone()
-            if b.refs[i] && h.cells[c].owners > 1 {
-                h.cells[c].owners += 1
-                insert(mut h, vars, .Binary(std.bytes.of_str(key[1..])), c)
-            } else if h.cells[c].value != Value.Undefined {
-                let value = h.cells[c].value.clone()
-                debug_item(mut h, vars, key[1..], move value)
-            }
-        }
+        captured_variables(mut h, id, b, vars, false)
     }
     if b.builtin == "call_user_func" {
         debug_param(mut h, params, "$$callback", true)

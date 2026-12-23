@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv fn reflector_kind(name: str) -> bool {
-    name == "ReflectionClass" || name == "ReflectionClassConstant" || name == "ReflectionMethod" || name == "ReflectionProperty"
+    name == "ReflectionClass" || name == "ReflectionClassConstant" || name == "ReflectionMethod" || name == "ReflectionProperty" || name == "ReflectionFunction"
 }
 
 priv fn reflected_method_flags(code: Vec<Instruction>, at: u64) -> i64 {
@@ -168,7 +168,6 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name: s
     }
     if target == code.len() { out.unsupported = true; return .Null }
     let flags = reflected_method_flags(code, target)
-    let w = code[target].words
     match method {
         "getname" | "getshortname" => .Binary(std.bytes.of_str(name)),
         "getdeclaringclass" => class_reflector(mut h, .Binary(std.bytes.of_str(owner))),
@@ -176,25 +175,13 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name: s
         "ispublic" => .Bool((flags & 1) != 0), "isprotected" => .Bool((flags & 2) != 0), "isprivate" => .Bool((flags & 4) != 0),
         "isstatic" => .Bool((flags & 16) != 0), "isfinal" => .Bool((flags & 32) != 0), "isabstract" => .Bool((flags & 64) != 0),
         "isconstructor" => .Bool(lower == "__construct"), "isdestructor" => .Bool(lower == "__destruct"),
-        "isdeprecated" => .Bool(target+1 < code.len() && code[target+1].words[0] == "deprecated"),
-        "isinternal" | "isclosure" | "innamespace" => .Bool(false), "isuserdefined" => .Bool(true),
-        "getnamespacename" => .Binary([]), "getfilename" => .Binary(std.bytes.of_str("Standard input code")),
-        "getstartline" => .Int(code[target].line.to_i64()),
-        "returnsreference" => .Bool(returns_reference(code, target)), "isvariadic" => .Bool(variadic(w)),
-        "hasreturntype" => .Bool(!w[3].is_empty()),
-        "getreturntype" => type_reflector(mut h, code, owner, w[3]),
-        "getnumberofparameters" => .Int(((w.len()-4)/3).to_i64()),
-        "getnumberofrequiredparameters" => {
-            let count: i64 = 0
-            for i in 0..(w.len()-4)/3 { if w[5+i*3].is_empty() { count = (i+1).to_i64() } }
-            .Int(count)
-        },
+        "isclosure" | "innamespace" => .Bool(false), "getnamespacename" => .Binary([]),
         "hasprototype" => .Bool(prototype != code.len()),
         "getprototype" => {
             if prototype < code.len() { return method_reflector(mut h, code, prototype, code[prototype].words[1].split("::")[0]) }
             out.fatal = "ReflectionException: Method ${code[scope].words[1]}::$name does not have a prototype"
             .Null
         },
-        _ => { out.unsupported = true; .Null },
+        _ => signature_metadata(mut h, code, target, owner, method, mut out),
     }
 }

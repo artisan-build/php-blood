@@ -25,6 +25,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     audit(h)
 }
 
+test "a reflected closure can capture its own reflector" {
+    let code = compile_php("<?php $$x=5; $$f=function()use(&$$r,&$$x){return $$x;}; $$r=new ReflectionFunction($$f); unset($$x); $$a=$$r->getClosureUsedVariables(); echo $$a['x']; unset($$a,$$r,$$f); gc_collect_cycles();")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "compound type reflectors release nested member lists" {
     let code = compile_php("<?php class A{public (X&Y)|int $$x;} $$t=(new ReflectionProperty('A','x'))->getType(); $$parts=$$t->getTypes(); echo count($$parts[0]->getTypes())+strlen($$parts[1]->getName());")?
     provide { Allocator, LibMath } {
