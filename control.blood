@@ -177,9 +177,48 @@ priv fn switch_statement(mut p: Parser, line: u64) fails { std.Malformed } {
     cleanup(mut p, base, line)
 }
 
-priv fn type_hint(mut p: Parser) -> str fails { std.Malformed } {
+// Only compare names at compile time. Two related classes need not have been
+// loaded yet, and PHP accepts a union of a parent and its child.
+priv fn redundant_arm(previous: str, current: str) -> str {
+    let a = intersection(previous)
+    let b = intersection(current)
+    let common: u64 = 0
+    for part in a {
+        for other in b {
+            if std.text.eq_ignore_ascii_case(part, other) { common += 1; break }
+        }
+    }
+    if common < a.len() && common < b.len() { return "" }
+    let left = if previous.starts_with("(") { previous[1..previous.len()-1].clone() } else { previous.clone() }
+    let right = if current.starts_with("(") { current[1..current.len()-1].clone() } else { current.clone() }
+    if a.len() == b.len() {
+        if common == 1 { return "Duplicate type $right is redundant" }
+        return "Type $right is redundant with type $left"
+    }
+    if a.len() > b.len() { return "Type $left is redundant as it is more restrictive than type $right" }
+    "Type $right is redundant as it is more restrictive than type $left"
+}
+
+priv fn type_atom(mut p: Parser, scope: u64, line: u64, intersecting: bool) -> str fails { std.Malformed } {
+    let name = identifier(mut p)?
+    let kind = std.text.ascii_lower_str(name)
+    if kind != "self" && kind != "parent" && kind != "static" { return name }
+    if scope == std.u64.MAX {
+        if p.context == "Standard input code" { emit(mut p, line, ["declaration_error", "Cannot use \"$kind\" when no class scope is active"]) }
+    } else if p.code[scope].words[3] == "trait" {
+        if intersecting { emit(mut p, line, ["declaration_error", "Type $name cannot be part of an intersection type"]) }
+    } else if kind == "parent" && p.code[scope].words[2].is_empty() {
+        emit(mut p, line, ["declaration_error", "Cannot use \"parent\" when current class scope has no parent"])
+    } else if intersecting && kind != "static" {
+        let index: u64 = if kind == "self" { 1 } else { 2 }
+        return p.code[scope].words[index].clone()
+    }
+    kind
+}
+
+priv fn type_hint(mut p: Parser, scope: u64, line: u64) -> str fails { std.Malformed } {
+    let returning = p.cursor > 0 && p.tokens[p.cursor-1].text == ":"
     let nullable = accept(mut p, "?")
-    let line = row(p)
     // Zend prints class names in source order, then built-ins in mask order.
     let order: Vec<str> = ["callable", "object", "array", "string", "int", "float", "bool", "true", "false", "null"]
     let types: Vec<str> = []
@@ -187,21 +226,30 @@ priv fn type_hint(mut p: Parser) -> str fails { std.Malformed } {
     if nullable { types.push("null") }
     loop {
         let grouped = accept(mut p, "(")
-        let name = identifier(mut p)?
+        let intersecting = p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "&" && !p.tokens[p.cursor+2].text.starts_with("$$") && p.tokens[p.cursor+2].text != "..."
+        let name = type_atom(mut p, scope, line, intersecting)?
+        if nullable && (intersecting || peek(p) == "|") {
+            let token = peek(p).to_owned()
+            let expected = if returning { "\"{\"" } else { "variable" }
+            let at = row(p)
+            emit(mut p, at, ["parse_error", "syntax error, unexpected token \"$token\", expecting $expected"])
+        }
         let parts: Vec<str> = []
         while peek(p) == "&" && !p.tokens[p.cursor+1].text.starts_with("$$") && p.tokens[p.cursor+1].text != "..." {
-            if nullable || (!grouped && !types.is_empty()) { fail std.Malformed { at: line } }
+            if !nullable && !grouped && !types.is_empty() { fail std.Malformed { at: line } }
             if parts.is_empty() { parts.push(std.text.ascii_lower_str(name)) }
             p.cursor += 1
-            let next = identifier(mut p)?
+            let next = type_atom(mut p, scope, line, true)?
             let lower = std.text.ascii_lower_str(next)
-            if parts.contains(lower) { fail std.Malformed { at: line } }
+            if parts.contains(lower) && !order.contains(lower) { emit(mut p, line, ["declaration_error", "Duplicate type $next is redundant"]) }
             parts.push(move lower)
             name.push("&$next")
         }
         for part in parts {
-            if order.contains(part) || part == "mixed" || part == "never" || part == "void" || part == "iterable" ||
-                part == "self" || part == "parent" || part == "static" { fail std.Malformed { at: line } }
+            if order.contains(part) || part == "mixed" || part == "never" || part == "void" || part == "iterable" || part == "static" {
+                let label = if part == "iterable" { "Traversable|array" } else { part.clone() }
+                emit(mut p, line, ["declaration_error", "Type $label cannot be part of an intersection type"])
+            }
         }
         if grouped {
             expect(mut p, ")")?
@@ -209,18 +257,38 @@ priv fn type_hint(mut p: Parser) -> str fails { std.Malformed } {
             name = "($name)"
         } else if !parts.is_empty() && peek(p) == "|" { fail std.Malformed { at: line } }
         let kind = std.text.ascii_lower_str(name)
-        if types.contains(kind) { fail std.Malformed { at: line } }
+        if nullable && kind == "null" { emit(mut p, line, ["declaration_error", "null cannot be marked as nullable"]) }
         if kind == "mixed" || kind == "never" || kind == "void" {
-            if !types.is_empty() || peek(p) == "|" { fail std.Malformed { at: line } }
-            return kind
+            if types.is_empty() && peek(p) != "|" { return kind }
+            let label = if kind == "mixed" { "Type mixed" } else if kind == "void" { "Void" } else { "never" }
+            let reason = if nullable && kind == "mixed" { "cannot be marked as nullable since mixed already includes null" } else { "can only be used as a standalone type" }
+            emit(mut p, line, ["declaration_error", "$label $reason"])
         }
-        if !order.contains(kind) { classes.push(move name) }
+        if (kind == "array" && types.contains("iterable")) || (kind == "iterable" && (types.contains("array") || types.contains("iterable"))) {
+            emit(mut p, line, ["declaration_error", "Duplicate type array is redundant"])
+        }
+        if (kind == "traversable" && types.contains("iterable")) || (kind == "iterable" && types.contains("traversable")) {
+            emit(mut p, line, ["declaration_error", "Duplicate type Traversable is redundant"])
+        }
+        if order.contains(kind) {
+            if types.contains(kind) { emit(mut p, line, ["declaration_error", "Duplicate type $kind is redundant"]) }
+        } else {
+            let owner = if scope == std.u64.MAX { "" } else { p.code[scope].words[1].clone() }
+            for previous in classes {
+                let error = redundant_arm(lexical_class(p.code, owner, previous), lexical_class(p.code, owner, name))
+                if !error.is_empty() { emit(mut p, line, ["declaration_error", move error]) }
+            }
+            classes.push(move name)
+        }
         types.push(move kind)
         if !accept(mut p, "|") { break }
-        if nullable { fail std.Malformed { at: line } }
     }
-    if (!classes.is_empty() && types.contains("object")) || (types.contains("bool") && (types.contains("true") || types.contains("false"))) ||
-        (types.contains("true") && types.contains("false")) { fail std.Malformed { at: line } }
+    if types.contains("bool") && (types.contains("true") || types.contains("false")) {
+        let literal = if types.contains("false") { "false" } else { "true" }
+        emit(mut p, line, ["declaration_error", "Duplicate type $literal is redundant"])
+    } else if types.contains("true") && types.contains("false") {
+        emit(mut p, line, ["declaration_error", "Type contains both true and false, bool must be used instead"])
+    }
     let text = ""
     for name in classes { if !text.is_empty() { text.push("|") }; text.push(name) }
     for kind in order {
@@ -228,6 +296,9 @@ priv fn type_hint(mut p: Parser) -> str fails { std.Malformed } {
         if kind == "null" && types.len() == 2 && !text.contains("&") { return "?$text" }
         if !text.is_empty() { text.push("|") }
         text.push(kind)
+    }
+    if classes.len() > (if types.contains("iterable") { 1 } else { 0 }) && types.contains("object") {
+        emit(mut p, line, ["declaration_error", "Type $text contains both object and a class type, which is redundant"])
     }
     text
 }
@@ -261,7 +332,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         }
         let mods = if constructor { modifiers(mut p, false)? } else { no_modifiers() }
         let visibility = mods.access.clone()
-        let hint = if is_variable(p) || peek(p) == "&" || peek(p) == "..." { "" } else { type_hint(mut p)? }
+        let hint = if is_variable(p) || peek(p) == "&" || peek(p) == "..." { "" } else { type_hint(mut p, class_index, param_line)? }
         let reference = accept(mut p, "&")
         if reference && !visibility.is_empty() { fail std.Malformed { at: line } }
         let rest = accept(mut p, "...")
@@ -306,7 +377,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     }
     if accept(mut p, ":") {
         if by_ref { fail std.Malformed { at: line } }
-        header[3] = type_hint(mut p)?
+        header[3] = type_hint(mut p, class_index, line)?
     }
     let start = p.code.len()
     emit(mut p, line, move header)
