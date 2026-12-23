@@ -240,6 +240,7 @@ priv fn argument_target(h: Heap, code: Vec<Instruction>, ins: Instruction) -> u6
     let probe = output(false)
     if w.len() == 4 {
         let b = resolve_callable(h, code, v, mut probe)
+        if b.builtin == "array_multisort" { return if w[2].starts_with("@") { code.len() } else { std.u64.MAX } }
         if (array_mutator(b.builtin) && ins.target == 0) || (replacement_call(b.builtin) && ins.target == 3) { return std.u64.MAX }
         b.target
     } else { lookup_method(h, code, v, w[4], w[5], mut probe) }
@@ -436,6 +437,10 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     if !b.builtin.is_empty() {
         if !array_edit(b.builtin) && w.len() != offset+1 { out.unsupported = true; return pc }
         if array_mutator(b.builtin) {
+            if b.builtin == "array_multisort" {
+                edit_call(mut h, code, pc, b.builtin, offset, w[2], mut out)
+                return pc+1
+            }
             if w[1] == "|>" {
                 out.fatal = "Error: ${b.builtin}(): Argument #1 ($$array) could not be passed by reference"
                 return pc+1

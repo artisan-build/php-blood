@@ -8,6 +8,7 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+bug52939 bug69532 pipe_operator/call_prefer_by_ref call_user_functions/call_user_func_array_prefer_ref
 dynamic_call/bug52940 named_params/call_user_func_array unexpected_ref_bug
 magic_methods/bug19859 magic_methods/bug50394
 call_user_functions/call_user_func_array_invalid_type
@@ -667,6 +668,12 @@ if __name__ == '__main__':
         class_object/property_exists_error class_object/get_class_vars_variation2
     '''.split()
     sorts = '''
+        array_multisort_basic1 array_multisort_basic2 array_multisort_case array_multisort_error
+        array_multisort_incase array_multisort_natural array_multisort_natural_case
+        array_multisort_natural_incase array_multisort_stability
+        array_multisort_variation1 array_multisort_variation2 array_multisort_variation3
+        array_multisort_variation4 array_multisort_variation5 array_multisort_variation6
+        array_multisort_variation10 array_multisort_variation11
         arsort_basic arsort_object1 arsort_object2 arsort_variation10 arsort_variation4 arsort_variation5
         arsort_variation6 arsort_variation7 arsort_variation8 arsort_variation9 arsort_variation_escape_sequences
         asort_basic asort_stability asort_variation10 asort_variation4 asort_variation6 asort_variation7
