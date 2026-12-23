@@ -512,6 +512,17 @@ if __name__ == '__main__':
                  'substr_count("a","",2)', 'substr_count("a","a",1,PHP_INT_MAX)',
                  'substr_count("a","a",1,PHP_INT_MIN)']:
         diagnostics(call, f'<?php {call};'.encode(), 255)
+    diagnostics('legacy interpolation warns before execution', br'''<?php
+        echo 'start'; $s=['key'=>'yes']; $x='test'; echo "${x}z${s['key']}\${x}";
+        echo <<<TXT
+        ${x}
+        TXT;
+        ''')
+    diagnostics('word boundaries use the previous output byte', br'''<?php
+        foreach(['a','A','a..e','z..a','..',"\0"] as $sep) {
+            var_dump(ucwords(separators:$sep,string:"aaaa abcdaef\0b"));
+        }
+        var_dump(ucwords('', '..'),array_map(ucfirst(...),['abc','bcd']));''')
     diagnostics('byte transforms', br'''<?php
         foreach (['',"a\0\xffbc",'abcdef'] as $s) {
             foreach ([1,2,3,PHP_INT_MAX] as $width) {
@@ -523,6 +534,7 @@ if __name__ == '__main__':
         var_dump(trim("\0\v\fX\f\v\0"),trim('.za.X.az.','z..a'),chop('.a.','..'));
         foreach (range(0,255) as $i) {
             $s=chr($i).'!'.chr($i);
+            var_dump(lcfirst($s),ucfirst($s),ucwords($s.'abc'),str_rot13($s));
             var_dump(ltrim($s,"\0..\x7f"),rtrim($s,"\x80..\xff"),trim($s));
         }''')
     for call in ['str_repeat(123,-1)', 'str_split("",0)', 'chunk_split("x",PHP_INT_MIN)',

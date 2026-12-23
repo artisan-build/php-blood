@@ -43,12 +43,19 @@ priv fn quoted_tokens(source: str, start: u64, quote: u8, first: u64, mut tokens
         else if quote != 39 && interpolation_at(source, i) {
             let name = if b == '{' { i+1 } else { i }
             if name+1 == source.len() { i = source.len(); break }
-            if source.byte(name+1) == '{' || source.byte(name+1) >= 128 { fail std.Malformed { at: line } }
-            if !std.text.is_ascii_alpha(source.byte(name+1)) && source.byte(name+1) != '_' { i += 1; continue }
+            let legacy = b == 36 && source.byte(name+1) == '{'
+            if legacy { name += 1 }
+            if name+1 >= source.len() || source.byte(name+1) >= 128 { fail std.Malformed { at: line } }
+            if !std.text.is_ascii_alpha(source.byte(name+1)) && source.byte(name+1) != '_' {
+                if legacy || source.byte(name+1) == '{' { fail std.Malformed { at: line } }
+                i += 1
+                continue
+            }
             if segment == start { tokens.push(Token { text: "(", line: first }) }
             tokens.push(Token { text: string_segment(source[segment..i], doc), line })
             tokens.push(Token { text: ".", line })
-            i = interpolated_path(source, name, b == '{', line, mut tokens)?
+            if legacy { tokens.push(Token { text: "$${", line }) }
+            i = interpolated_path(source, name, legacy || b == '{', line, mut tokens)?
             tokens.push(Token { text: ".", line })
             segment = i
             continue
@@ -70,8 +77,11 @@ priv fn quoted_tokens(source: str, start: u64, quote: u8, first: u64, mut tokens
 priv fn interpolated_path(s: str, start: u64, braced: bool, line: u64, mut tokens: Vec<Token>) -> u64 fails { std.Malformed } {
     let i = start+1
     while i < s.len() && (std.text.is_ascii_alnum(s.byte(i)) || s.byte(i) == '_') { i += 1 }
-    tokens.push(Token { text: s[start..i].clone(), line })
+    let legacy = s.byte(start) == '{'
+    let name = if legacy { "$$${s[start+1..i]}" } else { s[start..i].clone() }
+    tokens.push(Token { text: move name, line })
     while i < s.len() {
+        if legacy && s.byte(i) != '[' { break }
         if s.byte(i) == '-' && i+2 < s.len() && s.byte(i+1) == '>' && (std.text.is_ascii_alpha(s.byte(i+2)) || s.byte(i+2) == '_') {
             tokens.push(Token { text: "->", line })
             i += 2

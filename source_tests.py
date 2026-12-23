@@ -695,6 +695,8 @@ if __name__ == '__main__':
         strings/implode_error strings/join_basic strings/join_error
         strings/chop_variation5 strings/ltrim_basic strings/rtrim_basic strings/trim strings/trim_basic
         strings/str_split_basic strings/str_split_variation6 strings/str_split_variation7
+        strings/str_rot13_basic strings/ucwords_basic strings/ucwords_variation2
+        strings/ucwords_variation3 strings/ucwords_variation4
         strings/bin2hex strings/bin2hex_basic strings/str_increment_basic strings/str_increment_errors
         strings/str_decrement_basic strings/str_decrement_errors strings/str_decrement_underflow
         array/array_first_last_errors array/current_basic array/current_variation3 array/current_variation4

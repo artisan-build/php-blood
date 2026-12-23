@@ -1,7 +1,8 @@
 namespace php_blood
 
 priv fn byte_transform(op: str) -> bool {
-    op == "str_split" || op == "chunk_split" || op == "strrev" || op == "str_repeat" || op == "str_pad" || trimming(op)
+    op == "str_split" || op == "chunk_split" || op == "strrev" || op == "str_repeat" || op == "str_pad" || trimming(op) ||
+        op == "lcfirst" || op == "ucfirst" || op == "ucwords" || op == "str_rot13"
 }
 
 priv fn trimming(op: str) -> bool {
@@ -33,6 +34,33 @@ priv fn character_mask(op: str, chars: Vec<u8>, mut out: Output) -> Vec<bool> {
 
 priv fn transform_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(text) = args[0] else { assert false; return .Null }
+    if op == "lcfirst" || op == "ucfirst" || op == "ucwords" {
+        if text.is_empty() { return .Binary([]) }
+        let result = text.clone()
+        if op == "lcfirst" {
+            if result[0] >= 'A' && result[0] <= 'Z' { result[0] += 32 }
+        } else {
+            if result[0] >= 'a' && result[0] <= 'z' { result[0] -= 32 }
+            if op == "ucwords" {
+                let chars: Vec<u8> = if args.len() == 2 && args[1] is .Binary(b) { b.clone() } else { [9, 10, 11, 12, 13, 32] }
+                let mask = character_mask(op, chars, mut out)
+                // Each boundary depends on the previous byte after capitalization.
+                for i in 1..result.len() {
+                    if mask[result[i-1].to_u64()] && result[i] >= 'a' && result[i] <= 'z' { result[i] -= 32 }
+                }
+            }
+        }
+        return .Binary(move result)
+    }
+    if op == "str_rot13" {
+        let result = text.clone()
+        for i in 0..result.len() {
+            let c = result[i]
+            if (c >= 'a' && c <= 'm') || (c >= 'A' && c <= 'M') { result[i] += 13 }
+            else if (c >= 'n' && c <= 'z') || (c >= 'N' && c <= 'Z') { result[i] -= 13 }
+        }
+        return .Binary(move result)
+    }
     if trimming(op) {
         let chars: Vec<u8> = if args.len() == 2 && args[1] is .Binary(b) { b.clone() } else { [0, 9, 10, 11, 13, 32] }
         let mask = character_mask(op, chars, mut out)
