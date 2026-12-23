@@ -21,6 +21,19 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('reflection exposes the sole surviving reference and copies value captures', b'''<?php
+        $x=2;$y=3;$f=function()use(&$x,$y){return [$x,$y];};unset($x,$y);var_dump($f);
+        $r=new ReflectionFunction($f);$vars=$r->getClosureUsedVariables();$vars['x']=9;$vars['y']=8;
+        var_dump($f(),$r->getClosure()===$f);''')
+    compare_source('a reflector retains its closure until released or collected', b'''<?php
+        $f=fn()=>1;$w=WeakReference::create($f);$r=new ReflectionFunction($f);unset($f);
+        var_dump($w->get()===$r->getClosure());unset($r);var_dump($w->get());
+        $f=function()use(&$r){};$r=new ReflectionFunction($f);$w=WeakReference::create($f);
+        unset($r,$f);var_dump(gc_collect_cycles(),$w->get());''')
+    compare_source('named functions create fresh closures and expose their signatures', b'''<?php
+        function Demo(int $x,$y=1,...$z):?int{return $x;}$r=new ReflectionFunction('demo');
+        var_dump($r->getClosure()===$r->getClosure(),$r->name,$r->getNumberOfRequiredParameters(),
+            $r->getNumberOfParameters(),(string)$r->getReturnType());''')
     locals_php = ''.join(f'$x{i}={i};' for i in range(51))
     compare_source('full local frame keeps receiver, closure and dynamic variables separate',
                    ('''<?php class A {public $v=99;function run(){return function(){''' + locals_php + '''

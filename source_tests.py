@@ -670,6 +670,9 @@ if __name__ == '__main__':
                  'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321', 'gh16135']:
         compare_source('output '+case, *fixture_parts(output / (case+'.phpt')))
     reflection = root.parents[1] / 'ext/reflection/tests'
+    for case in ['construct.001', 'getClosureThis', 'getClosureUsedVariables', 'getClosure_basic',
+                 'getNamespaceName', 'isAnonymous', 'isClosure_basic', 'isGenerator_basic', 'isVariadic_basic']:
+        compare_source('ReflectionFunction '+case, *fixture_parts(reflection / ('ReflectionFunction_'+case+'.phpt')))
     compare_source('reflection traits003', *fixture_parts(reflection / 'traits003.phpt'))
     compare_source('reflection enum case', *fixture_parts(reflection / 'ReflectionClassConstant_isEnumCase.phpt'))
     for case in ['static_properties_002', 'static_properties_with_typed_class_constants1']:

@@ -1,0 +1,90 @@
+namespace php_blood
+
+priv fn signature_metadata(mut h: Heap, code: Vec<Instruction>, target: u64, owner: str, method: str, mut out: Output) -> Value {
+    let w = code[target].words
+    let end = code[target].target
+    match method {
+        "isdeprecated" => .Bool(target+1 < code.len() && code[target+1].words[0] == "deprecated"),
+        "isgenerator" => .Bool(end > target+1 && code[end-1].words[0] == "generator"),
+        "isinternal" => .Bool(false), "isuserdefined" => .Bool(true),
+        "getfilename" => .Binary(std.bytes.of_str("Standard input code")),
+        "getstartline" => .Int(code[target].line.to_i64()),
+        "returnsreference" => .Bool(returns_reference(code, target)), "isvariadic" => .Bool(variadic(w)),
+        "hasreturntype" => .Bool(!w[3].is_empty()),
+        "getreturntype" => type_reflector(mut h, code, owner, w[3]),
+        "getnumberofparameters" => .Int(((w.len()-4)/3).to_i64()),
+        "getnumberofrequiredparameters" => {
+            let count: i64 = 0
+            for i in 0..(w.len()-4)/3 { if w[5+i*3].is_empty() { count = (i+1).to_i64() } }
+            .Int(count)
+        },
+        _ => { out.unsupported = true; .Null },
+    }
+}
+
+priv fn construct_function(mut h: Heap, code: Vec<Instruction>, id: u64, mut args: Vec<Value>, mut out: Output) {
+    if args.len() != 1 {
+        out.fatal = "ArgumentCountError: ReflectionFunction::__construct() expects exactly 1 argument, ${args.len()} given"
+        return
+    }
+    let closure = if args[0] is .Object(obj) { h.tables[obj].closure is .Some(_) } else { false }
+    if !closure {
+        let value = if args[0] == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: ReflectionFunction::__construct(): Passing null to parameter #1 ($$function) of type Closure|string is deprecated")
+            Value.Binary([])
+        } else { declared_value(mut h, args[0], "string", h.strict, mut out) }
+        if value == Value.Undefined {
+            out.fatal = "TypeError: ReflectionFunction::__construct(): Argument #1 ($$function) must be of type Closure|string, ${given_type(h, args[0])} given"
+            return
+        }
+        args[0] = move value
+    }
+    let b = resolve_callable(h, code, args[0], mut out)
+    if !closure && (!out.fatal.is_empty() || binary_text(args[0]).contains("::")) {
+        out.fatal = "ReflectionException: Function ${binary_text(args[0])}() does not exist"
+        return
+    }
+    let name = closure_name(code, b)
+    if !b.literal && name.contains("::") { name = name.split("::")[1].clone() }
+    let prior = h.tables[id].reflected_closure
+    let cell = if closure { create(mut h, args[0].clone()) } else { 0 }
+    h.tables[id].reflected_closure = cell
+    release(mut h, prior)
+    h.tables[id].reflected_scope = b.target
+    set_detail(mut h, id, 0, .Binary(std.bytes.of_str(name)))
+}
+
+priv fn function_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
+    let name = binary_text(detail(h, id, 0))
+    let parts = name.split("\\")
+    let short = parts[parts.len()-1]
+    let cell = h.tables[id].reflected_closure
+    let target = h.tables[id].reflected_scope
+    let b = binding(target)
+    if cell != 0 && h.cells[cell].value is .Object(obj) {
+        if h.tables[obj].closure is .Some(saved) { b = saved.clone() }
+    } else if target == code.len() { b.builtin = name.clone() }
+    match method {
+        "getname" => .Binary(std.bytes.of_str(name)), "getshortname" => .Binary(std.bytes.of_str(short)),
+        "innamespace" => .Bool(parts.len() > 1),
+        "getnamespacename" => if parts.len() == 1 { .Binary([]) } else { .Binary(std.bytes.of_str(name[..name.len()-short.len()-1])) },
+        "isclosure" => .Bool(cell != 0), "isanonymous" => .Bool(b.literal),
+        "isstatic" => .Bool(b.unbound || (target < code.len() && code[target].words[0] == "static_method")),
+        "getclosure" => if cell != 0 { h.cells[cell].value.clone() } else { closure_object(mut h, move b) },
+        "getclosurethis" => b.receiver.clone(),
+        "getclosurescopeclass" | "getclosurecalledclass" => {
+            let owner = if method == "getclosurescopeclass" { b.scope.clone() } else { b.called.clone() }
+            if owner.is_empty() { .Null } else { class_reflector(mut h, .Binary(std.bytes.of_str(owner))) }
+        },
+        "getclosureusedvariables" => {
+            let vars = allocate(mut h)
+            if b.literal && h.cells[cell].value is .Object(obj) { captured_variables(mut h, obj, b, vars, true) }
+            .Array(vars)
+        },
+        "isinternal" => .Bool(target == code.len()), "isuserdefined" => .Bool(target < code.len()),
+        _ => {
+            if target == code.len() { out.unsupported = true; return .Null }
+            signature_metadata(mut h, code, target, b.scope, method, mut out)
+        },
+    }
+}
