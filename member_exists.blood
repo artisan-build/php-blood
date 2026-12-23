@@ -115,8 +115,7 @@ priv fn class_methods(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out:
             methods.push(move name)
         }
         if header[3] == "enum" {
-            methods.push("cases")
-            if !code[at+1].words[2].is_empty() { methods.push("from"); methods.push("tryFrom") }
+            for name in enum_methods(code, header[1]) { methods.push(name.clone()) }
         }
     }
     let inherited = internal_methods(internal)
@@ -138,6 +137,21 @@ priv fn class_methods(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out:
 priv fn internal_methods(owner: str) -> Vec<str> {
     if collection_interface(owner) { return collection_methods(owner) }
     match std.text.ascii_lower_str(owner) {
+        "propertyhooktype" => ["cases", "from", "tryFrom"],
+        "reflectionenum" | "reflectionenumunitcase" | "reflectionenumbackedcase" => {
+            let methods: Vec<str> = ["__construct"]
+            let parent = "ReflectionClassConstant"
+            if std.text.eq_ignore_ascii_case(owner, "ReflectionEnum") {
+                parent = "ReflectionClass"
+                for name in ["hasCase", "getCase", "getCases", "isBacked", "getBackingType"] { methods.push(name.clone()) }
+            } else {
+                if std.text.eq_ignore_ascii_case(owner, "ReflectionEnumBackedCase") { methods.push("getBackingValue") }
+                methods.push("getEnum")
+                methods.push("getValue")
+            }
+            for name in internal_methods(parent) { if !methods.contains(name) { methods.push(name.clone()) } }
+            methods
+        },
         "unitenum" => ["cases"], "backedenum" => ["from", "tryFrom", "cases"], "stringable" => ["__toString"],
         "throwable" => ["getMessage", "getCode", "getFile", "getLine", "getTrace", "getPrevious", "getTraceAsString", "__toString"],
         "closure" => ["bind", "bindTo", "call", "fromCallable", "getCurrent"],

@@ -393,7 +393,7 @@ enum/backed-cases-int enum/backed-cases-string enum/backed-duplicate-int
 enum/backed-duplicate-string enum/backed-from-invalid-int enum/backed-from-invalid-string
 enum/backed-from-invalid-type enum/backed-from enum/backed-implements-multiple
 enum/backed-implements enum/backed-int enum/backed-mismatch enum/backed-negative-int
-enum/backed-string enum/backed-tryFrom enum/basic-methods enum/comparison enum/value-property-type
+enum/backed-string enum/backed-tryFrom enum/backed-tryFrom-casing enum/basic-methods enum/comparison enum/value-property-type
 enum/constant-aliases enum/constants enum/default-parameter enum/empty-from
 enum/enum-as-constant enum/enum-in-constant enum/enum-in-static-var enum/gh16954 enum/gh7821
 enum/gh8176 enum/gh8418 enum/implements enum/instanceof enum/keyword-whitespace enum/no-clone

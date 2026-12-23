@@ -37,6 +37,17 @@ priv fn method_reflector(mut h: Heap, code: Vec<Instruction>, at: u64, scope: st
     value
 }
 
+priv fn enum_methods(code: Vec<Instruction>, owner: str) -> Vec<str> {
+    if owner == "UnitEnum" || owner == "BackedEnum" || owner == "PropertyHookType" { return internal_methods(owner) }
+    let at = class_at(code, owner)
+    if at == code.len() || code[at].words[3] != "enum" { return [] }
+    if code[at+1].words[2].is_empty() { ["cases"] } else { ["cases", "from", "tryFrom"] }
+}
+
+priv fn enum_method_owner(owner: str, name: str) -> str {
+    if owner == "BackedEnum" && name == "cases" { "UnitEnum" } else { owner.clone() }
+}
+
 priv fn reflected_methods(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, mut args: Vec<Value>, mut out: Output) -> Value {
     let many = label == "getMethods"
     let ctor = label == "getConstructor"
@@ -44,7 +55,8 @@ priv fn reflected_methods(mut h: Heap, code: Vec<Instruction>, owner: str, label
     if !out.fatal.is_empty() { return .Null }
     let key = binary_text(selector)
     let mask = if selector is .Int(n) { n } else { 0 }
-    if class_at(code, owner) == code.len() && owner != "stdClass" { out.unsupported = true; return .Null }
+    let synthetic = enum_methods(code, owner)
+    if class_at(code, owner) == code.len() && owner != "stdClass" && synthetic.is_empty() { out.unsupported = true; return .Null }
     let result = if many { allocate(mut h) } else { 0 }
     let seen: Vec<str> = []
     for at in method_declarations(h, code, owner) {
@@ -63,6 +75,16 @@ priv fn reflected_methods(mut h: Heap, code: Vec<Instruction>, owner: str, label
         let value = method_reflector(mut h, code, at, owner)
         let cell = create(mut h, move value)
         append_dense(mut h, result, cell)
+    }
+    for name in synthetic {
+        if !many && !std.text.eq_ignore_ascii_case(name, key) { continue }
+        let flags: i64 = if owner == "BackedEnum" || owner == "UnitEnum" { 81 } else { 17 }
+        if many && (mask & flags) == 0 { continue }
+        let value = reflector(mut h, "ReflectionMethod", .Binary(std.bytes.of_str(name)), enum_method_owner(owner, name))
+        if value is .Object(id) { h.tables[id].attribute_scope = owner.clone() }
+        if !many { return value }
+        let c = create(mut h, move value)
+        append_dense(mut h, result, c)
     }
     if many { return .Array(result) }
     if !ctor { out.fatal = "ReflectionException: Method $owner::$key() does not exist" }
@@ -150,7 +172,18 @@ priv fn construct_method(mut h: Heap, code: Vec<Instruction>, id: u64, mut args:
         } else { out.fatal = "ReflectionException: Method $owner::$key() does not exist" }
         return
     }
-    if class_at(code, owner) == code.len() && owner != "stdClass" { out.unsupported = true; return }
+    let synthetic = enum_methods(code, owner)
+    for name in synthetic {
+        if !std.text.eq_ignore_ascii_case(name, key) { continue }
+        share_reflected_closure(mut h, id, 0)
+        h.tables[id].invoke_snapshot = false
+        h.tables[id].reflected_scope = code.len()
+        h.tables[id].attribute_scope = owner.clone()
+        set_detail(mut h, id, 0, .Binary(std.bytes.of_str(name)))
+        set_detail(mut h, id, 1, .Binary(std.bytes.of_str(enum_method_owner(owner, name))))
+        return
+    }
+    if class_at(code, owner) == code.len() && owner != "stdClass" && synthetic.is_empty() { out.unsupported = true; return }
     for at in method_declarations(h, code, owner) {
         let pair = code[at].words[1].split("::")
         if !std.text.eq_ignore_ascii_case(pair[1], key) { continue }
@@ -173,7 +206,21 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
     let target = code.len()
     let prototype = code.len()
     let flags: i64 = 0
-    if scope < code.len() && (code[scope].words[0] == "hook" || code[scope].words[0] == "abstract_hook") {
+    if cell == 0 && enum_methods(code, owner).contains(name) {
+        let contract = owner == "UnitEnum" || owner == "BackedEnum"
+        flags = if contract { 81 } else { 17 }
+        match method {
+            "isinternal" | "hasreturntype" => return .Bool(true),
+            "isuserdefined" | "getfilename" | "getstartline" | "getendline" | "isgenerator" | "isdeprecated" | "isvariadic" | "returnsreference" => return .Bool(false),
+            "getnumberofparameters" | "getnumberofrequiredparameters" => return .Int(if name == "cases" { 0 } else { 1 }),
+            "getreturntype" => return type_reflector(mut h, code, owner, match name { "cases" => "array", "from" => "static", _ => "?static" }),
+            "getextensionname" => return if contract { .Binary(std.bytes.of_str("Core")) } else if owner == "PropertyHookType" { .Binary(std.bytes.of_str("Reflection")) } else { .Bool(false) },
+            "getstaticvariables" => return .Array(allocate(mut h)),
+            "hasprototype" => return .Bool(!contract),
+            "getprototype" => if !contract { return reflector(mut h, "ReflectionMethod", .Binary(std.bytes.of_str(name)), if name == "cases" { "UnitEnum" } else { "BackedEnum" }) },
+            _ => {},
+        }
+    } else if scope < code.len() && (code[scope].words[0] == "hook" || code[scope].words[0] == "abstract_hook") {
         target = scope
         flags = 1
         for field in property_members(h, code, owner) {
@@ -218,7 +265,7 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
     }
     match method {
         "getname" | "getshortname" => .Binary(std.bytes.of_str(name)),
-        "getdeclaringclass" => class_reflector(mut h, .Binary(std.bytes.of_str(owner))),
+        "getdeclaringclass" => declaring_reflector(mut h, code, owner),
         "getmodifiers" => .Int(flags),
         "ispublic" => .Bool((flags & 1) != 0), "isprotected" => .Bool((flags & 2) != 0), "isprivate" => .Bool((flags & 4) != 0),
         "isstatic" => .Bool((flags & 16) != 0), "isfinal" => .Bool((flags & 32) != 0), "isabstract" => .Bool((flags & 64) != 0),
@@ -227,7 +274,8 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
         "hasprototype" => .Bool(prototype != code.len()),
         "getprototype" => {
             if prototype < code.len() { return method_reflector(mut h, code, prototype, code[prototype].words[1].split("::")[0]) }
-            let lookup = if scope < code.len() && code[scope].words[0] == "class" { code[scope].words[1].clone() } else { owner.clone() }
+            let lookup = if target == code.len() && !h.tables[id].attribute_scope.is_empty() { h.tables[id].attribute_scope.clone() }
+                else if scope < code.len() && code[scope].words[0] == "class" { code[scope].words[1].clone() } else { owner.clone() }
             out.fatal = "ReflectionException: Method $lookup::$name does not have a prototype"
             .Null
         },
@@ -244,7 +292,7 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
                     static_variables(mut h, code, 0, b, vars, mut out)
                     .Array(vars)
                 },
-                _ => signature_metadata(mut h, code, target, owner, method, mut out),
+                _ => if target == code.len() { out.unsupported = true; .Null } else { signature_metadata(mut h, code, target, owner, method, mut out) },
             }
         },
     }

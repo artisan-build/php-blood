@@ -1147,6 +1147,11 @@ if __name__ == '__main__':
         foreach((new ReflectionClass('A'))->getProperties() as $p){$t=$p->getType();
             var_dump((string)$t,$t->allowsNull());
             if($t instanceof ReflectionUnionType)foreach($t->getTypes() as $arm)var_dump($arm,(string)$arm);}''')
+    compare_source('enum methods report internal prototypes and an enum declaring class', b'''<?php
+        enum E:int{case A=1; function f(){}}
+        foreach((new ReflectionClass(E::class))->getMethods() as $m){
+            var_dump($m->name,$m->getModifiers(),$m->isInternal(),$m->getDeclaringClass(),(string)$m->getReturnType());
+            if($m->hasPrototype())var_dump($m->getPrototype());}''')
     compare_source('reflection reads duplicate backing values without validating the lookup map', b'''<?php
         enum E:int{case A=1;case B=1;}
         foreach((new ReflectionEnum(E::class))->getCases() as $c)var_dump($c->getBackingValue());
