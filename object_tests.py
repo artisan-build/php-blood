@@ -7,6 +7,16 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    diagnostics('custom restoration beats wakeup and preserves self identity', b'''<?php
+        class A {function __wakeup(){echo 'wrong';}
+            function __unserialize(array $data){var_dump($this===$data['x']);}}
+        var_dump(unserialize('O:1:"A":1:{s:1:"x";r:1;}'));''')
+    diagnostics('a missing closing brace still schedules a complete payload', b'''<?php
+        class A {function __unserialize(array $data){var_dump($data);}}
+        var_dump(unserialize('O:1:"A":1:{s:1:"x";i:5;'));''')
+    diagnostics('a throwing wakeup suppresses the remaining hooks and destructors', b'''<?php
+        class A {function __destruct(){echo 'D';}function __wakeup(){echo 'H';throw new Exception('x');}}
+        try{unserialize('a:2:{i:0;O:1:"A":0:{}i:1;O:1:"A":0:{}}');}catch(Exception $e){echo $e;}''')
     diagnostics('a filtered object keeps private bytes but blocks property access', b'''<?php
         class A {private $x=1; protected $y=2; public $z=3;}
         $a=unserialize(serialize(new A),['allowed_classes'=>false]);

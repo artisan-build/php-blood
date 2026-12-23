@@ -1,8 +1,8 @@
 namespace php_blood
 
 @derive(Copy)
-priv struct DecodeFrame { table: u64, remaining: u64, parent: SourceProperty }
-priv struct Decoder { at: u64, count: u64, limit: u64, filter: Value, stack: Vec<DecodeFrame>, refs: Vec<SourceProperty>, displaced: Vec<u64> }
+priv struct DecodeFrame { table: u64, remaining: u64, parent: SourceProperty, receiver: Option<u64>, payload: u64 }
+priv struct Decoder { at: u64, count: u64, limit: u64, filter: Value, stack: Vec<DecodeFrame>, refs: Vec<SourceProperty>, displaced: Vec<u64>, hooks: Vec<u64> }
 
 // A malformed token normally reports its start. Once PHP recognizes a string
 // header it reports the failing byte, or the length field for a short body.
@@ -184,7 +184,7 @@ priv fn decode_object(mut h: Heap, code: Vec<Instruction>, name: str, filter: Va
             return .Null
         }
     }
-    if custom || spl_array(owner) || implementation(code, owner, "__unserialize") < code.len() || implementation(code, owner, "__wakeup") < code.len() { out.unsupported = true; return .Null }
+    if custom || spl_array(owner) { out.unsupported = true; return .Null }
     let result = instantiate(mut h, code, owner, mut out)
     if result is .Object(id) {
         let target = implementation(code, owner, "__destruct")
@@ -256,7 +256,20 @@ priv fn decode_tree(mut h: Heap, code: Vec<Instruction>, data: Vec<u8>, root: u6
                     let .Object(obj) = value else { return false }
                     obj
                 }
-                d.stack.push(DecodeFrame { table: id, remaining: d.count, parent: SourceProperty { table, index } })
+                let receiver: Option<u64> = .None
+                let payload: u64 = 0
+                if value is .Object(obj) {
+                    let name = h.tables[obj].lineage[0].clone()
+                    // References still point at the instance, even when the
+                    // serialized entries belong to a separate argument array.
+                    if implementation(code, name, "__unserialize") < code.len() {
+                        id = allocate(mut h)
+                        payload = create(mut h, .Array(id))
+                        receiver = .Some(obj)
+                    } else if implementation(code, name, "__wakeup") < code.len() { receiver = .Some(obj) }
+                    if receiver is .Some(_) { h.tables[obj].finalized = true }
+                }
+                d.stack.push(DecodeFrame { table: id, remaining: d.count, parent: SourceProperty { table, index }, receiver, payload })
             }
             cell = create(mut h, move value)
             d.refs.push(SourceProperty { table, index })
@@ -277,9 +290,15 @@ priv fn decode_tree(mut h: Heap, code: Vec<Instruction>, data: Vec<u8>, root: u6
             h.tables[table].entries[index].cell = cell
         }
         while !d.stack.is_empty() && d.stack[d.stack.len()-1].remaining == 0 {
+            let finished = d.stack.pop() catch { std.NotFound => { assert false; return false } }
+            // PHP queues the hook after the last value, before checking '}'.
+            if finished.receiver is .Some(obj) {
+                let pin = create(mut h, .Object(obj))
+                d.hooks.push(pin)
+                d.hooks.push(finished.payload)
+            }
             if d.at == data.len() || data[d.at] != '}' { return false }
             d.at += 1
-            let finished = d.stack.pop() catch { std.NotFound => { assert false; return false } }
             let parent = finished.parent
             if h.tables[parent.table].handle != 0 {
                 let dst = Place.Item { table: parent.table, index: parent.index }
@@ -331,7 +350,7 @@ priv fn valid_class_filter(h: Heap, option: Value, mut out: Output) -> bool {
     true
 }
 
-priv fn unserialize_value(mut h: Heap, code: Vec<Instruction>, args: Vec<Value>, mut out: Output) -> Value {
+priv fn unserialize_value(mut h: Heap, code: Vec<Instruction>, args: Vec<Value>, mut hooks: Vec<u64>, mut out: Output) -> Value {
     let .Binary(data) = args[0] else { assert false; return .Null }
     if data.is_empty() { return .Bool(false) }
     if data.len() > 1048576 { out.unsupported = true; return .Null }
@@ -356,10 +375,14 @@ priv fn unserialize_value(mut h: Heap, code: Vec<Instruction>, args: Vec<Value>,
             }
         }
     }
-    let d = Decoder { at: 0, count: 0, limit, filter: move allowed, stack: [], refs: [], displaced: [] }
+    let d = Decoder { at: 0, count: 0, limit, filter: move allowed, stack: [], refs: [], displaced: [], hooks: [] }
     let root = allocate(mut h)
     insert(mut h, root, .Int(0), 0)
     let ok = decode_tree(mut h, code, data, root, mut d, mut out)
+    for frame in d.stack { release(mut h, frame.payload) }
+    if !out.fatal.is_empty() || out.unsupported {
+        for c in d.hooks { release(mut h, c) }
+    } else { hooks = move d.hooks }
     for c in d.displaced { release(mut h, c) }
     let cell = h.tables[root].entries[0].cell
     h.tables[root].entries = []
@@ -379,4 +402,28 @@ priv fn unserialize_value(mut h: Heap, code: Vec<Instruction>, args: Vec<Value>,
     }
     release(mut h, cell)
     move result
+}
+
+// Each completed object contributes a receiver and an optional argument in
+// closing-brace order. Keep them in the result temporary across PHP frames.
+priv fn restore_next(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, move inputs: Vec<Value>, cursor: u64, mut out: Output) -> u64 {
+    let .Array(roots) = h.cells[h.vars[variable(dst)]].value else { assert false; return pc }
+    if cursor > 1 {
+        let .Object(done) = detail(h, roots, cursor-2) else { assert false; return pc }
+        // An incomplete object or one whose hook threw must skip destruction.
+        h.tables[done].finalized = false
+        bind(mut h, .Item { table: roots, index: cursor-2 }, 0)
+        bind(mut h, .Item { table: roots, index: cursor-1 }, 0)
+    }
+    if cursor == h.tables[roots].entries.len() {
+        let result = detail(h, roots, 0)
+        write_slot(mut h, dst, move result, mut out)
+        return pc+1
+    }
+    let .Object(id) = detail(h, roots, cursor) else { assert false; return pc }
+    let name = h.tables[id].lineage[0].clone()
+    let args: Vec<Value> = []
+    if h.tables[roots].entries[cursor+1].cell != 0 { args.push(detail(h, roots, cursor+1)) }
+    let target = implementation(code, name, if args.is_empty() { "__wakeup" } else { "__unserialize" })
+    hook_frame(mut h, code, pc, target, .Object(id), name, .Restore { dst: dst.clone(), inputs: move inputs, cursor: cursor+2 }, move args, mut out)
 }

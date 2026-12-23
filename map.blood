@@ -154,8 +154,16 @@ priv fn map_builtin(mut h: Heap, code: Vec<Instruction>, pc: u64, name: str, mut
         h.strict = false
         let pending = count
         let join = empty_join()
+        let hooks: Vec<u64> = []
         result = if math_builtin(name) { math_call(mut h, name, inputs, mut out) }
-            else { window_result(mut h, code, name, mut inputs, false, mut pending, mut join, mut out) }
+            else { window_result(mut h, code, name, mut inputs, false, mut pending, mut join, mut hooks, mut out) }
+        if !hooks.is_empty() {
+            let saved = create(mut h, move result)
+            for c in hooks { release(mut h, c) }
+            release(mut h, saved)
+            result = .Null
+            out.unsupported = true
+        }
         if name == "print_r" && out.fatal.is_empty() {
             result = inspect_value(mut h, code, inputs[0], false, result == Value.Bool(true), mut out)
         }
