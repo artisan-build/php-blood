@@ -1,5 +1,21 @@
 namespace php_blood
 
+priv fn base_string(op: str) -> bool { op == "decbin" || op == "decoct" || op == "dechex" }
+
+priv fn render_bits(op: str, n: i64) -> Value {
+    let width: i64 = if op == "decbin" { 1 } else if op == "decoct" { 3 } else { 4 }
+    let bytes: Vec<u8> = []
+    let shift = 63/width*width
+    while shift >= 0 {
+        // Octal's first digit holds just the sign bit on a 64-bit build.
+        let mask: i64 = if shift == 63 { 1 } else { (1 << width)-1 }
+        let digit = (n >> shift) & mask
+        if digit != 0 || !bytes.is_empty() || shift == 0 { bytes.push("0123456789abcdef".byte(digit.to_u64())) }
+        shift -= width
+    }
+    .Binary(move bytes)
+}
+
 priv fn byte_conversion(mut h: Heap, name: str, arg: Value, mut out: Output) -> Value {
     let param = if name == "chr" { "$$codepoint" } else { "$$character" }
     let kind = if name == "chr" { "int" } else { "string" }
