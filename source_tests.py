@@ -263,7 +263,8 @@ first_class_callable/first_class_callable_optimization first_class_callable/gh18
 closures/closure_004 ternary_operator_basic ternary_associativity
 match/001 match/002 match/003 match/004 match/005 match/008 match/011 match/012
 match/017 match/023 match/024 match/039 match/040 match/041 match/043 match/044
-coalesce/bug69889 coalesce/bug81684
+coalesce/bug69889 coalesce/bug81684 coalesce/coalesce_assign_optimization
+coalesce/assign_coalesce_001 coalesce/assign_coalesce_002 coalesce/assign_coalesce_003 coalesce/assign_coalesce_008
 list/bug27598 list/bug40899 list/bug65969 list/bug72395 list/destruct_null
 list/gh11320_1 list/gh11320_2 list/list_001 list/list_002 list/list_004 list/list_keyed
 list/list_keyed_evaluation_order_2 list/list_keyed_trailing_comma list/list_mixed_nested_keyed_unkeyed

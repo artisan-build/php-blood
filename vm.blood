@@ -506,6 +506,7 @@ priv fn returned_cell(mut h: Heap, code: Vec<Instruction>, src: str, pending: bo
         if (op == "invoke" || op == "call" || op == "callable") && caller+1 < code.len() {
             let next = code[caller+1].words
             assigned = (next[0] == "ref" || next[0] == "send_result" || next[0] == "dynamic_arg" || (next[0] == "spread_args" && !next[5].is_empty())) && next[2] == code[caller].words[2]
+            if op == "invoke" && code[caller].target > caller { assigned = true }
         }
         if cell != 0 {
             if result_value != value { assign(mut h, cell, result_value.clone()) }
@@ -1209,6 +1210,11 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         }
         else if op == "not_null" {
             if read_value(h, ins.words[1], mut out) != Value.Null { next = ins.target }
+        }
+        else if op == "overloaded" {
+            if h.cells[h.vars[variable(ins.words[1])]].value is .Object(id) && inherits(h.tables[id], "ArrayAccess") {
+                next = ins.target
+            }
         }
         else if op == "when" || op == "unless" {
             let v = read_value(h, ins.words[1], mut out)

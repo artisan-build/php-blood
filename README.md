@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,045 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,053 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,280 Zend programs, 322 standard extension tests (184 array, 101 string, four object, thirteen general functions, five math, three versioning and twelve serialization tests), nine SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 765 [selected Zend programs](formatted_cases.txt), 99 standard extension tests, five SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Literal tests](source_tests.py) compare 1,285 Zend programs, 322 standard extension tests (184 array, 101 string, four object, thirteen general functions, five math, three versioning and twelve serialization tests), nine SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 768 [selected Zend programs](formatted_cases.txt), 99 standard extension tests, five SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
@@ -97,7 +97,7 @@ Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones 
 
 To reproduce a tracker row, run `python3 source_tests.py` with its flag. Each file gets one verdict across `EXPECT`, `EXPECTF` and `EXPECTREGEX`. A match requires exact stdout, stderr and status in both diagnostic modes. A Blood failure includes unsupported PHP, a mismatch, a timeout or a crash. Excluded files need unsupported PHPT sections or settings. CLI disagreements include unstable PHP output and expectations PHP cannot reproduce on stdin.
 
-Across these nine directories, 828 of 1,182 files matched, 190 failed in Kin, 18 had unsupported sections and 146 had CLI disagreements. Of the 828 matches, 647 also run in the selected regression suite. These directories cover specific features, so their results do not predict compatibility across PHP.
+Across these ten directories, 838 of 1,195 files matched, 191 failed in Kin, 18 had unsupported sections and 148 had CLI disagreements. Of the 838 matches, 657 also run in the selected regression suite. These directories cover specific features, so their results do not predict compatibility across PHP.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
@@ -106,6 +106,7 @@ Across these nine directories, 828 of 1,182 files matched, 190 failed in Kin, 18
 | `--survey-closures` | 100 | 20 | 1 | 14 |
 | `--survey-named` | 25 | 7 | 0 | 1 |
 | `--survey-callables` | 46 | 10 | 0 | 9 |
+| `--survey-coalesce` | 10 | 1 | 0 | 2 |
 | `--survey-traits` | 137 | 28 | 3 | 48 |
 | `--survey-types` (includes unions, intersections and DNF) | 370 | 102 | 7 | 17 |
 | `--survey-coercion` | 41 | 8 | 3 | 20 |
@@ -134,7 +135,6 @@ The remaining rows are historical literal-only results. The same flags now surve
 | `--survey-offsets` | 1 | 1 | 10 | 8 |
 | `--survey-class-name` | 2 | 3 | 10 | 0 |
 | `--survey-match` | 18 | 2 | 13 | 2 |
-| `--survey-coalesce` | 2 | 5 | 6 | 0 |
 | `--survey-list` | 18 | 8 | 30 | 2 |
 | `--survey-nullsafe` | 19 | 2 | 26 | 0 |
 | `--survey-concat` | 4 | 3 | 6 | 1 |
@@ -424,7 +424,9 @@ When a function takes a reference, passing a [method that returns a reference](h
 
 Dynamic calls support user functions and selected forms of `call_user_func`, `strlen`, `count`, `strtolower` and `strtoupper`. A null receiver in a `?->` chain skips argument evaluation. Direct [closure dumps](closure_debug.blood) show parameters, captures, receivers and static locals. `is_callable` accepts `callable_name: $name` for closures and strings. Reflection, nested debug views, most internal callbacks, binding restrictions and invalid argument diagnostics remain incomplete.
 
-[Branch expressions](branches.blood) include strict `match`, grouped arms, `UnhandledMatchError`, ternaries, `??` and `??=` on simple paths. [Destructuring](destructure.blood) supports `list()` and `[]`, including nested keys and references in assignments and `foreach`. Computed keys, overloaded offsets and complex nullsafe chains remain incomplete.
+[Branch expressions](branches.blood) include strict `match`, grouped arms, `UnhandledMatchError`, ternaries, `??` and `??=`. In `A::$$s ??= ($s='b')`, PHP can check `$a` and write `$b` when `$s` starts as `'a'`. Braces alone keep the variable live. A function call inside the braces runs once and saves its result. Nested `ArrayAccess` writes fetch intermediate receivers again after the right side runs. Kin limits nested offset assignments with `??=` to 64 levels. The remaining coalesce survey failure uses `__DIR__`, which Kin does not resolve.
+
+[Destructuring](destructure.blood) supports `list()` and `[]`, including nested keys and references in assignments and `foreach`. Computed keys, overloaded offsets and complex nullsafe chains remain incomplete.
 
 PHP rejects writes through `?->` before execution, even inside `if (false)`. Passing the result to a reference parameter instead raises a catchable `Error` at the call. And [iterating by reference](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/nullsafe_operator/023.phpt) is legal: `foreach ($o?->items as &$v)` works on a copy of the array, but entries already shared by reference still point to their original cells.
 

@@ -15,6 +15,9 @@ priv fn key_operand(mut p: Parser) -> str fails { std.Malformed } {
         let name = name_of(mut p)?
         return if name == "this" { ":this" } else { ":$name$token" }
     }
+    if !peek(p).is_empty() && (std.text.is_ascii_alpha(peek(p).byte(0)) || peek(p).byte(0) == '_') {
+        return computed_key(mut p)?
+    }
     scalar(mut p)?
 }
 
@@ -139,7 +142,7 @@ priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { s
     if static_access(p) {
         let scope = static_scope(mut p, line)?
         expect(mut p, "::")?
-        let field = take_token(mut p)?
+        let field = static_field_name(mut p)?
         let root = temporary(mut p)
         let path = path_tail(mut p, root.clone())?
         if root == path { emit(mut p, line, ["static_access", move scope, move field, move action, dst.clone()]) }

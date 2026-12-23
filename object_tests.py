@@ -844,6 +844,19 @@ if __name__ == '__main__':
         $b=new Box;$f=fn()=>$b;$key='n';
         $b->get()->data[]=9;
         var_dump(pick($b)->$key+=2,$f()->n++,$b->get()->data[1]??=4,$b);''')
+    for key in ['$$s', '${$s}', '${pick($s)}']:
+        compare_source('static property name across ??= '+key, ('''<?php
+            function pick($s){echo $s;return $s;} class A{public static $a;public static $b;}
+            $s='a'; A::''' + key + ''' ??= ($s='b'); var_dump(A::$a,A::$b);
+            $r=&A::$$s;$r=42;var_dump(isset(A::$$s),A::$b);''').encode())
+    compare_source('coalesce through a method reference and separate copied arrays', b'''<?php
+        class A{public $x=[];function &get(){echo 'get';return $this->x;}}
+        $a=new A;$a->get()[0] ??= [1];$b=$a->x;$b[0][1] ??= 2;var_dump($a->x,$b);''')
+    diagnostics('append has no readable offset even in a dead branch', b'<?php if(false){$a[] ??= 1;}', 255)
+    diagnostics('missing static name warns twice', b'<?php class A{} A::$$missing ??= 1;', 255)
+    diagnostics('unset only warns for the intermediate null offset', b'''<?php
+        const K=null; $k=null; $a=[''=>[''=>1]];
+        unset($a[$k][K]);var_dump($a);unset($a[$k]);var_dump($a);''')
     diagnostics('static property errors use the declared spelling', b'''<?php
         class Example{} foreach(['eXAMPLE','stdclass','NoSuchClass'] as $class){
             try{echo $class::$missing;}catch(Error $e){echo $e->getMessage();}

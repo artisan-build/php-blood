@@ -14,10 +14,21 @@ priv fn static_scope(mut p: Parser, line: u64) -> str fails { std.Malformed } {
     ":$slot"
 }
 
+priv fn static_field_name(mut p: Parser) -> str fails { std.Malformed } {
+    if !accept(mut p, "$$") { return take_token(mut p)? }
+    let braced = accept(mut p, "{")
+    // Braces alone do not freeze a variable across the RHS of ??=.
+    let key = if is_variable(p) && (!braced || (p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "}")) {
+        key_operand(mut p)?
+    } else if braced { computed_key(mut p)? } else { fail std.Malformed { at: row(p) } }
+    if braced { expect(mut p, "}")? }
+    key
+}
+
 priv fn static_expression(mut p: Parser, line: u64, move prefix: str) -> str fails { std.Malformed } {
     let scope = static_scope(mut p, line)?
     expect(mut p, "::")?
-    let field = take_token(mut p)?
+    let field = static_field_name(mut p)?
     let dst = temporary(mut p)
     let path = path_tail(mut p, dst.clone())?
     if path != dst {
@@ -87,7 +98,8 @@ priv fn static_property(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
     let declaration = class_at(code, name)
     let canonical = if declaration < code.len() { code[declaration].words[1].clone() } else { internal_type(name) }
     if !canonical.is_empty() { name = canonical.clone() }
-    if w[3] == "unset" { out.fatal = "Error: Attempt to unset static property $name::${w[2]}"; return }
+    let field_name = if w[2].starts_with(":") { "$$${property_name(h, w[2], mut out)}" } else { w[2].clone() }
+    if w[3] == "unset" { out.fatal = "Error: Attempt to unset static property $name::$field_name"; return }
     let scope = scope_of(h)
     let quiet = w[3] == "quiet" || w[3] == "isset" || w[3] == "empty"
     let owner = name.clone()
@@ -96,7 +108,7 @@ priv fn static_property(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
         let base = class_at(code, owner)
         if base == code.len() { break }
         for i in class_members(code, base, code[base].target) {
-            if code[i].words[0] == "static_field" && code[i].words[2] == w[2] { at = i; break }
+            if code[i].words[0] == "static_field" && code[i].words[2] == field_name { at = i; break }
         }
         if at != code.len() { break }
         owner = code[base].words[2].clone()
@@ -106,7 +118,7 @@ priv fn static_property(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
     if at == code.len() {
         if !quiet {
             out.fatal = if canonical.is_empty() { "Error: Class \"$name\" not found" }
-                else { "Error: Access to undeclared static property $name::${w[2]}" }
+                else { "Error: Access to undeclared static property $name::$field_name" }
             return
         }
     } else {
@@ -114,7 +126,7 @@ priv fn static_property(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
         let access = field[3]
         let allowed = access == "public" || scope == field[1] || (access == "protected" && (derives(code, scope, field[1]) || derives(code, field[1], scope)))
         if !allowed {
-            if !quiet { out.fatal = "Error: Cannot access $access property $name::${w[2]}"; return }
+            if !quiet { out.fatal = "Error: Cannot access $access property $name::$field_name"; return }
         } else {
             // Keep the declaration's type source alive independently of any
             // one alias. The table is private and consumes no object handle.
