@@ -8,6 +8,8 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+bug23104 bug37715 bug38808 bug40509 bug41372 bug73753 gh13178_4
+foreach/bug40705 foreach/foreach_014 foreach/foreach_015
 bug80184 bug69758 xor_001 xor_002 xor_003
 magic_methods/bug54372 magic_methods/class_toString_concat_non_interned_with_itself
 in-de-crement/decrement_diagnostic_change_type in-de-crement/incdec_bool_exception
@@ -464,14 +466,37 @@ if __name__ == '__main__':
             raise SystemExit(f'{name}: unexpected PHPT sections')
         compare_source(name, *parts)
     print(f'{len(ZEND_CASES)} selected Zend tests passed')
-    strings = root.parents[1] / 'ext/standard/tests/strings'
-    for case in ['bin2hex', 'bin2hex_basic', 'str_increment_basic', 'str_increment_errors', 'str_decrement_basic',
-                 'str_decrement_errors', 'str_decrement_underflow']:
-        path = strings / (case + '.phpt')
+    standard = root.parents[1] / 'ext/standard/tests'
+    cases = '''
+        strings/bin2hex strings/bin2hex_basic strings/str_increment_basic strings/str_increment_errors
+        strings/str_decrement_basic strings/str_decrement_errors strings/str_decrement_underflow
+        array/array_first_last_errors array/current_basic array/current_variation3 array/current_variation4
+        array/current_variation5 array/current_variation6 array/end_basic array/end_variation2 array/end_variation3
+        array/key_basic array/key_variation2 array/key_variation3 array/key_variation4 array/next_basic
+        array/next_variation2 array/prev_basic array/prev_variation2 array/reset_basic array/reset_variation2
+        array/reset_variation3
+    '''.split()
+    for case in cases:
+        path = standard / (case + '.phpt')
         parts = fixture_parts(path)
         if parts is None:
             raise SystemExit(f'{path}: unexpected PHPT sections')
         compare_source(path.name, *parts)
+    print(f'{len(cases)} selected standard extension tests passed')
+    compare_source('exhausted cursor separates on write', b'''<?php
+        $a=[1,2];end($a);next($a);$b=$a;$b[]=3;var_dump(key($a),key($b));
+        $a[]=3;var_dump(key($a));''', b'NULL\nint(0)\nint(2)\n')
+    compare_source('packed holes survive conversion past the last entry', b'''<?php
+        $a=[2=>2];next($a);$a[0]=8;var_dump(key($a));$a[]=9;var_dump(key($a));
+        $a[]=10;var_dump(key($a));''', b'NULL\nNULL\nint(4)\n')
+    compare_source('endpoint reads leave the cursor on a false value', b'''<?php
+        $a=['k'=>[1],4=>false,2=>null];next($a);
+        var_dump(array_first($a),array_last($a),array_key_first($a),array_key_last($a),pos($a),key($a));
+        unset($a[4]);var_dump(key($a),current($a));''')
+    compare_source('array callbacks distinguish references from copied arguments', b'''<?php
+        $a=[1,2,3];$f=next(...);var_dump($f,$f($a),key($a));
+        var_dump(call_user_func('next',$a),key($a));
+        try{$a |> next(...);}catch(Error $e){echo $e->getMessage();}''')
     compare_source('print binds tighter than or, echo takes the entire expression',
                    b'<?php print 0 or print 2;echo 0 or print 2;var_dump(0) or print 1;', b'021int(0)\n1')
     compare_source('only simple variables stay live across the right operand', b'''<?php

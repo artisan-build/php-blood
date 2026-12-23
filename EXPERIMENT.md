@@ -329,6 +329,12 @@ Write `$x = '1e2';` and `++$x` returns `float(101)`. `str_increment('1e2')` retu
 
 The first implementation treated `++` as addition by one. That lost PHP's warnings on booleans and its deprecation for nonnumeric strings. The [Zend directory](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/in-de-crement) went from eight matches to 21. Five still fail and 13 need other PHPT sections. Five separate string function tests match; the polyfill fixture's literal expectation disagrees with our CLI over a trailing newline.
 
+## Appending to a copy can rewind the pointer
+
+Move past the last item with `$a = [1, 2]; end($a); next($a);`. Now `$b = $a; $b[] = 3;` leaves `key($a)` at `NULL` but puts `key($b)` at `0`. Append `3` to `$a` as well and its key becomes `2`. The arrays now have equal contents and different pointers. PHP 8.5.7 resets an exhausted pointer when it separates a shared array. The original no longer needs a copy, so the new element lands under its pointer.
+
+Four of 384 seven-step sequences initially differed from PHP. They exposed a second quirk: a sparse array can remember gaps even after switching to string or out-of-order keys. On `[2 => 2]`, move past the end and insert key `0`. The pointer stays invalid until two further appends. All 384 sequences matched after accounting for those gaps. [Zend bug 40705](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/foreach/bug40705.phpt) checks that `foreach` leaves the internal pointer alone.
+
 ## Changing a variable into an array offset changes xor
 
 With `$x = true`, PHP 8.5.7 prints `bool(false)` for `var_dump($x xor ($x = false))`. Start with `$a = [true]` and `var_dump($a[0] xor ($a[0] = false))` prints `bool(true)`. The first expression reads the variable after the assignment. The second fetches the offset first. We saw the same difference with addition, so the [parser](expressions.blood) now shares that fetch rule with `match` and `switch`. These are observations about this PHP build, not a promise of evaluation order across versions.

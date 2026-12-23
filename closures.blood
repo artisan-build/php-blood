@@ -181,7 +181,7 @@ priv fn resolve_callable(h: Heap, code: Vec<Instruction>, input: Value, mut out:
         let b = binding(callback_at(h, code, name))
         if b.target == code.len() {
             let lower = std.text.ascii_lower_str(name)
-            if type_predicate(lower) || lower == "strlen" || lower == "strtoupper" || lower == "strtolower" || lower == "count" || lower == "call_user_func" || lower == "chr" || lower == "ord" || lower == "bin2hex" || lower == "var_dump" || lower == "str_increment" || lower == "str_decrement" { b.builtin = lower.clone() }
+            if array_reader(lower) || array_mutator(lower) || type_predicate(lower) || lower == "strlen" || lower == "strtoupper" || lower == "strtolower" || lower == "count" || lower == "call_user_func" || lower == "chr" || lower == "ord" || lower == "bin2hex" || lower == "var_dump" || lower == "str_increment" || lower == "str_decrement" { b.builtin = lower.clone() }
             else { out.fatal = "Error: Call to undefined function $name()" }
         }
         return b
@@ -236,8 +236,11 @@ priv fn dynamic_reference(h: Heap, code: Vec<Instruction>, ins: Instruction) -> 
     let w = ins.words
     let v = h.cells[h.vars[variable(w[3])]].value
     let probe = output(false)
-    let target = if w.len() == 4 { resolve_callable(h, code, v, mut probe).target }
-        else { lookup_method(h, code, v, w[4], w[5], mut probe) }
+    let target = if w.len() == 4 {
+        let b = resolve_callable(h, code, v, mut probe)
+        if array_mutator(b.builtin) { return ins.target == 0 }
+        b.target
+    } else { lookup_method(h, code, v, w[4], w[5], mut probe) }
     target < code.len() && reference_parameter(code[target].words, ins.target)
 }
 
@@ -249,6 +252,7 @@ priv fn dynamic_argument(mut h: Heap, code: Vec<Instruction>, ins: Instruction, 
 }
 
 priv fn internal_call(mut h: Heap, name: str, arg: Value, mut out: Output) -> Value {
+    if array_reader(name) { return array_read(h, name, arg, mut out) }
     if type_predicate(name) { return .Bool(test_type(h, name, arg)) }
     if name == "chr" || name == "ord" { return byte_conversion(mut h, name, arg, mut out) }
     if name == "strlen" || name == "bin2hex" || name == "str_increment" || name == "str_decrement" {
@@ -378,6 +382,17 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     }
     if !b.builtin.is_empty() {
         if w.len() != offset+1 { out.unsupported = true; return pc }
+        if array_mutator(b.builtin) {
+            if w[1] == "|>" {
+                out.fatal = "Error: ${b.builtin}(): Argument #1 ($$array) could not be passed by reference"
+                return pc+1
+            }
+            if w[1] == "call_user_func" || offset == 5 {
+                diagnose(mut out, "Warning: ${b.builtin}(): Argument #1 ($$array) must be passed by reference, value given")
+            }
+            mutate_array(mut h, b.builtin, w[2], w[offset], mut out)
+            return pc+1
+        }
         let arg = read_value(h, w[offset], mut out)
         let result = internal_call(mut h, b.builtin, arg, mut out)
         write_slot(mut h, w[2], move result, mut out)
