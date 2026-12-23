@@ -15,12 +15,12 @@ priv fn source_field(h: Heap, src: SourceProperty) -> Field {
     h.tables[src.table].fields[src.index].clone()
 }
 
-// Taking a reference to an object inside a readonly slot returns a detached
+// Taking a reference to an object without write access returns a detached
 // cell. Its object still aliases the original, but rebinding it cannot write back.
 priv fn reference_cell(mut h: Heap, path: str, mut out: Output) -> u64 {
     let .Some(place) = destination(mut h, path, .Reference, mut out) else { return 0 }
     let cell = lookup(h, place)
-    if place is .Item { table, index } && h.tables[table].readonly_fields.contains(index) {
+    if place is .Item { table, index } && h.tables[table].handle != 0 && (h.tables[table].fields[index].locked || !setter_visible(h, table, index)) {
         let value = h.cells[cell].value.clone()
         let copy = create(mut h, move value)
         h.cells[copy].reference = true

@@ -277,7 +277,13 @@ When a readonly property holds an object, PHP accepts `$r =& $box->value`. Chang
 
 Cloning grants each readonly property one successful replacement. A failed type check leaves that opportunity available. Calling `__clone()` directly grants none. [Zend clears the permission when the clone handler returns](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_objects.c#L268-L282). Kin ties it to the active clone frame and the new object's identity.
 
-The two readonly surveys matched 23 of 63 programs. Kin failed five, the harness excluded 34 and the CLI disagreed with one literal expectation.
+The two readonly surveys matched 24 of 63 programs. Kin failed four, the harness excluded 34 and the CLI disagreed with one literal expectation.
+
+## A private setter and a public iterator disagree
+
+With `public private(set) int $x = 1`, PHP 8.5.7 rejects `$r =& $a->x` outside the class. Yet `foreach ($a as &$r) { $r = 5; }` changes the same property to 5. Marking the property readonly changes that result: the loop throws before the body runs. Kin checks the direct and iteration paths separately.
+
+`--survey-setters` matched 19 of 39 Zend files. Two failed because they need a property hook or reflection, and 18 required other PHPT sections.
 
 ## What the selection hides
 

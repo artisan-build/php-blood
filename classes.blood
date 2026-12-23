@@ -7,10 +7,46 @@ priv fn identifier(mut p: Parser) -> str fails { std.Malformed } {
     name
 }
 
-// Class headers and each property record occupy five words. The last word
-// records readonly independently of visibility and the declared type.
-priv fn declare_field(mut p: Parser, start: u64, move field: Field, move initial: str, readonly: bool, line: u64) {
-    let locked = readonly || p.code[start].words[4] == "readonly"
+priv struct Modifiers { access: str, setter: str, locked: bool }
+
+priv fn modifiers(mut p: Parser, line: u64) -> Modifiers fails { std.Malformed } {
+    let m = Modifiers { access: "", setter: "", locked: false }
+    loop {
+        if accept(mut p, "readonly") {
+            if m.locked { emit(mut p, line, ["modifier_error", "Multiple readonly modifiers are not allowed"]) }
+            m.locked = true
+            continue
+        }
+        if peek(p) != "private" && peek(p) != "protected" && peek(p) != "public" && peek(p) != "var" { break }
+        let access = if accept(mut p, "var") { "public" } else { take_token(mut p)? }
+        // A parenthesized intersection can also follow visibility.
+        let setter = peek(p) == "(" && p.cursor+2 < p.tokens.len() && std.text.eq_ignore_ascii_case(p.tokens[p.cursor+1].text, "set") && p.tokens[p.cursor+2].text == ")"
+        if setter { p.cursor += 3 }
+        if (setter && !m.setter.is_empty()) || (!setter && !m.access.is_empty()) {
+            emit(mut p, line, ["modifier_error", "Multiple access type modifiers are not allowed"])
+        }
+        if setter { m.setter = move access } else { m.access = move access }
+    }
+    if m.access.is_empty() && (m.locked || !m.setter.is_empty()) { m.access = "public" }
+    m
+}
+
+// Five header words followed by six words for each declared field.
+priv fn field_slots(header: Vec<str>) -> Vec<u64> {
+    let slots: Vec<u64> = []
+    for i in 0..(header.len()-5)/6 { slots.push(5+6*i) }
+    slots
+}
+
+priv fn declare_field(mut p: Parser, start: u64, move field: Field, move initial: str, line: u64) {
+    let locked = field.locked || p.code[start].words[4] == "readonly"
+    if !field.setter.is_empty() {
+        let name = "${field.owner}::$$${field.name}"
+        if field.hint.is_empty() { emit(mut p, line, ["declaration_error", "Property with asymmetric visibility $name must have type"]) }
+        if field.access != field.setter && (field.access == "private" || field.setter == "public") {
+            emit(mut p, line, ["declaration_error", "Visibility of property $name must not be weaker than set visibility"])
+        }
+    } else if locked && field.access == "public" { field.setter = "protected" }
     if locked && (field.hint.is_empty() || !initial.is_empty()) {
         let reason = if field.hint.is_empty() { "must have type" } else { "cannot have default value" }
         emit(mut p, line, ["declaration_error", "Readonly property ${field.owner}::$$${field.name} $reason"])
@@ -20,6 +56,7 @@ priv fn declare_field(mut p: Parser, start: u64, move field: Field, move initial
     p.code[start].words.push(move field.hint)
     p.code[start].words.push(move initial)
     p.code[start].words.push(if locked { "readonly" } else { "" })
+    p.code[start].words.push(move field.setter)
 }
 
 priv fn class_decl(mut p: Parser) fails { std.Malformed } {
@@ -83,15 +120,12 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         }
         let final_first = accept(mut p, "final")
         let abstract_first = accept(mut p, "abstract")
-        let locked = accept(mut p, "readonly")
-        let access = if accept(mut p, "private") { "private" } else if accept(mut p, "protected") { "protected" }
-            else { let _ = accept(mut p, "public") || accept(mut p, "var"); "public" }
-        if accept(mut p, "readonly") {
-            if locked { emit(mut p, member_line, ["modifier_error", "Multiple readonly modifiers are not allowed"]) }
-            locked = true
-        }
+        let mods = modifiers(mut p, member_line)?
+        let locked = mods.locked
+        let access = if mods.access.is_empty() { "public" } else { mods.access.clone() }
         let is_final = final_first || accept(mut p, "final")
         if accept(mut p, "const") {
+            if !mods.setter.is_empty() { fail std.Malformed { at: member_line } }
             if locked { emit(mut p, member_line, ["modifier_error", "Cannot use the readonly modifier on a class constant"]) }
             let hint = if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "=" { "" } else { type_hint(mut p)? }
             loop {
@@ -109,6 +143,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         let static_method = accept(mut p, "static")
         locked = locked || accept(mut p, "readonly")
         if accept(mut p, "function") {
+            if !mods.setter.is_empty() { fail std.Malformed { at: member_line } }
             if locked { emit(mut p, member_line, ["modifier_error", "Cannot use the readonly modifier on a method"]) }
             let method = p.code.len()
             declaration(mut p, start, access, prototype)?
@@ -132,7 +167,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             let initial = if accept(mut p, "=") {
                 class_initializer(mut p)?
             } else if hint.is_empty() { "n" } else { "" }
-            declare_field(mut p, start, Field { name: field[1..].clone(), owner: owner.clone(), access: access.clone(), hint: hint.clone() }, move initial, locked, member_line)
+            declare_field(mut p, start, Field { name: field[1..].clone(), owner: owner.clone(), access: access.clone(), hint: hint.clone(), setter: mods.setter.clone(), locked }, move initial, member_line)
             if !accept(mut p, ",") { break }
         }
         expect(mut p, ";")?

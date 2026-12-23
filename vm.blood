@@ -63,7 +63,7 @@ priv fn advance_iterator(mut h: Heap, words: Vec<str>, mut out: Output) -> bool 
             let field = h.tables[id].fields[i]
             if field.access == "private" && scope_of(h) != field.owner { continue }
             if field.access == "protected" && !inherits(h.tables[id], scope_of(h)) { continue }
-            if by_ref && h.tables[id].readonly_fields.contains(i) {
+            if by_ref && field.locked {
                 out.fatal = "Error: Cannot acquire reference to readonly property ${display_class(field.owner)}::$$${field.name}"
                 return false
             }
@@ -372,12 +372,10 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     if frame.resume is .Destructor(root) { h.raised = root; release(mut h, result); return caller }
     if frame.resume is .StringWrite { root, index } {
         let .Object(id) = h.cells[root].value else { assert false; return caller }
-        let c = h.tables[id].entries[index].cell
         let text = h.cells[result].value.clone()
         out.line = frame.line
         if allow_write(h, id, index, .Assign, mut out) {
-            store_cell(mut h, c, text.clone(), mut out)
-            if out.fatal.is_empty() { record_write(mut h, id, index) }
+            store_property(mut h, id, index, text.clone(), mut out)
         }
         if code[caller].words.len() == 4 && out.fatal.is_empty() {
             write_slot(mut h, code[caller].words[2], move text, mut out)

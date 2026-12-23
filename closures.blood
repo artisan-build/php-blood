@@ -17,7 +17,7 @@ priv fn closure_object(mut h: Heap, move b: Binding) -> Value {
     h.tables[id].handle = number
     h.tables[id].lineage.push("Closure")
     if b.receiver is .Object(_) {
-        add_field(mut h, id, Field { name: "this", access: "private", owner: "Closure", hint: "" }, b.receiver.clone())
+        add_field(mut h, id, Field { name: "this", access: "private", owner: "Closure", hint: "", locked: false, setter: "" }, b.receiver.clone())
     }
     h.tables[id].closure = .Some(move b)
     .Object(id)
@@ -41,7 +41,7 @@ priv fn capture(mut h: Heap, ins: Instruction, mut out: Output) -> Value {
         let c = h.vars[slot]
         let name = w[i+2]
         if c == 0 && w[i+1] == "copy" { diagnose(mut out, "Warning: Undefined variable $name") }
-        let field = Field { name: name.clone(), access: "private", owner: "Closure", hint: "" }
+        let field = Field { name: name.clone(), access: "private", owner: "Closure", hint: "", locked: false, setter: "" }
         if w[i+1] == "ref" {
             if c == 0 { c = create(mut h, .Null); h.vars[slot] = c }
             h.cells[c].reference = true
@@ -90,7 +90,7 @@ priv fn static_local(mut h: Heap, code: Vec<Instruction>, pc: u64, w: Vec<str>, 
             if !out.fatal.is_empty() { return }
             c = create(mut h, move value)
             insert(mut h, id, move key, c)
-            h.tables[id].fields.push(Field { name: w[1].clone(), access: "private", owner: "Closure", hint: "" })
+            h.tables[id].fields.push(Field { name: w[1].clone(), access: "private", owner: "Closure", hint: "", locked: false, setter: "" })
         } else { c = h.tables[id].entries[pos].cell }
     } else {
         if h.statics.len() <= pc {

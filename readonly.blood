@@ -7,36 +7,49 @@ priv fn cloning(h: Heap, id: u64) -> bool {
     false
 }
 
-priv fn record_write(mut h: Heap, id: u64, index: u64) {
-    if h.tables[id].readonly_fields.contains(index) && cloning(h, id) {
-        h.tables[id].clone_writes.push(index)
-    }
+priv fn store_property(mut h: Heap, id: u64, index: u64, move value: Value, mut out: Output) {
+    // Writing a reference can destroy its owner and release the field metadata.
+    let track = h.tables[id].fields[index].locked && cloning(h, id)
+    let cell = h.tables[id].entries[index].cell
+    store_cell(mut h, cell, move value, mut out)
+    if track && out.fatal.is_empty() { h.tables[id].clone_writes.push(index) }
+}
+
+priv fn setter_visible(h: Heap, id: u64, index: u64) -> bool {
+    let field = h.tables[id].fields[index]
+    if field.setter.is_empty() || field.setter == "public" { return true }
+    let scope = scope_of(h)
+    if field.setter == "private" { return scope == field.owner }
+    h.tables[id].lineage.contains(scope)
 }
 
 priv fn allow_write(h: Heap, id: u64, index: u64, mode: WriteMode, mut out: Output) -> bool {
     let t = h.tables[id]
-    if !t.readonly_fields.contains(index) { return true }
+    if index == t.fields.len() { return true }
     let field = t.fields[index]
+    let allowed = setter_visible(h, id, index)
+    if !field.locked && allowed { return true }
     let name = "${display_class(field.owner)}::$$${field.name}"
     let current = h.cells[t.entries[index].cell].value
-    if mode == WriteMode.Nested || mode == WriteMode.NestedRemove || mode == WriteMode.Reference || mode == WriteMode.Bind {
+    let indirect = mode == WriteMode.Nested || mode == WriteMode.NestedRemove || mode == WriteMode.Reference || mode == WriteMode.Bind
+    if indirect {
         if current is .Object(_) {
             if mode != WriteMode.Bind { return true }
             out.fatal = "Error: Cannot assign by reference to overloaded object"
             return false
         }
-        out.fatal = "Error: Cannot indirectly modify readonly property $name"
-        return false
+        if field.locked { out.fatal = "Error: Cannot indirectly modify readonly property $name"; return false }
     }
-    let action = if mode == WriteMode.Remove { "unset" } else { "modify" }
-    if current != Value.Undefined && (!cloning(h, id) || t.clone_writes.contains(index)) {
+    let action = if mode == WriteMode.Remove { "unset" } else if indirect { "indirectly modify" } else { "modify" }
+    if field.locked && current != Value.Undefined && (!cloning(h, id) || t.clone_writes.contains(index)) {
         out.fatal = "Error: Cannot $action readonly property $name"
         return false
     }
     let scope = scope_of(h)
-    if !t.lineage.contains(scope) {
+    if !allowed {
         let from = if scope.is_empty() { "global scope" } else { "scope $scope" }
-        out.fatal = "Error: Cannot $action protected(set) readonly property $name from $from"
+        let label = if field.locked && field.setter == "protected" { "readonly " } else { "" }
+        out.fatal = "Error: Cannot $action ${field.setter}(set) ${label}property $name from $from"
         return false
     }
     true
