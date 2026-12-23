@@ -340,9 +340,9 @@ enum/gh8176 enum/gh8418 enum/implements enum/instanceof enum/keyword-whitespace 
 enum/gh9775_1 enum/gh9775_2
 enum/no-pass-properties-by-ref enum/no-return-properties-by-ref enum/no-unset-propertes
 enum/no-write-properties-cache-slot enum/no-write-properties-through-references
-enum/no-write-properties enum/print_r enum/static-methods enum/traits-constants
+enum/no-write-properties enum/print_r enum/serialization-round-trip enum/static-methods enum/traits-constants
 enum/traits-no-cases-method enum/traits enum/unit-cases enum/var_dump-nested
-enum/var_dump-reference
+enum/unserialize enum/var_dump-reference
 traits/bug70958 type_declarations/typed_class_constants_inheritance_success4
 type_declarations/typed_class_constants_inheritance_success5
 type_declarations/typed_class_constants_type_error11 type_declarations/typed_class_constants_type_success3

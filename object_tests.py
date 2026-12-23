@@ -7,6 +7,10 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('class filters allow enum cases and only R shares a writable slot', b'''<?php
+        enum E:string {case A='a';case B='b';}
+        $a=unserialize('a:4:{i:0;E:3:"E:A";i:1;r:2;i:2;R:3;i:3;r:3;}', ['allowed_classes'=>false]);
+        $a[2]=E::B; var_dump($a,$a[3]===E::A,serialize($a));''')
     compare_source('unserialize references follow overwritten slots and survive detached parents', br'''<?php
         $a=unserialize('a:3:{i:0;i:1;i:0;i:3;i:1;R:2;}');
         var_dump($a); $a[1]=7; var_dump($a);
