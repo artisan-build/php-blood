@@ -15,6 +15,20 @@ import cases
 
 
 @cache
+def pinned_cli():
+    return run([PHP, *FLAGS, '-r', 'echo PHP_VERSION, ":", PHP_INT_SIZE;'], b'') == (0, b'8.5.7:8', b'')
+
+
+# A single false condition on the pinned CLI. Never run fixture PHP to
+# decide eligibility, including when it follows a recognized condition.
+PLATFORM_GUARD = re.compile(
+    rb'<\?php\s+if\s*\(\s*PHP_INT_SIZE\s*(?:!==?\s*8|===?\s*4)\s*\)\s*'
+    rb'(?P<brace>\{\s*)?die\s*\(\s*(?P<quote>[\x22\x27])(?i:skip)[a-zA-Z0-9 :=.-]*(?P=quote)\s*\)\s*;\s*'
+    rb'(?(brace)\}\s*)\?>'
+)
+
+
+@cache
 def fixture_defaults():
     # Never pass configuration supplied by a fixture to the PHP process.
     names = ['precision', 'zend.assertions', 'assert.exception', 'zend.enable_gc']
@@ -38,9 +52,13 @@ def parse_fixture(data):
     seen = set()
     for index, header in enumerate(sections[1:-2], 1):
         kind = header[1]
-        if not header[2] or kind not in (b'CREDITS', b'DESCRIPTION', b'INI') or kind in seen:
+        if not header[2] or kind not in (b'CREDITS', b'DESCRIPTION', b'INI', b'SKIPIF') or kind in seen:
             return None
         seen.add(kind)
+        if kind == b'SKIPIF':
+            guard = data[header.end():sections[index+1].start()].strip()
+            if not PLATFORM_GUARD.fullmatch(guard) or not pinned_cli():
+                return None
         if kind == b'INI':
             settings = data[header.end():sections[index+1].start()]
             for line in settings.splitlines():
@@ -203,7 +221,7 @@ def main():
     args = parser.parse_args()
     selection = args.selection
     controls()
-    if run([PHP, *FLAGS, '-r', 'echo PHP_VERSION, ":", PHP_INT_SIZE;'], b'') != (0, b'8.5.7:8', b''):
+    if not pinned_cli():
         raise SystemExit('Requires 64-bit PHP 8.5.7 CLI')
     metadata = environment()
     results = {}
