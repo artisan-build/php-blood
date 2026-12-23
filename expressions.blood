@@ -335,6 +335,17 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     } else if accept(mut p, "var_dump") {
         dump_arguments(mut p, line)?
         emit(mut p, line, ["set", dst.clone(), "n"])
+    } else if peek(p) == "get_object_vars" || peek(p) == "get_mangled_object_vars" {
+        let op = take_token(mut p)?
+        expect(mut p, "(")?
+        let arg = expression(mut p)?
+        let _trailing = accept(mut p, ",")
+        expect(mut p, ")")?
+        let receiver = temporary(mut p)
+        let cursor = temporary(mut p)
+        emit(mut p, line, ["copy", receiver.clone(), move arg])
+        emit(mut p, line, ["set", cursor.clone(), "i0"])
+        emit(mut p, line, [move op, dst.clone(), move receiver, move cursor])
     } else if peek(p) == "compact" || peek(p) == "extract" {
         let op = take_token(mut p)?
         expect(mut p, "(")?

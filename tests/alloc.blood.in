@@ -31,6 +31,17 @@ test "early returns release suspended frames and live iterators" {
     }
 }
 
+test "object view releases earlier getters if a later one throws" {
+    let code = compile_php("<?php class A{public object $$a{get=>new stdClass;}public int $$b{get{throw new Exception;}}}try{get_object_vars(new A);}catch(Exception $$e){echo 5;}")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "extract pins its source across a colliding reference import" {
     let code = compile_php("<?php $$a=['a'=>new stdClass,'x'=>5]; extract($$a,EXTR_REFS); echo $$x;")?
     provide { Allocator, LibMath } {
