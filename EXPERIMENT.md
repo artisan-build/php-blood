@@ -329,6 +329,12 @@ Write `$x = '1e2';` and `++$x` returns `float(101)`. `str_increment('1e2')` retu
 
 The first implementation treated `++` as addition by one. That lost PHP's warnings on booleans and its deprecation for nonnumeric strings. The [Zend directory](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/in-de-crement) went from eight matches to 21. Five still fail and 13 need other PHPT sections. Five separate string function tests match; the polyfill fixture's literal expectation disagrees with our CLI over a trailing newline.
 
+## Naming the third argument changes the first
+
+Set `$x = 1`. In PHP 8.5.7, `in_array($x, [$x = 2], true)` returns true. Reset `$x` to 1 and write `strict: true` instead of `true`. The answer becomes false. Both searches are strict. The direct positional call reads `$x` after the array is built. A named argument switches the call to a path that saves the first argument before the assignment.
+
+Even aliases can differ. `array_key_exists($x, [2 => ($x = 2)])` returns true from the same starting value. `key_exists` returns false. Pass an invalid array key and the direct call complains about an offset, while the alias complains about argument number one. The [tests](source_tests.py) check those messages and compare 20 needles against 20 values in both strict and loose mode. The probes record this CLI build's behavior. Avoid relying on these side effects in application code.
+
 ## Appending to a copy can rewind the pointer
 
 Move past the last item with `$a = [1, 2]; end($a); next($a);`. Now `$b = $a; $b[] = 3;` leaves `key($a)` at `NULL` but puts `key($b)` at `0`. Append `3` to `$a` as well and its key becomes `2`. The arrays now have equal contents and different pointers. PHP 8.5.7 resets an exhausted pointer when it separates a shared array. The original no longer needs a copy, so the new element lands under its pointer.

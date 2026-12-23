@@ -63,6 +63,10 @@ priv fn string_key(bytes: Vec<u8>) -> Value {
 
 priv fn key_of(h: Heap, s: str, mut out: Output) -> Value {
     let v = raw_key(h, s, mut out)
+    offset_key(move v, mut out)
+}
+
+priv fn offset_key(move v: Value, mut out: Output) -> Value {
     match v {
         .Binary(bytes) => { return string_key(bytes) },
         .Null => {
@@ -238,8 +242,15 @@ priv fn iterate(mut h: Heap, src: u64, dst: u64, by_ref: bool) {
 priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
     let op = words[0]
     let path = words[1]
+    if op == "argument_error" { out.fatal = words[1].clone(); return }
     if op == "array_mutate" {
         mutate_array(mut h, words[3], path, words[2], mut out)
+        return
+    }
+    if array_lookup(op) || op == "named_lookup" {
+        let value = if op == "named_lookup" { search_array(h, words[2], words, 3, false, mut out) }
+            else { search_array(h, op, words, 2, true, mut out) }
+        write_slot(mut h, path, move value, mut out)
         return
     }
     if array_reader(op) {
