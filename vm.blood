@@ -518,6 +518,10 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     if result == 0 { return caller }
     let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
     let debug_text = std.bytes.Bytes.new()
+    if frame.resume is .Uncaught {
+        let .Object(id) = h.cells[h.vars[26]].value else { assert false; return caller }
+        uncaught_error(h, id, binary_text(h.cells[result].value), mut out)
+    }
     if frame.resume is .Debug { dst, capture: _ } {
         let .Object(id) = h.cells[h.vars[26]].value else { assert false; return caller }
         out.line = frame.line
@@ -587,7 +591,7 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         release(mut h, result)
         return caller
     }
-    if frame.resume is .Shutdown { release(mut h, result); return caller }
+    if frame.resume is .Shutdown || frame.resume is .Uncaught { release(mut h, result); return caller }
     if frame.resume is .Destructor(root) { h.raised = root; release(mut h, result); return caller }
     if frame.resume is .StringWrite { root, index } {
         let .Object(id) = h.cells[root].value else { assert false; return caller }
@@ -1184,7 +1188,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 else { out.unsupported = true }
             }
         }
-        if !out.fatal.is_empty() && !out.fatal.starts_with("Fatal error:") { engine_error(mut h, code, mut out) }
+        if !out.fatal.is_empty() && out.uncaught.is_empty() && !out.fatal.starts_with("Fatal error:") { engine_error(mut h, code, mut out) }
         audit(h)
         pc = next
     }

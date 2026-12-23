@@ -270,6 +270,17 @@ if __name__ == '__main__':
         trigger_error('handled',E_USER_ERROR);echo 'after';''')
     diagnostics('custom source location', b'''<?php
         throw new ErrorException('bad',0,2,'custom.php',75);''', 255)
+    for location in ['"custom.php"', 'null,51', '"",-1', r'"a\0b",4294967298', r'"\0b",0']:
+        diagnostics('exception location '+location, f'''<?php
+            $e=new ErrorException('bad',0,2,{location});
+            var_dump($e->getFile(),$e->getLine());throw $e;'''.encode(), 255)
+    diagnostics('exception formatter can change the final location', b'''<?php
+        class A extends Exception {function __toString():string {
+            echo 'format';$this->file='custom';$this->line=3;return '';}}
+        throw new A;''', 255)
+    diagnostics('exception from formatter replaces original', b'''<?php
+        class A extends Exception {function __toString():string {throw new Exception('nested');}}
+        throw new A;''', 255)
     diagnostics('uncaught chain keeps both traces', b'''<?php
         function f($v){try{throw new Exception($v);}finally{throw new Error('second');}}
         f('first');''', 255)
