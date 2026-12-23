@@ -66,7 +66,10 @@ priv fn constant_at(code: Vec<Instruction>, name: str, key: str, scope: str, dyn
     code.len()
 }
 
-priv fn internal_constant(name: str, key: str) -> Value {
+priv fn internal_constant(mut h: Heap, name: str, key: str) -> Value {
+    if std.text.eq_ignore_ascii_case(name, "PropertyHookType") && (key == "Get" || key == "Set") {
+        return .Object(enum_singleton(mut h, "PropertyHookType", key))
+    }
     let method = std.text.eq_ignore_ascii_case(name, "ReflectionMethod")
     let property = std.text.eq_ignore_ascii_case(name, "ReflectionProperty")
     if method || property || std.text.eq_ignore_ascii_case(name, "ReflectionClassConstant") {
@@ -108,7 +111,7 @@ priv fn internal_constant(name: str, key: str) -> Value {
 
 priv fn constant_value(mut h: Heap, code: Vec<Instruction>, name: str, key: str, scope: str, mut active: Vec<str>, mut out: Output) -> Value {
     let resolved = if active.is_empty() { unalias(h, name) } else { unalias(h, lexical_class(code, scope, name)) }
-    let builtin = internal_constant(resolved, key)
+    let builtin = internal_constant(mut h, resolved, key)
     if builtin != Value.Undefined { return builtin }
     let at = constant_at(code, resolved, key, scope, false, name, mut out)
     if at == code.len() { return .Null }

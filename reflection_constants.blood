@@ -71,6 +71,7 @@ priv fn constant_members(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<Ref
     let members: Vec<ReflectedConstant> = []
     let names: Vec<str> = []
     let builtins: Vec<str> = match owner {
+        "PropertyHookType" => ["Get", "Set"],
         "ReflectionAttribute" => ["IS_INSTANCEOF"],
         "Attribute" => ["TARGET_CLASS", "TARGET_FUNCTION", "TARGET_METHOD", "TARGET_PROPERTY", "TARGET_CLASS_CONSTANT", "TARGET_PARAMETER", "TARGET_CONSTANT", "TARGET_ALL", "IS_REPEATABLE"],
         "ReflectionClass" | "ReflectionObject" => ["IS_IMPLICIT_ABSTRACT", "IS_EXPLICIT_ABSTRACT", "IS_FINAL", "IS_READONLY", "SKIP_INITIALIZATION_ON_SERIALIZE", "SKIP_DESTRUCTOR"],
@@ -101,7 +102,7 @@ priv fn constant_members(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<Ref
 }
 
 priv fn reflected_value(mut h: Heap, code: Vec<Instruction>, member: ReflectedConstant, mut out: Output) -> Value {
-    if member.at == code.len() { return internal_constant(member.owner, member.name) }
+    if member.at == code.len() { return internal_constant(mut h, member.owner, member.name) }
     let active: Vec<str> = []
     read_class_constant(mut h, code, member.at, true, mut active, mut out)
 }
@@ -119,10 +120,10 @@ priv fn constant_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name:
             "isprotected" => .Bool((member.flags & 2) != 0),
             "isprivate" => .Bool((member.flags & 4) != 0),
             "isfinal" => .Bool((member.flags & 32) != 0),
-            "isenumcase" => .Bool(user && code[member.at].words[6] == "case"),
+            "isenumcase" => .Bool(owner == "PropertyHookType" || (user && code[member.at].words[6] == "case")),
             "isdeprecated" => .Bool(user && !code[member.at].words[8].is_empty()),
-            "hastype" => .Bool(!user || !code[member.at].words[5].is_empty()),
-            "gettype" => type_reflector(mut h, code, owner, if user { code[member.at].words[5].clone() } else { "int" }),
+            "hastype" => .Bool(owner != "PropertyHookType" && (!user || !code[member.at].words[5].is_empty())),
+            "gettype" => type_reflector(mut h, code, owner, if user { code[member.at].words[5].clone() } else if owner == "PropertyHookType" { "" } else { "int" }),
             _ => { out.unsupported = true; .Null },
         }
     }

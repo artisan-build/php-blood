@@ -69,7 +69,7 @@ priv fn internal_type(name: str) -> str {
         "ReflectionFunctionAbstract", "ReflectionFunction", "ReflectionParameter", "ReflectionObject", "ReflectionAttribute", "Attribute",
         "AllowDynamicProperties", "Override", "ReturnTypeWillChange", "NoDiscard", "Deprecated", "DelayedTargetValidation",
         "ReflectionType", "ReflectionNamedType", "ReflectionUnionType", "ReflectionIntersectionType",
-        "UnitEnum", "BackedEnum", "SeekableIterator", "Serializable", "Iterator", "IteratorAggregate", "Countable",
+        "UnitEnum", "BackedEnum", "PropertyHookType", "SeekableIterator", "Serializable", "Iterator", "IteratorAggregate", "Countable",
         "Traversable", "SplObserver", "SplSubject", "ArrayAccess"]
     for t in types { if std.text.eq_ignore_ascii_case(t, name) { return t.clone() } }
     exception_type(name)
@@ -80,6 +80,7 @@ priv fn class_kind(code: Vec<Instruction>, name: str) -> str {
     if at < code.len() { return code[at].words[3].clone() }
     let canonical = internal_type(name)
     if canonical.is_empty() { return "" }
+    if canonical == "PropertyHookType" { return "enum" }
     if canonical == "ReflectionFunctionAbstract" { return "abstract" }
     if collection_interface(canonical) { return "interface" }
     match canonical {
@@ -138,7 +139,7 @@ priv fn related_names(h: Heap, code: Vec<Instruction>, child: str, parent: str, 
     let target = std.text.ascii_lower_str(parent)
     let source = std.text.ascii_lower_str(child)
     if kind == "enum" && (target == "unitenum" || target == "backedenum") {
-        return target == "unitenum" || !code[class_at(code, child)+1].words[2].is_empty()
+        return target == "unitenum" || source == "propertyhooktype" || !code[class_at(code, child)+1].words[2].is_empty()
     }
     if source == "backedenum" && target == "unitenum" { return true }
     if source == "arrayobject" {
