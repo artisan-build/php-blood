@@ -9,6 +9,11 @@ priv fn signature_metadata(mut h: Heap, code: Vec<Instruction>, target: u64, own
         "isinternal" => .Bool(false), "isuserdefined" => .Bool(true),
         "getfilename" => .Binary(std.bytes.of_str("Standard input code")),
         "getstartline" => .Int(code[target].line.to_i64()),
+        "getendline" => {
+            while end > target+1 && (code[end-1].words[0] == "generator" || code[end-1].words[0] == "sensitive" || code[end-1].words[0] == "parameter_lines") { end -= 1 }
+            .Int(if end > target+1 { code[end-1].line.to_i64() } else { code[target].line.to_i64() })
+        },
+        "getextensionname" => .Bool(false), "getextension" => .Null,
         "returnsreference" => .Bool(returns_reference(code, target)), "isvariadic" => .Bool(variadic(w)),
         "hasreturntype" => .Bool(!w[3].is_empty()),
         "getreturntype" => type_reflector(mut h, code, owner, w[3]),
@@ -39,10 +44,18 @@ priv fn construct_function(mut h: Heap, code: Vec<Instruction>, id: u64, mut arg
         }
         args[0] = move value
     }
-    let b = resolve_callable(h, code, args[0], mut out)
-    if !closure && (!out.fatal.is_empty() || binary_text(args[0]).contains("::")) {
-        out.fatal = "ReflectionException: Function ${binary_text(args[0])}() does not exist"
-        return
+    let b = if closure { resolve_callable(h, code, args[0], mut out) } else {
+        let raw = binary_text(args[0])
+        let key = std.text.ascii_lower_str(if raw.starts_with("\\") { raw[1..].clone() } else { raw.clone() })
+        let named = binding(callback_at(h, code, key))
+        if named.target == code.len() {
+            if function_extension(key).is_empty() {
+                out.fatal = "ReflectionException: Function $raw() does not exist"
+                return
+            }
+            named.builtin = move key
+        }
+        move named
     }
     let name = closure_name(code, b)
     if !b.literal && name.contains("::") { name = name.split("::")[1].clone() }
@@ -70,7 +83,15 @@ priv fn function_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: 
         "getnamespacename" => if parts.len() == 1 { .Binary([]) } else { .Binary(std.bytes.of_str(name[..name.len()-short.len()-1])) },
         "isclosure" => .Bool(cell != 0), "isanonymous" => .Bool(b.literal),
         "isstatic" => .Bool(b.unbound || (target < code.len() && code[target].words[0] == "static_method")),
-        "getclosure" => if cell != 0 { h.cells[cell].value.clone() } else { closure_object(mut h, move b) },
+        "getclosure" => {
+            if cell != 0 { return h.cells[cell].value.clone() }
+            if target == code.len() {
+                let probe = output(false)
+                b = resolve_callable(h, code, detail(h, id, 0), mut probe)
+                if !probe.fatal.is_empty() { out.unsupported = true; return .Null }
+            }
+            closure_object(mut h, move b)
+        },
         "getclosurethis" => b.receiver.clone(),
         "getclosurescopeclass" | "getclosurecalledclass" => {
             let owner = if method == "getclosurescopeclass" { b.scope.clone() } else { b.called.clone() }
@@ -85,7 +106,13 @@ priv fn function_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: 
         },
         "isinternal" => .Bool(target == code.len()), "isuserdefined" => .Bool(target < code.len()),
         _ => {
-            if target == code.len() { out.unsupported = true; return .Null }
+            if target == code.len() {
+                return match method {
+                    "getextensionname" => .Binary(std.bytes.of_str(function_extension(b.builtin))),
+                    "getfilename" | "getstartline" | "getendline" | "isgenerator" | "isdeprecated" => .Bool(false),
+                    _ => { out.unsupported = true; .Null },
+                }
+            }
             signature_metadata(mut h, code, target, b.scope, method, mut out)
         },
     }

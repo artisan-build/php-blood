@@ -194,6 +194,27 @@ priv fn qualified_callback(h: Heap, code: Vec<Instruction>, name: str, mut out: 
     resolve_method(h, code, .Null, name, mut out)
 }
 
+// Some builtins are recognized by name but still require dedicated syntax.
+priv fn function_extension(key: str) -> str {
+    match key {
+        "iterator_count" | "iterator_to_array" | "spl_object_id" => "SPL",
+        "debug_backtrace" | "debug_print_backtrace" | "get_declared_traits" | "gc_collect_cycles" |
+        "func_get_arg" | "func_get_args" | "func_num_args" | "function_exists" | "strlen" |
+        "strcmp" | "strncmp" | "strcasecmp" | "strncasecmp" | "get_resource_type" | "get_resource_id" |
+        "is_a" | "is_subclass_of" | "class_exists" | "enum_exists" | "interface_exists" | "trait_exists" |
+        "method_exists" | "property_exists" | "get_class_methods" | "get_class_vars" | "get_object_vars" |
+        "get_mangled_object_vars" | "get_class" | "get_parent_class" | "get_called_class" | "class_alias" |
+        "define" | "defined" | "error_reporting" | "trigger_error" | "set_error_handler" | "set_exception_handler" |
+        "exit" | "die" | "restore_error_handler" | "restore_exception_handler" => "Core",
+        "forward_static_call" | "chr" | "ord" | "bin2hex" | "str_increment" | "str_decrement" | "is_callable" |
+        "strtolower" | "strtoupper" | "count" | "sizeof" | "call_user_func" | "call_user_func_array" | "forward_static_call_array" |
+        "var_dump" | "print_r" | "gettype" | "settype" | "pow" | "constant" | "compact" | "extract" | "range" | "array_column" |
+        "register_shutdown_function" | "error_get_last" | "error_clear_last" => "standard",
+        _ => if class_listing(key) { "SPL" } else if buffer_builtin(key) || window_builtin(key) || array_callback(key) ||
+            array_reader(key) || array_mutator(key) || array_lookup(key) || type_predicate(key) { "standard" } else { "" },
+    }
+}
+
 priv fn resolve_callable(h: Heap, code: Vec<Instruction>, input: Value, mut out: Output) -> Binding {
     let v = closure_source(h, input)
     if v is .Object(id) {
