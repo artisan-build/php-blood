@@ -406,7 +406,24 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
             Value.Bool(obj is .Object(id) && inherits(h.tables[id], unalias(h, name)))
         },
         "clone" => {
-            let .Object(id) = read_value(h, words[2], mut out) else { out.unsupported = true; return }
+            if words.len() == 2 || words.len() > 4 {
+                let bound = if words.len() == 2 { "at least 1 argument" } else { "at most 2 arguments" }
+                out.fatal = "ArgumentCountError: clone() expects $bound, ${words.len()-2} given"
+                return
+            }
+            let obj = read_value(h, words[2], mut out)
+            if !out.fatal.is_empty() { return }
+            let .Object(id) = obj else {
+                out.fatal = "TypeError: clone(): Argument #1 ($$object) must be of type object, ${given_type(h, obj)} given"
+                return
+            }
+            if words.len() == 4 {
+                let updates = read_value(h, words[3], mut out)
+                if !(updates is .Array(_)) {
+                    out.fatal = "TypeError: clone(): Argument #2 ($$withProperties) must be of type array, ${given_type(h, updates)} given"
+                    return
+                }
+            }
             if inherits(h.tables[id], "UnitEnum") || h.tables[id].generator != 0 || h.tables[id].weak_target is .Some(_) {
                 out.fatal = "Error: Trying to clone an uncloneable object of class ${h.tables[id].lineage[0]}"
                 return

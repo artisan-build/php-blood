@@ -380,6 +380,25 @@ def setters():
 
 
 def readonly():
+    compare_source('clone snapshots its updates and assigns weakly even in strict mode', b'''<?php
+        declare(strict_types=1);
+        class X { function __construct(public public(set) readonly int $n){}
+            function __clone(){ global $updates; $updates=null; $this->n=2; } }
+        $x=new X(1); $updates=['n'=>'3']; $y=clone(withProperties:$updates,object:$x);
+        var_dump($x->n,$y->n,$updates);''')
+    compare_source('only a nonempty update list leaves untouched readonly offsets writable once', b'''<?php
+        class X {public $a; function __construct(public public(set) readonly int $n){} }
+        $x=new X(1);
+        foreach ([clone $x, clone($x,[]), clone($x,['a'=>0]), clone($x,['n'=>2])] as $y) {
+            foreach ([3,4] as $value) {try {$y->n=$value;} catch(Error $e){echo 'locked';} var_dump($y->n);}
+        }''')
+    compare_source('a failed clone hook leaves readonly permission on an escaped clone', b'''<?php
+        class X { function __construct(public public(set) readonly int $n){}
+            public int $a { set { global $escaped; $escaped=$this; throw new Exception; } } }
+        $x=new X(1); try {clone($x,['a'=>4]);} catch(Exception $e) {}
+        try {$escaped->n=2;} catch(Error $e) {echo $e->getMessage();} var_dump($escaped->n);''')
+    diagnostics('clone property type failure includes both arguments', b'''<?php
+        class X {public int $n=1;} clone(new X,['n'=>[]]);''', 255)
     compare_source('readonly object references detach on replacement', b'''<?php
         class Box{function __construct(public readonly object $value){}}
         function change(&$v){$v->n++;$v=new stdClass;}

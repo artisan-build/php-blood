@@ -188,7 +188,8 @@ type_declarations/scalar_float_with_integer_default_strict type_declarations/sca
 bug21888 prototype_range bug79155 object-null object_property_ref_incdec
 inheritance/bug72496 inheritance/bug22725 inheritance/bug33277 objects/objects_010
 inheritance/bug48215 inheritance/bug70997 inheritance/grandparent_prototype
-clone/bug68262 clone/bug69996
+clone/bug27268 clone/bug42817 clone/bug42818 clone/bug68262 clone/bug69996
+clone/clone_001 clone/clone_002 clone/clone_with_005 clone/clone_with_006 clone/clone_with_011
 type_declarations/typed_properties_011 type_declarations/typed_properties_016
 type_declarations/typed_properties_027 type_declarations/typed_properties_028
 type_declarations/typed_properties_031 type_declarations/typed_properties_041

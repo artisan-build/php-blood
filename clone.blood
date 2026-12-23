@@ -1,0 +1,49 @@
+namespace php_blood
+
+priv fn compile_clone(mut p: Parser, line: u64, move call: Vec<str>) {
+    let dst = call[1].clone()
+    let updates = if call.len() == 4 { call[3].clone() } else { "" }
+    let origin = p.code.len()
+    emit(mut p, line, move call)
+    let ignored = temporary(mut p)
+    emit(mut p, line, ["construct", "__clone", move ignored, dst.clone()])
+    if updates.is_empty() { return }
+    let cursor = temporary(mut p)
+    let key = temporary(mut p)
+    let item = temporary(mut p)
+    emit(mut p, line, ["set", cursor.clone(), "i0"])
+    let step = p.code.len()
+    emit(mut p, line, ["clone_next", move updates, move cursor, key.clone(), item.clone(), dst.clone()])
+    p.code.push(Instruction { words: ["copy", "$dst/.:$key", move item], line, target: origin })
+    jump(mut p, step)
+    patch_here(mut p, step)
+}
+
+priv fn clone_next(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let cursor = h.vars[variable(w[2])]
+    let first = h.cells[cursor].value == Value.Int(0)
+    let next = advance_iterator(mut h, code, pc, mut out)
+    if next == code[pc].target { return next }
+    if first {
+        let .Object(id) = h.cells[h.vars[variable(w[5])]].value else { assert false; return pc }
+        // A nonempty list reopens every readonly slot after __clone. Unused
+        // permissions survive the call, even on a clone leaked by a throwing hook.
+        h.tables[id].clone_writes.clear()
+        h.tables[id].cloned_with = true
+    }
+    let .Array(src) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
+    let .Int(pos) = h.cells[cursor].value else { assert false; return pc }
+    let entry = h.tables[src].entries[pos.to_u64()-1]
+    if h.cells[entry.cell].owners > 1 { out.fatal = "Error: Cannot assign by reference when cloning with updated properties" }
+    else if entry.key is .Binary(bytes) && !bytes.is_empty() && bytes[0] == 0 { out.fatal = "Error: Cannot access property starting with \"\\0\"" }
+    // The internal clone() function assigns weakly even for strict callers.
+    if out.fatal.is_empty() {
+        let strict = h.strict
+        h.strict = false
+        next = property_op(mut h, code, next, mut out)
+        h.strict = strict
+    }
+    if !out.fatal.is_empty() { builtin_error(mut h, code, code[pc+1].target, "clone", 2, mut out) }
+    next
+}
