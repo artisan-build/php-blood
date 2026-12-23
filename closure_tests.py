@@ -21,6 +21,12 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('class defaults share closures, parameter defaults do not', b'''<?php
+        class A {const X=static function(){}; public $f=static function(){static $i=0;echo ++$i;};}
+        function make($x=static function(){}){return $x;}
+        $a=new A;$b=new A;($a->f)();($b->f)();
+        var_dump(A::X===A::X,$a->f===$b->f,make()===make());''', b'12bool(true)\nbool(true)\nbool(false)\n')
+    diagnostics('static arrow is not a constant closure', b'<?php echo 1;const X=static fn()=>1;', 255)
     compare_source('syntax checks preserve spelling and invalid callback names', br'''<?php
         class A {private function hidden(){} static function s(){}}
         foreach(['',"bad\0name",[new A,'hidden'],[1=>'S',0=>'a'],["\xff","x\0"],
