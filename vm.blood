@@ -442,10 +442,6 @@ priv fn returned_cell(mut h: Heap, code: Vec<Instruction>, src: str, pending: bo
         }
         let op = if caller < code.len() { code[caller].words[0].clone() } else { "" }
         let assigned = op == "invoke" && caller+1 < code.len() && code[caller+1].words[0] == "ref" && code[caller+1].words[2] == code[caller].words[2]
-        if !pending && !by_ref && assigned && code[caller+1].words.len() == 4 {
-            out.line = code[caller+1].line
-            diagnose(mut out, "Notice: Only variables should be assigned by reference")
-        }
         if cell != 0 {
             if result_value != value { assign(mut h, cell, result_value.clone()) }
             let forwarded = caller+1 < code.len() && code[caller+1].words[0] == "leave" && h.frames.len() > 1 && returns_reference(code, h.frames[h.frames.len()-2].target)
@@ -456,7 +452,12 @@ priv fn returned_cell(mut h: Heap, code: Vec<Instruction>, src: str, pending: bo
                 release(mut h, cell)
                 create(mut h, move result_value)
             }
-        } else { create(mut h, move result_value) }
+        } else {
+            let result = create(mut h, move result_value)
+            // A bare return already emitted the callee's reference notice.
+            if by_ref && (assigned || op == "call_ref" || op == "callable_ref") { h.cells[result].reference = true }
+            result
+        }
     }
 }
 
@@ -575,8 +576,7 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         }
         if op == "ref" || op == "dynamic_arg" {
             if destination(mut h, code[caller].words[1], .Bind, mut out) is .Some(dst) {
-                h.cells[result].reference = true
-                bind_reference(mut h, dst, result, mut out)
+                finish_reference(mut h, code[caller].words, dst, result, mut out)
             }
             release(mut h, result)
             return caller+1
@@ -611,8 +611,7 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
             let field = code[frame.target].words[1].split("::")[1].clone()
             out.fatal = "Error: Indirect modification of ${frame.called}::$field is not allowed"
         } else if destination(mut h, code[caller].words[1], .Bind, mut out) is .Some(dst) {
-            h.cells[result].reference = true
-            bind_reference(mut h, dst, result, mut out)
+            finish_reference(mut h, code[caller].words, dst, result, mut out)
         }
         release(mut h, result)
         return caller+1

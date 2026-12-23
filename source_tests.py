@@ -8,6 +8,8 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+assign_ref_error_var_handling assign_obj_ref_return assign_dim_ref_free
+bw_or_assign_with_ref qm_assign_ref_unwrap_leak
 array_literal_next_element_error
 generators/yield_precedence type_coercion/type_casts/cast_to_void_destructor
 type_declarations/scalar_strict_declaration_placement_004 type_declarations/scalar_strict_declaration_placement_005

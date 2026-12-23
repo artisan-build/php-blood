@@ -504,6 +504,17 @@ test "magic offset writes release temporary references and removed objects" {
     }
 }
 
+test "a by-value result can destroy its own reference destination" {
+    let code = compile_php("<?php function f(){return null;} $$a=[&$$a]; $$v=@($$a[0]=&f());echo $$v??5;")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "failed reference return after finally releases the saved object" {
     let code = compile_php("<?php function &f():int {$$x=1;try{return $$x;}finally{$$x=new stdClass;}} try{$$r=&f();}catch(TypeError $$e){echo 5;}")?
     provide { Allocator, LibMath } {

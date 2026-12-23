@@ -41,6 +41,25 @@ priv fn reference_cell(mut h: Heap, path: str, mut out: Output) -> u64 {
     cell
 }
 
+priv fn finish_reference(mut h: Heap, words: Vec<str>, dst: Place, cell: u64, mut out: Output) {
+    // A bad destination wins over the notice. A value return writes through
+    // an existing alias instead of detaching the destination from it.
+    let target = cell
+    if words[0] == "ref" && words.len() >= 4 && words[3] == "call" && !h.cells[cell].reference {
+        diagnose(mut out, "Notice: Only variables should be assigned by reference")
+        let value = h.cells[cell].value.clone()
+        target = lookup(h, dst)
+        store_cell(mut h, target, move value, mut out)
+    } else {
+        h.cells[cell].reference = true
+        bind_reference(mut h, dst, cell, mut out)
+    }
+    if words[0] == "ref" && words.len() == 5 && out.fatal.is_empty() {
+        let result = h.cells[target].value.clone()
+        write_slot(mut h, words[4], move result, mut out)
+    }
+}
+
 priv fn bind_reference(mut h: Heap, dst: Place, cell: u64, mut out: Output) {
     if dst is .Item { table, index } && h.tables[table].handle != 0 {
         let f = h.tables[table].fields[index].clone()
