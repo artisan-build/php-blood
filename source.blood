@@ -556,26 +556,30 @@ priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
             let line = row(p)
             let text = take_token(mut p)?
             emit(mut p, line, ["html", move text])
-        } else if accept(mut p, "const") {
+        } else if peek(p) == "const" || call_attribute(p) || (peek(p) == "function" && p.tokens[p.cursor+1].text != "(") {
+            let attrs = call_attributes(mut p)?
+            if accept(mut p, "function") {
+                declaration(mut p, std.u64.MAX, "", false, attrs)?
+                continue
+            }
+            if !accept(mut p, "const") {
+                class_decl(mut p, attrs)?
+                continue
+            }
             loop {
                 let line = row(p)
                 let local = identifier(mut p)?
                 let name = declaration_name(mut p, line, "const", local)
                 expect(mut p, "=")?
                 let value = expression(mut p)?
-                emit(mut p, line, ["declare_const", "", move name, move value])
+                emit(mut p, line, ["declare_const", "", move name, move value, attrs.deprecated.clone(), attrs.since.clone()])
                 cleanup(mut p, 0, line)
                 if !accept(mut p, ",") { break }
+                if !attrs.deprecated.is_empty() || !attrs.discard.is_empty() {
+                    emit(mut p, line, ["declaration_error", "Cannot apply attributes to multiple constants at once"])
+                }
             }
             expect(mut p, ";")?
-        } else if call_attribute(p) || (peek(p) == "function" && p.tokens[p.cursor+1].text != "(") {
-            let attrs = call_attributes(mut p)?
-            if peek(p) != "function" && !attrs.deprecated.is_empty() {
-                class_decl(mut p, attrs)?
-                continue
-            }
-            expect(mut p, "function")?
-            declaration(mut p, std.u64.MAX, "", false, attrs)?
         }
         else if peek(p) == "#[" || std.text.eq_ignore_ascii_case(peek(p), "class") || peek(p) == "abstract" || peek(p) == "final" || peek(p) == "trait" || peek(p) == "interface" || peek(p) == "enum" || peek(p) == "readonly" {
             let attrs = call_attributes(mut p)?

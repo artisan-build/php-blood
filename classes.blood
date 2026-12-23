@@ -186,16 +186,16 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
     while !accept(mut p, "}") {
         if kind != "interface" && accept(mut p, "use") { trait_use(mut p, owner)?; continue }
         let member_line = row(p)
+        let attrs = call_attributes(mut p)?
         if kind == "enum" && accept(mut p, "case") {
             let key = identifier(mut p)?
             let value = if accept(mut p, "=") { class_initializer(mut p)? } else { "" }
             expect(mut p, ";")?
-            emit(mut p, member_line, ["constant", owner.clone(), move key, move value, "public", "", "case"])
+            emit(mut p, member_line, ["constant", owner.clone(), move key, move value, "public", "", "case", owner.clone(), attrs.deprecated.clone(), attrs.since.clone()])
             continue
         }
         let tentative = false
         let check_override = false
-        let attrs = call_attributes(mut p)?
         while accept(mut p, "#[") {
             let attr = identifier(mut p)?
             if std.text.eq_ignore_ascii_case(attr, "Override") { check_override = true }
@@ -209,7 +209,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         let locked = mods.locked
         let access = if mods.access.is_empty() { "public" } else { mods.access.clone() }
         let is_final = mods.is_final
-        if !attrs.deprecated.is_empty() && peek(p) != "function" { fail std.Malformed { at: member_line } }
+        if !attrs.deprecated.is_empty() && peek(p) != "function" && peek(p) != "const" { fail std.Malformed { at: member_line } }
         if accept(mut p, "const") {
             if !mods.setter.is_empty() || check_override || tentative { fail std.Malformed { at: member_line } }
             if mods.is_static { emit(mut p, member_line, ["modifier_error", "Cannot use the static modifier on a class constant"]) }
@@ -221,7 +221,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
                 let key = identifier(mut p)?
                 expect(mut p, "=")?
                 let value = class_initializer(mut p)?
-                emit(mut p, member_line, ["constant", owner.clone(), move key, move value, access.clone(), hint.clone(), if is_final { "final" } else { "" }])
+                emit(mut p, member_line, ["constant", owner.clone(), move key, move value, access.clone(), hint.clone(), if is_final { "final" } else { "" }, owner.clone(), attrs.deprecated.clone(), attrs.since.clone()])
                 if !accept(mut p, ",") { break }
             }
             expect(mut p, ";")?

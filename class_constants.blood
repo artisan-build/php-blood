@@ -16,6 +16,30 @@ priv fn constant_declaration(h: Heap, w: Vec<str>) -> str {
     "Cannot use ${type_name(value)} as value for class constant $name of type ${w[5]}"
 }
 
+priv fn read_class_constant(mut h: Heap, code: Vec<Instruction>, at: u64, quiet: bool, mut active: Vec<str>, mut out: Output) -> Value {
+    let w = code[at].words
+    let name = "${w[1]}::${w[2]}"
+    if !quiet && !w[8].is_empty() {
+        let kind = if w[6] == "case" { "Enum case" } else { "Constant" }
+        warn_constant(mut h, code, w[1], ["deprecated", w[8].clone(), w[9].clone(), "${code[at].line}"], "$kind $name", mut out)
+        if !out.fatal.is_empty() || h.raised != 0 || out.unsupported { return .Null }
+    }
+    // PHP evaluates the initializer once, but warns on every direct read.
+    let nested = w[6] != "case" && (w[3].contains("::") || w[3].contains("#"))
+    if !nested { return class_constant_value(mut h, code, w, mut active, mut out) }
+    let cached = named_constant(h, name)
+    if cached != Value.Undefined { return cached }
+    let line = out.line
+    out.line = code[at].line
+    let value = class_constant_value(mut h, code, w, mut active, mut out)
+    if out.fatal.is_empty() && h.raised == 0 && !out.unsupported && out.notices.is_empty() {
+        let cell = create(mut h, value.clone())
+        h.constants.push(Constant { name: move name, cell, warning: [] })
+    }
+    out.line = line
+    value
+}
+
 priv fn class_constant_value(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut active: Vec<str>, mut out: Output) -> Value {
     if w[6] == "case" {
         let at = class_at(code, w[1])
@@ -57,7 +81,7 @@ priv fn initialize_constants(mut h: Heap, code: Vec<Instruction>, chain: Vec<u64
             seen.push(w[2].clone())
             if !w[3].contains("#") && !w[3].contains("::") { continue }
             let active: Vec<str> = []
-            let value = class_constant_value(mut h, code, w, mut active, mut out)
+            let value = read_class_constant(mut h, code, i, true, mut active, mut out)
             if value is .Array(_) { let root = create(mut h, move value); release(mut h, root) }
             if !out.fatal.is_empty() { return }
         }

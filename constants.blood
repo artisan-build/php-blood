@@ -1,6 +1,33 @@
 namespace php_blood
 
-priv struct Constant { name: str, cell: u64 }
+priv struct Constant { name: str, cell: u64, warning: Vec<str> }
+
+// A constant may supply its own warning message. Suppress the nested
+// warning for that name only, without hiding reads of other constants.
+priv fn warn_constant(mut h: Heap, code: Vec<Instruction>, owner: str, args: Vec<str>, label: str, mut out: Output) {
+    if h.deprecating.contains(label) { return }
+    if h.deprecating.len() >= 64 { out.unsupported = true; return }
+    h.deprecating.push(label.clone())
+    let line = out.line
+    deprecate(mut h, code, owner, args, label, line, mut out)
+    let _ = h.deprecating.pop() ?? ""
+}
+
+priv fn read_global_constant(mut h: Heap, code: Vec<Instruction>, names: Vec<str>, mut out: Output) -> Value {
+    for name in names {
+        let value = named_constant(h, name)
+        if value == Value.Undefined { continue }
+        for i in 0..h.constants.len() {
+            if h.constants[i].name != name || h.constants[i].warning.is_empty() { continue }
+            let args = h.constants[i].warning.clone()
+            warn_constant(mut h, code, "", args, "Constant $name", mut out)
+            break
+        }
+        return value
+    }
+    out.fatal = "Error: Undefined constant \"${names[0]}\""
+    .Null
+}
 
 // define() strips references recursively but preserves object identity.
 // Only tables on this path form a cycle. Siblings may share an array.
@@ -67,7 +94,7 @@ priv fn constant_reference(h: Heap, reference: str, mut out: Output) -> Value {
 priv fn constant_op(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) {
     let op = w[0]
     if op == "lookup_const" {
-        let value = constant_reference(h, w[2], mut out)
+        let value = read_global_constant(mut h, code, w[2].split("|"), mut out)
         if out.fatal.is_empty() { write_slot(mut h, w[1], move value, mut out) }
         return
     }
@@ -91,7 +118,8 @@ priv fn constant_op(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
             let frozen = freeze_value(mut h, arg, mut path, mut out)
             if !out.fatal.is_empty() || out.unsupported { return }
             let cell = create(mut h, move frozen)
-            h.constants.push(Constant { name: move name, cell })
+            let warning: Vec<str> = if op == "declare_const" && !w[4].is_empty() { ["deprecated", w[4].clone(), w[5].clone()] } else { [] }
+            h.constants.push(Constant { name: move name, cell, warning: move warning })
         } else { diagnose(mut out, "Warning: Constant $name already defined, this will be an error in PHP 9") }
         if op == "define" { write_slot(mut h, w[1], .Bool(fresh), mut out) }
         return
@@ -108,7 +136,7 @@ priv fn constant_op(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
         let scope = scope_of(h)
         let active: Vec<str> = []
         let at = constant_at(code, owner, parts[1], scope, true, mut out)
-        if at < code.len() { value = class_constant_value(mut h, code, code[at].words, mut active, mut out) }
+        if at < code.len() { value = read_class_constant(mut h, code, at, op == "defined", mut active, mut out) }
         if op == "defined" {
             if at == code.len() { out.fatal = "" }
             if value is .Array(_) { let root = create(mut h, move value); release(mut h, root) }
@@ -116,6 +144,9 @@ priv fn constant_op(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
         }
         if !out.fatal.is_empty() { return }
     } else if op == "defined" { value = .Bool(value != Value.Undefined) }
-    else if value == Value.Undefined { out.fatal = "Error: Undefined constant \"$name\""; return }
+    else {
+        value = read_global_constant(mut h, code, [move name], mut out)
+        if !out.fatal.is_empty() { return }
+    }
     write_slot(mut h, w[1], move value, mut out)
 }
