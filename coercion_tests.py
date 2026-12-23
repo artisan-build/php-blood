@@ -66,6 +66,23 @@ def union_declarations():
     print(f'{4 * len(hints) * len(VALUES)} union and literal type checks passed')
 
 
+def bitwise():
+    values = ['PHP_INT_MIN', 'PHP_INT_MAX', '-1', '0', '1', '2', '63', '64', '65',
+              'false', 'true', 'null', '1.75', "'125'", "'10.2'", "'2x'", "'ABC'",
+              "hex2bin('ff0061')", '[]', 'new stdClass', 'INF', 'NAN']
+    ops = ['<<', '>>', '|', '&', '^']
+    for op in ops:
+        source = f'''<?php $values = [{','.join(values)}];
+            foreach ($values as $a) foreach ($values as $b) {{
+                try {{ var_dump($a {op} $b); }} catch (Throwable $e) {{ echo $e->getMessage(), PHP_EOL; }}
+            }}'''.encode()
+        compare_source(f'bitwise {op}', source)
+    compare_source('bitwise complement', f'''<?php foreach ([{','.join(values)}] as $v) {{
+        try {{ var_dump(~$v); }} catch (Throwable $e) {{ echo $e->getMessage(), PHP_EOL; }}
+    }}'''.encode())
+    print(f'{len(ops)*len(values)**2} binary and {len(values)} unary bitwise comparisons passed')
+
+
 def diagnostics(name, source, status=0):
     for mode, args in [('stderr', []), ('1', ['--inline'])]:
         reference = run([PHP, *FLAGS, '-d', 'display_errors=' + mode], source)
@@ -79,6 +96,19 @@ if __name__ == '__main__':
     comparisons()
     declarations()
     union_declarations()
+    bitwise()
+    compare_source('comparison, bitwise, shift and concatenation precedence', b'''<?php
+        var_dump(2 & 2 == 2, (2 & 2) == 2, 4 | 3 ^ 2 & 1, 2 << 2 + 1, 'a' . 8 >> 1);''')
+    compare_source('all byte values survive direct and first-class calls', b'''<?php
+        $read = ord(...); $write = chr(...);
+        for ($i=0; $i<256; ++$i) var_dump(ord(chr($i)), $read($write($i)));''')
+    diagnostics('byte boundaries, empty and multibyte strings', b'''<?php
+        var_dump(chr(-1), chr(256), ord(''), ord('AB'), ord(hex2bin('c3a9')));
+        var_dump(chr(null), ord(null), chr('60.5'));''')
+    diagnostics('compound shift preserves the previous value after a throw', b'''<?php
+        $n='45345some'; $n <<= 3;
+        try { $n >>= -1; } catch (ArithmeticError $e) { echo $e->getMessage(); }
+        var_dump($n);''')
     compare_source('exact union arm wins before __toString', b'''<?php
         class Text { function __toString() { echo 'converted'; return 'hello'; } }
         function preserve(string|Text $value) { return $value; }

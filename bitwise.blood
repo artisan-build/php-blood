@@ -1,0 +1,64 @@
+namespace php_blood
+
+priv fn byte_conversion(mut h: Heap, name: str, arg: Value, mut out: Output) -> Value {
+    let param = if name == "chr" { "$$codepoint" } else { "$$character" }
+    let kind = if name == "chr" { "int" } else { "string" }
+    let strict = h.strict
+    let value = if arg == Value.Null && !strict {
+        diagnose(mut out, "Deprecated: $name(): Passing null to parameter #1 ($param) of type $kind is deprecated")
+        if name == "chr" { Value.Int(0) } else { Value.Binary([]) }
+    } else { declared_value(mut h, arg, kind, strict, mut out) }
+    if value is .Int(n) {
+        if n < 0 || n > 255 {
+            diagnose(mut out, "Deprecated: chr(): Providing a value not in-between 0 and 255 is deprecated, this is because a byte value must be in the [0, 255] interval. The value used will be constrained using % 256")
+        }
+        return .Binary([(n & 255).to_u8()])
+    }
+    if value is .Binary(bytes) {
+        if bytes.is_empty() { diagnose(mut out, "Deprecated: ord(): Providing an empty string is deprecated"); return .Int(0) }
+        if bytes.len() > 1 { diagnose(mut out, "Deprecated: ord(): Providing a string that is not one byte long is deprecated. Use ord($$str[0]) instead") }
+        return .Int(bytes[0].to_i64())
+    }
+    out.fatal = "TypeError: $name(): Argument #1 ($param) must be of type $kind, ${given_type(h, arg)} given"
+    .Null
+}
+
+priv fn bit_not(h: Heap, v: Value, mut out: Output) -> Value {
+    if v is .Binary(bytes) {
+        let result = bytes.clone()
+        for byte in mut result { byte = byte ^ 255 }
+        return .Binary(move result)
+    }
+    if v is .Int(_) || v is .Double(_) {
+        let .Int(n) = operand(v, true, mut out) else { assert false; return .Null }
+        return .Int(n ^ -1)
+    }
+    out.fatal = "TypeError: Cannot perform bitwise not on ${given_type(h, v)}"
+    .Null
+}
+
+priv fn bitwise(h: Heap, op: str, left: Value, right: Value, mut out: Output) -> Value {
+    if op != "<<" && op != ">>" && left is .Binary(a) && right is .Binary(b) {
+        // Only OR preserves the unmatched suffix of the longer string.
+        let result = if (a.len() > b.len()) == (op == "|") { a.clone() } else { b.clone() }
+        let n = if a.len() < b.len() { a.len() } else { b.len() }
+        for i in 0..n {
+            result[i] = if op == "|" { a[i] | b[i] } else if op == "&" { a[i] & b[i] } else { a[i] ^ b[i] }
+        }
+        return .Binary(move result)
+    }
+    let a = operand(left, true, mut out)
+    let b = if a == Value.Undefined { Value.Undefined } else { operand(right, true, mut out) }
+    if a is .Int(x) && b is .Int(y) {
+        if op == "|" { return .Int(x | y) }
+        if op == "&" { return .Int(x & y) }
+        if op == "^" { return .Int(x ^ y) }
+        if y < 0 { out.fatal = "ArithmeticError: Bit shift by negative number"; return .Null }
+        if y >= 64 { return .Int(if op == ">>" && x < 0 { -1 } else { 0 }) }
+        return .Int(if op == "<<" { x << y } else { x >> y })
+    }
+    let lhs = if left is .Object(_) { given_type(h, left) } else { type_name(left) }
+    let rhs = if right is .Object(_) { given_type(h, right) } else { type_name(right) }
+    out.fatal = "TypeError: Unsupported operand types: $lhs $op $rhs"
+    .Null
+}

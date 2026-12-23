@@ -14,7 +14,7 @@ priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
         fail std.Malformed { at: 1 }
     }
     let tokens: Vec<Token> = []
-    let pairs: Vec<str> = ["=>", "->", "::", "++", "--", "<=", ">=", "==", "!=", "<>", "&&", "||", "+=", "-=", "??"]
+    let pairs: Vec<str> = ["=>", "->", "::", "++", "--", "<=", ">=", "==", "!=", "<>", "&&", "||", "+=", "-=", "??", "<<", ">>", "&=", "|=", "^=", "%=", "*=", "/="]
     let line: u64 = 1
     let i: u64 = 5
     while i < source.len() {
@@ -48,8 +48,8 @@ priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
             while i < source.len() && source.byte(i) != '\n' { i += 1 }
             continue
         }
-        if i + 1 < source.len() && (ch == '.' || ch == '=' || ch == '!' || ch == '<' || ch == '?') && source.byte(i) < 128 && source.byte(i+1) < 128 &&
-            (source[start..i+2] == "..." || source[start..i+2] == "===" || source[start..i+2] == "!==" || source[start..i+2] == "<=>" || source[start..i+2] == "?->" || source[start..i+2] == "??=") {
+        if i + 1 < source.len() && (ch == '.' || ch == '=' || ch == '!' || ch == '<' || ch == '>' || ch == '?') && source.byte(i) < 128 && source.byte(i+1) < 128 &&
+            (source[start..i+2] == "..." || source[start..i+2] == "===" || source[start..i+2] == "!==" || source[start..i+2] == "<=>" || source[start..i+2] == "?->" || source[start..i+2] == "??=" || source[start..i+2] == "<<=" || source[start..i+2] == ">>=") {
             i += 2
         } else if i < source.len() && source.byte(i) < 128 && ch < 128 &&
             pairs.contains(source[start..i+1]) {
@@ -252,12 +252,14 @@ priv fn assignment(mut p: Parser) fails { std.Malformed } {
         let _ = increment(mut p, line, dst, op, false)
         return
     }
-    if op != "+=" && op != "-=" { fail std.Malformed { at: line } }
+    let compound: Vec<str> = ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="]
+    if !compound.contains(op) { fail std.Malformed { at: line } }
     let rhs = expression(mut p)?
     let result = temporary(mut p)
     let src = fetch_fields(mut p, line, dst.clone())
     emit(mut p, line, ["copy", result.clone(), move src])
-    emit(mut p, line, [if op.byte(0) == '+' { "union" } else { "subtract" }, result.clone(), move rhs])
+    let symbol = op[..op.len()-1].clone()
+    emit(mut p, line, [arithmetic_name(symbol), result.clone(), move rhs])
     emit(mut p, line, ["copy", move dst, move result])
 }
 

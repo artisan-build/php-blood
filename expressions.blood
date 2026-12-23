@@ -86,6 +86,12 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
     // A bare yield changes the whole function, even if it is never reached.
     if std.text.eq_ignore_ascii_case(peek(p), "yield") { fail std.Malformed { at: line } }
+    if accept(mut p, "~") {
+        let arg = primary(mut p)?
+        let dst = temporary(mut p)
+        emit(mut p, line, ["~", dst.clone(), move arg])
+        return dst
+    }
     if accept(mut p, "match") { return match_expr(mut p, line)? }
     if accept(mut p, "print") {
         let value = expression(mut p)?
@@ -268,6 +274,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         expect(mut p, ")")?
         emit(mut p, line, ["called_class", dst.clone()])
     } else if peek(p) == "constant" || peek(p) == "defined" || peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
+        peek(p) == "chr" || peek(p) == "ord" ||
         peek(p) == "trait_exists" || peek(p) == "class_exists" || peek(p) == "interface_exists" || peek(p) == "is_callable" || peek(p) == "function_exists" ||
         peek(p) == "count" || peek(p) == "is_numeric" || peek(p) == "get_class" || peek(p) == "is_object" || peek(p) == "get_parent_class" || peek(p) == "spl_object_id" {
         let builtin = take_token(mut p)?
@@ -317,14 +324,24 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
 priv fn precedence(op: str) -> u64 {
     if op == "||" { return 1 }
     if op == "&&" { return 2 }
-    if op == "===" || op == "!==" || op == "==" || op == "!=" || op == "<>" || op == "<=>" { return 3 }
-    if op == "<" || op == "<=" || op == ">" || op == ">=" { return 4 }
-    if op == "." { return 5 }
-    if op == "+" || op == "-" { return 6 }
-    if op == "*" || op == "%" || op == "/" { return 7 }
-    if op == "instanceof" { return 8 }
+    if op == "|" { return 3 }
+    if op == "^" { return 4 }
+    if op == "&" { return 5 }
+    if op == "===" || op == "!==" || op == "==" || op == "!=" || op == "<>" || op == "<=>" { return 6 }
+    if op == "<" || op == "<=" || op == ">" || op == ">=" { return 7 }
+    if op == "." { return 8 }
+    if op == "<<" || op == ">>" { return 9 }
+    if op == "+" || op == "-" { return 10 }
+    if op == "*" || op == "%" || op == "/" { return 11 }
+    if op == "instanceof" { return 12 }
     0
 }
+
+priv fn arithmetic_name(op: str) -> str {
+    if op == "+" { "union" } else if op == "-" { "subtract" } else { op.clone() }
+}
+
+priv fn comparison_level(level: u64) -> bool { level == 6 || level == 7 }
 
 priv fn binary_expr(mut p: Parser, minimum: u64) -> str fails { std.Malformed } {
     let lhs = primary(mut p)?
@@ -349,14 +366,13 @@ priv fn binary_expr(mut p: Parser, minimum: u64) -> str fails { std.Malformed } 
                 lhs = stringify(mut p, line, move lhs)
                 rhs = stringify(mut p, line, move rhs)
             }
-            if level >= 6 {
+            if !comparison_level(level) && op != "." {
                 emit(mut p, line, ["copy", dst.clone(), move lhs])
-                let arithmetic = if op == "+" { "union" } else if op == "-" { "subtract" } else { op.clone() }
-                emit(mut p, line, [move arithmetic, dst.clone(), move rhs])
+                emit(mut p, line, [arithmetic_name(op), dst.clone(), move rhs])
             } else { emit(mut p, line, [move op, dst.clone(), move lhs, move rhs]) }
         }
         lhs = move dst
-        if (level == 3 || level == 4) && precedence(peek(p)) == level { fail std.Malformed { at: line } }
+        if comparison_level(level) && precedence(peek(p)) == level { fail std.Malformed { at: line } }
     }
     lhs
 }

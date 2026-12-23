@@ -257,9 +257,15 @@ Pass the strings `"42"`, `"42.0"` and `"42e0"` to a parameter declared `int|floa
 
 The [coercion tests](coercion_tests.py) exercise 12 declarations, 49 values, both strictness settings and both sides of a call. The 2,352 checks include caught error messages. The text matters: PHP displays `int|string` as `string|int` and `int|null` as `?int`.
 
+## Removing two quotes turns 32 into 15
+
+`"12" | "3"` returns the string `"32"`. PHP combines the first bytes, `0x31 | 0x33`, and keeps the unmatched `2`. Change the right operand to an integer and `"12" | 3` returns the integer `15`. The numeric string now becomes twelve. With two strings, only OR preserves the longer tail. AND and XOR stop at the shorter length.
+
+The [bitwise checks](coercion_tests.py) compare 22 values in both positions across five operators, plus 22 complements. They compare the raw output, including bytes that aren't valid UTF-8. A separate loop round-trips every byte through `chr` and `ord` both directly and via first-class callables.
+
 ## What the selection hides
 
-The 380 selected programs include 22 from the 95 files in `constants`. Another 28 failed, 39 needed unsupported sections and six disagreed with our CLI setup.
+The 386 selected programs include 22 from the 95 files in `constants`. Another 28 failed, 39 needed unsupported sections and six disagreed with our CLI setup.
 
 In `variadic`, eight matched, one failed on [argument unpacking](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/variadic/bug80049.phpt) and 12 required other PHPT sections. Kin now handles [a union type in an override](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/variadic/legal_variadic_override.phpt).
 
@@ -281,6 +287,6 @@ Run `python3 source_tests.py --survey-try` and `--survey-exceptions` separately 
 
 `python3 source_tests.py --survey-inheritance` checks all 70 files in [Zend/tests/inheritance](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/inheritance). Eighteen matched, nine hit unsupported syntax, one needed `Traversable`, 36 needed other PHPT sections and six disagreed with the literal expectation on our PHP CLI setup. [Bug 63468](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/inheritance/bug63468.phpt) exposed a lookup mistake. Inside the parent, `[$this, 'f']` can select the parent's private static method while `[Child::class, 'f']` selects the child's public one. Kin originally called the parent both times.
 
-`python3 source_tests.py --survey-coercion` scans all 72 files under [Zend/tests/type_coercion](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/type_coercion). [Negative zero](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/type_coercion/float_to_int/negative_zero_check.phpt) and [an exception on a lossy conversion](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/type_coercion/float_to_int/union_int_string_type_arg_promote_exception.phpt) matched. The parser rejected 26 programs. Another 39 use unsupported PHPT sections. For five, PHP itself disagreed with the literal expected bytes under our stdin setup. For example, `fopen(__FILE__, "r")` cannot open the input script by name. We keep those disagreements separate from Blood failures.
+`python3 source_tests.py --survey-coercion` scans all 72 files under [Zend/tests/type_coercion](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/type_coercion). Seven matched, including [negative zero](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/type_coercion/float_to_int/negative_zero_check.phpt) and [an exception on a lossy conversion](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/type_coercion/float_to_int/union_int_string_type_arg_promote_exception.phpt). The parser rejected 21 programs. Another 39 use unsupported PHPT sections. For five, PHP itself disagreed with the literal expected bytes under our stdin setup. For example, `fopen(__FILE__, "r")` cannot open the input script by name. We keep those disagreements separate from Blood failures.
 
 `python3 source_tests.py --survey-unpack` reports every file under [Zend/tests/array_unpack](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/array_unpack). The PHP CLI matched all seven literal expectations we could run. Blood matched three, all already counted above. Four failed at the parser: `basic` uses generators, `classes` uses array-valued class constants and static properties, `non_integer_keys` uses a generator and exception handling, and `string_keys` constructs an iterator. We left their source intact. Five other files need formatted expectations (`EXPECTF`) and one needs a conditional skip (`SKIPIF`). We count those six separately because we did not execute them.

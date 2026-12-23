@@ -151,7 +151,7 @@ priv fn resolve_callable(h: Heap, code: Vec<Instruction>, input: Value, mut out:
         let b = binding(callback_at(h, code, name))
         if b.target == code.len() {
             let lower = std.text.ascii_lower_str(name)
-            if lower == "strlen" || lower == "strtoupper" || lower == "strtolower" || lower == "count" || lower == "call_user_func" { b.builtin = lower.clone() }
+            if lower == "strlen" || lower == "strtoupper" || lower == "strtolower" || lower == "count" || lower == "call_user_func" || lower == "chr" || lower == "ord" { b.builtin = lower.clone() }
             else { out.fatal = "Error: Call to undefined function $name()" }
         }
         return b
@@ -218,7 +218,8 @@ priv fn dynamic_argument(mut h: Heap, code: Vec<Instruction>, ins: Instruction, 
     execute(mut h, [if reference { "ref" } else { "copy" }, w[1].clone(), w[2].clone()], mut out)
 }
 
-priv fn internal_call(h: Heap, name: str, arg: Value, mut out: Output) -> Value {
+priv fn internal_call(mut h: Heap, name: str, arg: Value, mut out: Output) -> Value {
+    if name == "chr" || name == "ord" { return byte_conversion(mut h, name, arg, mut out) }
     if name == "count" && arg is .Array(id) { return .Int(live_count(h.tables[id])) }
     if arg is .Binary(bytes) {
         if name == "strlen" { return .Int(bytes.len().to_i64()) }
@@ -320,7 +321,7 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     if !b.builtin.is_empty() {
         if w.len() != offset+1 { out.unsupported = true; return pc }
         let arg = read_value(h, w[offset], mut out)
-        let result = internal_call(h, b.builtin, arg, mut out)
+        let result = internal_call(mut h, b.builtin, arg, mut out)
         write_slot(mut h, w[2], move result, mut out)
         return pc+1
     }
