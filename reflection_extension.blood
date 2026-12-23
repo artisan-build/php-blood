@@ -79,6 +79,18 @@ priv fn extension_metadata(mut h: Heap, id: u64, method: str, mut args: Vec<Valu
     match method {
         "getname" => .Binary(std.bytes.of_str(name)), "getversion" => named_constant(h, "PHP_VERSION"),
         "ispersistent" => .Bool(true), "istemporary" => .Bool(false),
+        "getconstants" => {
+            if name != "date" { out.unsupported = true; return .Null }
+            let result = allocate(mut h)
+            for key in date_keys("DateTimeInterface") {
+                debug_item(mut h, result, "DATE_$key", date_constant("DateTimeInterface", key))
+            }
+            for key in ["SUNFUNCS_RET_TIMESTAMP", "SUNFUNCS_RET_STRING", "SUNFUNCS_RET_DOUBLE"] {
+                let value = named_constant(h, key)
+                debug_item(mut h, result, key, move value)
+            }
+            .Array(result)
+        },
         "getdependencies" => {
             let result = allocate(mut h)
             let dependency = match name { "SPL" => "json", "uri" => "lexbor", "standard" => "uri", _ => "" }

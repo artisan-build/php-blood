@@ -69,6 +69,8 @@ priv fn constant_at(code: Vec<Instruction>, name: str, key: str, scope: str, dyn
 }
 
 priv fn internal_constant(mut h: Heap, name: str, key: str) -> Value {
+    let date = date_constant_owner(name)
+    if !date.is_empty() { return date_constant(date, key) }
     if std.text.eq_ignore_ascii_case(name, "PropertyHookType") && (key == "Get" || key == "Set") {
         return .Object(enum_singleton(mut h, "PropertyHookType", key))
     }
@@ -114,6 +116,7 @@ priv fn internal_constant(mut h: Heap, name: str, key: str) -> Value {
 priv fn constant_value(mut h: Heap, code: Vec<Instruction>, name: str, key: str, scope: str, mut active: Vec<str>, mut out: Output) -> Value {
     let resolved = if active.is_empty() { unalias(h, name) } else { unalias(h, lexical_class(code, scope, name)) }
     let builtin = internal_constant(mut h, resolved, key)
+    if key == "RFC7231" && builtin != Value.Undefined { warn_builtin_constant("DateTimeInterface::RFC7231", mut out) }
     if builtin != Value.Undefined { return builtin }
     let at = constant_at(code, resolved, key, scope, false, name, mut out)
     if at == code.len() { return .Null }

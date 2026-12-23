@@ -44,7 +44,7 @@ priv fn global_constant_metadata(mut h: Heap, id: u64, method: str, mut args: Ve
     let parts = name.split("\\")
     let short = parts[parts.len()-1]
     let user = false
-    let deprecated = name == "E_STRICT"
+    let deprecated = !builtin_deprecation(name).is_empty()
     for item in h.constants {
         if item.name == name { user = true; deprecated = !item.warning.is_empty(); break }
     }
@@ -57,7 +57,7 @@ priv fn global_constant_metadata(mut h: Heap, id: u64, method: str, mut args: Ve
         "getfilename" => if user { .Binary(std.bytes.of_str("Standard input code")) } else { .Bool(false) },
         "getextensionname" | "getextension" => {
             let core = name.starts_with("PHP_") || name.starts_with("E_") || name.starts_with("DEBUG_BACKTRACE_") || name == "TRUE" || name == "FALSE" || name == "NULL" || name == "STDIN" || name == "STDOUT" || name == "STDERR"
-            extension_result(mut h, method, if user { "" } else if core { "Core" } else if name.starts_with("JSON_") { "json" } else { "standard" })
+            extension_result(mut h, method, if user { "" } else if core { "Core" } else if name.starts_with("JSON_") { "json" } else if name.starts_with("DATE_") || name.starts_with("SUNFUNCS_") { "date" } else { "standard" })
         },
         _ => { out.unsupported = true; .Null },
     }
@@ -68,6 +68,8 @@ priv struct ReflectedConstant { owner: str, name: str, at: u64, flags: i64 }
 priv fn constant_members(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<ReflectedConstant> {
     let members: Vec<ReflectedConstant> = []
     let names: Vec<str> = []
+    let date = date_constant_owner(owner)
+    for key in date_keys(date) { members.push(ReflectedConstant { owner: date.clone(), name: key.clone(), at: code.len(), flags: 1 }) }
     let builtins: Vec<str> = match owner {
         "PropertyHookType" => ["Get", "Set"],
         "ReflectionAttribute" => ["IS_INSTANCEOF"],
@@ -119,9 +121,9 @@ priv fn constant_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name:
             "isprivate" => .Bool((member.flags & 4) != 0),
             "isfinal" => .Bool((member.flags & 32) != 0),
             "isenumcase" => .Bool(owner == "PropertyHookType" || (user && code[member.at].words[6] == "case")),
-            "isdeprecated" => .Bool(user && !code[member.at].words[8].is_empty()),
+            "isdeprecated" => .Bool(if user { !code[member.at].words[8].is_empty() } else { !builtin_deprecation("$owner::$name").is_empty() }),
             "hastype" => .Bool(owner != "PropertyHookType" && (!user || !code[member.at].words[5].is_empty())),
-            "gettype" => type_reflector(mut h, code, owner, if user { code[member.at].words[5].clone() } else if owner == "PropertyHookType" { "" } else { "int" }),
+            "gettype" => type_reflector(mut h, code, owner, if user { code[member.at].words[5].clone() } else if owner == "PropertyHookType" { "" } else if owner == "DateTimeInterface" { "string" } else { "int" }),
             _ => { out.unsupported = true; .Null },
         }
     }
