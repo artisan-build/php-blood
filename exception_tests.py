@@ -134,6 +134,13 @@ if __name__ == '__main__':
     for body in ['function f(){break;}', 'while(false){try{}finally{continue;}}',
                  'while(false){try{}finally{while(false){break 2;}}}']:
         diagnostics(body, ('<?php echo 1;\n'+body).encode(), 255)
+    compare_source('JSON throwing calls preserve the last error unless partial output wins', b'''<?php
+        enum Unit{case A;}enum Backed:string{case A='01';}
+        json_encode(INF);
+        var_dump(json_encode(Backed::A, JSON_THROW_ON_ERROR),json_last_error());
+        try{json_encode(Unit::A, JSON_THROW_ON_ERROR);}catch(JsonException $e){var_dump($e->getCode(),json_last_error());}
+        var_dump(json_encode([Unit::A,STDIN],JSON_PARTIAL_OUTPUT_ON_ERROR|JSON_THROW_ON_ERROR),json_last_error_msg());
+        var_dump(json_encode(value:[[1]],depth:1),json_last_error());''')
     compare_source('Error has a live line but only Exception declares a default', b'''<?php
         foreach ([new Error, new Exception, new ErrorException] as $e) {
             $r=new ReflectionObject($e); $p=$r->getProperty('line');

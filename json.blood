@@ -1,0 +1,137 @@
+namespace php_blood
+
+priv struct JsonWriter { flags: i64, depth: i64, error: i64, path: Vec<u64>, text: std.bytes.Bytes }
+
+priv fn json_message(error: i64) -> str {
+    match error {
+        0 => "No error", 1 => "Maximum stack depth exceeded", 2 => "State mismatch (invalid or malformed JSON)",
+        3 => "Control character error, possibly incorrectly encoded", 4 => "Syntax error",
+        5 => "Malformed UTF-8 characters, possibly incorrectly encoded", 6 => "Recursion detected",
+        7 => "Inf and NaN cannot be JSON encoded", 8 => "Type is not supported", 9 => "The decoded property name is invalid",
+        10 => "Single unpaired UTF-16 surrogate in unicode escape", 11 => "Non-backed enums have no default serialization",
+        _ => "Unknown error",
+    }
+}
+
+priv fn json_unit(mut dst: std.bytes.Bytes, n: u64) {
+    dst.push_str("\\u")
+    for i in 0..4 { dst.push_byte("0123456789abcdef".byte((n >> (12-i*4)) & 15)) }
+}
+
+priv fn json_string(mut state: JsonWriter, bytes: Vec<u8>, key: bool) {
+    let flags = state.flags
+    let text = std.bytes.Bytes.new()
+    text.push_byte(34)
+    let i: u64 = 0
+    while i < bytes.len() {
+        let start = i
+        let n = html_scalar(bytes, mut i)
+        if n == 1114112 {
+            if (flags & 1048576) != 0 { continue }
+            if (flags & 2097152) == 0 {
+                state.error = 5
+                state.text.push_str(if key { "\"\"" } else { "null" })
+                return
+            }
+            if (flags & 256) != 0 { text.push_str("�") } else { json_unit(mut text, 65533) }
+        } else if n == 34 { text.push_str(if (flags & 8) != 0 { "\\u0022" } else { "\\\"" }) }
+        else if n == 92 { text.push_str("\\\\") }
+        else if n == 47 && (flags & 64) == 0 { text.push_str("\\/") }
+        else if n == 60 && (flags & 1) != 0 { text.push_str("\\u003C") }
+        else if n == 62 && (flags & 1) != 0 { text.push_str("\\u003E") }
+        else if n == 38 && (flags & 2) != 0 { text.push_str("\\u0026") }
+        else if n == 39 && (flags & 4) != 0 { text.push_str("\\u0027") }
+        else if n == 8 { text.push_str("\\b") } else if n == 9 { text.push_str("\\t") }
+        else if n == 10 { text.push_str("\\n") } else if n == 12 { text.push_str("\\f") }
+        else if n == 13 { text.push_str("\\r") }
+        else if n < 32 || ((n == 8232 || n == 8233) && (flags & 2048) == 0) { json_unit(mut text, n) }
+        else if n < 128 || (flags & 256) != 0 { text.push_bytes(bytes[start..i]) }
+        else if n < 65536 { json_unit(mut text, n) }
+        else { json_unit(mut text, 55296+((n-65536) >> 10)); json_unit(mut text, 56320+(n & 1023)) }
+    }
+    text.push_byte(34)
+    state.text.push_bytes(text.into_vec())
+}
+
+priv fn json_float(mut state: JsonWriter, x: f64) {
+    if !x.is_finite() { state.error = 7; state.text.push_byte('0'); return }
+    let number = float_text(x, true).replace("E", "e")
+    state.text.push_str(number)
+    if (state.flags & 1024) != 0 && !number.contains(".") { state.text.push_str(".0") }
+}
+
+priv fn json_item(h: Heap, value: Value, mut state: JsonWriter, mut out: Output) {
+    if state.path.len() >= 256 || state.text.len() > 1048576 { out.unsupported = true; return }
+    let flags = state.flags
+    let id = match value {
+        .Null => { state.text.push_str("null"); return },
+        .Bool(b) => { state.text.push_str(if b { "true" } else { "false" }); return },
+        .Int(n) => { state.text.push_i64(n); return },
+        .Double(bits) => { json_float(mut state, std.f64.from_bits(bits)); return },
+        .Binary(bytes) => {
+            if (flags & 32) != 0 {
+                let number = numeric(bytes)
+                if number.full {
+                    if number.value is .Int(n) { state.text.push_i64(n); return }
+                    if number.decimal.is_finite() { json_float(mut state, number.decimal); return }
+                }
+            }
+            json_string(mut state, bytes, false)
+            return
+        },
+        .Array(a) => a, .Object(o) => o,
+        _ => { state.error = 8; state.text.push_str("null"); return },
+    }
+    let object = value is .Object(_)
+    let t = h.tables[id]
+    if object && inherits(t, "UnitEnum") {
+        if !inherits(t, "BackedEnum") { state.error = 11; state.text.push_byte('0'); return }
+        json_item(h, h.cells[t.entries[1].cell].value, mut state, mut out)
+        return
+    }
+    if state.path.contains(id) { state.error = 6; state.text.push_str("null"); return }
+    state.path.push(id)
+    let list = !object && (flags & 16) == 0 && array_read(h, "array_is_list", value, mut out) == Value.Bool(true)
+    let pretty = (flags & 128) != 0
+    state.text.push_byte(if list { '[' } else { '{' })
+    let first = true
+    for i in 0..t.entries.len() {
+        let e = t.entries[i]
+        if e.cell == 0 || h.cells[e.cell].value == Value.Undefined { continue }
+        if object && (i >= t.fields.len() || t.fields[i].access != "public" || t.fields[i].name.starts_with("\0")) { continue }
+        if !first { state.text.push_byte(',') }
+        first = false
+        if pretty { state.text.push_byte(10); state.text.push_str(std.text.repeat("    ", state.path.len())) }
+        if !list {
+            if e.key is .Int(n) { state.text.push_str("\"$n\"") }
+            else if e.key is .Binary(bytes) { json_string(mut state, bytes, true) }
+            state.text.push_str(if pretty { ": " } else { ":" })
+        }
+        if state.error == 0 || (flags & 512) != 0 { json_item(h, h.cells[e.cell].value, mut state, mut out) }
+        if out.unsupported || (state.error != 0 && (flags & 512) == 0) { return }
+    }
+    if state.path.len().to_i64() > state.depth { state.error = 1 }
+    let _ = state.path.pop() ?? 0
+    if pretty && !first { state.text.push_byte(10); state.text.push_str(std.text.repeat("    ", state.path.len())) }
+    state.text.push_byte(if list { ']' } else { '}' })
+}
+
+priv fn encode_json(mut h: Heap, code: Vec<Instruction>, args: Vec<Value>, mut out: Output) -> Value {
+    let flags = if args.len() > 1 && args[1] is .Int(n) { n } else { 0 }
+    let depth = if args.len() > 2 && args[2] is .Int(n) { n } else { 512 }
+    let state = JsonWriter { flags, depth, error: 0, path: [], text: std.bytes.Bytes.new() }
+    json_item(h, args[0], mut state, mut out)
+    if state.text.len() > 1048576 { out.unsupported = true }
+    if out.unsupported { return .Null }
+    // Throwing calls leave the previous error untouched, even on success.
+    let partial = (flags & 512) != 0
+    if (flags & 4194304) == 0 || partial { h.json_error = state.error }
+    else if state.error != 0 {
+        out.fatal = "JsonException: ${json_message(state.error)}"
+        window_error(mut h, code, "json_encode", args, mut out)
+        if h.cells[h.raised].value is .Object(id) { set_detail(mut h, id, 2, .Int(state.error)) }
+        return .Null
+    }
+    if state.error != 0 && !partial { return .Bool(false) }
+    .Binary(state.text.into_vec())
+}

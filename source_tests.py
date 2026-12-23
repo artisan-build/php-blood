@@ -685,6 +685,12 @@ if __name__ == '__main__':
     total = sum(1 for _ in root.rglob('*.phpt'))
     print(f'{len(set(ZEND_CASES))} selected Zend tests passed out of {total} files in Zend/tests')
     output = root.parents[1] / 'tests/output'
+    json_tests = root.parents[1] / 'ext/json/tests'
+    for case in ['002', '005', '006', 'bug40503', 'bug41034', 'bug43941', 'bug46215', 'bug46944', 'bug53946',
+                 'bug55543', 'bug64695', 'bug68567', 'bug81532', 'inf_nan_error', 'json_last_error_error',
+                 'json_last_error_msg_error', 'json_encode_basic_utf8', 'json_encode_invalid_utf8', 'json_encode_numeric',
+                 'json_encode_pretty_print2', 'json_encode_u2028_u2029', 'json_encode_unescaped_slashes']:
+        compare_source('JSON '+case, *fixture_parts(json_tests / (case+'.phpt')))
     for case in ['ob_get_clean_basic_001', 'ob_get_clean_basic_002', 'ob_get_contents_basic_001',
                  'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321', 'gh16135']:
         compare_source('output '+case, *fixture_parts(output / (case+'.phpt')))

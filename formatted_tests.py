@@ -101,6 +101,7 @@ if __name__ == '__main__':
         raise SystemExit(1)
     if not directory:
         extensions = {
+            'json': ['003', '004', 'json_encode_exceptions'],
             'reflection': ['ReflectionClass_getParentClass', 'ReflectionClass_getConstant_basic',
                            'ReflectionReference_errors',
                            'ReflectionGenerator_after_termination', 'ReflectionGenerator_getFunction',
