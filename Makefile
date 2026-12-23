@@ -21,6 +21,7 @@ test: check build
 	python3 harness.py
 	python3 harness.py --php
 	python3 source_tests.py
+	python3 formatted_tests.py
 	python3 coercion_tests.py
 	python3 object_tests.py
 	python3 exception_tests.py
@@ -36,6 +37,7 @@ verify: check build allocations
 	python3 harness.py all
 	python3 harness.py --php all
 	python3 source_tests.py
+	python3 formatted_tests.py
 	python3 coercion_tests.py
 	python3 object_tests.py
 	python3 exception_tests.py

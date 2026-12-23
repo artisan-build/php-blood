@@ -1,0 +1,89 @@
+"""Check simple EXPECTF files without applying wildcards to Kin's output."""
+
+import argparse
+from collections import Counter
+from pathlib import Path
+import re
+
+from harness import FLAGS, PHP, run
+
+ROOT = Path('.tools/php-8.5.7/Zend/tests')
+TOKENS = {
+    b'%s': rb'[^\r\n]+', b'%S': rb'[^\r\n]*', b'%d': rb'\d+', b'%i': rb'[+-]?\d+',
+    b'%x': rb'[a-fA-F0-9]+', b'%e': b'/', b'%c': b'.', b'%0': rb'\x00', b'%w': rb'\s*',
+    b'%f': rb'[+-]?(?:\d+|(?=\.\d))(?:\.\d+)?(?:[Ee][+-]?\d+)?',
+}
+
+
+def formatted_parts(path):
+    data = path.read_bytes()
+    if re.findall(rb'^--[_A-Z]+--', data, re.M) != [b'--TEST--', b'--FILE--', b'--EXPECTF--']:
+        return None
+    source, expected = data.split(b'--FILE--\n', 1)[1].split(b'--EXPECTF--\n', 1)
+    if re.search(rb'%[raA]', expected):
+        return None  # Raw PCRE and arbitrary multiline matches are outside this subset.
+    return source, expected
+
+
+def matches_format(expected, output):
+    # Only PHP's PHPT gate uses run-tests.php's boundary whitespace rules.
+    trim = b' \t\n\r\0\v'
+    pieces = re.split(rb'(%[sSdixec0wf])', expected.strip(trim).replace(b'\r\n', b'\n'))
+    pattern = b''.join(TOKENS.get(piece, re.escape(piece)) for piece in pieces)
+    return re.fullmatch(pattern, output.strip(trim).replace(b'\r\n', b'\n'), re.S) is not None
+
+
+def check(path):
+    parts = formatted_parts(path)
+    if parts is None:
+        return 'excluded'
+    source, expected = parts
+    status, output, errors = run([PHP, *FLAGS, '-d', 'display_errors=1',
+                                  '-d', 'fatal_error_backtraces=0'], source)
+    if status not in (0, 255) or errors or not matches_format(expected, output):
+        return 'disputed'
+    for mode, args in [('stderr', []), ('1', ['--inline'])]:
+        cmd = [PHP, *FLAGS, '-d', 'display_errors=' + mode]
+        reference = run(cmd, source)
+        if reference[0] != status or reference != run(cmd, source):
+            return 'unstable'
+        actual = run(['./php_blood', '--php', *args], source)
+        if actual[0] is None:
+            return 'timeout'
+        if actual[0] < 0 or actual[0] == 101:
+            return 'crash'
+        if actual[0] == 2:
+            return 'unsupported'
+        if actual != reference:
+            return 'mismatch'
+    return 'pass'
+
+
+def controls():
+    pattern = b'Error [x] in %s on line %d\n'
+    if not matches_format(pattern, b'\nError [x] in Standard input code on line 12\n'):
+        raise SystemExit('EXPECTF rejected a valid diagnostic')
+    for wrong in [b'Error x in file on line 12', b'Error [x] in a\nb on line 12',
+                  b'Error [x] in file on line -1', b'Error [x] in file on line 12 extra']:
+        if matches_format(pattern, wrong):
+            raise SystemExit(f'EXPECTF accepted {wrong!r}')
+
+
+if __name__ == '__main__':
+    controls()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--survey', choices=['attributes/override', 'asymmetric_visibility',
+                        'readonly_props', 'readonly_classes', 'inheritance', 'access_modifiers'])
+    directory = parser.parse_args().survey
+    if run([PHP, *FLAGS, '-r', 'echo PHP_VERSION, ":", PHP_INT_SIZE;'], b'') != (0, b'8.5.7:8', b''):
+        raise SystemExit('Requires PHP 8.5.7 with 64-bit integers')
+    paths = sorted((ROOT / directory).rglob('*.phpt')) if directory else [
+        ROOT / (name + '.phpt') for name in Path('formatted_cases.txt').read_text().split()]
+    counts = Counter()
+    for path in paths:
+        result = check(path)
+        counts[result] += 1
+        print(result, path.relative_to(ROOT))
+    print('Zend EXPECTF:', dict(counts))
+    if not paths or len(set(paths)) != len(paths) or counts['pass'] != len(paths):
+        raise SystemExit(1)
