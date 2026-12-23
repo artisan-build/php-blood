@@ -350,6 +350,17 @@ if __name__ == '__main__':
                  'substr_count("a","",2)', 'substr_count("a","a",1,PHP_INT_MAX)',
                  'substr_count("a","a",1,PHP_INT_MIN)']:
         diagnostics(call, f'<?php {call};'.encode(), 255)
+    diagnostics('binary fields and limits', br'''<?php
+        foreach ([PHP_INT_MIN,-3,-2,-1,0,1,2,3,PHP_INT_MAX] as $n) {
+            var_dump(explode('aa','aaaaa',$n), explode('::','::x::::',$n), explode(',', '', $n));
+            $sep="\0\xff";
+            var_dump(implode($sep,explode($sep,"x\0\xffy\0\xff",$n)));
+        }
+        $f='implode'; $a=[1,2];
+        var_dump(join($a,null), $f($a,null), implode($a,array:null), implode(':',[false,null,1.5,[]]));''')
+    for call in ['implode([1,2],null)', 'join(1)', 'join(null)', 'implode(1)', 'implode(null)',
+                 '$f="implode"; $f(1)', 'explode(null,123)', 'explode("", "x")', 'join([new stdClass])']:
+        diagnostics(call, f'<?php {call};'.encode(), 255)
     for call in ['array_diff([],1)', 'array_merge(1)', 'array_replace()', 'array_merge(a:[1])',
                  'array_diff(foo:[])', 'array_diff_key(foo:[1],array:[1],b:[3])',
                  'array_diff([],a:[],a:[])', 'array_intersect([],123)']:

@@ -1,0 +1,94 @@
+namespace php_blood
+
+priv fn explode_bytes(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
+    let .Binary(sep) = args[0] else { assert false; return .Null }
+    let .Binary(text) = args[1] else { assert false; return .Null }
+    if sep.is_empty() {
+        out.fatal = "ValueError: explode(): Argument #1 ($$separator) must not be empty"
+        return .Null
+    }
+    let limit = if args.len() == 3 && args[2] is .Int(n) { n } else { std.i64.MAX }
+    let starts: Vec<u64> = [0]
+    if (limit < 0 || limit > 1) && sep.len() <= text.len() {
+        let prefix = byte_prefix(sep, false)
+        let matched: u64 = 0
+        for i in 0..text.len() {
+            while matched > 0 && text[i] != sep[matched] { matched = prefix[matched-1] }
+            if text[i] == sep[matched] { matched += 1 }
+            if matched != sep.len() { continue }
+            starts.push(i+1)
+            if starts.len().to_i64() == limit { break }
+            matched = 0
+        }
+    }
+    // A negative limit drops whole trailing fields, including empty ones.
+    let count = if limit < 0 { starts.len().to_i64()+limit } else { starts.len().to_i64() }
+    if count > 100000 { out.unsupported = true; return .Null }
+    let dst = allocate(mut h)
+    if count <= 0 { return .Array(dst) }
+    for i in 0..count.to_u64() {
+        let end = if i+1 == starts.len() { text.len() } else { starts[i+1]-sep.len() }
+        let cell = create(mut h, byte_window(text, starts[i], end))
+        insert(mut h, dst, .Int(i.to_i64()), cell)
+    }
+    .Array(dst)
+}
+
+priv fn implode_bytes(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, mut out: Output) -> Value {
+    let first = args[0].clone()
+    if first == Value.Undefined {
+        out.fatal = "ArgumentCountError: $op(): Argument #1 ($$separator) not passed"
+        return .Null
+    }
+    let second = if args.len() == 2 { args[1].clone() } else { Value.Null }
+    let sep = Value.Binary([])
+    // The positional implode fast path chooses its overload by argument count.
+    // A named call, string callable or join() instead checks for a null array.
+    if !(first is .Array(_)) && !(direct && args.len() == 1) {
+        if first == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: $op(): Passing null to parameter #1 ($$separator) of type array|string is deprecated")
+        } else {
+            sep = declared_value(mut h, first, "string", h.strict, mut out)
+            if sep == Value.Undefined {
+                let hint = if direct { "string" } else { "array|string" }
+                out.fatal = "TypeError: $op(): Argument #1 ($$separator) must be of type $hint, ${given_type(h, first)} given"
+                return .Null
+            }
+        }
+        if !direct { args[0] = sep.clone() }
+    }
+    if !direct && second != Value.Null && !(second is .Array(_)) {
+        out.fatal = "TypeError: $op(): Argument #2 ($$array) must be of type ?array, ${given_type(h, second)} given"
+        return .Null
+    }
+    let src = if first is .Array(id) {
+        if second != Value.Null || (direct && args.len() == 2) {
+            out.fatal = "TypeError: $op(): Argument #1 ($$separator) must be of type string, array given"
+            return .Null
+        }
+        id
+    } else if second is .Array(id) { id } else {
+        out.fatal = if second == Value.Null { "TypeError: $op(): If argument #1 ($$separator) is of type string, argument #2 ($$array) must be of type array, null given" }
+            else { "TypeError: $op(): Argument #2 ($$array) must be of type ?array, ${given_type(h, second)} given" }
+        return .Null
+    }
+    let .Binary(glue) = sep else { assert false; return .Null }
+    let result = std.bytes.Bytes.new()
+    let used: u64 = 0
+    let separate = false
+    for i in 0..h.tables[src].entries.len() {
+        let cell = h.tables[src].entries[i].cell
+        if cell == 0 { continue }
+        let item = h.cells[cell].value.clone()
+        if item is .Object(id) && inherits(h.tables[id], "Stringable") { out.unsupported = true; return .Null }
+        let .Binary(bytes) = convert(mut h, item, "string", mut out) else { assert false; return .Null }
+        if !out.fatal.is_empty() { return .Null }
+        used += bytes.len()
+        if separate { used += glue.len() }
+        if used > 1048576 { out.unsupported = true; return .Null }
+        if separate { result.push_bytes(glue) }
+        result.push_bytes(bytes)
+        separate = true
+    }
+    .Binary(result.into_vec())
+}
