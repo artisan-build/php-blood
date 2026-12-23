@@ -20,6 +20,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     audit(h)
 }
 
+test "collection unwinds generator frames and releases hidden yields" {
+    let code = compile_php("<?php function gen(&$$g){try{yield 1;}finally{}} function other(&$$g){yield [$$g];return 42;} $$a=gen($$a); $$a->valid(); $$b=other($$b); $$b->next(); unset($$a,$$b); echo 2+gc_collect_cycles();")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "collection severs cycles through weak keys and reference cells" {
     let code = compile_php("<?php $$m=new WeakMap; $$o=new stdClass; $$m[$$o]=[$$o]; $$a=[]; $$a[]=&$$a; unset($$o,$$a); echo 2+gc_collect_cycles()+count($$m);")?
     provide { Allocator, LibMath } {

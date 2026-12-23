@@ -59,9 +59,9 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,783 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,795 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,183 Zend programs, 266 standard extension tests (184 array, 62 string, four object, eleven general functions and five math tests) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Literal tests](source_tests.py) compare 1,195 Zend programs, 266 standard extension tests (184 array, 62 string, four object, eleven general functions and five math tests) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * [Formatted tests](formatted_tests.py) run 600 [selected Zend programs](formatted_cases.txt), 66 standard extension tests and five SPL tests with `--EXPECTF--`. Only PHP gets to use the placeholders. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. Only three-section files qualify. The formatted runner excludes raw PCRE and multiline wildcards. It does not execute setup, skip or cleanup sections.
@@ -76,7 +76,7 @@ Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones 
 
 [`WeakReference::create`](weak.blood) reuses a live wrapper without keeping its target alive. A destructor can still fetch and save its own target. A generator keeps its factory closure alive even after the last yield, until the generator itself dies.
 
-[`gc_collect_cycles()`](cycles.blood) traces arrays and objects from live cells. A WeakMap value contributes a strong edge only when both map and key are reachable. Kin runs pending destructors and checks reachability again before cutting cycles. Collection is explicit. Suspended generator locals remain roots, and counts can differ for internal storage or constant arrays.
+[`gc_collect_cycles()`](cycles.blood) traces arrays and objects from live cells. A WeakMap value contributes a strong edge only when both map and key are reachable. Kin runs pending destructors and checks reachability again before cutting cycles. Collection is explicit. Suspended locals belong to the generator and can form collectible cycles. Counts can differ for internal storage or constant arrays.
 
 [`WeakMap`](weak_map.blood) stores object keys without owning them. Each clone drops its entry when the key dies. Direct `foreach` supports reference values. Replacing an entry detaches an existing reference: after `$m[$k]=10; $r=&$m[$k]; $m[$k]=20;`, `$r` is still 10. Explicit `getIterator()` and serialization remain outside this slice.
 
@@ -212,7 +212,7 @@ Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while
 
 `foreach` calls [user-defined iterators](iterators.blood) through `Iterator` and `IteratorAggregate`. It skips `key()` in value-only loops and rejects by-reference iteration over a user-defined `Iterator`. Direct `iterator_count`, `iterator_to_array`, `var_dump(...$it)` and array literals such as `[...$it]` accept traversables. Passing an iterator item to a reference parameter via `...` warns and passes a copy. Full interface validation remains unsupported.
 
-[Generators](generators.blood) suspend local variables and exception handlers at `yield`. Functions, closures and methods can yield keys and values, accept `send` and `throw`, and expose a final result through `getReturn`. `yield from` forwards keys from arrays and traversables, and passes input and return values through nested generators. Early close runs pending `finally` blocks. Deep delegation, some references, complex traces and cycle collection remain gaps.
+[Generators](generators.blood) suspend local variables and exception handlers at `yield`. Functions, closures and methods can yield keys and values, accept `send` and `throw`, and expose a final result through `getReturn`. `yield from` forwards keys from arrays and traversables, and passes input and return values through nested generators. Early close runs pending `finally` blocks. An exhausted generator keeps its last yielded key and value alive even though `key()` and `current()` both return null. Deep delegation, some references and complex traces remain gaps.
 
 SPL's [ArrayIterator and ArrayObject](array_iterator.blood) support direct offsets, by-reference loops, `append`, counting, cloning and `getArrayCopy`. An iterator from `getIterator()` follows its `ArrayObject` through `exchangeArray()`. `ArrayIterator` also supports cursor methods and integer `seek`. Only arrays and these two SPL containers can supply storage. Nondefault flags, subclasses, sorting and serialization remain unsupported.
 

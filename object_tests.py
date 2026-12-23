@@ -7,6 +7,16 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('an exhausted generator retains its last key and value', b'''<?php
+        function gen($a,$b){yield $a=>$b; return 17;}
+        $a=new stdClass; $b=new stdClass; $x=WeakReference::create($a); $y=WeakReference::create($b);
+        $g=gen($a,$b); unset($a,$b); $g->next();
+        var_dump($g->key(),$g->current(),$g->getReturn(),$x->get(),$y->get());
+        unset($g); var_dump($x->get(),$y->get());''')
+    compare_source('a suspended frame owns a collectible self-reference', b'''<?php
+        function gen(&$g){try{yield 1;}finally{echo 'closed';}}
+        $g=gen($g); $w=WeakReference::create($g); $g->valid(); var_dump(gc_collect_cycles());
+        unset($g); var_dump(gc_collect_cycles(),$w->get(),gc_collect_cycles());''')
     compare_source('a resurrected cycle counts only on its second collection', b'''<?php
         class A {public $x; function __destruct(){global $saved; $saved=$this;}}
         $o=new A; $o->x=$o; unset($o); var_dump(gc_collect_cycles(),$saved);
