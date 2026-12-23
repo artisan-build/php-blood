@@ -9,7 +9,7 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
-list/list_keyed_ArrayAccess
+list/list_keyed_ArrayAccess list/list_keyed_non_literals
 constants/dynamic_class_const_fetch_cache_slot constants/dynamic_class_const_fetch_const_expr
 constants/dynamic_class_const_fetch_order
 constexpr/new_static constexpr/new_anon_class constexpr/new_arg_unpack
@@ -674,6 +674,7 @@ if __name__ == '__main__':
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
     cases = '''
+        url/base64_encode_basic_002
         math/intdiv math/floorceil math/log math/fdiv math/fpow
         general_functions/is_callable_abstract_method general_functions/is_callable_anon
         general_functions/settype_typed_property general_functions/gettype_settype_error
@@ -1235,6 +1236,10 @@ if __name__ == '__main__':
         status, output, error = run(['./php_blood', '--php'], source)
         if (status, output, error) != (2, b'', b'Unsupported PHP syntax on line 2\n'):
             raise SystemExit(f'Expected rejection before execution: {status}, {output!r}, {error!r}')
+    for path in ['README.md', 'file:///example', 'https://example.invalid', 'php://stdin']:
+        source = f'<?php var_dump(file_get_contents("{path}"));'.encode()
+        if run(['./php_blood', '--php'], source) != (2, b'', b'Unsupported PHP operands on line 1\n'):
+            raise SystemExit(f'Expected rejection of external stream: {path}')
     for source in [b'<?php for (;;) {}', b'<?php function f() { f(); } f();']:
         actual = run(['./php_blood', '--php'], source)
         if actual != (2, b'', b'Prototype execution limit on line 1\n'):
