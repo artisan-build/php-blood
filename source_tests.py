@@ -527,6 +527,7 @@ if __name__ == '__main__':
         array/range/bug21182 array/range/bug24220 array/range/gh13094 array/range/range_bug70239_0
         array/range/range_bug70239_1 array/range/range_bug71132 array/range/range_bug72017
         array/range/range_inputs_string_digits
+        array/compact_no_this array/compact_order array/compact_this array/compact_variation1
     '''.split()
     for case in cases:
         path = standard / (case + '.phpt')
@@ -753,6 +754,10 @@ if __name__ == '__main__':
         var_dump(range(2,-2), range(3,3), str_repeat(hex2bin('ff00'), 2), str_repeat('x', 0));
         try { str_repeat('x', -1); } catch (ValueError $e) { echo $e->getMessage(); }''')
 
+    compare_source('compact keeps numeric strings and drops outer aliases', b'''<?php
+        ${'1'}='hello'; $a=1; $b=&$a; $names=['b','1'];
+        $x=compact([$names,$names]); $a=2;
+        var_dump($x,array_keys($x),isset($x[1]));''')
     compare_source('read the target name after assigning the RHS', b'''<?php
         $n='x'; $$n=($n='y'); var_dump(isset($x),$y);
         $n='a'; $a='b'; $b=5; var_dump($$$n);

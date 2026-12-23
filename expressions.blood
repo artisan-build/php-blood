@@ -335,6 +335,17 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     } else if accept(mut p, "var_dump") {
         dump_arguments(mut p, line)?
         emit(mut p, line, ["set", dst.clone(), "n"])
+    } else if accept(mut p, "compact") {
+        expect(mut p, "(")?
+        let call: Vec<str> = ["compact", dst.clone()]
+        while !accept(mut p, ")") {
+            let arg = expression(mut p)?
+            let saved = temporary(mut p)
+            emit(mut p, line, ["copy", saved.clone(), move arg])
+            call.push(move saved)
+            if !accept(mut p, ",") { expect(mut p, ")")?; break }
+        }
+        emit(mut p, line, move call)
     } else if peek(p) == "func_get_args" || peek(p) == "func_num_args" || peek(p) == "func_get_arg" {
         let op = take_token(mut p)?
         expect(mut p, "(")?

@@ -274,6 +274,10 @@ if __name__ == '__main__':
     compare_source('array comparison skips deleted keys', b'''<?php
         $x=[1,2,3]; unset($x[1]); $y=[2=>'3', 0=>1]; var_dump($x==$y, $x===$y, $x<=>$y);''')
     compare_source('concatenation precedence', b"<?php var_dump('a' . 1+2, '2' . 3 == 23);")
+    diagnostics('compact ignores absent this but warns on absent locals', b'''<?php
+        var_dump(compact('this','absent',[42,[true]],null,new stdClass));''')
+    diagnostics('recursive compact trace', b'<?php $x=[];$x[]=&$x;compact($x);', 255)
+    diagnostics('empty compact trace', b'<?php compact();', 255)
     diagnostics('a quiet target can have a noisy name', b'''<?php
         var_dump(isset($$missing),empty($$missing),$$missing ?? 1);
         $n='x'; var_dump($$n,$GLOBALS[$n]);''')
