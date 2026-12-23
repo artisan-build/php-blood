@@ -324,7 +324,8 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
     if h.raised != 0 || !out.fatal.is_empty() { return }
     let header = code[target].words
     let locals = slots()
-    let mapping = (call.words[0] == "callable" && array_callback(call.words[1])) || (call.words[0] == "bound_call" && call.words[1] == "call")
+    let wrapped = invoke_receiver(h, call.words, h.vars) != 0
+    let mapping = wrapped || (call.words[0] == "callable" && array_callback(call.words[1])) || (call.words[0] == "bound_call" && call.words[1] == "call")
     let strict = h.strict && !mapping
     let offset = argument_offset(call.words)
     let scope = bound_scope.clone()
@@ -380,15 +381,19 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
             let active: Vec<str> = []
             let value = class_default(mut h, code, scope, header[5+3*i], mut active, mut out)
             create(mut h, move value)
-        } else if i >= fixed {
-            let cell = h.tables[spread].entries[i-fixed].cell
-            if !tail { h.tables[spread].entries[i-fixed].cell = 0 }
-            cell
         } else {
-            let slot = variable(call.words[i+offset])
-            let cell = h.vars[slot]
-            if !tail { h.vars[slot] = 0 }
-            cell
+            let cell = if i >= fixed { h.tables[spread].entries[i-fixed].cell } else { h.vars[variable(call.words[i+offset])] }
+            // Keep the original argument for Closure::__invoke's outer trace.
+            if wrapped && !tail && !reference_parameter(header, i) {
+                let value = h.cells[cell].value.clone()
+                create(mut h, move value)
+            } else {
+                if !tail {
+                    if i >= fixed { h.tables[spread].entries[i-fixed].cell = 0 }
+                    else { h.vars[variable(call.words[i+offset])] = 0 }
+                }
+                cell
+            }
         }
         if !tail { locals[i] = c }
         let hint = header[pos+2]

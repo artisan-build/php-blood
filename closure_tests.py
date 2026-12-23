@@ -21,6 +21,15 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    for call in ['$f("2")', '$f->__INVOKE("2")', '[$f,"__invoke"]("2")',
+                 'call_user_func([$f,"__invoke"],"2")', 'call_user_func_array([$f,"__invoke"],["2"])']:
+        diagnostics('strict call through '+call, ('''<?php declare(strict_types=1);
+            $f=function(int $x){$x++;var_dump(debug_backtrace(0));};
+            try {'''+call+''';} catch (TypeError $e) {echo $e->getMessage();}''').encode())
+    diagnostics('invoke masks both frames and respects trace limits', b'''<?php
+        $f=function(#[SensitiveParameter] $v){var_dump(debug_backtrace(0,1),debug_backtrace(0));};
+        $f->__invoke('private');''')
+    diagnostics('explicit invoke type error', b'<?php $f=fn(int $i)=>$i;$f->__invoke([]);', 255)
     for capture in ['$this', '&$_GET', '$x,\n&$x', '$y,\n$x', '$x,\n$x']:
         diagnostics('invalid capture '+capture, f'<?php\n$f=function(\n$x\n) use (\n{capture}\n){{}};'.encode(), 255)
     diagnostics('undefined capture reports the variable line', b'''<?php
