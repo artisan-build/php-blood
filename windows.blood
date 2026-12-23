@@ -19,7 +19,7 @@ priv fn window_required(op: str) -> u64 {
     if math_builtin(op) { return if op == "log" { 1 } else { window_labels(op).len() } }
     if replacement_call(op) { return 3 }
     if op == "assert" || op == "var_export" || op == "print_r" || value_conversion(op) { return 1 }
-    if op == "array_merge" { return 0 }
+    if op == "array_merge" || op == "array_merge_recursive" { return 0 }
     if op == "array_fill" || op == "array_pad" || op == "strncmp" || op == "strncasecmp" { return 3 }
     if op == "array_flip" || op == "array_count_values" || op == "array_change_key_case" || op == "array_unique" { return 1 }
     if base_string(op) || (byte_transform(op) && op != "str_repeat" && op != "str_pad") { return 1 }
@@ -34,7 +34,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         }
     }
     if op == "min" || op == "max" { return ["value", "values"] }
-    if op == "array_merge" { return ["arrays"] }
+    if op == "array_merge" || op == "array_merge_recursive" { return ["arrays"] }
     if array_set(op) { return ["array", "arrays"] }
     match op {
         "assert" => ["assertion", "description"],
@@ -88,7 +88,7 @@ priv fn window_header(op: str) -> Vec<str> {
 priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 needs { LibMath } {
     let w = code[pc].words
     if w[0] == "named_lookup" && variadic_window(op) && code[pc].target != 0 {
-        out.fatal = if (op == "array_diff" || op == "min" || op == "max") && code[pc].target == base { "ArgumentCountError: $op() expects at least 1 argument, 0 given" }
+        out.fatal = if (op == "array_diff" || op == "array_replace" || op == "array_replace_recursive" || op == "min" || op == "max") && code[pc].target == base { "ArgumentCountError: $op() expects at least 1 argument, 0 given" }
             else { "ArgumentCountError: $op() does not accept unknown named parameters" }
         builtin_error(mut h, code, pc, op, base, mut out)
         return pc+1

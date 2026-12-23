@@ -34,6 +34,7 @@ gh10168/assign_static_untyped_prop_ref_with_prop_ref gh10168/assign_static_untyp
 assign_ref_error_var_handling assign_obj_ref_return assign_dim_ref_free
 bw_or_assign_with_ref qm_assign_ref_unwrap_leak
 array_literal_next_element_error
+array_merge_recursive_next_key_overflow
 generators/yield_precedence type_coercion/type_casts/cast_to_void_destructor
 type_declarations/scalar_strict_declaration_placement_004 type_declarations/scalar_strict_declaration_placement_005
 jump/jump01 jump/jump02 jump/jump03 jump/jump04 jump/jump05 jump/jump11
@@ -625,6 +626,8 @@ if __name__ == '__main__':
         strings/str_ireplace strings/str_replace_array_refs2
         strings/strval_error strings/strval_variation2
         array/array_combine
+        array/array_replace array/array_merge_replace_recursive_refs array/array_replace_merge_recursive_ref
+        array/bug20381 array/bug48854 array/bug72622 array/bug42177 array/bug70808 array/bug76505 array/bug65251
         array/array_fill array/array_fill_error array/array_fill_variation6
         array/array_pad array/array_pad_too_large_padding
         array/array_unshift array/array_splice_basic array/array_splice_variation1 array/array_splice_variation3

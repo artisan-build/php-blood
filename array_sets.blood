@@ -2,7 +2,8 @@ namespace php_blood
 
 priv fn array_set(op: str) -> bool {
     match op {
-        "array_merge" | "array_replace" | "array_diff" | "array_diff_key" | "array_diff_assoc" |
+        "array_merge" | "array_replace" | "array_merge_recursive" | "array_replace_recursive" |
+        "array_diff" | "array_diff_key" | "array_diff_assoc" |
         "array_intersect" | "array_intersect_key" | "array_intersect_assoc" => true,
         _ => false,
     }
@@ -18,26 +19,101 @@ priv fn replace_entry(mut h: Heap, dst: u64, move key: Value, item: u64) {
     }
 }
 
-priv fn overlay_arrays(mut h: Heap, tables: Vec<u64>, merge: bool) -> Value {
+priv fn overlay_arrays(mut h: Heap, tables: Vec<u64>, merge: bool, recursive: bool, mut out: Output) -> Value {
     let dst = if merge { allocate(mut h) } else { duplicate(mut h, tables[0]) }
-    let next: i64 = 0
+    let path: Vec<u64> = []
+    let budget: u64 = 65536
     for i in 0..tables.len() {
         if !merge && i == 0 { continue }
-        let src = tables[i]
-        for j in 0..h.tables[src].entries.len() {
-            let c = h.tables[src].entries[j].cell
-            if c == 0 { continue }
-            let key = h.tables[src].entries[j].key.clone()
-            let item = copy_element(mut h, c)
-            if merge && key is .Int(_) {
-                insert(mut h, dst, .Int(next), item)
-                next += 1
-                continue
-            }
-            replace_entry(mut h, dst, move key, item)
+        overlay_into(mut h, dst, tables[i], merge, recursive, mut path, mut budget, mut out)
+        if !out.fatal.is_empty() || out.unsupported {
+            let root = create(mut h, .Array(dst))
+            release(mut h, root)
+            return .Null
         }
     }
     .Array(dst)
+}
+
+priv fn overlay_into(mut h: Heap, dst: u64, src: u64, merge: bool, recursive: bool, mut path: Vec<u64>, mut budget: u64, mut out: Output) {
+    if path.len() >= 128 { out.unsupported = true; return }
+    for i in 0..h.tables[src].entries.len() {
+        let c = h.tables[src].entries[i].cell
+        if c == 0 { continue }
+        if recursive {
+            if budget == 0 { out.unsupported = true; return }
+            budget -= 1
+        }
+        let key = h.tables[src].entries[i].key.clone()
+        if merge && key is .Int(_) {
+            key = append_key(h.tables[dst], mut out)
+            if !out.fatal.is_empty() { return }
+            let item = copy_element(mut h, c)
+            insert(mut h, dst, move key, item)
+            continue
+        }
+        let index = position(h.tables[dst], key)
+        if index == h.tables[dst].entries.len() {
+            let item = copy_element(mut h, c)
+            insert(mut h, dst, move key, item)
+            continue
+        }
+        let old = h.tables[dst].entries[index].cell
+        if !recursive || (!merge && (!(h.cells[old].value is .Array(_)) || !(h.cells[c].value is .Array(_)))) {
+            let item = copy_element(mut h, c)
+            h.tables[dst].entries[index].cell = item
+            release(mut h, old)
+            continue
+        }
+        // Descend only through colliding keys. Repeated siblings can share
+        // storage without forming a cycle on the current branch.
+        let left = h.cells[old].value.clone()
+        let right = h.cells[c].value.clone()
+        // PHP 8.5.7 also reports recursion for an identical reference with
+        // odd ownership after copying the destination. One more alias flips it.
+        let alias = !merge && old == c && h.cells[c].owners % 2 == 1
+        let repeated = !merge && right is .Array(source) && path.contains(source)
+        if left is .Array(id) && (path.contains(id) || alias || repeated) {
+            out.fatal = "Error: Recursion detected"
+            return
+        }
+        let nested = if left is .Array(id) {
+                let size = h.tables[id].entries.len()
+                if size > budget { out.unsupported = true; return }
+                budget -= size
+                duplicate(mut h, id)
+            }
+            else if left == Value.Null && !h.cells[old].reference {
+                let table = allocate(mut h)
+                let item = create(mut h, .Null)
+                append_dense(mut h, table, item)
+                table
+            } else {
+                let .Array(table) = convert(mut h, left, "array", mut out) else { assert false; return }
+                table
+            }
+        let owner = create(mut h, .Array(nested))
+        h.tables[dst].entries[index].cell = owner
+        release(mut h, old)
+        path.push(if left is .Array(id) { id } else { nested })
+        if right is .Array(id) {
+            if !merge { path.push(id) }
+            overlay_into(mut h, nested, id, merge, true, mut path, mut budget, mut out)
+            if !merge { let _ = path.pop() ?? 0 }
+        } else if right is .Object(_) {
+            let .Array(id) = convert(mut h, right, "array", mut out) else { assert false; return }
+            let root = create(mut h, .Array(id))
+            overlay_into(mut h, nested, id, merge, true, mut path, mut budget, mut out)
+            release(mut h, root)
+        } else {
+            let next = append_key(h.tables[nested], mut out)
+            if !out.fatal.is_empty() { return }
+            let item = create(mut h, move right)
+            insert(mut h, nested, move next, item)
+        }
+        let _ = path.pop() ?? 0
+        if !out.fatal.is_empty() || out.unsupported { return }
+    }
 }
 
 priv fn set_string(mut h: Heap, cell: u64, mut out: Output) -> str {
@@ -47,20 +123,21 @@ priv fn set_string(mut h: Heap, cell: u64, mut out: Output) -> str {
 }
 
 priv fn array_set_result(mut h: Heap, op: str, inputs: Vec<Value>, mut out: Output) -> Value {
-    if inputs.is_empty() && op != "array_merge" {
+    let merge = op == "array_merge" || op == "array_merge_recursive"
+    if inputs.is_empty() && !merge {
         out.fatal = "ArgumentCountError: $op() expects at least 1 argument, 0 given"
         return .Null
     }
     let tables: Vec<u64> = []
     for i in 0..inputs.len() {
         let .Array(id) = inputs[i] else {
-            let label = if i == 0 && op != "array_merge" { " ($$array)" } else { "" }
+            let label = if i == 0 && !merge { " ($$array)" } else { "" }
             out.fatal = "TypeError: $op(): Argument #${i+1}$label must be of type array, ${given_type(h, inputs[i])} given"
             return .Null
         }
         tables.push(id)
     }
-    if op == "array_merge" || op == "array_replace" { return overlay_arrays(mut h, tables, op == "array_merge") }
+    if merge || op == "array_replace" || op == "array_replace_recursive" { return overlay_arrays(mut h, tables, merge, op.ends_with("_recursive"), mut out) }
     let src = tables[0]
     let intersection = op.starts_with("array_intersect")
     let values = op == "array_intersect" || op == "array_diff"
