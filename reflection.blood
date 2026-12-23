@@ -30,6 +30,46 @@ priv fn reflected_abstract(code: Vec<Instruction>, owner: str, kind: str) -> boo
     kind == "interface" && class_at(code, owner) == code.len() && owner != "Traversable"
 }
 
+priv fn reflected_traits(mut h: Heap, code: Vec<Instruction>, at: u64, method: str) -> Value {
+    let result = allocate(mut h)
+    if at == code.len() { return .Array(result) }
+    let members = class_members(code, at, code[at].target)
+    for i in members {
+        let w = code[i].words
+        if method == "gettraitaliases" {
+            if w[0] != "alias" || w[3].is_empty() { continue }
+            // Explicit qualifiers keep their spelling. An unqualified alias
+            // uses the declaring trait's canonical name, even for a mixed-case use.
+            let origin = w[1].clone()
+            if origin.is_empty() {
+                for j in members {
+                    if code[j].words[0] != "use" { continue }
+                    let name = reflected_name(h, code, code[j].words[2])
+                    if implementation(code, name, w[2]) < code.len() { origin = move name; break }
+                }
+            }
+            debug_item(mut h, result, w[3], .Binary(std.bytes.of_str("$origin::${w[2]}")))
+            continue
+        }
+        if w[0] != "use" { continue }
+        let key = Value.Binary(std.bytes.of_str(w[2]))
+        if method == "gettraitnames" {
+            let cell = create(mut h, move key)
+            append_dense(mut h, result, cell)
+        } else {
+            let name = reflected_name(h, code, w[2])
+            let value = class_reflector(mut h, .Binary(std.bytes.of_str(name)))
+            let pos = position(h.tables[result], key)
+            if pos == h.tables[result].entries.len() { debug_item(mut h, result, w[2], move value) }
+            else {
+                let cell = h.tables[result].entries[pos].cell
+                assign(mut h, cell, move value)
+            }
+        }
+    }
+    .Array(result)
+}
+
 priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method: str, mut out: Output) -> Value {
     let at = class_at(code, owner)
     let internal = at == code.len()
@@ -41,6 +81,7 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
     }
     match method {
         "getname" => .Binary(std.bytes.of_str(owner)),
+        "gettraits" | "gettraitnames" | "gettraitaliases" => reflected_traits(mut h, code, at, method),
         "innamespace" => .Bool(owner.contains("\\")),
         "getnamespacename" | "getshortname" => {
             let parts = owner.split("\\")
@@ -50,6 +91,13 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
             else { .Binary(std.bytes.of_str(owner[0..owner.len()-short.len()-1])) }
         },
         "isinternal" => .Bool(internal),
+        "iscloneable" => {
+            if kind != "class" && kind != "final" { return .Bool(false) }
+            if internal && (owner == "WeakReference" || owner == "Generator" || owner.starts_with("Reflection")) { return .Bool(false) }
+            if derives(code, owner, "Exception") || derives(code, owner, "Error") { return .Bool(false) }
+            let hook = implementation(code, owner, "__clone")
+            .Bool(hook == code.len() || code[hook].words[2] == "public")
+        },
         "isuserdefined" => .Bool(!internal),
         "isanonymous" => .Bool(owner.contains("@anonymous")),
         "isinterface" => .Bool(kind == "interface"),
@@ -87,10 +135,14 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
     let method = std.text.ascii_lower_str(w[1])
     let actual: Vec<Value> = []
     let result = Value.Null
-    if method == "__construct" {
-        if w.len() != 5 { out.fatal = "ArgumentCountError: ReflectionClass::__construct() expects exactly 1 argument, ${w.len()-4} given" }
+    let label = if method == "newinstance" { "newInstance" } else if method == "isinstance" { "isInstance" } else { "__construct" }
+    if method == "__construct" || method == "isinstance" {
+        if w.len() != 5 { out.fatal = "ArgumentCountError: ReflectionClass::$label() expects exactly 1 argument, ${w.len()-4} given" }
         for i in 4..w.len() { actual.push(read_value(h, w[i], mut out)) }
-        if out.fatal.is_empty() {
+        if out.fatal.is_empty() && method == "isinstance" {
+            if actual[0] is .Object(obj) { result = .Bool(inherits(h.tables[obj], binary_text(detail(h, id, 0)))) }
+            else { out.fatal = "TypeError: ReflectionClass::isInstance(): Argument #1 ($$object) must be of type object, ${given_type(h, actual[0])} given" }
+        } else if out.fatal.is_empty() {
             let name = if actual[0] is .Object(obj) { h.tables[obj].lineage[0].clone() } else {
                 let text = if actual[0] == Value.Null && !h.strict {
                     diagnose(mut out, "Deprecated: ReflectionClass::__construct(): Passing null to parameter #1 ($$objectOrClass) of type object|string is deprecated")
@@ -118,7 +170,6 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
             let cell = create(mut h, value.clone())
             append_dense(mut h, args, cell)
         }
-        let label = if method == "newinstance" { "newInstance" } else { "__construct" }
         internal_exception(mut h, code, label, "ReflectionClass", receiver, args, mut out)
     } else { write_slot(mut h, w[2], move result, mut out) }
     true

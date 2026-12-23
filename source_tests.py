@@ -212,7 +212,7 @@ type_declarations/typed_properties_099
 inheritance/bug41961 inheritance/bug43703 inheritance/bug61761 inheritance/bug62956
 inheritance/bug63816 inheritance/bug80126 inheritance/bug80126_2
 traits/abstract_method_2 traits/abstract_method_4 traits/abstract_method_7 traits/abstract_method_8
-traits/bug55137 traits/bug60217a traits/bug60536_004 traits/bug60536_005 traits/bug64070
+traits/bug55137 traits/bug60217a traits/bug60536_004 traits/bug60536_005 traits/bug62892 traits/bug64070
 traits/bug65419 traits/bug65576a traits/bug65576b traits/bug69174 traits/bug76773 traits/bug77966
 traits/bug78787 traits/bug80055 traits/gh14009_003 traits/gh14009_005 traits/gh14480
 traits/gh15753 traits/gh17959 traits/gh18295 traits/interface_001 traits/language020 traits/property006
@@ -664,9 +664,10 @@ if __name__ == '__main__':
                  'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321', 'gh16135']:
         compare_source('output '+case, *fixture_parts(output / (case+'.phpt')))
     reflection = root.parents[1] / 'ext/reflection/tests'
+    compare_source('reflection traits003', *fixture_parts(reflection / 'traits003.phpt'))
     for case in ['getName_basic', 'getNamespaceName', 'getModifiers_basic', 'isEnum', 'isAbstract_basic',
                  'isInternal_basic', 'isUserDefined_basic', 'isFinal_basic', 'isInterface_basic', 'isAnonymous',
-                 'isInstantiable_basic', 'isInstantiable_variation']:
+                 'isInstantiable_basic', 'isInstantiable_variation', 'isInstance_basic', 'isCloneable_002']:
         compare_source('ReflectionClass '+case, *fixture_parts(reflection / ('ReflectionClass_'+case+'.phpt')))
     spl = root.parents[1] / 'ext/spl/tests'
     for case in ['ArrayObject/array_014', 'iterator_count_array', 'iterator_to_array_array',
