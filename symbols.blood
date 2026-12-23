@@ -142,17 +142,18 @@ priv fn symbol_place(mut h: Heap, w: Vec<str>, start: u64, end: u64, key: Value,
     .Some(.Item { table, index })
 }
 
-// Snapshot the program's globals, retaining only actual reference groups.
-priv fn global_view(mut h: Heap, w: Vec<str>, mut out: Output) {
+// Snapshot the selected scope, retaining only actual reference groups.
+priv fn symbol_view(mut h: Heap, w: Vec<str>, mut out: Output) {
+    let outer = w[0] == "global_symbol" && !h.frames.is_empty()
     let result = allocate(mut h)
     for i in 4..w.len() {
-        let cell = if h.frames.is_empty() { h.vars[i-4] } else { h.frames[0].vars[i-4] }
+        let cell = if outer { h.frames[0].vars[i-4] } else { h.vars[i-4] }
         if cell == 0 || h.cells[cell].value == Value.Undefined { continue }
         let key = Value.Binary(std.bytes.of_str(w[i][1..]))
         let copy = copy_element(mut h, cell)
         insert(mut h, result, move key, copy)
     }
-    let root = if h.frames.is_empty() { h.vars[28] } else { h.frames[0].vars[28] }
+    let root = if outer { h.frames[0].vars[28] } else { h.vars[28] }
     if root != 0 && h.cells[root].value is .Array(extra) {
         for i in 0..h.tables[extra].entries.len() {
             let cell = h.tables[extra].entries[i].cell
@@ -167,7 +168,7 @@ priv fn global_view(mut h: Heap, w: Vec<str>, mut out: Output) {
 
 priv fn symbol_op(mut h: Heap, w: Vec<str>, end: u64, mut out: Output) {
     let action = w[1]
-    if action == "view" { global_view(mut h, w, mut out); return }
+    if action == "view" { symbol_view(mut h, w, mut out); return }
     let raw = read_value(h, w[2], mut out)
     let key = convert(mut h, raw, "string", mut out)
     if !out.fatal.is_empty() { return }

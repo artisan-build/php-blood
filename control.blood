@@ -61,19 +61,44 @@ priv fn conditional(mut p: Parser, continuation: bool) fails { std.Malformed } {
     patch_here(mut p, end)
 }
 
+// Locate the outer arrow without evaluating either destination. PHP writes
+// the value before it evaluates the key target, even for magic setters.
+priv fn foreach_arrow(p: Parser) -> u64 {
+    let depth: u64 = 0
+    for i in p.cursor..p.tokens.len() {
+        let token = p.tokens[i].text
+        if token == "=>" && depth == 0 { return i }
+        if token == "[" || token == "(" || token == "{" { depth += 1 }
+        if token == "]" || token == ")" || token == "}" {
+            if depth == 0 { break }
+            depth -= 1
+        }
+    }
+    p.cursor
+}
+
+priv fn foreach_write(mut p: Parser, line: u64, src: str, reference: bool) fails { std.Malformed } {
+    if bare_globals(p) { reject_globals_write(mut p, line) }
+    let path = path_of(mut p)?
+    if path == "this" { emit(mut p, line, ["declaration_error", "Cannot re-assign $$this"]) }
+    reject_nullsafe(mut p, line, path, "Can't use nullsafe operator in write context")?
+    emit(mut p, line, [if reference { "ref" } else { "copy" }, move path, src.clone()])
+    emit(mut p, line, ["unset", src.clone()])
+}
+
 priv fn iterator_start(mut p: Parser, line: u64) -> u64 fails { std.Malformed } {
     let array = temporary(mut p)
     let base = p.temps
     let source = expression(mut p)?
     let detached = nullsafe_result(p.code, p.code.len(), source)
     let source_end = p.temps
-    expect(mut p, "as")?
-    let key = ""
-    if is_variable(p) && p.tokens[p.cursor+1].text == "=>" {
-        if bare_globals(p) { reject_globals_write(mut p, line) }
-        key = name_of(mut p)?
-        expect(mut p, "=>")?
-    }
+    if !std.text.eq_ignore_ascii_case(peek(p), "as") { fail std.Malformed { at: row(p) } }
+    p.cursor += 1
+    let first = p.cursor
+    let arrow = foreach_arrow(p)
+    let list_key = arrow != first && (peek(p) == "list" || peek(p) == "[")
+    if list_key { emit(mut p, line, ["declaration_error", "Cannot use list as key element"]) }
+    if arrow != first { p.cursor = arrow+1 }
     let items: Vec<Target> = []
     let unpack = peek(p) == "list" || peek(p) == "["
     let by_ref = if unpack { targets(mut p, "", mut items)? } else { accept(mut p, "&") }
@@ -81,14 +106,32 @@ priv fn iterator_start(mut p: Parser, line: u64) -> u64 fails { std.Malformed } 
     emit(mut p, line, [if by_ref && !detached { "ref" } else { "copy" }, array.clone(), move source])
     // An aggregate temporary can die as soon as getIterator hands off.
     if p.temps == source_end { cleanup(mut p, base, line) }
-    if !unpack && bare_globals(p) { reject_globals_write(mut p, line) }
-    let value = if unpack { temporary(mut p) } else { name_of(mut p)? }
-    if !unpack { reject_nullsafe(mut p, line, value, "Can't use nullsafe operator in write context")? }
+    let complex = !unpack && is_variable(p) && p.tokens[p.cursor+1].text != ")"
+    let key = if arrow == first { "" } else { temporary(mut p) }
+    if !unpack && !complex && bare_globals(p) { reject_globals_write(mut p, line) }
+    let value = if unpack || complex { temporary(mut p) } else { name_of(mut p)? }
+    if value == "this" { emit(mut p, line, ["declaration_error", "Cannot re-assign $$this"]) }
     let index = temporary(mut p)
     emit(mut p, line, ["set", index.clone(), "i0"])
     let start = p.code.len()
-    emit(mut p, line, [if by_ref { "next_ref" } else { "next" }, move array, move index, move key, value.clone()])
+    emit(mut p, line, [if by_ref { "next_ref" } else { "next" }, move array, move index, key.clone(), value.clone()])
+    let keep = p.temps
     if unpack { unpack_into(mut p, line, items, value) }
+    else if complex { foreach_write(mut p, line, value, by_ref)? }
+    if arrow != first {
+        let end = p.cursor
+        p.cursor = first
+        if list_key {
+            let invalid: Vec<Target> = []
+            let _ = targets(mut p, "", mut invalid)?
+        } else {
+            if accept(mut p, "&") { emit(mut p, line, ["declaration_error", "Key element cannot be a reference"]) }
+            foreach_write(mut p, line, key, false)?
+        }
+        expect(mut p, "=>")?
+        p.cursor = end
+    }
+    cleanup(mut p, keep, line)
     start
 }
 

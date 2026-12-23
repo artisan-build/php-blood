@@ -7,6 +7,9 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    for target in ['$this', '$this=>$v', '&$this', 'list($this)', 'list()', '[$k]=>$v', '&$k=>$v']:
+        diagnostics('invalid foreach target '+target, f'<?php echo 1;foreach([] as {target}){{}}'.encode(), 255)
+    diagnostics('cannot unset this even in an uncalled method', b'<?php class A {function f(){unset($this);}}', 255)
     diagnostics('earlier scalar is rejected before execution', b'''<?php echo 'before';
         class A {const I=1; const X=[...self::I];}''', 255)
     diagnostics('forward scalar fails only when unpacked', b'''<?php echo 'before';

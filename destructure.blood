@@ -18,6 +18,7 @@ priv fn destructuring(p: Parser) -> bool {
 }
 
 priv fn targets(mut p: Parser, prefix: str, mut items: Vec<Target>) -> bool fails { std.Malformed } {
+    let start = row(p)
     let end = if accept(mut p, "list") { expect(mut p, "(")?; ")" } else { expect(mut p, "[")?; "]" }
     let index: u64 = 0
     let keyed = false
@@ -46,14 +47,14 @@ priv fn targets(mut p: Parser, prefix: str, mut items: Vec<Target>) -> bool fail
             }
             let path = path_of(mut p)?
             reject_nullsafe(mut p, line, path, "Assignments can only happen to writable values")?
-            if path == "this" { fail std.Malformed { at: line } }
+            if path == "this" { emit(mut p, line, ["declaration_error", "Cannot re-assign $$this"]) }
             if reference { references = true }
             items.push(Target { path: move path, suffix: move suffix, reference })
         }
         index += 1
         if !accept(mut p, ",") { expect(mut p, end)?; break }
     }
-    if items.len() == base { fail std.Malformed { at: row(p) } }
+    if items.len() == base { emit(mut p, start, ["declaration_error", "Cannot use empty list"]) }
     references
 }
 
