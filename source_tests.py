@@ -8,6 +8,8 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+exit_finally_1 exit_finally_2 exit_finally_3 magic_methods/bug32429
+exit/die_string_cast_exception exit/define_class_members_exit_die exit/exit_as_function
 attributes/override/gh12189_6
 bug47054 traits/gh17214 get_class_methods/bug32296
 inheritance/bug42211 inheritance/bug50810 magic_methods/bug77291 method_exists method_exists_002

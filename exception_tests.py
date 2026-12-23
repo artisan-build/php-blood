@@ -27,6 +27,23 @@ def transfers():
 
 
 if __name__ == '__main__':
+    for op, (arg, status) in product(['exit', 'die'], [
+        ('', 0), ('-1', 255), ('257', 1), ('status: 7', 7), ('true', 1), ('null', 0),
+        ('1.5', 1), ('"12"', 0), ('"a".chr(0)."b"', 0), ('[]', 255), ('1,2', 255),
+    ]):
+        diagnostics(f'{op}({arg})', f'<?php echo "A"; {op}({arg}); echo "B";'.encode(), status)
+    diagnostics('strict exit rejects boolean', b'<?php declare(strict_types=1); exit(false);', 255)
+    diagnostics('exit drains locals before shutdown but skips finally', b'''<?php
+        class A {function __destruct(){echo 'D';}}
+        function f() {$x=new A; try{exit(7);}finally{echo 'F';}}
+        register_shutdown_function(function(){echo 'S';}); f();''', 7)
+    diagnostics('string exit preserves status and stops later callbacks', b'''<?php
+        register_shutdown_function(function(){echo 'S';exit('X');});
+        register_shutdown_function(function(){echo 'T';}); exit(3);''', 3)
+    diagnostics('exit from generator', b'<?php function g(){yield 1;exit(7);}foreach(g() as $v)echo $v;', 7)
+    diagnostics('exit from internal callback', b'<?php array_map("exit", [7, 8]);', 7)
+    compare_source('first class die converts an object', b'''<?php
+        class A {function __toString(){return 'done';}} $f=die(...); $f(new A);''', b'done')
     compare_source('delegated keys do not advance the outer counter', b'''<?php
         function g(){yield 3=>1;yield from [10=>2,3=>3];yield 4;}
         foreach(g() as $k=>$v)echo $k,'/',$v,' ';''', b'3/1 10/2 3/3 4/4 ')
