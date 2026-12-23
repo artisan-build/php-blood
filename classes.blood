@@ -151,14 +151,12 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             continue
         }
         let abstract_member = abstract_first || accept(mut p, "abstract")
-        if abstract_member && (is_final || accept(mut p, "final")) {
-            emit(mut p, member_line, ["modifier_error", "Cannot use the final modifier on an abstract property"])
-        }
         let prototype = abstract_member || kind == "interface"
         let static_method = static_first || accept(mut p, "static")
+        is_final = is_final || accept(mut p, "final")
         locked = locked || accept(mut p, "readonly")
         if accept(mut p, "function") {
-            if is_final || !mods.setter.is_empty() { fail std.Malformed { at: member_line } }
+            if !mods.setter.is_empty() { fail std.Malformed { at: member_line } }
             if locked { emit(mut p, member_line, ["modifier_error", "Cannot use the readonly modifier on a method"]) }
             let method = p.code.len()
             declaration(mut p, start, access, prototype)?
@@ -166,8 +164,15 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             while p.code[method].words[0] == "hook" { method = p.code[method].target }
             if static_method { p.code[method].words[0] = if prototype { "abstract_static" } else { "static_method" } }
             if kind == "trait" { trait_magic(mut p, method) }
+            if is_final {
+                let full = p.code[method].words[1].clone()
+                if abstract_member { emit(mut p, member_line, ["modifier_error", "Cannot use the final modifier on an abstract method"]) }
+                else if kind == "interface" { emit(mut p, member_line, ["declaration_error", "Interface method $full() must not be final"]) }
+                else { mark_final(mut p, method, member_line, true) }
+            }
             continue
         }
+        if abstract_member && is_final { emit(mut p, member_line, ["modifier_error", "Cannot use the final modifier on an abstract property"]) }
         if tentative { fail std.Malformed { at: row(p) } }
         if is_final && kind == "interface" { emit(mut p, member_line, ["declaration_error", "Property in interface cannot be final"]) }
         if is_final && access == "private" { emit(mut p, member_line, ["declaration_error", "Property cannot be both final and private"]) }

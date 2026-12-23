@@ -678,6 +678,11 @@ if __name__ == '__main__':
         var_dump($a==$b, $b===$a); $b->n=7; var_dump($a<=>$b,$b<=>$a);
         var_dump([$a]); var_dump($a<=>$b,$b<=>$a);
         unset($a->a); $a->a=5; unset($b); $c=new A; var_dump(spl_object_id($c),$a);''')
+    compare_source('visibility turns final into an alias', b'''<?php
+        trait T {function f(){echo 'T';}} class A {use T {f as public final;}}
+        class B extends A {function f(){echo 'B';}} var_dump(get_class_methods('B')); (new B)->final();''')
+    diagnostics('private final method only warns', b'''<?php
+        class A {final private function f(){}} class B extends A {function f(){echo 'B';}} (new B)->f();''')
     compare_source('inherited private methods depend on the subject and scope', b'''<?php
         class A {private function f(){} protected function g(){} function h(){var_dump(get_class_methods($this));}}
         class B extends A {function i(){}} $b=new B;
@@ -712,6 +717,13 @@ if __name__ == '__main__':
     diagnostics('dynamic properties and numeric conversion', b'''<?php
         class A {} $a=new A; $a->x=1; var_dump($a->y, (int)$a, (float)$a, $a==1, $a<=>2);''')
     for name, body in {
+        'final method case': 'class A{final function f(){}} class B extends A{} class C extends B{\nfunction F(){}}',
+        'private final constructor': 'class A{final private function __construct(){}}class B extends A{function __construct(){}}',
+        'final interface method': 'interface A{final function f();}',
+        'abstract final method': 'abstract class A{abstract final function f();}',
+        'final trait alias': 'trait T{function f(){}}class A{use T{f as final g;}}class B extends A{function g(){}}',
+        'final trait import': 'trait T{function f(){}}class A{use T{f as final;}}class B extends A{function f(){}}',
+        'nested final method': 'trait T{final function f(){}}trait U{use T;}class A{use U;}class B extends A{function f(){}}',
         'unknown class methods': 'get_class_methods("missing");',
         'invalid method subject': 'method_exists(1,"x");',
         'invalid property name': 'property_exists("a", []);',
