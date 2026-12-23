@@ -424,8 +424,8 @@ priv fn rebind(h: Heap, code: Vec<Instruction>, mut b: Binding, receiver: Value,
     let warning = ""
     if receiver is .Object(id) {
         let owner = h.tables[id].lineage[0].clone()
-        if b.unbound || (!b.literal && b.scope.is_empty()) { warning = "Cannot bind an instance to a static closure" }
-        else if !b.literal && !inherits(h.tables[id], b.scope) { warning = "Cannot bind method ${code[b.target].words[1]}() to object of class $owner" }
+        if b.unbound { warning = "Cannot bind an instance to a static closure" }
+        else if !b.literal && !b.scope.is_empty() && !inherits(h.tables[id], b.scope) { warning = "Cannot bind method ${code[b.target].words[1]}() to object of class $owner" }
         b.called = move owner
     } else if receiver != Value.Null { out.unsupported = true; return false }
     else if !b.literal && b.receiver != Value.Null { warning = "Cannot unbind $$this of method" }
@@ -453,6 +453,7 @@ priv fn rebind(h: Heap, code: Vec<Instruction>, mut b: Binding, receiver: Value,
         return false
     }
     if receiver == Value.Null { b.called = b.scope.clone() }
+    else if !b.builtin.is_empty() { return true }
     else if b.scope.is_empty() { b.scope = "Closure" }
     b.receiver = receiver.clone()
     true

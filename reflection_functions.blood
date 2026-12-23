@@ -69,18 +69,21 @@ priv fn construct_function(mut h: Heap, code: Vec<Instruction>, id: u64, mut arg
 
 priv fn function_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
     let name = binary_text(detail(h, id, 0))
-    let parts = name.split("\\")
-    let short = parts[parts.len()-1]
     let cell = h.tables[id].reflected_closure
     let target = h.tables[id].reflected_scope
     let b = binding(target)
     if cell != 0 && h.cells[cell].value is .Object(obj) {
         if h.tables[obj].closure is .Some(saved) { b = saved.clone() }
     } else if target == code.len() { b.builtin = name.clone() }
+    // A closure's name can contain a qualified enclosing method. Those
+    // separators belong to its display name, not to its namespace.
+    let parts = name.split("\\")
+    let qualified = !b.literal && parts.len() > 1
+    let short = if qualified { parts[parts.len()-1].clone() } else { name.clone() }
     match method {
         "getname" => .Binary(std.bytes.of_str(name)), "getshortname" => .Binary(std.bytes.of_str(short)),
-        "innamespace" => .Bool(parts.len() > 1),
-        "getnamespacename" => if parts.len() == 1 { .Binary([]) } else { .Binary(std.bytes.of_str(name[..name.len()-short.len()-1])) },
+        "innamespace" => .Bool(qualified),
+        "getnamespacename" => if !qualified { .Binary([]) } else { .Binary(std.bytes.of_str(name[..name.len()-short.len()-1])) },
         "isclosure" => .Bool(cell != 0), "isanonymous" => .Bool(b.literal),
         "isstatic" => .Bool(b.unbound || (target < code.len() && code[target].words[0] == "static_method")),
         "getclosure" => {
