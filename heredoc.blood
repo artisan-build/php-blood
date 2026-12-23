@@ -1,0 +1,91 @@
+namespace php_blood
+
+priv fn horizontal(b: u8) -> bool { b == ' ' || b == '\t' }
+
+// Locate the end before stripping anything: its indentation determines the
+// prefix to remove, even on lines that start with an interpolated variable.
+priv fn document_tokens(s: str, start: u64, first: u64, mut tokens: Vec<Token>, mut errors: Vec<Instruction>) -> StringEnd fails { std.Malformed } {
+    let i = start
+    while i < s.len() && horizontal(s.byte(i)) { i += 1 }
+    if i == s.len() { fail std.Malformed { at: first } }
+    let quote: u8 = if s.byte(i) == 39 || s.byte(i) == 34 { s.byte(i) } else { 0 }
+    if quote != 0 { i += 1 }
+    let label = i
+    if i == s.len() || (!std.text.is_ascii_alpha(s.byte(i)) && s.byte(i) != '_') { fail std.Malformed { at: first } }
+    while i < s.len() && (std.text.is_ascii_alnum(s.byte(i)) || s.byte(i) == '_') { i += 1 }
+    let name = s[label..i].clone()
+    if quote != 0 {
+        if i == s.len() || s.byte(i) != quote { fail std.Malformed { at: first } }
+        i += 1
+    }
+    if i < s.len() && s.byte(i) == '\r' { i += 1 }
+    if i == s.len() || s.byte(i) != '\n' { fail std.Malformed { at: first } }
+    i += 1
+    let body = i
+    let line = first+1
+    let marker = i
+    loop {
+        marker = i
+        while i < s.len() && horizontal(s.byte(i)) { i += 1 }
+        if s[i..].starts_with(name) {
+            let after = i+name.len()
+            if after == s.len() || (!std.text.is_ascii_alnum(s.byte(after)) && s.byte(after) != '_' && s.byte(after) < 128) { break }
+        }
+        while i < s.len() && s.byte(i) != '\n' { i += 1 }
+        if i == s.len() {
+            let interpolated = false
+            let j = body
+            while quote != 39 && j < i {
+                if s.byte(j) == '\\' { j += 1 }
+                else if interpolation_at(s, j) { interpolated = true; break }
+                j += 1
+            }
+            let detail = if i == body || interpolated { "" } else { ", expecting variable or heredoc end or \"$${\" or \"{$$\"" }
+            errors.push(Instruction { words: ["parse_error", "syntax error, unexpected end of file$detail"], line, target: 0 })
+            return StringEnd { pos: i, line }
+        }
+        line += 1
+        i += 1
+    }
+    let end = StringEnd { pos: i+name.len(), line }
+    let width = i-marker
+    let mixed = "Invalid indentation - tabs and spaces cannot be mixed"
+    for j in marker..i {
+        if s.byte(j) != s.byte(marker) {
+            errors.push(Instruction { words: ["parse_error", move mixed], line: first+1, target: 0 })
+            return end
+        }
+    }
+    let text = ""
+    i = body
+    line = first+1
+    while i < marker {
+        let begin = i
+        while i-begin < width && horizontal(s.byte(i)) {
+            if s.byte(i) != s.byte(marker) {
+                errors.push(Instruction { words: ["parse_error", move mixed], line, target: 0 })
+                return end
+            }
+            i += 1
+        }
+        if i-begin < width && s.byte(i) != '\r' && s.byte(i) != '\n' {
+            // With no initial text token Zend has no source location yet.
+            if i == body && quote != 39 && interpolation_at(s, i) { line = 0 }
+            errors.push(Instruction { words: ["parse_error", "Invalid body indentation level (expecting an indentation level of at least $width)"], line, target: 0 })
+            return end
+        }
+        let content = i
+        while i < marker && s.byte(i) != '\n' { i += 1 }
+        let stop = if i+1 != marker { i+1 } else if i > content && s.byte(i-1) == '\r' { i-1 } else { i }
+        text.push(s[content..stop])
+        line += 1
+        i += 1
+    }
+    if quote == 39 {
+        let raw = text.replace("\\", "\\\\")
+        tokens.push(Token { text: "'$raw'", line: first })
+    } else {
+        let _ = quoted_tokens(text, 0, 0, first+1, mut tokens)?
+    }
+    end
+}

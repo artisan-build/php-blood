@@ -92,6 +92,26 @@ def diagnostics(name, source, status=0):
     print('PASS', name)
 
 
+def documents():
+    for quote, indent, newline, body in product(['', '"', "'"], ['', '  ', '\t'], ['\n', '\r\n'],
+            ['', 'DOC_2', '$x and {$x}', r'''\"'\n\x41\$x''', 'end\\', '  extra']):
+        source = newline.join(['<?php', '$x="Kin";', f'var_dump(<<<{quote}DOC{quote}',
+                               indent+body, '', indent+'last', indent+'DOC, __LINE__);'])
+        compare_source(f'document {quote!r} {indent!r} {newline!r} {body!r}', source.encode())
+    for quote, prefix in product(['', "'"], [' ', '\t', '  first\n', '  first\n\t', '']):
+        source = f'<?php\necho "before";echo <<<{quote}E{quote}\n{prefix}$x\n  E;'
+        diagnostics(f'indentation {quote!r} {prefix!r}', source.encode(), 255)
+    for body in ['', 'text', '$x\n', 'one\ntwo\n']:
+        diagnostics(f'unterminated {body!r}', ('<?php echo <<<E\n'+body).encode(), 255)
+    compare_source('indentation before escapes and interpolation', b'''<?php
+$x="one\\ntwo";
+var_dump(<<<E
+  $x
+  \\tend
+  E);
+''')
+
+
 def quoted_strings():
     for fmt in ['\\%03o', '\\x%02x', '\\X%02X']:
         literal = ''.join(fmt % n for n in range(256))
@@ -117,6 +137,7 @@ line two",__LINE__);''')
 
 
 if __name__ == '__main__':
+    documents()
     quoted_strings()
     comparisons()
     declarations()

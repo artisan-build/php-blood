@@ -1,5 +1,70 @@
 namespace php_blood
 
+@derive(Copy)
+priv struct StringEnd { pos: u64, line: u64 }
+
+priv fn interpolation_at(s: str, i: u64) -> bool {
+    if i+1 >= s.len() { return false }
+    let next = s.byte(i+1)
+    if s.byte(i) == '{' { return next == 36 }
+    s.byte(i) == 36 && (std.text.is_ascii_alpha(next) || next == '_' || next == '{' || next >= 128)
+}
+
+// Heredocs end at the marker rather than a quote. In a heredoc \" keeps
+// its backslash, and a final backslash is literal rather than an escape.
+priv fn string_segment(text: str, doc: bool) -> str {
+    if !doc { return "\"$text\"" }
+    let result = "\""
+    let begin: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) != '\\' { i += 1; continue }
+        i += 1
+        if i == text.len() || text.byte(i) == 34 {
+            result.push(text[begin..i])
+            result.push("\\")
+            begin = i
+        }
+        i += 1
+    }
+    result.push(text[begin..])
+    result.push("\"")
+    result
+}
+
+priv fn quoted_tokens(source: str, start: u64, quote: u8, first: u64, mut tokens: Vec<Token>) -> StringEnd fails { std.Malformed } {
+    let i = start
+    let segment = start
+    let line = first
+    let doc = quote == 0
+    while i < source.len() && (doc || source.byte(i) != quote) {
+        let b = source.byte(i)
+        if b == '\\' && i+1 < source.len() { i += 1 }
+        else if quote != 39 && interpolation_at(source, i) {
+            let name = if b == '{' { i+1 } else { i }
+            if name+1 == source.len() { i = source.len(); break }
+            if source.byte(name+1) == '{' || source.byte(name+1) >= 128 { fail std.Malformed { at: line } }
+            if !std.text.is_ascii_alpha(source.byte(name+1)) && source.byte(name+1) != '_' { i += 1; continue }
+            if segment == start { tokens.push(Token { text: "(", line: first }) }
+            tokens.push(Token { text: string_segment(source[segment..i], doc), line })
+            tokens.push(Token { text: ".", line })
+            i = interpolated_path(source, name, b == '{', line, mut tokens)?
+            tokens.push(Token { text: ".", line })
+            segment = i
+            continue
+        }
+        if source.byte(i) == '\n' { line += 1 }
+        i += 1
+    }
+    if !doc && i == source.len() { fail std.Malformed { at: line } }
+    if segment == start && !doc { tokens.push(Token { text: source[start-1..i+1].clone(), line: first }) }
+    else {
+        tokens.push(Token { text: string_segment(source[segment..i], doc), line })
+        if segment != start { tokens.push(Token { text: ")", line }) }
+    }
+    StringEnd { pos: if doc { i } else { i+1 }, line }
+}
+
 // Simple interpolation consumes one member. Braces allow a chain and
 // require a quoted string key where the simple form expects a bare name.
 priv fn interpolated_path(s: str, start: u64, braced: bool, line: u64, mut tokens: Vec<Token>) -> u64 fails { std.Malformed } {
