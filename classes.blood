@@ -65,15 +65,35 @@ priv fn declare_field(mut p: Parser, start: u64, move field: Field, move initial
     p.code[start].words.push(if is_final { "final" } else { "" })
 }
 
+priv struct ClassModifiers { kind: str, locked: bool }
+
+priv fn class_modifiers(mut p: Parser, anonymous: bool) -> ClassModifiers fails { std.Malformed } {
+    let mods = ClassModifiers { kind: "", locked: false }
+    while peek(p) == "readonly" || peek(p) == "abstract" || peek(p) == "final" {
+        let line = row(p)
+        let token = take_token(mut p)?
+        if anonymous && token != "readonly" {
+            emit(mut p, line, ["modifier_error", "Cannot use the $token modifier on an anonymous class"])
+        } else if (token == "readonly" && mods.locked) || token == mods.kind {
+            emit(mut p, line, ["modifier_error", "Multiple $token modifiers are not allowed"])
+        } else if token == "readonly" { mods.locked = true }
+        else if !mods.kind.is_empty() { emit(mut p, line, ["modifier_error", "Cannot use the final modifier on an abstract class"]) }
+        else { mods.kind = move token }
+    }
+    mods
+}
+
 priv fn class_decl(mut p: Parser) fails { std.Malformed } {
     let line = row(p)
-    let readonly = accept(mut p, "readonly")
+    let mods = class_modifiers(mut p, false)?
+    let readonly = mods.locked
+    let kind_line = row(p)
     let kind = take_token(mut p)?
-    if std.text.eq_ignore_ascii_case(kind, "class") { kind = "class" }
-    if kind == "abstract" || kind == "final" {
-        readonly = readonly || accept(mut p, "readonly")
-        expect(mut p, "class")?
+    if readonly && (kind == "interface" || kind == "enum" || kind == "trait") {
+        emit(mut p, kind_line, ["parse_error", "syntax error, unexpected token \"$kind\", expecting \"abstract\" or \"final\" or \"readonly\" or \"class\""])
     }
+    if std.text.eq_ignore_ascii_case(kind, "class") { kind = if mods.kind.is_empty() { "class" } else { mods.kind.clone() } }
+    else if !mods.kind.is_empty() { fail std.Malformed { at: kind_line } }
     let owner = identifier(mut p)?
     class_body(mut p, line, kind, owner, readonly)?
 }
@@ -218,7 +238,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             if hooked {
                 if first != p.code[start].words.len() { fail std.Malformed { at: member_line } }
                 if locked || readonly { emit(mut p, member_line, ["declaration_error", "Hooked properties cannot be readonly"]) }
-                if !property_hooks(mut p, start, field, hint, prototype, member_line, access)? && resolve_hooks(p.code, owner, field[1..]).virtual {
+                if !property_hooks(mut p, start, field, hint, prototype, member_line, access, mods.setter)? && resolve_hooks(p.code, owner, field[1..]).virtual {
                     if explicit { emit(mut p, member_line, ["declaration_error", "Cannot specify default value for virtual hooked property $owner::$field"]) }
                     initial = "virtual"
                 }

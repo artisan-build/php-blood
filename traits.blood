@@ -22,6 +22,14 @@ priv fn trait_use(mut p: Parser, owner: str) fails { std.Malformed } {
             }
         } else {
             expect(mut p, "as")?
+            let modifier_line = row(p)
+            if peek(p) == "readonly" {
+                emit(mut p, modifier_line, ["modifier_error", "Cannot use the readonly modifier on a method"])
+                p.cursor += 1
+                if peek(p) != ";" { let _ = identifier(mut p)? }
+                expect(mut p, ";")?
+                continue
+            }
             let access = if peek(p) == "public" || peek(p) == "protected" || peek(p) == "private" { take_token(mut p)? } else { "" }
             // After a visibility modifier, `final` is the alias itself.
             let seal = access.is_empty() && accept(mut p, "final")
@@ -183,7 +191,8 @@ priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
                 for offset in 1..6 {
                     if p.code[start].words[k+offset] == p.code[src].words[j+offset] { continue }
                     let line = p.code[start].line
-                    emit(mut p, line, ["collision", "$owner and $origin define the same property ($$$name) in the composition of $owner. However, the definition differs and is considered incompatible. Class was composed"])
+                    let first = origins[(k-5)/7]
+                    emit(mut p, line, ["collision", "$first and $origin define the same property ($$$name) in the composition of $owner. However, the definition differs and is considered incompatible. Class was composed"])
                     break
                 }
             }
