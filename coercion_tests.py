@@ -256,6 +256,19 @@ if __name__ == '__main__':
                  'array_fill(PHP_INT_MAX,2,0)', 'array_fill("a",4,2)', 'array_change_key_case([],[])']:
         diagnostics(call, ('<?php '+call+';').encode(), 255)
     diagnostics('fractional lengths', b'<?php var_dump(array_pad([1],2.5,null),array_fill(1,1.2,2));')
+    diagnostics('unique values preserve different append keys and cursors', b'''<?php
+        $a=[5=>'A',6=>'a',20=>'a'];next($a);
+        foreach([SORT_STRING,SORT_REGULAR,SORT_NUMERIC,SORT_STRING|SORT_FLAG_CASE] as $flags){
+            $b=array_unique($a,$flags);$b[]='c';var_dump(key($b),$b);
+        }
+        $x=1;$a=[&$x,1,'1',2];$b=array_unique($a);$x++;var_dump($b);''')
+    diagnostics('unique values compare converted bytes and retain the first object', b'''<?php
+        class Text {function __toString(){echo 'called';return "a\\0b";}}
+        var_dump(array_unique([new Text,"a\\0b","a",new Text]),array_unique([new stdClass]));
+        try{array_unique([new stdClass,1]);}catch(Throwable $e){echo $e;}''')
+    diagnostics('regular uniqueness partitions equal mixed values without a stable tie break', b'''<?php
+        $a=['a1','01',11,11,'01',1,true,2,1.0,1.0,'a01','a1',true,true,-0.0,-0.0,'a'];
+        var_dump(array_unique($a,SORT_REGULAR));asort($a);var_dump($a);''')
     for call in ['array_combine([1],[])', 'array_combine([],3)', 'array_fill_keys(1,2)',
                  'array_count_values(1)', 'array_flip()', 'array_combine([new stdClass],[1])']:
         diagnostics(call, ('<?php '+call+';').encode(), 255)

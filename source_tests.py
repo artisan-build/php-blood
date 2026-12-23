@@ -151,7 +151,7 @@ array_unpack/unpack_string_keys_compile_time array_unpack_string_keys
 array_with_refs_identical assign_to_var_001 assign_to_var_002 bug33282 bug35163
 bug55135 bug67985 bug69376 bug69376_2 bug69893 bug71539 bug71539_2 bug71539_3
 bug71539_4 bug71539_5 bug72543_1 bug79364 constants/line_const_in_array
-foreach/foreach_reference unset/bug34518 unset/unset_cv11
+foreach/foreach_reference unset/bug34518 unset/unset_cv08 unset/unset_cv11
 array_append_by_reference assign_dim_op_same_var bug30407 bug38469 bug44913 bug80255
 foreach/bug35106 foreach/foreach gh11171 gh13178_1 gh13178_2 gh13178_5
 bug69891 bug80404 numeric_strings/explicit_cast_leading_numeric_must_work
@@ -328,6 +328,7 @@ enum/backed-string enum/backed-tryFrom enum/basic-methods enum/comparison
 enum/constant-aliases enum/constants enum/default-parameter enum/empty-from
 enum/enum-as-constant enum/enum-in-constant enum/enum-in-static-var enum/gh16954 enum/gh7821
 enum/gh8176 enum/gh8418 enum/implements enum/instanceof enum/keyword-whitespace enum/no-clone
+enum/gh9775_1 enum/gh9775_2
 enum/no-pass-properties-by-ref enum/no-return-properties-by-ref enum/no-unset-propertes
 enum/no-write-properties-cache-slot enum/no-write-properties-through-references
 enum/no-write-properties enum/print_r enum/static-methods enum/traits-constants
