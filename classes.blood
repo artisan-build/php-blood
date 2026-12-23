@@ -47,6 +47,10 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str) fails { std.
     let parent = if kind != "interface" && kind != "trait" && accept(mut p, "extends") { identifier(mut p)? } else { "" }
     let start = p.code.len()
     emit(mut p, line, ["class", owner.clone(), move parent, kind.clone()])
+    if kind == "enum" {
+        let backing = if accept(mut p, ":") { identifier(mut p)? } else { "" }
+        emit(mut p, line, ["enum_type", owner.clone(), move backing])
+    }
     if kind != "trait" && accept(mut p, if kind == "interface" { "extends" } else { "implements" }) {
         loop {
             let base = identifier(mut p)?
@@ -58,6 +62,13 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str) fails { std.
     while !accept(mut p, "}") {
         if kind != "interface" && accept(mut p, "use") { trait_use(mut p, owner)?; continue }
         let member_line = row(p)
+        if kind == "enum" && accept(mut p, "case") {
+            let key = identifier(mut p)?
+            let value = if accept(mut p, "=") { class_initializer(mut p)? } else { "" }
+            expect(mut p, ";")?
+            emit(mut p, member_line, ["constant", owner.clone(), move key, move value, "public", "", "case"])
+            continue
+        }
         let final_first = accept(mut p, "final")
         let abstract_first = accept(mut p, "abstract")
         let access = if accept(mut p, "private") { "private" } else if accept(mut p, "protected") { "protected" }

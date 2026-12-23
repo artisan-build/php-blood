@@ -63,8 +63,6 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     initialize_constants(mut h, code, chain, mut out)
     if !out.fatal.is_empty() { return .Null }
     let id = allocate(mut h)
-    let number = handle(mut h)
-    h.tables[id].handle = number
     h.tables[id].lineage = move lineage
     if inherits(h.tables[id], "Exception") || inherits(h.tables[id], "Error") {
         h.tables[id].interfaces.push("Throwable")
@@ -77,7 +75,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     }
     // Inherited slots precede child slots. Only private names get a separate
     // key when a subclass declares another property with the same spelling.
-    while !chain.is_empty() {
+    while !chain.is_empty() && out.fatal.is_empty() {
         let at = chain.pop() ?? 0
         let words = code[at].words
         for j in 0..(words.len()-4)/4 {
@@ -94,9 +92,12 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
                 } else { value = move checked }
             }
             add_field(mut h, id, move field, move value)
-            if !out.fatal.is_empty() { return .Object(id) }
+            if !out.fatal.is_empty() { break }
         }
     }
+    // Resolving an enum property default consumes a handle before its owner.
+    let number = handle(mut h)
+    h.tables[id].handle = number
     .Object(id)
 }
 
@@ -175,8 +176,17 @@ priv fn property_read(h: Heap, id: u64, name: str, mut out: Output) -> u64 {
     c
 }
 
-priv fn property_write(mut h: Heap, id: u64, name: str, removing: bool, mut out: Output) -> Option<Place> {
+priv fn property_write(mut h: Heap, id: u64, name: str, mode: WriteMode, mut out: Output) -> Option<Place> {
+    let removing = mode == WriteMode.Remove
     let i = field_index(h, id, name, mut out)
+    if inherits(h.tables[id], "UnitEnum") {
+        let field = "${h.tables[id].lineage[0]}::$$$name"
+        if i < h.tables[id].fields.len() {
+            let action = if removing { "unset" } else if mode == WriteMode.Reference { "indirectly modify" } else { "modify" }
+            out.fatal = "Error: Cannot $action readonly property $field"
+        } else if !removing { out.fatal = "Error: Cannot create dynamic property $field" }
+        return .None
+    }
     if i == h.tables[id].fields.len() {
         if removing { return .None }
         let owner = h.tables[id].lineage[0].clone()

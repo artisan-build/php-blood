@@ -152,6 +152,17 @@ test "named variadics release references and skipped defaults" {
     }
 }
 
+test "case lists and static defaults share request-local enum objects" {
+    let code = compile_php("<?php enum E:int{case A=5;case B=7;}function f(E $$x=E::A){static $$a=E::A;if($$a===$$x)echo $$x->value;}$$b=E::cases();unset($$b[0]);if(E::from(5)===E::cases()[0])f();")?
+    provide { Allocator } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "class constant errors release temporary arrays" {
     let code = compile_php("<?php class T{const int X=INPUT;const array Y=[[1],2];}define('INPUT',[1]);try{new T;}catch(TypeError $$e){$$a=T::Y;$$a[0][0]=4;echo $$a[0][0]+T::Y[0][0];}")?
     provide { Allocator } {

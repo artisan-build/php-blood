@@ -78,13 +78,16 @@ priv fn install_binding(mut h: Heap, b: Binding, source: Value, params: u64) {
 
 // A named function and its callable wrappers share a static. A literal owns
 // its own statics, so a clone starts with the current values and can diverge.
-priv fn static_local(mut h: Heap, pc: u64, w: Vec<str>, mut out: Output) {
+priv fn static_local(mut h: Heap, code: Vec<Instruction>, pc: u64, w: Vec<str>, mut out: Output) {
+    let scope = scope_of(h)
+    let active: Vec<str> = []
     let c: u64 = 0
     if h.cells[h.vars[27]].value is .Object(id) {
         let key = Value.Int(pc.to_i64())
         let pos = position(h.tables[id], key)
         if pos == h.tables[id].entries.len() {
-            let value = default_value(mut h, w[2], mut out)
+            let value = class_default(mut h, code, scope, w[2], mut active, mut out)
+            if !out.fatal.is_empty() { return }
             c = create(mut h, move value)
             insert(mut h, id, move key, c)
             h.tables[id].fields.push(Field { name: w[1].clone(), access: "private", owner: "Closure", hint: "" })
@@ -96,7 +99,8 @@ priv fn static_local(mut h: Heap, pc: u64, w: Vec<str>, mut out: Output) {
         }
         c = h.statics[pc]
         if c == 0 {
-            let value = default_value(mut h, w[2], mut out)
+            let value = class_default(mut h, code, scope, w[2], mut active, mut out)
+            if !out.fatal.is_empty() { return }
             c = create(mut h, move value)
             h.statics[pc] = c
         }

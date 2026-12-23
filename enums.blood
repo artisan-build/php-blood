@@ -1,0 +1,137 @@
+namespace php_blood
+
+priv fn enum_declaration(code: Vec<Instruction>, at: u64, mut out: Output) -> str {
+    let owner = code[at].words[1]
+    let backing = code[at+1].words[2]
+    if !backing.is_empty() && backing != "int" && backing != "string" { return "Enum backing type must be int or string, $backing given" }
+    if code[at].words.len() > 4 { return "Enum $owner cannot include properties" }
+    for i in class_members(code, at, code[at].target) {
+        let w = code[i].words
+        if w[0] == "constant" && w[6] == "case" {
+            if backing.is_empty() != w[3].is_empty() {
+                out.line = code[i].line
+                if backing.is_empty() { return "Case ${w[2]} of non-backed enum $owner must not have a value" }
+                return "Case ${w[2]} of backed enum $owner must have a value"
+            }
+        }
+        if concrete(w[0]) {
+            let method = w[1].split("::")[1].clone()
+            let forbidden: Vec<str> = ["__construct", "__destruct", "__clone", "__get", "__set", "__unset", "__isset", "__toString", "__debugInfo", "__sleep", "__wakeup", "__serialize", "__unserialize", "__set_state"]
+            for name in forbidden {
+                if std.text.eq_ignore_ascii_case(name, method) { return "Enum $owner cannot include magic method $method" }
+            }
+            if std.text.eq_ignore_ascii_case(method, "cases") || (!backing.is_empty() && (std.text.eq_ignore_ascii_case(method, "from") || std.text.eq_ignore_ascii_case(method, "tryFrom"))) {
+                return "Cannot redeclare $owner::$method()"
+            }
+        }
+    }
+    ""
+}
+
+// cases() creates the singletons but skips backing-map validation. Direct
+// reads and from() must still validate, even after cases() succeeded.
+priv fn enum_cases(mut h: Heap, code: Vec<Instruction>, at: u64, key: str, listing: bool, mut active: Vec<str>, mut out: Output) -> Vec<u64> {
+    let owner = code[at].words[1]
+    let backing = code[at+1].words[2]
+    let cases: Vec<u64> = []
+    for i in class_members(code, at, code[at].target) {
+        let w = code[i].words
+        if w[0] != "constant" || w[6] != "case" { continue }
+        if backing.is_empty() && !listing && key != w[2] { continue }
+        let name = "$owner::${w[2]}"
+        let cached = named_constant(h, name)
+        let value = if backing.is_empty() { Value.Null } else if cached is .Object(id) {
+            h.cells[h.tables[id].entries[1].cell].value.clone()
+        } else { class_default(mut h, code, owner, w[3], mut active, mut out) }
+        if value is .Array(_) {
+            let root = create(mut h, move value)
+            release(mut h, root)
+            out.unsupported = true
+            return []
+        }
+        if !out.fatal.is_empty() || out.unsupported { return [] }
+        if !backing.is_empty() && !listing {
+            let kind = type_name(value)
+            if kind != backing {
+                out.fatal = "TypeError: Enum case type $kind does not match enum backing type $backing"
+                return []
+            }
+            for j in cases {
+                if h.cells[h.tables[j].entries[1].cell].value == value {
+                    let first = binary_text(h.cells[h.tables[j].entries[0].cell].value)
+                    out.fatal = "Error: Duplicate value in enum $owner for cases $first and ${w[2]}"
+                    return []
+                }
+            }
+        }
+        if cached is .Object(id) { cases.push(id); continue }
+        let id = allocate(mut h)
+        let number = handle(mut h)
+        h.tables[id].handle = number
+        h.tables[id].lineage.push(owner.clone())
+        h.tables[id].interfaces.push("UnitEnum")
+        for base in bases(code, owner) {
+            if code[base].words[3] == "interface" { h.tables[id].interfaces.push(code[base].words[1].clone()) }
+        }
+        add_field(mut h, id, Field { name: "name", owner: owner.clone(), access: "public", hint: "string" }, .Binary(std.bytes.of_str(w[2])))
+        if !backing.is_empty() {
+            h.tables[id].interfaces.push("BackedEnum")
+            add_field(mut h, id, Field { name: "value", owner: owner.clone(), access: "public", hint: backing.clone() }, move value)
+        }
+        let cell = create(mut h, .Object(id))
+        h.constants.push(Constant { name: move name, cell })
+        cases.push(id)
+    }
+    cases
+}
+
+priv fn enum_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
+    let parts = w[1].split("::")
+    if parts.len() != 2 { return false }
+    let list = std.text.eq_ignore_ascii_case(parts[1], "cases")
+    let optional = std.text.eq_ignore_ascii_case(parts[1], "tryFrom")
+    if !list && !optional && !std.text.eq_ignore_ascii_case(parts[1], "from") { return false }
+    let at = class_at(code, class_name(h, code, parts[0]))
+    if at == code.len() || code[at].words[3] != "enum" { return false }
+    let owner = code[at].words[1]
+    let backing = code[at+1].words[2]
+    if !list && backing.is_empty() { return false }
+    let method = if list { "cases" } else if optional { "tryFrom" } else { "from" }
+    let argc = w.len()-4
+    if (list && argc != 0) || (!list && argc != 1) {
+        let required = if list { "0 arguments" } else { "1 argument" }
+        out.fatal = "ArgumentCountError: $owner::$method() expects exactly $required, $argc given"
+        return true
+    }
+    let value = Value.Null
+    if !list {
+        let arg = read_value(h, w[4], mut out)
+        let strict = h.strict
+        let hint = if !strict && backing == "string" { "string|int" } else { backing.clone() }
+        if !strict && arg == Value.Null {
+            diagnose(mut out, "Deprecated: $owner::$method(): Passing null to parameter #1 ($$value) of type string|int is deprecated")
+            value = .Int(0)
+        } else { value = declared_value(mut h, arg, hint, strict, mut out) }
+        if value == Value.Undefined {
+            out.fatal = "TypeError: $owner::$method(): Argument #1 ($$value) must be of type $hint, ${given_type(h, arg)} given"
+            return true
+        }
+        if backing == "string" && value is .Int(n) { value = .Binary(std.bytes.of_str("$n")) }
+    }
+    let active: Vec<str> = []
+    let cases = enum_cases(mut h, code, at, "", list, mut active, mut out)
+    if !out.fatal.is_empty() || out.unsupported { return true }
+    let result = Value.Null
+    if list { result = .Array(allocate(mut h)) }
+    for i in cases {
+        if result is .Array(id) {
+            let cell = create(mut h, .Object(i))
+            append_dense(mut h, id, cell)
+        } else if h.cells[h.tables[i].entries[1].cell].value == value { result = .Object(i); break }
+    }
+    if result == Value.Null && !optional {
+        let label = if value is .Int(n) { "$n" } else { "\"${binary_text(value)}\"" }
+        out.fatal = "ValueError: $label is not a valid backing value for enum $owner"
+    } else { write_slot(mut h, w[2], move result, mut out) }
+    true
+}
