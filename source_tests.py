@@ -8,6 +8,7 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+arg_unpack/internal
 arg_unpack/basic arg_unpack/non_integer_keys arg_unpack/string_keys arg_unpack/traversable_throwing_exception
 named_params/unknown_named_param generators/bug75786
 arrow_functions/008 generators/basic_yield_from_proxying generators/bug69989_2 generators/bug70904 generators/bug70965
@@ -413,9 +414,9 @@ def fixture_parts(path):
     return body.split(b'--EXPECT--\n')
 
 
-def survey(directory):
+def survey(directory, pattern='*.phpt'):
     passed = failed = excluded = disputed = 0
-    for path in sorted(directory.rglob('*.phpt')):
+    for path in sorted(directory.rglob(pattern)):
         name = path.relative_to(directory)
         parts = fixture_parts(path)
         if parts is None:
@@ -443,6 +444,7 @@ if __name__ == '__main__':
     root = Path('.tools/php-8.5.7/Zend/tests')
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument('--survey-map', dest='survey', action='store_const', const='array_map')
     group.add_argument('--survey-generators', dest='survey', action='store_const', const='generators')
     group.add_argument('--survey-unpack', dest='survey', action='store_const', const='array_unpack')
     group.add_argument('--survey-pipe', dest='survey', action='store_const', const='pipe_operator')
@@ -486,6 +488,8 @@ if __name__ == '__main__':
     group.add_argument('--survey-offsets', dest='survey', action='store_const', const='offsets')
     group.add_argument('--survey-class-name', dest='survey', action='store_const', const='class_name')
     if directory := parser.parse_args().survey:
+        if directory == 'array_map':
+            raise SystemExit(survey(root.parents[1] / 'ext/standard/tests/array', 'array_map*.phpt'))
         raise SystemExit(survey(root / directory))
     for case in ZEND_CASES:
         name = case + '.phpt'
@@ -508,6 +512,7 @@ if __name__ == '__main__':
         array/reset_variation3 array/array_search1 array/array_search_variation1 array/array_search_variation2
         array/array_search_variation3 array/in_array_variation1 array/in_array_variation2 array/in_array_variation3
         array/in_array_with_ref array/count_invalid array/count_invalid_mode
+        array/array_map_001 array/array_map_variation19
     '''.split()
     for case in cases:
         path = standard / (case + '.phpt')

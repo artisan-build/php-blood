@@ -31,6 +31,17 @@ test "early returns release suspended frames and live iterators" {
     }
 }
 
+test "throwing map releases partial output and callback arguments" {
+    let code = compile_php("<?php function f($$x){if($$x)throw new Exception;return new stdClass;}try{array_map('f',[0,1]);}catch(Exception $$e){echo 5;}")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "interrupted argument unpacking releases captured values" {
     let code = compile_php("<?php function g(){yield new stdClass;yield 1.2=>2;}function f(...$$a){echo 0;}try{f(...g());}catch(Error $$e){echo 5;}")?
     provide { Allocator, LibMath } {

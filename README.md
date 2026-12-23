@@ -59,7 +59,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 893 chosen Zend regressions, 37 standard extension tests (30 array, seven string) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 894 chosen Zend regressions, 39 standard extension tests (32 array, seven string) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -83,7 +83,8 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Surv
 | `--survey-switch` | 10 | 0 | 2 | 0 |
 | `--survey-indirect` | 2 | 5 | 7 | 0 |
 | `--survey-variadic` | 9 | 0 | 12 | 0 |
-| `--survey-args` | 11 | 1 | 2 | 0 |
+| `--survey-args` | 12 | 0 | 2 | 0 |
+| `--survey-map` (standard extension) | 2 | 1 | 4 | 17 |
 | `--survey-named` | 10 | 11 | 12 | 0 |
 | `--survey-types` (includes unions, intersections and DNF) | 129 | 57 | 298 | 12 |
 | `--survey-unions` | 9 | 0 | 38 | 0 |
@@ -244,6 +245,8 @@ Keyword `and`, `xor` and `or` bind below assignment and `print`. Only `xor` alwa
 Each [array](arrays.blood) has an internal pointer independent of `foreach`. `key`, `current` and `pos` read it. `reset`, `end`, `prev` and `next` move it. `array_shift` and `array_pop` remove a value and reset the pointer. `array_first`, `array_last`, `array_key_first` and `array_key_last` read endpoints without moving it. Deprecated object arguments, complex by-reference expressions and some mutations during iteration remain unsupported.
 
 `array_is_list` checks the order of live keys. `array_key_exists` and `key_exists` distinguish absent entries from stored nulls. `array_search` and `in_array` use the runtime's strict and loose comparisons. The four lookup functions accept named arguments in direct calls. Unpacking, named callback arguments and objects that run user code during comparison remain incomplete.
+
+[`array_map`](map.blood) accepts user callbacks, selected built-ins and null. A single input keeps its keys. Multiple arrays pair by position and pad shorter inputs with null. The prototype limits the number of input columns times the longest column's slot count to one million for mapped rows. Named calls, invalid method diagnostics and internal callbacks remain incomplete.
 
 [Quoted strings](quoted.blood) support multiline literals, single- and double-quote escapes, octal and hexadecimal bytes, Unicode code point escapes and `.=`. Double quotes interpolate `$a[key]`, `$o->x` and braced paths like `{$a['nested']['key']}`. Arbitrary expressions and the deprecated `${name}` syntax remain unsupported.
 

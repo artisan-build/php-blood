@@ -89,16 +89,27 @@ priv fn inspect_arguments(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut 
     .Array(id)
 }
 
+priv fn trace_arguments(h: Heap, id: u64) -> str {
+    let text = std.bytes.Bytes.new()
+    for entry in h.tables[id].entries {
+        if text.len() != 0 { text.push_str(", ") }
+        if entry.key is .Binary(_) { text.push_str("${binary_text(entry.key)}: ") }
+        text.push_str(trace_value(h, h.cells[entry.cell].value))
+    }
+    text.to_str() ?? ""
+}
+
 priv fn numbered_trace(h: Heap, code: Vec<Instruction>, first: u64) -> str {
     let text = std.bytes.Bytes.new()
     let depth = h.frames.len()
+    let number = first
     for i in 0..depth {
         let index = depth-1-i
         let frame = h.frames[index]
         let header = code[h.frames[index].target].words
         let name = if header[0] == "method" { header[1].replace("::", "->") } else { header[1].clone() }
-        let number = first+i
-        if frame.caller == code.len() { text.push_str("#$number [internal function]: $name(") }
+        let mapping = frame.caller < code.len() && code[frame.caller].words[0] == "callable" && code[frame.caller].words[1] == "array_map"
+        if frame.caller == code.len() || mapping { text.push_str("#$number [internal function]: $name(") }
         else { text.push_str("#$number Standard input code(${frame.line}): $name(") }
         for j in 0..frame.argc {
             if j != 0 { text.push_str(", ") }
@@ -106,8 +117,16 @@ priv fn numbered_trace(h: Heap, code: Vec<Instruction>, first: u64) -> str {
             text.push_str(trace_value(h, h.cells[c].value))
         }
         text.push_str(")\n")
+        number += 1
+        if mapping {
+            let slot = variable(code[frame.caller-1].words[1])
+            if h.cells[frame.vars[slot]].value is .Array(id) {
+                text.push_str("#$number Standard input code(${frame.line}): array_map(${trace_arguments(h, id)})\n")
+                number += 1
+            }
+        }
     }
-    text.push_str("#${depth+first} {main}")
+    text.push_str("#$number {main}")
     text.to_str() ?? ""
 }
 
