@@ -209,7 +209,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         if reference && !owner.is_empty() { fail std.Malformed { at: line } }
         let slot = name_of(mut p)?
         if variable(slot) != (header.len() - 4) / 3 { fail std.Malformed { at: line } }
-        let fallback = if accept(mut p, "=") { scalar(mut p)? } else { "" }
+        let fallback = if accept(mut p, "=") { initializer(mut p)? } else { "" }
         let param = p.names[variable(slot)].clone()
         if !visibility.is_empty() {
             let field = Field { name: param[1..].clone(), owner: owner.clone(), access: move visibility, hint: hint.clone() }
@@ -299,6 +299,19 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
             // Capture each argument before evaluating later calls that can mutate it.
             let index = p.code[i].target
             let by_ref = index < count && p.code[target].words[4+3*index].starts_with("&")
+            // Taking a reference needs the original property cell, not the
+            // temporary produced by reading the property for a value argument.
+            let j = i
+            while by_ref && j > 0 && p.code[j-1].words[0] == "fetch" {
+                let path = p.code[i].words[2].clone()
+                let slot = p.code[j-1].words[2].clone()
+                if path != slot && !path.starts_with("$slot/") { break }
+                j -= 1
+                let property = "${p.code[j].words[1]}/.${p.code[j].words[3]}${path[slot.len()..]}"
+                p.code[i].words[2] = move property
+                p.code[j].words = ["jump"]
+                p.code[j].target = i
+            }
             if by_ref && p.code[i].words[2].starts_with("@") { fail std.Malformed { at } }
             p.code[i].words[0] = if by_ref { "ref" } else { "copy" }
             continue

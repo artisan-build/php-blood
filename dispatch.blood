@@ -18,16 +18,19 @@ priv fn derives(code: Vec<Instruction>, child: str, ancestor: str) -> bool {
     false
 }
 
-priv fn class_name(h: Heap, code: Vec<Instruction>, name: str) -> str {
-    if name == "self" { return scope_of(h) }
-    if name == "parent" { return parent_name(code, scope_of(h)) }
-    if name == "static" && !h.frames.is_empty() { return h.frames[h.frames.len()-1].called.clone() }
+priv fn lexical_class(code: Vec<Instruction>, owner: str, name: str) -> str {
+    if name == "self" { return owner.clone() }
+    if name == "parent" { return parent_name(code, owner) }
     name.clone()
 }
 
-priv fn constant_value(h: Heap, code: Vec<Instruction>, name: str, key: str, mut out: Output) -> Value {
+priv fn class_name(h: Heap, code: Vec<Instruction>, name: str) -> str {
+    if name == "static" && !h.frames.is_empty() { return h.frames[h.frames.len()-1].called.clone() }
+    lexical_class(code, scope_of(h), name)
+}
+
+priv fn constant_value(mut h: Heap, code: Vec<Instruction>, name: str, key: str, scope: str, mut active: Vec<str>, mut out: Output) -> Value {
     let owner = name.clone()
-    let scope = scope_of(h)
     for _ in code {
         if owner.is_empty() { break }
         for ins in code {
@@ -37,7 +40,7 @@ priv fn constant_value(h: Heap, code: Vec<Instruction>, name: str, key: str, mut
                 out.fatal = "Error: Cannot access ${w[4]} constant $owner::$key"
                 return .Null
             }
-            return literal(w[3])
+            return class_default(mut h, code, w[1], w[3], mut active, mut out)
         }
         owner = parent_name(code, owner)
     }
@@ -45,7 +48,7 @@ priv fn constant_value(h: Heap, code: Vec<Instruction>, name: str, key: str, mut
         if code[base].words[3] != "interface" { continue }
         for i in base+1..code[base].target {
             let w = code[i].words
-            if w[0] == "constant" && w[2] == key { return literal(w[3]) }
+            if w[0] == "constant" && w[2] == key { return class_default(mut h, code, w[1], w[3], mut active, mut out) }
         }
     }
     out.fatal = "Error: Undefined constant $name::$key"

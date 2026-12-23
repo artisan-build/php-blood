@@ -38,7 +38,7 @@ priv fn class_decl(mut p: Parser) fails { std.Malformed } {
         if accept(mut p, "const") {
             let key = identifier(mut p)?
             expect(mut p, "=")?
-            let value = scalar(mut p)?
+            let value = class_initializer(mut p)?
             expect(mut p, ";")?
             emit(mut p, line, ["constant", owner.clone(), move key, move value, move access])
             continue
@@ -65,7 +65,7 @@ priv fn class_decl(mut p: Parser) fails { std.Malformed } {
             if !is_variable(p) { fail std.Malformed { at: row(p) } }
             let field = take_token(mut p)?
             let initial = if accept(mut p, "=") {
-                if accept(mut p, "[") { expect(mut p, "]")?; "[]" } else { scalar(mut p)? }
+                class_initializer(mut p)?
             } else if hint.is_empty() { "n" } else { "" }
             declare_field(mut p, start, Field { name: field[1..].clone(), owner: owner.clone(), access: access.clone(), hint: hint.clone() }, move initial)
             if !accept(mut p, ",") { break }
@@ -125,8 +125,16 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
     let first = row(p)
     path = fetch_fields(mut p, first, move path)
     let skips: Vec<u64> = []
-    while peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" {
+    while peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" || peek(p) == "[" {
         let line = row(p)
+        if accept(mut p, "[") {
+            let key = computed_key(mut p)?
+            expect(mut p, "]")?
+            let dst = temporary(mut p)
+            emit(mut p, line, ["copy", dst.clone(), "$path/$key"])
+            path = move dst
+            continue
+        }
         let direct = peek(p) == "("
         let qualified = peek(p) == "::"
         if peek(p) == "?->" {

@@ -94,6 +94,14 @@ switch/bug72508 switch/bug80046 switch/switch_on_numeric_strings match/gh11134 t
 class_name/bug66811 class_name/class_on_object offsets/null_offset_dep_promoted
 closures/closure_array_key_error closures/closure_array_offset_error nullsafe_operator/037
 illegal_offset_unset_isset_empty init_array_illegal_offset_type str_offset_005 str_offset_008
+magic_methods/bug32596 magic_methods/bug44899_2 magic_methods/bug77339 magic_methods/call_static
+switch/bug71914 inheritance/bug66286 inheritance/update_consts_shadowed_private_prop
+exceptions/gh10695_2 match/045 try/catch_finally_001 traits/bug74922c traits/bug76539
+constants/018 constants/bug24699 constants/bug30702 constants/bug33732 constants/bug41633_1
+constants/bug41633_4 constants/bug44827 constants/bug49472 constants/bug51791 constants/bug69676
+constants/bug69676_2 constants/bug69676_3 constants/bug76754 constants/constants_005 constants/constants_007
+constants/final_constants/final_const10 constants/final_constants/final_const4 constants/final_constants/final_const7
+constants/final_constants/final_const9 constants/selfParent_001 constants/selfParent_002
 '''.split()
 
 
@@ -189,6 +197,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--survey-unpack', dest='survey', action='store_const', const='array_unpack')
+    group.add_argument('--survey-constants', dest='survey', action='store_const', const='constants')
     group.add_argument('--survey-coercion', dest='survey', action='store_const', const='type_coercion')
     group.add_argument('--survey-inheritance', dest='survey', action='store_const', const='inheritance')
     group.add_argument('--survey-traits', dest='survey', action='store_const', const='traits')
@@ -217,6 +226,32 @@ if __name__ == '__main__':
     check_loop_exits()
     check_switches()
 
+    compare_source('a constant drops references but retains object identity', b'''<?php
+        $n = 1; $o = new stdClass; $o->n =& $n;
+        define('PAIR', [&$n, $o]); $n = 9;
+        var_dump(PAIR[0], PAIR[1]->n, PAIR[1] === $o);''', b'int(1)\nint(9)\nbool(true)\n')
+    compare_source('define forgets deleted high keys but assignment remembers', b'''<?php
+        $a = [1, 12 => 2]; unset($a[12]); define('SAVED', $a);
+        $b = SAVED; $a[] = 3; $b[] = 4; var_dump($a, $b, SAVED);''')
+    compare_source('shared siblings are valid, recursive arrays are not', b'''<?php
+        $x = 1; $a = [&$x]; define('GOOD', [$a, $a]); $x = 7;
+        $a[] =& $a;
+        try { define('BAD', $a); } catch (ValueError $e) { echo $e->getMessage(); }
+        var_dump(GOOD, defined('BAD'));''')
+    compare_source('defaults separate instances, arguments and persistent statics', b'''<?php
+        class A { const V = ['n'=>[1,2]]; public array $x = self::V; }
+        function bump(&$v) { ++$v; }
+        function f(array $x = [[1]]) { static $s = [0]; ++$s[0]; ++$x[0][0]; return [$x, $s]; }
+        $a = new A; $b = new A; bump($a->x['n'][0]);
+        var_dump($a->x, $b->x, A::V['n'][0], f(), f(), f()[1][0]);''')
+    compare_source('closure clones separate array statics', b'''<?php
+        $f = function () { static $a = [1]; $a[] = 2; return $a; };
+        var_dump($f); $f(); $g = clone $f; var_dump($f(), $g());''')
+    compare_source('nullsafe return skips computed offset', b'''<?php
+        $o = null; $i = 0; var_dump($o?->get()[++$i], $i);''', b'NULL\nint(0)\n')
+    compare_source('recursive constant reports the referring expression', b'''<?php
+        class Cycle { const A = self::B; const B = self::A; }
+        try { echo Cycle::A; } catch (Error $e) { echo $e->getMessage(); }''')
     compare_source('computed key evaluated once and live key read on insertion', b'''<?php
         $i = 0; $a = []; $a[++$i] ??= 42; var_dump($a, $i);
         $x = 1; var_dump([$x => ++$x]);
