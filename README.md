@@ -59,9 +59,9 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,448 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,450 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 989 Zend programs, 113 standard extension tests (75 array, 34 string, four object) and three SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Literal tests](source_tests.py) compare 991 Zend programs, 123 standard extension tests (85 array, 34 string, four object) and three SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * [Formatted tests](formatted_tests.py) run 459 [selected Zend programs](formatted_cases.txt) and three standard extension tests with `--EXPECTF--`. Only PHP gets to use the placeholders. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. Only three-section files qualify. The formatted runner excludes raw PCRE and multiline wildcards. It does not execute setup, skip or cleanup sections.
@@ -283,6 +283,8 @@ Each [array](arrays.blood) has an internal pointer independent of `foreach`. `ke
 [`array_column`](columns.blood) reads arrays, visible properties, getters and overloaded fields. It skips missing columns, keeps null values and appends rows with missing index keys. Direct named calls work. Unpacking and conversion of `array_column` itself to a callable remain unsupported.
 
 [`array_slice`, `array_chunk` and `array_reverse`](windows.blood) count live entries and support `preserve_keys`. `array_keys` accepts loose and strict filters. These functions and `array_values` work in direct calls, first-class callables and `array_map`. Reading the entire `$GLOBALS` table is still unsupported.
+
+[Array operations](array_sets.blood) support `array_merge`, `array_replace`, `array_diff` and `array_intersect`, including the `_key` and `_assoc` variants. Value comparisons use string spellings, so `false` matches null but not zero. Recursive merges, custom comparators and conversion through `__toString` inside these operations remain unsupported.
 
 `substr` uses the same bounds as `array_slice` but counts bytes, even inside a UTF-8 character. `isset($a, $b[$i++],)` skips the increment if `$a` is missing or null. PHP accepts that trailing comma in `isset` and `unset` but rejects it in `empty` before running the script.
 

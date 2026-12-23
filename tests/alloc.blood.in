@@ -97,6 +97,17 @@ test "dynamic aliases survive global removal and release with the frame" {
     }
 }
 
+test "array sets release shared cells, membership keys and replaced objects" {
+    let code = compile_php("<?php $$x=1;$$a=[&$$x,2,3];$$b=array_intersect($$a,[1,2]);$$c=array_replace(['o'=>new stdClass],['o'=>$$b]);$$b[0]=5;echo $$x;")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "throwing column access releases partial results and getter frames" {
     let code = compile_php("<?php class C{public $$x{get{throw new Exception;}}}try{array_column([['x'=>new stdClass],new C],'x');}catch(Exception $$e){echo 5;}")?
     provide { Allocator, LibMath } {

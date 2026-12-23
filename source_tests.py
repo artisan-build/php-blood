@@ -10,6 +10,7 @@ from harness import FLAGS, PHP, run
 ZEND_CASES = '''
 frameless_undefined_var
 function_arguments/argument_count_incorrect_internal
+function_arguments/argument_count_incorrect_internal_strict named_params/internal_variadics
 magic_methods/bug39449 magic_methods/bug72813
 generators/generator_method_by_ref return_types/never_covariance
 gh18736 bug70117 pipe_operator_reference_context return_types/return_reference_separation
@@ -533,6 +534,10 @@ if __name__ == '__main__':
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
     cases = '''
+        array/array_diff_assoc array/array_diff_key2 array/array_diff_key_basic
+        array/array_diff_key_variation4 array/array_diff_key_variation6 array/array_diff_key_variation8
+        array/array_intersect_key_basic array/array_intersect_key_variation4
+        array/array_intersect_key_variation6 array/array_intersect_key_variation8
         strings/str_contains strings/str_ends_with strings/str_starts_with strings/stripos
         strings/strpos_number strings/strpos_variation1 strings/strripos strings/strripos_basic1
         strings/strripos_basic2 strings/strripos_offset strings/strripos_variation1 strings/strripos_variation2
@@ -584,6 +589,21 @@ if __name__ == '__main__':
         class C{public $x=null;public int $y;function __isset($k){echo 'i',$k;return true;}
             function __get($k){echo 'g',$k;return null;}}
         foreach(['x','y','z'] as $k)var_dump(array_column([new C],$k));''')
+    compare_source('array sets compare string spellings and keep duplicate left values', br'''<?php
+        $a=[null,false,0,'0',true,1,'1','01',1.5,"a\0b",'a'];
+        $b=['','1',1,1.5,"a\0b"]; $c=[false,true,'01','a'];
+        var_dump(array_diff($a,$b,$c),array_intersect($a,$b,$c),array_intersect($a,$b),
+            array_diff_key($a,$b),array_intersect_key($a,$b,$c),array_diff_assoc($a,$b,$c),
+            array_intersect_assoc($a,$b),array_diff(array:$a),array_merge());''')
+    compare_source('intersection retains a deleted append index', b'''<?php
+        $a=[3=>'x',8=>'y'];unset($a[8]);
+        $x=array_intersect($a,[]);$y=array_intersect_key($a,[]);$z=array_diff($a,[]);
+        $x[]=1;$y[]=2;$z[]=3;var_dump($x,$y,$z);''')
+    compare_source('set copies share references until a key is replaced', b'''<?php
+        $x=1;$y=2;$a=['q'=>&$x,8=>&$y];$b=['q'=>3,8=>2];
+        $m=array_merge($a,$b);$r=array_replace($a,$b);$i=array_intersect($a,$b);
+        $d=array_diff_assoc($a,$b);$i[8]=9;$d['q']=7;$r[8]=8;
+        var_dump($a,$m,$r,$i,$d,$x,$y,array_map(array_diff(...),[$a],[$b]));''')
     compare_source('array windows as callables', b'''<?php declare(strict_types=1);
         $f=array_slice(...);var_dump($f,$f([1,2,3],-2),array_map('array_chunk',[[1,2],[3,4]],['1','2']));''')
     compare_source('slice bounds count live elements and clamp before adding', b'''<?php
