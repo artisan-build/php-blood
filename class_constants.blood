@@ -1,0 +1,59 @@
+namespace php_blood
+
+// Literals fail during compilation, before even the first echo. Named values
+// have to wait for resolution and can instead raise a catchable TypeError.
+priv fn constant_declaration(h: Heap, w: Vec<str>) -> str {
+    let name = "${w[1]}::${w[2]}"
+    if w[4] == "private" && w[6] == "final" { return "Private constant $name cannot be final as it is not visible to other classes" }
+    if w[5].is_empty() || w[5] == "mixed" { return "" }
+    let members = type_members(w[5])
+    if members.contains("callable") || members.contains("void") || members.contains("never") { return "Class constant $name cannot have type ${w[5]}" }
+    if w[3].contains("#") || w[3].contains("::") || w[3].contains(" ") { return "" }
+    let value = if w[3].starts_with("[") { Value.Array(0) } else { literal(w[3]) }
+    for kind in members {
+        if exact_type(h, value, kind) || (kind == "float" && value is .Int(_)) { return "" }
+    }
+    "Cannot use ${type_name(value)} as value for class constant $name of type ${w[5]}"
+}
+
+priv fn class_constant_value(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut active: Vec<str>, mut out: Output) -> Value {
+    let value = class_default(mut h, code, w[1], w[3], mut active, mut out)
+    if !out.fatal.is_empty() || w[5].is_empty() { return value }
+    let hint = scoped_hint(code, w[1], w[5])
+    let checked = declared_value(mut h, value, hint, true, mut out)
+    if checked != Value.Undefined { return checked }
+    let actual = if value is .Object(_) { given_type(h, value) } else { type_name(value) }
+    out.fatal = "TypeError: Cannot assign $actual to class constant ${w[1]}::${w[2]} of type ${w[5]}"
+    if value is .Array(_) { let root = create(mut h, move value); release(mut h, root) }
+    .Null
+}
+
+priv fn constant_contract(code: Vec<Instruction>, child: Vec<str>, base: Vec<str>) -> str {
+    let name = "${child[1]}::${child[2]}"
+    if base[4] == "private" { return "" }
+    if base[6] == "final" { return "$name cannot override final constant ${base[1]}::${base[2]}" }
+    if child[4] != base[4] && (base[4] == "public" || child[4] == "private") {
+        let suffix = if base[4] == "protected" { " or weaker" } else { "" }
+        return "Access level to $name must be ${base[4]} (as in class ${base[1]})$suffix"
+    }
+    if !covariant(code, child, base, false) {
+        return "Type of $name must be compatible with ${base[1]}::${base[2]} of type ${base[5]}"
+    }
+    ""
+}
+
+priv fn initialize_constants(mut h: Heap, code: Vec<Instruction>, chain: Vec<u64>, mut out: Output) {
+    let seen: Vec<str> = []
+    for at in chain {
+        for i in class_members(code, at, code[at].target) {
+            let w = code[i].words
+            if w[0] != "constant" || seen.contains(w[2]) { continue }
+            seen.push(w[2].clone())
+            if !w[3].contains("#") && !w[3].contains("::") { continue }
+            let active: Vec<str> = []
+            let value = class_constant_value(mut h, code, w, mut active, mut out)
+            if value is .Array(_) { let root = create(mut h, move value); release(mut h, root) }
+            if !out.fatal.is_empty() { return }
+        }
+    }
+}

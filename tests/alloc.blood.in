@@ -152,6 +152,17 @@ test "named variadics release references and skipped defaults" {
     }
 }
 
+test "class constant errors release temporary arrays" {
+    let code = compile_php("<?php class T{const int X=INPUT;const array Y=[[1],2];}define('INPUT',[1]);try{new T;}catch(TypeError $$e){$$a=T::Y;$$a[0][0]=4;echo $$a[0][0]+T::Y[0][0];}")?
+    provide { Allocator } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "throwing string conversion releases its destination" {
     let code = compile_php("<?php class S{function __toString(){throw new Exception;}} class T{public string $$x='5';} $$o=new T;try{$$o->x=new S;}catch(Exception $$e){echo $$o->x;}")?
     provide { Allocator } {

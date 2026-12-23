@@ -80,13 +80,14 @@ priv fn constant_op(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
         let owner = class_name(h, code, parts[0])
         let scope = scope_of(h)
         let active: Vec<str> = []
-        value = constant_value(mut h, code, owner, parts[1], scope, mut active, mut out)
+        let at = constant_at(code, owner, parts[1], scope, mut out)
+        if at < code.len() { value = class_constant_value(mut h, code, code[at].words, mut active, mut out) }
         if op == "defined" {
-            let valid = out.fatal.is_empty()
-            out.fatal = ""
+            if at == code.len() { out.fatal = "" }
             if value is .Array(_) { let root = create(mut h, move value); release(mut h, root) }
-            value = .Bool(valid)
+            value = .Bool(at < code.len())
         }
+        if !out.fatal.is_empty() { return }
     } else if op == "defined" { value = .Bool(value != Value.Undefined) }
     else if value == Value.Undefined { out.fatal = "Error: Undefined constant \"$name\""; return }
     write_slot(mut h, w[1], move value, mut out)

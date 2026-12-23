@@ -46,6 +46,8 @@ priv fn member_subtype(code: Vec<Instruction>, child: str, parent: str) -> bool 
         return true
     }
     if parent == "bool" && (child == "true" || child == "false") { return true }
+    if parent == "callable" && child == "Closure" { return true }
+    if parent == "Stringable" && implementation(code, child, "__toString") < code.len() { return true }
     if parent == "iterable" && (child == "array" || child == "Traversable") { return true }
     if parent == "object" && (child == "Countable" || child == "Stringable" || child == "Traversable" || child == "stdClass" || child == "Closure" || !exception_type(child).is_empty()) { return true }
     if std.text.eq_ignore_ascii_case(child, parent) { return true }
@@ -61,23 +63,50 @@ priv fn member_subtype(code: Vec<Instruction>, child: str, parent: str) -> bool 
     false
 }
 
-priv fn scoped_hint(w: Vec<str>, hint: str) -> str {
-    if hint == "self" { return w[1].split("::")[0].clone() }
-    if hint == "?self" { return "?${w[1].split("::")[0]}" }
-    hint.clone()
+priv fn scoped_hint(code: Vec<Instruction>, owner: str, hint: str) -> str {
+    if !hint.contains("self") && !hint.contains("parent") && !hint.contains("static") { return hint.clone() }
+    let text = ""
+    for part in type_members(hint) {
+        if !text.is_empty() { text.push("|") }
+        if part == "static" { text.push(owner) } else { text.push(lexical_class(code, owner, part)) }
+    }
+    text
+}
+
+priv fn covariant(code: Vec<Instruction>, impl: Vec<str>, spec: Vec<str>, from_trait: bool) -> bool {
+    let slot: u64 = if impl[0] == "constant" { 5 } else { 3 }
+    let child = impl[slot]
+    let parent = spec[slot]
+    if parent.is_empty() || child == "never" { return true }
+    if child.is_empty() { return false }
+    let owner = impl[1].split("::")[0].clone()
+    let scope = if from_trait { owner.clone() } else { spec[1].split("::")[0].clone() }
+    // A late-bound static may narrow self, but self cannot promise every future subclass.
+    if type_members(parent).contains("static") {
+        for part in type_members(child) {
+            if part == "static" { continue }
+            let found = for broad in type_members(parent) {
+                if broad != "static" && subtype(code, scoped_hint(code, owner, part), scoped_hint(code, scope, broad)) { break true }
+            } else { false }
+            if !found { return false }
+        }
+        return true
+    }
+    subtype(code, scoped_hint(code, owner, child), scoped_hint(code, scope, parent))
 }
 
 priv fn compatible(code: Vec<Instruction>, impl: Vec<str>, spec: Vec<str>, from_trait: bool) -> bool {
     if !variadic(impl) && (impl.len() < spec.len() || variadic(spec)) { return false }
-    let scope = if from_trait { impl.clone() } else { spec.clone() }
-    if (!spec[3].is_empty() && impl[3].is_empty()) || !subtype(code, scoped_hint(impl, impl[3]), scoped_hint(scope, spec[3])) { return false }
+    let owner = impl[1].split("::")[0].clone()
+    let scope = if from_trait { owner.clone() } else { spec[1].split("::")[0].clone() }
+    if !covariant(code, impl, spec, from_trait) { return false }
     let size = if impl.len() > spec.len() { impl.len() } else { spec.len() }
     for i in 0..(size-4)/3 {
         let j = parameter_index(impl, i)
         let k = parameter_index(spec, i)
         if impl[j+1].is_empty() && (k >= spec.len() || !spec[k+1].is_empty()) { return false }
         if k < spec.len() && spec[k].starts_with("&") != impl[j].starts_with("&") { return false }
-        if k < spec.len() && !subtype(code, scoped_hint(scope, spec[k+2]), scoped_hint(impl, impl[j+2])) { return false }
+        if k < spec.len() && !subtype(code, scoped_hint(code, scope, spec[k+2]), scoped_hint(code, owner, impl[j+2])) { return false }
     }
     true
 }
@@ -192,6 +221,19 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
         }
         for i in class_members(code, base, code[base].target) {
             let w = code[i].words
+            if w[0] == "constant" && !from_trait {
+                for j in own {
+                    let child = code[j].words
+                    if child[0] != "constant" || child[2] != w[2] || j == i { continue }
+                    if base == at {
+                        out.line = code[j].line
+                        out.fatal = "Fatal error: Cannot redefine class constant $owner::${w[2]}"
+                        return
+                    }
+                    let error = constant_contract(code, child, w)
+                    if !error.is_empty() { out.fatal = "Fatal error: $error"; return }
+                }
+            }
             if base != at && !from_trait && (concrete(w[0]) || w[0] == "abstract_method" || w[0] == "abstract_static") && w[2] != "private" {
                 let full = "$owner::${w[1].split("::")[1]}"
                 for j in own {

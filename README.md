@@ -57,7 +57,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 507 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 526 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -68,17 +68,17 @@ Run `python3 exception_tests.py` for 60 combinations of control flow, catch type
 
 Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones and rebinding. Separate cases cover recursion, static locals, method scope, callback identity, errors and cleanup. The allocation suite runs 100 requests with a recursive closure and a shutdown callback that captures it.
 
-To see the gaps, run `python3 source_tests.py` with one of the flags below. Only `--survey-switch` and `--survey-variadic` exit zero, with two and twelve files excluded respectively. The matches are already in the selected set above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
+To see the gaps, run `python3 source_tests.py` with one of the flags below. Only `--survey-switch`, `--survey-variadic` and `--survey-nullable` exit zero, with two, twelve and four files excluded respectively. Surveys overlap and not every match is in the selected set. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
-| `--survey-constants` | 22 | 28 | 39 | 6 |
+| `--survey-constants` | 25 | 25 | 39 | 6 |
 | `--survey-switch` | 10 | 0 | 2 | 0 |
 | `--survey-indirect` | 2 | 4 | 8 | 0 |
 | `--survey-variadic` | 9 | 0 | 12 | 0 |
 | `--survey-args` | 7 | 5 | 2 | 0 |
 | `--survey-named` | 9 | 12 | 12 | 0 |
-| `--survey-types` (includes unions, intersections and DNF) | 109 | 77 | 298 | 12 |
+| `--survey-types` (includes unions, intersections and DNF) | 124 | 62 | 298 | 12 |
 | `--survey-unions` | 8 | 1 | 38 | 0 |
 | `--survey-intersections` | 11 | 3 | 44 | 0 |
 | `--survey-dnf` | 7 | 2 | 23 | 0 |
@@ -98,7 +98,7 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | `--survey-exceptions` | 22 | 11 | 54 | 7 |
 | `--survey-anon` | 8 | 4 | 9 | 1 |
 | `--survey-magic` | 36 | 41 | 73 | 7 |
-| `--survey-traits` | 42 | 24 | 117 | 33 |
+| `--survey-traits` | 43 | 23 | 117 | 33 |
 | `--survey-inheritance` | 18 | 10 | 36 | 6 |
 | `--survey-coercion` | 7 | 21 | 39 | 5 |
 | `--survey-unpack` | 3 | 4 | 6 | 0 |
@@ -187,6 +187,8 @@ Union declarations like `int|float` and `Text|string|null` prefer exact matches 
 Reading a fresh `public int $x;` throws even if the class defines `__get`. Calling `unset($o->x)` first lets `__get` run. PHP still checks the returned value against `int`. Kin compares both paths in weak and strict code, including after cloning. Direct writes to string properties can call `__toString`; coercion through nested offsets and references remains incomplete.
 
 [Constants](constants.blood) cover top-level `const`, `define`, `defined` and `constant`. [Initializers](defaults.blood) accept nested literal arrays. Class declarations also allow selected references like `self::NAME` and concatenation. General constant expressions, forward dependencies and validation remain incomplete.
+
+[Typed class constants](class_constants.blood) check literal types before execution and named values on resolution. Subclasses can narrow a constant's type unless the declaration is `final`. Kin also checks visibility and selected conflicts between trait constants. Trait comparisons still use initializer spelling, so equivalent expressions can disagree.
 
 The [class parser](classes.blood) accepts named classes, single inheritance, scalar and array constants, instance properties with defaults, promoted constructor parameters and methods. [Method lookup](dispatch.blood) distinguishes public, protected and private access, instance and static calls, `self`, `parent` and `static`. The [object runtime](objects.blood) supports `stdClass`, `instanceof`, class and interface type hints, `clone`, `__clone`, `get_class`, `get_parent_class`, `is_object` and `spl_object_id`.
 

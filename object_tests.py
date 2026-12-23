@@ -55,6 +55,35 @@ def typed_references():
         try{$r=&$o->y;}catch(Error $e){echo $e->getMessage();}var_dump($o);''')
 
 
+def class_constants():
+    for hint, value in product(['int', 'float', 'int|string', '?array', 'true', 'mixed'],
+                               ['1', '2.5', "'3'", 'false', 'true', 'null', '[1,2]']):
+        compare_source(f'delayed {hint} from {value}', f'''<?php
+            class T{{public const {hint} X=INPUT; const OTHER=5;}}
+            define('INPUT',{value});var_dump(T::OTHER, defined('T::MISSING'));
+            try{{var_dump(defined('T::X'));}}catch(Throwable $e){{echo $e->getMessage();}}
+            try{{var_dump(T::X);}}catch(Throwable $e){{echo $e->getMessage();}}
+            try{{new T;}}catch(Throwable $e){{echo $e->getMessage();}}'''.encode())
+    compare_source('identical trait constant and multiple declarations', b'''<?php
+        trait T{const int A=1;}class X{use T;const int A=1,B=2;}
+        var_dump(X::A,X::B);''')
+    compare_source('narrow static union and use inherited parent type', b'''<?php
+        class A{const static|int X=0;}class B extends A{const int X=1;}
+        class C extends B{const parent Y=OBJ;}define('OBJ',new B);var_dump(C::X,C::Y);''')
+    for name, body in {
+        'literal before echo': 'echo 1; class T{const int A="42";}',
+        'callable constant': 'class T{const callable A="strlen";}',
+        'final interface constant': 'interface I{final const X=0;}class T implements I{const X=1;}',
+        'constant visibility': 'class P{protected const X=1;}class Q extends P{private const X=2;}',
+        'widened constant': 'class P{const int X=1;}class Q extends P{const int|string X=1;}',
+        'missing constant type': 'class P{const mixed X=1;}class Q extends P{const X=1;}',
+        'late static promise': 'class P{const static|int X=1;}class Q extends P{const self|int X=1;}',
+        'trait constant conflict': 'trait T{const int C=1;}trait U{const int C=2;}class Q{use T,U;}',
+        'duplicate constant': 'class T{const int A=1,A=2;}',
+    }.items():
+        diagnostics(name, ('<?php\n'+body).encode(), 255)
+
+
 def intersections():
     prelude = b'''<?php interface A{} interface B{} class Both implements A,B{}
         class Left implements A{} class Right implements B{} class Other{} '''
@@ -273,6 +302,7 @@ if __name__ == '__main__':
     lifetime()
     magic()
     typed_references()
+    class_constants()
     intersections()
     composition()
     dispatch()
