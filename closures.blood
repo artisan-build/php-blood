@@ -12,8 +12,12 @@ priv fn binding(target: u64) -> Binding {
 }
 
 priv fn closure_object(mut h: Heap, move b: Binding) -> Value {
+    bound_object(mut h, move b, true)
+}
+
+priv fn bound_object(mut h: Heap, move b: Binding, visible: bool) -> Value {
     let id = allocate(mut h)
-    let number = handle(mut h)
+    let number = if visible { handle(mut h) } else { 0 }
     h.tables[id].handle = number
     h.tables[id].lineage.push("Closure")
     if b.receiver is .Object(_) {
@@ -143,6 +147,19 @@ priv fn resolve_method(h: Heap, code: Vec<Instruction>, receiver: Value, method:
     let parts = method.split("::")
     let owner = if parts.len() == 2 { class_name(h, code, parts[0]) }
         else if receiver is .Object(id) { h.tables[id].lineage[0].clone() } else { return binding(code.len()) }
+    if parts.len() == 1 && reflector_kind(owner) {
+        let b = binding(code.len())
+        for name in internal_methods(owner) {
+            if !std.text.eq_ignore_ascii_case(name, method) { continue }
+            b.scope = owner.clone()
+            b.called = owner.clone()
+            b.receiver = receiver.clone()
+            b.builtin = "$owner::$name"
+            return b
+        }
+        out.fatal = "Error: Call to undefined method $owner::$method()"
+        return b
+    }
     let target = lookup_method(h, code, receiver, method, "invoke", mut out)
     let b = binding(target)
     if target == code.len() && out.fatal.starts_with("Error: Call to ") {
@@ -352,7 +369,9 @@ priv fn first_class(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
     }
     if !out.fatal.is_empty() { return .Null }
     if b.target >= code.len() && b.builtin.is_empty() { out.unsupported = true; return .Null }
-    closure_object(mut h, move b)
+    // Resolving a method for an immediate call must not consume the next
+    // object number. Only an explicit first-class callable is PHP-visible.
+    bound_object(mut h, move b, w[0] != "prepare_method")
 }
 
 priv fn argument_target(h: Heap, code: Vec<Instruction>, ins: Instruction) -> u64 {
@@ -578,6 +597,15 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         call.words[0] = "bound_call"
     } else { call.words[0] = "callable" }
     let offset = argument_offset(call.words)
+    if !b.builtin.is_empty() && reflector_kind(b.scope) {
+        if offset != 4 || w[w.len()-1].starts_with("...") { out.unsupported = true; return pc }
+        call.words[0] = "invoke"
+        call.words[1] = b.builtin[b.scope.len()+2..].clone()
+        let receiver = create(mut h, b.receiver.clone())
+        if !reflection_dispatch(mut h, code, call.words, receiver, false, mut out) { out.unsupported = true }
+        release(mut h, receiver)
+        return pc+1
+    }
     if b.builtin == "exit" { return exit_request(mut h, code, pc, offset, mut out) }
     if array_callback(w[1]) && !b.builtin.is_empty() {
         let result = map_builtin(mut h, code, pc, b.builtin, mut out)
