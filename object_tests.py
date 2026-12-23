@@ -352,6 +352,14 @@ def class_constants():
 
 
 def intersections():
+    for source in ['class A{function f():static|self{return 1;}} class B extends A{} (new B)->f();',
+                   'class T{function f():?self{return 1;}} (new T)->f();',
+                   'function f(int|float $x=null){}f([]);', 'function f(\n A&B $x=null){} f(1);',
+                   'class A{function __construct(public int $x=null){}}',
+                   'function f($a,\n int $b,\n bool $c){} f(1,[],true);',
+                   'class P{function f():A{}}class Q extends P{function f():B{}}',
+                   'class P{function f():A{}}class Q extends P{function f():int{}}']:
+        diagnostics(source, ('<?php ' + source).encode(), 255)
     prelude = b'''<?php interface A{} interface B{} class Both implements A,B{}
         class Left implements A{} class Right implements B{} class Other{} '''
     for hint in ['A&B', '(A&B)|null', 'Other|(B&A)', '(A&B)|int']:

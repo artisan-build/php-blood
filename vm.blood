@@ -322,11 +322,19 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
         let hint = header[pos+2]
         if !hint.is_empty() && out.fatal.is_empty() {
             let v = h.cells[c].value.clone()
-            if v == Value.Null && header[pos+1] == "n" { continue }
-            let kind = if hint == "self" { scope.clone() } else { hint.clone() }
+            let kind = resolved_hint(code, scope, called, hint)
             let coerced = if type_members(kind).contains("callable") && callable_value(h, code, v) { v.clone() }
                 else { declared_value(mut h, v, kind, strict, mut out) }
             if coerced == Value.Undefined || (coerced != v && !h.cells[c].sources.is_empty()) {
+                let end = code[target].target
+                if end > target+1 {
+                    let last = if code[end-1].words[0] == "generator" { end-2 } else { end-1 }
+                    let locations = code[last].words
+                    let remaining = params-(pos-4)/3
+                    if locations[0] == "parameter_lines" && remaining < locations.len() {
+                        out.line = std.num.parse_u64(locations[locations.len()-remaining]) ?? out.line
+                    }
+                }
                 let param = header[pos].replace("&", "")
                 let label = if tail { "" } else { " ($param)" }
                 let site = if mapping { "" } else { ", called in Standard input code on line ${call.line}" }
@@ -372,13 +380,13 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         let header = code[h.frames[h.frames.len()-1].target].words
         let hint = if h.frames[h.frames.len()-1].resume is .Generator(_) { "" }
             else if header[3].is_empty() && std.text.ascii_lower_str(header[1]).ends_with("::__tostring") { "string" } else { header[3].clone() }
-        let kind = class_name(h, code, hint)
+        let kind = resolved_hint(code, scope_of(h), h.frames[h.frames.len()-1].called, hint)
         let result_value = if hint == "void" && src.is_empty() { Value.Null }
             else if type_members(kind).contains("callable") && callable_value(h, code, value) { value.clone() }
             else { declared_value(mut h, value, kind, strict, mut out) }
         if result_value == Value.Undefined || (src.is_empty() && !hint.is_empty() && hint != "void") {
             let got = if src.is_empty() { "none" } else { given_type(h, value) }
-            out.fatal = "TypeError: ${header[1]}(): Return value must be of type $hint, $got returned"
+            out.fatal = "TypeError: ${header[1]}(): Return value must be of type $kind, $got returned"
             return caller
         }
         if header[0] == "hook" && header[2].ends_with("ref") && !src.is_empty() {
@@ -589,16 +597,6 @@ priv fn interpret(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> bool 
             out.line = ins.line
             let error = magic_signature(ins.words, mut out)
             if !error.is_empty() { out.fatal = "Fatal error: $error"; return true }
-        }
-        if ins.words[0] == "function" || ins.words[0] == "conditional" {
-            for i in 0..(ins.words.len()-4)/3 {
-                let hint = ins.words[6+3*i]
-                if ins.words[5+3*i] == "n" && cast_type(hint) {
-                    let param = ins.words[4+3*i].replace("&", "")
-                    out.line = ins.line
-                    diagnose(mut out, "Deprecated: ${ins.words[1]}(): Implicitly marking parameter $param as nullable is deprecated, the explicit nullable type must be used instead")
-                }
-            }
         }
         if ins.words[0] == "cast" && ins.words[3] != ins.words[4] {
             out.line = ins.line
