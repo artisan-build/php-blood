@@ -47,14 +47,20 @@ priv fn map_expression(mut p: Parser, line: u64, dst: str) fails { std.Malformed
         else if accept(mut p, "...") {
             unpack = true
             let value = expression(mut p)?
-            let saved = temporary(mut p)
-            emit(mut p, line, ["copy", saved.clone(), move value])
-            unpack_arguments(mut p, line, ["spread_args", columns.clone(), move saved, "map", op.clone(), ""], 0)
+            if value.contains("/") {
+                let saved = temporary(mut p)
+                emit(mut p, line, ["copy", saved.clone(), move value])
+                value = move saved
+            }
+            unpack_arguments(mut p, line, ["spread_args", columns.clone(), move value, "map", op.clone(), ""], 0)
         } else if first {
+            let at = row(p)
             let reference = !bare_globals(p) && (peek(p).starts_with("$$") || static_access(p))
             let value = if reference { reference_path(mut p, line)? } else { expression(mut p)? }
-            if !reference { emit(mut p, line, ["argument_error", "Error: $op(): Argument #1 ($$array) could not be passed by reference"]) }
-            emit(mut p, line, ["ref", "$columns/+", move value])
+            if reference { emit(mut p, line, ["ref", "$columns/+", move value]) }
+            else if call_result(p.code, p.code.len(), value) {
+                emit(mut p, at, ["send_result", "$columns/+", move value, op.clone()])
+            } else { emit(mut p, at, ["argument_error", "Error: $op(): Argument #1 ($$array) could not be passed by reference"]) }
         } else {
             if unpack { fail std.Malformed { at: line } }
             let value = expression(mut p)?
