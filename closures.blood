@@ -151,7 +151,7 @@ priv fn resolve_callable(h: Heap, code: Vec<Instruction>, input: Value, mut out:
         let b = binding(callback_at(h, code, name))
         if b.target == code.len() {
             let lower = std.text.ascii_lower_str(name)
-            if lower == "strlen" || lower == "strtoupper" || lower == "strtolower" || lower == "count" || lower == "call_user_func" || lower == "chr" || lower == "ord" { b.builtin = lower.clone() }
+            if lower == "strlen" || lower == "strtoupper" || lower == "strtolower" || lower == "count" || lower == "call_user_func" || lower == "chr" || lower == "ord" || lower == "var_dump" { b.builtin = lower.clone() }
             else { out.fatal = "Error: Call to undefined function $name()" }
         }
         return b
@@ -220,6 +220,17 @@ priv fn dynamic_argument(mut h: Heap, code: Vec<Instruction>, ins: Instruction, 
 
 priv fn internal_call(mut h: Heap, name: str, arg: Value, mut out: Output) -> Value {
     if name == "chr" || name == "ord" { return byte_conversion(mut h, name, arg, mut out) }
+    if name == "strlen" && !(arg is .Binary(_)) {
+        let strict = h.strict
+        if arg == Value.Null && !strict {
+            diagnose(mut out, "Deprecated: strlen(): Passing null to parameter #1 ($$string) of type string is deprecated")
+            return .Int(0)
+        }
+        let value = declared_value(mut h, arg, "string", strict, mut out)
+        if value is .Binary(bytes) { return .Int(bytes.len().to_i64()) }
+        out.fatal = "TypeError: strlen(): Argument #1 ($$string) must be of type string, ${given_type(h, arg)} given"
+        return .Null
+    }
     if name == "count" && arg is .Array(id) { return .Int(live_count(h.tables[id])) }
     if arg is .Binary(bytes) {
         if name == "strlen" { return .Int(bytes.len().to_i64()) }
@@ -318,6 +329,11 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         call.words[0] = "bound_call"
     } else { call.words[0] = "callable" }
     let offset = argument_offset(call.words)
+    if b.builtin == "var_dump" && w.len() > offset {
+        for i in offset..w.len() { execute(mut h, ["dump", w[i].clone()], mut out) }
+        write_slot(mut h, w[2], .Null, mut out)
+        return pc+1
+    }
     if !b.builtin.is_empty() {
         if w.len() != offset+1 { out.unsupported = true; return pc }
         let arg = read_value(h, w[offset], mut out)
@@ -326,6 +342,12 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         return pc+1
     }
     if b.target >= code.len() { out.unsupported = true; return pc }
+    if w[1] == "|>" && reference_parameter(code[b.target].words, 0) {
+        let header = code[b.target].words
+        let label = if header[5] == "..." { "" } else { " (${header[4][1..]})" }
+        out.fatal = "Error: ${header[1]}(): Argument #1$label could not be passed by reference"
+        return pc+1
+    }
     if !b.magic.is_empty() {
         let list = allocate(mut h)
         for i in offset..w.len() {
