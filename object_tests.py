@@ -1104,6 +1104,17 @@ if __name__ == '__main__':
         class B extends A{use Nested;} class C{use Foo,Foo;}
         foreach(['A','B','C'] as $name){$r=new ReflectionClass($name);
             var_dump($r->getTraitNames(),$r->getTraits(),$r->getTraitAliases());}''')
+    compare_source('property filters preserve interleaved declarations and trait imports', b'''<?php
+        trait T{public $same; protected static $t; public $last;}
+        class A{use T;public static $a;public $same;private static $b;public readonly int $r;}
+        $rc=new ReflectionClass(A::class);
+        foreach($rc->getProperties() as $p)var_dump($p->name,$p->getModifiers());
+        var_dump($rc->getProperties(ReflectionProperty::IS_PROTECTED_SET));''')
+    compare_source('qualified private lookup bypasses a public field of the same name', b'''<?php
+        class A{private $x=1;} class B extends A{public $x=2;public ?int $n;}
+        $b=new B;$rc=new ReflectionClass($b);
+        var_dump($rc->getProperty('A::x')->getValue($b),$rc->getProperty('x')->getValue($b));
+        $p=$rc->getProperty('n');var_dump($p->hasDefaultValue(),$p->getDefaultValue());''')
     compare_source('private lookup retains the requested scope but lists omit the method', b'''<?php
         class A{private function Hidden(){}} class B extends A{}
         $r=new ReflectionClass('B'); $m=$r->getMethod('hidden');

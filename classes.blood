@@ -377,7 +377,9 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             if static_method && !locked && !readonly {
                 if !invalid_modifiers && (hooked || prototype || is_final) { fail std.Malformed { at: member_line } }
                 validate_setter(mut p, member_line, "$owner::$field", !hint.is_empty(), access, mods.setter)
-                emit(mut p, member_line, ["static_field", owner.clone(), move field, access.clone(), hint.clone(), move initial, mods.setter.clone()])
+                // Reflection interleaves statics with the fields stored in the class header.
+                let slot = p.code[start].words.len()
+                p.code.push(Instruction { words: ["static_field", owner.clone(), move field, access.clone(), hint.clone(), move initial, mods.setter.clone()], line: member_line, target: slot })
                 if !accept(mut p, ",") { break }
                 continue
             }

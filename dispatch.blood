@@ -67,9 +67,16 @@ priv fn constant_at(code: Vec<Instruction>, name: str, key: str, scope: str, dyn
 
 priv fn internal_constant(name: str, key: str) -> Value {
     let method = std.text.eq_ignore_ascii_case(name, "ReflectionMethod")
-    if method || std.text.eq_ignore_ascii_case(name, "ReflectionClassConstant") {
-        if method && key == "IS_STATIC" { return .Int(16) }
-        if method && key == "IS_ABSTRACT" { return .Int(64) }
+    let property = std.text.eq_ignore_ascii_case(name, "ReflectionProperty")
+    if method || property || std.text.eq_ignore_ascii_case(name, "ReflectionClassConstant") {
+        if (property || method) && key == "IS_STATIC" { return .Int(16) }
+        if (property || method) && key == "IS_ABSTRACT" { return .Int(64) }
+        if property {
+            if key == "IS_READONLY" { return .Int(128) }
+            if key == "IS_VIRTUAL" { return .Int(512) }
+            if key == "IS_PROTECTED_SET" { return .Int(2048) }
+            if key == "IS_PRIVATE_SET" { return .Int(4096) }
+        }
         return match key {
             "IS_PUBLIC" => .Int(1), "IS_PROTECTED" => .Int(2), "IS_PRIVATE" => .Int(4),
             "IS_FINAL" => .Int(32), _ => .Undefined,
