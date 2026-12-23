@@ -17,7 +17,35 @@ priv fn constant_closure(mut p: Parser) -> u64 fails { std.Malformed } {
     capture.target
 }
 
+// Validate the constant subset before replaying it as a normal constructor
+// call in the callee. Arbitrary runtime expressions are not legal defaults.
+priv fn object_initializer(mut p: Parser) fails { std.Malformed } {
+    let line = row(p)
+    expect(mut p, "new")?
+    if peek(p) == "static" { emit(mut p, line, ["declaration_error", "\"static\" is not allowed in compile-time constants"]) }
+    if peek(p) == "class" || is_variable(p) { fail std.Malformed { at: line } }
+    let _ = class_reference(mut p)?
+    if accept(mut p, "(") {
+        while !accept(mut p, ")") {
+            if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
+                let _ = identifier(mut p)?
+                expect(mut p, ":")?
+            }
+            if peek(p) == "new" { object_initializer(mut p)? }
+            else { let _ = class_initializer(mut p)? }
+            if !accept(mut p, ",") { expect(mut p, ")")?; break }
+        }
+    }
+    if accept(mut p, ".") || accept(mut p, "<") || accept(mut p, ">") { let _ = class_initializer(mut p)? }
+}
+
 priv fn declared_initializer(mut p: Parser, shared: bool) -> str fails { std.Malformed } {
+    if shared && peek(p) == "new" {
+        let line = row(p)
+        object_initializer(mut p)?
+        emit(mut p, line, ["declaration_error", "New expressions are not supported in this context"])
+        return "n"
+    }
     if !closure_start(p) { return class_initializer(mut p)? }
     let target = constant_closure(mut p)?
     if shared { "#shared:$target" } else { "#fresh:$target" }

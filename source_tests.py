@@ -9,6 +9,8 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
+constexpr/new_self_parent function_arguments/function_default_argument_cache property_hooks/array_access
+gh418106144 oss_fuzz_434346548
 foreach/bug34310 foreach/bug34467 foreach/bug34873 foreach/bug68215 foreach/foreach_by_ref_to_property
 foreach/foreach_016 foreach/foreach_018
 add_005 div_001 bug73998 gh20714 gc/gc_004 gc/gc_007

@@ -7,6 +7,18 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    diagnostics('object defaults run on omission, including named gaps, before promotion', b'''<?php
+        class Item {function __construct(public $n=1){echo 'new';}}
+        class Box {function __construct(public ?Item $v=new Item(n:3), public $b=0){echo func_num_args();}}
+        $x=new Box; $y=new Box(b:2); $z=new Box(null);
+        ++$x->v->n; var_dump($x,$y,$z);''')
+    diagnostics('a failed constructor prevents the body and later defaults', b'''<?php
+        class Fail {function __construct(){throw new Exception('stop');}}
+        class Later {function __construct(){echo 'later';}}
+        function f($x=new Fail,$y=new Later){echo 'body';}
+        try{f();}catch(Exception $e){echo $e->getMessage();}f(null);''')
+    diagnostics('empty dump argument error is catchable', b'''<?php
+        try{var_dump();}catch(ArgumentCountError $e){echo $e->getMessage();}''')
     diagnostics('default arithmetic binds before concatenation', b'''<?php
         class A {const I=12; const J=self::I-3-2; public $x="a" . self::J+1 . "z";
             public static $map=[self::J+2=>[self::J-2]];}

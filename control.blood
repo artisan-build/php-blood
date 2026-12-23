@@ -497,6 +497,8 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     if owner.is_empty() && !lambda { name = declaration_name(mut p, line, "function", name) }
     let constructor = !owner.is_empty() && std.text.eq_ignore_ascii_case(name, "__construct")
     let promoted: Vec<str> = []
+    let objects: Vec<u64> = []
+    let slots: Vec<str> = []
     let globals = std.mem.take(mut p.names)
     let header: Vec<str> = ["function", move name, if by_ref { "ref" } else { "copy" }, ""]
     if lambda { header[0] = "lambda" }
@@ -537,7 +539,13 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         if rest && !visibility.is_empty() { fail std.Malformed { at: line } }
         let slot = name_of(mut p)?
         if variable(slot) != (header.len() - 4) / 3 { fail std.Malformed { at: line } }
-        let fallback = if rest { "..." } else if accept(mut p, "=") { declared_initializer(mut p, false)? } else { "" }
+        let fallback = if rest { "..." } else if !accept(mut p, "=") { "" }
+        else if peek(p) == "new" {
+            objects.push(p.cursor)
+            slots.push(slot.clone())
+            object_initializer(mut p)?
+            "#new"
+        } else { declared_initializer(mut p, false)? }
         let param = p.names[variable(slot)].clone()
         if fallback == "n" && !hint.is_empty() && hint != "mixed" && !type_members(hint).contains("null") {
             if !visibility.is_empty() {
@@ -627,6 +635,19 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         let full = p.code[start].words[1].clone()
         emit(mut p, line, ["declaration_error", "$label function $full() cannot contain body"])
     }
+    let body = p.cursor
+    for i in 0..objects.len() {
+        p.cursor = objects[i]
+        let at = row(p)
+        let skip = p.code.len()
+        emit(mut p, at, ["supplied", slots[i].clone()])
+        let base = p.temps
+        let value = expression(mut p)?
+        emit(mut p, at, ["default_arg", slots[i].clone(), move value])
+        cleanup(mut p, base, at)
+        patch_here(mut p, skip)
+    }
+    p.cursor = body
     for slot in promoted {
         let param = p.names[variable(slot)].clone()
         emit(mut p, line, ["copy", "this/.${param[1..]}", slot.clone()])

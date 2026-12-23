@@ -378,6 +378,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
                 out.fatal = "ArgumentCountError: Too few arguments to function ${header[1]}(), $i passed$site and $qualifier $required expected"
                 break
             }
+            if header[5+3*i] == "#new" { continue }
             let active: Vec<str> = []
             let value = class_default(mut h, code, scope, header[5+3*i], mut active, mut out)
             create(mut h, move value)
@@ -715,8 +716,15 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         return caller+1
     }
     if op == "isset" {
-        // empty() consumes the getter result directly, without a second fetch.
+        // A quiet read needs the actual value. Running the getter twice can
+        // change the receiver before the following offset probe.
         let getter = code[frame.target].words[0] == "hook"
+        if getter && code[caller].words.len() == 4 {
+            let value = h.cells[result].value.clone()
+            write_slot(mut h, code[caller].words[3], move value, mut out)
+            release(mut h, result)
+            return code[caller].target
+        }
         let yes = if getter && code[caller].target == 0 { h.cells[result].value != Value.Null } else { truth(h, h.cells[result].value) }
         assign(mut h, result, .Bool(yes))
     }
@@ -1131,6 +1139,10 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         } else if op == "new" || op == "class_name" || op == "class_const" {
             let name = if op == "class_name" && ins.words[2] != "static" { lexical_class(code, scope_of(h), ins.words[2]) }
                 else { runtime_class(h, code, ins.words[2], mut out) }
+            if op == "new" && name.is_empty() && (ins.words[2] == "self" || ins.words[2] == "parent") {
+                let why = if scope_of(h).is_empty() { "no class scope is active" } else { "current class scope has no parent" }
+                out.fatal = "Error: Cannot access \"${ins.words[2]}\" when $why"
+            }
             if name.is_empty() && out.fatal.is_empty() { out.unsupported = true; break }
             let v = if op == "new" {
                 if ins.target != 0 { validate_class(mut h, code, ins.target, mut out) }
@@ -1164,6 +1176,21 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let v = read_value(h, ins.words[1], mut out)
             let label = if v is .Object(_) || v is .Array(_) { "of type ${given_type(h, v)}" } else { trace_value(h, v) }
             out.fatal = "UnhandledMatchError: Unhandled match case $label"
+        }
+        else if op == "supplied" {
+            if h.vars[variable(ins.words[1])] != 0 { next = ins.target }
+        }
+        else if op == "default_arg" {
+            let slot = variable(ins.words[1])
+            let frame = h.frames[h.frames.len()-1]
+            let header = code[frame.target].words
+            let kind = resolved_hint(code, frame.scope, frame.called, header[6+3*slot])
+            let value = read_value(h, ins.words[2], mut out)
+            let checked = if kind.is_empty() { value.clone() } else { declared_value(mut h, value, kind, true, mut out) }
+            if checked == Value.Undefined {
+                let param = header[4+3*slot].replace("&", "")
+                out.fatal = "TypeError: ${function_label(header, frame.scope)}(): Argument #${slot+1} ($param) must be of type $kind, ${given_type(h, value)} given, called in Standard input code on line ${frame.line}"
+            } else { write_slot(mut h, ins.words[1], move checked, mut out) }
         }
         else if op == "not_null" {
             if read_value(h, ins.words[1], mut out) != Value.Null { next = ins.target }
