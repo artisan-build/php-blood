@@ -137,10 +137,18 @@ priv fn class_attributes(mut p: Parser) -> bool fails { std.Malformed } {
                     if !targets.is_empty() && error.is_empty() { error = "Attribute \"$name\" cannot target class (allowed targets: $targets)" }
                 }
             }
-            if accept(mut p, "(") {
+            if callable_placeholder(mut p) {
+                if error.is_empty() { error = "Cannot create Closure as attribute argument" }
+            } else if accept(mut p, "(") {
                 let labels: Vec<str> = []
                 while !accept(mut p, ")") {
                     if accept(mut p, "...") {
+                        if peek(p) == ")" {
+                            let at = row(p)
+                            emit(mut p, at, ["parse_error", "syntax error, unexpected token \")\""])
+                            p.cursor += 1
+                            break
+                        }
                         if error.is_empty() { error = "Cannot use unpacking in attribute argument list" }
                     } else if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
                         let label = identifier(mut p)?
@@ -360,17 +368,24 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
     patch_here(mut p, start)
 }
 
+priv fn callable_placeholder(mut p: Parser) -> bool {
+    if peek(p) != "(" || p.cursor+2 >= p.tokens.len() || p.tokens[p.cursor+1].text != "..." || p.tokens[p.cursor+2].text != ")" { return false }
+    p.cursor += 3
+    true
+}
+
 priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Malformed } {
-    expect(mut p, "(")?
-    if peek(p) == "..." && p.tokens[p.cursor+1].text == ")" {
-        p.cursor += 1
-        if call[0] == "construct" { fail std.Malformed { at: line } }
-        expect(mut p, ")")?
+    if callable_placeholder(mut p) {
+        if call[0] == "construct" {
+            emit(mut p, line, ["declaration_error", "Cannot create Closure for new expression"])
+            return
+        }
         if call.len() == 3 { call.push("") }
         call[0] = "first"
         emit(mut p, line, move call)
         return
     }
+    expect(mut p, "(")?
     // PHP resolves the function before evaluating any argument expressions.
     let begin = p.code.len()
     let invalid = false
@@ -504,6 +519,7 @@ priv fn reject_nullsafe(mut p: Parser, line: u64, path: str, message: str) fails
 
 priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
     let first = row(p)
+    let inherited = peek(p) == "->" && nullsafe_result(p.code, p.code.len(), path)
     path = fetch_fields(mut p, first, move path, false)
     let skips: Vec<u64> = []
     while peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" || peek(p) == "[" {
@@ -569,7 +585,10 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
         }
         let name = if direct { "" } else { identifier(mut p)? }
         if peek(p) != "(" { path = fetch_fields(mut p, line, "$path/.$name", false); continue }
-        if !skips.is_empty() && p.tokens[p.cursor+1].text == "..." && p.tokens[p.cursor+2].text == ")" { fail std.Malformed { at: line } }
+        if (inherited || !skips.is_empty()) && callable_placeholder(mut p) {
+            emit(mut p, line, ["declaration_error", "Cannot combine nullsafe operator with Closure creation"])
+            continue
+        }
         let receiver = temporary(mut p)
         emit(mut p, line, ["copy", receiver.clone(), move path])
         path = temporary(mut p)
