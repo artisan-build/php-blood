@@ -210,7 +210,7 @@ priv fn assignment(mut p: Parser) fails { std.Malformed } {
 
 priv fn statement_operand(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
-    if !is_variable(p) || peek(p) == "$$" || peek(p) == "$$GLOBALS" || p.tokens[p.cursor+1].text == "?->" {
+    if !is_variable(p) || static_access(p) || peek(p) == "$$" || peek(p) == "$$GLOBALS" || p.tokens[p.cursor+1].text == "?->" {
         return assignment_expr(mut p)?
     }
     let dst = path_of(mut p)?
@@ -370,7 +370,12 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
     } else if accept(mut p, "unset") {
         expect(mut p, "(")?
         loop {
-            if accept(mut p, "$$GLOBALS") {
+            if static_access(p) {
+                let scope = static_scope(mut p, line)?
+                expect(mut p, "::")?
+                let field = take_token(mut p)?
+                emit(mut p, line, ["static_access", move scope, move field, "unset", ""])
+            } else if accept(mut p, "$$GLOBALS") {
                 expect(mut p, "[")?
                 let key = expression(mut p)?
                 expect(mut p, "]")?

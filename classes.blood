@@ -131,6 +131,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             emit(mut p, member_line, ["tentative_return", owner.clone()])
         }
         let abstract_first = accept(mut p, "abstract")
+        let static_first = accept(mut p, "static")
         let mods = modifiers(mut p, member_line)?
         let locked = mods.locked
         let access = if mods.access.is_empty() { "public" } else { mods.access.clone() }
@@ -154,7 +155,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             emit(mut p, member_line, ["modifier_error", "Cannot use the final modifier on an abstract property"])
         }
         let prototype = abstract_member || kind == "interface"
-        let static_method = accept(mut p, "static")
+        let static_method = static_first || accept(mut p, "static")
         locked = locked || accept(mut p, "readonly")
         if accept(mut p, "function") {
             if is_final || !mods.setter.is_empty() { fail std.Malformed { at: member_line } }
@@ -167,7 +168,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             if kind == "trait" { trait_magic(mut p, method) }
             continue
         }
-        if tentative || (static_method && !locked && !readonly) { fail std.Malformed { at: row(p) } }
+        if tentative { fail std.Malformed { at: row(p) } }
         if is_final && kind == "interface" { emit(mut p, member_line, ["declaration_error", "Property in interface cannot be final"]) }
         if is_final && access == "private" { emit(mut p, member_line, ["declaration_error", "Property cannot be both final and private"]) }
         if kind == "interface" && abstract_member {
@@ -181,12 +182,18 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         loop {
             if !is_variable(p) { fail std.Malformed { at: row(p) } }
             let field = take_token(mut p)?
-            if static_method { emit(mut p, member_line, ["declaration_error", "Static property $owner::$field cannot be readonly"]) }
+            if static_method && (locked || readonly) { emit(mut p, member_line, ["declaration_error", "Static property $owner::$field cannot be readonly"]) }
             let explicit = accept(mut p, "=")
             let initial = if explicit {
                 class_initializer(mut p)?
             } else if hint.is_empty() { "n" } else { "" }
             hooked = accept(mut p, "{")
+            if static_method && !locked && !readonly {
+                if hooked || prototype || !mods.setter.is_empty() || kind == "trait" || kind == "enum" || is_final { fail std.Malformed { at: member_line } }
+                emit(mut p, member_line, ["static_field", owner.clone(), move field, access.clone(), hint.clone(), move initial])
+                if !accept(mut p, ",") { break }
+                continue
+            }
             if prototype && !hooked {
                 let message = if kind == "interface" { "Interfaces may only include hooked properties" } else { "Only hooked properties may be declared abstract" }
                 emit(mut p, member_line, ["declaration_error", move message])

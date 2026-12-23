@@ -175,9 +175,11 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     }
     if peek(p) == "++" || peek(p) == "--" {
         let op = take_token(mut p)?
+        if static_access(p) { return static_expression(mut p, line, move op)? }
         let path = path_of(mut p)?
         return increment(mut p, line, path, op, false)
     }
+    if static_access(p) { return static_expression(mut p, line, "")? }
     if peek(p) == "$$" {
         let key = symbol_key(mut p, line, false)?
         return symbol_expr(mut p, line, move key, false)?
@@ -235,6 +237,14 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     if peek(p) == "isset" || peek(p) == "empty" {
         let empty = take_token(mut p)? == "empty"
         expect(mut p, "(")?
+        if static_access(p) {
+            let scope = static_scope(mut p, line)?
+            expect(mut p, "::")?
+            let field = take_token(mut p)?
+            expect(mut p, ")")?
+            emit(mut p, line, ["static_access", move scope, move field, if empty { "empty" } else { "isset" }, dst.clone()])
+            return dst
+        }
         if accept(mut p, "$$GLOBALS") {
             expect(mut p, "[")?
             let key = expression(mut p)?
