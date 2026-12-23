@@ -57,10 +57,15 @@ priv fn reflection_invoker(h: Heap, words: Vec<str>, vars: Vec<u64>) -> u64 {
     let c = vars[variable(words[3])]
     if h.cells[c].value is .Object(id) {
         let kind = h.tables[id].lineage[0]
+        if kind == "ReflectionAttribute" && std.text.eq_ignore_ascii_case(words[1], "newInstance") { return c }
         if (kind == "ReflectionMethod" || kind == "ReflectionFunction") && (std.text.eq_ignore_ascii_case(words[1], "invoke") || std.text.eq_ignore_ascii_case(words[1], "invokeArgs")) { return c }
         if (kind == "ReflectionClass" || kind == "ReflectionObject") && (std.text.eq_ignore_ascii_case(words[1], "newInstance") || std.text.eq_ignore_ascii_case(words[1], "newInstanceArgs")) { return c }
     }
     0
+}
+
+priv fn attribute_invoker(h: Heap, receiver: u64) -> bool {
+    receiver != 0 && h.cells[receiver].value is .Object(obj) && h.tables[obj].lineage[0] == "ReflectionAttribute"
 }
 
 priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
@@ -70,16 +75,45 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let .Object(id) = h.cells[receiver].value else { assert false; return pc }
     let kind = h.tables[id].lineage[0].clone()
     let method = kind == "ReflectionMethod"
+    let attribute = kind == "ReflectionAttribute"
     let constructing = kind == "ReflectionClass" || kind == "ReflectionObject"
-    let packed = std.text.eq_ignore_ascii_case(w[1], "invokeArgs") || std.text.eq_ignore_ascii_case(w[1], "newInstanceArgs")
-    let label = if constructing { if packed { "newInstanceArgs" } else { "newInstance" } } else if packed { "invokeArgs" } else { "invoke" }
+    let packed = attribute || std.text.eq_ignore_ascii_case(w[1], "invokeArgs") || std.text.eq_ignore_ascii_case(w[1], "newInstanceArgs")
+    let label = if attribute { "newInstance" } else if constructing { if packed { "newInstanceArgs" } else { "newInstance" } } else if packed { "invokeArgs" } else { "invoke" }
     if w[w.len()-1].starts_with("...") { out.unsupported = true; return pc }
     let source = Value.Null
     let root: u64 = 0
     let b = binding(h.tables[id].reflected_scope)
     let args: Vec<Value> = []
     for i in 4..w.len() { args.push(read_value(h, w[i], mut out)) }
-    if constructing {
+    let input: u64 = 0
+    if attribute {
+        if !args.is_empty() { out.fatal = "ArgumentCountError: ReflectionAttribute::newInstance() expects exactly 0 arguments, ${args.len()} given" }
+        else {
+            let at = h.tables[id].reflected_scope
+            let owner = reflected_name(h, code, code[at].words[1])
+            let values = attribute_arguments(mut h, code, id, owner, mut out)
+            if values is .Array(_) {
+                input = create(mut h, values.clone())
+                let ctor = implementation(code, owner, "__construct")
+                if ctor == code.len() {
+                    release(mut h, input)
+                    input = 0
+                    let value = reflection_query(mut h, code, owner, "newinstance", mut out)
+                    if out.fatal.is_empty() { write_slot(mut h, w[2], move value, mut out); return pc+1 }
+                } else if code[ctor].words[2] != "public" {
+                    out.fatal = "Error: Call to ${code[ctor].words[2]} ${code[ctor].words[1]}() from global scope"
+                } else {
+                    b = binding(ctor)
+                    b.scope = code[ctor].words[1].split("::")[0].clone()
+                    b.called = owner.clone()
+                    b.receiver = instantiate(mut h, code, owner, mut out)
+                    root = create(mut h, b.receiver.clone())
+                    call.line = code[at].line
+                    call.words.push("")
+                }
+            }
+        }
+    } else if constructing {
         kind = "ReflectionClass"
         let owner = binary_text(detail(h, id, 0))
         let ctor = implementation(code, owner, "__construct")
@@ -130,6 +164,11 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         source = h.cells[h.tables[id].reflected_object].value.clone()
         b = resolve_callable(h, code, source, mut out)
     }
+    if out.unsupported || h.raised != 0 {
+        release(mut h, input)
+        release(mut h, root)
+        return pc+1
+    }
     call.words[0] = if method { "bound_call" } else { "callable" }
     call.words[1] = "invoke"
     if out.fatal.is_empty() && (b.target >= code.len() || !b.magic.is_empty()) { out.unsupported = true; return pc }
@@ -137,8 +176,9 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     // signature, but executes the closure supplied at invocation time.
     let snapshot = h.tables[id].invoke_snapshot
     let signature = if snapshot { h.tables[id].reflected_scope } else { b.target }
-    if packed && !args.is_empty() && out.fatal.is_empty() {
-        let .Array(src) = args[args.len()-1] else { assert false; return pc }
+    if packed && (input != 0 || !args.is_empty()) && out.fatal.is_empty() {
+        let values = if input != 0 { h.cells[input].value.clone() } else { args[args.len()-1].clone() }
+        let .Array(src) = values else { assert false; return pc }
         // Preserve the caller's array for traces. The working list occupies the
         // result temporary until the callee returns, including variadic extras.
         let dst = allocate(mut h)
@@ -147,8 +187,10 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         if snapshot { params[1] = "Closure::__invoke" }
         spread_entries(mut h, src, dst, params, 0, true, false, false, "", mut out)
         if snapshot && !variadic(params) { order_arguments(mut h.tables[dst], params, 0) }
-        call.words[w.len()-1] = "...${w[2]}"
+        let last = call.words.len()-1
+        call.words[last] = "...${w[2]}"
     }
+    release(mut h, input)
     if !out.fatal.is_empty() {
         let list = allocate(mut h)
         for v in args { let c = create(mut h, v.clone()); append_dense(mut h, list, c) }

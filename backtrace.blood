@@ -84,8 +84,9 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let properties = caller < code.len() && code[caller].words[0] == "get_object_vars"
         let bound = caller < code.len() && code[caller].words[0] == "invoke" && code[caller].words[1] == "call" && header[0] == "lambda"
         let reflector = if caller < code.len() { reflection_invoker(h, code[caller].words, h.frames[index].vars) } else { 0 }
-        let at = h.frames[index].line
-        let line = if h.frames[index].resume is .Warning(notice) { notice.line }
+        let attribute = attribute_invoker(h, reflector)
+        let at = if attribute { code[caller].line } else { h.frames[index].line }
+        let line = if attribute { h.frames[index].line } else if h.frames[index].resume is .Warning(notice) { notice.line }
             else if mapping || caller >= code.len() || column || properties || bound || reflector != 0 || h.frames[index].resume is .BuiltinArgument(_) || h.frames[index].resume is .Serialize { dst: _, input: _, state: _ } || h.frames[index].resume is .Restore { dst: _, inputs: _, cursor: _ } { 0 } else { at }
         let scope = h.frames[index].scope.clone()
         let name = if header[0] == "method" || header[0] == "static_method" || header[0] == "hook" {
