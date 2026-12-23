@@ -8,6 +8,12 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+arrow_functions/008 generators/basic_yield_from_proxying generators/bug69989_2 generators/bug70904 generators/bug70965
+generators/bug71013 generators/bug71601 generators/bug78434 generators/bug79600 generators/bug79927 generators/bug80240
+generators/dangling_send_target generators/multiple_yield_from_on_same_generator generators/recursive_yield_from
+generators/repeated_yield_from_with_immediate_release generators/return_from_by_ref_generator generators/throw_into_yield_from_array
+generators/yield_from_array generators/yield_from_chain_dtor_order generators/yield_from_greedy_parse generators/yield_from_iterator
+generators/yield_from_iterator_agregate generators/yield_from_non_iterable generators/yield_from_valid_exception
 try/bug71604 closures/bug70397 closures/closure_call_leak_with_exception
 type_declarations/union_types/generator_return_multiple_classes
 array_unpack/basic array_unpack/non_integer_keys array_unpack/string_keys
@@ -780,7 +786,7 @@ if __name__ == '__main__':
         $a = array(); $a['key'][2] = hex2bin('6100ff');
         print_r($a); var_dump($a);''')
     for suffix in [b'unsupported();', b'$a = [', b"$a = 'unterminated", b'break;',
-                   b'function g() { yield from []; }', b'function f(?int|float $x) {}',
+                   b'function g() { yield from ; }', b'function f(?int|float $x) {}',
                    b'function f(int|INT $x) {}', b'function f(false|true $x) {}',
                    b'if (false) { unknown(); }', b'if (true) { function f($x) {} } else { function f(&$x) {} } $v=3; f($v);',
                    b'function f(&$x) {} f(3);', b'function f() {} function F() {}']:

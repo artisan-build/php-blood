@@ -284,6 +284,17 @@ test "generator send and throw release the active frame" {
     }
 }
 
+test "delegation releases shared output and forwarded exceptions" {
+    let code = compile_php("<?php function f(){try{yield from [new stdClass];}catch(Exception $$e){return 5;}} function g($$x){return yield from $$x;} $$x=f();$$a=g($$x);$$b=g($$x);$$a->current();$$b->current();$$a->throw(new Exception);echo $$a->getReturn();")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "iterator consumers release collected values" {
     let code = compile_php("<?php $$i=new ArrayIterator([new stdClass,2]);$$a=iterator_to_array($$i,false);echo iterator_count($$i)+count([0,...$$i]);")?
     provide { Allocator, LibMath } {

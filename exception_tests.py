@@ -27,6 +27,22 @@ def transfers():
 
 
 if __name__ == '__main__':
+    compare_source('delegated keys do not advance the outer counter', b'''<?php
+        function g(){yield 3=>1;yield from [10=>2,3=>3];yield 4;}
+        foreach(g() as $k=>$v)echo $k,'/',$v,' ';''', b'3/1 10/2 3/3 4/4 ')
+    compare_source('send, throw and return cross two delegations', b'''<?php
+        function g(){try{$a=yield 1;yield $a;}catch(Throwable $e){yield $e->getMessage();}return 9;}
+        function f($g){return yield from $g;}
+        $g=f(f(g()));echo $g->send(7),$g->throw(new Exception('ok'));$g->next();echo $g->getReturn();''', b'7ok9')
+    compare_source('closing a delegate runs inner finally first', b'''<?php
+        function g(){try{yield 10;yield 20;}finally{echo 'i';}}
+        function f(){try{yield from g();}finally{echo 'o';}}
+        $g=f();echo $g->current();unset($g);''', b'10io')
+    compare_source('delegate starts at current position and rejects a closed input', b'''<?php
+        function g(){yield 1;yield 2;return 3;}
+        function f($x){try{echo yield from $x;}catch(Error $e){echo $e->getMessage();}}
+        $x=g();$x->next();foreach(f($x) as $v)echo $v;foreach(f($x) as $v)echo $v;''')
+    diagnostics('a by-reference generator cannot delegate', b'<?php function &f(){yield from [];}', 255)
     compare_source('getReturn starts a generator with an unreachable yield', b'''<?php
         class C { function f():Generator|ArrayAccess|array {echo 'run';return 42;yield;} }
         $g=(new C)->f();echo 'before';echo $g->getReturn();''', b'beforerun42')
