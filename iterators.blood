@@ -136,7 +136,7 @@ priv fn iterator_interface(name: str) -> bool {
 
 priv fn collection_interface(name: str) -> bool {
     iterator_interface(name) || std.text.eq_ignore_ascii_case(name, "Countable") || std.text.eq_ignore_ascii_case(name, "Traversable") ||
-        std.text.eq_ignore_ascii_case(name, "SplObserver") || std.text.eq_ignore_ascii_case(name, "SplSubject")
+        std.text.eq_ignore_ascii_case(name, "SplObserver") || std.text.eq_ignore_ascii_case(name, "SplSubject") || std.text.eq_ignore_ascii_case(name, "ArrayAccess")
 }
 
 priv fn collection_methods(name: str) -> Vec<str> {
@@ -145,6 +145,7 @@ priv fn collection_methods(name: str) -> Vec<str> {
     if std.text.eq_ignore_ascii_case(name, "Countable") { return ["count"] }
     if std.text.eq_ignore_ascii_case(name, "SplObserver") { return ["update"] }
     if std.text.eq_ignore_ascii_case(name, "SplSubject") { return ["attach", "detach", "notify"] }
+    if std.text.eq_ignore_ascii_case(name, "ArrayAccess") { return ["offsetExists", "offsetGet", "offsetSet", "offsetUnset"] }
     []
 }
 
@@ -152,7 +153,8 @@ priv fn collection_signature(code: Vec<Instruction>, target: u64, owner: str, co
     let header = code[target].words
     let hint = match method {
         "next" | "rewind" | "attach" | "detach" | "notify" | "update" => "void",
-        "valid" => "bool", "count" => "int", "getIterator" => "Traversable", _ => "mixed",
+        "offsetSet" | "offsetUnset" => "void",
+        "valid" | "offsetExists" => "bool", "count" => "int", "getIterator" => "Traversable", _ => "mixed",
     }
     if header[0] == "static_method" { out.fatal = "Fatal error: Cannot make non static method $contract::$method() static in class $owner"; return }
     if header[2] != "public" { out.fatal = "Fatal error: Access level to ${header[1]}() must be public (as in class $contract)"; return }
@@ -162,6 +164,8 @@ priv fn collection_signature(code: Vec<Instruction>, target: u64, owner: str, co
     let required: Vec<str> = ["abstract_method", "$contract::$method", "public", ""]
     if method == "update" { required.push("$$subject"); required.push(""); required.push("SplSubject") }
     if method == "attach" || method == "detach" { required.push("$$observer"); required.push(""); required.push("SplObserver") }
+    if method.starts_with("offset") { required.push("$$offset"); required.push(""); required.push("mixed") }
+    if method == "offsetSet" { required.push("$$value"); required.push(""); required.push("mixed") }
     let spec = signature(required)
     if !compatible(code, header, required, false) {
         out.fatal = "Fatal error: Declaration of ${signature(header)} must be compatible with $spec: $hint"

@@ -443,7 +443,7 @@ priv fn returned_cell(mut h: Heap, code: Vec<Instruction>, src: str, pending: bo
             if result_value != value { assign(mut h, cell, result_value.clone()) }
             let forwarded = caller+1 < code.len() && code[caller+1].words[0] == "leave" && h.frames.len() > 1 && returns_reference(code, h.frames[h.frames.len()-2].target)
             let indirect = h.frames[h.frames.len()-1].resume is .Property { guard: _, check: _, indirect: .Some(_) }
-            if pending || forwarded || assigned || indirect || op == "call_ref" || op == "callable_ref" || op == "ref" || op == "dynamic_arg" || op == "next_ref" || op == "get_object_vars" {
+            if pending || forwarded || assigned || indirect || op == "call_ref" || op == "callable_ref" || (caller < code.len() && indirect_offset(code[caller].words)) || op == "next_ref" || op == "get_object_vars" {
                 cell
             } else {
                 release(mut h, cell)
@@ -553,6 +553,20 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         return caller+1
     }
     let op = code[caller].words[0]
+    if frame.resume is .Store && indirect_offset(code[caller].words) {
+        out.line = frame.line
+        if !h.cells[result].reference && !(h.cells[result].value is .Object(_)) {
+            diagnose(mut out, "Notice: Indirect modification of overloaded element of ${frame.called} has no effect")
+        }
+        if op == "ref" || op == "dynamic_arg" {
+            if destination(mut h, code[caller].words[1], .Bind, mut out) is .Some(dst) {
+                h.cells[result].reference = true
+                bind_reference(mut h, dst, result, mut out)
+            }
+            release(mut h, result)
+            return caller+1
+        }
+    }
     if op == "copy" || op == "unset" || frame.resume is .Debug { release(mut h, result); return caller+1 }
     if op == "get_object_vars" && frame.resume is .Accessor(index) {
         let w = code[caller].words
@@ -921,6 +935,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         else if op == "ref" && ins.words[1].contains("/.") {
             next = property_op(mut h, code, pc, mut out)
         }
+        else if op == "ref" && ins.words[2].contains("/") { next = dimension_op(mut h, code, pc, mut out) }
         else if op == "fetch" && next < code.len() && code[next].words[0] == "leave" && (code[next].words[1] == ins.words[2] || code[next].words[1].starts_with("${ins.words[2]}/")) && !h.frames.is_empty() && returns_reference(code, h.frames[h.frames.len()-1].target) {
             execute(mut h, ["ref", ins.words[2].clone(), "${ins.words[1]}/.${ins.words[3]}"], mut out)
         }
@@ -928,6 +943,9 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             next = property_reference(mut h, code, next, code[next].words[1], "${ins.words[1]}/.${ins.words[3]}", mut out)
         }
         else if op == "parent_hook" { next = call_parent_hook(mut h, code, pc, mut out) }
+        else if op == "dimension" || ((op == "isset" || op == "copy" || op == "unset") && ins.words[1].contains("/") && !ins.words[1].contains("/.")) {
+            next = dimension_op(mut h, code, pc, mut out)
+        }
         else if op == "fetch" || op == "isset" || ((op == "copy" || op == "unset") && ins.words[1].contains("/.")) {
             next = property_op(mut h, code, pc, mut out)
         } else if op == "stringify" {

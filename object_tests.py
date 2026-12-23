@@ -642,6 +642,23 @@ def iterators():
 
 
 if __name__ == '__main__':
+    for ref in ['', '&']:
+        access = f'''<?php
+        class Box implements ArrayAccess {{
+            public $n=2;
+            function {ref}offsetGet($k): mixed {{echo 'get';var_dump($k);return $this->n;}}
+            function offsetSet($k,$v): void {{echo 'set';var_dump($k,$v);$this->n=$v;}}
+            function offsetExists($k): bool {{echo 'exists';var_dump($k);return $k!==false;}}
+            function offsetUnset($k): void {{echo 'unset';var_dump($k);}}
+        }} $a=new Box;
+        '''
+        for action in ["var_dump($a[1]++, ++$a[1]); $a[1]+=1;", "$r=&$a[1]; $r=7;",
+                       "$f=function(&$v){$v=9;}; $f($a[1]);", "$a[]=3; unset($a['5']); $a[]+=2;",
+                       "var_dump(isset($a['3']), empty($a[false]), $a['3']??8, $a[false]??8);",
+                       "$a[new stdClass]=4; var_dump($a[[]], $a[null], $a[1.5]);"]:
+            diagnostics('ArrayAccess '+ref+action, (access+action+'var_dump($a->n);').encode())
+    for method in ['', 'function offsetSet(){}', 'function offsetGet(int $x): mixed{}']:
+        diagnostics('ArrayAccess contract '+method, ('<?php class A implements ArrayAccess {'+method+'}').encode(), 255)
     for ref, operation in product(['', '&'], ['$r=&$a->list; $r[]=2;', '$a->list[]=2;',
             '$a->list[1]=2;', 'unset($a->list[0]);', '$r=2; $a->list=&$r;']):
         diagnostics('indirect '+ref+operation, f'''<?php

@@ -376,8 +376,14 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
 }
 
 priv fn fetch_fields(mut p: Parser, line: u64, move path: str, update: bool) -> str {
-    if !path.contains("/.") { return path }
+    if !path.contains("/") { return path }
     let parts = path.split("/")
+    if parts.len() == 2 && !parts[1].starts_with(".") && !p.returns_ref {
+        let dst = temporary(mut p)
+        emit(mut p, line, ["dimension", move path, dst.clone()])
+        return dst
+    }
+    if !path.contains("/.") { return path }
     let src = parts[0].clone()
     for i in 1..parts.len() {
         if !parts[i].starts_with(".") { src.push("/${parts[i]}"); continue }
