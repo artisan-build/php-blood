@@ -168,6 +168,21 @@ def magic():
 
 
 if __name__ == '__main__':
+    compare_source('anonymous classes use source location, not allocation order', b'''<?php
+        function make(){return new class {private $n=1;function who(){var_dump(__CLASS__,__METHOD__);}};}
+        $other=new class{}; $a=make(); $b=make(); $a->who();
+        var_dump($a,$a==$b,$a===$b,$a==$other,$a::class,$other::class);print_r($a);''')
+    compare_source('anonymous class numbers are hexadecimal', b'<?php '+b'var_dump((new class{})::class);'*17)
+    compare_source('nested constructor allocation order', b'''<?php
+        $x=new class(new class{}) {function __construct($v){var_dump($v::class,$this::class);}};''')
+    compare_source('nested interface and trait belong to the inner class', b'''<?php
+        interface I{function foo();} trait T{function foo(){echo 4;}}
+        class Outer {function make(){return new class implements I{use T;};}}
+        $o=new Outer; $i=$o->make(); var_dump($o instanceof I,$i instanceof I); $i->foo();''',
+        b'bool(false)\nbool(true)\n4')
+    for kind in 'null bool int integer long float double numeric string array object scalar iterable countable'.split():
+        compare_source('predicate '+kind, f'''<?php $f=is_{kind}(...);var_dump($f);
+            foreach([null,false,42,2.5,'0','abc',[],new class{{}}] as $v){{var_dump(is_{kind}($v),$f($v));}}'''.encode())
     compare_source('object foreach is live even by value', b'''<?php
         $a=[1,2]; $o=(object)$a;
         foreach($a as $v){echo $v;if($v===1)$a[]=3;} echo ':';
