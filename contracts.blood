@@ -196,7 +196,9 @@ priv fn field_class(code: Vec<Instruction>, at: u64, name: str) -> u64 {
 priv fn property_contract(code: Vec<Instruction>, child: Vec<str>, parent: Vec<str>) -> str {
     for i in field_slots(child) {
         for j in field_slots(parent) {
-            if parent[j+1] == "private" || child[i] != parent[j] { continue }
+            if child[i] != parent[j] { continue }
+            if parent[j+6] == "final" { return "Cannot override final property ${parent[1]}::$$${parent[j]}" }
+            if parent[j+1] == "private" { continue }
             let name = "${child[1]}::$$${child[i]}"
             let virtual = parent[j+3] == "virtual"
             let writes = !virtual || hook_spec(code, class_at(code, parent[1]), parent[j], "set")
@@ -296,6 +298,16 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
         }
         for i in class_members(code, base, code[base].target) {
             let w = code[i].words
+            if base != at && !from_trait && w[0] == "hook" && w[2] == "final" {
+                let full = "$owner${w[1][origin.len()..]}"
+                for j in own {
+                    let child = code[j].words
+                    if (child[0] == "hook" || child[0] == "abstract_hook") && child[1] == full {
+                        out.fatal = "Fatal error: Cannot override final property hook ${w[1]}()"
+                        return
+                    }
+                }
+            }
             if w[0] == "constant" && !from_trait {
                 for j in own {
                     let child = code[j].words

@@ -250,7 +250,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     expect(mut p, "(")?
     while !accept(mut p, ")") {
         let param_line = row(p)
-        let mods = if constructor { modifiers(mut p, param_line)? } else { Modifiers { access: "", setter: "", locked: false } }
+        let mods = if constructor { modifiers(mut p, param_line)? } else { Modifiers { access: "", setter: "", locked: false, is_final: false } }
         let visibility = mods.access.clone()
         let hint = if is_variable(p) || peek(p) == "&" || peek(p) == "..." { "" } else { type_hint(mut p)? }
         let reference = accept(mut p, "&")
@@ -268,9 +268,9 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
                 if mods.locked || p.code[class_index].words[4] == "readonly" {
                     emit(mut p, param_line, ["declaration_error", "Hooked properties cannot be readonly"])
                 }
-                if !property_hooks(mut p, class_index, param, hint, false, param_line)? && resolve_hooks(p.code, owner, param[1..]).virtual { initial = "virtual" }
+                if !property_hooks(mut p, class_index, param, hint, false, param_line, field.access)? && resolve_hooks(p.code, owner, param[1..]).virtual { initial = "virtual" }
             }
-            declare_field(mut p, class_index, move field, move initial, param_line)
+            declare_field(mut p, class_index, move field, move initial, param_line, mods.is_final)
             promoted.push(move slot)
         }
         header.push(if reference { "&$param" } else { param.clone() })
