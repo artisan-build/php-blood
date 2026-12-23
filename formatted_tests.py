@@ -1,46 +1,28 @@
-"""Check simple EXPECTF files without applying wildcards to Kin's output."""
+"""Check EXPECTF and EXPECTREGEX without applying wildcards to Kin's output."""
 
 import argparse
 from collections import Counter
 from pathlib import Path
-import re
 
-from harness import FLAGS, PHP, fixture_parts, run
+from harness import FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
-TOKENS = {
-    b'%s': rb'[^\r\n]+', b'%S': rb'[^\r\n]*', b'%d': rb'\d+', b'%i': rb'[+-]?\d+',
-    b'%x': rb'[a-fA-F0-9]+', b'%e': b'/', b'%c': b'.', b'%0': rb'\x00', b'%w': rb'\s*',
-    b'%f': rb'[+-]?(?:\d+|(?=\.\d))(?:\.\d+)?(?:[Ee][+-]?\d+)?',
-}
 
 
-def formatted_parts(path):
-    parts = fixture_parts(path, b'EXPECTF')
-    if parts is None:
-        return None
-    source, expected = parts
-    if re.search(rb'%[raA]', expected):
-        return None  # Raw PCRE and arbitrary multiline matches are outside this subset.
-    return source, expected
-
-
-def matches_format(expected, output):
-    # Only PHP's PHPT gate uses run-tests.php's boundary whitespace rules.
-    trim = b' \t\n\r\0\v'
-    pieces = re.split(rb'(%[sSdixec0wf])', expected.strip(trim).replace(b'\r\n', b'\n'))
-    pattern = b''.join(TOKENS.get(piece, re.escape(piece)) for piece in pieces)
-    return re.fullmatch(pattern, output.strip(trim).replace(b'\r\n', b'\n'), re.S) is not None
+def matches_format(expected, output, kind=b'EXPECTF'):
+    # Use the oracle's PCRE dialect. Neither pattern nor output is PHP code.
+    data = str(len(expected)).encode() + b'\n' + expected + output
+    return run([PHP, *FLAGS, 'tests/phpt_match.php', kind], data) == (0, b'', b'')
 
 
 def check(path):
-    parts = formatted_parts(path)
-    if parts is None:
+    parts = read_fixture(path)
+    if parts is None or parts[0] not in (b'EXPECTF', b'EXPECTREGEX'):
         return 'excluded'
-    source, expected = parts
+    kind, source, expected = parts
     status, output, errors = run([PHP, *FLAGS, '-d', 'display_errors=1',
                                   '-d', 'fatal_error_backtraces=0'], source)
-    if status not in (0, 255) or errors or not matches_format(expected, output):
+    if status not in (0, 255) or errors or not matches_format(expected, output, kind):
         return 'disputed'
     for mode, args in [('stderr', []), ('1', ['--inline'])]:
         cmd = [PHP, *FLAGS, '-d', 'display_errors=' + mode]
@@ -60,6 +42,17 @@ def check(path):
 
 
 def controls():
+    for kind, expected, valid, invalid in [
+        (b'EXPECTF', b'x%ay', b'x\n\xffy', b'xy'),
+        (b'EXPECTF', b'x%Ay', b'xy', b'x'),
+        (b'EXPECTF', rb'[%rfoo|bar%r]%0%r\d++%r', b'[bar]\x0012', b'bar\x0012'),
+        (b'EXPECTF', b'x%r.', b'x%r.', b'x%ry'),
+        (b'EXPECTREGEX', rb'ab\Kc.+%d', b'abc\r\n%d', b'abc\n1'),
+    ]:
+        if not matches_format(expected, valid, kind) or matches_format(expected, invalid, kind):
+            raise SystemExit(f'Incorrect {kind!r} match for {expected!r}')
+    if matches_format(b'(', b'', b'EXPECTREGEX'):
+        raise SystemExit('Invalid PCRE passed')
     pattern = b'Error [x] in %s on line %d\n'
     if not matches_format(pattern, b'\nError [x] in Standard input code on line 12\n'):
         raise SystemExit('EXPECTF rejected a valid diagnostic')
@@ -84,7 +77,7 @@ if __name__ == '__main__':
         result = check(path)
         counts[result] += 1
         print(result, path.relative_to(ROOT))
-    print('Zend EXPECTF:', dict(counts))
+    print('Zend formatted:', dict(counts))
     if not paths or len(set(paths)) != len(paths) or counts['pass'] != len(paths):
         raise SystemExit(1)
     if not directory:
@@ -94,6 +87,8 @@ if __name__ == '__main__':
                          'array/array_unique_variation8',
                          'array/array_walk/array_walk_rec_objects', 'array/array_walk/bug39576',
                          'array/array_walk/array_walk_closure',
+                         'array/array_walk/array_walk_objects', 'array/array_walk/array_walk_object1',
+                         'array/array_walk/array_walk_recursive_object1',
                          'array/array_flip_variation3', 'array/array_fill_object', 'array/array_fill_variation3',
                          'array/array_push_error2', 'array/array_unshift_object',
                          'general_functions/intval_variation1', 'strings/strval',
@@ -104,6 +99,9 @@ if __name__ == '__main__':
                          'math/decbin_basic', 'math/decoct_basic', 'math/dechex_basic',
                          'math/is_finite_basic', 'math/is_infinite_basic', 'math/is_nan_basic',
                          'strings/substr', 'strings/strrchr_variation1', 'strings/strrchr_variation12',
+                         'strings/strncmp_basic', 'strings/strncmp_variation1', 'strings/strncmp_variation2',
+                         'strings/strncmp_variation3', 'strings/strncmp_variation8',
+                         'strings/strncasecmp_basic', 'strings/strncasecmp_variation2', 'strings/strncasecmp_variation8',
                          'strings/implode_basic', 'strings/join_variation3', 'strings/join_variation4',
                          'strings/join_variation5', 'strings/join_variation6',
                          'strings/chop_basic', 'strings/chop_variation3', 'strings/chop_variation4',
