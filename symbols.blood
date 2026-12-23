@@ -122,15 +122,15 @@ priv fn symbol_expr(mut p: Parser, line: u64, move key: str, global: bool, move 
 
 priv fn symbol_place(mut h: Heap, w: Vec<str>, start: u64, end: u64, key: Value, writing: bool, global: bool) -> Option<Place> {
     let name = "$$${binary_text(key)}"
-    if name == "$$this" { return .Some(.Var(26)) }
+    if name == "$$this" { return .Some(.Var(receiver_slot())) }
     for i in start..end { if name == w[i] { return .Some(.Var(i-start)) } }
     let outer = global && !h.frames.is_empty()
-    let root = if outer { h.frames[0].vars[28] } else { h.vars[28] }
+    let root = if outer { h.frames[0].vars[symbols_slot()] } else { h.vars[symbols_slot()] }
     if root == 0 {
         if !writing { return .None }
         let table = allocate(mut h)
         root = create(mut h, .Array(table))
-        if outer { h.frames[0].vars[28] = root } else { h.vars[28] = root }
+        if outer { h.frames[0].vars[symbols_slot()] = root } else { h.vars[symbols_slot()] = root }
     }
     let .Array(table) = h.cells[root].value else { assert false; return .None }
     let index = position(h.tables[table], key)
@@ -153,7 +153,7 @@ priv fn symbol_view(mut h: Heap, w: Vec<str>, mut out: Output) {
         let copy = copy_element(mut h, cell)
         insert(mut h, result, move key, copy)
     }
-    let root = if outer { h.frames[0].vars[28] } else { h.vars[28] }
+    let root = if outer { h.frames[0].vars[symbols_slot()] } else { h.vars[symbols_slot()] }
     if root != 0 && h.cells[root].value is .Array(extra) {
         for i in 0..h.tables[extra].entries.len() {
             let cell = h.tables[extra].entries[i].cell
@@ -199,7 +199,7 @@ priv fn symbol_op(mut h: Heap, w: Vec<str>, end: u64, mut out: Output) {
     }
     if writing || action == "unset" {
         let .Some(dst) = place else { return }
-        if dst is .Var(slot) && slot == 26 {
+        if dst is .Var(slot) && slot == receiver_slot() {
             out.fatal = if writing { "Error: Cannot re-assign $$this" } else { "Error: Cannot unset $$this" }
         } else if action == "unset" {
             if outer && dst is .Var(slot) { h.frames[0].vars[slot] = 0; release(mut h, c) }
