@@ -16,6 +16,13 @@ priv fn type_reflector(mut h: Heap, code: Vec<Instruction>, owner: str, hint: st
     .Object(id)
 }
 
+priv fn reflected_builtin(name: str) -> bool {
+    match name {
+        "int" | "string" | "float" | "bool" | "true" | "false" | "null" | "array" | "object" | "iterable" | "callable" | "mixed" | "never" | "void" => true,
+        _ => false,
+    }
+}
+
 priv fn type_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
     let text = h.tables[id].type_text.clone()
     let kind = h.tables[id].lineage[0].clone()
@@ -24,12 +31,7 @@ priv fn type_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str,
     if kind == "ReflectionNamedType" {
         let name = if text.starts_with("?") { text[1..].clone() } else { text.clone() }
         if method == "getname" { return .Binary(std.bytes.of_str(name)) }
-        if method == "isbuiltin" {
-            return .Bool(match name {
-                "int" | "string" | "float" | "bool" | "true" | "false" | "null" | "array" | "object" | "iterable" | "callable" | "mixed" | "never" | "void" => true,
-                _ => false,
-            })
-        }
+        if method == "isbuiltin" { return .Bool(reflected_builtin(name)) }
     } else if method == "gettypes" {
         let parts = if kind == "ReflectionUnionType" { type_members(text) } else { intersection(text) }
         let list = allocate(mut h)
