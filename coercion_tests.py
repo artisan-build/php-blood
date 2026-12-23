@@ -183,6 +183,19 @@ if __name__ == '__main__':
             var_dump(sprintf('%+06d:%u:%x:%X:%o:%b',$n,$n,$n,$n,$n,$n));
             var_dump(sprintf('%.2d:%.2x:%5.2b:%-05u',$n,$n,$n,$n));
         }''')
+    compare_source('literal sprintf reads variables later than a dynamic format', br'''<?php
+        class T { function __toString(){ global $x; $x++; return 'T'; } }
+        $t=new T; $f='%s:%d'; $x=1; var_dump(sprintf('%s:%d',$t,$x));
+        $x=1; var_dump(sprintf($f,$t,$x)); $x=1; var_dump(sprintf('%s:%d',$t,$x,0));
+        $x=1; var_dump(sprintf('%s:%s:%s',$t,$x,$x++));''')
+    compare_source('each conversion freezes its own width and rereads later references', br'''<?php
+        class T { function __toString(){ global $x; echo $x++; return sprintf('%02d',$x); } }
+        $x=3; $t=new T; var_dump(vsprintf('%1$*2$s:%2$d:%1$*2$s',[$t,&$x]));''')
+    diagnostics('printf finishes with empty fields while an exception is pending', br'''<?php
+        class T { function __toString(){ echo 'cast'; throw new Exception('stop'); } }
+        $t=new T;
+        try { printf('before%5safter%s!', $t, $t); } catch (Throwable $e) { echo $e->getMessage(); }
+        try { printf('%s%q', $t, 2); } catch (ValueError $e) { echo $e->getMessage(), $e->getPrevious()->getMessage(); }''')
     diagnostics('decimal rounding, signs and numbered stars', br'''<?php
         foreach ([-0.0, -0.04, 0.125, 2.5, 3.5, 9.9999, 0.00009999, 1e-310, 1e308, INF, -INF, NAN] as $x) {
             var_dump(sprintf('%+08f:%.0E:%.2g:%+08H', $x, $x, $x, $x));
