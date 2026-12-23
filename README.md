@@ -61,7 +61,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,119 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,308 Zend programs, 329 standard extension tests (184 array, 107 string, four object, thirteen general functions, five math, three versioning, twelve serialization and one URL test), 16 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Literal tests](source_tests.py) compare 1,308 Zend programs, 333 standard extension tests (184 array, 111 string, four object, thirteen general functions, five math, three versioning, twelve serialization and one URL test), 16 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * [Formatted tests](formatted_tests.py) run 811 [selected Zend programs](formatted_cases.txt), 103 standard extension tests, seven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
@@ -441,6 +441,8 @@ The CLI skips a leading `#!` line but counts its bytes in `__COMPILER_HALT_OFFSE
 [`define`, `defined` and `constant`](constants.blood) accept named arguments, first-class calls and weak `Stringable` conversions. The third argument to `define` still accepts a boolean, but passing true warns and leaves names case-sensitive. Even with `strict_types=1`, a direct `defined(1)` in global scope looks for the string `"1"`. Passing the same integer in a variable throws `TypeError`.
 
 [Destructuring](destructure.blood) evaluates the source before computed keys and destinations, reads each nested parent once and calls `ArrayAccess::offsetGet` with the original key. If `replace` expects a reference, `replace(list($x) = $a)` fails after assigning `$x`. Adding `&` in `list(&$x)` lets `replace` overwrite the entire source array.
+
+`get_html_translation_table()` returns five entries by default. For HTML 4.01 with both quotes enabled, a nonzero table selector returns 253 entries in UTF-8 and 101 in ISO-8859-1. Kin uses the encoder's character names in Unicode order.
 
 With `ENT_QUOTES | ENT_XHTML`, [`htmlspecialchars`](html.blood) writes `&apos;` for an apostrophe but `htmlentities` writes `&#039;`. Kin covers HTML 4.01, XML and XHTML references, UTF-8 and ISO-8859-1, including single-pass decoding and malformed UTF-8 substitution. The full HTML5 entity table, `ENT_DISALLOWED` encoding and other character sets remain unsupported.
 

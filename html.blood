@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv fn html_codec(op: str) -> bool {
-    op == "htmlspecialchars" || op == "htmlspecialchars_decode" || op == "htmlentities" || op == "html_entity_decode"
+    op == "htmlspecialchars" || op == "htmlspecialchars_decode" || op == "htmlentities" || op == "html_entity_decode" || op == "get_html_translation_table"
 }
 
 // HTML 4.01 character references, in Unicode order. Latin-1 is contiguous.
@@ -98,18 +98,41 @@ priv fn html_scalar(text: Vec<u8>, mut i: u64) -> u64 {
     n
 }
 
-priv fn html_bytes(op: str, args: Vec<Value>, mut out: Output) -> Value {
-    let .Binary(text) = args[0] else { assert false; return .Null }
+priv fn html_table(mut h: Heap, flags: u64, latin: bool, names: Vec<str>, points: Vec<u64>) -> Value {
+    let table = allocate(mut h)
+    let basic: Vec<u64> = [34,38,39,60,62]
+    for n in basic {
+        let name = special_name(n, flags)
+        if name.is_empty() { continue }
+        if n == 39 && !names.is_empty() { name = "#039" }
+        let cell = create(mut h, .Binary(std.bytes.of_str("&$name;")))
+        insert(mut h, table, .Binary([n.to_u8()]), cell)
+    }
+    for j in 0..names.len() {
+        if latin && j >= 96 { break }
+        let key: Vec<u8> = []
+        if latin { key.push((160+j).to_u8()) }
+        else { codepoint_bytes(mut key, if j < 96 { 160+j } else { points[j-96] }) }
+        let cell = create(mut h, .Binary(std.bytes.of_str("&${names[j]};")))
+        insert(mut h, table, .Binary(move key), cell)
+    }
+    .Array(table)
+}
+
+priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let flags: u64 = if args.len() > 1 && args[1] is .Int(f) { (f & 255).to_u64() } else { 11 }
     let encoding = if args.len() > 2 { std.text.ascii_lower_str(binary_text(args[2])) } else { "" }
     let latin = encoding == "iso-8859-1" || encoding == "iso8859-1"
     let decode = op == "htmlspecialchars_decode" || op == "html_entity_decode"
     let preserve = args.len() == 4 && args[3] == Value.Bool(false)
-    let all = (op == "htmlentities" || op == "html_entity_decode") && (flags & 48) != 16
+    let table = op == "get_html_translation_table"
+    let all = (op == "htmlentities" || op == "html_entity_decode" || (table && !args.is_empty() && args[0] != Value.Int(0))) && (flags & 48) != 16
     if !latin && !encoding.is_empty() && encoding != "utf-8" && encoding != "utf8" { out.unsupported = true; return .Null }
-    if (!decode && (flags & 128) != 0) || ((all || preserve) && (flags & 48) == 48) { out.unsupported = true; return .Null }
+    if (!decode && !table && (flags & 128) != 0) || ((all || preserve) && (flags & 48) == 48) { out.unsupported = true; return .Null }
     let names = if all || (preserve && (flags & 48) != 16) { html_names() } else { [] }
     let points = if !names.is_empty() { html_points() } else { [] }
+    if table { return html_table(mut h, flags, latin, names, points) }
+    let .Binary(text) = args[0] else { assert false; return .Null }
     let bytes: Vec<u8> = []
     let i: u64 = 0
     while i < text.len() {

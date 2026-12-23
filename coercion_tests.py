@@ -176,6 +176,10 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    diagnostics('nonzero table selectors request all representable entities', b'''<?php
+        $a=get_html_translation_table(table:-1,encoding:'ISO-8859-1');
+        $b=get_html_translation_table(HTML_ENTITIES);
+        var_dump(count($a),count($b),$a[chr(169)],array_slice($b,0,6),get_html_translation_table());''')
     diagnostics('XHTML distinguishes the two apostrophe encoders', br'''<?php
         $flags = ENT_QUOTES | ENT_XHTML;
         var_dump(htmlentities("'", $flags), htmlspecialchars("'", $flags),
