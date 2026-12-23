@@ -859,6 +859,16 @@ if __name__ == '__main__':
         class A {public static int $n=1; public static function read(){return [self::$n,static::$n];}}
         class B extends A {} class C extends B {public static int $n=9;}
         B::$n+=3; $c=new C; $name='B'; var_dump(A::$n,B::$n++,++$c::$n,C::read(),$name::$n);''')
+    compare_source('failed nested static default releases partial arrays', b'''<?php
+        class X{public static $a=[1,[2,self::MISSING]];}
+        try{var_dump(X::$a);}catch(Error $e){echo $e->getMessage();}''')
+    compare_source('static array defaults resolve constants in their declaring class', b'''<?php
+        class A{const K=7;const STR="a";public static array $a=[self::K=>[self::STR."b"=>self::class]];}
+        class B extends A{const K=3;} $before=B::$a; B::$a[]=2;var_dump($before,A::$a);
+        B::$a[8]++; B::$a[9]??=3; unset(A::$a[7]);var_dump(B::$a,isset(A::$a[7]),empty(A::$a[9]));''')
+    compare_source('static offset assignment evaluates RHS before checking setter', b'''<?php
+        class A{public private(set) static array $a=[1];} function f(){echo "f";return 1;}
+        try{A::$a[]=f();}catch(Error $e){echo $e->getMessage();}var_dump(A::$a);''')
     compare_source('static quiet access and coerced assignment result', b'''<?php
         class A {public static int $n;} var_dump(isset(A::$n),empty(A::$n),A::$n??3,A::$n??='4',A::$n);''')
     compare_source('visible getters versus mangled storage', b'''<?php

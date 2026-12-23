@@ -23,10 +23,25 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
 // self and parent resolve in the declaring class, even when a child reads
 // an inherited constant or overrides the name it refers to.
 priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str, mut active: Vec<str>, mut out: Output) -> Value {
-    let pieces = text.split(" ")
+    // A concatenation inside an array belongs to that element.
+    let pieces: Vec<str> = []
+    let start: u64 = 0
+    let depth: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == '[' { depth += 1 }
+        if text.byte(i) == ']' { depth -= 1 }
+        if depth == 0 && text.byte(i) == ' ' {
+            pieces.push(text[start..i].clone())
+            start = i+1
+        }
+    }
+    pieces.push(text[start..].clone())
     let result = std.bytes.Bytes.new()
     for item in pieces {
-        let value = if item.contains("::") {
+        let value = if item.starts_with("[") {
+            let tokens = DefaultTokens { items: item.split(","), cursor: 0 }
+            default_item(mut h, code, owner, mut tokens, mut active, mut out)
+        } else if item.contains("::") {
             if active.len() >= 128 { out.unsupported = true; return .Null }
             let parts = item.split("::")
             let scope = lexical_class(code, owner, parts[0])
@@ -34,13 +49,17 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
                 let identity = "$scope::${parts[1]}"
                 if active.contains(identity) { out.fatal = "Error: Cannot declare self-referencing constant $item"; return .Null }
                 active.push(move identity)
-                let v = constant_value(mut h, code, scope, parts[1], owner, mut active, mut out)
+                let v = constant_value(mut h, code, parts[0], parts[1], owner, mut active, mut out)
                 let _ = active.pop() ?? ""
                 move v
             }
         } else if item.starts_with("#") { read_global_constant(mut h, code, item[1..].clone().split("|"), mut out) }
-        else { default_value(mut h, item, mut out) }
-        if pieces.len() == 1 || !out.fatal.is_empty() || out.unsupported { return value }
+        else { literal(item) }
+        if !out.fatal.is_empty() || out.unsupported {
+            if value is .Array(_) { let root = create(mut h, move value); release(mut h, root) }
+            return .Null
+        }
+        if pieces.len() == 1 { return value }
         let .Binary(bytes) = convert(mut h, value, "string", mut out) else { assert false; return .Null }
         if value is .Array(_) { let root = create(mut h, move value); release(mut h, root) }
         result.push_bytes(bytes)
@@ -63,10 +82,10 @@ priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
     let close = if accept(mut p, "[") { "]" } else { p.cursor += 1; expect(mut p, "(")?; ")" }
     let text = "["
     while !accept(mut p, close) {
-        let first = initializer(mut p)?
+        let first = class_initializer(mut p)?
         if accept(mut p, "=>") {
             if first.starts_with("[") { fail std.Malformed { at: row(p) } }
-            let value = initializer(mut p)?
+            let value = class_initializer(mut p)?
             text.push(",$first,$value")
         } else { text.push(",+,$first") }
         if !accept(mut p, ",") { expect(mut p, close)?; break }
@@ -77,23 +96,26 @@ priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
 
 priv struct DefaultTokens { items: Vec<str>, cursor: u64 }
 
-priv fn default_item(mut h: Heap, mut tokens: DefaultTokens, mut out: Output) -> Value {
+priv fn default_item(mut h: Heap, code: Vec<Instruction>, owner: str, mut tokens: DefaultTokens, mut active: Vec<str>, mut out: Output) -> Value {
     let i = tokens.cursor
     tokens.cursor += 1
-    if tokens.items[i] != "[" { return default_value(mut h, tokens.items[i], mut out) }
+    if tokens.items[i] != "[" { return class_default(mut h, code, owner, tokens.items[i], mut active, mut out) }
     let id = allocate(mut h)
     while tokens.items[tokens.cursor] != "]" {
         let name = tokens.items[tokens.cursor]
         let key = if name == "+" { append_key(h.tables[id], mut out) }
-            else if name.starts_with("#") {
-                let constant = constant_reference(h, name[1..].clone(), mut out)
-                if !out.fatal.is_empty() { return .Array(id) }
-                offset_key(move constant, mut out)
-            }
-            else { key_of(h, name, mut out) }
-        if !out.fatal.is_empty() { return .Array(id) }
+            else { class_default(mut h, code, owner, name, mut active, mut out) }
+        if !out.fatal.is_empty() || out.unsupported { return .Array(id) }
+        key = offset_key(move key, mut out)
+        if key is .Array(_) || key is .Object(_) {
+            out.fatal = "TypeError: Cannot access offset of type ${given_type(h, key)} on array"
+            let root = create(mut h, move key)
+            release(mut h, root)
+            return .Array(id)
+        }
+        if !out.fatal.is_empty() || out.unsupported { return .Array(id) }
         tokens.cursor += 1
-        let value = default_item(mut h, mut tokens, mut out)
+        let value = default_item(mut h, code, owner, mut tokens, mut active, mut out)
         let pos = position(h.tables[id], key)
         if pos < h.tables[id].entries.len() {
             let cell = h.tables[id].entries[pos].cell
@@ -102,14 +124,8 @@ priv fn default_item(mut h: Heap, mut tokens: DefaultTokens, mut out: Output) ->
             let cell = create(mut h, move value)
             insert(mut h, id, move key, cell)
         }
+        if !out.fatal.is_empty() || out.unsupported { return .Array(id) }
     }
     tokens.cursor += 1
     .Array(id)
-}
-
-priv fn default_value(mut h: Heap, text: str, mut out: Output) -> Value {
-    if text.starts_with("#") { return constant_reference(h, text[1..].clone(), mut out) }
-    if !text.starts_with("[") { return literal(text) }
-    let tokens = DefaultTokens { items: text.split(","), cursor: 0 }
-    default_item(mut h, mut tokens, mut out)
 }

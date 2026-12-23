@@ -190,6 +190,10 @@ priv fn slot_for(mut p: Parser, move token: str) -> str fails { std.Malformed } 
 
 priv fn path_of(mut p: Parser) -> str fails { std.Malformed } {
     let path = name_of(mut p)?
+    path_tail(mut p, move path)?
+}
+
+priv fn path_tail(mut p: Parser, move path: str) -> str fails { std.Malformed } {
     while peek(p) == "[" || peek(p) == "->" {
         if peek(p) == "->" {
             let braced = p.tokens[p.cursor+1].text == "{"
@@ -252,7 +256,15 @@ priv fn discard_result(mut p: Parser, start: u64, result: str) {
 
 priv fn reference_assignment(mut p: Parser, line: u64, move dst: str, expression: bool) -> str fails { std.Malformed } {
     let start = p.code.len()
-    let src = if is_variable(p) && p.tokens[p.cursor+1].text != "(" {
+    let src = if static_access(p) {
+        let scope = static_scope(mut p, line)?
+        expect(mut p, "::")?
+        let field = take_token(mut p)?
+        let root = temporary(mut p)
+        let path = path_tail(mut p, root.clone())?
+        emit(mut p, line, ["static_access", move scope, move field, if path == root { "reference" } else { "nested" }, move root])
+        move path
+    } else if is_variable(p) && p.tokens[p.cursor+1].text != "(" {
         let path = path_of(mut p)?
         if peek(p) == "->" || peek(p) == "::" { members(mut p, move path)? } else { move path }
     } else {
@@ -446,7 +458,17 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
                 let scope = static_scope(mut p, line)?
                 expect(mut p, "::")?
                 let field = take_token(mut p)?
-                emit(mut p, line, ["static_access", move scope, move field, "unset", ""])
+                let root = temporary(mut p)
+                let path = path_tail(mut p, root.clone())?
+                if root == path { emit(mut p, line, ["static_access", move scope, move field, "unset", ""]) }
+                else {
+                    emit(mut p, line, ["static_access", move scope, move field, "remove", root.clone()])
+                    let guard = p.code.len()
+                    let unused = temporary(mut p)
+                    emit(mut p, line, ["skip_null", move root, move unused])
+                    emit(mut p, line, ["unset", move path])
+                    patch_here(mut p, guard)
+                }
             } else if accept(mut p, "$$GLOBALS") {
                 expect(mut p, "[")?
                 let key = expression(mut p)?

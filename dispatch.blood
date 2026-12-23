@@ -29,7 +29,7 @@ priv fn class_name(h: Heap, code: Vec<Instruction>, name: str) -> str {
     unalias(h, lexical_class(code, scope_of(h), name))
 }
 
-priv fn constant_at(code: Vec<Instruction>, name: str, key: str, scope: str, dynamic: bool, mut out: Output) -> u64 {
+priv fn constant_at(code: Vec<Instruction>, name: str, key: str, scope: str, dynamic: bool, spelling: str, mut out: Output) -> u64 {
     let owner = name.clone()
     for _ in code {
         if owner.is_empty() { break }
@@ -59,7 +59,7 @@ priv fn constant_at(code: Vec<Instruction>, name: str, key: str, scope: str, dyn
     }
     if class_at(code, name) == code.len() && exception_type(name).is_empty() && !std.text.eq_ignore_ascii_case(name, "stdClass") {
         out.fatal = "Error: Class \"$name\" not found"
-    } else { out.fatal = "Error: Undefined constant $name::$key" }
+    } else { out.fatal = "Error: Undefined constant $spelling::$key" }
     code.len()
 }
 
@@ -72,9 +72,10 @@ priv fn internal_constant(name: str, key: str) -> Value {
 }
 
 priv fn constant_value(mut h: Heap, code: Vec<Instruction>, name: str, key: str, scope: str, mut active: Vec<str>, mut out: Output) -> Value {
-    let builtin = internal_constant(name, key)
+    let resolved = if active.is_empty() { unalias(h, name) } else { unalias(h, lexical_class(code, scope, name)) }
+    let builtin = internal_constant(resolved, key)
     if builtin != Value.Undefined { return builtin }
-    let at = constant_at(code, unalias(h, name), key, scope, false, mut out)
+    let at = constant_at(code, resolved, key, scope, false, name, mut out)
     if at == code.len() { return .Null }
     read_class_constant(mut h, code, at, false, mut active, mut out)
 }

@@ -86,6 +86,17 @@ test "early returns release suspended frames and live iterators" {
     }
 }
 
+test "static rebinding transfers the constraint to the new cell" {
+    let code = compile_php("<?php class A{public static array $$a=[1];} $$r=&A::$$a; $$v=[]; A::$$a=&$$v; $$r=2; A::$$a[]=3; echo $$r+$$v[0];")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "static array cycles share one inherited root per request" {
     let code = compile_php("<?php class A{public static $$x;}class B extends A{} $$a=[5,&$$a]; B::$$x=$$a; unset($$a); echo A::$$x[0];")?
     provide { Allocator, LibMath } {
