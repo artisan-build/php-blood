@@ -136,7 +136,20 @@ line two",__LINE__);''')
         $a=new A; $s=false; $r=&$s; var_dump($s.=$s,$r,$a->x.=$a,$a);''')
 
 
+def number_literals():
+    magnitudes = [0, 7, 15, 255, 2**53+1, 2**63-1, 2**63, 2**63+1, 2**64-1, 2**80+2**27+1]
+    for fmt in ['_d', '#_x', '#_b', '#_o']:
+        literals = [sign + format(n, fmt) for n in magnitudes for sign in ['', '-']]
+        diagnostics(fmt, f"<?php var_dump({','.join(literals)});".encode())
+    diagnostics('mantissas and defaults', b'''<?php
+        const A=0XDE_AD; function f($v=0O7_5) {return $v;}
+        var_dump(A,f(),0777,0_1,09.0,09e0,.1_2,1.e+0_2,-0.0,0B101,1e500,PHP_INT_MIN,-9223372036854775808);''')
+    for literal in ['09', '0_8', '1__2', '0x_FF', '1e_2', '1._0', '0b1_']:
+        diagnostics(literal, f"<?php echo 'unreachable';\nvar_dump({literal});".encode(), 255)
+
+
 if __name__ == '__main__':
+    number_literals()
     documents()
     quoted_strings()
     comparisons()

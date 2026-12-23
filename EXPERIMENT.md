@@ -323,6 +323,21 @@ PHP 8.5.7 accepts `"\u{D800}"` and emits `ED A0 80`, three bytes that cannot app
 
 `--survey-concat` matched four of 14 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/concat), including doubling a string to 33,554,432 bytes. Two failed on unsupported syntax and one exceeded the two-second limit while growing a string in 2,000 small steps. Six needed other sections and one disagreed with the reference CLI. The doubling test says little about repeated small appends.
 
+## Changing the base can move the answer by 1,024
+
+On the pinned 64-bit PHP 8.5.7 CLI these are two ways to write 2⁶³:
+
+```php
+<?php
+$b = 0b1000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000;
+$h = 0x8000000000000000;
+var_dump($h - $b, $h === $b); // float(1024), bool(false)
+```
+
+Both overflow a signed integer. Our first converter returned the same double for both. [Zend's binary converter](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_strtod.c#L4471-L4508) adds the ASCII code for each digit before subtracting 48. Those two operations round separately. The hexadecimal converter decodes each digit first. Kin now matches the difference, including in arithmetic.
+
+`--survey-numbers` matched the one literal `EXPECT` in [numeric_literal_separator](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/numeric_literal_separator). All ten excluded `EXPECTF` programs also matched the CLI directly in both diagnostic modes. They don't count toward the literal suite.
+
 ## A heredoc can fail on line zero
 
 Indent the closing marker by two spaces and put `$x` at the start of the first body line. PHP 8.5.7 reports invalid indentation in `[no active file] on line 0`. Add one space before `$x` and the indentation is still wrong, but PHP now names the input and the actual line. The same text in a nowdoc reports its real location either way. The [diagnostic controls](coercion_tests.py) check both error streams and exit status.
