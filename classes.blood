@@ -132,7 +132,8 @@ priv fn class_decl(mut p: Parser) fails { std.Malformed } {
     if reserved.contains(std.text.ascii_lower_str(owner)) {
         emit(mut p, line, ["declaration_error", "Cannot use \"$owner\" as a class name as it is reserved"])
     }
-    class_body(mut p, line, kind, owner, readonly, dynamic)?
+    let full = declaration_name(mut p, line, "class", owner)
+    class_body(mut p, line, kind, full, readonly, dynamic)?
 }
 
 priv fn anonymous_name(p: Parser, line: u64, serial: u64) -> str fails { std.Malformed } {
@@ -156,7 +157,7 @@ priv fn anonymous_name(p: Parser, line: u64, serial: u64) -> str fails { std.Mal
 }
 
 priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bool, dynamic: bool) fails { std.Malformed } {
-    let parent = if kind != "interface" && kind != "trait" && accept(mut p, "extends") { identifier(mut p)? } else { "" }
+    let parent = if kind != "interface" && kind != "trait" && accept(mut p, "extends") { class_reference(mut p)? } else { "" }
     let start = p.code.len()
     emit(mut p, line, ["class", owner.clone(), move parent, kind.clone(), if readonly { "readonly" } else if dynamic { "dynamic" } else { "" }])
     if kind == "enum" {
@@ -169,7 +170,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
     }
     if kind != "trait" && accept(mut p, if kind == "interface" { "extends" } else { "implements" }) {
         loop {
-            let base = identifier(mut p)?
+            let base = class_reference(mut p)?
             emit(mut p, line, ["implements", owner.clone(), move base])
             if !accept(mut p, ",") { break }
         }

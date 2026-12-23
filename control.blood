@@ -200,9 +200,14 @@ priv fn redundant_arm(previous: str, current: str) -> str {
 }
 
 priv fn type_atom(mut p: Parser, scope: u64, line: u64, intersecting: bool) -> str fails { std.Malformed } {
+    let absolute = peek(p) == "\\"
     let name = identifier(mut p)?
     let kind = std.text.ascii_lower_str(name)
-    if kind != "self" && kind != "parent" && kind != "static" { return name }
+    if kind != "self" && kind != "parent" && kind != "static" {
+        let builtin: Vec<str> = ["callable", "object", "array", "string", "int", "float", "bool", "true", "false", "null", "iterable", "mixed", "void", "never"]
+        if absolute || builtin.contains(kind) { return name }
+        return resolve_name(p.scope, name, "class")
+    }
     if scope == std.u64.MAX {
         if !p.context.starts_with("{closure:") { emit(mut p, line, ["declaration_error", "Cannot use \"$kind\" when no class scope is active"]) }
     } else if p.code[scope].words[3] == "trait" {
@@ -347,6 +352,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     let by_ref = accept(mut p, "&")
     let lambda = access == "function" || access == "fn"
     let name = if lambda { "{closure:${p.context}:$line}" } else { identifier(mut p)? }
+    if owner.is_empty() && !lambda { name = declaration_name(mut p, line, "function", name) }
     let constructor = !owner.is_empty() && std.text.eq_ignore_ascii_case(name, "__construct")
     let promoted: Vec<str> = []
     let globals = std.mem.take(mut p.names)

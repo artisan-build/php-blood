@@ -8,6 +8,19 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+namespaces/bug47593 namespaces/bug48912 namespaces/gh11152
+namespaces/namespace_first_stmt_nop namespaces/namespace_name_reserved_keywords
+namespaces/ns_001 namespaces/ns_002 namespaces/ns_003 namespaces/ns_005 namespaces/ns_006
+namespaces/ns_007 namespaces/ns_008 namespaces/ns_009 namespaces/ns_010 namespaces/ns_011
+namespaces/ns_012 namespaces/ns_013 namespaces/ns_014 namespaces/ns_015 namespaces/ns_016
+namespaces/ns_017 namespaces/ns_018 namespaces/ns_019 namespaces/ns_020 namespaces/ns_021
+namespaces/ns_023 namespaces/ns_024 namespaces/ns_025 namespaces/ns_031 namespaces/ns_032
+namespaces/ns_034 namespaces/ns_037 namespaces/ns_039 namespaces/ns_040 namespaces/ns_042
+namespaces/ns_043 namespaces/ns_044 namespaces/ns_045 namespaces/ns_046 namespaces/ns_047
+namespaces/ns_048 namespaces/ns_049 namespaces/ns_050 namespaces/ns_051 namespaces/ns_052
+namespaces/ns_055 namespaces/ns_059 namespaces/ns_060 namespaces/ns_061 namespaces/ns_062
+namespaces/ns_063 namespaces/ns_076 namespaces/ns_078 namespaces/ns_082 namespaces/ns_085
+namespaces/ns_089 namespaces/ns_090 namespaces/ns_091 namespaces/ns_095
 frameless_undefined_var
 function_arguments/argument_count_incorrect_internal
 function_arguments/argument_count_incorrect_internal_strict named_params/internal_variadics
@@ -521,6 +534,16 @@ if __name__ == '__main__':
         if directory == 'array_map':
             raise SystemExit(survey(root.parents[1] / 'ext/standard/tests/array', 'array_map*.phpt'))
         raise SystemExit(survey(root / directory))
+    compare_source('a later namespace block shadows a builtin only in direct calls', br'''<?php
+        namespace A { $f='strlen'; var_dump(strlen('abc'), $f('abc'), \strlen('abc')); }
+        namespace B { var_dump(strlen('abc')); }
+        namespace A { function strlen($s) {return 99;} }''', b'int(99)\nint(3)\nint(3)\nint(3)\n')
+    compare_source('group imports in types and dynamic construction', br'''<?php
+        namespace B; class X{} function test(){return 2;} const C=3;
+        namespace A; use B\{X as Y, function test as t, const C};
+        function f(Y $x): Y {return $x;} $n=Y::class; var_dump(f(new $n) instanceof Y,t(),C);''')
+    compare_source('constant fallback changes after runtime definition', br'''<?php
+        namespace { const C=1; } namespace A { var_dump(C); const C=2; var_dump(C,\C); }''')
     for case in ZEND_CASES:
         name = case + '.phpt'
         parts = fixture_parts(root / name)

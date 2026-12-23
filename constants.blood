@@ -42,6 +42,7 @@ priv fn named_constant(h: Heap, name: str) -> Value {
     match name {
         "PHP_INT_MAX" => .Int(std.i64.MAX), "PHP_INT_MIN" => .Int(std.i64.MIN),
         "PHP_EOL" => .Binary([10]),
+        "INI_USER" => .Int(1), "INI_PERDIR" => .Int(2), "INI_SYSTEM" => .Int(4), "INI_ALL" => .Int(7),
         "COUNT_NORMAL" => .Int(0), "COUNT_RECURSIVE" => .Int(1),
         "EXTR_OVERWRITE" => .Int(0), "EXTR_SKIP" => .Int(1), "EXTR_PREFIX_SAME" => .Int(2),
         "EXTR_PREFIX_ALL" => .Int(3), "EXTR_PREFIX_INVALID" => .Int(4), "EXTR_PREFIX_IF_EXISTS" => .Int(5),
@@ -53,13 +54,29 @@ priv fn named_constant(h: Heap, name: str) -> Value {
     }
 }
 
+priv fn constant_reference(h: Heap, reference: str, mut out: Output) -> Value {
+    let names = reference.split("|")
+    for name in names {
+        let value = named_constant(h, name)
+        if value != Value.Undefined { return value }
+    }
+    out.fatal = "Error: Undefined constant \"${names[0]}\""
+    .Null
+}
+
 priv fn constant_op(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) {
     let op = w[0]
-    let name = if op == "lookup_const" || op == "declare_const" { w[2].clone() } else {
+    if op == "lookup_const" {
+        let value = constant_reference(h, w[2], mut out)
+        if out.fatal.is_empty() { write_slot(mut h, w[1], move value, mut out) }
+        return
+    }
+    let name = if op == "declare_const" { w[2].clone() } else {
         let v = read_value(h, w[2], mut out)
         if !(v is .Binary(_)) { out.unsupported = true; return }
         binary_text(v)
     }
+    if (op == "defined" || op == "read_constant") && name.starts_with("\\") { name = name[1..].clone() }
     let value = named_constant(h, name)
     if op == "define" || op == "declare_const" {
         if name.contains("::") {
