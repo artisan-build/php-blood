@@ -1098,6 +1098,15 @@ if __name__ == '__main__':
         abstract class A {public int $i; abstract function __construct(int $i);}
         class B extends A {#[Override] function __construct(#[Override] public int $i){}}
         var_dump((new B(42))->i);''')
+    compare_source('conditional class hides skipped methods and failed imports', b'''<?php
+        if(false){class A{function f(){return 1;}}}
+        try {class A{use Countable;}} catch(Error $e){echo $e->getMessage();}
+        var_dump(class_exists('A'));
+        if(true){class A{function f(){return 2;}}} var_dump((new A)->f());''')
+    compare_source('function installs class and trait on first call', b'''<?php
+        function install(){trait T{function f(){return 5;}} class C{use T;}}
+        var_dump(trait_exists('T'),class_exists('C')); install();
+        var_dump(get_declared_traits(),(new C)->f());''')
     compare_source('abstract trait requirement and inherited interface', b'''<?php
         trait T {abstract function f();} interface I {public int $p {get;}}
         class A implements I {use T; #[Override] function F(){return 2;} #[Override] public int $p=1;}

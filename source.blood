@@ -467,6 +467,11 @@ priv fn void_cast(mut p: Parser) -> bool {
     true
 }
 
+priv fn class_start(p: Parser) -> bool {
+    let token = peek(p)
+    token == "#[" || std.text.eq_ignore_ascii_case(token, "class") || token == "abstract" || token == "final" || token == "trait" || token == "interface" || token == "enum" || token == "readonly"
+}
+
 priv fn statement(mut p: Parser) fails { std.Malformed } {
     let line = row(p)
     let base = p.temps
@@ -489,11 +494,23 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         emit(mut p, line, ["label", move label, "@$base"])
         return
     }
-    if call_attribute(p) || (peek(p) == "function" && p.tokens[p.cursor+1].text != "(") {
+    if class_start(p) || (peek(p) == "function" && p.tokens[p.cursor+1].text != "(") {
         let attrs = call_attributes(mut p)?
-        expect(mut p, "function")?
         let loops = std.mem.take(mut p.loops)
-        declaration(mut p, std.u64.MAX, "conditional", false, attrs)?
+        if accept(mut p, "function") {
+            declaration(mut p, std.u64.MAX, "conditional", false, attrs)?
+        } else {
+            for ins in p.code {
+                if ins.words[0] == "class" && ins.target == 0 {
+                    emit(mut p, line, ["declaration_error", "Class declarations may not be nested"])
+                    break
+                }
+            }
+            let marker = p.code.len()
+            emit(mut p, line, ["conditional_class"])
+            class_decl(mut p, attrs)?
+            patch_here(mut p, marker)
+        }
         p.loops = move loops
         return
     }
@@ -804,7 +821,7 @@ priv fn compile_in(source: str, move directory: str) -> Vec<Instruction> fails {
             }
             expect(mut p, ";")?
         }
-        else if peek(p) == "#[" || std.text.eq_ignore_ascii_case(peek(p), "class") || peek(p) == "abstract" || peek(p) == "final" || peek(p) == "trait" || peek(p) == "interface" || peek(p) == "enum" || peek(p) == "readonly" {
+        else if class_start(p) {
             let attrs = call_attributes(mut p)?
             class_decl(mut p, attrs)?
         }

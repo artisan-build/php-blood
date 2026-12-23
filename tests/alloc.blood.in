@@ -18,10 +18,22 @@ priv fn request(lines: Vec<str>) needs { Allocator } {
 priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     let h = fresh()
     let out = output(false)
-    assert interpret(mut h, code, mut out)
+    let program = code.clone()
+    assert interpret(mut h, mut program, mut out)
     assert h.frames.is_empty() && !out.unsupported && out.errors.is_empty()
     assert (out.data.to_str() ?? "") == "5"
     audit(h)
+}
+
+test "conditional classes release skipped, failed and active definitions" {
+    let code = compile_php("<?php if(false){class A{}} try{class A{use Missing;}}catch(Error $$e){} if(true){class A{function f(){return 5;}}} echo (new A)->f();")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
 }
 
 test "unpacking releases overwritten fields with repeated keys" {
