@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+from functools import cache
 import hashlib
 import json
 import os
@@ -13,14 +14,42 @@ import subprocess
 import cases
 
 
+@cache
+def fixture_defaults():
+    # Never pass configuration supplied by a fixture to the PHP process.
+    names = ['precision', 'zend.assertions', 'assert.exception', 'zend.enable_gc']
+    query = 'foreach (array_slice($argv, 1) as $key) echo ini_get($key), "\\n";'
+    status, values, errors = run([PHP, *FLAGS, '-r', query, '--', *names], b'')
+    if status or errors or len(values.splitlines()) != len(names):
+        raise SystemExit('Cannot verify PHP fixture settings')
+    return dict(zip(map(str.encode, names), values.splitlines()))
+
+
 def read_fixture(path):
-    data = path.read_bytes()
+    return parse_fixture(path.read_bytes())
+
+
+def parse_fixture(data):
     # Match section headers, not output such as '-- Iteration 1 --'. Strip
     # only header terminators: both executables must see the original bytes.
     sections = list(re.finditer(rb'^--([_A-Z]+)--(\r?\n)?', data, re.M))
-    if len(sections) != 3 or sections[0][1] != b'TEST' or sections[1][1] != b'FILE':
+    if len(sections) < 3 or sections[0][1] != b'TEST' or sections[-2][1] != b'FILE':
         return None
-    _, source, expected = sections
+    seen = set()
+    for index, header in enumerate(sections[1:-2], 1):
+        kind = header[1]
+        if not header[2] or kind not in (b'CREDITS', b'DESCRIPTION', b'INI') or kind in seen:
+            return None
+        seen.add(kind)
+        if kind == b'INI':
+            settings = data[header.end():sections[index+1].start()]
+            for line in settings.splitlines():
+                if not line.strip():
+                    continue
+                name, sep, value = line.partition(b'=')
+                if not sep or fixture_defaults().get(name.strip()) != value.strip():
+                    return None
+    source, expected = sections[-2:]
     if not source[2] or not expected[2]:
         return None
     return expected[1], data[source.end():expected.start()], data[expected.end():]
