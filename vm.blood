@@ -702,6 +702,28 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     caller+1
 }
 
+// A literal short circuit removes the right operand before compilation.
+// Lexer diagnostics and call linking still inspect the whole source.
+priv fn omitted_operand(h: Heap, code: Vec<Instruction>, index: u64) -> bool {
+    if index < 3 { return false }
+    for i in 2..index {
+        if code[i].target <= index { continue }
+        let op = code[i].words[0]
+        if op != "when" && op != "unless" { continue }
+        let predicate = code[i-1].words
+        if predicate[0] != "bool" || predicate[1] != code[i].words[1] { continue }
+        let src = code[i-2].words
+        if (src[0] != "set" && src[0] != "lookup_const") || src[1] != predicate[2] { continue }
+        let yes = if src[0] == "set" { truth(h, literal(src[2])) } else {
+            let name = std.text.ascii_lower_str(src[2])
+            if name != "true" && name != "false" && name != "null" { continue }
+            name == "true"
+        }
+        if yes == (op == "when") { return true }
+    }
+    false
+}
+
 priv fn interpret(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> bool needs { LibMath } {
     // PHP emits compile-time diagnostics even in branches that never run.
     for index in 0..code.len() {
@@ -722,6 +744,7 @@ priv fn interpret(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> bool 
             return true
         }
         if ins.words[0] == "declaration_error" || ins.words[0] == "modifier_error" {
+            if ins.words[0] == "declaration_error" && omitted_operand(h, code, index) { continue }
             out.parser_error = ins.words[0] == "modifier_error"
             out.line = ins.line
             out.fatal = "Fatal error: ${ins.words[1]}"

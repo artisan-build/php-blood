@@ -355,6 +355,16 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let op = take_token(mut p)?
         return increment(mut p, line, path, op, true)
     }
+    if accept(mut p, "(unset)") {
+        if peek(p) == ";" {
+            emit(mut p, row(p), ["parse_error", "syntax error, unexpected token \";\""])
+            return temporary(mut p)
+        }
+        let arg = binary_expr(mut p, precedence("**"))?
+        let at = p.tokens[p.cursor-1].line
+        emit(mut p, at, ["declaration_error", "The (unset) cast is no longer supported"])
+        return arg
+    }
     if accept(mut p, "(") {
         let spelling = std.text.ascii_lower_str(p.tokens[p.cursor].text)
         let kind = canonical_cast(spelling)

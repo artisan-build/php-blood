@@ -48,6 +48,27 @@ priv fn lex(source: str, mut errors: Vec<Instruction>) -> Vec<Token> fails { std
         i += 1
         if ch == '\n' || (ch == '\r' && (i == source.len() || source.byte(i) != '\n')) { line += 1; continue }
         if std.text.is_ascii_space(ch) { continue }
+        // Cast tokens allow horizontal blanks, but not newlines or comments.
+        // The scanner rejects (real) before the compiler sees any operands.
+        if ch == '(' {
+            let begin = i
+            while begin < source.len() && (source.byte(begin) == ' ' || source.byte(begin) == 9) { begin += 1 }
+            let end = begin
+            while end < source.len() && std.text.is_ascii_alpha(source.byte(end)) { end += 1 }
+            let close = end
+            while close < source.len() && (source.byte(close) == ' ' || source.byte(close) == 9) { close += 1 }
+            if close < source.len() && source.byte(close) == ')' {
+                if std.text.eq_ignore_ascii_case(source[begin..end], "real") {
+                    errors.push(Instruction { words: ["parse_error", "The (real) cast has been removed, use (float) instead"], line, target: 0 })
+                    return []
+                }
+                if std.text.eq_ignore_ascii_case(source[begin..end], "unset") {
+                    tokens.push(Token { text: "(unset)", line })
+                    i = close+1
+                    continue
+                }
+            }
+        }
         if ch == '?' && i < source.len() && source.byte(i) == '>' {
             tokens.push(Token { text: ";", line })
             i += 1
