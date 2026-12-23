@@ -141,6 +141,14 @@ priv fn destination(mut h: Heap, path: str, mode: WriteMode, mut out: Output) ->
             let child = allocate(mut h)
             assign(mut h, parent, .Array(child))
         }
+        if h.cells[parent].value is .Object(map) && h.tables[map].lineage[0] == "WeakMap" {
+            if parts[i] == "+" { out.fatal = "Error: Cannot append to WeakMap"; return .None }
+            let key = raw_key(h, parts[i], mut out)
+            let src = iterator_storage(h, map)
+            if weak_offset(mut h, src, "ref", key, .Null, mut out) == 0 { return .None }
+            p = .Item { table: src, index: position(h.tables[src], key) }
+            continue
+        }
         if !(h.cells[parent].value is .Array(_)) {
             if removing { return .None }
             out.fatal = if h.cells[parent].value is .Object(obj) { "Error: Cannot use object of type ${h.tables[obj].lineage[0]} as array" }

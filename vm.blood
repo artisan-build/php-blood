@@ -54,7 +54,8 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let id = if h.cells[root].value is .Object(obj) {
         if h.tables[obj].closure is .Some(_) { return done }
         if h.tables[obj].generator != 0 { return drive_generator(mut h, code, pc, obj, mut out) }
-        if spl_array(h.tables[obj].lineage[0]) {
+        if h.tables[obj].lineage[0] == "WeakMap" { iterator_storage(h, obj) }
+        else if spl_array(h.tables[obj].lineage[0]) {
             let storage = iterator_storage(h, obj)
             let shared = h.tables[obj].lineage[0] == "ArrayIterator"
             // Deleting the current entry advances the cursor before next() does.
@@ -106,7 +107,10 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         } else { h.tables[id].entries[i].key.clone() }
         assign(mut h, cursor, .Int(i.to_i64()+1))
         if words[4].is_empty() { return pc+1 }
-        if by_ref { bind(mut h, .Var(variable(words[4])), c) } else {
+        if by_ref {
+            if key is .Object(_) { h.cells[c].reference = true }
+            bind(mut h, .Var(variable(words[4])), c)
+        } else {
             let v = h.cells[c].value.clone()
             write_slot(mut h, words[4], move v, mut out)
         }
