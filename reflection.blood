@@ -167,7 +167,8 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
         "getconstants" => "getConstants", "getconstant" => "getConstant", "hasconstant" => "hasConstant",
         "getreflectionconstants" => "getReflectionConstants", "getreflectionconstant" => "getReflectionConstant", _ => "",
     }
-    let member = kind == "ReflectionClassConstant"
+    let prop = kind == "ReflectionProperty"
+    let member = kind == "ReflectionClassConstant" || prop
     let property = match method {
         "hasmethod" => "hasMethod", "hasproperty" => "hasProperty",
         "getstaticproperties" => "getStaticProperties", "getdefaultproperties" => "getDefaultProperties",
@@ -185,6 +186,11 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
             let scope = h.tables[id].reflected_scope
             result = method_metadata(mut h, code, owner, name, method, scope, mut out)
         } else { out.unsupported = true }
+    } else if prop && method != "__construct" {
+        let owner = binary_text(detail(h, id, 1))
+        let name = binary_text(detail(h, id, 0))
+        label = match method { "getvalue" => "getValue", "isinitialized" => "isInitialized", _ => "getDefaultValue" }
+        result = property_metadata(mut h, code, owner, name, method, actual, mut out)
     } else if member && method != "__construct" {
         if w.len() != 4 { out.unsupported = true; return true }
         let owner = binary_text(detail(h, id, 1))
@@ -195,6 +201,11 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
         label = if method == "getmethod" { "getMethod" } else if method == "getmethods" { "getMethods" } else { "getConstructor" }
         let owner = binary_text(detail(h, id, 0))
         result = reflected_methods(mut h, code, owner, label, mut actual, mut out)
+    } else if method == "getproperty" || method == "getproperties" {
+        label = if method == "getproperty" { "getProperty" } else { "getProperties" }
+        let owner = binary_text(detail(h, id, 0))
+        let selector = reflection_selector(mut h, label, method == "getproperties", mut actual, mut out)
+        if out.fatal.is_empty() { result = property_reflectors(mut h, code, owner, selector, mut out) }
     } else if !property.is_empty() {
         label = property.clone()
         let owner = binary_text(detail(h, id, 0))
@@ -230,15 +241,24 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
             }
             let canonical = reflected_name(h, code, name)
             if member && out.fatal.is_empty() {
+                let arg = if prop { "$$property" } else { "$$constant" }
                 let key = if actual[1] == Value.Null && !h.strict {
-                    diagnose(mut out, "Deprecated: ReflectionClassConstant::__construct(): Passing null to parameter #2 ($$constant) of type string is deprecated")
+                    diagnose(mut out, "Deprecated: $kind::__construct(): Passing null to parameter #2 ($arg) of type string is deprecated")
                     Value.Binary([])
                 } else { declared_value(mut h, actual[1], "string", h.strict, mut out) }
-                if key == Value.Undefined { out.fatal = "TypeError: ReflectionClassConstant::__construct(): Argument #2 ($$constant) must be of type string, ${given_type(h, actual[1])} given" }
+                if key == Value.Undefined { out.fatal = "TypeError: $kind::__construct(): Argument #2 ($arg) must be of type string, ${given_type(h, actual[1])} given" }
                 else { actual[1] = move key }
             }
             if canonical.is_empty() && out.fatal.is_empty() { out.fatal = "ReflectionException: Class \"$name\" does not exist" }
-            if member && out.fatal.is_empty() {
+            if prop && out.fatal.is_empty() {
+                let key = binary_text(actual[1])
+                let declaring = property_declaration(h, code, canonical, key, actual[0])
+                if declaring.is_empty() { out.fatal = "ReflectionException: Property $canonical::$$$key does not exist" }
+                else {
+                    set_detail(mut h, id, 0, actual[1].clone())
+                    set_detail(mut h, id, 1, .Binary(std.bytes.of_str(declaring)))
+                }
+            } else if member && out.fatal.is_empty() {
                 let key = binary_text(actual[1])
                 out.fatal = "ReflectionException: Constant $canonical::$key does not exist"
                 for entry in constant_members(h, code, canonical) {

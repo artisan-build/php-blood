@@ -262,7 +262,9 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-[`ReflectionClass`](reflection.blood) accepts an object or a class name. Kin checks 61 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites. Queries cover canonical names, namespaces, parents, modifiers, instantiability, cloning, instance and subclass checks, interfaces and direct trait imports and aliases. `newInstance()` supports simple classes without constructors. Property reflector objects, autoloading and invoking user constructors through reflection remain outside this slice.
+[`ReflectionClass`](reflection.blood) accepts an object or a class name. Kin checks 80 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites. Queries cover canonical names, namespaces, parents, modifiers, instantiability, cloning, instance and subclass checks, interfaces and direct trait imports and aliases. `newInstance()` supports simple classes without constructors. Autoloading and invoking user constructors through reflection remain outside this slice.
+
+[`ReflectionProperty`](property_reflectors.blood) reports modifiers, mangled names, defaults and initialization state. It reads ordinary instance and static fields. On a child class, `getProperty('ParentName::x')` can select a parent's private slot even if the child also declares `x`. The two slots can hold different values on the same object. Hook invocation, reflected instance writes and internal property metadata remain unsupported.
 
 [`ReflectionMethod`](reflection_methods.blood) inspects user methods, including modifiers, declaring classes, reference returns, parameter counts and basic prototypes. A named lookup finds a parent's private method even when `getMethods()` omits it. Internal methods, method invocation and complex prototype conflicts remain outside this slice.
 
@@ -272,7 +274,7 @@ At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__
 
 [`ReflectionClassConstant`](reflection_constants.blood) exposes the declaring class, modifiers, enum case status, deprecation, type presence and value. `getConstants(0)` selects nothing but can still throw if an initializer fails. `getReflectionConstant('Good')->getValue()` can succeed on the same class because it resolves only the named constant. Doc comments, type objects and reflector string formatting remain unsupported.
 
-Kin and PHP print the same bytes for `traits004`, `traits005`, `ReflectionClass_getDefaultProperties_001` and `ReflectionClass_hasMethod_001` in the reflection extension. Whitespace differs from the literal expectations, so none of these count toward the 61.
+Kin and PHP print the same bytes for `traits004`, `traits005`, `ReflectionClass_getDefaultProperties_001`, `ReflectionClass_hasMethod_001`, `ReflectionProperty_constructor_error` and `ReflectionProperty_getValue_error` in the reflection extension. Whitespace differs from the literal expectations, so none of these count toward the 80.
 
 [Bitwise operators](bitwise.blood) include `&`, `|`, `^`, `~`, `<<`, `>>` and the binary operators' compound assignments as statements. `chr` and `ord` work on bytes. The tests cover every byte, negative shifts, counts at and beyond 64 bits, and PHP 8.5 deprecations.
 

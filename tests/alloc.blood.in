@@ -25,6 +25,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     audit(h)
 }
 
+test "property reflectors release lists, private defaults and live reads" {
+    let code = compile_php("<?php class A{private $$v=[2];public static $$s=3;} $$a=new A; $$p=(new ReflectionClass($$a))->getProperties(); echo $$p[0]->getDefaultValue()[0]+$$p[1]->getValue();")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "failed constant resolution releases partially populated reflection results" {
     let code = compile_php("<?php class A{const Good=[5];const Bad=UNKNOWN;} $$r=new ReflectionClass('A');try{$$r->getConstants();}catch(Error $$e){} try{$$r->getConstant('Good');}catch(Error $$e){} echo $$r->getReflectionConstant('Good')->getValue()[0];")?
     provide { Allocator, LibMath } {

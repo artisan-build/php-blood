@@ -250,6 +250,7 @@ priv fn compose(mut p: Parser, start: u64) {
         // Invalid dependencies throw only when the declaration executes.
         if src >= start || p.code[src].words[3] != "trait" { continue }
         let origin = p.code[src].words[1].clone()
+        let first_slot = p.code[start].words.len()
         for j in field_slots(p.code[src].words) {
             let name = p.code[src].words[j].clone()
             for k in class_members(p.code, start, p.code.len()) {
@@ -346,7 +347,15 @@ priv fn compose(mut p: Parser, start: u64) {
                 words[1] = owner.clone()
                 if words.len() == width { words.push(origin.clone()) } else { words[width] = origin.clone() }
                 let line = p.code[j].line
-                emit(mut p, line, move words)
+                let target = if op == "static_field" {
+                    let slot = first_slot
+                    for k in field_slots(p.code[src].words) {
+                        if k >= p.code[j].target { break }
+                        if p.code[start].words.len() > slot && p.code[start].words[slot] == p.code[src].words[k] { slot += 7 }
+                    }
+                    slot
+                } else { 0 }
+                p.code.push(Instruction { words: move words, line, target })
             }
             if !concrete(op) { continue }
             let name = p.code[j].words[1].split("::")[1].clone()

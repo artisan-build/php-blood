@@ -1,0 +1,172 @@
+namespace php_blood
+
+priv struct PropertyInfo { field: Field, flags: i64, initial: str, at: u64, hooked: bool }
+
+priv fn property_info(code: Vec<Instruction>, at: u64, slot: u64) -> PropertyInfo {
+    let w = code[at].words
+    let shared = w[0] == "static_field"
+    let name = if shared { w[slot][1..].clone() } else { w[slot].clone() }
+    let field = Field { name: move name, owner: w[1].clone(), access: w[slot+1].clone(), hint: w[slot+2].clone(), locked: !shared && w[slot+4] == "readonly", setter: w[if shared { 6 } else { slot+5 }].clone(), hooks: no_hooks() }
+    let flags: i64 = match field.access { "private" => 4, "protected" => 2, _ => 1 }
+    if shared { flags += 16 }
+    if field.locked { flags += 128 }
+    if field.setter == "protected" { flags += 2048 }
+    if field.setter == "private" { flags += 4096 }
+    if field.setter == "private" || (!shared && w[slot+6] == "final") { flags += 32 }
+    if w[slot+3] == "virtual" { flags += 512 }
+    let hooked = false
+    if !shared {
+        let prefix = "${field.owner}::$$${field.name}::"
+        for i in class_members(code, at, code[at].target) {
+            let op = code[i].words[0]
+            if (op == "hook" || op == "abstract_hook") && code[i].words[1].starts_with(prefix) {
+                hooked = true
+                if op == "abstract_hook" { flags = flags | 64 }
+            }
+        }
+    }
+    PropertyInfo { field: move field, flags, initial: w[slot+3].clone(), at, hooked }
+}
+
+priv fn property_members(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<PropertyInfo> {
+    let result: Vec<PropertyInfo> = []
+    let seen: Vec<str> = []
+    let chain: Vec<u64> = []
+    let base = class_at(code, owner)
+    while base < code.len() && !chain.contains(base) {
+        chain.push(base)
+        let header = code[base].words
+        let slot: u64 = 5
+        let members = class_members(code, base, code[base].target)
+        members.push(base)
+        for j in 1..members.len() {
+            let i = members[j]
+            if i != base && code[i].words[0] != "static_field" { continue }
+            let end = if i == base { header.len() } else { code[i].target }
+            while slot < end {
+                if !seen.contains(header[slot]) && (base == chain[0] || header[slot+1] != "private") {
+                    seen.push(header[slot].clone())
+                    result.push(property_info(code, base, slot))
+                }
+                slot += 7
+            }
+            if i == base { continue }
+            let w = code[i].words
+            if seen.contains(w[2][1..]) || (base != chain[0] && w[3] == "private") { continue }
+            seen.push(w[2][1..].clone())
+            result.push(property_info(code, i, 2))
+        }
+        base = class_at(code, unalias(h, header[2]))
+    }
+    result
+}
+
+priv fn property_declaration(h: Heap, code: Vec<Instruction>, owner: str, key: str, object: Value) -> str {
+    for entry in property_members(h, code, owner) {
+        if entry.field.name == key { return entry.field.owner.clone() }
+    }
+    if object is .Object(id) {
+        for i in 0..h.tables[id].fields.len() {
+            let f = h.tables[id].fields[i]
+            if f.owner.is_empty() && f.name == key && h.tables[id].entries[i].cell != 0 { return owner.clone() }
+        }
+    }
+    ""
+}
+
+priv fn property_reflectors(mut h: Heap, code: Vec<Instruction>, owner: str, selector: Value, mut out: Output) -> Value {
+    if class_at(code, owner) == code.len() && owner != "stdClass" { out.unsupported = true; return .Null }
+    if selector is .Int(mask) {
+        let result = allocate(mut h)
+        for entry in property_members(h, code, owner) {
+            if (entry.flags & mask) == 0 { continue }
+            let value = reflector(mut h, "ReflectionProperty", .Binary(std.bytes.of_str(entry.field.name)), entry.field.owner)
+            let cell = create(mut h, move value)
+            append_dense(mut h, result, cell)
+        }
+        return .Array(result)
+    }
+    let key = binary_text(selector)
+    let scope = owner.clone()
+    let parts = key.split("::")
+    if parts.len() > 1 {
+        let raw = std.text.ascii_lower_str(parts[0])
+        scope = reflected_name(h, code, raw)
+        if scope.is_empty() { out.fatal = "ReflectionException: Class \"$raw\" does not exist"; return .Null }
+        key = key[raw.len()+2..].clone()
+        if !derives(code, owner, scope) { out.fatal = "ReflectionException: Fully qualified property name $scope::$$$key does not specify a base class of $owner"; return .Null }
+    }
+    let declaring = property_declaration(h, code, scope, key, .Null)
+    if declaring.is_empty() { out.fatal = "ReflectionException: Property $scope::$$$key does not exist"; return .Null }
+    reflector(mut h, "ReflectionProperty", .Binary(std.bytes.of_str(key)), declaring)
+}
+
+priv fn property_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name: str, method: str, args: Vec<Value>, mut out: Output) -> Value {
+    let p = for entry in property_members(h, code, owner) {
+        if entry.field.name == name { break entry.clone() }
+    } else { PropertyInfo { field: dynamic_field(name.clone()), flags: 1, initial: "", at: code.len(), hooked: false } }
+    let flags = p.flags
+    let has_default = !p.initial.is_empty() && p.initial != "virtual"
+    if method == "getvalue" || method == "isinitialized" { return inspect_property(mut h, code, p, owner, args, method == "isinitialized", mut out) }
+    if !args.is_empty() { out.unsupported = true; return .Null }
+    match method {
+        "getname" => .Binary(std.bytes.of_str(name)),
+        "getmangledname" => .Binary(property_key(p.field)),
+        "getdeclaringclass" => class_reflector(mut h, .Binary(std.bytes.of_str(owner))),
+        "getmodifiers" => .Int(flags),
+        "ispublic" => .Bool((flags & 1) != 0), "isprotected" => .Bool((flags & 2) != 0), "isprivate" => .Bool((flags & 4) != 0),
+        "isstatic" => .Bool((flags & 16) != 0), "isfinal" => .Bool((flags & 32) != 0), "isabstract" => .Bool((flags & 64) != 0),
+        "isreadonly" => .Bool((flags & 128) != 0), "isvirtual" => .Bool((flags & 512) != 0),
+        "isprotectedset" => .Bool((flags & 2048) != 0), "isprivateset" => .Bool((flags & 4096) != 0),
+        "isdynamic" => .Bool(p.at == code.len()), "isdefault" => .Bool(p.at != code.len()),
+        "hashooks" => .Bool(p.hooked), "hastype" => .Bool(!p.field.hint.is_empty()), "hasdefaultvalue" => .Bool(has_default),
+        "getdefaultvalue" => {
+            if !has_default {
+                diagnose(mut out, "Deprecated: ReflectionProperty::getDefaultValue() for a property without a default value is deprecated, use ReflectionProperty::hasDefaultValue() to check if the default value exists")
+                return .Null
+            }
+            let active: Vec<str> = []
+            let value = class_default(mut h, code, owner, p.initial, mut active, mut out)
+            if p.field.hint.is_empty() || !out.fatal.is_empty() { return value }
+            declared_value(mut h, value, p.field.hint, true, mut out)
+        },
+        _ => { out.unsupported = true; .Null },
+    }
+}
+
+priv fn inspect_property(mut h: Heap, code: Vec<Instruction>, p: PropertyInfo, owner: str, args: Vec<Value>, check: bool, mut out: Output) -> Value {
+    let label = if check { "isInitialized" } else { "getValue" }
+    let name = p.field.name
+    if args.len() > 1 { out.fatal = "ArgumentCountError: ReflectionProperty::$label() expects at most 1 argument, ${args.len()} given"; return .Null }
+    if !args.is_empty() && args[0] != Value.Null && !(args[0] is .Object(_)) {
+        out.fatal = "TypeError: ReflectionProperty::$label(): Argument #1 ($$object) must be of type ?object, ${given_type(h, args[0])} given"
+        return .Null
+    }
+    let shared = (p.flags & 16) != 0
+    let cell: u64 = 0
+    if shared {
+        let root = static_storage(mut h, code, p.at, mut out)
+        if root == 0 { return .Null }
+        if h.cells[root].value is .Array(table) { cell = h.tables[table].entries[0].cell }
+    } else {
+        if args.is_empty() || args[0] == Value.Null { out.fatal = "TypeError: ReflectionProperty::$label(): Argument #1 ($$object) must be provided for instance properties"; return .Null }
+        let .Object(id) = args[0] else { return .Null }
+        if !inherits(h.tables[id], owner) { out.fatal = "ReflectionException: Given object is not an instance of the class this property was declared in"; return .Null }
+        if p.hooked { out.unsupported = true; return .Null }
+        for i in 0..h.tables[id].fields.len() {
+            let field = h.tables[id].fields[i]
+            if field.name != name { continue }
+            if p.field.access == "private" && field.owner != owner { continue }
+            if field.access == "private" && field.owner != owner { continue }
+            cell = h.tables[id].entries[i].cell
+        }
+    }
+    if check { return .Bool(cell != 0 && h.cells[cell].value != Value.Undefined) }
+    if cell != 0 && h.cells[cell].value != Value.Undefined { return h.cells[cell].value.clone() }
+    if p.field.hint.is_empty() { diagnose(mut out, "Warning: Undefined property: $owner::$$$name") }
+    else {
+        let kind = if shared { "static property" } else { "property" }
+        out.fatal = "Error: Typed $kind $owner::$$$name must not be accessed before initialization"
+    }
+    .Null
+}
