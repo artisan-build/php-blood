@@ -1,0 +1,84 @@
+namespace php_blood
+
+priv fn iterator_interface(name: str) -> bool {
+    std.text.eq_ignore_ascii_case(name, "Iterator") || std.text.eq_ignore_ascii_case(name, "IteratorAggregate")
+}
+
+priv fn collection_interface(name: str) -> bool {
+    iterator_interface(name) || std.text.eq_ignore_ascii_case(name, "Countable") || std.text.eq_ignore_ascii_case(name, "Traversable")
+}
+
+priv fn collection_methods(name: str) -> Vec<str> {
+    if std.text.eq_ignore_ascii_case(name, "Iterator") { return ["current", "next", "key", "valid", "rewind"] }
+    if std.text.eq_ignore_ascii_case(name, "IteratorAggregate") { return ["getIterator"] }
+    if std.text.eq_ignore_ascii_case(name, "Countable") { return ["count"] }
+    []
+}
+
+priv fn collection_signature(code: Vec<Instruction>, target: u64, owner: str, contract: str, method: str, mut out: Output) {
+    let header = code[target].words
+    let hint = match method {
+        "next" | "rewind" => "void", "valid" => "bool", "count" => "int", "getIterator" => "Traversable", _ => "mixed",
+    }
+    let spec = "$contract::$method()"
+    if header[0] == "static_method" { out.fatal = "Fatal error: Cannot make non static method $spec static in class $owner"; return }
+    if header[2] != "public" { out.fatal = "Fatal error: Access level to ${header[1]}() must be public (as in class $contract)"; return }
+    let previous = out.line
+    out.line = code[target].line
+    for i in 0..(header.len()-4)/3 {
+        if header[5+3*i].is_empty() {
+            out.fatal = "Fatal error: Declaration of ${signature(header)} must be compatible with $spec: $hint"
+            return
+        }
+    }
+    if code[target-1].words[0] != "tentative_return" && (header[3].is_empty() || !subtype(code, header[3], hint)) {
+        diagnose(mut out, "Deprecated: Return type of ${signature(header)} should either be compatible with $spec: $hint, or the #[\\ReturnTypeWillChange] attribute should be used to temporarily suppress the notice")
+    }
+    out.line = previous
+}
+
+priv fn iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, mut out: Output) -> u64 {
+    let owner = h.tables[id].lineage[0].clone()
+    let target = implementation(code, owner, method)
+    if target == code.len() { out.unsupported = true; return pc }
+    hook_frame(mut h, code, pc, target, .Object(id), owner, .Iteration(method.clone()), [], mut out)
+}
+
+// Only the loop's private slots survive between calls. In particular a key()
+// exception must leave both of the user's loop variables untouched.
+priv fn resume_iteration(mut h: Heap, code: Vec<Instruction>, pc: u64, method: str, result: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    if method == "count" {
+        let count = convert(mut h, h.cells[result].value.clone(), "int", mut out)
+        write_slot(mut h, if w[0] == "count" { w[1] } else { w[2] }, move count, mut out)
+        return pc+1
+    }
+    let root = variable(w[1])
+    let .Object(id) = h.cells[h.vars[root]].value else { out.unsupported = true; return pc }
+    let value = h.cells[result].value.clone()
+    if method == "getIterator" {
+        if !(value is .Object(other)) || other == id || !inherits(h.tables[other], "Traversable") {
+            out.fatal = "Exception: Objects returned by ${h.tables[id].lineage[0]}::getIterator() must be traversable or implement interface Iterator"
+            return pc
+        }
+        bind(mut h, .Var(root), result)
+        return pc
+    }
+    if method == "rewind" || method == "next" { return iterator_call(mut h, code, pc, id, "valid", mut out) }
+    if method == "valid" {
+        if !boolean(h, value, mut out) { return code[pc].target }
+        return iterator_call(mut h, code, pc, id, "current", mut out)
+    }
+    let cursor = h.vars[variable(w[2])]
+    if method == "current" && !w[3].is_empty() {
+        assign(mut h, cursor, move value)
+        return iterator_call(mut h, code, pc, id, "key", mut out)
+    }
+    if method == "key" {
+        let item = h.cells[cursor].value.clone()
+        write_slot(mut h, w[4], move item, mut out)
+        write_slot(mut h, w[3], move value, mut out)
+    } else { write_slot(mut h, w[4], move value, mut out) }
+    assign(mut h, cursor, .Int(1))
+    pc+1
+}

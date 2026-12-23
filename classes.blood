@@ -124,6 +124,12 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             emit(mut p, member_line, ["constant", owner.clone(), move key, move value, "public", "", "case"])
             continue
         }
+        let tentative = accept(mut p, "#[")
+        if tentative {
+            if !std.text.eq_ignore_ascii_case(identifier(mut p)?, "ReturnTypeWillChange") { fail std.Malformed { at: member_line } }
+            expect(mut p, "]")?
+            emit(mut p, member_line, ["tentative_return", owner.clone()])
+        }
         let abstract_first = accept(mut p, "abstract")
         let mods = modifiers(mut p, member_line)?
         let locked = mods.locked
@@ -161,7 +167,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             if kind == "trait" { trait_magic(mut p, method) }
             continue
         }
-        if static_method && !locked && !readonly { fail std.Malformed { at: row(p) } }
+        if tentative || (static_method && !locked && !readonly) { fail std.Malformed { at: row(p) } }
         if is_final && kind == "interface" { emit(mut p, member_line, ["declaration_error", "Property in interface cannot be final"]) }
         if is_final && access == "private" { emit(mut p, member_line, ["declaration_error", "Property cannot be both final and private"]) }
         if kind == "interface" && abstract_member {

@@ -251,6 +251,17 @@ test "removed callbacks and nested arrays survive losing their source cells" {
     }
 }
 
+test "throwing key releases the suspended iterator value" {
+    let code = compile_php("<?php class I implements Iterator {function rewind():void{} function valid():bool{return true;} function current():mixed{return new stdClass;} function key():mixed{throw new Exception;} function next():void{}} $$v=5;try{foreach(new I as $$k=>$$v){}}catch(Exception $$e){echo $$v;}")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {

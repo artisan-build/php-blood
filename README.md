@@ -59,7 +59,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 793 chosen Zend regressions and 35 standard extension tests (28 array, seven string) and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 799 chosen Zend regressions and 35 standard extension tests (28 array, seven string) and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -97,7 +97,7 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | `--survey-coalesce` | 2 | 5 | 6 | 0 |
 | `--survey-list` | 18 | 8 | 30 | 2 |
 | `--survey-nullsafe` | 12 | 9 | 26 | 0 |
-| `--survey-foreach` | 22 | 16 | 17 | 3 |
+| `--survey-foreach` | 24 | 14 | 17 | 3 |
 | `--survey-concat` | 4 | 3 | 6 | 1 |
 | `--survey-heredoc` | 9 | 0 | 35 | 21 |
 | `--survey-numbers` | 1 | 0 | 10 | 0 |
@@ -107,7 +107,7 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | `--survey-arrows` | 2 | 2 | 5 | 0 |
 | `--survey-callables` | 7 | 6 | 44 | 8 |
 | `--survey-try` | 33 | 12 | 24 | 11 |
-| `--survey-exceptions` | 22 | 11 | 54 | 7 |
+| `--survey-exceptions` | 23 | 10 | 54 | 7 |
 | `--survey-anon` | 8 | 4 | 9 | 1 |
 | `--survey-magic` | 40 | 39 | 71 | 7 |
 | `--survey-traits` | 45 | 21 | 117 | 33 |
@@ -178,9 +178,11 @@ Nested functions become globally callable when execution reaches their declarati
 
 Functions, closures and methods accept variadic parameters, including `int ...$args` and `&...$args`. Calls to user code can mix positional arguments, unpacked arrays and named arguments in that order. String keys bind by parameter name. Extra names retain their keys in variadic arrays. Property references through dynamic calls, promoted reference parameters, unpacking iterators, named calls to built-ins and implicit callbacks remain incomplete or unsupported. `array_fill` accepts integer start and count, up to 65,536 elements.
 
-Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while`, `for` with one statement per clause, and array `foreach` with optional keys and by-reference values. `break` and `continue` accept a positive literal depth. Integer counters support `++`, `--`, `+=` and `-=`. `count` accepts an array.
+Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while`, `for` with one statement per clause, and array `foreach` with optional keys and by-reference values. `break` and `continue` accept a positive literal depth. Integer counters support `++`, `--`, `+=` and `-=`. `count` accepts an array or a `Countable` object.
 
-`foreach` also visits visible, initialized object properties, including new properties added during iteration. By-reference loops preserve property types. User-defined iterators are unsupported. Casting an array to `object` turns integer keys into string property names. Casting back to `array` restores canonical integer keys. Property names starting with NUL or containing invalid UTF-8 aren't supported in this conversion.
+`foreach` calls [user-defined iterators](iterators.blood) through `Iterator` and `IteratorAggregate`. It skips `key()` in value-only loops and rejects by-reference iteration over an `Iterator`. Generator methods, SPL's `ArrayIterator`, unpacking traversable arguments and full interface validation remain unsupported.
+
+For ordinary objects, `foreach` visits visible, initialized properties, including new properties added during iteration. By-reference loops preserve property types. Casting an array to `object` turns integer keys into string property names. Casting back to `array` restores canonical integer keys. Property names starting with NUL or containing invalid UTF-8 aren't supported in this conversion.
 
 `switch` uses loose comparison and supports fallthrough, `default` anywhere and `endswitch`. A `continue` targeting the switch warns even in unreachable code. [String offsets](strings.blood) support negative reads, repeated indexing and single-level writes below 1 MiB. Writes take one byte and pad gaps with spaces. Nested writes, quiet reads with unusual keys and mutations inside error handlers remain incomplete.
 
