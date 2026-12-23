@@ -867,6 +867,17 @@ test "multisort moves reference cells once even with duplicate columns" {
     }
 }
 
+test "nested list aliases survive changes to the parent array" {
+    let code = compile_php("<?php class A{static $$x;} $$a=[[1,2]]; $$b='v'; [0=>&$$$$b,($$a['more']=1)=>&A::$$x]=$$a[0]; $$v=3; echo $$a[0][0]+A::$$x;")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "array callbacks retain explicit references across magic dispatch" {
     let code = compile_php("<?php function inc(&$$i){$$i++;} class A{function __call($$n,$$args){call_user_func_array('inc',$$args);}} $$x=4;call_user_func_array([new A,'go'],[&$$x]);echo $$x;")?
     provide { Allocator, LibMath } {

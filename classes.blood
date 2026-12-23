@@ -438,17 +438,19 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
             if !accept(mut p, ",") { expect(mut p, ")")?; break }
             continue
         }
+        let list = destructuring(p)
         let arg = expression(mut p)?
         let captured = temporary(mut p)
         if (call[0] == "callable" && call[1] != "call_user_func") || call[0] == "invoke" || call[0] == "construct" {
             let target = call.len()-4
-            let op = if nullsafe_result(p.code, p.code.len(), arg) { "dynamic_value" } else { "dynamic_arg" }
+            let op = if list { "dynamic_list" } else if nullsafe_result(p.code, p.code.len(), arg) { "dynamic_value" } else { "dynamic_arg" }
             let words: Vec<str> = [move op, captured.clone(), move arg, call[3].clone()]
             if call[0] != "callable" { words.push(call[1].clone()); words.push(call[0].clone()) }
             p.code.push(Instruction { words: move words, line, target })
         } else if call[0] == "call" {
             let target = call.len() - 3
             let words: Vec<str> = ["send", captured.clone(), move arg, call[1].clone()]
+            if list { words.push("list") }
             p.code.push(Instruction { words: move words, line, target })
         } else { emit(mut p, line, ["copy", captured.clone(), move arg]) }
         call.push(move captured)

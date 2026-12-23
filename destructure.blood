@@ -1,6 +1,22 @@
 namespace php_blood
 
-priv struct Target { path: str, suffix: str, reference: bool }
+priv struct Target { parent: str, index: u64, key: u64, start: u64, end: u64, nested: str, reference: bool }
+
+// Keep expressions as token ranges until the source has been evaluated.
+// A previous write can change both the next key and the next destination.
+priv fn list_boundary(p: Parser) -> u64 {
+    let depth: u64 = 0
+    for i in p.cursor..p.tokens.len() {
+        let token = p.tokens[i].text
+        if depth == 0 && (token == "=>" || token == "," || token == "]" || token == ")") { return i }
+        if token == "[" || token == "(" || token == "{" { depth += 1 }
+        if token == "]" || token == ")" || token == "}" {
+            if depth == 0 { break }
+            depth -= 1
+        }
+    }
+    p.cursor
+}
 
 // A short list is indistinguishable from an array until the matching ']'.
 priv fn destructuring(p: Parser) -> bool {
@@ -26,30 +42,41 @@ priv fn targets(mut p: Parser, prefix: str, mut items: Vec<Target>) -> bool fail
     let base = items.len()
     while !accept(mut p, end) {
         let line = row(p)
-        if !keyed && accept(mut p, ",") { index += 1; continue }
+        if accept(mut p, ",") {
+            if keyed { emit(mut p, start, ["declaration_error", "Cannot use empty array entries in keyed array assignment"]) }
+            index += 1
+            continue
+        }
         if accept(mut p, "...") { emit(mut p, line, ["declaration_error", "Spread operator is not supported in assignments"]) }
-        let explicit = p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "=>"
-        if index == 0 { keyed = explicit }
-        if explicit != keyed { fail std.Malformed { at: line } }
-        let key = if explicit {
-            let name = key_operand(mut p)?
-            expect(mut p, "=>")?
-            name
-        } else { "i$index" }
-        let suffix = "$prefix/$key"
+        let boundary = list_boundary(p)
+        let explicit = p.tokens[boundary].text == "=>"
+        if items.len() == base {
+            if index > 0 && explicit { emit(mut p, line, ["declaration_error", "Cannot use empty array entries in keyed array assignment"]) }
+            keyed = explicit
+            start = line
+        }
+        if explicit != keyed { emit(mut p, start, ["declaration_error", "Cannot mix keyed and unkeyed array entries in assignments"]) }
+        let key = p.cursor
+        if explicit { p.cursor = boundary+1 }
+        let first = p.cursor
         if peek(p) == "list" || peek(p) == "[" {
-            if targets(mut p, suffix, mut items)? { references = true }
+            if (peek(p) == "list") != (end == ")") { emit(mut p, line, ["declaration_error", "Cannot mix [] and list()"]) }
+            // Read the parent once, even when multiple children need it.
+            let parent = temporary(mut p)
+            let at = items.len()
+            items.push(Target { parent: prefix.clone(), index, key, start: first, end: first, nested: parent.clone(), reference: false })
+            if targets(mut p, parent, mut items)? { items[at].reference = true; references = true }
         } else {
             let reference = accept(mut p, "&")
             if bare_globals(p) {
                 if reference { emit(mut p, line, ["declaration_error", "Cannot assign reference to non referenceable value"]) }
                 else { reject_globals_write(mut p, line) }
             }
-            let path = path_of(mut p)?
-            reject_nullsafe(mut p, line, path, "Assignments can only happen to writable values")?
-            if path == "this" { emit(mut p, line, ["declaration_error", "Cannot re-assign $$this"]) }
+            let stop = if explicit { list_boundary(p) } else { boundary }
+            if stop <= p.cursor { fail std.Malformed { at: line } }
+            p.cursor = stop
             if reference { references = true }
-            items.push(Target { path: move path, suffix: move suffix, reference })
+            items.push(Target { parent: prefix.clone(), index, key, start: first, end: stop, nested: "", reference })
         }
         index += 1
         if !accept(mut p, ",") { expect(mut p, end)?; break }
@@ -58,31 +85,98 @@ priv fn targets(mut p: Parser, prefix: str, mut items: Vec<Target>) -> bool fail
     references
 }
 
-priv fn unpack_into(mut p: Parser, line: u64, items: Vec<Target>, src: str) {
+priv fn unpack_into(mut p: Parser, line: u64, items: Vec<Target>, src: str) fails { std.Malformed } {
+    let resume = p.cursor
     for item in items {
-        let path = "$src${item.suffix}"
-        if item.reference { emit(mut p, line, ["ref", item.path.clone(), move path]) }
+        let key = if item.key == item.start { "i${item.index}" } else {
+            p.cursor = item.key
+            let value = computed_key(mut p)?
+            expect(mut p, "=>")?
+            move value
+        }
+        let path = if item.parent.is_empty() { "$src/$key" } else { "${item.parent}/$key" }
+        p.cursor = item.start
+        let at = row(p)
+        let before = p.code.len()
+        let dst = if !item.nested.is_empty() { item.nested.clone() } else {
+            if item.reference { expect(mut p, "&")? }
+            let target = if !is_variable(p) && !static_access(p) {
+                let array = peek(p) == "array"
+                let _ = expression(mut p)?
+                let message = if array { "Cannot assign to array(), use [] instead" } else { "Assignments can only happen to writable values" }
+                emit(mut p, row(p), ["declaration_error", move message])
+                temporary(mut p)
+            } else if bare_globals(p) { name_of(mut p)? } else { reference_path(mut p, at)? }
+            reject_nullsafe(mut p, at, target, "Assignments can only happen to writable values")?
+            if target == "this" { emit(mut p, at, ["declaration_error", "Cannot re-assign $$this"]) }
+            if p.cursor != item.end { fail std.Malformed { at } }
+            move target
+        }
+        // Binding the fetch temporary would leave the symbol or property
+        // attached to its old cell. Commit the write through its own setter.
+        if dst.starts_with("@") && !dst.contains("/") && p.code.len() > before {
+            let op = p.code[p.code.len()-1].words[0]
+            if op == "static_access" || op == "symbol" || op == "global_symbol" {
+                let field = op == "static_access"
+                let store = p.code.pop() catch { _ => fail std.Malformed { at } }
+                let mode: u64 = if field { 3 } else { 1 }
+                store.words[mode] = if item.reference { "bind" } else { "write" }
+                if field && !item.reference { store.words.push("") }
+                if item.reference { emit(mut p, line, ["ref", move dst, move path]) }
+                else { emit(mut p, line, ["list_item", move path, move dst]) }
+                p.code.push(move store)
+                continue
+            }
+        }
+        if item.reference { emit(mut p, line, ["ref", move dst, move path]) }
         else {
             let value = temporary(mut p)
-            emit(mut p, line, ["list_item", value.clone(), move path])
-            emit(mut p, line, ["copy", item.path.clone(), move value])
+            emit(mut p, line, ["list_item", move path, value.clone()])
+            emit(mut p, line, ["copy", move dst, move value])
         }
     }
+    p.cursor = resume
 }
 
 priv fn unpack_expr(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
     let items: Vec<Target> = []
     let refs = targets(mut p, "", mut items)?
-    expect(mut p, "=")?
+    if !accept(mut p, "=") {
+        if peek(p) == "]" { emit(mut p, line, ["declaration_error", "Cannot use list() as standalone expression"]) }
+        else {
+            let token = peek(p).to_owned()
+            emit(mut p, row(p), ["parse_error", "syntax error, unexpected token \"$token\", expecting \"=\""])
+        }
+        return temporary(mut p)
+    }
+    let begin = p.code.len()
     let rhs = assignment_expr(mut p)?
     if refs && nullsafe_result(p.code, p.code.len(), rhs) {
         emit(mut p, line, ["declaration_error", "Cannot take reference of a nullsafe chain"])
+    } else if refs && p.code.len() > begin {
+        let first = p.code[begin].words
+        if (first[0] == "array" || first[0] == "set" || first[0] == "lookup_const") && first[1] == rhs {
+            emit(mut p, line, ["declaration_error", "Cannot assign reference to non referenceable value"])
+        }
     }
     let src = temporary(mut p)
     // Snapshot before writing any target, even when the first target aliases
     // the entire RHS. Reference targets instead need the original storage.
-    emit(mut p, line, [if refs { "ref" } else { "copy" }, src.clone(), move rhs])
-    unpack_into(mut p, line, items, src)
+    if refs && call_result(p.code, p.code.len(), rhs) {
+        emit(mut p, line, ["ref", src.clone(), move rhs, "list_call"])
+    } else {
+        if refs && p.code.len() > begin {
+            let last = p.code.len()-1
+            let w = p.code[last].words.clone()
+            if w[0] == "static_access" && w[3] == "read" && w[4] == rhs { p.code[last].words[3] = "reference" }
+            if w[0] == "dimension" && w[2] == rhs && w.len() == 3 {
+                let _ = p.code.pop() catch { _ => fail std.Malformed { at: line } }
+                rhs = w[1].clone()
+            }
+        }
+        emit(mut p, line, [if refs { "ref" } else { "copy" }, src.clone(), move rhs])
+    }
+    unpack_into(mut p, line, items, src)?
     src
 }

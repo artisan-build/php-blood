@@ -38,7 +38,7 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
         let owner = h.tables[id].lineage[0].clone()
         if spl_array(owner) || owner == "WeakMap" {
             if owner == "WeakMap" && parts[1] == "+" { out.fatal = "Error: Cannot append to WeakMap"; return pc }
-            let op = if argument { "ref" } else { w[0].clone() }
+            let op = if argument { "ref" } else if w[0] == "list_item" { "dimension" } else { w[0].clone() }
             let key = if parts[1] == "+" { Value.Null } else { raw_key(h, parts[1], mut out) }
             let value = if op == "copy" { read_value(h, w[2], mut out) } else { Value.Null }
             let cell = storage_offset(mut h, id, op, move key, move value, mut out)
@@ -78,7 +78,15 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
         if !out.fatal.is_empty() { return pc }
         return hook_frame(mut h, code, if argument { pc+1 } else { pc }, target, .Object(id), owner, .Store, move args, mut out)
     }
-    if w[0] == "dimension" {
+    if w[0] == "list_item" {
+        let source = h.cells[root].value
+        let value = if source is .Array(_) { read_value(h, w[1], mut out) }
+        else {
+            if source != Value.Null { diagnose(mut out, "Warning: Cannot use ${type_name(source)} as array") }
+            Value.Null
+        }
+        write_slot(mut h, w[2], move value, mut out)
+    } else if w[0] == "dimension" {
         if argument {
             execute(mut h, ["ref", code[pc+1].words[1].clone(), w[1].clone()], mut out)
             return pc+2
