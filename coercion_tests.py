@@ -523,6 +523,14 @@ if __name__ == '__main__':
             var_dump(ucwords(separators:$sep,string:"aaaa abcdaef\0b"));
         }
         var_dump(ucwords('', '..'),array_map(ucfirst(...),['abc','bcd']));''')
+    diagnostics('slash handling over the entire byte range', br'''<?php
+        $s=implode('',array_map(chr(...),range(0,255)));
+        var_dump(addslashes($s),stripslashes(addslashes($s)),quotemeta($s));
+        $escaped=addcslashes(characters:"\0..\xff",string:$s);
+        var_dump($escaped,stripcslashes($escaped),stripcslashes(addcslashes('n','n')));
+        foreach(['a\\','\X41','\xFz','\400\777\08\0','\x','\e\a\b\f\n\r\t\v'] as $x) {
+            var_dump(stripslashes($x),stripcslashes($x));
+        }''')
     diagnostics('byte transforms', br'''<?php
         foreach (['',"a\0\xffbc",'abcdef'] as $s) {
             foreach ([1,2,3,PHP_INT_MAX] as $width) {

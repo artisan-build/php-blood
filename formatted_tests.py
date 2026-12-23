@@ -132,6 +132,8 @@ if __name__ == '__main__':
                          'strings/str_split_variation3', 'strings/strrev_variation1',
                          'strings/strrev_variation2', 'strings/strrev_variation3',
                          'strings/lcfirst', 'strings/ucfirst', 'strings/ucwords_variation5',
+                         'strings/addcslashes_001', 'strings/addcslashes_003', 'strings/addcslashes_005',
+                         'strings/addslashes_variation2', 'strings/stripslashes_basic', 'strings/stripslashes_variation2',
                          'strings/sprintf_f_2', 'strings/vprintf_variation15_64bit'],
             'spl': ['ArrayObject/array_001', 'ArrayObject/array_002', 'ArrayObject/array_010',
                     'ArrayObject/array_015', 'ArrayObject/arrayObject_exchangeArray_basic1'],
