@@ -176,6 +176,10 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    for call in ['array_pad([],PHP_INT_MIN,0)', 'array_pad([1],3)', 'array_fill(1,-1,0)',
+                 'array_fill(PHP_INT_MAX,2,0)', 'array_fill("a",4,2)', 'array_change_key_case([],[])']:
+        diagnostics(call, ('<?php '+call+';').encode(), 255)
+    diagnostics('fractional lengths', b'<?php var_dump(array_pad([1],2.5,null),array_fill(1,1.2,2));')
     for call in ['array_combine([1],[])', 'array_combine([],3)', 'array_fill_keys(1,2)',
                  'array_count_values(1)', 'array_flip()', 'array_combine([new stdClass],[1])']:
         diagnostics(call, ('<?php '+call+';').encode(), 255)

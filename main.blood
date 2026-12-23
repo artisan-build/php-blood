@@ -148,9 +148,10 @@ priv fn destination(mut h: Heap, path: str, mode: WriteMode, mut out: Output) ->
             return .None
         }
         let id = writable(mut h, parent)
-        let next = h.tables[id].next
         let key = if parts[i] == "+" {
-            Value.Int(if next == std.i64.MIN { 0 } else { next })
+            let append = append_key(h.tables[id], mut out)
+            if !out.fatal.is_empty() { return .None }
+            move append
         } else if removing && parts[i] == "n" {
             Value.Binary([])
         } else { key_of(h, parts[i], mut out) }
@@ -328,7 +329,7 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         let src = read_value(h, words[2], mut out)
         let dst = h.vars[variable(path)]
         if op == "union" && src is .Array(a) && h.cells[dst].value is .Array(_) {
-            combine(mut h, dst, a, op)
+            combine(mut h, dst, a, op, mut out)
             return
         }
         let value = arithmetic(h, op, h.cells[dst].value, src, mut out)
@@ -339,7 +340,7 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         let src = read_value(h, words[2], mut out)
         let dst = h.vars[variable(path)]
         if src is .Array(a) && h.cells[dst].value is .Array(_) {
-            combine(mut h, dst, a, op)
+            combine(mut h, dst, a, op, mut out)
         } else { out.unsupported = true }
         return
     }
@@ -357,23 +358,6 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
             }
         },
         "array" => Value.Array(allocate(mut h)),
-        "array_fill" => {
-            let .Int(first) = read_value(h, words[2], mut out) else { out.unsupported = true; return }
-            let .Int(count) = read_value(h, words[3], mut out) else { out.unsupported = true; return }
-            let item = read_value(h, words[4], mut out)
-            if count < 0 { out.fatal = "ValueError: array_fill(): Argument #2 ($$count) must be greater than or equal to 0"; return }
-            if count > 2147483647 { out.fatal = "ValueError: array_fill(): Argument #2 ($$count) is too large"; return }
-            if count > 0 && first > std.i64.MAX-(count-1) { out.fatal = "Error: Cannot add element to the array as the next element is already occupied"; return }
-            if count > 65536 { out.unsupported = true; return }
-            let id = allocate(mut h)
-            if first != 0 { h.tables[id].packed_capacity = 0 }
-            for i in 0..count.to_u64() {
-                let cell = create(mut h, item.clone())
-                if first == 0 { append_dense(mut h, id, cell) }
-                else { insert(mut h, id, .Int(first+i.to_i64()), cell) }
-            }
-            Value.Array(id)
-        },
         "range" => range_result(mut h, words, mut out),
         "gettype" => {
             let value = read_value(h, words[2], mut out)

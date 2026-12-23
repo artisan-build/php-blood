@@ -8,6 +8,7 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+array_literal_next_element_error
 generators/yield_precedence type_coercion/type_casts/cast_to_void_destructor
 type_declarations/scalar_strict_declaration_placement_004 type_declarations/scalar_strict_declaration_placement_005
 jump/jump01 jump/jump02 jump/jump03 jump/jump04 jump/jump05 jump/jump11
@@ -580,6 +581,9 @@ if __name__ == '__main__':
     standard = root.parents[1] / 'ext/standard/tests'
     cases = '''
         array/array_combine
+        array/array_fill array/array_fill_error array/array_fill_variation6
+        array/array_pad array/array_pad_too_large_padding
+        array/array_change_key_case array/array_change_key_case_variation
         array/array_diff_assoc array/array_diff_key2 array/array_diff_key_basic
         array/array_diff_key_variation4 array/array_diff_key_variation6 array/array_diff_key_variation8
         array/array_intersect_key_basic array/array_intersect_key_variation4
@@ -785,6 +789,17 @@ if __name__ == '__main__':
     compare_source('invalid spread skips later expressions', b'''<?php
         function later(){echo 'bad';return [];} function f(...$a){echo 'bad';}
         try{f(...true,...later());}catch(TypeError $e){echo $e->getMessage();}''')
+    compare_source('padding changes numeric keys only when it grows the array', b'''<?php
+        $v=1;$a=[8=>&$v,'x'=>2,-7=>3];$pad=array_pad(...);
+        foreach([-5,-3,0,3,5] as $n){$b=$pad($a,$n,[4]);$v++;$b[]=9;var_dump($b);}
+        var_dump(array_fill(value:10,count:'2',start_index:-3));''')
+    compare_source('case conversion keeps first position and last reference', br'''<?php
+        $v=3;$a=['A'=>1,4=>2,'a'=>&$v,"Z\0\xff"=>4];
+        $b=array_change_key_case(case:-1,array:$a);$v=5;var_dump($b,array_change_key_case($a,CASE_LOWER));''')
+    compare_source('last numeric slot can be reused but not overwritten by append', b'''<?php
+        $a=[PHP_INT_MAX-1=>1];$a[]=2;try{$a[]=3;}catch(Error $e){echo $e->getMessage();}
+        unset($a[PHP_INT_MAX]);$a[]=4;var_dump($a);
+        try{var_dump([PHP_INT_MAX-1=>0,...[1,2]]);}catch(Error $e){echo $e->getMessage();}''')
     compare_source('array_fill shares objects and separates arrays', b'''<?php
         $a=array_fill(-2,3,[1]);$a[-1][0]=9;$a[]=2;var_dump($a,array_fill(7,0,null));
         $b=array_fill(3,2,new stdClass);$b[3]->x=9;var_dump($b);

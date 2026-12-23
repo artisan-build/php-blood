@@ -5,12 +5,13 @@ priv fn string_window(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
-    array_set(op) || rekeys_array(op) || string_window(op) || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
+    array_set(op) || rekeys_array(op) || string_window(op) || op == "array_fill" || op == "array_pad" || op == "array_change_key_case" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
 }
 
 priv fn window_required(op: str) -> u64 {
     if op == "array_merge" { return 0 }
-    if op == "array_flip" || op == "array_count_values" { return 1 }
+    if op == "array_fill" || op == "array_pad" { return 3 }
+    if op == "array_flip" || op == "array_count_values" || op == "array_change_key_case" { return 1 }
     if byte_transform(op) && op != "str_repeat" { return 1 }
     if array_set(op) || op == "implode" || op == "join" || op == "array_keys" || op == "array_values" || op == "array_reverse" { 1 } else { 2 }
 }
@@ -36,6 +37,9 @@ priv fn window_labels(op: str) -> Vec<str> {
         "array_keys" => ["array", "filter_value", "strict"],
         "array_combine" => ["keys", "values"],
         "array_fill_keys" => ["keys", "value"],
+        "array_fill" => ["start_index", "count", "value"],
+        "array_pad" => ["array", "length", "value"],
+        "array_change_key_case" => ["array", "case"],
         "array_reverse" => ["array", "preserve_keys"],
         _ => ["array"],
     }
@@ -132,7 +136,7 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
     let required = window_required(op)
     let argc = args.len()
     if argc < required || argc > labels.len() {
-        let expected = if labels.len() == 1 { "exactly 1 argument" } else if labels.len() == required { "exactly 2 arguments" } else if argc > labels.len() { "at most ${labels.len()} arguments" }
+        let expected = if labels.len() == 1 { "exactly 1 argument" } else if labels.len() == required { "exactly $required arguments" } else if argc > labels.len() { "at most ${labels.len()} arguments" }
             else if required == 1 { "at least 1 argument" } else { "at least 2 arguments" }
         out.fatal = "ArgumentCountError: $op() expects $expected, $argc given"
         return .Null
@@ -158,7 +162,7 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
         let raw = args[i]
         let hint = match label {
             "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" | "characters" => "string", "filter_value" | "value" => "mixed", "offset" | "limit" => "int",
-            "times" => "int", "length" => if chunk || byte_transform(op) { "int" } else { "?int" }, _ => "bool",
+            "times" | "start_index" | "case" | "count" => "int", "length" => if chunk || op == "array_pad" || byte_transform(op) { "int" } else { "?int" }, _ => "bool",
         }
         if hint == "string" && !h.strict && raw is .Object(id) && inherits(h.tables[id], "Stringable") {
             pending = i
@@ -178,6 +182,8 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
     if op == "explode" { return explode_bytes(mut h, args, mut out) }
     if byte_transform(op) { return transform_bytes(mut h, op, args, mut out) }
     if rekeys_array(op) { return rekey_array(mut h, op, args, mut join, mut out) }
+    if op == "array_fill" || op == "array_pad" { return fill_array(mut h, args, mut out) }
+    if op == "array_change_key_case" { return change_key_case(mut h, args, mut out) }
     let size = match args[0] {
         .Array(id) => live_count(h.tables[id]),
         .Binary(bytes) => bytes.len().to_i64(),
