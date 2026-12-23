@@ -541,3 +541,7 @@ var_dump(implode([1, 2], null));        // TypeError
 ## A broken trim range still removes periods
 
 `trim('.za.X.az.', 'z..a')` warns that ranges must increase, then returns `X`. PHP already accepted the `z`. When [the mask parser](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/string.c#L475-L515) rejects the range, it consumes just the first period. The second becomes a literal, and `a` joins the mask too. A parser that rejects the entire range or silently swaps the endpoints would give a different result. Kin checks both the returned bytes and the warning.
+
+## Naming the second argument changes the first in a trace
+
+Give `trim` an integer and an object whose `__toString()` throws. The trace for `trim(123, $x)` shows `trim(123, Object(X))`. Name the second argument `characters: $x` and the trace shows `trim('123', Object(X))`. The [two-argument shortcut](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/string.c#L660-L678) converts into temporary storage, while the ordinary call replaces its own argument. Kin keeps the caller's values separate from the converted inputs and resumes after each method returns. A diagnostic from an earlier conversion must appear only once.
