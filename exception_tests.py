@@ -27,6 +27,16 @@ def transfers():
 
 
 if __name__ == '__main__':
+    diagnostics('exception arguments freeze scalars but keep object identity', b'''<?php
+        function capture(&$n,$o){$n++;$e=new Exception;$n++;$o->x++;return $e;}
+        $n=2;$o=new stdClass;$o->x=5;$e=capture($n,$o);$trace=$e->getTrace();
+        $trace[0]['args'][0]=12;var_dump($n,$e->getTrace(),$e->getTraceAsString());''')
+    diagnostics('trace depth, receiver and argument flags', b'''<?php
+        class C {function f($v){var_dump(debug_backtrace(),debug_backtrace(0,1),
+            debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS|DEBUG_BACKTRACE_PROVIDE_OBJECT),
+            debug_backtrace(0,-1));debug_print_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS,1);}}
+        function run(){$c=new C;$c->f(42);}run();''')
+    diagnostics('trace options reject arrays', b'<?php debug_backtrace([]);', 255)
     diagnostics('a literal fails at the reference call, after prior output',
                 b'<?php $a = [1]; var_dump($a);\nfunction f(&$x) {} f(3);', 255)
     diagnostics('bare break stops the script before var_dump', b'<?php $a = [1]; var_dump($a);\nbreak;', 255)

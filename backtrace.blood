@@ -1,0 +1,166 @@
+namespace php_blood
+
+// Trace arguments snapshot the current parameter values, not their reference
+// cells. Objects keep their identity and nested arrays still separate on write.
+priv fn trace_args_array(mut h: Heap, code: Vec<Instruction>, index: u64) -> u64 {
+    let args = allocate(mut h)
+    for j in 0..h.frames[index].argc {
+        let c = argument_cell(h, code, index, j)
+        let value = if c == 0 { Value.Null } else { h.cells[c].value.clone() }
+        let copy = create(mut h, move value)
+        append_dense(mut h, args, copy)
+    }
+    let header = code[h.frames[index].target].words
+    if variadic(header) {
+        let slot = (header.len()-4)/3-1
+        let c = if index+1 == h.frames.len() { h.vars[slot] } else { h.frames[index+1].vars[slot] }
+        if h.cells[c].value is .Array(rest) {
+            for j in 0..h.tables[rest].entries.len() {
+                let entry = h.tables[rest].entries[j].clone()
+                if entry.cell == 0 || !(entry.key is .Binary(_)) { continue }
+                let value = h.cells[entry.cell].value.clone()
+                let item = create(mut h, move value)
+                insert(mut h, args, entry.key.clone(), item)
+            }
+        }
+    }
+    args
+}
+
+priv fn trace_row(mut h: Heap, dst: u64, line: u64, name: str, scope: str, receiver: u64, options: i64) -> u64 {
+    let row = allocate(mut h)
+    let cell = create(mut h, .Array(row))
+    append_dense(mut h, dst, cell)
+    if line != 0 {
+        debug_item(mut h, row, "file", .Binary(std.bytes.of_str("Standard input code")))
+        debug_item(mut h, row, "line", .Int(line.to_i64()))
+    }
+    debug_item(mut h, row, "function", .Binary(std.bytes.of_str(name)))
+    if !scope.is_empty() {
+        debug_item(mut h, row, "class", .Binary(std.bytes.of_str(scope)))
+        if receiver != 0 && (options & 1) != 0 {
+            let object = h.cells[receiver].value.clone()
+            debug_item(mut h, row, "object", move object)
+        }
+        debug_item(mut h, row, "type", .Binary(std.bytes.of_str(if receiver == 0 { "::" } else { "->" })))
+    }
+    row
+}
+
+priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i64) -> u64 {
+    let dst = allocate(mut h)
+    let depth = h.frames.len()
+    for i in 0..depth {
+        if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
+        let index = depth-i-1
+        let caller = h.frames[index].caller
+        let header = code[h.frames[index].target].words
+        let mapping = caller < code.len() && code[caller].words[0] == "callable" && array_callback(code[caller].words[1])
+        let column = if caller < code.len() {
+            let w = code[caller].words
+            w[0] == "export_fields" || w[0] == "column_key" || (w[0] == "isset" && w.len() == 4 && w[3] == "array_column") ||
+                (w[0] == "fetch" && w.len() == 5 && w[4] == "array_column")
+        } else { false }
+        let properties = caller < code.len() && code[caller].words[0] == "get_object_vars"
+        let bound = caller < code.len() && code[caller].words[0] == "invoke" && code[caller].words[1] == "call" && header[0] == "lambda"
+        let at = h.frames[index].line
+        let line = if h.frames[index].resume is .Warning(notice) { notice.line }
+            else if mapping || caller >= code.len() || column || properties || bound || h.frames[index].resume is .BuiltinArgument(_) { 0 } else { at }
+        let scope = h.frames[index].scope.clone()
+        let name = if header[0] == "method" || header[0] == "static_method" || header[0] == "hook" {
+            let parts = header[1].split("::")
+            scope = parts[0].clone()
+            header[1][scope.len()+2..].clone()
+        } else { header[1].clone() }
+        let receiver = if index+1 == depth { h.vars[26] } else { h.frames[index+1].vars[26] }
+        let row = trace_row(mut h, dst, line, name, scope, receiver, options)
+        if (options & 2) == 0 {
+            let args = trace_args_array(mut h, code, index)
+            debug_item(mut h, row, "args", .Array(args))
+        }
+        if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
+        let values: Vec<Value> = []
+        let outer = if mapping {
+            let slot = variable(code[caller-1].words[1])
+            if h.cells[h.frames[index].vars[slot]].value is .Array(inputs) {
+                for j in 0..h.tables[inputs].entries.len() { values.push(detail(h, inputs, j)) }
+            }
+            trace_row(mut h, dst, at, code[caller].words[1], "", 0, options)
+        } else if properties || column {
+            let origin = if properties { caller } else { code[caller].target }
+            let words = code[origin].words
+            let end = if properties { 3 } else { words.len() }
+            for j in 2..end { values.push(h.cells[h.frames[index].vars[variable(words[j])]].value.clone()) }
+            trace_row(mut h, dst, at, words[0], "", 0, options)
+        } else if bound {
+            let words = code[caller].words
+            let closure = h.frames[index].vars[variable(words[3])]
+            values.push(h.cells[h.frames[index].vars[variable(words[4])]].value.clone())
+            for j in 0..h.frames[index].argc { values.push(h.cells[argument_cell(h, code, index, j)].value.clone()) }
+            trace_row(mut h, dst, at, "call", "Closure", closure, options)
+        } else if h.frames[index].resume is .BuiltinArgument(call) {
+            values = call.trace.clone()
+            let op = call.op.clone()
+            trace_row(mut h, dst, at, op, "", 0, options)
+        } else { continue }
+        if (options & 2) == 0 {
+            let args = allocate(mut h)
+            for value in values {
+                let item = create(mut h, if value == Value.Undefined { Value.Null } else { value.clone() })
+                append_dense(mut h, args, item)
+            }
+            debug_item(mut h, outer, "args", .Array(args))
+        }
+    }
+    dst
+}
+
+priv fn render_trace(h: Heap, dst: u64, first: u64) -> str {
+    let text = std.bytes.Bytes.new()
+    for i in 0..h.tables[dst].entries.len() {
+        let .Array(row) = detail(h, dst, i) else { assert false; return "" }
+        let site = "[internal function]"
+        let name = ""
+        let owner = ""
+        let args = ""
+        for entry in h.tables[row].entries {
+            let value = h.cells[entry.cell].value
+            match binary_text(entry.key) {
+                "line" => if value is .Int(n) { site = "Standard input code($n)" },
+                "function" => { name = binary_text(value) },
+                "class" | "type" => { owner.push(binary_text(value)) },
+                "args" => if value is .Array(id) { args = trace_arguments(h, id) },
+                _ => {},
+            }
+        }
+        text.push_str("#${first+i} $site: $owner$name($args)\n")
+    }
+    text.to_str() ?? ""
+}
+
+priv fn debug_trace(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> Value {
+    let print = w[0] == "debug_print_backtrace"
+    let options: i64 = if print { 0 } else { 1 }
+    let limit: i64 = 0
+    if w.len() > 4 { out.fatal = "ArgumentCountError: ${w[0]}() expects at most 2 arguments, ${w.len()-2} given"; return .Null }
+    for i in 2..w.len() {
+        let value = read_value(h, w[i], mut out)
+        let label = if i == 2 { "options" } else { "limit" }
+        let strict = h.strict
+        let parsed = if value == Value.Null && !strict {
+            diagnose(mut out, "Deprecated: ${w[0]}(): Passing null to parameter #${i-1} ($$$label) of type int is deprecated")
+            Value.Int(0)
+        } else { declared_value(mut h, value, "int", strict, mut out) }
+        let .Int(n) = parsed else {
+            out.fatal = "TypeError: ${w[0]}(): Argument #${i-1} ($$$label) must be of type int, ${given_type(h, value)} given"
+            return .Null
+        }
+        if i == 2 { options = n } else { limit = n }
+    }
+    let frames = trace_array(mut h, code, options, limit)
+    if !print { return .Array(frames) }
+    let root = create(mut h, .Array(frames))
+    out.data.push_str(render_trace(h, frames, 0))
+    release(mut h, root)
+    .Null
+}

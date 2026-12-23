@@ -18,9 +18,8 @@ priv fn debug_param(mut h: Heap, table: u64, name: str, required: bool) {
 
 // Build a transient view just like __debugInfo. Reading a static before the
 // first call must show the initializer without executing the closure body.
-priv fn display_closure(mut h: Heap, code: Vec<Instruction>, id: u64, b: Binding, verbose: bool, mut text: std.bytes.Bytes, mut out: Output) {
+priv fn closure_view(mut h: Heap, code: Vec<Instruction>, id: u64, b: Binding, mut out: Output) -> u64 {
     let view_id = allocate(mut h)
-    let root = create(mut h, .Array(view_id))
     let name = closure_name(code, b)
     debug_item(mut h, view_id, if b.literal { "name" } else { "function" }, .Binary(std.bytes.of_str(name)))
     let vars = allocate(mut h)
@@ -102,7 +101,5 @@ priv fn display_closure(mut h: Heap, code: Vec<Instruction>, id: u64, b: Binding
     if !h.tables[vars].entries.is_empty() { debug_item(mut h, view_id, "static", .Array(vars)) }
     if b.receiver != Value.Null { debug_item(mut h, view_id, "this", b.receiver.clone()) }
     if !h.tables[params].entries.is_empty() { debug_item(mut h, view_id, "parameter", .Array(params)) }
-    let seen: Vec<u64> = []
-    display_object(h, id, view_id, "", mut seen, mut text, verbose)
-    release(mut h, root)
+    view_id
 }

@@ -84,9 +84,9 @@ priv fn binary_text(v: Value) -> str {
 
 priv fn exception_fields(mut h: Heap, id: u64, code: Vec<Instruction>, line: u64) {
     let owner = if inherits(h.tables[id], "Exception") { "Exception" } else { "Error" }
-    let trace = stack_trace(h, code)
+    let trace = trace_array(mut h, code, 0, 0)
     let names: Vec<str> = ["message", "code", "previous", "line", "file", "trace", "severity"]
-    let defaults: Vec<Value> = [.Binary([]), .Int(0), .Null, .Int(line.to_i64()), .Binary(std.bytes.of_str("Standard input code")), .Binary(std.bytes.of_str(trace)), .Int(1)]
+    let defaults: Vec<Value> = [.Binary([]), .Int(0), .Null, .Int(line.to_i64()), .Binary(std.bytes.of_str("Standard input code")), .Array(trace), .Int(1)]
     for i in 0..names.len() {
         let access = if i == 2 || i == 5 { "private" } else { "protected" }
         add_field(mut h, id, Field { name: names[i].clone(), owner: owner.clone(), access, hint: "", locked: false, setter: "", hooks: no_hooks() }, defaults[i].clone())
@@ -100,6 +100,12 @@ priv fn detail(h: Heap, id: u64, index: u64) -> Value {
 priv fn set_detail(mut h: Heap, id: u64, index: u64, move value: Value) {
     let cell = h.tables[id].entries[index].cell
     assign(mut h, cell, move value)
+}
+
+priv fn exception_trace(h: Heap, id: u64) -> str {
+    let trace = detail(h, id, 5)
+    if trace is .Array(frames) { return "${render_trace(h, frames, 0)}#${h.tables[frames].entries.len()} {main}" }
+    binary_text(trace)
 }
 
 priv fn exception_text(h: Heap, id: u64) -> str {
@@ -117,7 +123,7 @@ priv fn exception_text(h: Heap, id: u64) -> str {
         let suffix = if message.is_empty() { "" } else { ": $message" }
         let .Int(line) = detail(h, current, 3) else { break }
         let file = binary_text(detail(h, current, 4))
-        let trace = binary_text(detail(h, current, 5))
+        let trace = exception_trace(h, current)
         if !text.is_empty() { text = "\n\nNext $text" }
         text = "$name$suffix in $file:$line\nStack trace:\n$trace$text"
         let .Object(prev) = detail(h, current, 2) else { break }
@@ -155,12 +161,14 @@ priv fn exception_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
     }
     let index: u64 = match method {
         "getmessage" => 0, "getcode" => 1, "getprevious" => 2, "getline" => 3,
-        "getfile" => 4, "gettraceasstring" => 5, "getseverity" => 6, "__tostring" => 7,
+        "getfile" => 4, "gettrace" => 5, "getseverity" => 6, "__tostring" => 7, "gettraceasstring" => 8,
         _ => return false,
     }
     if index == 6 && !inherits(h.tables[id], "ErrorException") { return false }
     out.fatal = ""
-    let value = if index == 7 { Value.Binary(std.bytes.of_str(exception_text(h, id))) } else { detail(h, id, index) }
+    let value = if index == 7 { Value.Binary(std.bytes.of_str(exception_text(h, id))) }
+        else if index == 8 { Value.Binary(std.bytes.of_str(exception_trace(h, id))) } else { detail(h, id, index) }
+    if index == 5 && !(value is .Array(_)) { out.unsupported = true; return true }
     write_slot(mut h, w[2], move value, mut out)
     true
 }
