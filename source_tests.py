@@ -644,9 +644,11 @@ if __name__ == '__main__':
         general_functions/print_r_bools general_functions/print_r_null
         strings/str_ireplace strings/str_replace_array_refs2
         strings/printf_basic1 strings/printf_basic2 strings/printf_basic4 strings/printf_basic5
-        strings/printf_basic9 strings/printf_error
+        strings/printf_basic3 strings/printf_basic6 strings/printf_basic9 strings/printf_error strings/sprintf_star
         strings/vprintf_basic1 strings/vprintf_basic2 strings/vprintf_basic4 strings/vprintf_basic5
-        strings/vprintf_basic8 strings/vprintf_basic9
+        strings/vprintf_basic3 strings/vprintf_basic6 strings/vprintf_basic8 strings/vprintf_basic9
+        strings/vprintf_variation5 strings/vprintf_variation6 strings/vprintf_variation17
+        strings/vprintf_variation18 strings/vprintf_variation19_64bit
         strings/vprintf_basic7_64bit strings/vprintf_variation4_64bit strings/vprintf_variation11_64bit
         strings/vprintf_variation12_64bit strings/vprintf_variation13_64bit strings/vprintf_variation14_64bit
         strings/vprintf_variation16_64bit
