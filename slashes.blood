@@ -1,0 +1,57 @@
+namespace php_blood
+
+priv fn add_slashes(text: Vec<u8>, mask: Vec<bool>, c_style: bool, mut out: Output) -> Value {
+    let result: Vec<u8> = []
+    for b in text {
+        if result.len() >= 1048576 { out.unsupported = true; return .Null }
+        if !mask[b.to_u64()] { result.push(b); continue }
+        result.push('\\')
+        if !c_style {
+            result.push(if b == 0 { '0' } else { b })
+        } else if b >= 7 && b <= 13 {
+            result.push("abtnvfr".byte(b.to_u64()-7))
+        } else if b < 32 || b >= 127 {
+            result.push('0'+b/64)
+            result.push('0'+(b/8)%8)
+            result.push('0'+b%8)
+        } else { result.push(b) }
+    }
+    if result.len() > 1048576 { out.unsupported = true; return .Null }
+    .Binary(move result)
+}
+
+// Unlike a double-quoted PHP literal, stripcslashes drops unknown escape
+// prefixes, accepts lowercase x only and wraps octal overflow silently.
+priv fn strip_slashes(text: Vec<u8>, c_style: bool) -> Value {
+    let result: Vec<u8> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text[i]
+        i += 1
+        if b != '\\' { result.push(b); continue }
+        if i == text.len() {
+            if c_style { result.push(b) }
+            break
+        }
+        let c = text[i]
+        i += 1
+        if !c_style { result.push(if c == '0' { 0 } else { c }); continue }
+        if c == 'x' && i < text.len() && hex_value(text[i]) < 16 {
+            let n = hex_value(text[i])
+            i += 1
+            if i < text.len() && hex_value(text[i]) < 16 { n = n*16+hex_value(text[i]); i += 1 }
+            result.push(n.to_u8())
+        } else if c >= '0' && c <= '7' {
+            let n = hex_value(c)
+            let end = i+2
+            while i < end && i < text.len() && hex_value(text[i]) < 8 { n = n*8+hex_value(text[i]); i += 1 }
+            result.push((n & 255).to_u8())
+        } else {
+            let value: u8 = match c {
+                'a' => 7, 'b' => 8, 't' => 9, 'n' => 10, 'v' => 11, 'f' => 12, 'r' => 13, _ => c,
+            }
+            result.push(value)
+        }
+    }
+    .Binary(move result)
+}

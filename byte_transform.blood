@@ -2,7 +2,8 @@ namespace php_blood
 
 priv fn byte_transform(op: str) -> bool {
     op == "str_split" || op == "chunk_split" || op == "strrev" || op == "str_repeat" || op == "str_pad" || trimming(op) ||
-        op == "lcfirst" || op == "ucfirst" || op == "ucwords" || op == "str_rot13"
+        op == "lcfirst" || op == "ucfirst" || op == "ucwords" || op == "str_rot13" ||
+        op == "addslashes" || op == "addcslashes" || op == "stripslashes" || op == "stripcslashes" || op == "quotemeta"
 }
 
 priv fn trimming(op: str) -> bool {
@@ -34,6 +35,14 @@ priv fn character_mask(op: str, chars: Vec<u8>, mut out: Output) -> Vec<bool> {
 
 priv fn transform_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(text) = args[0] else { assert false; return .Null }
+    if op == "stripslashes" || op == "stripcslashes" { return strip_slashes(text, op == "stripcslashes") }
+    if op == "addslashes" || op == "quotemeta" || op == "addcslashes" {
+        if text.is_empty() { return .Binary([]) }
+        let chars: Vec<u8> = if args.len() == 2 && args[1] is .Binary(b) { b.clone() }
+            else if op == "addslashes" { [0, 34, 39, 92] } else { std.bytes.of_str(".\\+*?[^]($$)") }
+        let mask = character_mask(op, chars, mut out)
+        return add_slashes(text, mask, op == "addcslashes", mut out)
+    }
     if op == "lcfirst" || op == "ucfirst" || op == "ucwords" {
         if text.is_empty() { return .Binary([]) }
         let result = text.clone()
