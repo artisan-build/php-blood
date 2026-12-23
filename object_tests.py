@@ -7,6 +7,19 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('JSON detects recursion through proxy storage while serialize numbers the wrapper', b'''<?php
+        class C{public $x;}$r=new ReflectionClass(C::class);
+        $o=$r->newLazyProxy(function()use(&$o){$x=new C;$x->x=$o;return $x;});
+        var_dump(json_encode($o,512),json_last_error(),serialize($o));''')
+    compare_source('nested encoders resume without replaying callbacks', b'''<?php
+        class A implements JsonSerializable{
+            function jsonSerialize():mixed{echo 'J';return 1;}
+            function __serialize():array{echo 'S';return [1];}}
+        class C{public int $x=3;function __sleep(){echo 'names';return ['x'];}}
+        $r=new ReflectionClass(C::class);
+        $a=$r->newLazyGhost(function($o){echo 'G';$o->x=5;});
+        $b=$r->newLazyProxy(function(){echo 'P';return new C;},ReflectionClass::SKIP_INITIALIZATION_ON_SERIALIZE);
+        var_dump(serialize([new A,$a,$b,$a]),json_encode([new A,$b,$a]));''')
     compare_source('failed factories leave visible values in still-lazy slots', b'''<?php
         class C{public int $x=2;public $y;}
         $r=new ReflectionClass(C::class);$p=$r->getProperty('x');$n=0;

@@ -36,6 +36,17 @@ test "lazy initialization releases snapshots on throw and proxy targets on destr
     }
 }
 
+test "lazy codecs release pending sleep names and nested roots" {
+    let code = compile_php("<?php class C{public $$x=5;function __sleep(){return ['x'];}}$$r=new ReflectionClass(C::class);$$g=$$r->newLazyGhost(function(){throw new Exception;});try{serialize([$$g]);}catch(Exception $$e){}$$p=$$r->newLazyProxy(fn()=>new C);$$s=serialize([$$p,$$p]);$$q=$$r->newLazyProxy(fn()=>new C);echo json_decode(json_encode([$$q]))[0]->x;")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "JSON releases nested property hook results" {
     let code = compile_php("<?php class C{public $$x=4{get=>$$this->x+1;}}$$json=json_encode([new C]);echo json_decode($$json)[0]->x;")?
     provide { Allocator, LibMath, Entropy } {

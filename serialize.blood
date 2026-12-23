@@ -44,11 +44,16 @@ priv fn serialize_item(h: Heap, code: Vec<Instruction>, v: Value, cell: u64, mut
         .Undefined => { out.unsupported = true; return },
         .Object(o) => o, .Array(a) => a,
     }
-    let t = h.tables[id]
     let object = v is .Object(_)
+    serialize_container(h, code, id, object, mut state, mut out)
+}
+
+priv fn serialize_container(h: Heap, code: Vec<Instruction>, wrapper: u64, object: bool, mut state: Serialization, mut out: Output) {
+    let id = if object { real_instance(h, wrapper) } else { wrapper }
+    let t = h.tables[id]
     let first: u64 = 0
     if object {
-        let name = t.lineage[0]
+        let name = h.tables[wrapper].lineage[0]
         if inherits(t, "UnitEnum") {
             let label = "$name:${binary_text(h.cells[t.entries[0].cell].value)}"
             state.text.push_str("E:${label.len()}:\"$label\";")
@@ -58,8 +63,8 @@ priv fn serialize_item(h: Heap, code: Vec<Instruction>, v: Value, cell: u64, mut
             out.fatal = "Exception: Serialization of '${display_class(name)}' is not allowed"
             return
         }
-        if implementation(code, name, "__serialize") < code.len() || (!inherits(t, "Serializable") && implementation(code, name, "__sleep") < code.len()) {
-            state.hook = .Some(id)
+        if implementation(code, name, "__serialize") < code.len() || (!inherits(t, "Serializable") && implementation(code, name, "__sleep") < code.len()) || (dormant(t) && !t.skip_serialization_init) {
+            state.hook = .Some(wrapper)
             return
         }
         if spl_array(name) || inherits(t, "Serializable") {
@@ -162,7 +167,14 @@ priv fn serialize_call(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, i
         let .Some(id) = state.hook else { assert false; return pc }
         let name = h.tables[id].lineage[0].clone()
         let .Array(roots) = h.cells[h.vars[variable(dst)]].value else { assert false; return pc }
-        let data = if implementation(code, name, "__serialize") == code.len() { sleep_fields(mut h, id, result, mut out) } else { result }
+        let sleep = implementation(code, name, "__serialize") == code.len()
+        // __sleep runs first. Only fetching its chosen properties needs storage.
+        if sleep && dormant(h.tables[id]) && !h.tables[id].skip_serialization_init && h.cells[result].value is .Array(_) {
+            append_dense(mut h, roots, result)
+            return lazy_frame(mut h, code, pc, id, .Serialize { dst: dst.clone(), input: input.clone(), state: move state, names: result }, mut out)
+        }
+        let real = real_instance(h, id)
+        let data = if sleep { sleep_fields(mut h, real, result, mut out) } else { result }
         if data == 0 { state.text.push_str("N;") }
         else if h.cells[data].value is .Array(fields) {
             append_dense(mut h, roots, data)
@@ -177,11 +189,15 @@ priv fn serialize_call(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, i
         while state.objects.len() < h.tables.len() { state.objects.push(0) }
         serialize_more(h, code, mut state, mut out)
     }
+    serialize_continue(mut h, code, pc, dst, input, move state, result == 0, mut out)
+}
+
+priv fn serialize_continue(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, input: Value, move state: Serialization, first: bool, mut out: Output) -> u64 {
     if !out.fatal.is_empty() { window_error(mut h, code, "serialize", [input.clone()], mut out); return pc+1 }
     if state.hook is .Some(id) {
         // The destination holds the active graph while PHP runs, so normal
         // frame cleanup also releases these roots if a hook throws.
-        let roots = if result == 0 {
+        let roots = if first {
             let storage = allocate(mut h)
             write_slot(mut h, dst, .Array(storage), mut out)
             let original = create(mut h, input.clone())
@@ -206,6 +222,9 @@ priv fn serialize_call(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, i
         let name = h.tables[id].lineage[0].clone()
         let target = implementation(code, name, "__serialize")
         if target == code.len() { target = implementation(code, name, "__sleep") }
+        if target == code.len() {
+            return lazy_frame(mut h, code, pc, id, .Serialize { dst: dst.clone(), input: input.clone(), state: move state, names: 0 }, mut out)
+        }
         return hook_frame(mut h, code, pc, target, .Object(id), name, .Serialize { dst: dst.clone(), input: input.clone(), state: move state }, [], mut out)
     }
     write_slot(mut h, dst, .Binary(state.text.into_vec()), mut out)

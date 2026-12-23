@@ -78,9 +78,9 @@ priv fn lazy_query(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, 
             out.fatal = "TypeError: $call: Argument #1 ($$$arg) must be a valid callback, ${callback_reason(h, args[0])}"
             return .Null
         }
-        if args.len() == 2 && args[1] != Value.Int(0) {
-            if args[1] == Value.Int(1) { out.unsupported = true }
-            else { out.fatal = "ReflectionException: $call: Argument #2 ($$options) contains invalid flags" }
+        let skip = args.len() == 2 && args[1] == Value.Int(8)
+        if args.len() == 2 && !skip && args[1] != Value.Int(0) {
+            out.fatal = "ReflectionException: $call: Argument #2 ($$options) contains invalid flags"
             return .Null
         }
         if !internal_type(owner).is_empty() && owner != "stdClass" {
@@ -105,6 +105,7 @@ priv fn lazy_query(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, 
                 let cell = create(mut h, .Array(state))
                 h.tables[id].lazy = cell
                 h.tables[id].proxy = proxy
+                h.tables[id].skip_serialization_init = skip
             } else { constructed(mut h, code, id) }
         }
         return move value
@@ -154,6 +155,10 @@ priv fn explicit_lazy(h: Heap, code: Vec<Instruction>, w: Vec<str>) -> bool {
 // Ghosts run against defaults and roll back on throw. Proxy factories see
 // the empty wrapper and leave their writes there even on failure.
 priv fn start_lazy(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) -> u64 {
+    lazy_frame(mut h, code, pc, id, .Retry, mut out)
+}
+
+priv fn lazy_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, move after: LazyReturn, mut out: Output) -> u64 {
     let callback = h.tables[lazy_state(h, id)].entries[0].cell
     let root = create(mut h, .Object(id))
     let backup: u64 = 0
@@ -163,7 +168,7 @@ priv fn start_lazy(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut ou
         restore_defaults(mut h, id)
     }
     h.tables[id].initializing = true
-    let next = callback_frame(mut h, code, pc, callback, .Lazy { root, backup }, [.Object(id)], mut out)
+    let next = callback_frame(mut h, code, pc, callback, .Lazy { root, backup, after: move after }, [.Object(id)], mut out)
     if next == pc { rollback_lazy(mut h, root, backup) }
     next
 }

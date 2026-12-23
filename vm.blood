@@ -597,10 +597,34 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         release(mut h, local)
     }
     h.vars = move frame.vars
-    if frame.resume is .Lazy { root, backup } {
+    if frame.resume is .Lazy { root: _, backup: _, after: _ } {
+        let .Lazy { root, backup, after } = move frame.resume else { assert false; return caller }
         out.line = frame.line
         finish_lazy(mut h, code, root, backup, result, mut out)
         release(mut h, result)
+        if !out.fatal.is_empty() || out.unsupported { return caller }
+        if after is .Json { dst: _, inputs: _, state: _ } {
+            let .Json { dst, inputs, state } = move after else { assert false; return caller }
+            let .Some(id) = state.hook else { assert false; return caller }
+            state.hook = .None
+            json_item(h, .Object(id), true, mut state, mut out)
+            json_more(h, mut state, mut out)
+            return json_continue(mut h, code, caller, dst, move inputs, move state, false, mut out)
+        }
+        if after is .Serialize { dst: _, input: _, state: _, names: _ } {
+            let .Serialize { dst, input, state, names } = move after else { assert false; return caller }
+            if names != 0 {
+                h.cells[names].owners += 1
+                return serialize_call(mut h, code, caller, dst, input, move state, names, mut out)
+            }
+            let .Some(id) = state.hook else { assert false; return caller }
+            state.hook = .None
+            while state.cells.len() < h.cells.len() { state.cells.push(0) }
+            while state.objects.len() < h.tables.len() { state.objects.push(0) }
+            serialize_container(h, code, id, true, mut state, mut out)
+            serialize_more(h, code, mut state, mut out)
+            return serialize_continue(mut h, code, caller, dst, input, move state, false, mut out)
+        }
         return caller
     }
     if frame.resume is .Debug { dst, capture } {
