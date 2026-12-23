@@ -118,7 +118,7 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
             } else { identifier(mut p)? }
             "$owner::$name"
         } else { initializer(mut p)? }
-        let more = peek(p) == "+" || peek(p) == "-"
+        let more = match peek(p) { "+" | "-" | "*" | "/" | "%" => true, _ => false }
         if (more || !term.is_empty()) && item.starts_with("[") { fail std.Malformed { at: row(p) } }
         if more && term.is_empty() { term.push("#;") }
         term.push(item)
@@ -133,6 +133,35 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
         text.push(" ")
     }
     text
+}
+
+// Resolve each product before adding it to the running sum. Keep operands
+// lazy: a failing division must not resolve a later undefined constant.
+priv fn initializer_math(mut h: Heap, code: Vec<Instruction>, owner: str, mut tokens: DefaultTokens, product: bool, mut active: Vec<str>, mut out: Output) -> Value {
+    let value = class_default(mut h, code, owner, tokens.items[tokens.cursor], mut active, mut out)
+    tokens.cursor += 1
+    while tokens.cursor < tokens.items.len() && out.fatal.is_empty() && !out.unsupported {
+        let op = tokens.items[tokens.cursor].clone()
+        let additive = op == "+" || op == "-"
+        if product && additive { break }
+        tokens.cursor += 1
+        let rhs = if additive { initializer_math(mut h, code, owner, mut tokens, true, mut active, mut out) }
+            else {
+                let i = tokens.cursor
+                tokens.cursor += 1
+                class_default(mut h, code, owner, tokens.items[i], mut active, mut out)
+            }
+        if rhs is .Array(_) {
+            let root = create(mut h, move rhs)
+            release(mut h, root)
+            out.unsupported = true
+            break
+        }
+        if value is .Array(_) { out.unsupported = true; break }
+        if !out.fatal.is_empty() || out.unsupported { break }
+        value = arithmetic(h, arithmetic_name(op), value, rhs, mut out)
+    }
+    value
 }
 
 // self and parent resolve in the declaring class, even when a child reads
@@ -198,23 +227,8 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
         } else if item.starts_with("#;") {
             // Resolve names at use time. Addition and subtraction bind more
             // tightly than concatenation and associate to the left.
-            let parts = item.split(";")
-            let sum = class_default(mut h, code, owner, parts[1], mut active, mut out)
-            let i: u64 = 2
-            while i < parts.len() && out.fatal.is_empty() && !out.unsupported {
-                let rhs = class_default(mut h, code, owner, parts[i+1], mut active, mut out)
-                if rhs is .Array(_) {
-                    let root = create(mut h, move rhs)
-                    release(mut h, root)
-                    out.unsupported = true
-                    break
-                }
-                if sum is .Array(_) { out.unsupported = true; break }
-                if !out.fatal.is_empty() || out.unsupported { break }
-                sum = arithmetic(h, arithmetic_name(parts[i]), sum, rhs, mut out)
-                i += 2
-            }
-            move sum
+            let tokens = DefaultTokens { items: item.split(";"), cursor: 1 }
+            initializer_math(mut h, code, owner, mut tokens, false, mut active, mut out)
         } else if item.contains("::") {
             if active.len() >= 128 { out.unsupported = true; return .Null }
             let parts = item.split("::")
