@@ -44,6 +44,9 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let done = code[pc].target
     let root = h.vars[variable(words[1])]
     let cursor = h.vars[variable(words[2])]
+    if h.cells[root].value is .Object(generator) && h.tables[generator].generator != 0 {
+        return drive_generator(mut h, code, pc, generator, mut out)
+    }
     let .Int(n) = h.cells[cursor].value else { assert false; return done }
     if words[0] == "delegate" && !(h.cells[root].value is .Array(_)) &&
         (!(h.cells[root].value is .Object(obj)) || !inherits(h.tables[obj], "Traversable")) {
@@ -53,7 +56,6 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let by_ref = words[0] == "next_ref"
     let id = if h.cells[root].value is .Object(obj) {
         if h.tables[obj].closure is .Some(_) { return done }
-        if h.tables[obj].generator != 0 { return drive_generator(mut h, code, pc, obj, mut out) }
         if h.tables[obj].lineage[0] == "SplObjectStorage" {
             if by_ref { out.fatal = "Error: An iterator cannot be used with foreach by reference"; return done }
             let src = iterator_storage(h, obj)

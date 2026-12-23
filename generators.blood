@@ -121,7 +121,7 @@ priv fn generator_result(mut h: Heap, code: Vec<Instruction>, pc: u64, g: u64, m
     }
     if w[0] == "next" || w[0] == "next_ref" || w[0] == "delegate" {
         if closed { return code[pc].target }
-        write_slot(mut h, w[2], .Int(1), mut out)
+        if w[0] == "delegate" { write_slot(mut h, w[2], .Int(1), mut out) }
         if w[0] == "next_ref" { bind(mut h, .Var(variable(w[4])), value) }
         else if !w[4].is_empty() { write_slot(mut h, w[4], h.cells[value].value.clone(), mut out) }
         if !w[3].is_empty() { write_slot(mut h, w[3], h.cells[key].value.clone(), mut out) }
@@ -181,6 +181,12 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
     }
     let first = h.generators[g].yields == 0
     if looped && method == "rewind" && h.generators[g].closed { out.fatal = "Exception: Cannot traverse an already closed generator"; return pc }
+    // PHP allocates an internal iterator for foreach, but not yield from.
+    // Its handle stays occupied until the loop cursor goes out of scope.
+    if looped && method == "rewind" {
+        let iterator = marker_object(mut h, "InternalIterator")
+        write_slot(mut h, w[2], .Object(iterator), mut out)
+    }
     if method == "rewind" && (h.generators[g].yields > 1 || h.generators[g].closed) {
         out.fatal = "Exception: Cannot rewind a generator that was already run"
         if !looped { builtin_error(mut h, code, pc, "Generator->rewind", 4, mut out) }
