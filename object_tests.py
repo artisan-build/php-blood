@@ -7,6 +7,13 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    diagnostics('default arithmetic binds before concatenation', b'''<?php
+        class A {const I=12; const J=self::I-3-2; public $x="a" . self::J+1 . "z";
+            public static $map=[self::J+2=>[self::J-2]];}
+        var_dump(A::J,(new A)->x,A::$map);''')
+    diagnostics('only omitted arguments resolve default operands', b'''<?php
+        function f($x=MISSING-1,$y=PHP_INT_MAX+1,$z=PHP_INT_MIN-1){var_dump($x,$y,$z);}
+        f(5); try{f();}catch(Error $e){echo $e->getMessage();}''')
     diagnostics('static integer overflow follows the active type source', b'''<?php
         class A {public static int $i=PHP_INT_MIN; public static int|float $n=PHP_INT_MAX;}
         $ref=&A::$i;

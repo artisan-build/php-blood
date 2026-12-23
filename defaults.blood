@@ -25,24 +25,33 @@ priv fn declared_initializer(mut p: Parser, shared: bool) -> str fails { std.Mal
 
 priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
     let text = ""
+    let term = ""
     loop {
         while peek(p) == "(unset)" {
             let line = row(p)
             emit(mut p, line, ["declaration_error", "The (unset) cast is no longer supported"])
             p.cursor += 1
         }
-        if accept(mut p, "__CLASS__") { text.push("self::class") }
+        let item = if accept(mut p, "__CLASS__") { "self::class" }
         else if (p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "::") ||
             (peek(p) == "\\" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "::") {
             let owner = class_reference(mut p)?
             expect(mut p, "::")?
             let name = identifier(mut p)?
-            text.push("$owner::$name")
-        } else {
-            let item = initializer(mut p)?
-            text.push(item)
+            "$owner::$name"
+        } else { initializer(mut p)? }
+        let more = peek(p) == "+" || peek(p) == "-"
+        if (more || !term.is_empty()) && item.starts_with("[") { fail std.Malformed { at: row(p) } }
+        if more && term.is_empty() { term.push("#;") }
+        term.push(item)
+        if more {
+            let op = take_token(mut p)?
+            term.push(";$op;")
+            continue
         }
+        text.push(term)
         if !accept(mut p, ".") { break }
+        term = ""
         text.push(" ")
     }
     text
@@ -88,6 +97,26 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
         let value = if item.starts_with("[") {
             let tokens = DefaultTokens { items: item.split(","), cursor: 0 }
             default_item(mut h, code, owner, mut tokens, mut active, mut out)
+        } else if item.starts_with("#;") {
+            // Resolve names at use time. Addition and subtraction bind more
+            // tightly than concatenation and associate to the left.
+            let parts = item.split(";")
+            let sum = class_default(mut h, code, owner, parts[1], mut active, mut out)
+            let i: u64 = 2
+            while i < parts.len() && out.fatal.is_empty() && !out.unsupported {
+                let rhs = class_default(mut h, code, owner, parts[i+1], mut active, mut out)
+                if rhs is .Array(_) {
+                    let root = create(mut h, move rhs)
+                    release(mut h, root)
+                    out.unsupported = true
+                    break
+                }
+                if sum is .Array(_) { out.unsupported = true; break }
+                if !out.fatal.is_empty() || out.unsupported { break }
+                sum = arithmetic(h, arithmetic_name(parts[i]), sum, rhs, mut out)
+                i += 2
+            }
+            move sum
         } else if item.contains("::") {
             if active.len() >= 128 { out.unsupported = true; return .Null }
             let parts = item.split("::")
