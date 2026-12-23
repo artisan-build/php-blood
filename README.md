@@ -61,8 +61,8 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,119 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,308 Zend programs, 335 standard extension tests (184 array, 112 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 16 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 811 [selected Zend programs](formatted_cases.txt), 106 standard extension tests, seven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Literal tests](source_tests.py) compare 1,308 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 16 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 811 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, seven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
@@ -442,7 +442,9 @@ The CLI skips a leading `#!` line but counts its bytes in `__COMPILER_HALT_OFFSE
 
 [Destructuring](destructure.blood) evaluates the source before computed keys and destinations, reads each nested parent once and calls `ArrayAccess::offsetGet` with the original key. If `replace` expects a reference, `replace(list($x) = $a)` fails after assigning `$x`. Adding `&` in `list(&$x)` lets `replace` overwrite the entire source array.
 
-[`pack` and `unpack`](packing.blood) handle integer byte order, padded strings, hex digits and cursor movement on the pinned little-endian platform. `unpack('C/C', 'AB')` returns only `[1 => 66]`: each slash starts numbering again. `C2` keeps both bytes. Kin limits output to 1 MiB of string data and 4,096 unpacked fields. Floating-point fields and string conversion hooks for packed values remain unsupported.
+[`pack` and `unpack`](packing.blood) handle integer and floating-point byte order, padded strings, hex digits and cursor movement on the pinned little-endian platform. `unpack('C/C', 'AB')` returns only `[1 => 66]`: each slash starts numbering again. `C2` keeps both bytes. Kin limits output to 1 MiB of string data and 4,096 unpacked fields. String conversion hooks for packed values remain unsupported.
+
+[`hex2bin`](byte_transform.blood) evaluates computed arguments at runtime. Odd length takes precedence over invalid characters: `hex2bin('z')` warns about length, while `hex2bin('zz')` warns about the digits. Both return false.
 
 `get_html_translation_table()` returns five entries by default. For HTML 4.01 with both quotes enabled, a nonzero table selector returns 253 entries in UTF-8 and 101 in ISO-8859-1. Kin uses the encoder's character names in Unicode order.
 
