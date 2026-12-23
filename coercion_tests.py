@@ -350,6 +350,22 @@ if __name__ == '__main__':
                  'substr_count("a","",2)', 'substr_count("a","a",1,PHP_INT_MAX)',
                  'substr_count("a","a",1,PHP_INT_MIN)']:
         diagnostics(call, f'<?php {call};'.encode(), 255)
+    diagnostics('byte transforms', br'''<?php
+        foreach (['',"a\0\xffbc",'abcdef'] as $s) {
+            foreach ([1,2,3,PHP_INT_MAX] as $width) {
+                var_dump(str_split($s,$width),chunk_split($s,$width,"\0!"));
+            }
+            var_dump(strrev($s),chunk_split($s,separator:'|'));
+        }
+        var_dump(str_repeat('',PHP_INT_MAX),str_repeat(times:'2',string:123));
+        var_dump(trim("\0\v\fX\f\v\0"),trim('.za.X.az.','z..a'),chop('.a.','..'));
+        foreach (range(0,255) as $i) {
+            $s=chr($i).'!'.chr($i);
+            var_dump(ltrim($s,"\0..\x7f"),rtrim($s,"\x80..\xff"),trim($s));
+        }''')
+    for call in ['str_repeat(123,-1)', 'str_split("",0)', 'chunk_split("x",PHP_INT_MIN)',
+                 'declare(strict_types=1); strrev(1)']:
+        diagnostics(call, f'<?php {call};'.encode(), 255)
     diagnostics('binary fields and limits', br'''<?php
         foreach ([PHP_INT_MIN,-3,-2,-1,0,1,2,3,PHP_INT_MAX] as $n) {
             var_dump(explode('aa','aaaaa',$n), explode('::','::x::::',$n), explode(',', '', $n));

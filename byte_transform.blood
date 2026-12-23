@@ -1,0 +1,88 @@
+namespace php_blood
+
+priv fn byte_transform(op: str) -> bool {
+    op == "str_split" || op == "chunk_split" || op == "strrev" || op == "str_repeat" || trimming(op)
+}
+
+priv fn trimming(op: str) -> bool {
+    op == "trim" || op == "ltrim" || op == "rtrim" || op == "chop"
+}
+
+priv fn character_mask(op: str, chars: Vec<u8>, mut out: Output) -> Vec<bool> {
+    let mask: Vec<bool> = []
+    for _ in 0..256 { mask.push(false) }
+    let i: u64 = 0
+    while i < chars.len() {
+        let c = chars[i]
+        if i+3 < chars.len() && chars[i+1] == 46 && chars[i+2] == 46 && chars[i+3] >= c {
+            for b in c.to_u64()..(chars[i+3].to_u64()+1) { mask[b] = true }
+            i += 4
+            continue
+        }
+        if c == 46 && i+1 < chars.len() && chars[i+1] == 46 {
+            let reason = if i == 0 { ", no character to the left of '..'" }
+                else if i+2 == chars.len() { ", no character to the right of '..'" }
+                else if chars[i-1] > chars[i+2] { ", '..'-range needs to be incrementing" } else { "" }
+            diagnose(mut out, "Warning: $op(): Invalid '..'-range$reason")
+            // Recovery consumes only the first dot. The second can become literal.
+        } else { mask[c.to_u64()] = true }
+        i += 1
+    }
+    mask
+}
+
+priv fn transform_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    let .Binary(text) = args[0] else { assert false; return .Null }
+    if trimming(op) {
+        let chars: Vec<u8> = if args.len() == 2 && args[1] is .Binary(b) { b.clone() } else { [0, 9, 10, 11, 13, 32] }
+        let mask = character_mask(op, chars, mut out)
+        let start: u64 = 0
+        let stop = text.len()
+        if op == "trim" || op == "ltrim" {
+            while start < stop && mask[text[start].to_u64()] { start += 1 }
+        }
+        if op != "ltrim" {
+            while stop > start && mask[text[stop-1].to_u64()] { stop -= 1 }
+        }
+        return byte_window(text, start, stop)
+    }
+    if op == "strrev" {
+        let result: Vec<u8> = []
+        result.reserve(text.len())
+        for i in 0..text.len() { result.push(text[text.len()-1-i]) }
+        return .Binary(move result)
+    }
+    let n = if args.len() >= 2 && args[1] is .Int(v) { v } else if op == "str_split" { 1 } else { 76 }
+    if op == "str_repeat" {
+        if n < 0 { out.fatal = "ValueError: str_repeat(): Argument #2 ($$times) must be greater than or equal to 0"; return .Null }
+        if text.is_empty() { return .Binary([]) }
+        if n.to_u64() > 1048576 / text.len() { out.unsupported = true; return .Null }
+        let repeated = std.bytes.Bytes.new()
+        for _ in 0..n.to_u64() { repeated.push_bytes(text) }
+        return .Binary(repeated.into_vec())
+    }
+    if n <= 0 { out.fatal = "ValueError: $op(): Argument #2 ($$length) must be greater than 0"; return .Null }
+    let width = n.to_u64()
+    let count = if text.is_empty() { 0 } else { 1+(text.len()-1)/width }
+    if op == "str_split" {
+        if count > 100000 { out.unsupported = true; return .Null }
+        let dst = allocate(mut h)
+        for i in 0..count {
+            let stop = if i+1 == count { text.len() } else { (i+1)*width }
+            let cell = create(mut h, byte_window(text, i*width, stop))
+            insert(mut h, dst, .Int(i.to_i64()), cell)
+        }
+        return .Array(dst)
+    }
+    let sep = if args.len() == 3 && args[2] is .Binary(b) { b.clone() } else { std.bytes.of_str("\r\n") }
+    // Even an empty input has one line ending in chunk_split.
+    if count == 0 { return .Binary(move sep) }
+    if text.len() > 1048576 || sep.len() > (1048576-text.len())/count { out.unsupported = true; return .Null }
+    let result = std.bytes.Bytes.new()
+    for i in 0..count {
+        let end = if i+1 == count { text.len() } else { (i+1)*width }
+        result.push_bytes(text[i*width..end])
+        result.push_bytes(sep)
+    }
+    .Binary(result.into_vec())
+}
