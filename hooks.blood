@@ -61,7 +61,7 @@ priv fn call_parent_hook(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let name = call.words[1]
     let .Object(id) = h.cells[h.vars[26]].value else { out.unsupported = true; return pc }
     let .Accessor(_) = h.frames[h.frames.len()-1].resume else { out.unsupported = true; return pc }
-    let op = code[h.frames[h.frames.len()-1].target].words[2]
+    let op = code[h.frames[h.frames.len()-1].target].words[1].split("::")[2].clone()
     let parent = parent_name(code, scope_of(h))
     if parent.is_empty() { out.fatal = "Error: Cannot use \"parent\" when current class scope has no parent"; return pc+1 }
     let owner = parent.clone()
@@ -113,7 +113,7 @@ priv fn call_parent_hook(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
 
 // The presence of a literal $this->name in either body determines storage,
 // even when the expression is unreachable. A short setter implies that write.
-priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, prototype: bool, member_line: u64) -> bool fails { std.Malformed } {
+priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, prototype: bool, member_line: u64, access: str) -> bool fails { std.Malformed } {
     let seen: Vec<str> = []
     let owner = p.code[class_index].words[1].clone()
     let interface = p.code[class_index].words[3] == "interface"
@@ -127,6 +127,9 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
             expect(mut p, "]")?
         }
         let line = row(p)
+        let is_final = accept(mut p, "final")
+        if is_final && accept(mut p, "final") { emit(mut p, line, ["modifier_error", "Multiple final modifiers are not allowed"]) }
+        if is_final && access == "private" { emit(mut p, line, ["declaration_error", "Property hook cannot be both final and private"]) }
         let by_ref = accept(mut p, "&")
         let op = std.text.ascii_lower_str(identifier(mut p)?)
         if op != "get" && op != "set" { fail std.Malformed { at: line } }
@@ -136,6 +139,7 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
         seen.push(op.clone())
         if accept(mut p, ";") {
             if !prototype { emit(mut p, line, ["declaration_error", "Non-abstract property hook must have a body"]) }
+            if is_final { emit(mut p, line, ["declaration_error", "Property hook cannot be both abstract and final"]) }
             required = true
             emit(mut p, line, ["abstract_hook", "$owner::$field::$op", op.clone(), hint.clone(), if by_ref { "ref" } else { "" }])
             continue
@@ -146,7 +150,7 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
         let base = p.temps
         let full = "$owner::$field::$op"
         p.context = "$full()"
-        let header: Vec<str> = ["hook", full.clone(), op.clone(), if op == "get" { hint.clone() } else { "void" }]
+        let header: Vec<str> = ["hook", full.clone(), if is_final { "final" } else { "" }, if op == "get" { hint.clone() } else { "void" }]
         if op == "set" {
             let param = "$$value"
             let kind = hint.clone()

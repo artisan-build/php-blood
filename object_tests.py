@@ -100,6 +100,36 @@ def parent_hooks():
         diagnostics(body, ('<?php '+body).encode(), 255)
 
 
+def final_properties():
+    for parent in ['final public $x;', 'public final $x {get=>1;}',
+                   'function __construct(final $x){}', 'function __construct(private final $x){}',
+                   'function __construct(public final $x {set => $value;}){}']:
+        for child in ['public $x;', 'public $x {get=>2;}', 'function __construct(public $x){}']:
+            diagnostics(f'{parent} blocks {child}', f'''<?php
+                class A {{ {parent} }} class B extends A {{}}
+                class C extends B {{ {child} }}'''.encode(), 255)
+    for parent, child in product(['get=>1;', 'set{}'], repeat=2):
+        diagnostics(f'final {parent} with {child}', f'''<?php
+            class A {{public $x {{final {parent}}}}}
+            class B extends A {{public $x {{{child}}}}}
+            $b=new B; $b->x=3; var_dump($b->x);'''.encode(), 255 if parent == child else 0)
+    for body in ['class A {final private $x;}', 'class A {final final $x;}',
+                 'class A {private $x {final get=>1;}}', 'interface A {final public $x {get;}}',
+                 'abstract class A {abstract public $x {final get;}}',
+                 'abstract class A {abstract final public $x {get;}}',
+                 'trait T {final public $x;} class A {use T;} class B extends A {public $x;}',
+                 'trait T {public $x {final get=>1;}} class A {use T;} class B extends A {public $x {get=>2;}}']:
+        diagnostics(body, ('<?php\n'+body).encode(), 255)
+    compare_source('private final promotion and implicit public promotion', b'''<?php
+        class A {function __construct(final private $x, final $y){}}
+        $a=new A(3,4);$a->y=7;var_dump($a);''')
+    compare_source('final getter permits inherited storage and another setter', b'''<?php
+        class A {public $x {final get=>42;}}
+        class B extends A {public $x=3;}
+        class C extends B {public $x {set=>$value*2;}}
+        $c=new C;$c->x=4;var_dump($c->x,$c);''')
+
+
 def protected_prototypes():
     for declaration, caller in product(['', 'private $x=1;', 'protected $x=1;'],
                                        ['Base', 'Child', 'Sibling', 'Outside']):
@@ -511,6 +541,7 @@ if __name__ == '__main__':
     composed_hooks()
     hook_contracts()
     protected_prototypes()
+    final_properties()
     intersections()
     composition()
     dispatch()
