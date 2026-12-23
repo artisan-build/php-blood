@@ -28,6 +28,25 @@ priv fn enum_declaration(code: Vec<Instruction>, at: u64, mut out: Output) -> st
     ""
 }
 
+priv fn enum_singleton(mut h: Heap, owner: str, key: str) -> u64 {
+    let name = "$owner::$key"
+    if named_constant(h, name) is .Object(cached) { return cached }
+    let id = allocate(mut h)
+    let number = handle(mut h)
+    h.tables[id].handle = number
+    h.tables[id].lineage.push(owner.clone())
+    h.tables[id].interfaces.push("UnitEnum")
+    h.tables[id].readonly_class = true
+    add_field(mut h, id, Field { name: "name", owner: owner.clone(), access: "public", hint: "string", locked: true, setter: "protected", hooks: no_hooks() }, .Binary(std.bytes.of_str(key)))
+    if owner == "PropertyHookType" {
+        h.tables[id].interfaces.push("BackedEnum")
+        add_field(mut h, id, Field { name: "value", owner: owner.clone(), access: "public", hint: "string", locked: true, setter: "protected", hooks: no_hooks() }, .Binary(std.bytes.of_str(std.text.ascii_lower_str(key))))
+    }
+    let cell = create(mut h, .Object(id))
+    h.constants.push(Constant { name: move name, cell, warning: [], declaration: 0 })
+    id
+}
+
 // cases() creates the singletons but skips backing-map validation. Direct
 // reads and from() must still validate, even after cases() succeeded.
 priv fn enum_cases(mut h: Heap, code: Vec<Instruction>, at: u64, key: str, listing: bool, mut active: Vec<str>, mut out: Output) -> Vec<u64> {
@@ -65,22 +84,14 @@ priv fn enum_cases(mut h: Heap, code: Vec<Instruction>, at: u64, key: str, listi
             }
         }
         if cached is .Object(id) { cases.push(id); continue }
-        let id = allocate(mut h)
-        let number = handle(mut h)
-        h.tables[id].handle = number
-        h.tables[id].lineage.push(owner.clone())
-        h.tables[id].interfaces.push("UnitEnum")
-        h.tables[id].readonly_class = true
+        let id = enum_singleton(mut h, owner, w[2])
         for base in bases(code, owner, h.aliases) {
             if code[base].words[3] == "interface" { h.tables[id].interfaces.push(code[base].words[1].clone()) }
         }
-        add_field(mut h, id, Field { name: "name", owner: owner.clone(), access: "public", hint: "string", locked: true, setter: "protected", hooks: no_hooks() }, .Binary(std.bytes.of_str(w[2])))
         if !backing.is_empty() {
             h.tables[id].interfaces.push("BackedEnum")
             add_field(mut h, id, Field { name: "value", owner: owner.clone(), access: "public", hint: backing.clone(), locked: true, setter: "protected", hooks: no_hooks() }, move value)
         }
-        let cell = create(mut h, .Object(id))
-        h.constants.push(Constant { name: move name, cell, warning: [], declaration: 0 })
         cases.push(id)
     }
     cases
@@ -92,10 +103,12 @@ priv fn enum_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Out
     let list = std.text.eq_ignore_ascii_case(parts[1], "cases")
     let optional = std.text.eq_ignore_ascii_case(parts[1], "tryFrom")
     if !list && !optional && !std.text.eq_ignore_ascii_case(parts[1], "from") { return false }
-    let at = class_at(code, class_name(h, code, parts[0]))
-    if at == code.len() || code[at].words[3] != "enum" { return false }
-    let owner = code[at].words[1]
-    let backing = code[at+1].words[2]
+    let raw = class_name(h, code, parts[0])
+    let at = class_at(code, raw)
+    let builtin = std.text.eq_ignore_ascii_case(raw, "PropertyHookType")
+    if !builtin && (at == code.len() || code[at].words[3] != "enum") { return false }
+    let owner = if builtin { "PropertyHookType" } else { code[at].words[1].clone() }
+    let backing = if builtin { "string" } else { code[at+1].words[2].clone() }
     if !list && backing.is_empty() { return false }
     let method = if list { "cases" } else if optional { "tryFrom" } else { "from" }
     let argc = w.len()-4
@@ -120,7 +133,8 @@ priv fn enum_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Out
         if backing == "string" && value is .Int(n) { value = .Binary(std.bytes.of_str("$n")) }
     }
     let active: Vec<str> = []
-    let cases = enum_cases(mut h, code, at, "", list, mut active, mut out)
+    let cases: Vec<u64> = if builtin { [enum_singleton(mut h, owner, "Get"), enum_singleton(mut h, owner, "Set")] }
+        else { enum_cases(mut h, code, at, "", list, mut active, mut out) }
     if !out.fatal.is_empty() || out.unsupported { return true }
     let result = Value.Null
     if list { result = .Array(allocate(mut h)) }

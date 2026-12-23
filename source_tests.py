@@ -423,7 +423,7 @@ asymmetric_visibility/dim_add asymmetric_visibility/nested_write asymmetric_visi
 asymmetric_visibility/override_protected_public asymmetric_visibility/private asymmetric_visibility/protected
 asymmetric_visibility/reference asymmetric_visibility/reference_2 asymmetric_visibility/scope_rebinding
 asymmetric_visibility/unset asymmetric_visibility/variation asymmetric_visibility/variation_nested
-property_hooks/backed_implicit_get property_hooks/backed_implicit_set property_hooks/backing_value_simple
+property_hooks/attributes property_hooks/backed_implicit_get property_hooks/backed_implicit_set property_hooks/backing_value_simple
 property_hooks/default_on_hooks property_hooks/explicit_set_value_parameter property_hooks/field_assign
 property_hooks/field_guard property_hooks/get property_hooks/get_by_ref property_hooks/get_by_ref_auto
 property_hooks/get_type_check property_hooks/gh15644 property_hooks/gh16040 property_hooks/indirect_modification
@@ -689,6 +689,8 @@ if __name__ == '__main__':
                  'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321', 'gh16135']:
         compare_source('output '+case, *fixture_parts(output / (case+'.phpt')))
     reflection = root.parents[1] / 'ext/reflection/tests'
+    for case in ['ReflectionClass_getMethods', 'ReflectionProperty_getHooks', 'ReflectionProperty_getHook_inheritance', 'hook_guard']:
+        compare_source('reflected hooks '+case, *fixture_parts(reflection / 'property_hooks' / (case+'.phpt')))
     for case in ['double_construct', 'getName_basic', 'getConstants_basic', 'getConstructor_basic',
                  'isInstance_basic', 'isInstantiable_basic', 'isInstantiable_variation', 'isSubclassOf_basic',
                  'isInternal_basic', 'isUserDefined_basic']:

@@ -8,6 +8,10 @@ priv fn no_hooks() -> Hooks { Hooks { read: 0, write: 0, virtual: false } }
 // Resolve each direction separately. Redeclaring a plain property does not
 // remove an inherited hook, and a backed ancestor always supplies storage.
 priv fn resolve_hooks(code: Vec<Instruction>, owner: str, name: str) -> Hooks {
+    hook_sites(code, owner, name, false)
+}
+
+priv fn hook_sites(code: Vec<Instruction>, owner: str, name: str, metadata: bool) -> Hooks {
     let hooks = no_hooks()
     let current = owner.clone()
     hooks.virtual = true
@@ -21,7 +25,7 @@ priv fn resolve_hooks(code: Vec<Instruction>, owner: str, name: str) -> Hooks {
             if header[i+3] != "virtual" { hooks.virtual = false }
             for j in class_members(code, at, code[at].target) {
                 let w = code[j].words
-                if w[0] != "hook" { continue }
+                if w[0] != "hook" && !(metadata && current == owner && w[0] == "abstract_hook") { continue }
                 if hooks.read == 0 && w[1] == "$current::$$$name::get" { hooks.read = j }
                 if hooks.write == 0 && w[1] == "$current::$$$name::set" { hooks.write = j }
             }
@@ -176,7 +180,12 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
             if !prototype { emit(mut p, line, ["declaration_error", "Non-abstract property hook must have a body"]) }
             if is_final { emit(mut p, line, ["declaration_error", "Property hook cannot be both abstract and final"]) }
             required = true
-            emit(mut p, line, ["abstract_hook", "$owner::$field::$op", op.clone(), hint.clone(), if by_ref { "ref" } else { "" }])
+            let start = p.code.len()
+            let header: Vec<str> = ["abstract_hook", "$owner::$field::$op", if by_ref { "ref" } else { "" }, if op == "get" { hint.clone() } else { "void" }]
+            if op == "set" { header.push("$$value"); header.push(""); header.push(hint.clone()) }
+            emit(mut p, line, move header)
+            member_attributes(mut p.code, attrs.records, owner, "4", "")
+            patch_here(mut p, start)
             continue
         }
         if interface { emit(mut p, line, ["declaration_error", "Abstract property hook cannot have body"]) }
@@ -225,6 +234,7 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
             if i+3 < p.cursor && p.tokens[i].text == "$$this" && p.tokens[i+1].text == "->" && p.tokens[i+2].text == field[1..] && p.tokens[i+3].text != "(" { backed = true }
         }
         link_labels(mut p, start+1)
+        member_attributes(mut p.code, attrs.records, owner, "4", "")
         patch_here(mut p, start)
         if from_trait { trait_magic(mut p, start) }
         link_symbols(mut p, start)

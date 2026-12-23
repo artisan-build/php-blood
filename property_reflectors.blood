@@ -2,6 +2,41 @@ namespace php_blood
 
 priv struct PropertyInfo { field: Field, flags: i64, initial: str, at: u64, hooked: bool }
 
+priv fn reflected_hooks(mut h: Heap, code: Vec<Instruction>, owner: str, name: str, label: str, args: Vec<Value>, mut out: Output) -> Value {
+    let many = label == "getHooks"
+    let key = ""
+    if many && !args.is_empty() {
+        out.fatal = "ArgumentCountError: ReflectionProperty::getHooks() expects exactly 0 arguments, ${args.len()} given"
+        return .Null
+    }
+    if !many {
+        if args.len() != 1 {
+            out.fatal = "ArgumentCountError: ReflectionProperty::$label() expects exactly 1 argument, ${args.len()} given"
+            return .Null
+        }
+        if args[0] is .Object(id) && h.tables[id].lineage[0] == "PropertyHookType" { key = binary_text(detail(h, id, 1)) }
+        if key.is_empty() {
+            out.fatal = "TypeError: ReflectionProperty::$label(): Argument #1 ($$type) must be of type PropertyHookType, ${given_type(h, args[0])} given"
+            return .Null
+        }
+    }
+    let hooks = hook_sites(code, owner, name, true)
+    let dst = if many { allocate(mut h) } else { 0 }
+    for op in ["get", "set"] {
+        if !many && key != op { continue }
+        let at = if op == "get" { hooks.read } else { hooks.write }
+        if label == "hasHook" { return .Bool(at != 0) }
+        if at == 0 { continue }
+        let parts = code[at].words[1].split("::")
+        let value = reflector(mut h, "ReflectionMethod", .Binary(std.bytes.of_str("$$$name::$op")), parts[0])
+        if value is .Object(id) { h.tables[id].reflected_scope = at }
+        if !many { return value }
+        let cell = create(mut h, move value)
+        insert(mut h, dst, .Binary(std.bytes.of_str(op)), cell)
+    }
+    if many { .Array(dst) } else { .Null }
+}
+
 priv fn property_info(code: Vec<Instruction>, at: u64, slot: u64) -> PropertyInfo {
     let w = code[at].words
     let shared = w[0] == "static_field"
@@ -176,7 +211,11 @@ priv fn property_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name:
             // A child can redeclare the field while inheriting the parameter.
             .Bool(p.at < code.len() && ctor < code.len() && std.text.eq_ignore_ascii_case(code[ctor].words[1], "$owner::__construct") && promoted_member(code, ctor, name))
         },
-        "hashooks" => .Bool(p.hooked), "hastype" => .Bool(!p.field.hint.is_empty()), "hasdefaultvalue" => .Bool(has_default),
+        "hashooks" => {
+            let hooks = hook_sites(code, owner, name, true)
+            .Bool(hooks.read != 0 || hooks.write != 0)
+        },
+        "hastype" => .Bool(!p.field.hint.is_empty()), "hasdefaultvalue" => .Bool(has_default),
         "gettype" => type_reflector(mut h, code, owner, p.field.hint),
         "getsettabletype" => {
             let hooks = resolve_hooks(code, owner, name)

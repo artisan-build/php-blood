@@ -4,10 +4,10 @@ priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label
     let owner = binary_text(detail(h, id, 1))
     let name = binary_text(detail(h, id, 0))
     let snapshot = h.tables[id].invoke_snapshot
-    let target = if snapshot { h.tables[id].reflected_scope } else { implementation(code, owner, name) }
+    let target = if snapshot || name.starts_with("$$") { h.tables[id].reflected_scope } else { implementation(code, owner, name) }
     let b = binding(target)
     let closure = label == "getClosure"
-    if target == code.len() {
+    if target >= code.len() || code[target].words[0] == "abstract_hook" {
         if closure { out.unsupported = true }
         else { out.fatal = "ReflectionException: Trying to invoke abstract method $owner::$name()" }
         return b
@@ -233,7 +233,7 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     out.line = code[b.target].line
     enter_frame(mut h, code, pc, call, b.target, b.scope, b.called, mut out)
     if h.frames.len() == depth { release(mut h, root); return pc+1 }
-    install_binding(mut h, b, source, (header.len()-4)/3)
+    install_binding(mut h, b, source, header, mut out)
     release(mut h, root)
     b.target+1
 }

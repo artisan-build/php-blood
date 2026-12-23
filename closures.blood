@@ -67,12 +67,19 @@ priv fn capture(mut h: Heap, ins: Instruction, mut out: Output) -> Value {
 
 // A by-value capture is copied again on every invocation. Only use (&$x)
 // shares a cell across invocations and with the defining scope.
-priv fn install_binding(mut h: Heap, b: Binding, source: Value, params: u64) {
+priv fn install_binding(mut h: Heap, b: Binding, source: Value, header: Vec<str>, mut out: Output) {
     let index = h.frames.len()-1
     h.frames[index].scope = b.scope.clone()
     h.frames[index].called = b.called.clone()
-    if b.receiver is .Object(_) { h.vars[receiver_slot()] = create(mut h, b.receiver.clone()) }
+    if b.receiver is .Object(obj) {
+        h.vars[receiver_slot()] = create(mut h, b.receiver.clone())
+        if header[0] == "hook" && h.frames[index].resume is .Store {
+            let slot = field_index(h, obj, header[1].split("::")[1][1..], mut out)
+            h.frames[index].resume = .Accessor(slot)
+        }
+    }
     let .Object(id) = source else { return }
+    let params = (header.len()-4)/3
     if b.literal { h.vars[closure_slot()] = create(mut h, source.clone()) }
     let start: u64 = if h.tables[id].closure is .Some(original) && original.receiver != Value.Null { 1 } else { 0 }
     for i in 0..b.refs.len() {
@@ -710,6 +717,6 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     // A parameter error still needs the bound receiver in its trace. Only
     // errors raised before frame creation leave us in the caller's scope.
     if h.frames.len() == depth { return pc+1 }
-    install_binding(mut h, b, source, (code[b.target].words.len()-4)/3)
+    install_binding(mut h, b, source, code[b.target].words, mut out)
     b.target+1
 }

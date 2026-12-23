@@ -1147,6 +1147,12 @@ if __name__ == '__main__':
         foreach((new ReflectionClass('A'))->getProperties() as $p){$t=$p->getType();
             var_dump((string)$t,$t->allowsNull());
             if($t instanceof ReflectionUnionType)foreach($t->getTypes() as $arm)var_dump($arm,(string)$arm);}''')
+    compare_source('reflected hook visibility and backing storage survive conversion to a closure', b'''<?php
+        class C {protected int $x=2 {get=>$this->x+1;} private int $y=5 {get=>$this->y+1;}}
+        $o=new C;
+        foreach(['x','y'] as $name){$p=new ReflectionProperty(C::class,$name);
+            $m=$p->getHook(PropertyHookType::from('get'));$f=$m->getClosure($o);
+            var_dump($m->getModifiers(),$f(),$p->hasHook(PropertyHookType::Set));}''')
     compare_source('a property reflector can write an unrelated object but cannot read it', b'''<?php
         declare(strict_types=1);class A{private int $x;}class B{public string $x;}
         $b=new B;$p=new ReflectionProperty('A','x');$p->setValue($b,42);var_dump($b->x);

@@ -172,7 +172,15 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
     let target = code.len()
     let prototype = code.len()
     let flags: i64 = 0
-    if h.tables[id].invoke_snapshot {
+    if scope < code.len() && (code[scope].words[0] == "hook" || code[scope].words[0] == "abstract_hook") {
+        target = scope
+        flags = 1
+        for field in property_members(h, code, owner) {
+            if field.field.name == name.split("::")[0][1..] && field.field.access == "private" { flags = 4 }
+        }
+        if code[target].words[0] == "abstract_hook" { flags += 64 }
+        if code[target].words[2].starts_with("final") { flags += 32 }
+    } else if h.tables[id].invoke_snapshot {
         target = scope
         flags = 1
         match method {
@@ -218,7 +226,7 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
         "hasprototype" => .Bool(prototype != code.len()),
         "getprototype" => {
             if prototype < code.len() { return method_reflector(mut h, code, prototype, code[prototype].words[1].split("::")[0]) }
-            let lookup = if scope < code.len() && !h.tables[id].invoke_snapshot { code[scope].words[1].clone() } else { owner.clone() }
+            let lookup = if scope < code.len() && code[scope].words[0] == "class" { code[scope].words[1].clone() } else { owner.clone() }
             out.fatal = "ReflectionException: Method $lookup::$name does not have a prototype"
             .Null
         },
