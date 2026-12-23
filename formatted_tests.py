@@ -104,6 +104,12 @@ if __name__ == '__main__':
             'spl': ['ArrayObject/array_001', 'ArrayObject/array_002', 'ArrayObject/array_010',
                     'ArrayObject/array_015', 'ArrayObject/arrayObject_exchangeArray_basic1'],
         }
+        sorts = '''
+            arsort_variation11 arsort_variation3 asort_object1 asort_object2 asort_variation11 asort_variation3
+            krsort_object krsort_variation8 ksort_object ksort_variation8 natcasesort_variation9
+            rsort_object1 rsort_object2 rsort_variation11 sort_object1 sort_object2 sort_variation3 sort_variation11
+        '''.split()
+        extensions['standard'].extend('array/sort/'+name for name in sorts)
         for extension, names in extensions.items():
             for name in names:
                 result = check(ROOT.parents[1] / 'ext' / extension / 'tests' / (name + '.phpt'))
