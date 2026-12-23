@@ -8,9 +8,10 @@ priv fn value_conversion(op: str) -> bool {
     op == "get_debug_type" || op == "boolval" || op == "floatval" || op == "doubleval" || op == "strval" || op == "intval"
 }
 
-priv fn variadic_window(op: str) -> bool { op == "min" || op == "max" || array_set(op) }
+priv fn variadic_window(op: str) -> bool { op == "min" || op == "max" || op == "printf" || op == "sprintf" || array_set(op) }
 
 priv fn window_builtin(op: str) -> bool {
+    if op == "vprintf" || op == "vsprintf" { return true }
     if op == "serialize" || op == "unserialize" { return true }
     if op == "assert" || op == "fdiv" || op == "intdiv" || op == "var_export" || op == "print_r" || value_conversion(op) || replacement_call(op) || math_builtin(op) { return true }
     variadic_window(op) || rekeys_array(op) || string_window(op) || op == "array_fill" || op == "array_pad" || op == "array_change_key_case" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
@@ -29,6 +30,7 @@ priv fn window_required(op: str) -> u64 {
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if formatting(op) { return ["format", "values"] }
     if math_builtin(op) {
         return match op {
             "fpow" => ["num", "exponent"], "log" => ["num", "base"], "fmod" => ["num1", "num2"],
@@ -82,7 +84,7 @@ priv fn window_header(op: str) -> Vec<str> {
     let header: Vec<str> = ["function", op.clone(), "copy", ""]
     for label in window_labels(op) {
         header.push(if replacement_call(op) && label == "count" { "&$$count" } else { "$$$label" })
-        header.push(if label == "values" { "..." } else { "" })
+        header.push(if label == "values" && variadic_window(op) { "..." } else { "" })
         header.push("")
     }
     header
@@ -246,6 +248,7 @@ priv fn window_arity(op: str, labels: Vec<str>, argc: u64, mut out: Output) -> b
 priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut join: JoinState, mut hooks: Vec<u64>, mut out: Output) -> Value {
     if array_set(op) { return array_set_result(mut h, op, args, mut out) }
     if op == "min" || op == "max" { return extremum(h, op, args, direct, mut out) }
+    if formatting(op) { return format_call(mut h, op, mut args, mut pending, mut out) }
     let labels = window_labels(op)
     let slice = op == "array_slice" || op == "substr"
     let chunk = op == "array_chunk"

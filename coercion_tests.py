@@ -176,6 +176,16 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    compare_source('formatted bytes, positions and signed padding', br'''<?php
+        var_dump(sprintf('%2$s:%s:%1$s', "a\0b",'xyz'),sprintf("%'#6.2s", "\xff\0x"));
+        var_dump(vsprintf('%*.*s',['width'=>6,2,'abcd']),printf('%%:%04d:%c',-4,256));
+        foreach([0,-1,PHP_INT_MIN,PHP_INT_MAX] as $n){
+            var_dump(sprintf('%+06d:%u:%x:%X:%o:%b',$n,$n,$n,$n,$n,$n));
+            var_dump(sprintf('%.2d:%.2x:%5.2b:%-05u',$n,$n,$n,$n));
+        }''')
+    for call in ['sprintf("%q",1)', 'printf("prefix %s:%d",1)', 'vsprintf("%s",[])',
+                 'sprintf("%.*s",-1,"abc")', 'vprintf("%*s",["3","abc"])', 'sprintf("%",1)']:
+        diagnostics(call, ('<?php '+call+';').encode(), 255)
     diagnostics('append dimensions bind reference arguments', b'''<?php
         function fill(&$v){$v=7;}
         class C {function put(&$v){$v=8;}function take($v){}}
