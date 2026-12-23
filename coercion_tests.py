@@ -176,6 +176,14 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    diagnostics('binary fields distinguish byte order, signed reads and repeated keys', br'''<?php
+        $s=pack('nVJ',0x1234,0x89abcdef,-2);
+        var_dump(bin2hex($s),unpack('nshort/Vword/Jwide',$s),unpack('C/C',$s,1),
+            unpack('c*byte',"\xff\x80\x01"),unpack('H3one/h3two',$s));''')
+    diagnostics('packing seeks and invalid digits preserve the warning order', br'''<?php
+        var_dump(pack('C2X2@2',1,2),pack('H*','zaq'),pack('h5','1ab'));
+        try {pack('C2',1);} catch(ValueError $e){echo $e->getMessage();}
+        try {unpack('C','abc',-1);} catch(ValueError $e){echo $e->getMessage();}''')
     diagnostics('nonzero table selectors request all representable entities', b'''<?php
         $a=get_html_translation_table(table:-1,encoding:'ISO-8859-1');
         $b=get_html_translation_table(HTML_ENTITIES);

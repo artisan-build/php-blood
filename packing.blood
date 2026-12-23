@@ -1,0 +1,201 @@
+namespace php_blood
+
+@derive(Copy)
+priv struct BinaryField { kind: u8, count: u64, rest: bool, width: u64, big: bool }
+
+priv fn binary_field(format: Vec<u8>, mut i: u64) -> BinaryField {
+    let kind = format[i]
+    i += 1
+    let rest = i < format.len() && format[i] == '*'
+    let count: u64 = if rest { i += 1; 1 }
+        else if i < format.len() && std.text.is_ascii_digit(format[i]) { format_number(format, mut i) } else { 1 }
+    let width: u64 = match kind {
+        'c' | 'C' => 1, 's' | 'S' | 'n' | 'v' => 2,
+        'i' | 'I' | 'l' | 'L' | 'N' | 'V' => 4,
+        'q' | 'Q' | 'J' | 'P' => 8, _ => 0,
+    }
+    BinaryField { kind, count, rest, width, big: kind == 'n' || kind == 'N' || kind == 'J' }
+}
+
+priv fn pack_bytes(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
+    let .Binary(format) = args[0] else { assert false; return .Null }
+    let bytes: Vec<u8> = []
+    let i: u64 = 0
+    let arg: u64 = 1
+    while i < format.len() {
+        let field = binary_field(format, mut i)
+        let k = field.kind
+        let label = std.text.from_utf8_slice([k]) ?? ""
+        let count = field.count
+        if count > 1048576 { out.unsupported = true; return .Null }
+        if k == 'x' || k == 'X' || k == '@' {
+            if field.rest { diagnose(mut out, "Warning: pack(): Type $label: '*' ignored") }
+            let size = if k == '@' { count } else if k == 'x' { bytes.len()+count }
+                else if count <= bytes.len() { bytes.len()-count }
+                else { diagnose(mut out, "Warning: pack(): Type X: outside of string"); 0 }
+            if size > 1048576 { out.unsupported = true; return .Null }
+            while bytes.len() > size { let _ = bytes.pop() catch { std.NotFound => { assert false; return .Null } } }
+            bytes.reserve(size-bytes.len())
+            while bytes.len() < size { bytes.push(0) }
+            continue
+        }
+        let hex = k == 'H' || k == 'h'
+        if field.width == 0 && !hex && k != 'a' && k != 'A' && k != 'Z' {
+            if k == 'f' || k == 'd' || k == 'g' || k == 'G' || k == 'e' || k == 'E' || k >= 128 { out.unsupported = true }
+            else { out.fatal = "ValueError: Type $label: unknown format code" }
+            return .Null
+        }
+        if field.width != 0 && field.rest { count = args.len()-arg }
+        if (if field.width == 0 { 1 } else { count }) > args.len()-arg {
+            out.fatal = "ValueError: Type $label: too few arguments"
+            return .Null
+        }
+        if field.width != 0 {
+            if bytes.len()+count*field.width > 1048576 { out.unsupported = true; return .Null }
+            for _ in 0..count {
+                let .Int(n) = convert(mut h, args[arg], "int", mut out) else { assert false; return .Null }
+                arg += 1
+                for j in 0..field.width {
+                    let index = if field.big { field.width-1-j } else { j }
+                    bytes.push(((n >> (index*8).to_i64()) & 255).to_u8())
+                }
+            }
+            continue
+        }
+        if args[arg] is .Object(id) && inherits(h.tables[id], "Stringable") { out.unsupported = true; return .Null }
+        let .Binary(text) = convert(mut h, args[arg], "string", mut out) else { assert false; return .Null }
+        if !out.fatal.is_empty() { return .Null }
+        arg += 1
+        if field.rest { count = text.len(); if k == 'Z' { count += 1 } }
+        if bytes.len()+count > 1048576 { out.unsupported = true; return .Null }
+        if hex {
+            if count > text.len() { diagnose(mut out, "Warning: pack(): Type $label: not enough characters in string"); count = text.len() }
+            for j in 0..count {
+                let digit = hex_value(text[j])
+                if digit == 16 {
+                    let bad = std.text.from_utf8_slice([text[j]]) ?? ""
+                    diagnose(mut out, "Warning: pack(): Type $label: illegal hex digit $bad")
+                    digit = 0
+                }
+                if j%2 == 0 { bytes.push(0) }
+                let last = bytes.len()-1
+                bytes[last] = bytes[last] | (if (j%2 == 0) == (k == 'H') { digit*16 } else { digit }).to_u8()
+            }
+        } else {
+            for j in 0..count {
+                bytes.push(if k == 'Z' && j+1 == count { 0 } else if j < text.len() { text[j] } else if k == 'A' { 32 } else { 0 })
+            }
+        }
+    }
+    if arg < args.len() { diagnose(mut out, "Warning: pack(): ${args.len()-arg} arguments unused") }
+    .Binary(move bytes)
+}
+
+priv fn unpack_number(text: Vec<u8>, at: u64, field: BinaryField) -> Value {
+    let k = field.kind
+    let signed = field.width == 8 || k == 'c' || k == 's' || k == 'i' || k == 'l'
+    let high = if field.big { at } else { at+field.width-1 }
+    let n: i64 = if signed && text[high] >= 128 { -1 } else { 0 }
+    for j in 0..field.width {
+        let index = if field.big { at+j } else { high-j }
+        n = n*256+text[index].to_i64()
+    }
+    .Int(n)
+}
+
+priv fn unpack_string(text: Vec<u8>, at: u64, count: u64, k: u8) -> Value {
+    let bytes: Vec<u8> = []
+    if k == 'H' || k == 'h' {
+        for j in 0..count {
+            let b = text[at+j/2].to_u64()
+            bytes.push("0123456789abcdef".byte(if (j%2 == 0) == (k == 'H') { b/16 } else { b%16 }))
+        }
+    } else {
+        let end = at+count
+        if k == 'A' {
+            while end > at {
+                let b = text[end-1]
+                if b != 0 && b != 32 && b != 9 && b != 10 && b != 13 { break }
+                end -= 1
+            }
+        }
+        for j in at..end { if k == 'Z' && text[j] == 0 { break }; bytes.push(text[j]) }
+    }
+    .Binary(move bytes)
+}
+
+priv fn unpack_bytes(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
+    let .Binary(format) = args[0] else { assert false; return .Null }
+    let .Binary(text) = args[1] else { assert false; return .Null }
+    let offset = if args.len() > 2 && args[2] is .Int(n) { n } else { 0 }
+    if offset < 0 || offset.to_u64() > text.len() {
+        out.fatal = "ValueError: unpack(): Argument #3 ($$offset) must be contained in argument #2 ($$data)"
+        return .Null
+    }
+    let start = offset.to_u64()
+    let at = start
+    let i: u64 = 0
+    let keys: Vec<Value> = []
+    let values: Vec<Value> = []
+    let total: u64 = 0
+    while i < format.len() {
+        let field = binary_field(format, mut i)
+        let k = field.kind
+        let label = std.text.from_utf8_slice([k]) ?? ""
+        let begin = i
+        while i < format.len() && format[i] != '/' { i += 1 }
+        let name = std.text.from_utf8_slice(format[begin..i]) ?? ""
+        if name.len() != i-begin || name.len() > 180 { out.unsupported = true; return .Null }
+        if i < format.len() { i += 1 }
+        let count = field.count
+        if k == '@' {
+            if field.rest || count > text.len()-start { diagnose(mut out, "Warning: unpack(): Type @: outside of string") }
+            else { at = start+count }
+            continue
+        }
+        if k == 'X' {
+            if field.rest { diagnose(mut out, "Warning: unpack(): Type X: '*' ignored") }
+            at = if count > at-start { start } else { at-count }
+            continue
+        }
+        let hex = k == 'H' || k == 'h'
+        let string = hex || k == 'a' || k == 'A' || k == 'Z'
+        if !string && field.width == 0 && k != 'x' {
+            if k == 'f' || k == 'd' || k == 'g' || k == 'G' || k == 'e' || k == 'E' || k >= 128 { out.unsupported = true }
+            else { out.fatal = "ValueError: Invalid format type $label" }
+            return .Null
+        }
+        if field.rest && string { count = text.len()-at; if hex { count *= 2 } }
+        let width = if hex { (count+1)/2 } else if string { count } else if k == 'x' { 1 } else { field.width }
+        let repeats = if string { 1 } else if field.rest { (text.len()-at)/width } else { count }
+        for j in 0..repeats {
+            if width > text.len()-at {
+                let verb = if text.len()-at == 1 { "was" } else { "were" }
+                diagnose(mut out, "Warning: unpack(): Type $label: not enough input values, need $width values but only ${text.len()-at} $verb provided")
+                return .Bool(false)
+            }
+            if k != 'x' {
+                if string { total += count }
+                if keys.len() >= 4096 || total > 1048576 { out.unsupported = true; return .Null }
+                let key = if name.is_empty() { Value.Int((j+1).to_i64()) }
+                    else if !string && (field.rest || repeats > 1) { string_key(std.bytes.of_str("$name${j+1}")) }
+                    else { string_key(std.bytes.of_str(name)) }
+                keys.push(move key)
+                values.push(if string { unpack_string(text, at, count, k) } else { unpack_number(text, at, field) })
+            }
+            at += width
+        }
+    }
+    let table = allocate(mut h)
+    for j in 0..keys.len() {
+        let index = position(h.tables[table], keys[j])
+        if index < h.tables[table].entries.len() {
+            let cell = h.tables[table].entries[index].cell
+            store_cell(mut h, cell, values[j].clone(), mut out)
+        } else {
+            let cell = create(mut h, values[j].clone())
+            insert(mut h, table, keys[j].clone(), cell)
+        }
+    }
+    .Array(table)
+}
