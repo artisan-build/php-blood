@@ -1,0 +1,122 @@
+namespace php_blood
+
+priv fn static_access(p: Parser) -> bool {
+    p.cursor+3 < p.tokens.len() && p.tokens[p.cursor+1].text == "::" &&
+        p.tokens[p.cursor+2].text.starts_with("$$") && p.tokens[p.cursor+3].text != "::" && p.tokens[p.cursor+3].text != "("
+}
+
+priv fn static_scope(mut p: Parser, line: u64) -> str fails { std.Malformed } {
+    if !is_variable(p) { return identifier(mut p)? }
+    let name = peek(p).to_owned()
+    let slot = name_of(mut p)?
+    if slot != "this" { emit(mut p, line, ["check_var", slot.clone(), move name]) }
+    ":$slot"
+}
+
+priv fn static_expression(mut p: Parser, line: u64, move prefix: str) -> str fails { std.Malformed } {
+    let scope = static_scope(mut p, line)?
+    expect(mut p, "::")?
+    let field = take_token(mut p)?
+    let dst = temporary(mut p)
+    let assign = prefix.is_empty() && accept(mut p, "=")
+    let coalesce = !assign && prefix.is_empty() && accept(mut p, "??=")
+    let quiet = coalesce || peek(p) == "??"
+    let compound = !assign && !coalesce && prefix.is_empty() && compound_operator(peek(p))
+    let op = if compound { take_token(mut p)? } else { "" }
+    let rhs = if compound { assignment_expr(mut p)? } else { "" }
+    if !assign {
+        emit(mut p, line, ["static_access", scope.clone(), field.clone(), if quiet { "quiet" } else { "read" }, dst.clone()])
+    }
+    let end = p.code.len()
+    if coalesce { emit(mut p, line, ["not_null", dst.clone()]) }
+    let old = if !prefix.is_empty() || assign || coalesce || compound { "" }
+        else if peek(p) == "++" || peek(p) == "--" {
+            prefix = take_token(mut p)?
+            let saved = temporary(mut p)
+            emit(mut p, line, ["copy", saved.clone(), dst.clone()])
+            move saved
+        } else { return members(mut p, move dst)? }
+    if assign || coalesce {
+        let value = assignment_expr(mut p)?
+        emit(mut p, line, ["copy", dst.clone(), move value])
+    } else if compound {
+        if op == ".=" {
+            let left = stringify(mut p, line, dst.clone())
+            let right = stringify(mut p, line, move rhs)
+            emit(mut p, line, [".", dst.clone(), move left, move right])
+        } else {
+            let symbol = op[..op.len()-1].clone()
+            emit(mut p, line, [arithmetic_name(symbol), dst.clone(), move rhs])
+        }
+    } else { emit(mut p, line, [move prefix, dst.clone()]) }
+    emit(mut p, line, ["static_access", move scope, move field, "write", dst.clone()])
+    if coalesce { patch_here(mut p, end) }
+    if old.is_empty() { dst } else { old }
+}
+
+priv fn static_property(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) {
+    let name = if w[1].starts_with(":") {
+        let receiver = read_value(h, w[1][1..].clone(), mut out)
+        if receiver is .Object(id) { h.tables[id].lineage[0].clone() }
+        else if receiver is .Binary(_) { binary_text(receiver) }
+        else { out.fatal = "Error: Class name must be a valid object or a string"; return }
+    } else { class_name(h, code, w[1]) }
+    if w[3] == "unset" { out.fatal = "Error: Attempt to unset static property $name::${w[2]}"; return }
+    let scope = scope_of(h)
+    let quiet = w[3] == "quiet" || w[3] == "isset" || w[3] == "empty"
+    let owner = name.clone()
+    let at = code.len()
+    for _ in code {
+        let base = class_at(code, owner)
+        if base == code.len() { break }
+        for i in class_members(code, base, code[base].target) {
+            if code[i].words[0] == "static_field" && code[i].words[2] == w[2] { at = i; break }
+        }
+        if at != code.len() { break }
+        owner = code[base].words[2].clone()
+        if owner.is_empty() { break }
+    }
+    let value = Value.Undefined
+    if at == code.len() {
+        if !quiet {
+            out.fatal = if class_at(code, name) == code.len() { "Error: Class \"$name\" not found" }
+                else { "Error: Access to undeclared static property $name::${w[2]}" }
+            return
+        }
+    } else {
+        let field = code[at].words
+        let access = field[3]
+        let allowed = access == "public" || scope == field[1] || (access == "protected" && (derives(code, scope, field[1]) || derives(code, field[1], scope)))
+        if !allowed {
+            if !quiet { out.fatal = "Error: Cannot access $access property $name::${w[2]}"; return }
+        } else {
+            // The declaring instruction owns storage, even on a late-bound read.
+            let c = named_static(h, at, at)
+            if c == 0 {
+                let active: Vec<str> = []
+                let initial = if field[5].is_empty() { Value.Undefined } else { class_default(mut h, code, field[1], field[5], mut active, mut out) }
+                if !out.fatal.is_empty() { return }
+                c = create(mut h, move initial)
+                h.statics.push(StaticLocal { target: at, pc: at, cell: c })
+            }
+            if w[3] == "write" {
+                let raw = read_value(h, w[4], mut out)
+                let checked = declared_value(mut h, raw, field[4], h.strict, mut out)
+                if checked == Value.Undefined {
+                    out.fatal = "TypeError: Cannot assign ${given_type(h, raw)} to property ${field[1]}::${field[2]} of type ${field[4]}"
+                    return
+                }
+                assign(mut h, c, move checked)
+            }
+            value = h.cells[c].value.clone()
+            if value == Value.Undefined && !quiet {
+                out.fatal = "Error: Typed static property ${field[1]}::${field[2]} must not be accessed before initialization"
+                return
+            }
+        }
+    }
+    if value == Value.Undefined { value = .Null }
+    if w[3] == "isset" { value = .Bool(value != Value.Null) }
+    if w[3] == "empty" { value = .Bool(!truth(h, value)) }
+    write_slot(mut h, w[4], move value, mut out)
+}

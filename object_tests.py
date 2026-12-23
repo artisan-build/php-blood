@@ -678,6 +678,12 @@ if __name__ == '__main__':
         var_dump($a==$b, $b===$a); $b->n=7; var_dump($a<=>$b,$b<=>$a);
         var_dump([$a]); var_dump($a<=>$b,$b<=>$a);
         unset($a->a); $a->a=5; unset($b); $c=new A; var_dump(spl_object_id($c),$a);''')
+    compare_source('inherited static shares until redeclared', b'''<?php
+        class A {public static int $n=1; public static function read(){return [self::$n,static::$n];}}
+        class B extends A {} class C extends B {public static int $n=9;}
+        B::$n+=3; $c=new C; $name='B'; var_dump(A::$n,B::$n++,++$c::$n,C::read(),$name::$n);''')
+    compare_source('static quiet access and coerced assignment result', b'''<?php
+        class A {public static int $n;} var_dump(isset(A::$n),empty(A::$n),A::$n??3,A::$n??='4',A::$n);''')
     compare_source('visible getters versus mangled storage', b'''<?php
         class A {public $a=4; protected $b=3; private $c=1; public int $d;
             public int $e {get{echo 'get';return $this->a;}}
@@ -690,6 +696,9 @@ if __name__ == '__main__':
     diagnostics('dynamic properties and numeric conversion', b'''<?php
         class A {} $a=new A; $a->x=1; var_dump($a->y, (int)$a, (float)$a, $a==1, $a<=>2);''')
     for name, body in {
+        'static visibility': 'class A {private static $n;} class B extends A {} echo B::$n;',
+        'static unset': 'class A {public static $n;} unset(A::$n);',
+        'static type error': 'class A {public static int $n;} A::$n="bad";',
         'object view input': 'get_object_vars(1);',
         'raw view input': 'get_mangled_object_vars(null);',
         'object view getter trace': 'class A {public int $x {get{throw new Exception;}}} get_object_vars(new A);',

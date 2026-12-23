@@ -31,6 +31,17 @@ test "early returns release suspended frames and live iterators" {
     }
 }
 
+test "static array cycles share one inherited root per request" {
+    let code = compile_php("<?php class A{public static $$x;}class B extends A{} $$a=[5,&$$a]; B::$$x=$$a; unset($$a); echo A::$$x[0];")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "object view releases earlier getters if a later one throws" {
     let code = compile_php("<?php class A{public object $$a{get=>new stdClass;}public int $$b{get{throw new Exception;}}}try{get_object_vars(new A);}catch(Exception $$e){echo 5;}")?
     provide { Allocator, LibMath } {
