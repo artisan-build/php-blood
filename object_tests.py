@@ -661,6 +661,15 @@ def iterators():
 
 
 if __name__ == '__main__':
+    compare_source('replacement order, sparse keys and live references', br'''<?php
+        class X{function __toString(){global $y;$y='z';return 'a';}}
+        $y='b';var_dump(str_replace([new X,&$y],['b','!'],'abz',$n),$n);
+        var_dump(str_replace(['a','b'],['b','c'],'aba',$n),$n);
+        $s=[-2=>"aA\0a",3=>'deleted','k'=>'aaa'];unset($s[3]);
+        var_dump(str_ireplace(count:$n,subject:$s,replace:['Z'],search:['aa',"\0"]),$n,$s);''')
+    for call in ['str_replace(1,[],2)', 'str_replace(1,[],2,$n)', 'str_ireplace(1,[],2)',
+                 'str_replace(subject:2,search:1,replace:[])']:
+        diagnostics('replacement trace '+call, ('<?php '+call+';').encode(), 255)
     compare_source('export runs getters and preserves duplicate private names', br'''<?php
         class A {private $x=2; public $y { get {echo 'read'; return 4;} }}
         class B extends A {private $x=3; public int $missing;}
