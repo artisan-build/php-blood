@@ -273,7 +273,7 @@ priv fn missing_scope(h: Heap, scope: str, kind: str, value: Value) -> str {
 }
 
 priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Instruction, target: u64, bound_scope: str, bound_class: str, mut out: Output) {
-    warn_discard(mut h, code, caller, target, mut out)
+    warn_call(mut h, code, caller, target, code[caller].line, mut out)
     if h.raised != 0 || !out.fatal.is_empty() { return }
     let header = code[target].words
     let locals = slots()
@@ -728,7 +728,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         if steps > 100000 { return false }
         let next = pc+1
         if op == "yield" || op == "relay" { next = pause_generator(mut h, code, pc, mut out) }
-        else if op == "class" { validate_class(code, pc, mut out); next = ins.target }
+        else if op == "class" { validate_class(mut h, code, pc, mut out); next = ins.target }
         else if op == "define" || op == "declare_const" || op == "lookup_const" || op == "read_constant" || op == "defined" {
             constant_op(mut h, code, ins.words, mut out)
             if !out.fatal.is_empty() && (op == "read_constant" || op == "defined") {
@@ -834,7 +834,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             write_slot(mut h, ins.words[1], .Bool(valid), mut out)
         }
         else if op == "jump" { next = transfer(mut h, code, .Jump(ins.target), "", mut out) }
-        else if op == "switch" || op == "compile_warning" || op == "discard" || op == "nodiscard" {}
+        else if op == "switch" || op == "compile_warning" || op == "discard" || op == "nodiscard" || op == "deprecated" {}
         else if op == "try" { push_region(mut h, code, pc, out.suppression) }
         else if op == "symbol" { symbol_op(mut h, ins.words, ins.target, mut out) }
         else if op == "get_object_vars" || op == "get_mangled_object_vars" { next = object_vars(mut h, code, pc, mut out) }
@@ -991,7 +991,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let name = runtime_class(h, code, ins.words[2], mut out)
             if name.is_empty() && out.fatal.is_empty() { out.unsupported = true; break }
             let v = if op == "new" {
-                if ins.target != 0 { validate_class(code, ins.target, mut out) }
+                if ins.target != 0 { validate_class(mut h, code, ins.target, mut out) }
                 if out.fatal.is_empty() { instantiate(mut h, code, name, mut out) } else { Value.Null }
             }
                 else if op == "class_const" {

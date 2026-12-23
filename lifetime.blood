@@ -64,9 +64,19 @@ priv fn enter_destructor(mut h: Heap, code: Vec<Instruction>, caller: u64, base:
         release(mut h, root)
         return caller
     }
-    let frame = Frame { vars: std.mem.take(mut h.vars), caller, target, scope: move scope, called: move called,
-        resume: .Destructor(h.raised), argc: 0, line: out.line, pending_base: h.pending.len() }
+    let prior = h.raised
     h.raised = 0
+    warn_call(mut h, code, code.len(), target, if shutdown { 0 } else { out.line }, mut out)
+    if h.raised != 0 || !out.fatal.is_empty() {
+        if prior != 0 {
+            if h.raised != 0 && h.cells[h.raised].value is .Object(error) { chain_previous(mut h, error, h.cells[prior].value.clone()) }
+            release(mut h, prior)
+        }
+        release(mut h, root)
+        return caller
+    }
+    let frame = Frame { vars: std.mem.take(mut h.vars), caller, target, scope: move scope, called: move called,
+        resume: .Destructor(prior), argc: 0, line: out.line, pending_base: h.pending.len() }
     h.frames.push(move frame)
     h.vars = slots()
     h.vars[26] = root

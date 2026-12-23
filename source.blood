@@ -314,11 +314,11 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
     let line = row(p)
     let base = p.temps
     if accept(mut p, ";") { return }
-    if discard_attribute(p) || (peek(p) == "function" && p.tokens[p.cursor+1].text != "(") {
-        let message = if discard_attribute(p) { discard_message(mut p)? } else { "" }
+    if call_attribute(p) || (peek(p) == "function" && p.tokens[p.cursor+1].text != "(") {
+        let attrs = call_attributes(mut p)?
         expect(mut p, "function")?
         let loops = std.mem.take(mut p.loops)
-        declaration(mut p, std.u64.MAX, "conditional", false, message)?
+        declaration(mut p, std.u64.MAX, "conditional", false, attrs)?
         p.loops = move loops
         return
     }
@@ -568,12 +568,19 @@ priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
                 if !accept(mut p, ",") { break }
             }
             expect(mut p, ";")?
-        } else if discard_attribute(p) || (peek(p) == "function" && p.tokens[p.cursor+1].text != "(") {
-            let message = if discard_attribute(p) { discard_message(mut p)? } else { "" }
+        } else if call_attribute(p) || (peek(p) == "function" && p.tokens[p.cursor+1].text != "(") {
+            let attrs = call_attributes(mut p)?
+            if peek(p) != "function" && !attrs.deprecated.is_empty() {
+                class_decl(mut p, attrs)?
+                continue
+            }
             expect(mut p, "function")?
-            declaration(mut p, std.u64.MAX, "", false, message)?
+            declaration(mut p, std.u64.MAX, "", false, attrs)?
         }
-        else if peek(p) == "#[" || std.text.eq_ignore_ascii_case(peek(p), "class") || peek(p) == "abstract" || peek(p) == "final" || peek(p) == "trait" || peek(p) == "interface" || peek(p) == "enum" || peek(p) == "readonly" { class_decl(mut p)? }
+        else if peek(p) == "#[" || std.text.eq_ignore_ascii_case(peek(p), "class") || peek(p) == "abstract" || peek(p) == "final" || peek(p) == "trait" || peek(p) == "interface" || peek(p) == "enum" || peek(p) == "readonly" {
+            let attrs = call_attributes(mut p)?
+            class_decl(mut p, attrs)?
+        }
         else { statement(mut p)? }
     }
     if inside { fail std.Malformed { at: row(p) } }

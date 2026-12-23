@@ -115,7 +115,7 @@ priv fn dynamic_attribute(mut p: Parser) -> bool fails { std.Malformed } {
     allowed
 }
 
-priv fn class_decl(mut p: Parser) fails { std.Malformed } {
+priv fn class_decl(mut p: Parser, attrs: CallAttributes) fails { std.Malformed } {
     let dynamic = dynamic_attribute(mut p)?
     let line = row(p)
     let mods = class_modifiers(mut p, false)?
@@ -133,7 +133,11 @@ priv fn class_decl(mut p: Parser) fails { std.Malformed } {
         emit(mut p, line, ["declaration_error", "Cannot use \"$owner\" as a class name as it is reserved"])
     }
     let full = declaration_name(mut p, line, "class", owner)
-    class_body(mut p, line, kind, full, readonly, dynamic)?
+    if !attrs.deprecated.is_empty() && kind != "trait" {
+        let label = if kind == "enum" || kind == "interface" { kind.clone() } else { "class" }
+        emit(mut p, line, ["declaration_error", "Cannot apply #[\\Deprecated] to $label $full"])
+    }
+    class_body(mut p, line, kind, full, readonly, dynamic, attrs)?
 }
 
 priv fn anonymous_name(p: Parser, line: u64, serial: u64) -> str fails { std.Malformed } {
@@ -156,10 +160,13 @@ priv fn anonymous_name(p: Parser, line: u64, serial: u64) -> str fails { std.Mal
     "$base@anonymous${nul}Standard input code:$line$$$suffix"
 }
 
-priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bool, dynamic: bool) fails { std.Malformed } {
+priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bool, dynamic: bool, attributes: CallAttributes) fails { std.Malformed } {
     let parent = if kind != "interface" && kind != "trait" && accept(mut p, "extends") { class_reference(mut p)? } else { "" }
     let start = p.code.len()
     emit(mut p, line, ["class", owner.clone(), move parent, kind.clone(), if readonly { "readonly" } else if dynamic { "dynamic" } else { "" }])
+    if kind == "trait" && !attributes.deprecated.is_empty() {
+        emit(mut p, line, ["deprecated_trait", attributes.deprecated.clone(), attributes.since.clone()])
+    }
     if kind == "enum" {
         let backing = if accept(mut p, ":") { identifier(mut p)? } else { "" }
         emit(mut p, line, ["enum_type", owner.clone(), move backing])
@@ -188,7 +195,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         }
         let tentative = false
         let check_override = false
-        let discard = if discard_attribute(p) { discard_message(mut p)? } else { "" }
+        let attrs = call_attributes(mut p)?
         while accept(mut p, "#[") {
             let attr = identifier(mut p)?
             if std.text.eq_ignore_ascii_case(attr, "Override") { check_override = true }
@@ -202,6 +209,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         let locked = mods.locked
         let access = if mods.access.is_empty() { "public" } else { mods.access.clone() }
         let is_final = mods.is_final
+        if !attrs.deprecated.is_empty() && peek(p) != "function" { fail std.Malformed { at: member_line } }
         if accept(mut p, "const") {
             if !mods.setter.is_empty() || check_override || tentative { fail std.Malformed { at: member_line } }
             if mods.is_static { emit(mut p, member_line, ["modifier_error", "Cannot use the static modifier on a class constant"]) }
@@ -233,7 +241,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             }
             if tentative { emit(mut p, member_line, ["tentative_return", owner.clone()]) }
             let method = p.code.len()
-            declaration(mut p, start, access, prototype, discard)?
+            declaration(mut p, start, access, prototype, attrs)?
             // Promoted accessors precede the constructor header.
             while method < p.code.len() && p.code[method].words[0] != "method" && p.code[method].words[0] != "abstract_method" {
                 if p.code[method].words[0] == "hook" { method = p.code[method].target } else { method += 1 }

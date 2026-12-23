@@ -352,7 +352,7 @@ priv fn property_contract(code: Vec<Instruction>, child: Vec<str>, parent: Vec<s
     ""
 }
 
-priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
+priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Output) {
     let owner = code[at].words[1]
     let kind = code[at].words[3]
     let interfaces: Vec<str> = []
@@ -399,6 +399,11 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
         }
         if w[0] == "implements" && other != "interface" { out.fatal = "Fatal error: $owner cannot implement ${w[2]} - it is not an interface"; return }
         if w[0] == "use" && base >= at { out.unsupported = true; return }
+        if w[0] == "use" && base+1 < code[base].target && code[base+1].words[0] == "deprecated_trait" {
+            let origin = code[base].words[1]
+            deprecate(mut h, code, origin, code[base+1].words, "Trait $origin used by $owner", code[at].line, mut out)
+            if h.raised != 0 || !out.fatal.is_empty() { return }
+        }
     }
     if kind == "trait" { return }
     let own = class_members(code, at, code[at].target)

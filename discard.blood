@@ -1,27 +1,55 @@
 namespace php_blood
 
-priv fn discard_attribute(p: Parser) -> bool {
+priv struct CallAttributes { discard: str, deprecated: str, since: str }
+
+priv fn call_attribute(p: Parser) -> bool {
     if peek(p) != "#[" { return false }
     let at = p.cursor+1
     if at >= p.tokens.len() { return false }
-    if p.tokens[at].text == "\\" {
-        return at+1 < p.tokens.len() && std.text.eq_ignore_ascii_case(p.tokens[at+1].text, "NoDiscard")
-    }
-    std.text.eq_ignore_ascii_case(resolve_name(p.scope, p.tokens[at].text, "class"), "NoDiscard")
+    let name = if p.tokens[at].text == "\\" && at+1 < p.tokens.len() { p.tokens[at+1].text.clone() }
+        else { resolve_name(p.scope, p.tokens[at].text, "class") }
+    std.text.eq_ignore_ascii_case(name, "NoDiscard") || std.text.eq_ignore_ascii_case(name, "Deprecated")
 }
 
-priv fn discard_message(mut p: Parser) -> str fails { std.Malformed } {
-    expect(mut p, "#[")?
-    let _ = identifier(mut p)?
-    let message = "n"
-    if accept(mut p, "(") && !accept(mut p, ")") {
-        if accept(mut p, "message") { expect(mut p, ":")? }
-        message = initializer(mut p)?
-        let _ = accept(mut p, ",")
-        expect(mut p, ")")?
+priv fn call_attributes(mut p: Parser) -> CallAttributes fails { std.Malformed } {
+    let attrs = CallAttributes { discard: "", deprecated: "", since: "n" }
+    while call_attribute(p) {
+        expect(mut p, "#[")?
+        loop {
+            let absolute = peek(p) == "\\"
+            let local = identifier(mut p)?
+            let name = if absolute { local.clone() } else { resolve_name(p.scope, local, "class") }
+            let deprecated = std.text.eq_ignore_ascii_case(name, "Deprecated")
+            if !deprecated && !std.text.eq_ignore_ascii_case(name, "NoDiscard") { fail std.Malformed { at: row(p) } }
+            let message = ""
+            let since = ""
+            let named = false
+            if accept(mut p, "(") {
+                while !accept(mut p, ")") {
+                    let version = !message.is_empty()
+                    if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
+                        named = true
+                        let key = take_token(mut p)?
+                        expect(mut p, ":")?
+                        if key != "message" && key != "since" { fail std.Malformed { at: row(p) } }
+                        version = key == "since"
+                    } else if named { fail std.Malformed { at: row(p) } }
+                    if version && deprecated && since.is_empty() { since = class_initializer(mut p)? }
+                    else if !version && message.is_empty() { message = class_initializer(mut p)? }
+                    else { fail std.Malformed { at: row(p) } }
+                    if !accept(mut p, ",") { expect(mut p, ")")?; break }
+                }
+            }
+            if message.is_empty() { message = "n" }
+            if deprecated {
+                attrs.deprecated = move message
+                if !since.is_empty() { attrs.since = move since }
+            } else { attrs.discard = move message }
+            if !accept(mut p, ",") || peek(p) == "]" { break }
+        }
+        expect(mut p, "]")?
     }
-    expect(mut p, "]")?
-    message
+    attrs
 }
 
 priv fn mark_discard(mut p: Parser, start: u64, message: str) {
@@ -37,39 +65,70 @@ priv fn mark_discard(mut p: Parser, start: u64, message: str) {
     } else { emit(mut p, line, ["nodiscard", message.clone()]) }
 }
 
-// PHP warns at entry, even when the body subsequently throws.
-priv fn warn_discard(mut h: Heap, code: Vec<Instruction>, caller: u64, target: u64, mut out: Output) {
-    if caller+1 >= code.len() || code[caller+1].words[0] != "discard" { return }
+priv fn attribute_text(mut h: Heap, code: Vec<Instruction>, owner: str, args: Vec<str>, prefix: str, mut out: Output) -> str {
+    let raw = if prefix.is_empty() { args[1] } else { args[2] }
+    if raw == "n" { return "" }
+    let active: Vec<str> = []
+    let arg = class_default(mut h, code, owner, raw, mut active, mut out)
+    if !out.fatal.is_empty() { return "" }
+    let checked = declared_value(mut h, arg, "?string", h.strict, mut out)
+    if checked == Value.Undefined {
+        let attr = if args[0] == "nodiscard" { "NoDiscard" } else { "Deprecated" }
+        let parameter = if prefix.is_empty() { "#1 ($$message)" } else { "#2 ($$since)" }
+        out.fatal = "TypeError: $attr::__construct(): Argument $parameter must be of type ?string, ${given_type(h, arg)} given"
+        let trace = "$prefix${trace_value(h, arg)}"
+        if arg is .Array(_) { let root = create(mut h, move arg); release(mut h, root) }
+        builtin_frame(mut h, code, "$attr->__construct", trace, mut out)
+        return ""
+    }
+    if checked == Value.Null { "" } else { binary_text(checked) }
+}
+
+priv fn deprecate(mut h: Heap, code: Vec<Instruction>, owner: str, args: Vec<str>, subject: str, line: u64, mut out: Output) {
+    let saved = out.line
+    out.line = line
+    let text = "$subject is deprecated"
+    let detail = attribute_text(mut h, code, owner, args, "", mut out)
+    if h.raised != 0 || !out.fatal.is_empty() { return }
+    if args[2] != "n" {
+        let prefix = if args[1] == "n" { "NULL, " } else { "${trace_value(h, .Binary(std.bytes.of_str(detail)))}, " }
+        let since = attribute_text(mut h, code, owner, args, prefix, mut out)
+        if h.raised != 0 || !out.fatal.is_empty() { return }
+        if !since.is_empty() { text.push(" since $since") }
+    }
+    if !detail.is_empty() { text.push(", $detail") }
+    report(mut out, Notice { level: 16384, text: move text, line })
+    out.line = saved
+}
+
+// Deprecation precedes NoDiscard regardless of the order in source.
+priv fn warn_call(mut h: Heap, code: Vec<Instruction>, caller: u64, target: u64, line: u64, mut out: Output) {
     let header = code[target].words
     let method = concrete(header[0])
     // Trait imports have their own name but jump into the original body.
     let body = target+1
     while method && body < code.len() && code[body].words[0] == "jump" && code[body].target < body { body = code[body].target }
-    if body >= code.len() || code[body].words[0] != "nodiscard" { return }
+    if body >= code.len() || (code[body].words[0] != "nodiscard" && code[body].words[0] != "deprecated") { return }
     let kind = if method { "method" } else { "function" }
     let name = header[1].clone()
-    if method && (name.ends_with("::__call") || name.ends_with("::__callStatic")) {
+    let owner = if method { name.split("::")[0].clone() } else { "" }
+    if caller < code.len() && method && (name.ends_with("::__call") || name.ends_with("::__callStatic")) {
         let parts = code[caller].words[1].split("::")
         name = "${name.split("::")[0]}::${parts[parts.len()-1]}"
     }
-    let raw = code[body].words[1]
-    let message = ""
-    if raw != "n" {
-        let arg = default_value(mut h, raw, mut out)
-        if !out.fatal.is_empty() { return }
-        let checked = declared_value(mut h, arg, "?string", h.strict, mut out)
-        if checked == Value.Undefined {
-            let given = given_type(h, arg)
-            out.line = code[caller].line
-            out.fatal = "TypeError: NoDiscard::__construct(): Argument #1 ($$message) must be of type ?string, $given given"
-            let args = trace_value(h, arg)
-            if arg is .Array(_) { let root = create(mut h, move arg); release(mut h, root) }
-            builtin_frame(mut h, code, "NoDiscard->__construct", args, mut out)
-            return
-        }
-        let text = if checked == Value.Null { "" } else { binary_text(checked) }
-        if !text.is_empty() { message = ", $text" }
+    if code[body].words[0] == "deprecated" {
+        let label = if method { "Method" } else { "Function" }
+        deprecate(mut h, code, owner, code[body].words, "$label $name()", line, mut out)
+        if h.raised != 0 || !out.fatal.is_empty() { return }
+        body += 1
     }
+    if caller+1 >= code.len() || code[caller+1].words[0] != "discard" || body >= code.len() || code[body].words[0] != "nodiscard" { return }
+    let saved = out.line
+    out.line = line
+    let detail = attribute_text(mut h, code, owner, code[body].words, "", mut out)
+    if h.raised != 0 || !out.fatal.is_empty() { return }
+    out.line = saved
+    let message = if detail.is_empty() { "" } else { ", $detail" }
     let text = "The return value of $kind $name() should either be used or intentionally ignored by casting it as (void)$message"
-    report(mut out, Notice { level: 512, text: move text, line: code[caller].line })
+    report(mut out, Notice { level: 512, text: move text, line })
 }

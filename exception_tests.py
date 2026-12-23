@@ -27,6 +27,19 @@ def transfers():
 
 
 if __name__ == '__main__':
+    diagnostics('deprecation survives void and assignment', b'''<?php
+        #[Deprecated(since: '0', message: '0'), NoDiscard] function old(){return 3;}
+        $x=old(); (void) old(); old(); echo $x;''')
+    diagnostics('throwing on deprecation cancels the discard warning', b'''<?php
+        #[NoDiscard] #[Deprecated] function f(){echo 'body';}
+        set_error_handler(function($n,$m){echo $m;throw new Exception;});
+        try{f();}catch(Throwable $e){echo 'caught';}''')
+    diagnostics('invalid version traces the default message', b'''<?php
+        #[Deprecated(since:[])] function f(){}
+        f();''', 255)
+    diagnostics('deprecated exception handler has no active file', b'''<?php
+        #[Deprecated] function handle($e){echo $e->getMessage();}
+        set_exception_handler('handle'); throw new Exception('caught');''')
     diagnostics('discard warns before execution', b'''<?php
         #[NoDiscard(message: 'important')] function f(){echo 'body';throw new Exception;}
         try { f(); } catch (Exception $e) {echo 'caught';}

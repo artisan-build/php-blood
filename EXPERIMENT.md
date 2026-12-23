@@ -563,3 +563,7 @@ PHP 8.5.7 prints `1-X-2`. The first field has already become text when `Tick` in
 `#[NoDiscard] function f(int $n) { return $n; }` followed by `f([]);` produces a warning about the ignored result **before** the argument type error. The body never runs. A [throwing warning handler](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/attributes/nodiscard/throwing_error_handler_001.phpt) can stop a valid call too.
 
 Even the attribute's own message gets checked on demand. Declare `#[NoDiscard([])] function g() { return 1; }`. Both `$x = g();` and `(void) g();` work. Only `g();` asks for the warning and throws a `TypeError` because the message is an array.
+
+## A trait can lose every method and still warn
+
+Give two deprecated traits the same two methods. Use `insteadof` to pick the first trait for both. PHP 8.5.7 [warns about both traits](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/attributes/deprecated/traits/insteadof_unused_warnings.phpt) when it declares the class, before anyone creates an object. A subclass that inherits those methods gets no fresh warning. Kin checks direct `use` declarations rather than searching the surviving methods.
