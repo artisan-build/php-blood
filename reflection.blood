@@ -183,6 +183,14 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
     if factory {
         label = "createFromMethodName"
         result = method_from_name(mut h, code, mut actual, mut out)
+    } else if method == "setaccessible" && (kind == "ReflectionMethod" || prop) {
+        label = "setAccessible"
+        diagnose(mut out, "Deprecated: Method $kind::setAccessible() is deprecated since 8.5, as it has no effect since PHP 8.1")
+        if actual.len() != 1 { out.fatal = "ArgumentCountError: $kind::setAccessible() expects exactly 1 argument, ${actual.len()} given" }
+        else if actual[0] == Value.Null && !h.strict { diagnose(mut out, "Deprecated: $kind::setAccessible(): Passing null to parameter #1 ($$accessible) of type bool is deprecated") }
+        else if declared_value(mut h, actual[0], "bool", h.strict, mut out) == Value.Undefined {
+            out.fatal = "TypeError: $kind::setAccessible(): Argument #1 ($$accessible) must be of type bool, ${given_type(h, actual[0])} given"
+        }
     } else if kind == "ReflectionFunction" {
         if method == "__construct" { construct_function(mut h, code, id, mut actual, mut out) }
         else if actual.is_empty() { result = function_metadata(mut h, code, id, method, mut out) }
@@ -206,7 +214,7 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
         let name = binary_text(detail(h, id, 0))
         label = match method {
             "getvalue" => "getValue", "isinitialized" => "isInitialized", "setvalue" => "setValue",
-            "setaccessible" => "setAccessible", _ => "getDefaultValue",
+            _ => "getDefaultValue",
         }
         result = property_metadata(mut h, code, owner, name, method, actual, mut out)
     } else if member && method != "__construct" {

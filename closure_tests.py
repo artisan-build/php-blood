@@ -21,6 +21,11 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('invokeArgs reorders names and forwards explicit references', b'''<?php
+        function f(&$x,$y=1,...$extra){$x+=$y;return [$extra,func_get_args()];}
+        $r=new ReflectionFunction('f');$a=3;$args=['y'=>4,'x'=>&$a,'z'=>8];
+        var_dump($r->invokeArgs($args),$a,$args);
+        try{$r->invokeArgs(['x'=>&$a,5]);}catch(Error $e){var_dump($e->getMessage(),$e->getTrace());}''')
     compare_source('inherited static method binds different classes on invoke and getClosure', b'''<?php
         class A {static function f(){return static::class;}} class B extends A {}
         $r=new ReflectionMethod(B::class,'f');$f=$r->getClosure();var_dump($r->invoke(null),$f());''',

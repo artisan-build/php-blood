@@ -682,7 +682,7 @@ if __name__ == '__main__':
         compare_source('reflection '+case, *fixture_parts(reflection / (case+'.phpt')))
     for case in ['constructor_basic', 'constructor_error2', 'getPrototype_basic', 'hasPrototype_basic',
                  'returnsReference_basic', 'getClosure_basic', 'getClosure_error', 'invoke_error1',
-                 'invoke_on_abstract_method_after_setAccessible']:
+                 'invoke_on_abstract_method_after_setAccessible', 'invokeArgs_error2']:
         compare_source('ReflectionMethod '+case, *fixture_parts(reflection / ('ReflectionMethod_'+case+'.phpt')))
     for case in ['getModifiers.001', 'hasDefaultValue', 'isDefault_basic', 'isDynamic_basic', 'isFinal', 'isInitialized',
                  'setValue_readonly', 'typed_static', 'getModifiers_basic', 'getSettableType']:
