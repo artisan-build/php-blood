@@ -1,0 +1,50 @@
+namespace php_blood
+
+priv fn compact_call(mut h: Heap, ins: Instruction, mut out: Output) {
+    if ins.target == 2 {
+        out.fatal = "ArgumentCountError: compact() expects at least 1 argument, 0 given"
+        return
+    }
+    let result = allocate(mut h)
+    write_slot(mut h, ins.words[1], .Array(result), mut out)
+    let path: Vec<u64> = []
+    let budget: u64 = 100000
+    for i in 2..ins.target {
+        let value = read_value(h, ins.words[i], mut out)
+        compact_value(mut h, ins, value, i-1, result, mut path, mut budget, mut out)
+        if out.unsupported || !out.fatal.is_empty() { return }
+    }
+}
+
+priv fn compact_value(mut h: Heap, ins: Instruction, value: Value, arg: u64, result: u64, mut path: Vec<u64>, mut budget: u64, mut out: Output) {
+    if value is .Array(id) {
+        if path.contains(id) { out.fatal = "Error: Recursion detected"; return }
+        let size = h.tables[id].entries.len()
+        if path.len() >= 128 || size+1 > budget { out.unsupported = true; return }
+        budget -= size+1
+        path.push(id)
+        for i in 0..size {
+            let c = h.tables[id].entries[i].cell
+            if c == 0 { continue }
+            let child = h.cells[c].value.clone()
+            compact_value(mut h, ins, child, arg, result, mut path, mut budget, mut out)
+            if out.unsupported || !out.fatal.is_empty() { break }
+        }
+        let _last = path.pop() ?? std.u64.MAX
+        return
+    }
+    if !(value is .Binary(_)) {
+        diagnose(mut out, "Warning: compact(): Argument #$arg must be string or array of strings, ${given_type(h, value)} given")
+        return
+    }
+    let place = symbol_place(mut h, ins.words, ins.target, ins.words.len(), value, false, false)
+    let c = if place is .Some(src) { lookup(h, src) } else { 0 }
+    if c == 0 && binary_text(value) == "this" { return }
+    if c == 0 { diagnose(mut out, "Warning: compact(): Undefined variable $$${binary_text(value)}"); return }
+    // Numeric names stay strings, and references lose their outer alias.
+    if position(h.tables[result], value) == h.tables[result].entries.len() {
+        let copy = h.cells[c].value.clone()
+        let fresh = create(mut h, move copy)
+        insert(mut h, result, value.clone(), fresh)
+    }
+}
