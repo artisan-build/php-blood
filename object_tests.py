@@ -1158,6 +1158,17 @@ if __name__ == '__main__':
             $p->setValue($a,'3');try{$p->setValue($a,[]);}catch(Error $e){echo $e->getMessage();}}
         var_dump($x,$s,$a->r);
         try{(new ReflectionClass('A'))->setStaticPropertyValue('s',[]);}catch(Error $e){echo $e->getMessage();}''')
+    compare_source('attribute construction uses the declaration line and named arguments', b'''<?php
+        #[Attribute] class Tag{function __construct(public int $x,public $y=4){var_dump(debug_backtrace(2));}}
+        #[Tag(y:9,x:'2')] class A{}
+        $a=(new ReflectionClass('A'))->getAttributes()[0];
+        var_dump($a->newInstance());''')
+    compare_source('attribute construction checks strict types at the declaration', b'''<?php
+        declare(strict_types=1);
+        #[Attribute] class Tag{function __construct(int $x){}}
+        #[Tag('2')] class A{}
+        try{(new ReflectionClass('A'))->getAttributes()[0]->newInstance();}
+        catch(TypeError $e){echo $e->getMessage();}''')
     compare_source('reflection destroys a rejected instance but not one whose constructor threw', b'''<?php
         class A{private function __construct(){} function __destruct(){echo 'A';}}
         class B{function __construct(){throw new Exception;} function __destruct(){echo 'B';}}

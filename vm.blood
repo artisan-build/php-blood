@@ -347,9 +347,12 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
     if h.raised != 0 || !out.fatal.is_empty() { return }
     let header = code[target].words
     let locals = slots()
-    let reflected = reflection_invoker(h, code[caller].words, h.vars) != 0
+    let reflector = reflection_invoker(h, code[caller].words, h.vars)
+    let reflected = reflector != 0
     let wrapped = invoke_receiver(h, call.words, h.vars) != 0 || reflected
-    let mapping = wrapped || (call.words[0] == "callable" && array_callback(call.words[1])) || (call.words[0] == "bound_call" && call.words[1] == "call")
+    // Attribute constructors inherit the declaration's strictness and line.
+    let attribute = attribute_invoker(h, reflector)
+    let mapping = (wrapped && !attribute) || (call.words[0] == "callable" && array_callback(call.words[1])) || (call.words[0] == "bound_call" && call.words[1] == "call")
     let strict = h.strict && !mapping
     let offset = argument_offset(call.words)
     let scope = bound_scope.clone()

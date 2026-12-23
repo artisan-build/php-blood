@@ -160,6 +160,62 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
     .Array(dst)
 }
 
+priv fn target_list(mask: i64) -> str {
+    let text = ""
+    let flag: i64 = 1
+    for name in ["class", "function", "method", "property", "class constant", "parameter", "constant"] {
+        if (mask & flag) != 0 {
+            if !text.is_empty() { text.push(", ") }
+            text.push(name)
+        }
+        flag *= 2
+    }
+    text
+}
+
+priv fn attribute_flags(mut h: Heap, code: Vec<Instruction>, site: u64, name: str, mut out: Output) -> i64 {
+    let i = code[site].target
+    while i > site+1 && code[i-1].words[0] == "attribute" {
+        i -= 1
+        let w = code[i].words
+        if w[2] != "1" || !std.text.eq_ignore_ascii_case(w[1], "Attribute") { continue }
+        if w.len() == 5 { return 127 }
+        let active: Vec<str> = []
+        let value = class_default(mut h, code, code[site].words[1], w[6], mut active, mut out)
+        if !out.fatal.is_empty() || out.unsupported { return 0 }
+        if value is .Int(flags) {
+            if flags < 0 || flags > 255 { out.fatal = "Error: Invalid attribute flags specified" }
+            return flags
+        }
+        out.fatal = "Error: Attribute::__construct(): Argument #1 ($$flags) must be of type int, ${given_type(h, value)} given"
+        let cell = create(mut h, move value)
+        release(mut h, cell)
+        return 0
+    }
+    out.fatal = "Error: Attempting to use non-attribute class \"$name\" as attribute"
+    0
+}
+
+priv fn attribute_arguments(mut h: Heap, code: Vec<Instruction>, id: u64, owner: str, mut out: Output) -> Value {
+    let record = code[h.tables[id].reflected_scope].words
+    let name = record[1]
+    if owner.is_empty() { out.fatal = "Error: Attribute class \"$name\" not found"; return .Null }
+    let site = class_at(code, owner)
+    if site == code.len() { out.unsupported = true; return .Null }
+    let flags = attribute_flags(mut h, code, site, name, mut out)
+    if !out.fatal.is_empty() || out.unsupported { return .Null }
+    let target = std.num.parse_i64(record[2]) ?? 0
+    if (flags & target) == 0 {
+        out.fatal = "Error: Attribute \"$name\" cannot target ${target_list(target)} (allowed targets: ${target_list(flags)})"
+        return .Null
+    }
+    if (flags & 128) == 0 && attribute_metadata(mut h, code, id, "isrepeated", mut out) == Value.Bool(true) {
+        out.fatal = "Error: Attribute \"$name\" must not be repeated"
+        return .Null
+    }
+    attribute_metadata(mut h, code, id, "getarguments", mut out)
+}
+
 priv fn attribute_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
     let at = h.tables[id].reflected_scope
     let w = code[at].words
