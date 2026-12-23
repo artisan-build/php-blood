@@ -67,7 +67,7 @@ The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,254 selected progr
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
 
-Both readers accept `CREDITS` and `DESCRIPTION` before `FILE`. An `INI` section qualifies only when every setting matches the PHP CLI defaults for `precision`, `zend.assertions`, `assert.exception` or `zend.enable_gc`. The runner never applies fixture settings or executes setup, skip or cleanup sections.
+Both readers accept `CREDITS` and `DESCRIPTION` before `FILE`. An `INI` section qualifies only when every setting matches the PHP CLI defaults for `precision`, `serialize_precision`, `zend.assertions`, `assert.exception` or `zend.enable_gc`. The runner never applies fixture settings or executes setup, skip or cleanup sections.
 
 `EXTENSIONS` requires one lowercase module name per line, already loaded in the PHP CLI. The runner excludes Core and disabled OPcache and never loads modules from the fixture. This admits 204 more files for review, including 189 URI tests and nine Zend tests. It says nothing about Kin's extension support.
 
@@ -543,6 +543,8 @@ PHP rejects writes through `?->` before execution, even inside `if (false)`. Pas
 [`print_r`](dump.blood) returns `true` after printing or a byte string when asked to capture the display. Output from a top-level `__debugInfo` method stays outside that string. Even discarding the string can change later comparisons: PHP builds a property table when it inspects an object, changing how it orders uninitialized fields.
 
 [`var_export`](export.blood) prints or returns PHP source for scalars, arrays, objects and enum cases. It runs getters on the outer object and warns on recursive references. Nested getters remain unsupported. The export limit is 1 MiB and 256 levels. An export can contain two identical keys when a parent and child each declare a private property with the same name.
+
+[`json_encode`](json.blood) covers scalars, arrays, stored public properties, enum cases, UTF-8 handling, numeric strings and pretty printing. `JSON_THROW_ON_ERROR` leaves `json_last_error()` unchanged even on success. `JSON_PARTIAL_OUTPUT_ON_ERROR` takes priority and updates the error instead. Kin checks 25 [JSON extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/json/tests). Custom serialization callbacks, property hooks and decoding remain outside this slice.
 
 [`serialize`](serialize.blood) encodes scalars, binary strings, arrays, ordinary stored properties and enum cases. Repeated objects use `r` and take a position in the stream. References use `R` and do not advance that counter. A direct call runs nested `__serialize()` hooks once per object, including when a hook returns the object itself inside its data. Without that hook, `__sleep()` can select properties. An inherited `__sleep()` resolves private names against the runtime class. Hooks through `array_map` and SPL storage are outside this slice.
 

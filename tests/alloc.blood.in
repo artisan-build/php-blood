@@ -25,6 +25,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath, Entropy } {
     audit(h)
 }
 
+test "JSON errors release nested partial output and the captured exception trace" {
+    let code = compile_php("<?php try{json_encode([[chr(255)]],JSON_THROW_ON_ERROR);}catch(JsonException $$e){echo $$e->getCode();}")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "a generator reflector retains the suspended chain and releases trace arguments" {
     let code = compile_php("<?php function child($$x){yield $$x;}function outer(){yield from child(5);}$$g=outer();$$g->valid();$$r=new ReflectionGenerator($$g);unset($$g);$$trace=$$r->getTrace();echo $$trace[0]['args'][0];")?
     provide { Allocator, LibMath, Entropy } {
