@@ -80,10 +80,15 @@ priv fn string_argument(mut h: Heap, code: Vec<Instruction>, pc: u64, target: u6
         let pos = parameter_index(header, i)
         if pos >= header.len() { break }
         let kind = header[pos+2]
-        if (kind != "string" && kind != "?string") || header[pos].starts_with("&") { continue }
+        if !kind.contains("string") || header[pos].starts_with("&") { continue }
         let slot = call[i+offset]
         let v = h.cells[h.vars[variable(slot)]].value.clone()
         if v is .Object(id) {
+            let members = type_members(kind)
+            if !members.contains("string") { continue }
+            if members.contains("callable") && callable_value(h, code, v) { continue }
+            let exact = for member in members { if exact_type(h, v, member) { break true } } else { false }
+            if exact { continue }
             let owner = h.tables[id].lineage[0].clone()
             let method = implementation(code, owner, "__toString")
             if method < code.len() { return hook_frame(mut h, code, pc, method, v, owner, .Argument(variable(slot)), [], mut out) }

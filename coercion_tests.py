@@ -52,6 +52,20 @@ def declarations():
     print(f'{count} typed calls matched, including {failures} TypeErrors')
 
 
+def union_declarations():
+    hints = ['int|float', 'float|int', 'int|bool', 'float|string', 'string|int',
+             'array|false|null', 'true|int', 'null', 'int|float|bool', 'false', 'bool|string', 'int|null']
+    for strict, hint, position in product([0, 1], hints, ['argument', 'return']):
+        signature = f'({hint} $x)' if position == 'argument' else f'($x): {hint}'
+        source = f'''<?php declare(strict_types={strict});
+            function f{signature} {{return $x;}}
+            foreach ([{','.join(VALUES)}] as $v) {{
+                try {{ var_dump(f($v)); }} catch (TypeError $e) {{ echo $e->getMessage(), PHP_EOL; }}
+            }}'''.encode()
+        compare_source(f'{hint} {position} strict={strict}', source)
+    print(f'{4 * len(hints) * len(VALUES)} union and literal type checks passed')
+
+
 def diagnostics(name, source, status=0):
     for mode, args in [('stderr', []), ('1', ['--inline'])]:
         reference = run([PHP, *FLAGS, '-d', 'display_errors=' + mode], source)
@@ -64,6 +78,15 @@ def diagnostics(name, source, status=0):
 if __name__ == '__main__':
     comparisons()
     declarations()
+    union_declarations()
+    compare_source('exact union arm wins before __toString', b'''<?php
+        class Text { function __toString() { echo 'converted'; return 'hello'; } }
+        function preserve(string|Text $value) { return $value; }
+        function convert(int|string $value) { return $value; }
+        $v = new Text; var_dump(preserve($v) === $v, convert($v));''')
+    compare_source('union accepts a callable or a false sentinel', b'''<?php
+        function f(callable|false $v): false|callable { return $v; }
+        $g = fn($n) => $n+1; var_dump(f($g)(2), f(false));''')
     diagnostics('switch warnings precede execution even in unreachable arms', b'''<?php
         echo 'start';
         switch (1) { case 1: echo 'once'; continue; default: echo 'never'; }

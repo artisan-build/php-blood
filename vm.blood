@@ -115,9 +115,8 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
             let v = h.cells[c].value.clone()
             if v == Value.Null && header[pos+1] == "n" { continue }
             let kind = if hint == "self" { scope.clone() } else { hint.clone() }
-            let coerced = if kind == "callable" || kind == "?callable" {
-                if callable_value(h, code, v) || (kind == "?callable" && v == Value.Null) { v.clone() } else { Value.Undefined }
-            } else { declared_value(mut h, v, kind, strict, mut out) }
+            let coerced = if type_members(kind).contains("callable") && callable_value(h, code, v) { v.clone() }
+                else { declared_value(mut h, v, kind, strict, mut out) }
             if coerced == Value.Undefined {
                 let param = header[pos].replace("&", "")
                 let label = if tail { "" } else { " ($param)" }
@@ -153,9 +152,8 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         let hint = if header[3].is_empty() && std.text.ascii_lower_str(header[1]).ends_with("::__tostring") { "string" } else { header[3].clone() }
         let kind = class_name(h, code, hint)
         let result_value = if hint == "void" && src.is_empty() { Value.Null }
-            else if kind == "callable" || kind == "?callable" {
-                if callable_value(h, code, value) || (kind == "?callable" && value == Value.Null) { value.clone() } else { Value.Undefined }
-            } else { declared_value(mut h, value, kind, strict, mut out) }
+            else if type_members(kind).contains("callable") && callable_value(h, code, value) { value.clone() }
+            else { declared_value(mut h, value, kind, strict, mut out) }
         if result_value == Value.Undefined || (src.is_empty() && !hint.is_empty() && hint != "void") {
             let got = if src.is_empty() { "none" } else { given_type(h, value) }
             out.fatal = "TypeError: ${header[1]}(): Return value must be of type $hint, $got returned"

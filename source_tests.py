@@ -108,6 +108,11 @@ call_user_functions/bug43426 call_user_functions/call_user_func_closure_from_sta
 variadic/basic variadic/bug67938 variadic/by_ref variadic/closure_invoke variadic/optional_params
 variadic/removing_parameter_error variadic/variadic_implements_non_variadic
 exceptions/exception_getters_with_ref_props traits/no_static_arg_binding
+variadic/legal_variadic_override magic_methods/magic_methods_021 inheritance/bug80391
+type_coercion/float_to_int/union_int_string_type_arg_promote_exception
+type_declarations/union_types/inheritance type_declarations/union_types/legal_default_values
+type_declarations/union_types/null_false_union type_declarations/union_types/standalone_null
+type_declarations/union_types/standalone_nullable_false type_declarations/union_types/variance/valid
 '''.split()
 
 
@@ -244,6 +249,7 @@ if __name__ == '__main__':
     group.add_argument('--survey-constants', dest='survey', action='store_const', const='constants')
     group.add_argument('--survey-indirect', dest='survey', action='store_const', const='indirect_function_call')
     group.add_argument('--survey-variadic', dest='survey', action='store_const', const='variadic')
+    group.add_argument('--survey-unions', dest='survey', action='store_const', const='type_declarations/union_types')
     group.add_argument('--survey-callbacks', dest='survey', action='store_const', const='call_user_functions')
     group.add_argument('--survey-coercion', dest='survey', action='store_const', const='type_coercion')
     group.add_argument('--survey-inheritance', dest='survey', action='store_const', const='inheritance')
@@ -447,6 +453,8 @@ if __name__ == '__main__':
         $a = array(); $a['key'][2] = hex2bin('6100ff');
         print_r($a); var_dump($a);''')
     for suffix in [b'unsupported();', b'$a = [', b"$a = 'unterminated", b'break;',
+                   b'function g() { yield; }', b'function f(?int|float $x) {}',
+                   b'function f(int|INT $x) {}', b'function f(false|true $x) {}',
                    b'if (false) { unknown(); }', b'if (true) { function f($x) {} } else { function f(&$x) {} } $v=3; f($v);',
                    b'function f(&$x) {} f(3);', b'function f() {} function F() {}']:
         source = b'<?php $a = [1]; var_dump($a);\n' + suffix
