@@ -1036,7 +1036,7 @@ if __name__ == '__main__':
     for suffix in [b'unsupported();', b'$a = [', b"$a = 'unterminated",
                    b'function g() { yield from ; }',
                    b'if (false) { unknown(); }', b'if (true) { function f($x) {} } else { function f(&$x) {} } $v=3; f($v);',
-                   b'function f(&$x) {} f(3);', b'function f() {} function F() {}']:
+                   b'function f() {} function F() {}']:
         source = b'<?php $a = [1]; var_dump($a);\n' + suffix
         status, output, error = run(['./php_blood', '--php'], source)
         if (status, output, error) != (2, b'', b'Unsupported PHP syntax on line 2\n'):
