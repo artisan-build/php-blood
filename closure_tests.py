@@ -21,6 +21,21 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    for capture in ['$this', '&$_GET', '$x,\n&$x', '$y,\n$x', '$x,\n$x']:
+        diagnostics('invalid capture '+capture, f'<?php\n$f=function(\n$x\n) use (\n{capture}\n){{}};'.encode(), 255)
+    diagnostics('undefined capture reports the variable line', b'''<?php
+        $f=function() use (
+            $missing,
+            &$created
+        ){};''')
+    for expr in ['isset($this)', '$this', 'fn()=>$this', 'function(){return $this;}']:
+        diagnostics('unbind '+expr, ('''<?php class A {function f(){return function(){return '''+expr+''';};}}
+            $f=(new A)->f(); var_dump($f->bindTo(null)===null);''').encode())
+    diagnostics('scope lookup and case-sensitive static sentinel', br'''<?php
+        class A{} class_alias('A','OtherName'); $f=fn()=>self::class;
+        foreach(['othername','\a','Static','exception',123,false] as $scope){
+            $g=$f->bindTo(null,$scope);if($g)echo $g();
+        }''')
     compare_source('resolve types each time a closure is bound', b'''<?php
         class A{} class B extends A{} class C extends B{}
         $f=function(parent $x):self {return $this;};
