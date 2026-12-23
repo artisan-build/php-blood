@@ -181,10 +181,18 @@ priv fn class_decl(mut p: Parser, attrs: CallAttributes, conditional: bool) fail
     }
     if std.text.eq_ignore_ascii_case(kind, "class") { kind = if mods.kind.is_empty() { "class" } else { mods.kind.clone() } }
     else if !mods.kind.is_empty() { fail std.Malformed { at: kind_line } }
+    let name_line = row(p)
     let owner = identifier(mut p)?
+    let description = if kind == "trait" { "a trait" } else if kind == "enum" { "an enum" } else if kind == "interface" { "an interface" } else { "a class" }
+    if owner == "_" {
+        emit(mut p, kind_line, ["compile_warning", "Deprecated: Using \"_\" as $description name is deprecated since 8.4"])
+    }
     let reserved: Vec<str> = ["int", "float", "string", "bool", "true", "false", "null", "mixed", "never", "void", "object", "iterable", "self", "parent"]
-    if reserved.contains(std.text.ascii_lower_str(owner)) {
-        emit(mut p, line, ["declaration_error", "Cannot use \"$owner\" as a class name as it is reserved"])
+    let key = std.text.ascii_lower_str(owner)
+    if key == "static" || key == "array" || key == "callable" {
+        emit(mut p, name_line, ["parse_error", "syntax error, unexpected token \"$key\", expecting identifier"])
+    } else if reserved.contains(key) {
+        emit(mut p, kind_line, ["declaration_error", "Cannot use \"$owner\" as $description name as it is reserved"])
     }
     let full = declaration_name(mut p, line, "class", owner)
     if !attrs.deprecated.is_empty() && kind != "trait" {
@@ -250,6 +258,16 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         let label = if readonly { "readonly class" } else { kind.clone() }
         emit(mut p, line, ["declaration_error", "Cannot apply #[\\AllowDynamicProperties] to $label ${display_class(owner)}"])
     }
+    let extends_trait = kind == "trait" && std.text.eq_ignore_ascii_case(peek(p), "extends")
+    if extends_trait || ((kind == "trait" || kind == "interface") && std.text.eq_ignore_ascii_case(peek(p), "implements")) {
+        let clause = if extends_trait { "extends" } else { "implements" }
+        emit(mut p, row(p), ["parse_error", "syntax error, unexpected token \"$clause\", expecting \"{\""])
+        p.cursor += 1
+        loop {
+            let _ = identifier(mut p)?
+            if !accept(mut p, ",") { break }
+        }
+    }
     if kind != "trait" && accept(mut p, if kind == "interface" { "extends" } else { "implements" }) {
         loop {
             let base = class_reference(mut p)?
@@ -259,7 +277,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
     }
     expect(mut p, "{")?
     while !accept(mut p, "}") {
-        if kind != "interface" && accept(mut p, "use") { trait_use(mut p, owner)?; continue }
+        if accept(mut p, "use") { trait_use(mut p, owner, kind == "interface")?; continue }
         let member_line = row(p)
         let attrs = call_attributes(mut p)?
         if kind == "enum" && accept(mut p, "case") {
