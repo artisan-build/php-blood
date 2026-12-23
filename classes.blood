@@ -147,15 +147,10 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             if locked { emit(mut p, member_line, ["modifier_error", "Cannot use the readonly modifier on a method"]) }
             let method = p.code.len()
             declaration(mut p, start, access, prototype)?
+            // Promoted accessors precede the constructor header.
+            while p.code[method].words[0] == "hook" { method = p.code[method].target }
             if static_method { p.code[method].words[0] = if prototype { "abstract_static" } else { "static_method" } }
-            if kind == "trait" {
-                for i in method+1..p.code.len() {
-                    if p.code[i].words[0] == "magic" {
-                        let full = p.code[method].words[1].clone()
-                        p.code[i].words.push(move full)
-                    }
-                }
-            }
+            if kind == "trait" { trait_magic(mut p, method) }
             continue
         }
         if (static_method && !locked && !readonly) || prototype { fail std.Malformed { at: row(p) } }
@@ -172,7 +167,8 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             } else if hint.is_empty() { "n" } else { "" }
             hooked = accept(mut p, "{")
             if hooked {
-                if first != p.code[start].words.len() || locked || readonly || kind == "trait" { fail std.Malformed { at: member_line } }
+                if first != p.code[start].words.len() { fail std.Malformed { at: member_line } }
+                if locked || readonly { emit(mut p, member_line, ["declaration_error", "Hooked properties cannot be readonly"]) }
                 if !property_hooks(mut p, owner, field, hint)? && resolve_hooks(p.code, owner, field[1..]).virtual {
                     if explicit { emit(mut p, member_line, ["declaration_error", "Cannot specify default value for virtual hooked property $owner::$field"]) }
                     initial = "virtual"

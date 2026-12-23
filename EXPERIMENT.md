@@ -289,13 +289,17 @@ With `public private(set) int $x = 1`, PHP 8.5.7 rejects `$r =& $a->x` outside t
 
 In PHP 8.5.7, `public int $x { get { return 99; } }` rejects `$a->x = 42`. Add `if (false) return $this->x;` before `return 99;` and the assignment succeeds. Reading `$a->x` still gives 99. Dumping `$a` shows 42. PHP decides whether to allocate storage by looking for a reference to the property in the hook body, before it executes any branches. [Kin tests both versions](object_tests.py).
 
-`--survey-hooks` matched 63 of 211 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/property_hooks). Kin failed 50, the harness excluded 94 and the CLI disagreed with four literal expectations. One of the four was `isset.phpt`, so the local tests check getter call counts and distinguish false from null independently.
+`--survey-hooks` matched 70 of 211 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/property_hooks). Kin failed 43, the harness excluded 94 and the CLI disagreed with four literal expectations. One of the four was `isset.phpt`, so the local tests check getter call counts and distinguish false from null independently.
 
 ## Writing out a setter changes what it returns
 
 For a parent with `public int $x;`, calling `parent::$x::set("3")` inside the child setter returns the integer 3. Write out the apparently equivalent setter `set { $this->x = $value; }` on the parent and the call returns null. Both store 3. The implicit accessor also [rejects extra arguments](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/property_hooks/parent_superfluous_args.phpt) that the explicit setter accepts as a user function.
 
 Three positive `#[Override]` programs initially matched even though the lexer discarded the attribute as a `#` comment. Kin now distinguishes `#[` from a comment. The [negative tests](object_tests.py) require an error when a getter claims to override a virtual setter or a setter claims to override a private property.
+
+## Two constructor arguments, four values
+
+Promote `$x = 1` and `$y = 2`. Give the first a setter that adds 10, and the second a setter that adds `$this->x`. By the time the constructor body runs, the parameters still hold 1 and 2, but the properties hold 11 and 13. Reversing the order would make the second setter read an uninitialized property. [The test](object_tests.py) checks all four values.
 
 ## What the selection hides
 
@@ -331,7 +335,7 @@ Run `python3 source_tests.py --survey-try` and `--survey-exceptions` separately 
 Kin matched 55 and failed 23. The harness excluded 78 files with other PHPT sections. PHP disagreed with 18 literal expectations under our CLI setup.
 Kin now handles [two throwing destructors in one operation](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/try/bug73337.phpt) and [an object-method pair as an exception handler](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/exceptions/exception_handler/exception_handler_003.phpt).
 
-`python3 source_tests.py --survey-magic` checks all 157 files in [Zend/tests/magic_methods](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/magic_methods). Kin matched 36 and failed 41. Of those failures, 25 hit unsupported syntax. [bug47353](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/magic_methods/bug47353.phpt) exceeded the two-second limit. That destructor creates 3,000 objects. Another 73 files needed other PHPT sections and seven disagreed with our PHP CLI setup.
+`python3 source_tests.py --survey-magic` checks all 157 files in [Zend/tests/magic_methods](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/magic_methods). Kin matched 37 and failed 40. Of those failures, 24 hit unsupported syntax. [bug47353](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/magic_methods/bug47353.phpt) exceeded the two-second limit. That destructor creates 3,000 objects. Another 73 files needed other PHPT sections and seven disagreed with our PHP CLI setup.
 
 In [bug75420.1](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/magic_methods/bug75420.1.phpt), `__isset` changes the variable holding a property name from `"foo"` to `24`. The next `__get` still receives `"foo"` because the `??` expression already captured the name. Reading the variable afterward gives `24`.
 
