@@ -112,6 +112,12 @@ priv fn constant_op(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
         if !(v is .Binary(_)) { out.unsupported = true; return }
         binary_text(v)
     }
+    // PHP's optimized literal defined() checks the global table, bypassing
+    // the file-local halt offset that a dynamic lookup can see.
+    if op == "defined" && w.len() == 4 && w[3] == "literal" && name == "__COMPILER_HALT_OFFSET__" {
+        write_slot(mut h, w[1], .Bool(false), mut out)
+        return
+    }
     if (op == "defined" || op == "read_constant") && name.starts_with("\\") { name = name[1..].clone() }
     let value = named_constant(h, name)
     if op == "define" || op == "declare_const" {
@@ -119,7 +125,7 @@ priv fn constant_op(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
             out.fatal = "ValueError: define(): Argument #1 ($$constant_name) cannot be a class constant"
             return
         }
-        let fresh = value == Value.Undefined
+        let fresh = value == Value.Undefined && name != "__COMPILER_HALT_OFFSET__"
         if fresh {
             let arg = read_value(h, w[3], mut out)
             if !out.fatal.is_empty() { return }
