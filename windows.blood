@@ -12,7 +12,12 @@ priv fn value_conversion(op: str) -> bool {
 
 priv fn variadic_window(op: str) -> bool { op == "min" || op == "max" || op == "printf" || op == "sprintf" || array_set(op) }
 
+priv fn class_probe(op: str) -> bool {
+    op == "class_exists" || op == "trait_exists" || op == "enum_exists" || op == "interface_exists"
+}
+
 priv fn window_builtin(op: str) -> bool {
+    if class_probe(op) { return true }
     if op == "define" || op == "constant" || op == "defined" { return true }
     if op == "vprintf" || op == "vsprintf" { return true }
     if op == "serialize" || op == "unserialize" { return true }
@@ -21,6 +26,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if class_probe(op) { return 1 }
     if url_codec(op) || op == "file_get_contents" { return 1 }
     if op == "constant" || op == "defined" { return 1 }
     if op == "addcslashes" { return 2 }
@@ -36,6 +42,7 @@ priv fn window_required(op: str) -> u64 {
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if class_probe(op) { return [op[0..op.len()-7].clone(), "autoload"] }
     if formatting(op) { return ["format", "values"] }
     if math_builtin(op) {
         return match op {
@@ -114,9 +121,11 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
         return pc+1
     }
     let inputs: Vec<Value> = []
-    if w[0] == "callable" && w[1] == "call_user_func_array" {
-        let .Array(id) = h.cells[h.vars[variable(w[4][3..])]].value else { assert false; return pc }
-        let count = order_arguments(mut h.tables[id], window_header(op), 0)
+    if w[0] == "callable" && w.len() > base && w[w.len()-1].starts_with("...") {
+        let last = w.len()-1
+        for i in base..last { inputs.push(read_value(h, w[i], mut out)) }
+        let .Array(id) = h.cells[h.vars[variable(w[last][3..])]].value else { assert false; return pc }
+        let count = order_arguments(mut h.tables[id], window_header(op), inputs.len())-inputs.len()
         if variadic_window(op) && count != h.tables[id].entries.len() {
             out.unsupported = true
             return pc+1
@@ -315,6 +324,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let hint = match label {
+            "class" | "trait" | "enum" | "interface" => "string",
             "filename" => "string", "context" => "?resource",
             "resource" => "resource",
             "constant_name" | "name" => "string",
@@ -358,6 +368,13 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             out.fatal = "TypeError: $op(): Argument #2 ($$replace) must be of type string when argument #1 ($$search) is a string"
         }
         return .Null
+    }
+    if class_probe(op) {
+        let name = binary_text(args[0])
+        if name.starts_with("\\") { name = name[1..].clone() }
+        let kind = class_kind(code, unalias(h, name))
+        if op == "class_exists" { return .Bool(kind == "class" || kind == "enum" || kind == "abstract" || kind == "final") }
+        return .Bool(op == "${kind}_exists")
     }
     if url_codec(op) { return url_bytes(op, args, mut out) }
     if op == "file_get_contents" { return inline_data(args, mut out) }

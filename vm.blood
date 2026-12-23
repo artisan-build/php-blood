@@ -192,6 +192,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
             }
             magic = !b.magic.is_empty()
             if callback && (b.builtin == "var_dump" || b.builtin == "array_multisort" || (window_builtin(b.builtin) && b.builtin != "var_export" && !array_set(b.builtin))) { internal = b.builtin.clone() }
+            if !callback && window_builtin(b.builtin) && !variadic_window(b.builtin) && b.builtin != "var_export" && !replacement_call(b.builtin) { internal = b.builtin.clone() }
             b.target
         } else if w[3] == "invoke" {
             let b = resolve_method(h, code, receiver, w[4], mut out)
@@ -1204,20 +1205,15 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 else { Value.Binary(std.bytes.of_str(name)) }
             write_slot(mut h, ins.words[1], move v, mut out)
         }
-        else if op == "trait_exists" || op == "class_exists" || op == "enum_exists" || op == "interface_exists" || op == "get_parent_class" {
+        else if op == "get_parent_class" {
             let arg = read_value(h, ins.words[2], mut out)
             let name = if arg is .Binary(b) { std.text.from_utf8_slice(b) ?? "" }
-                else if arg is .Object(id) && op == "get_parent_class" { h.tables[id].lineage[0].clone() }
-                else if arg is .Int(_) && !strict && op != "get_parent_class" { "" }
+                else if arg is .Object(id) { h.tables[id].lineage[0].clone() }
                 else { out.unsupported = true; break }
             if name.starts_with("\\") { name = name[1..].clone() }
             name = unalias(h, name)
-            let kind = class_kind(code, name)
             let parent = unalias(h, parent_name(code, name))
-            let value = if op == "get_parent_class" {
-                if parent.is_empty() { Value.Bool(false) } else { Value.Binary(std.bytes.of_str(parent)) }
-            } else if op == "class_exists" { Value.Bool(kind == "class" || kind == "enum" || kind == "abstract" || kind == "final") }
-            else { Value.Bool(op == "${kind}_exists") }
+            let value = if parent.is_empty() { Value.Bool(false) } else { Value.Binary(std.bytes.of_str(parent)) }
             write_slot(mut h, ins.words[1], move value, mut out)
         }
         else if op == "unmatched" {
