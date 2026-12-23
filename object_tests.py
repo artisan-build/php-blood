@@ -7,6 +7,14 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('JSON projects an uninitialized backed setter as null without storing it', b'''<?php
+        class C{public int $plain;public int $backed{set=>$value;}public int $virtual{set{}}}
+        $o=new C;var_dump(json_encode($o),get_object_vars($o),var_export($o,true),$o,(array)$o);
+        foreach($o as $key=>$value){var_dump($key,$value);}''')
+    compare_source('nested JSON getters guard only the active path', b'''<?php
+        class C{public $n=0;public $a=1{get{if(!$this->n++){var_dump(json_encode($this),json_last_error());}
+            return $this->a+3;}}public $x{get=>42;}}
+        $o=new C;var_dump(json_encode([$o,$o]),json_last_error());''')
     diagnostics('named existence probes distinguish classes, interfaces, traits and enums', b'''<?php
         class A{} interface I{} trait T{} enum E{}
         $probe=class_exists(...);

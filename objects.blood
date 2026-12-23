@@ -395,6 +395,12 @@ priv fn copy_property(mut h: Heap, dst: u64, move key: Vec<u8>, c: u64) {
     insert(mut h, dst, string_key(key), target)
 }
 
+// Property projections expose uninitialized setter storage as null, without
+// initializing the typed property. Casts and foreach still skip it.
+priv fn backed_setter(field: Field) -> bool {
+    field.hooks.write != 0 && field.hooks.read == 0 && !field.hooks.virtual
+}
+
 priv fn object_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let exporting = w[0] == "export_fields"
@@ -409,7 +415,7 @@ priv fn object_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let .Int(start) = h.cells[cursor].value else { assert false; return pc+1 }
     if start == 0 {
         if exporting {
-            let hooked = for f in h.tables[id].fields { if f.hooks.read != 0 { break true } } else { false }
+            let hooked = for f in h.tables[id].fields { if f.hooks.read != 0 || backed_setter(f) { break true } } else { false }
             if !hooked { return pc+1 }
         }
         let opaque = h.tables[id].closure is .Some(_) || spl_array(h.tables[id].lineage[0])
@@ -429,10 +435,13 @@ priv fn object_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
             assign(mut h, cursor, .Int(i.to_i64()+1))
             return hook_frame(mut h, code, pc, getter, receiver, owner, .Accessor(i), [], mut out)
         }
-        if h.cells[c].value == Value.Undefined { continue }
         // Private fields with the same spelling occupy different slots.
         let key = std.bytes.of_str(if exporting { "$i" } else { h.tables[id].fields[i].name.clone() })
-        copy_property(mut h, dst, move key, c)
+        if h.cells[c].value == Value.Undefined {
+            if !backed_setter(h.tables[id].fields[i]) { continue }
+            let cell = create(mut h, .Null)
+            insert(mut h, dst, string_key(key), cell)
+        } else { copy_property(mut h, dst, move key, c) }
     }
     pc+1
 }
