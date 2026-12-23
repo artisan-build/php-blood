@@ -27,6 +27,20 @@ def transfers():
 
 
 if __name__ == '__main__':
+    diagnostics('assertion text is generated only for direct calls', b'''<?php
+        $a=assert(...); $n=2;
+        try{assert($n+1===4);}catch(AssertionError $e){var_dump($e->getMessage(),$e->getTrace());}
+        try{$a(false);}catch(AssertionError $e){var_dump($e->getMessage(),$e->getTrace());}
+        try{assert(false,null);}catch(AssertionError $e){var_dump($e->getMessage(),$e->getTrace());}''')
+    diagnostics('assert evaluates descriptions and throws the original object', b'''<?php
+        class Text{function __toString(){echo 'converted';return 'abc';}}
+        var_dump(assert(true,new Text));$failure=new LogicException('bad');
+        try{assert(0,$failure);}catch(LogicException $e){var_dump($e===$failure,$e->getTrace());}
+        try{assert(true,[]);}catch(TypeError $e){echo $e;}
+        try{assert(false,123);}catch(AssertionError $e){echo $e;}''')
+    diagnostics('assertion message truncates binary data but trace does not', b'''<?php
+        try{assert(false,hex2bin('ff0062'));}catch(AssertionError $e){var_dump($e->getMessage(),$e->getTrace());}''')
+    diagnostics('uncaught assertion', b'<?php function f($x){assert($x > 0);} f(0);', 255)
     diagnostics('naming the argument adds a count frame', b'''<?php
         try{count(9);}catch(Throwable $e){var_dump($e->getTrace());}
         try{count(value:9);}catch(Throwable $e){var_dump($e->getTrace());}

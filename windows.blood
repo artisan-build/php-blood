@@ -9,13 +9,13 @@ priv fn value_conversion(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
-    if op == "fdiv" || op == "var_export" || op == "print_r" || value_conversion(op) || replacement_call(op) { return true }
+    if op == "assert" || op == "fdiv" || op == "intdiv" || op == "var_export" || op == "print_r" || value_conversion(op) || replacement_call(op) { return true }
     array_set(op) || rekeys_array(op) || string_window(op) || op == "array_fill" || op == "array_pad" || op == "array_change_key_case" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
 }
 
 priv fn window_required(op: str) -> u64 {
     if replacement_call(op) { return 3 }
-    if op == "var_export" || op == "print_r" || value_conversion(op) { return 1 }
+    if op == "assert" || op == "var_export" || op == "print_r" || value_conversion(op) { return 1 }
     if op == "array_merge" { return 0 }
     if op == "array_fill" || op == "array_pad" || op == "strncmp" || op == "strncasecmp" { return 3 }
     if op == "array_flip" || op == "array_count_values" || op == "array_change_key_case" { return 1 }
@@ -27,7 +27,8 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "array_merge" { return ["arrays"] }
     if array_set(op) { return ["array", "arrays"] }
     match op {
-        "fdiv" => ["num1", "num2"],
+        "assert" => ["assertion", "description"],
+        "fdiv" | "intdiv" => ["num1", "num2"],
         "var_export" | "print_r" => ["value", "return"],
         "str_replace" | "str_ireplace" => ["search", "replace", "subject", "count"],
         "intval" => ["value", "base"],
@@ -108,7 +109,7 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
 // in a stack trace. Ordinary calls expose each conversion as it happens.
 priv fn shortcut_trace(op: str) -> bool {
     match op {
-        "trim" | "implode" | "strstr" | "str_contains" | "str_starts_with" | "strpos" | "substr" => true,
+        "fdiv" | "trim" | "implode" | "strstr" | "str_contains" | "str_starts_with" | "strpos" | "substr" => true,
         _ => false,
     }
 }
@@ -149,7 +150,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         }
         if out.fatal.is_empty() { return pc+1 }
     }
-    if shortcut_trace(w[0]) || w[0] == "fdiv" || (w[0] == "str_replace" && call.inputs.len() == 3) {
+    if shortcut_trace(w[0]) || (w[0] == "str_replace" && call.inputs.len() == 3) {
         let original: Vec<Value> = []
         let start: u64 = if w[0] == "named_lookup" { 3 } else { 2 }
         for i in start..w.len() { original.push(if w[i].is_empty() { Value.Null } else { h.cells[h.vars[variable(w[i])]].value.clone() }) }
@@ -171,7 +172,14 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         out.unsupported = true
         return pc
     }
+    let assertion = out.fatal.starts_with("AssertionError:")
     window_error(mut h, code, call.op, call.trace, mut out)
+    // PHP's exception message stops at NUL, but its trace holds every byte.
+    if assertion && call.inputs.len() == 2 && call.inputs[1] is .Binary(bytes) && h.cells[h.raised].value is .Object(error) {
+        let end = for i in 0..bytes.len() { if bytes[i] == 0 { break i } } else { bytes.len() }
+        let message = byte_window(bytes, 0, end)
+        set_detail(mut h, error, 0, move message)
+    }
     pc+1
 }
 
@@ -198,6 +206,7 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
         out.fatal = "ArgumentCountError: $op() expects $expected, $argc given"
         return .Null
     }
+    if op == "assert" { return assertion_result(mut h, mut args, mut pending, mut out) }
     if op == "implode" || op == "join" {
         if !h.strict && !(direct && argc == 1) && args[0] is .Object(id) && inherits(h.tables[id], "Stringable") {
             pending = 0
@@ -205,6 +214,7 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
         }
         return implode_bytes(mut h, op, mut args, direct, mut join, mut out)
     }
+    let dividend: i64 = 0
     for i in 0..argc {
         let label = labels[i]
         let parameter = "#${i+1} ($$$label)"
@@ -234,7 +244,7 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
             continue
         }
         let hint = match label {
-            "num1" | "num2" => "float", "base" => "int",
+            "num1" | "num2" => if op == "intdiv" { "int" } else { "float" }, "base" => "int",
             "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" | "characters" => "string", "filter_value" | "value" => "mixed", "offset" | "limit" => "int",
             "string1" | "string2" => "string",
             "num" | "times" | "start_index" | "case" | "count" => "int", "length" => if chunk || op == "array_pad" || byte_transform(op) || byte_comparison(op) { "int" } else { "?int" }, _ => "bool",
@@ -250,6 +260,13 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
         if value == Value.Undefined {
             out.fatal = "TypeError: $op(): Argument $parameter must be of type $hint, ${given_type(h, raw)} given"
             return .Null
+        }
+        // intdiv converts into locals, leaving both original trace arguments intact.
+        if op == "intdiv" && value is .Int(n) {
+            if i == 0 { dividend = n; continue }
+            if n == 0 { out.fatal = "DivisionByZeroError: Division by zero"; return .Null }
+            if dividend == std.i64.MIN && n == -1 { out.fatal = "ArithmeticError: Division of PHP_INT_MIN by -1 is not an integer"; return .Null }
+            return .Int(dividend/n)
         }
         args[i] = move value
     }

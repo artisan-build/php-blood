@@ -656,6 +656,15 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
         } else { call[index] = evaluated_operand(mut p, line, move arg) }
         if !accept(mut p, ",") { expect(mut p, ")")?; break }
     }
+    if op == "assert" && call.len() == base+1 {
+        let description = assertion_text(p.tokens, start, p.cursor-1)
+        let saved = temporary(mut p)
+        emit(mut p, line, ["set", saved.clone(), "s${std.enc.hex_str(description)}"])
+        call.push(move saved)
+    } else if op == "assert" && call.len() == base+2 && call[base].is_empty() {
+        emit(mut p, line, ["argument_error", "Error: Named parameter $$description overwrites previous argument"])
+        return
+    }
     if !extras.is_empty() {
         let target = call.len()
         for word in extras { call.push(word.clone()) }
