@@ -1,0 +1,64 @@
+namespace php_blood
+
+priv fn exit_request(mut h: Heap, code: Vec<Instruction>, pc: u64, offset: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let packed = offset < w.len() && w[offset].starts_with("...")
+    let raw = Value.Int(0)
+    if packed {
+        let slot = w[offset][3..].clone()
+        let .Array(row) = read_value(h, slot, mut out) else { out.unsupported = true; return pc }
+        if h.tables[row].entries.len() != 1 || !(h.tables[row].entries[0].key is .Int(_)) { out.unsupported = true; return pc }
+        raw = detail(h, row, 0)
+        if raw is .Object(_) { out.unsupported = true; return pc }
+    } else if w.len() > offset+1 {
+        out.fatal = "ArgumentCountError: exit() expects at most 1 argument, ${w.len()-offset} given"
+        builtin_error(mut h, code, pc, "exit", offset, mut out)
+        return pc+1
+    } else if w.len() > offset { raw = read_value(h, w[offset], mut out) }
+    let strict = h.strict && !array_callback(w[1])
+    if !strict && raw is .Object(id) {
+        let owner = h.tables[id].lineage[0].clone()
+        let method = implementation(code, owner, "__toString")
+        if method < code.len() { return hook_frame(mut h, code, pc, method, raw, owner, .Argument(variable(w[offset])), [], mut out) }
+        if inherits(h.tables[id], "Throwable") { raw = .Binary(std.bytes.of_str(exception_text(h, id))) }
+    }
+    let status = if raw == Value.Null && !strict {
+        diagnose(mut out, "Deprecated: exit(): Passing null to parameter #1 ($$status) of type string|int is deprecated")
+        Value.Int(0)
+    } else { declared_value(mut h, raw, "string|int", strict, mut out) }
+    if status is .Int(n) { out.status = (n & 255).to_u8() }
+    else if status is .Binary(bytes) { out.data.push_bytes(bytes) }
+    else {
+        if packed { out.unsupported = true; return pc }
+        out.fatal = "TypeError: exit(): Argument #1 ($$status) must be of type string|int, ${given_type(h, raw)} given"
+        builtin_error(mut h, code, pc, "exit", offset, mut out)
+        return pc+1
+    }
+    // exit bypasses catch and finally. Release local roots before the VM
+    // drains shutdown callbacks and the remaining global objects.
+    h.regions = []
+    out.suppression = 0
+    out.handling = false
+    while !h.frames.is_empty() {
+        let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
+        if frame.resume is .Shutdown { out.shutdown_index = out.shutdown.len() }
+        if frame.resume is .Generator(root) {
+            let g = generator_index(h, root)
+            close_generator(mut h, g, 0)
+            release(mut h, root)
+        }
+        if frame.resume is .StringWrite { root, index: _ } { release(mut h, root) }
+        if frame.resume is .Destructor(root) {
+            if root != 0 { release(mut h, root) }
+            if frame.caller == code.len() {
+                for table in mut h.tables { table.finalized = true }
+            }
+        }
+        for j in 0..h.vars.len() {
+            let c = h.vars[j]
+            release(mut h, c)
+        }
+        h.vars = move frame.vars
+    }
+    code.len()
+}
