@@ -57,7 +57,7 @@ priv fn hook_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, target: u64, re
         called: called.clone(), resume: move resume, argc: args.len(), line: out.line, pending_base: h.pending.len() }
     h.frames.push(move frame)
     h.vars = move locals
-    if code[pc].words[0] == "copy" && !header[9].is_empty() {
+    if code[pc].words[0] == "copy" && args.len() == 2 && !header[9].is_empty() {
         let strict = h.strict
         let checked = declared_value(mut h, args[1], header[9], strict, mut out)
         if checked == Value.Undefined {
@@ -162,11 +162,7 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         return pc+1
     }
     let field = if op == "fetch" { w[3].clone() } else { parts[1].clone() }
-    let name = if field.starts_with(":") {
-        let .Binary(bytes) = read_value(h, field[1..], mut out) else { out.unsupported = true; return pc }
-        std.text.from_utf8_slice(bytes) ?? ""
-    } else { field.clone() }
-    if name.contains("/") { out.unsupported = true; return pc }
+    let name = property_name(h, field, mut out)
     let obj = read_value(h, parts[0], mut out)
     let .Object(id) = obj else {
         if op == "isset" { write_slot(mut h, w[2], .Bool(false), mut out) } else { out.unsupported = true }
@@ -178,15 +174,35 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let missing = index == h.tables[id].fields.len()
     let undefined = !missing && h.cells[h.tables[id].entries[index].cell].value == Value.Undefined
     let hook = if op == "fetch" { "__get" } else if op == "isset" { "__isset" } else if op == "unset" { "__unset" } else { "__set" }
-    if missing || inaccessible || (undefined && h.tables[id].fields[index].hint.is_empty()) {
+    // A fresh typed slot suppresses overloading. Explicit unset enables it.
+    if missing || inaccessible || (undefined && h.cells[h.tables[id].entries[index].cell].was_unset) {
         let target = implementation(code, owner, hook)
-        let guard = "$id:$hook:$name"
-        let guarded = for frame in h.frames { if frame.resume is .Property(key) && key == guard { break true } } else { false }
+        let key = "$id:$hook:$name"
+        let guarded = for frame in h.frames { if frame.resume is .Property { guard, check: _ } && key == guard { break true } } else { false }
         if target < code.len() && !guarded {
             out.fatal = ""
             let args: Vec<Value> = [.Binary(std.bytes.of_str(name))]
             if op == "copy" { args.push(read_value(h, w[2], mut out)) }
-            return hook_frame(mut h, code, pc, target, obj, owner, .Property(move guard), move args, mut out)
+            let check: Option<Field> = .None
+            if op == "fetch" && !inaccessible && !missing && !h.tables[id].fields[index].hint.is_empty() {
+                check = .Some(h.tables[id].fields[index].clone())
+            }
+            return hook_frame(mut h, code, pc, target, obj, owner, .Property { guard: move key, check: move check }, move args, mut out)
+        }
+    }
+    if op == "copy" && !missing && !inaccessible && !h.strict && !w[2].contains("/") && h.tables[id].fields[index].hint.contains("string") {
+        let members = type_members(h.tables[id].fields[index].hint)
+        let v = read_value(h, w[2], mut out)
+        if v is .Object(src) && members.contains("string") {
+            let exact = for member in members { if exact_type(h, v, member) { break true } } else { false }
+            let class = h.tables[src].lineage[0].clone()
+            let method = implementation(code, class, "__toString")
+            if !exact && method < code.len() {
+                let root = create(mut h, move obj)
+                let next = hook_frame(mut h, code, pc, method, v, class, .StringWrite { root, index }, [], mut out)
+                if next == pc { release(mut h, root) }
+                return next
+            }
         }
     }
     if op == "isset" {
@@ -198,9 +214,7 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         let v = if c == 0 { Value.Null } else { h.cells[c].value.clone() }
         write_slot(mut h, w[2], move v, mut out)
     } else if !inaccessible {
-        let words = w.clone()
-        words[1] = "${parts[0]}/.$name"
-        execute(mut h, words, mut out)
+        execute(mut h, w, mut out)
     }
     pc+1
 }

@@ -152,6 +152,17 @@ test "named variadics release references and skipped defaults" {
     }
 }
 
+test "throwing string conversion releases its destination" {
+    let code = compile_php("<?php class S{function __toString(){throw new Exception;}} class T{public string $$x='5';} $$o=new T;try{$$o->x=new S;}catch(Exception $$e){echo $$o->x;}")?
+    provide { Allocator } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cloned property sources detach independently" {
     let code = compile_php("<?php class Box{public ?int $$a;public ?string $$b;} $$o=new Box;$$r=null;$$o->a=&$$r;$$o->b=&$$r;$$p=clone $$o;unset($$o);try{$$r=1;}catch(TypeError $$e){unset($$p->b);}$$r='5';echo $$p->a;")?
     provide { Allocator } {

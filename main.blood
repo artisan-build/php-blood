@@ -110,7 +110,8 @@ priv fn destination(mut h: Heap, path: str, removing: bool, mut out: Output) -> 
         let parent = lookup(h, p)
         if parts[i].starts_with(".") {
             let .Object(obj) = h.cells[parent].value else { out.unsupported = true; return .Some(p) }
-            let .Some(field) = property_write(mut h, obj, parts[i][1..], removing, mut out) else { return .None }
+            let name = property_name(h, parts[i][1..].clone(), mut out)
+            let .Some(field) = property_write(mut h, obj, name, removing, mut out) else { return .None }
             p = field
             continue
         }
@@ -165,7 +166,8 @@ priv fn read_value(h: Heap, path: str, mut out: Output) -> Value {
     for i in 1..parts.len() {
         if parts[i].starts_with(".") {
             let .Object(obj) = h.cells[c].value else { out.unsupported = true; return .Null }
-            c = property_read(h, obj, parts[i][1..], mut out)
+            let name = property_name(h, parts[i][1..].clone(), mut out)
+            c = property_read(h, obj, name, mut out)
             if c == 0 || !out.fatal.is_empty() { return .Null }
             continue
         }
@@ -279,6 +281,7 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         if destination(mut h, path, true, mut out) is .Some(p) {
             if p is .Item { table, index } && h.tables[table].handle != 0 && !h.tables[table].fields[index].owner.is_empty() {
                 let empty = create(mut h, .Undefined)
+                h.cells[empty].was_unset = true
                 bind(mut h, p, empty)
                 release(mut h, empty)
             } else { bind(mut h, p, 0) }
