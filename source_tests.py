@@ -311,7 +311,7 @@ foreach/foreach_unset_globals
 arg_unpack/by_ref arg_unpack/by_ref_separation arg_unpack/dynamic arg_unpack/invalid_type
 arg_unpack/many_args arg_unpack/method arg_unpack/new variadic/bug80049 closures/bug80929
 named_params/__invoke named_params/basic named_params/cannot_pass_by_ref named_params/ctor_extra_named_args
-named_params/__call named_params/missing_param
+named_params/__call named_params/missing_param named_params/runtime_cache_init
 named_params/duplicate_param named_params/func_get_args named_params/reserved
 named_params/unpack_and_named_1 named_params/variadic
 anon/002 anon/009 anon/010 anon/012 anon/013 anon/014 anon/015 anon/016 exceptions/bug73338

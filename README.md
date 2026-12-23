@@ -59,9 +59,9 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,973 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,974 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,264 Zend programs, 312 standard extension tests (184 array, 91 string, four object, thirteen general functions, five math, three versioning and twelve serialization tests), nine SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Literal tests](source_tests.py) compare 1,265 Zend programs, 312 standard extension tests (184 array, 91 string, four object, thirteen general functions, five math, three versioning and twelve serialization tests), nine SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * [Formatted tests](formatted_tests.py) run 709 [selected Zend programs](formatted_cases.txt), 90 standard extension tests, five SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`. Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
@@ -347,7 +347,7 @@ PHP 8.5 accepts `static function () { ... }` as a [property initializer](default
 
 `is_callable($v, true, $name)` accepts even an empty string as callable syntax. An ordinary object still needs an invocation method. PHP writes a name even on failure: a plain `stdClass` gives `stdClass::__invoke`, and a malformed array gives `Array`. Kin checks actual callability against its supported callback targets when syntax-only mode is off.
 
-With `declare(strict_types=1); $f=fn(int $x)=>$x;`, `$f('2')` throws but `$f->__invoke('2')` returns the integer `2`. The explicit method adds an internal caller. Its backtrace shows the original string while the closure frame shows the converted integer. Kin masks sensitive parameters in both frames. Unpacking directly into `call_user_func` remains unsupported.
+With `declare(strict_types=1); $f=fn(int $x)=>$x;`, `$f('2')` throws but `$f->__invoke('2')` returns the integer `2`. The explicit method adds an internal caller. Its backtrace shows the original string while the closure frame shows the converted integer. Kin masks sensitive parameters in both frames.
 
 An anonymous function can declare `self` and `parent` outside a class. Kin resolves these types against the closure's bound scope when checking arguments and results. For example, `$f = function(): self { return $this; };` can run as `$f->call(new A)` and then `$f->call(new B)` for unrelated user classes.
 
@@ -407,7 +407,7 @@ The first argument also depends on how the caller produced it. `array_walk([1, 2
 
 [Numeric literals](numbers.blood) support binary, octal (both `077` and `0o77`), decimal and hexadecimal integers, decimal fractions and exponents, and underscores between digits. The scanner treats `09` as invalid octal but `09e0` as decimal. Diagnostics for malformed prefixes and separators depend on context and remain partial.
 
-When a function takes a reference, passing a [method that returns a reference](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug39944.phpt) lets it edit the original property. A value-returning user function supplies a detached copy with a notice. Calling through `call_user_func` instead passes values and warns, even for variables that already have aliases.
+When a function takes a reference, passing a [method that returns a reference](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug39944.phpt) lets it edit the original property. A value-returning user function supplies a detached copy with a notice. Calling through `call_user_func` instead passes values and warns, even for variables that already have aliases. After a positional user callback, Kin accepts named and unpacked arguments. Even `call_user_func('change', ...['b' => &$v])` leaves `$v` alone.
 
 [`call_user_func_array`](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/named_params/call_user_func_array.phpt) treats integer keys as positional arguments in insertion order and string keys as names. A reference parameter can write back through an explicit alias in the array. Without one, PHP warns and passes a copy. The similar-looking `f(...$args)` can create an alias itself. Kin covers user functions, methods, closures, magic dispatch and selected internal functions.
 

@@ -464,7 +464,7 @@ priv fn argument_offset(w: Vec<str>) -> u64 {
 }
 
 priv fn warn_reference_argument(header: Vec<str>, name: str, i: u64, mut out: Output) {
-    let label = if i >= (header.len()-4)/3 { "" } else { " (${header[4+3*i][1..]})" }
+    let label = if i >= (header.len()-4)/3 || header[5+3*i] == "..." { "" } else { " (${header[4+3*i][1..]})" }
     diagnose(mut out, "Warning: $name(): Argument #${i+1}$label must be passed by reference, value given")
 }
 
@@ -555,6 +555,18 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         let header = code[b.target].words
         let name = if input is .Array(_) && source is .Object(_) { "Closure::__invoke" } else { header[1].clone() }
         for i in 0..w.len()-offset {
+            if w[offset+i].starts_with("...") {
+                let .Array(id) = h.cells[h.vars[variable(w[offset+i][3..])]].value else { assert false; return pc }
+                for j in 0..h.tables[id].entries.len() {
+                    let key = h.tables[id].entries[j].key
+                    let slot = if key is .Int(_) { i+j } else { named_index(header, key) }
+                    if reference_parameter(header, slot) {
+                        let number = if key is .Binary(_) && slot == (header.len()-4)/3 { slot-1 } else { slot }
+                        warn_reference_argument(header, name, number, mut out)
+                    }
+                }
+                continue
+            }
             if !reference_parameter(header, i) { continue }
             warn_reference_argument(header, name, i, mut out)
         }

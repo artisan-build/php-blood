@@ -210,6 +210,11 @@ if __name__ == '__main__':
     diagnostics('unpacking can create a reference but an array callback cannot', b'''<?php
         function change(&$v){$v++;} $a=[1];$b=[1];
         change(...$a);call_user_func_array('change',$b);var_dump($a,$b);''')
+    diagnostics('named callback forwarding detaches even explicit references', b'''<?php
+        function change(&$a=1,&$b=2,&...$rest){$b++;var_dump($a,$b,$rest);}
+        $v=2;call_user_func('change',b:$v,a:3,x:4,y:5);
+        call_user_func('change',...['b'=>&$v]);var_dump($v);
+        call_user_func_array('change',['b'=>&$v]);var_dump($v);''')
     compare_source('rebind private scope and shared state', b'''<?php
         class A {function __construct(private $n){}}
         $x=1; $f=function($i)use(&$x){$x++;return $this->n+$i+$x;};
