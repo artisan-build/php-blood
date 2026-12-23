@@ -67,6 +67,37 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
     .Binary(result.into_vec())
 }
 
+// Only earlier constants in the class being compiled can be folded here.
+// A forward reference instead fails when the initializer is evaluated.
+priv fn spread_scalar(code: Vec<Instruction>, text: str) -> str {
+    let item = text.clone()
+    if item.starts_with("[") || item.contains("#") { return "" }
+    if item.contains(" ") && !item.contains("::") { return "string" }
+    if item.contains("::") {
+        let parts = item.split("::")
+        if parts[1] == "class" { return "string" }
+        let start = code.len()
+        while start > 0 {
+            start -= 1
+            if code[start].words[0] != "class" || code[start].target != 0 { continue }
+            let owner = code[start].words[1]
+            if parts[0] != "self" && parts[0] != owner { return "" }
+            for i in start+1..code.len() {
+                let w = code[i].words
+                if w[0] == "constant" && w[1] == owner && w[2] == parts[1] && w[6] != "case" {
+                    item = w[3].clone()
+                    break
+                }
+            }
+            break
+        }
+    }
+    if item.contains("::") || item.starts_with("[") || item.contains("#") { return "" }
+    if item == "t" { return "true" }
+    if item == "f" { return "false" }
+    type_name(literal(item))
+}
+
 // Declaration headers hold one string per default. Scalar tokens use hex for
 // binary data, so commas and brackets can delimit nested arrays unambiguously.
 priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
@@ -82,8 +113,14 @@ priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
     let close = if accept(mut p, "[") { "]" } else { p.cursor += 1; expect(mut p, "(")?; ")" }
     let text = "["
     while !accept(mut p, close) {
+        let line = row(p)
+        let spread = accept(mut p, "...")
         let first = class_initializer(mut p)?
-        if accept(mut p, "=>") {
+        if spread {
+            let kind = spread_scalar(p.code, first)
+            if !kind.is_empty() { emit(mut p, line, ["declaration_error", "Only arrays and Traversables can be unpacked, $kind given"]) }
+            text.push(",...,$first")
+        } else if accept(mut p, "=>") {
             if first.starts_with("[") { fail std.Malformed { at: row(p) } }
             let value = class_initializer(mut p)?
             text.push(",$first,$value")
@@ -103,6 +140,21 @@ priv fn default_item(mut h: Heap, code: Vec<Instruction>, owner: str, mut tokens
     let id = allocate(mut h)
     while tokens.items[tokens.cursor] != "]" {
         let name = tokens.items[tokens.cursor]
+        if name == "..." {
+            tokens.cursor += 1
+            let value = default_item(mut h, code, owner, mut tokens, mut active, mut out)
+            let root = create(mut h, value.clone())
+            if out.fatal.is_empty() && !out.unsupported {
+                if value is .Array(src) {
+                    let path: Vec<u64> = []
+                    let budget: u64 = 0
+                    overlay_into(mut h, id, src, true, false, mut path, mut budget, mut out)
+                } else { out.fatal = "Error: Only arrays can be unpacked in constant expression" }
+            }
+            release(mut h, root)
+            if !out.fatal.is_empty() || out.unsupported { return .Array(id) }
+            continue
+        }
         let key = if name == "+" { append_key(h.tables[id], mut out) }
             else { class_default(mut h, code, owner, name, mut active, mut out) }
         if !out.fatal.is_empty() || out.unsupported { return .Array(id) }

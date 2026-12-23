@@ -97,9 +97,13 @@ priv fn start_consumer(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Ou
     let op = w[0]
     let arg = read_value(h, w[2], mut out)
     let end = code[pc].target
-    if op == "spread" {
+    if op == "spread" || op == "constant_spread" {
+        if op == "constant_spread" && !(arg is .Array(_)) {
+            out.fatal = "Error: Only arrays can be unpacked in constant expression"
+            return end
+        }
         if arg is .Object(obj) && inherits(h.tables[obj], "Traversable") { return pc+1 }
-        if arg is .Array(a) { combine(mut h, h.vars[variable(w[1])], a, op, mut out) }
+        if arg is .Array(a) { combine(mut h, h.vars[variable(w[1])], a, "spread", mut out) }
         else { out.fatal = "Error: Only arrays and Traversables can be unpacked, ${given_type(h, arg)} given" }
         return end
     }
