@@ -25,6 +25,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     audit(h)
 }
 
+test "a reflected parent and a missing name release their object graphs" {
+    let code = compile_php("<?php class Alpha{} class Child extends Alpha{} try{new ReflectionClass('Unknown');}catch(ReflectionException $$e){} $$r=new ReflectionClass(new Child);echo strlen($$r->getParentClass()->getName());")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "conditional classes release skipped, failed and active definitions" {
     let code = compile_php("<?php if(false){class A{}} try{class A{use Missing;}}catch(Error $$e){} if(true){class A{function f(){return 5;}}} echo (new A)->f();")?
     provide { Allocator, LibMath } {

@@ -1,0 +1,125 @@
+namespace php_blood
+
+priv fn class_reflector(mut h: Heap, move name: Value) -> Value {
+    let id = allocate(mut h)
+    let number = handle(mut h)
+    h.tables[id].handle = number
+    h.tables[id].lineage.push("ReflectionClass")
+    h.tables[id].interfaces.push("Reflector")
+    h.tables[id].interfaces.push("Stringable")
+    let field = Field { name: "name", owner: "ReflectionClass", access: "public", hint: "string", setter: "", locked: false, hooks: no_hooks() }
+    add_field(mut h, id, move field, move name)
+    .Object(id)
+}
+
+priv fn reflected_name(h: Heap, code: Vec<Instruction>, raw: str) -> str {
+    let name = unalias(h, if raw.starts_with("\\") { raw[1..].clone() } else { raw.clone() })
+    let at = class_at(code, name)
+    if at < code.len() { code[at].words[1].clone() } else { internal_type(name) }
+}
+
+priv fn reflected_abstract(code: Vec<Instruction>, owner: str, kind: str) -> bool {
+    if kind == "abstract" { return true }
+    if kind != "interface" && kind != "trait" { return false }
+    for base in bases(code, owner, []) {
+        for i in class_members(code, base, code[base].target) {
+            let op = code[i].words[0]
+            if op == "abstract_method" || op == "abstract_static" || op == "abstract_hook" { return true }
+        }
+    }
+    kind == "interface" && class_at(code, owner) == code.len() && owner != "Traversable"
+}
+
+priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method: str, mut out: Output) -> Value {
+    let at = class_at(code, owner)
+    let internal = at == code.len()
+    let kind = class_kind(code, owner)
+    let locked = !internal && code[at].words[4] == "readonly"
+    let final_class = kind == "final" || kind == "enum" || match owner {
+        "Closure" | "Generator" | "WeakMap" | "WeakReference" | "SensitiveParameterValue" | "SensitiveParameter" | "__PHP_Incomplete_Class" => true,
+        _ => false,
+    }
+    match method {
+        "getname" => .Binary(std.bytes.of_str(owner)),
+        "innamespace" => .Bool(owner.contains("\\")),
+        "getnamespacename" | "getshortname" => {
+            let parts = owner.split("\\")
+            let short = parts[parts.len()-1]
+            if method == "getshortname" { .Binary(std.bytes.of_str(short)) }
+            else if parts.len() == 1 { .Binary([]) }
+            else { .Binary(std.bytes.of_str(owner[0..owner.len()-short.len()-1])) }
+        },
+        "isinternal" => .Bool(internal),
+        "isuserdefined" => .Bool(!internal),
+        "isanonymous" => .Bool(owner.contains("@anonymous")),
+        "isinterface" => .Bool(kind == "interface"),
+        "istrait" => .Bool(kind == "trait"),
+        "isenum" => .Bool(kind == "enum"),
+        "isabstract" => .Bool(reflected_abstract(code, owner, kind)),
+        "isfinal" => .Bool(final_class),
+        "isreadonly" => .Bool(locked),
+        "getmodifiers" => {
+            let flags: i64 = if locked { 65536 } else { 0 }
+            if final_class { flags += 32 }
+            if kind == "abstract" { flags += 64 }
+            .Int(flags)
+        },
+        "getparentclass" => {
+            let parent = reflected_name(h, code, parent_name(code, owner))
+            if parent.is_empty() { .Bool(false) } else { class_reflector(mut h, .Binary(std.bytes.of_str(parent))) }
+        },
+        "newinstance" | "isinstantiable" => {
+            let ctor = implementation(code, owner, "__construct")
+            let hidden = owner == "Closure" || (ctor < code.len() && code[ctor].words[2] != "public")
+            if method == "isinstantiable" { return .Bool(!hidden && (kind == "class" || kind == "final")) }
+            if hidden { out.fatal = "ReflectionException: Access to non-public constructor of class $owner"; return .Null }
+            if ctor < code.len() || (internal && owner != "stdClass") { out.unsupported = true; return .Null }
+            instantiate(mut h, code, owner, mut out)
+        },
+        _ => { out.unsupported = true; .Null },
+    }
+}
+
+priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
+    let receiver = h.vars[variable(w[3])]
+    let .Object(id) = h.cells[receiver].value else { return false }
+    if h.tables[id].lineage[0] != "ReflectionClass" { return false }
+    let method = std.text.ascii_lower_str(w[1])
+    let actual: Vec<Value> = []
+    let result = Value.Null
+    if method == "__construct" {
+        if w.len() != 5 { out.fatal = "ArgumentCountError: ReflectionClass::__construct() expects exactly 1 argument, ${w.len()-4} given" }
+        for i in 4..w.len() { actual.push(read_value(h, w[i], mut out)) }
+        if out.fatal.is_empty() {
+            let name = if actual[0] is .Object(obj) { h.tables[obj].lineage[0].clone() } else {
+                let text = if actual[0] == Value.Null && !h.strict {
+                    diagnose(mut out, "Deprecated: ReflectionClass::__construct(): Passing null to parameter #1 ($$objectOrClass) of type object|string is deprecated")
+                    Value.Binary([])
+                } else { declared_value(mut h, actual[0], "string", h.strict, mut out) }
+                if text == Value.Undefined {
+                    out.fatal = "TypeError: ReflectionClass::__construct(): Argument #1 ($$objectOrClass) must be of type object|string, ${given_type(h, actual[0])} given"
+                    ""
+                } else {
+                    actual[0] = move text
+                    binary_text(actual[0])
+                }
+            }
+            let canonical = reflected_name(h, code, name)
+            if canonical.is_empty() && out.fatal.is_empty() { out.fatal = "ReflectionException: Class \"$name\" does not exist" }
+            if out.fatal.is_empty() { set_detail(mut h, id, 0, .Binary(std.bytes.of_str(canonical))) }
+        }
+    } else if w.len() == 4 {
+        let owner = binary_text(detail(h, id, 0))
+        result = reflection_query(mut h, code, owner, method, mut out)
+    } else { out.unsupported = true }
+    if !out.fatal.is_empty() {
+        let args = allocate(mut h)
+        for value in actual {
+            let cell = create(mut h, value.clone())
+            append_dense(mut h, args, cell)
+        }
+        let label = if method == "newinstance" { "newInstance" } else { "__construct" }
+        internal_exception(mut h, code, label, "ReflectionClass", receiver, args, mut out)
+    } else { write_slot(mut h, w[2], move result, mut out) }
+    true
+}
