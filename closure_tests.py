@@ -21,6 +21,16 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('computed methods allocate a handle only for an explicit callable', b'''<?php
+        function f($x){} $p=new ReflectionParameter('f',0);$n='getDeclaringFunction';
+        var_dump($p->$n());$n='GETname';$g=$p->$n(...);unset($p);
+        var_dump($g,$g(),(new ReflectionFunction($g))->getExtensionName());''')
+    compare_source('reflector method lookup agrees with callback validation', b'''<?php
+        $p=new ReflectionParameter(fn($x)=>$x,0);
+        foreach(['getName','ISOPTIONAL','missing'] as $n){
+            var_dump(method_exists($p,$n),is_callable([$p,$n]));
+            try{var_dump($p->$n());}catch(Error $e){echo $e->getMessage();}
+        }''')
     compare_source('invoke metadata outlives its closure and dispatches to a new receiver', b'''<?php
         $f=static function(int $x=5){};$w=WeakReference::create($f);
         $r=new ReflectionMethod($f,'__invoke');$p=$r->getParameters()[0];unset($f,$r);
