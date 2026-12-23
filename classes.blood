@@ -7,11 +7,26 @@ priv fn identifier(mut p: Parser) -> str fails { std.Malformed } {
     name
 }
 
-priv struct Modifiers { access: str, setter: str, locked: bool, is_final: bool }
+priv struct Modifiers { access: str, setter: str, locked: bool, is_final: bool, is_static: bool, is_abstract: bool }
 
-priv fn modifiers(mut p: Parser, line: u64) -> Modifiers fails { std.Malformed } {
-    let m = Modifiers { access: "", setter: "", locked: false, is_final: false }
+priv fn no_modifiers() -> Modifiers {
+    Modifiers { access: "", setter: "", locked: false, is_final: false, is_static: false, is_abstract: false }
+}
+
+priv fn modifiers(mut p: Parser, member: bool) -> Modifiers fails { std.Malformed } {
+    let m = no_modifiers()
     loop {
+        let line = row(p)
+        if member && accept(mut p, "static") {
+            if m.is_static { emit(mut p, line, ["modifier_error", "Multiple static modifiers are not allowed"]) }
+            m.is_static = true
+            continue
+        }
+        if member && accept(mut p, "abstract") {
+            if m.is_abstract { emit(mut p, line, ["modifier_error", "Multiple abstract modifiers are not allowed"]) }
+            m.is_abstract = true
+            continue
+        }
         if accept(mut p, "final") {
             if m.is_final { emit(mut p, line, ["modifier_error", "Multiple final modifiers are not allowed"]) }
             m.is_final = true
@@ -153,14 +168,16 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             else { fail std.Malformed { at: member_line } }
             expect(mut p, "]")?
         }
-        let abstract_first = accept(mut p, "abstract")
-        let static_first = accept(mut p, "static")
-        let mods = modifiers(mut p, member_line)?
+        let before_modifiers = p.code.len()
+        let mods = modifiers(mut p, true)?
+        let invalid_modifiers = p.code.len() != before_modifiers
         let locked = mods.locked
         let access = if mods.access.is_empty() { "public" } else { mods.access.clone() }
         let is_final = mods.is_final
         if accept(mut p, "const") {
             if !mods.setter.is_empty() || check_override || tentative { fail std.Malformed { at: member_line } }
+            if mods.is_static { emit(mut p, member_line, ["modifier_error", "Cannot use the static modifier on a class constant"]) }
+            if mods.is_abstract { emit(mut p, member_line, ["modifier_error", "Cannot use the abstract modifier on a class constant"]) }
             if locked { emit(mut p, member_line, ["modifier_error", "Cannot use the readonly modifier on a class constant"]) }
             let hint = if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "=" { "" } else { type_hint(mut p)? }
             loop {
@@ -173,11 +190,9 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             expect(mut p, ";")?
             continue
         }
-        let abstract_member = abstract_first || accept(mut p, "abstract")
+        let abstract_member = mods.is_abstract
         let prototype = abstract_member || kind == "interface"
-        let static_method = static_first || accept(mut p, "static")
-        is_final = is_final || accept(mut p, "final")
-        locked = locked || accept(mut p, "readonly")
+        let static_method = mods.is_static
         if accept(mut p, "function") {
             if !mods.setter.is_empty() { fail std.Malformed { at: member_line } }
             if locked { emit(mut p, member_line, ["modifier_error", "Cannot use the readonly modifier on a method"]) }
@@ -217,6 +232,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         let hooked = false
         loop {
             if !is_variable(p) { fail std.Malformed { at: row(p) } }
+            if kind == "enum" { emit(mut p, member_line, ["declaration_error", "Enum $owner cannot include properties"]) }
             let field = take_token(mut p)?
             if check_override { emit(mut p, line, ["property_override", field.clone()]) }
             if static_method && (locked || readonly) { emit(mut p, member_line, ["declaration_error", "Static property $owner::$field cannot be readonly"]) }
@@ -226,7 +242,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             } else if hint.is_empty() { "n" } else { "" }
             hooked = accept(mut p, "{")
             if static_method && !locked && !readonly {
-                if hooked || prototype || !mods.setter.is_empty() || kind == "enum" || is_final { fail std.Malformed { at: member_line } }
+                if !invalid_modifiers && (hooked || prototype || !mods.setter.is_empty() || is_final) { fail std.Malformed { at: member_line } }
                 emit(mut p, member_line, ["static_field", owner.clone(), move field, access.clone(), hint.clone(), move initial])
                 if !accept(mut p, ",") { break }
                 continue
@@ -238,12 +254,17 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             if hooked {
                 if first != p.code[start].words.len() { fail std.Malformed { at: member_line } }
                 if locked || readonly { emit(mut p, member_line, ["declaration_error", "Hooked properties cannot be readonly"]) }
-                if !property_hooks(mut p, start, field, hint, prototype, member_line, access, mods.setter)? && resolve_hooks(p.code, owner, field[1..]).virtual {
-                    if explicit { emit(mut p, member_line, ["declaration_error", "Cannot specify default value for virtual hooked property $owner::$field"]) }
+                if !property_hooks(mut p, start, field, hint, prototype, access, mods.setter)? && resolve_hooks(p.code, owner, field[1..]).virtual {
+                    if explicit {
+                        let end = if p.code[start].words[2].is_empty() { p.tokens[p.cursor-2].line } else { line }
+                        emit(mut p, end, ["declaration_error", "Cannot specify default value for virtual hooked property $owner::$field"])
+                    }
                     initial = "virtual"
                 }
             }
-            declare_field(mut p, start, Field { name: field[1..].clone(), owner: owner.clone(), access: access.clone(), hint: hint.clone(), setter: mods.setter.clone(), locked, hooks: no_hooks() }, move initial, member_line, is_final)
+            if kind != "enum" {
+                declare_field(mut p, start, Field { name: field[1..].clone(), owner: owner.clone(), access: access.clone(), hint: hint.clone(), setter: mods.setter.clone(), locked, hooks: no_hooks() }, move initial, member_line, is_final)
+            }
             if hooked || !accept(mut p, ",") { break }
         }
         if !hooked { expect(mut p, ";")? }

@@ -277,11 +277,24 @@ priv fn property_contract(code: Vec<Instruction>, child: Vec<str>, parent: Vec<s
 priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
     let owner = code[at].words[1]
     let kind = code[at].words[3]
+    let interfaces: Vec<str> = []
     for i in class_members(code, at, code[at].target) {
         let w = code[i].words
         if w[0] == "collision" { out.fatal = "Fatal error: ${w[1]}"; return }
         if i != at && w[0] != "implements" && w[0] != "use" { continue }
         if w[2].is_empty() || (i == at && (w[2] == "stdClass" || !exception_type(w[2]).is_empty())) { continue }
+        if w[0] == "implements" {
+            let key = std.text.ascii_lower_str(w[2])
+            if kind == "enum" && key == "throwable" { out.fatal = "Fatal error: Enum $owner cannot implement interface Throwable"; return }
+            if interfaces.contains(key) {
+                let label = if kind == "enum" { "Enum" } else if kind == "interface" { "Interface" } else { "Class" }
+                let declared = class_at(code, key)
+                let name = if declared < code.len() { code[declared].words[1].clone() } else { w[2].clone() }
+                out.fatal = "Fatal error: $label $owner cannot implement previously implemented interface $name"
+                return
+            }
+            interfaces.push(move key)
+        }
         if w[0] == "implements" && std.text.eq_ignore_ascii_case(w[2], "Stringable") { continue }
         if w[0] == "implements" && (std.text.eq_ignore_ascii_case(w[2], "UnitEnum") || std.text.eq_ignore_ascii_case(w[2], "BackedEnum")) {
             let builtin = if std.text.eq_ignore_ascii_case(w[2], "UnitEnum") { "UnitEnum" } else { "BackedEnum" }
@@ -454,7 +467,8 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
             let name = w[1].split("::")[1].clone()
             if base == at && kind != "abstract" {
                 out.line = code[i].line
-                out.fatal = "Fatal error: Class $owner declares abstract method $name() and must therefore be declared abstract"
+                out.fatal = if kind == "enum" { "Fatal error: Enum method $owner::$name() must not be abstract" }
+                    else { "Fatal error: Class $owner declares abstract method $name() and must therefore be declared abstract" }
                 return
             }
             let found = implementation(code, owner, name)
@@ -481,6 +495,7 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
     }
     if kind != "abstract" && !missing.is_empty() {
         let noun = if missing.len() == 1 { "method" } else { "methods" }
-        out.fatal = "Fatal error: Class $owner contains ${missing.len()} abstract $noun and must therefore be declared abstract or implement the remaining $noun ($names)"
+        out.fatal = if kind == "enum" { "Fatal error: Enum $owner must implement ${missing.len()} abstract $noun ($names)" }
+            else { "Fatal error: Class $owner contains ${missing.len()} abstract $noun and must therefore be declared abstract or implement the remaining $noun ($names)" }
     }
 }
