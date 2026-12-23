@@ -1,0 +1,75 @@
+namespace php_blood
+
+priv fn rekeys_array(op: str) -> bool {
+    op == "array_flip" || op == "array_count_values" || op == "array_combine" || op == "array_fill_keys"
+}
+
+priv fn rekey_array(mut h: Heap, op: str, args: Vec<Value>, mut state: JoinState, mut out: Output) -> Value {
+    let .Array(src) = args[0] else { assert false; return .Null }
+    if op == "array_flip" || op == "array_count_values" { return flip_or_count(mut h, op, src, mut out) }
+    let values = if op == "array_combine" && args[1] is .Array(id) { id } else { src }
+    if state.cursor == 0 && live_count(h.tables[src]) != live_count(h.tables[values]) {
+        out.fatal = "ValueError: array_combine(): Argument #1 ($$keys) and argument #2 ($$values) must have the same number of elements"
+        return .Null
+    }
+    // Keep only scalar keys across callbacks. A throwing __toString then
+    // leaves no partially built table or borrowed value cells to release.
+    while state.item != Value.Undefined || state.cursor < h.tables[src].entries.len() {
+        if state.item == Value.Undefined {
+            let cell = h.tables[src].entries[state.cursor].cell
+            state.cursor += 1
+            if cell == 0 { continue }
+            state.item = h.cells[cell].value.clone()
+            if state.item is .Object(id) && inherits(h.tables[id], "Stringable") { return .Null }
+        }
+        if state.item is .Int(n) { state.keys.push(.Int(n)) }
+        else {
+            let .Binary(bytes) = convert(mut h, state.item, "string", mut out) else { assert false; return .Null }
+            if !out.fatal.is_empty() { return .Null }
+            state.keys.push(string_key(bytes))
+        }
+        state.item = .Undefined
+    }
+    let dst = allocate(mut h)
+    let cursor: u64 = 0
+    for key in state.keys {
+        let item = if op == "array_combine" {
+            cursor = forward_entry(h.tables[values], cursor)
+            let c = h.tables[values].entries[cursor].cell
+            cursor += 1
+            copy_element(mut h, c)
+        } else { create(mut h, args[1].clone()) }
+        replace_entry(mut h, dst, key.clone(), item)
+    }
+    .Array(dst)
+}
+
+priv fn flip_or_count(mut h: Heap, op: str, src: u64, mut out: Output) -> Value {
+    let dst = allocate(mut h)
+    for i in 0..h.tables[src].entries.len() {
+        let cell = h.tables[src].entries[i].cell
+        if cell == 0 { continue }
+        let key = h.cells[cell].value.clone()
+        if !(key is .Int(_)) && !(key is .Binary(_)) {
+            let action = if op == "array_flip" { "flip" } else { "count" }
+            diagnose(mut out, "Warning: $op(): Can only $action string and integer values, entry skipped")
+            continue
+        }
+        if key is .Binary(bytes) { key = string_key(bytes) }
+        if op == "array_count_values" {
+            let index = position(h.tables[dst], key)
+            if index < h.tables[dst].entries.len() {
+                let c = h.tables[dst].entries[index].cell
+                if h.cells[c].value is .Int(n) { h.cells[c].value = .Int(n+1) }
+                continue
+            }
+            let item = create(mut h, .Int(1))
+            insert(mut h, dst, move key, item)
+        } else {
+            let original = h.tables[src].entries[i].key.clone()
+            let item = create(mut h, move original)
+            replace_entry(mut h, dst, move key, item)
+        }
+    }
+    .Array(dst)
+}

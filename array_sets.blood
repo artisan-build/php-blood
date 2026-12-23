@@ -8,6 +8,16 @@ priv fn array_set(op: str) -> bool {
     }
 }
 
+priv fn replace_entry(mut h: Heap, dst: u64, move key: Value, item: u64) {
+    let index = position(h.tables[dst], key)
+    if index == h.tables[dst].entries.len() { insert(mut h, dst, move key, item) }
+    else {
+        let old = h.tables[dst].entries[index].cell
+        h.tables[dst].entries[index].cell = item
+        release(mut h, old)
+    }
+}
+
 priv fn overlay_arrays(mut h: Heap, tables: Vec<u64>, merge: bool) -> Value {
     let dst = if merge { allocate(mut h) } else { duplicate(mut h, tables[0]) }
     let next: i64 = 0
@@ -24,13 +34,7 @@ priv fn overlay_arrays(mut h: Heap, tables: Vec<u64>, merge: bool) -> Value {
                 next += 1
                 continue
             }
-            let index = position(h.tables[dst], key)
-            if index == h.tables[dst].entries.len() { insert(mut h, dst, move key, item) }
-            else {
-                let old = h.tables[dst].entries[index].cell
-                h.tables[dst].entries[index].cell = item
-                release(mut h, old)
-            }
+            replace_entry(mut h, dst, move key, item)
         }
     }
     .Array(dst)

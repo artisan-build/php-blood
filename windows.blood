@@ -5,11 +5,12 @@ priv fn string_window(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
-    array_set(op) || string_window(op) || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
+    array_set(op) || rekeys_array(op) || string_window(op) || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
 }
 
 priv fn window_required(op: str) -> u64 {
     if op == "array_merge" { return 0 }
+    if op == "array_flip" || op == "array_count_values" { return 1 }
     if byte_transform(op) && op != "str_repeat" { return 1 }
     if array_set(op) || op == "implode" || op == "join" || op == "array_keys" || op == "array_values" || op == "array_reverse" { 1 } else { 2 }
 }
@@ -33,6 +34,8 @@ priv fn window_labels(op: str) -> Vec<str> {
         "array_slice" => ["array", "offset", "length", "preserve_keys"],
         "array_chunk" => ["array", "length", "preserve_keys"],
         "array_keys" => ["array", "filter_value", "strict"],
+        "array_combine" => ["keys", "values"],
+        "array_fill_keys" => ["keys", "value"],
         "array_reverse" => ["array", "preserve_keys"],
         _ => ["array"],
     }
@@ -65,16 +68,21 @@ priv fn shortcut_trace(op: str) -> bool {
     }
 }
 
+priv fn resume_elements(mut h: Heap, mut call: WindowCall, mut out: Output) -> Value {
+    if rekeys_array(call.op) { return rekey_array(mut h, call.op, call.inputs, mut call.join, mut out) }
+    join_next(mut h, mut call.join, mut out)
+}
+
 priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, mut out: Output) -> u64 {
     let w = code[pc].words
     let pending = call.inputs.len()
-    let result = if call.join.cursor > 0 { join_next(mut h, mut call.join, mut out) }
+    let result = if call.join.cursor > 0 { resume_elements(mut h, mut call, mut out) }
         else { window_result(mut h, call.op, mut call.inputs, w[0] == "implode", mut pending, mut call.join, mut out) }
     // Native Throwable conversions need no PHP frame, even for a long list.
     while out.fatal.is_empty() && call.join.item is .Object(id) && inherits(h.tables[id], "Throwable") {
         if implementation(code, h.tables[id].lineage[0], "__toString") < code.len() { break }
         call.join.item = .Binary(std.bytes.of_str(exception_text(h, id)))
-        result = join_next(mut h, mut call.join, mut out)
+        result = resume_elements(mut h, mut call, mut out)
     }
     let element = call.join.item is .Object(_) && out.fatal.is_empty()
     if !element && pending == call.inputs.len() && out.fatal.is_empty() {
@@ -149,7 +157,7 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
         }
         let raw = args[i]
         let hint = match label {
-            "array" => "array", "string" | "separator" | "haystack" | "needle" | "characters" => "string", "filter_value" => "mixed", "offset" | "limit" => "int",
+            "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" | "characters" => "string", "filter_value" | "value" => "mixed", "offset" | "limit" => "int",
             "times" => "int", "length" => if chunk || byte_transform(op) { "int" } else { "?int" }, _ => "bool",
         }
         if hint == "string" && !h.strict && raw is .Object(id) && inherits(h.tables[id], "Stringable") {
@@ -169,6 +177,7 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
     if byte_search(op) { return search_bytes(op, args, mut out) }
     if op == "explode" { return explode_bytes(mut h, args, mut out) }
     if byte_transform(op) { return transform_bytes(mut h, op, args, mut out) }
+    if rekeys_array(op) { return rekey_array(mut h, op, args, mut join, mut out) }
     let size = match args[0] {
         .Array(id) => live_count(h.tables[id]),
         .Binary(bytes) => bytes.len().to_i64(),

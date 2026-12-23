@@ -579,6 +579,7 @@ if __name__ == '__main__':
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
     cases = '''
+        array/array_combine
         array/array_diff_assoc array/array_diff_key2 array/array_diff_key_basic
         array/array_diff_key_variation4 array/array_diff_key_variation6 array/array_diff_key_variation8
         array/array_intersect_key_basic array/array_intersect_key_variation4
@@ -629,6 +630,19 @@ if __name__ == '__main__':
             raise SystemExit(f'{path}: unexpected PHPT sections')
         compare_source(path.name, *parts)
     print(f'{len(cases)} selected standard extension tests passed')
+    compare_source('combine pairs live entries and preserves reference values', b'''<?php
+        $x=3;$k=['a','b',1,'1','01'];$v=[1,2,3,4,&$x];unset($k[1],$v[2]);
+        $r=array_combine(values:$v,keys:$k);$x=5;var_dump($r,$v);''')
+    compare_source('key conversion sees later references', b'''<?php
+        class K {function __toString(){global $k;$k='next';return '1';}}
+        $k='first';$a=[&$k,new K,&$k];var_dump(array_fill_keys($a,3));
+        $k='first';var_dump(array_combine($a,[1,2,3]));''')
+    compare_source('key conversion cannot remove values from the pending call', b'''<?php
+        class K {function __toString(){global $a,$v;unset($v[0]);$a=[];return 'x';}}
+        $a=[new K,2];$v=[1,2];var_dump(array_combine($a,$v),$a,$v);''')
+    compare_source('key collisions and binary strings', br'''<?php
+        $a=[1,'1','01',-1,'-1','-0',B"a\0b",b'a'];
+        var_dump(array_flip($a),array_count_values($a),array_fill_keys([null,false,true,1.5],5));''')
     compare_source('missing columns skip the index, null columns keep it', b'''<?php
         class A{function __isset($k){echo $k;return false;}}
         class B{public $x {get {echo 'g';return null;}}public $id=9;}
