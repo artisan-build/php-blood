@@ -8,9 +8,11 @@ priv fn value_conversion(op: str) -> bool {
     op == "get_debug_type" || op == "boolval" || op == "floatval" || op == "doubleval" || op == "strval" || op == "intval"
 }
 
+priv fn variadic_window(op: str) -> bool { op == "min" || op == "max" || array_set(op) }
+
 priv fn window_builtin(op: str) -> bool {
     if op == "assert" || op == "fdiv" || op == "intdiv" || op == "var_export" || op == "print_r" || value_conversion(op) || replacement_call(op) || math_builtin(op) { return true }
-    array_set(op) || rekeys_array(op) || string_window(op) || op == "array_fill" || op == "array_pad" || op == "array_change_key_case" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
+    variadic_window(op) || rekeys_array(op) || string_window(op) || op == "array_fill" || op == "array_pad" || op == "array_change_key_case" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
 }
 
 priv fn window_required(op: str) -> u64 {
@@ -21,7 +23,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "array_fill" || op == "array_pad" || op == "strncmp" || op == "strncasecmp" { return 3 }
     if op == "array_flip" || op == "array_count_values" || op == "array_change_key_case" { return 1 }
     if base_string(op) || (byte_transform(op) && op != "str_repeat" && op != "str_pad") { return 1 }
-    if array_set(op) || op == "implode" || op == "join" || op == "array_keys" || op == "array_values" || op == "array_reverse" { 1 } else { 2 }
+    if variadic_window(op) || op == "implode" || op == "join" || op == "array_keys" || op == "array_values" || op == "array_reverse" { 1 } else { 2 }
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
@@ -31,6 +33,7 @@ priv fn window_labels(op: str) -> Vec<str> {
             "atan2" => ["y", "x"], "hypot" => ["x", "y"], _ => ["num"],
         }
     }
+    if op == "min" || op == "max" { return ["value", "values"] }
     if op == "array_merge" { return ["arrays"] }
     if array_set(op) { return ["array", "arrays"] }
     match op {
@@ -75,7 +78,7 @@ priv fn window_header(op: str) -> Vec<str> {
     let header: Vec<str> = ["function", op.clone(), "copy", ""]
     for label in window_labels(op) {
         header.push(if replacement_call(op) && label == "count" { "&$$count" } else { "$$$label" })
-        header.push("")
+        header.push(if label == "values" { "..." } else { "" })
         header.push("")
     }
     header
@@ -83,8 +86,8 @@ priv fn window_header(op: str) -> Vec<str> {
 
 priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 needs { LibMath } {
     let w = code[pc].words
-    if w[0] == "named_lookup" && array_set(op) && code[pc].target != 0 {
-        out.fatal = if op == "array_diff" && code[pc].target == base { "ArgumentCountError: array_diff() expects at least 1 argument, 0 given" }
+    if w[0] == "named_lookup" && variadic_window(op) && code[pc].target != 0 {
+        out.fatal = if (op == "array_diff" || op == "min" || op == "max") && code[pc].target == base { "ArgumentCountError: $op() expects at least 1 argument, 0 given" }
             else { "ArgumentCountError: $op() does not accept unknown named parameters" }
         builtin_error(mut h, code, pc, op, base, mut out)
         return pc+1
@@ -93,13 +96,17 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
     if w[0] == "callable" && w[1] == "call_user_func_array" {
         let .Array(id) = h.cells[h.vars[variable(w[4][3..])]].value else { assert false; return pc }
         let count = order_arguments(mut h.tables[id], window_header(op), 0)
+        if variadic_window(op) && count != h.tables[id].entries.len() {
+            out.unsupported = true
+            return pc+1
+        }
         for i in 0..count {
             let cell = h.tables[id].entries[i].cell
             inputs.push(if cell == 0 { Value.Undefined } else { h.cells[cell].value.clone() })
         }
     } else {
         for i in base..w.len() {
-            if array_set(op) && w[i].starts_with("...") {
+            if variadic_window(op) && w[i].starts_with("...") {
                 let .Array(id) = h.cells[h.vars[variable(w[i][3..])]].value else { out.unsupported = true; return pc+1 }
                 for entry in h.tables[id].entries {
                     if entry.cell == 0 { continue }
@@ -137,8 +144,9 @@ priv fn resume_elements(mut h: Heap, mut call: WindowCall, mut out: Output) -> V
 priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, mut out: Output) -> u64 {
     let w = code[pc].words
     let pending = call.inputs.len()
+    let direct = w[0] == "implode" || ((w[0] == "min" || w[0] == "max") && w.len() == 4 && !w[2].starts_with("...") && !w[3].starts_with("..."))
     let result = if call.join.cursor > 0 || call.replace.active { resume_elements(mut h, mut call, mut out) }
-        else { window_result(mut h, call.op, mut call.inputs, w[0] == "implode", mut pending, mut call.join, mut out) }
+        else { window_result(mut h, call.op, mut call.inputs, direct, mut pending, mut call.join, mut out) }
     if replacement_call(call.op) && !call.replace.active && pending == call.inputs.len() && out.fatal.is_empty() {
         call.replace.active = true
         result = resume_elements(mut h, mut call, mut out)
@@ -220,6 +228,7 @@ priv fn window_arity(op: str, labels: Vec<str>, argc: u64, mut out: Output) -> b
 
 priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut join: JoinState, mut out: Output) -> Value {
     if array_set(op) { return array_set_result(mut h, op, args, mut out) }
+    if op == "min" || op == "max" { return extremum(h, op, args, direct, mut out) }
     let labels = window_labels(op)
     let slice = op == "array_slice" || op == "substr"
     let chunk = op == "array_chunk"

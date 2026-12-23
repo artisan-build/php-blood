@@ -449,7 +449,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     } else if array_callback(peek(p)) {
         map_expression(mut p, line, dst)?
     } else if p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" && p.tokens[p.cursor+2].text == "..." &&
-        ((peek(p) != "var_dump" && peek(p) != "array_multisort" && !array_set(peek(p))) || (p.cursor+3 < p.tokens.len() && p.tokens[p.cursor+3].text == ")")) {
+        ((peek(p) != "var_dump" && peek(p) != "array_multisort" && !variadic_window(peek(p))) || (p.cursor+3 < p.tokens.len() && p.tokens[p.cursor+3].text == ")")) {
         let name = identifier(mut p)?
         arguments(mut p, line, ["call", move name, dst.clone()])?
     } else if accept(mut p, "var_dump") {
@@ -621,7 +621,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             expect(mut p, ":")?
             index = base
             while index-base < labels.len() && labels[index-base] != label { index += 1 }
-            if (array_set(op) || op == "array_push" || op == "array_unshift") && (op == "array_merge" || label != "array") {
+            if (variadic_window(op) || op == "array_push" || op == "array_unshift") && (op == "array_merge" || label != labels[0]) {
                 let arg = expression(mut p)?
                 let saved = temporary(mut p)
                 emit(mut p, line, ["copy", saved.clone(), move arg])
@@ -636,7 +636,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             else if index < call.len() && !call[index].is_empty() { error = "Error: Named parameter $$$label overwrites previous argument" }
         } else if labeled { fail std.Malformed { at: line } }
         let output = ((array_edit(op) || op == "settype") && index == base) || (replacement_call(op) && index == base+3)
-        let spread = (array_set(op) || op == "array_multisort" || (array_edit(op) && index > base)) && accept(mut p, "...")
+        let spread = (variadic_window(op) || op == "array_multisort" || (array_edit(op) && index > base)) && accept(mut p, "...")
         let reference = (output || op == "array_multisort") && !bare_globals(p) && (peek(p).starts_with("$$") || static_access(p))
         let arg = if reference { reference_path(mut p, line)? } else { expression(mut p)? }
         if !error.is_empty() { emit(mut p, line, ["argument_error", move error]) }

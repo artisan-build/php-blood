@@ -103,6 +103,67 @@ priv fn loose(h: Heap, a: Value, b: Value, mut seen: Vec<u64>, mut out: Output) 
     number_order(a, b)
 }
 
+priv fn exact_double(v: Value) -> bool {
+    if v is .Int(n) {
+        let x = as_float(v)
+        return x < 9223372036854775808.0 && x.to_i64() == n
+    }
+    v is .Double(_)
+}
+
+// PHP's two-operand shortcut, array scan and variadic scan disagree on
+// ties and even on which operand is compared first for unordered values.
+priv fn extremum(h: Heap, op: str, args: Vec<Value>, direct: bool, mut out: Output) -> Value {
+    if args.is_empty() {
+        out.fatal = "ArgumentCountError: $op() expects at least 1 argument, 0 given"
+        return .Null
+    }
+    let low = op == "min"
+    let seen: Vec<u64> = []
+    if args.len() == 1 {
+        let .Array(id) = args[0] else {
+            out.fatal = "TypeError: $op(): Argument #1 ($$value) must be of type array, ${given_type(h, args[0])} given"
+            return .Null
+        }
+        let best: u64 = 0
+        for entry in h.tables[id].entries {
+            if entry.cell == 0 { continue }
+            if best == 0 { best = entry.cell; continue }
+            let order = loose(h, h.cells[best].value, h.cells[entry.cell].value, mut seen, mut out)
+            if !out.fatal.is_empty() { return .Null }
+            if (low && order > 0) || (!low && order < 0) { best = entry.cell }
+        }
+        if best == 0 {
+            out.fatal = "ValueError: $op(): Argument #1 ($$value) must contain at least one element"
+            return .Null
+        }
+        return h.cells[best].value.clone()
+    }
+    let best: u64 = 0
+    let numbers = args[0] is .Int(_) || args[0] is .Double(_)
+    for i in 1..args.len() {
+        numbers = numbers && (args[i] is .Int(_) || args[i] is .Double(_))
+        // The variadic fast path falls back to loose comparison when an
+        // integer would lose bits in the transition to floating point.
+        if numbers && (!direct || !low) && (args[best] is .Double(_) || args[i] is .Double(_)) {
+            numbers = exact_double(args[best]) && exact_double(args[i])
+        }
+        if numbers && (as_float(args[best]).is_nan() || as_float(args[i]).is_nan()) {
+            if direct { best = i }
+            continue
+        }
+        if direct {
+            let order = loose(h, args[0], args[1], mut seen, mut out)
+            if (order < 0) != low { best = 1 }
+        } else {
+            let order = loose(h, args[i], args[best], mut seen, mut out)
+            if (low && order < 0) || (!low && order > 0) { best = i }
+        }
+        if !out.fatal.is_empty() { return .Null }
+    }
+    args[best].clone()
+}
+
 priv fn compare_paths(h: Heap, words: Vec<str>, mut out: Output) -> Value {
     let a = read_value(h, words[2], mut out)
     let b = read_value(h, words[3], mut out)
