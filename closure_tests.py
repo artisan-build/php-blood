@@ -163,6 +163,12 @@ if __name__ == '__main__':
         $f=change(...);change(get());$f(get());change(n:get());''')
     compare_source('dynamic count argument updates its caller', b'''<?php
         $f=str_replace(...);var_dump($f('a','b','aba',$count),$count);''')
+    compare_source('named callback arguments bind the count after reordering', b'''<?php
+        $a=['count'=>&$n,'search'=>'a','replace'=>'b','subject'=>'aaa'];
+        var_dump(call_user_func_array(args:$a,callback:'str_replace'),$n,$a);''')
+    diagnostics('unpacking can create a reference but an array callback cannot', b'''<?php
+        function change(&$v){$v++;} $a=[1];$b=[1];
+        change(...$a);call_user_func_array('change',$b);var_dump($a,$b);''')
     compare_source('rebind private scope and shared state', b'''<?php
         class A {function __construct(private $n){}}
         $x=1; $f=function($i)use(&$x){$x++;return $this->n+$i+$x;};

@@ -150,22 +150,37 @@ priv fn spread_index(header: Vec<str>, args: Table, fixed: u64, key: Value, mut 
 priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) {
     let ins = code[pc]
     let w = ins.words
+    let callback = w[0] == "callback_args"
+    let internal = ""
     let builtin = w[3] == "dump" || w[3] == "map"
     let target = if builtin { code.len() } else if w[3] == "call" { callback_at(h, code, w[4]) } else {
         let receiver = h.cells[h.vars[variable(w[6])]].value
         if w[3] == "callable" {
             let b = resolve_callable(h, code, receiver, mut out)
+            if callback && !out.fatal.is_empty() {
+                out.fatal = "TypeError: call_user_func_array(): Argument #1 ($$callback) must be a valid callback, ${callback_reason(h, receiver)}"
+                return
+            }
+            if callback && !b.magic.is_empty() {
+                let args = read_value(h, w[2], mut out)
+                if !(args is .Array(_)) {
+                    out.fatal = "TypeError: call_user_func_array(): Argument #2 ($$args) must be of type array, ${given_type(h, args)} given"
+                } else { write_slot(mut h, w[1], move args, mut out) }
+                return
+            }
             if !b.magic.is_empty() { out.unsupported = true; return }
+            if callback && (b.builtin == "var_dump" || (window_builtin(b.builtin) && b.builtin != "var_export" && !array_set(b.builtin))) { internal = b.builtin.clone() }
             b.target
         } else { lookup_method(h, code, receiver, w[4], w[3], mut out) }
     }
-    if target >= code.len() && !builtin {
+    if target >= code.len() && !builtin && internal.is_empty() {
         if w[3] == "construct" && !w[5].is_empty() && out.fatal.is_empty() { out.fatal = "Error: Unknown named parameter $$${w[5]}" }
         else { out.unsupported = true }
         return
     }
     let .Array(dst) = h.cells[h.vars[variable(w[1])]].value else { assert false; return }
-    let header = if w[3] == "dump" { dump_header() } else if w[3] == "map" { map_header(w[4]) } else { code[target].words.clone() }
+    let header = if w[3] == "dump" || internal == "var_dump" { dump_header() } else if w[3] == "map" { map_header(w[4]) }
+        else if !internal.is_empty() { window_header(internal) } else { code[target].words.clone() }
     if w[0] == "iterator_arg" {
         let raw = read_value(h, w[5], mut out)
         if !(raw is .Int(_)) && !(raw is .Binary(_)) {
@@ -210,11 +225,12 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     }
     let value = read_value(h, w[2], mut out)
     let .Array(src) = value else {
-        out.fatal = "TypeError: Only arrays and Traversables can be unpacked, ${given_type(h, value)} given"
+        out.fatal = if callback { "TypeError: call_user_func_array(): Argument #2 ($$args) must be of type array, ${given_type(h, value)} given" }
+            else { "TypeError: Only arrays and Traversables can be unpacked, ${given_type(h, value)} given" }
         return
     }
     let by_ref = for i in 0..(header.len()-4)/3 { if reference_parameter(header, i) { break true } } else { false }
-    let id = if by_ref {
+    let id = if by_ref && !callback {
         let .Some(place) = destination(mut h, w[2], .Reference, mut out) else { return }
         let cell = lookup(h, place)
         writable(mut h, cell)
@@ -224,8 +240,18 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         if c == 0 { continue }
         let key = h.tables[id].entries[i].key.clone()
         let index = spread_index(header, h.tables[dst], ins.target, key, mut out)
-        if !out.fatal.is_empty() { return }
-        let arg = if reference_parameter(header, index) {
+        if !out.fatal.is_empty() {
+            if callback && key is .Int(_) { out.fatal = "Error: Cannot use positional argument after named argument" }
+            return
+        }
+        // Unlike ...$args, call_user_func_array cannot create a new alias
+        // into the supplied array. Only explicit references can write back.
+        let reference = reference_parameter(header, index)
+        if callback && reference && !h.cells[c].reference {
+            warn_reference_argument(header, header[1], index, mut out)
+            reference = false
+        }
+        let arg = if reference {
             h.cells[c].owners += 1
             h.cells[c].reference = true
             c
@@ -260,6 +286,12 @@ priv fn order_arguments(mut args: Table, header: Vec<str>, fixed: u64) -> u64 {
         for entry in extra { args.entries.push(entry.clone()) }
     }
     argc
+}
+
+priv fn check_dump(mut h: Heap, id: u64, fixed: u64, mut out: Output) {
+    let argc = order_arguments(mut h.tables[id], dump_header(), fixed)
+    if argc == 0 { out.fatal = "ArgumentCountError: var_dump() expects at least 1 argument, 0 given" }
+    else if argc != fixed+h.tables[id].entries.len() { out.fatal = "ArgumentCountError: var_dump() does not accept unknown named parameters" }
 }
 
 priv fn function_label(header: Vec<str>, scope: str) -> str {
@@ -778,7 +810,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let key = if name.starts_with("\\") { name[1..].clone() } else { name.clone() }
             let internal = match key {
                 "func_get_arg" | "func_get_args" | "func_num_args" | "chr" | "ord" | "bin2hex" | "str_increment" | "str_decrement" => true,
-                "iterator_count" | "iterator_to_array" | "function_exists" | "is_callable" | "strlen" | "strtolower" | "strtoupper" | "count" | "sizeof" | "call_user_func" |
+                "iterator_count" | "iterator_to_array" | "function_exists" | "is_callable" | "strlen" | "strtolower" | "strtoupper" | "count" | "sizeof" | "call_user_func" | "call_user_func_array" |
                 "is_a" | "is_subclass_of" | "class_exists" | "enum_exists" | "interface_exists" | "trait_exists" | "method_exists" | "property_exists" | "get_class_methods" | "get_class_vars" | "var_dump" | "print_r" | "get_object_vars" | "get_mangled_object_vars" |
                 "gettype" | "settype" | "pow" | "get_class" | "get_parent_class" | "get_called_class" | "class_alias" | "spl_object_id" | "define" | "defined" | "constant" |
                 "compact" | "extract" | "range" | "array_column" | "error_reporting" | "trigger_error" | "set_error_handler" | "set_exception_handler" |
@@ -825,7 +857,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 write_slot(mut h, ins.words[1], .Object(id), mut out)
             } else { next = ins.target }
         }
-        else if op == "spread_args" || op == "iterator_arg" { spread_args(mut h, code, pc, mut out) }
+        else if op == "spread_args" || op == "iterator_arg" || op == "callback_args" { spread_args(mut h, code, pc, mut out) }
         else if op == "map_init" {
             next = start_map(mut h, code, pc, mut out)
             if !out.fatal.is_empty() { builtin_error(mut h, code, pc, ins.words[5], ins.words.len(), mut out) }
@@ -835,9 +867,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         else if op == "scan_result" { next = scan_result(mut h, code, pc, mut out) }
         else if op == "check_dump" {
             let .Array(id) = h.cells[h.vars[variable(ins.words[1])]].value else { return false }
-            let argc = order_arguments(mut h.tables[id], dump_header(), ins.target)
-            if argc == 0 { out.fatal = "ArgumentCountError: var_dump() expects at least 1 argument, 0 given" }
-            else if argc != ins.target+h.tables[id].entries.len() { out.fatal = "ArgumentCountError: var_dump() does not accept unknown named parameters" }
+            check_dump(mut h, id, ins.target, mut out)
             if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "var_dump", 2, mut out) }
         }
         else if op == "is_callable" {

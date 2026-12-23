@@ -369,6 +369,11 @@ priv fn argument_offset(w: Vec<str>) -> u64 {
     4
 }
 
+priv fn warn_reference_argument(header: Vec<str>, name: str, i: u64, mut out: Output) {
+    let label = if i >= (header.len()-4)/3 { "" } else { " (${header[4+3*i][1..]})" }
+    diagnose(mut out, "Warning: $name(): Argument #${i+1}$label must be passed by reference, value given")
+}
+
 priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let call = code[pc].clone()
     let w = code[pc].words
@@ -400,7 +405,18 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         return pc+1
     }
     if b.builtin == "var_dump" && w.len() > offset {
-        for i in offset..w.len() { execute(mut h, ["dump", w[i].clone()], mut out) }
+        if w[1] == "call_user_func_array" {
+            let .Array(id) = h.cells[h.vars[variable(w[4][3..])]].value else { assert false; return pc }
+            check_dump(mut h, id, 0, mut out)
+            if !out.fatal.is_empty() { builtin_frame(mut h, code, "var_dump", "", mut out); return pc+1 }
+            for i in 0..h.tables[id].entries.len() {
+                let value = detail(h, id, i)
+                let seen: Vec<u64> = []
+                materialize(mut h, value, mut seen)
+                seen = []
+                dump(h, value, "", mut seen, mut out.data)
+            }
+        } else { for i in offset..w.len() { execute(mut h, ["dump", w[i].clone()], mut out) } }
         write_slot(mut h, w[2], .Null, mut out)
         return pc+1
     }
@@ -442,8 +458,7 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         let name = if input is .Array(_) && source is .Object(_) { "Closure::__invoke" } else { header[1].clone() }
         for i in 0..w.len()-offset {
             if !reference_parameter(header, i) { continue }
-            let label = if i >= (header.len()-4)/3 { "" } else { " (${header[4+3*i][1..]})" }
-            diagnose(mut out, "Warning: $name(): Argument #${i+1}$label must be passed by reference, value given")
+            warn_reference_argument(header, name, i, mut out)
         }
     }
     if w[1] == "|>" && reference_parameter(code[b.target].words, 0) {
@@ -453,6 +468,10 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         return pc+1
     }
     if !b.magic.is_empty() {
+        if w[1] == "call_user_func_array" {
+            let arguments = read_value(h, w[4][3..].clone(), mut out)
+            return hook_frame(mut h, code, pc, b.target, b.receiver, b.called, .Store, [.Binary(std.bytes.of_str(b.magic)), move arguments], mut out)
+        }
         let list = allocate(mut h)
         for i in offset..w.len() {
             let arg = read_value(h, w[i], mut out)

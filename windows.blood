@@ -62,6 +62,16 @@ priv fn window_labels(op: str) -> Vec<str> {
 
 priv struct WindowCall { op: str, dst: str, inputs: Vec<Value>, pending: u64, trace: str, join: JoinState, replace: Replacement }
 
+priv fn window_header(op: str) -> Vec<str> {
+    let header: Vec<str> = ["function", op.clone(), "copy", ""]
+    for label in window_labels(op) {
+        header.push(if replacement_call(op) && label == "count" { "&$$count" } else { "$$$label" })
+        header.push("")
+        header.push("")
+    }
+    header
+}
+
 priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 {
     let w = code[pc].words
     if w[0] == "named_lookup" && array_set(op) && code[pc].target != 0 {
@@ -71,8 +81,17 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
         return pc+1
     }
     let inputs: Vec<Value> = []
-    for i in base..w.len() {
-        inputs.push(if w[i].is_empty() { Value.Undefined } else { read_value(h, w[i], mut out) })
+    if w[0] == "callable" && w[1] == "call_user_func_array" {
+        let .Array(id) = h.cells[h.vars[variable(w[4][3..])]].value else { assert false; return pc }
+        let count = order_arguments(mut h.tables[id], window_header(op), 0)
+        for i in 0..count {
+            let cell = h.tables[id].entries[i].cell
+            inputs.push(if cell == 0 { Value.Undefined } else { h.cells[cell].value.clone() })
+        }
+    } else {
+        for i in base..w.len() {
+            inputs.push(if w[i].is_empty() { Value.Undefined } else { read_value(h, w[i], mut out) })
+        }
     }
     let call = WindowCall { op: op.clone(), dst: dst.clone(), inputs: move inputs, pending: 0, trace: "", join: empty_join(), replace: empty_replacement() }
     continue_window(mut h, code, pc, move call, mut out)
@@ -115,11 +134,15 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         }
         write_slot(mut h, call.dst, move result, mut out)
         if replacement_call(call.op) && call.inputs.len() == 4 && !out.unsupported {
-            write_slot(mut h, w[w.len()-1], .Int(call.replace.count), mut out)
+            if w[0] == "callable" && w[1] == "call_user_func_array" {
+                let .Array(id) = h.cells[h.vars[variable(w[4][3..])]].value else { assert false; return pc }
+                let cell = h.tables[id].entries[3].cell
+                store_cell(mut h, cell, .Int(call.replace.count), mut out)
+            } else { write_slot(mut h, w[w.len()-1], .Int(call.replace.count), mut out) }
         }
         if out.fatal.is_empty() { return pc+1 }
     }
-    if shortcut_trace(w[0]) || call.op == "fdiv" || (w[0] == "str_replace" && call.inputs.len() == 3) {
+    if shortcut_trace(w[0]) || w[0] == "fdiv" || (w[0] == "str_replace" && call.inputs.len() == 3) {
         let original: Vec<Value> = []
         let start: u64 = if w[0] == "named_lookup" { 3 } else { 2 }
         for i in start..w.len() { original.push(if w[i].is_empty() { Value.Null } else { h.cells[h.vars[variable(w[i])]].value.clone() }) }

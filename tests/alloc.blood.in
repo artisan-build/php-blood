@@ -625,6 +625,17 @@ test "export releases earlier getter results when the next getter throws" {
     }
 }
 
+test "array callbacks retain explicit references across magic dispatch" {
+    let code = compile_php("<?php function inc(&$$i){$$i++;} class A{function __call($$n,$$args){call_user_func_array('inc',$$args);}} $$x=4;call_user_func_array([new A,'go'],[&$$x]);echo $$x;")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "forward a typed method result into a reference parameter" {
     let code = compile_php("<?php class A{public int $$n=4;function &get(){return $$this->n;} function inc(&$$i){$$i++;}} $$a=new A; $$a->inc($$a->get()); echo $$a->n;")?
     provide { Allocator, LibMath } {
