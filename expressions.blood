@@ -263,6 +263,9 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     } else if p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" && p.tokens[p.cursor+2].text == "..." {
         let name = identifier(mut p)?
         arguments(mut p, line, ["call", move name, dst.clone()])?
+    } else if accept(mut p, "var_dump") {
+        dump_arguments(mut p, line)?
+        emit(mut p, line, ["set", dst.clone(), "n"])
     } else if peek(p) == "func_get_args" || peek(p) == "func_num_args" || peek(p) == "func_get_arg" {
         let op = take_token(mut p)?
         expect(mut p, "(")?
@@ -329,11 +332,12 @@ priv fn precedence(op: str) -> u64 {
     if op == "&" { return 5 }
     if op == "===" || op == "!==" || op == "==" || op == "!=" || op == "<>" || op == "<=>" { return 6 }
     if op == "<" || op == "<=" || op == ">" || op == ">=" { return 7 }
-    if op == "." { return 8 }
-    if op == "<<" || op == ">>" { return 9 }
-    if op == "+" || op == "-" { return 10 }
-    if op == "*" || op == "%" || op == "/" { return 11 }
-    if op == "instanceof" { return 12 }
+    if op == "|>" { return 8 }
+    if op == "." { return 9 }
+    if op == "<<" || op == ">>" { return 10 }
+    if op == "+" || op == "-" { return 11 }
+    if op == "*" || op == "%" || op == "/" { return 12 }
+    if op == "instanceof" { return 13 }
     0
 }
 
@@ -345,6 +349,10 @@ priv fn comparison_level(level: u64) -> bool { level == 6 || level == 7 }
 
 priv fn binary_expr(mut p: Parser, minimum: u64) -> str fails { std.Malformed } {
     let lhs = primary(mut p)?
+    binary_tail(mut p, move lhs, minimum)?
+}
+
+priv fn binary_tail(mut p: Parser, move lhs: str, minimum: u64) -> str fails { std.Malformed } {
     while precedence(peek(p)) >= minimum {
         let line = row(p)
         let op = take_token(mut p)?
@@ -353,6 +361,12 @@ priv fn binary_expr(mut p: Parser, minimum: u64) -> str fails { std.Malformed } 
         if op == "instanceof" {
             let name = identifier(mut p)?
             emit(mut p, line, ["instanceof", dst.clone(), move lhs, move name])
+        } else if op == "|>" {
+            // The callable expression can mutate the variable on the left.
+            let arg = temporary(mut p)
+            emit(mut p, line, ["copy", arg.clone(), move lhs])
+            let rhs = binary_expr(mut p, level+1)?
+            emit(mut p, line, ["callable", "|>", dst.clone(), move rhs, move arg])
         } else if level <= 2 {
             emit(mut p, line, ["bool", dst.clone(), move lhs])
             let branch = p.code.len()

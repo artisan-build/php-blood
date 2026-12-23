@@ -21,6 +21,24 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('pipe snapshots before resolving the callable', b'''<?php
+        function choose(&$v){$v=99;return fn($x)=>$x;}
+        $v=1; echo $v |> choose($v), ':', $v;
+        $v=1; echo ':', choose($v)($v);''', b'1:99:99')
+    compare_source('pipe evaluates offsets and receivers once', b'''<?php
+        class A {function take(){echo 'a';return 3;}}
+        $v=[4]; $i=0; $o=new A; $twice=fn($x)=>2*$x;
+        $v[$i++] |> $twice |> var_dump(...); $o->take() |> $twice |> var_dump(...); echo $i;''',
+        b'int(8)\naint(6)\n1')
+    compare_source('pipe cannot supply a reference', b'''<?php
+        function change(&$x){$x++;} $v=4;
+        try{$v |> change(...);}catch(Error $e){echo $e->getMessage();}echo $v;''')
+    compare_source('pipe skips remaining stages after throw', b'''<?php
+        function later(){echo 'unexpected';return var_dump(...);}
+        try {3 |> (fn($x)=>throw new Exception('stop')) |> later();}
+        catch(Exception $e){echo $e->getMessage();}''', b'stop')
+    compare_source('pipe between concatenation and comparison', b'''<?php
+        var_dump('a'.'bc' |> strlen(...) === 3, 123 |> strlen(...));''', b'bool(true)\nint(3)\n')
     compare_source('nested arrow snapshots', b'''<?php
         $n=3; $f=fn($x)=>fn($y)=>$n+$x+$y; $n=99; $g=$f(4); unset($f); echo $g(5);''', b'12')
     compare_source('global lookup stays live in arrows', b'''<?php

@@ -118,6 +118,11 @@ type_coercion/float_to_int/no_warning_compatible_string_float_literals
 type_coercion/float_to_int/no_warnings_compatible_float_literals_assignment_ops
 type_coercion/float_to_int/no_warnings_compatible_float_vars
 type_coercion/float_to_int/no_warnings_compatible_string_float_vars
+pipe_operator/complex_ordering pipe_operator/compound_userland_calls pipe_operator/function_not_found
+pipe_operator/mixed_callable_call pipe_operator/optional_parameters pipe_operator/prec_002
+pipe_operator/precedence_addition pipe_operator/precedence_coalesce pipe_operator/precedence_ternary
+pipe_operator/simple_builtin_call pipe_operator/simple_userland_call pipe_operator/void_return
+pipe_operator/wrapped_chains
 '''.split()
 
 
@@ -251,6 +256,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--survey-unpack', dest='survey', action='store_const', const='array_unpack')
+    group.add_argument('--survey-pipe', dest='survey', action='store_const', const='pipe_operator')
     group.add_argument('--survey-constants', dest='survey', action='store_const', const='constants')
     group.add_argument('--survey-indirect', dest='survey', action='store_const', const='indirect_function_call')
     group.add_argument('--survey-variadic', dest='survey', action='store_const', const='variadic')

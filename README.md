@@ -55,7 +55,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 ## How to read a result
 
-`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 386 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections and 48 variadic comparisons. This is not a general PHPT runner.
+`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 399 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections and 48 variadic comparisons. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
 
@@ -65,7 +65,7 @@ Run `python3 exception_tests.py` for 60 combinations of control flow, catch type
 
 Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones and rebinding. Separate cases cover recursion, static locals, method scope, callback identity, errors and cleanup. The allocation suite runs 100 requests with a recursive closure and a shutdown callback that captures it.
 
-To see the gaps, run `python3 source_tests.py` with one of the flags below. Only `--survey-switch` exits zero, with two files excluded. The matches are already in the 386 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
+To see the gaps, run `python3 source_tests.py` with one of the flags below. Only `--survey-switch` exits zero, with two files excluded. The matches are already in the 399 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
@@ -91,6 +91,7 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | `--survey-inheritance` | 18 | 10 | 36 | 6 |
 | `--survey-coercion` | 7 | 21 | 39 | 5 |
 | `--survey-unpack` | 3 | 4 | 6 | 0 |
+| `--survey-pipe` | 13 | 6 | 12 | 0 |
 
 [The harness](harness.py) runs PHP twice with `-n`, all diagnostics, a fixed locale and timezone, then checks the Blood result against PHP. It compares raw stdout, stderr and exit status. Cases that produce diagnostics also run with errors displayed inline to check ordering. A PHP failure, unstable reference, crash, timeout or single differing byte fails the run. No skipped cases count as passes.
 
@@ -161,6 +162,8 @@ Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while
 [Coercion](coercion.blood) covers casts to `int`, `float`, `bool`, `string` and `array`, `is_numeric`, arithmetic (`+`, `-`, `*`, `/`, `%`) and concatenation (`.`). [Comparisons](comparison.blood) include loose equality, identity, ordering and `<=>` for scalars, null and arrays. Functions accept those five declared types, nullable forms and `mixed` for parameters and by-value returns. A leading `declare(strict_types=1);` switches the snippet to strict checking.
 
 [Bitwise operators](bitwise.blood) include `&`, `|`, `^`, `~`, `<<`, `>>` and the binary operators' compound assignments as statements. `chr` and `ord` work on bytes. The tests cover every byte, negative shifts, counts at and beyond 64 bits, and PHP 8.5 deprecations.
+
+PHP 8.5 pipes (`|>`) evaluate stages left to right through the [callable dispatcher](closures.blood). A stage takes the previous value as its only argument. It cannot pass that argument by reference, even when the pipeline starts with a variable.
 
 Union declarations like `int|float` and `Text|string|null` prefer exact matches before weak conversions. Kin supports `true`, `false` and `null` as literal types. Intersection types, validation of invalid declarations, relative class names inside unions and enforcing multiple property types on one reference remain incomplete or unsupported.
 

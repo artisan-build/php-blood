@@ -14,7 +14,7 @@ priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
         fail std.Malformed { at: 1 }
     }
     let tokens: Vec<Token> = []
-    let pairs: Vec<str> = ["=>", "->", "::", "++", "--", "<=", ">=", "==", "!=", "<>", "&&", "||", "+=", "-=", "??", "<<", ">>", "&=", "|=", "^=", "%=", "*=", "/="]
+    let pairs: Vec<str> = ["=>", "->", "::", "++", "--", "<=", ">=", "==", "!=", "<>", "&&", "||", "|>", "+=", "-=", "??", "<<", ">>", "&=", "|=", "^=", "%=", "*=", "/="]
     let line: u64 = 1
     let i: u64 = 5
     while i < source.len() {
@@ -219,8 +219,9 @@ priv fn assignment(mut p: Parser) fails { std.Malformed } {
     }
     let dst = path_of(mut p)?
     if peek(p) == ";" && !dst.contains("/") { return }
-    if peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" || (peek(p) == ";" && dst.contains("/.")) {
-        let _ = members(mut p, move dst)?
+    if peek(p) == "|>" || peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" || (peek(p) == ";" && dst.contains("/.")) {
+        let value = members(mut p, move dst)?
+        if peek(p) == "|>" { let _ = binary_tail(mut p, move value, 1)? }
         return
     }
     if dst == "this" { fail std.Malformed { at: line } }
@@ -328,22 +329,26 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         expect(mut p, ")")?
         emit(mut p, line, ["print_r", move path])
     } else if accept(mut p, "var_dump") {
-        expect(mut p, "(")?
-        let args: Vec<str> = []
-        loop {
-            let path = expression(mut p)?
-            let more = accept(mut p, ",")
-            if !more && !path.contains("/") { args.push(move path); break }
-            let captured = temporary(mut p)
-            emit(mut p, line, ["copy", captured.clone(), move path])
-            args.push(move captured)
-            if !more || peek(p) == ")" { break }
-        }
-        expect(mut p, ")")?
-        for arg in args { emit(mut p, line, ["dump", arg.clone()]) }
+        dump_arguments(mut p, line)?
     } else { assignment(mut p)? }
     expect(mut p, ";")?
     cleanup(mut p, base, line)
+}
+
+priv fn dump_arguments(mut p: Parser, line: u64) fails { std.Malformed } {
+    expect(mut p, "(")?
+    let args: Vec<str> = []
+    loop {
+        let path = expression(mut p)?
+        let more = accept(mut p, ",")
+        if !more && !path.contains("/") { args.push(move path); break }
+        let captured = temporary(mut p)
+        emit(mut p, line, ["copy", captured.clone(), move path])
+        args.push(move captured)
+        if !more || peek(p) == ")" { break }
+    }
+    expect(mut p, ")")?
+    for arg in args { emit(mut p, line, ["dump", arg.clone()]) }
 }
 
 priv fn cleanup(mut p: Parser, base: u64, line: u64) {

@@ -265,7 +265,9 @@ The [bitwise checks](coercion_tests.py) compare 22 values in both positions acro
 
 ## What the selection hides
 
-The 386 selected programs include 22 from the 95 files in `constants`. Another 28 failed, 39 needed unsupported sections and six disagreed with our CLI setup.
+The 399 selected programs include 22 from the 95 files in `constants`. Another 28 failed, 39 needed unsupported sections and six disagreed with our CLI setup.
+
+`--survey-pipe` matches 13 of 31 [pipe operator tests](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/pipe_operator). Six fail on assertions, namespaces, generators or `array_multisort`. Twelve require unsupported PHPT sections. [Local comparisons](closure_tests.py) also check interruption, precedence and evaluation order. If `choose(&$v)` sets `$v` to 99 and returns an identity function, starting at 1 gives **1** for `$v |> choose($v)` and **99** for `choose($v)($v)`. The pipe reads its input before it evaluates the callable.
 
 In `variadic`, eight matched, one failed on [argument unpacking](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/variadic/bug80049.phpt) and 12 required other PHPT sections. Kin now handles [a union type in an override](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/variadic/legal_variadic_override.phpt).
 
