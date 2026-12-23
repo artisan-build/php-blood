@@ -1112,6 +1112,17 @@ if __name__ == '__main__':
         class B extends A{use Nested;} class C{use Foo,Foo;}
         foreach(['A','B','C'] as $name){$r=new ReflectionClass($name);
             var_dump($r->getTraitNames(),$r->getTraits(),$r->getTraitAliases());}''')
+    compare_source('reflected type names are invisible to loose object comparison', b'''<?php
+        class A{const int C=1; public string $b;public function f():?self{}}
+        $r=new ReflectionClass('A');$x=$r->getReflectionConstant('C')->getType();$y=$r->getProperty('b')->getType();
+        var_dump($x==$y,$x===$y,$x->getName(),$y->getName(),$x->isBuiltin());
+        $t=$r->getMethod('f')->getReturnType();var_dump((string)$t,$t->allowsNull(),$t->isBuiltin());
+        try{serialize($t);}catch(Exception $e){echo $e->getMessage();}''')
+    compare_source('type lists preserve intersection arms and expand iterable only in unions', b'''<?php
+        class A{public (X&Y)|int|null $x; public ?iterable $y;public iterable|string $z;}
+        foreach((new ReflectionClass('A'))->getProperties() as $p){$t=$p->getType();
+            var_dump((string)$t,$t->allowsNull());
+            if($t instanceof ReflectionUnionType)foreach($t->getTypes() as $arm)var_dump($arm,(string)$arm);}''')
     compare_source('a property reflector can write an unrelated object but cannot read it', b'''<?php
         declare(strict_types=1);class A{private int $x;}class B{public string $x;}
         $b=new B;$p=new ReflectionProperty('A','x');$p->setValue($b,42);var_dump($b->x);

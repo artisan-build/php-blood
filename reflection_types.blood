@@ -1,0 +1,46 @@
+namespace php_blood
+
+priv fn type_reflector(mut h: Heap, code: Vec<Instruction>, owner: str, hint: str) -> Value {
+    if hint.is_empty() { return .Null }
+    // PHP keeps iterable as a single name unless another union arm forces
+    // it to expand to Traversable and array. Static remains late-bound.
+    let text = if hint == "iterable" || hint == "?iterable" { hint.clone() } else { resolved_hint(code, owner, "", hint) }
+    let kind = if text.contains("|") { "ReflectionUnionType" } else if text.contains("&") { "ReflectionIntersectionType" } else { "ReflectionNamedType" }
+    let id = allocate(mut h)
+    let number = handle(mut h)
+    h.tables[id].handle = number
+    h.tables[id].lineage.push(kind)
+    h.tables[id].lineage.push("ReflectionType")
+    h.tables[id].interfaces.push("Stringable")
+    h.tables[id].type_text = move text
+    .Object(id)
+}
+
+priv fn type_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
+    let text = h.tables[id].type_text.clone()
+    let kind = h.tables[id].lineage[0].clone()
+    if method == "__tostring" { return .Binary(std.bytes.of_str(text)) }
+    if method == "allowsnull" { return .Bool(text == "mixed" || type_members(text).contains("null")) }
+    if kind == "ReflectionNamedType" {
+        let name = if text.starts_with("?") { text[1..].clone() } else { text.clone() }
+        if method == "getname" { return .Binary(std.bytes.of_str(name)) }
+        if method == "isbuiltin" {
+            return .Bool(match name {
+                "int" | "string" | "float" | "bool" | "true" | "false" | "null" | "array" | "object" | "iterable" | "callable" | "mixed" | "never" | "void" => true,
+                _ => false,
+            })
+        }
+    } else if method == "gettypes" {
+        let parts = if kind == "ReflectionUnionType" { type_members(text) } else { intersection(text) }
+        let list = allocate(mut h)
+        for part in parts {
+            let arm = if part.starts_with("(") { part[1..part.len()-1].clone() } else { part.clone() }
+            let value = type_reflector(mut h, code, "", arm)
+            let cell = create(mut h, move value)
+            append_dense(mut h, list, cell)
+        }
+        return .Array(list)
+    }
+    out.unsupported = true
+    .Null
+}
