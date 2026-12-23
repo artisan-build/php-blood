@@ -7,6 +7,17 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    diagnostics('named existence probes distinguish classes, interfaces, traits and enums', b'''<?php
+        class A{} interface I{} trait T{} enum E{}
+        $probe=class_exists(...);
+        var_dump($probe(autoload:false,class:'E'),interface_exists(interface:'I',autoload:false),
+            trait_exists(autoload:false,trait:'T'),enum_exists(enum:'A'),class_exists(class:'I'));
+        try{class_exists('A',autoload:[]);}catch(TypeError $e){echo $e->getMessage();}''')
+    diagnostics('specialized calls evaluate the invalid named argument before throwing', b'''<?php
+        function side(){echo 'side'; return 'x';}
+        try{strlen(text:side());}catch(Error $e){echo $e->getMessage();}
+        try{ord('a',character:side());}catch(Error $e){echo $e->getMessage();}
+        var_dump(chr(codepoint:65),array_first(array:[3,4]),is_int(value:4));''')
     diagnostics('storage clones keep keys alive but separate their info', b'''<?php
         $s=new SplObjectStorage; $a=new stdClass; $w=WeakReference::create($a);
         $s[$a]=1; $copy=clone $s; $copy->setInfo(8); var_dump($s[$a],$copy[$a]);
