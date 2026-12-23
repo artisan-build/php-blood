@@ -21,6 +21,13 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('magic callable syntax changes the signature and named arguments', b'''<?php
+        class A {static function __callStatic($name,$args){var_dump($args);}}
+        foreach([A::missing(...),Closure::fromCallable('A::missing')] as $f){
+            $r=new ReflectionFunction($f);
+            var_dump($f,$r->isVariadic(),$r->getNumberOfParameters(),$r->isInternal());
+            $f(1,2);try{$f(key:3);}catch(Error $e){echo $e->getMessage();}
+        }''')
     compare_source('legacy parameter checks separate classes from builtin types', b'''<?php
         class A {} class B {}
         function f(A|array $a,A|B|array $b,int|array $c,A|callable $d,iterable $e,Traversable|array $f){}

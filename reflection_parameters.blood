@@ -1,5 +1,17 @@
 namespace php_blood
 
+// A first-class callable for a missing method exposes PHP's forwarding
+// signature, not the two parameters of __call or __callStatic.
+priv fn trampoline_signature(opaque: bool) -> Vec<str> {
+    if opaque { return ["function", "", "copy", ""] }
+    ["function", "", "copy", "", "$$arguments", "...", "mixed"]
+}
+
+priv fn parameter_header(h: Heap, code: Vec<Instruction>, target: u64, source: Value) -> Vec<str> {
+    if source is .Object(obj) && h.tables[obj].closure is .Some(b) && !b.magic.is_empty() { return trampoline_signature(b.opaque_magic) }
+    code[target].words.clone()
+}
+
 // A required parameter makes every earlier one required too.
 priv fn required_parameters(w: Vec<str>) -> u64 {
     let count: u64 = 0
@@ -94,7 +106,7 @@ priv fn construct_parameter(mut h: Heap, code: Vec<Instruction>, id: u64, mut ar
     args[1] = move selector
     let target = parameter_target(mut h, code, args[0], mut out)
     if target == code.len() { return }
-    let w = code[target].words
+    let w = parameter_header(h, code, target, args[0])
     let count = (w.len()-4)/3
     let index = if args[1] is .Int(n) {
         if n < 0 { out.fatal = "ValueError: ReflectionParameter::__construct(): Argument #2 ($$param) must be greater than or equal to 0"; return }
@@ -160,14 +172,14 @@ priv fn parameter_class(mut h: Heap, code: Vec<Instruction>, owner: str, hint: s
 
 priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
     let target = h.tables[id].reflected_scope
-    let w = code[target].words
+    let closure = h.tables[id].reflected_closure
+    let w = parameter_header(h, code, target, h.cells[closure].value)
     let name = binary_text(detail(h, id, 0))
     let index = parameter_offset(w, name)
     let fallback = w[5+index*3]
     let hint = w[6+index*3]
     let optional = index >= required_parameters(w)
     let owner = if w[0] != "lambda" && w[1].contains("::") { w[1].split("::")[0].clone() } else { "" }
-    let closure = h.tables[id].reflected_closure
     if closure != 0 && h.cells[closure].value is .Object(obj) {
         if h.tables[obj].closure is .Some(b) { owner = b.scope.clone() }
     }

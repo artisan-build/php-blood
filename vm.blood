@@ -173,6 +173,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let forward = w[3] == "callable" && w[4] == "call_user_func"
     let internal = ""
     let magic = false
+    let opaque_magic = false
     let weak = w[3] == "invoke" && std.text.eq_ignore_ascii_case(w[4], "WeakReference::create")
     let builtin = w[3] == "dump" || w[3] == "map" || weak
     let target = if builtin { code.len() } else if w[3] == "call" { callback_at(h, code, w[4]) } else {
@@ -184,6 +185,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
                 return
             }
             magic = !b.magic.is_empty()
+            opaque_magic = b.opaque_magic
             if callback && (b.builtin == "var_dump" || b.builtin == "array_multisort" || (window_builtin(b.builtin) && b.builtin != "var_export" && !array_set(b.builtin))) { internal = b.builtin.clone() }
             if !callback && window_builtin(b.builtin) && !variadic_window(b.builtin) && b.builtin != "var_export" && !replacement_call(b.builtin) { internal = b.builtin.clone() }
             b.target
@@ -201,7 +203,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let .Array(dst) = h.cells[h.vars[variable(w[1])]].value else { assert false; return }
     let header: Vec<str> = if w[3] == "dump" || internal == "var_dump" { dump_header() } else if w[3] == "map" { map_header(w[4]) }
         else if no_constructor { ["method", "__construct", "public", ""] }
-        else if magic { ["method", w[4].clone(), "public", "", "$$args", "...", ""] }
+        else if magic { trampoline_signature(opaque_magic) }
         else if weak { ["function", "WeakReference::create", "copy", "WeakReference", "$$object", "", ""] }
         else if internal == "array_multisort" { ["function", internal.clone(), "copy", "bool", "&$$array", "", "", "&$$rest", "...", ""] }
         else if !internal.is_empty() { window_header(internal) } else { code[target].words.clone() }
