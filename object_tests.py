@@ -534,6 +534,19 @@ def magic():
             static function __callStatic($name,$args){return [static::class,$name,$args];}
             function __invoke(int $x){return $x+2;}}
         class B extends A {} $b=new B; var_dump($b->hidden(),$b->NoSuch(1,'abc'),B::NoSuch(4),$b('3'));''')
+    diagnostics('string conversion resumes in argument order', b'''<?php
+        class X {function __construct(public $s){} function __toString(){echo $this->s;return $this->s;}}
+        $x=new X('x'); $y=new X('xyx'); $f='strrev';
+        var_dump(trim($y,$x),strpos($y,$x),explode($x,$y),implode($x,[1,2]),$f($y));
+        var_dump(trim(null,$x),$x,$y);
+        try {trim([], $x);} catch(TypeError $e){echo $e->getMessage();}''')
+    for expr in ['trim(123,$x)', 'trim(123,characters:$x)', 'rtrim(123,$x)', 'strpos(123,$x)', 'explode(1,$x)']:
+        diagnostics(expr, b'''<?php
+            class X {function __toString(){throw new Exception('stop');}}
+            function f($x){''' + expr.encode() + b''';} f(new X);''', 255)
+    diagnostics('strict builtin skips Stringable', b'''<?php declare(strict_types=1);
+        class X {function __toString(){echo 'unexpected';return 'x';}}
+        trim(new X);''', 255)
     compare_source('implicit Stringable and weak argument conversion', b'''<?php
         class X {function __toString(){return 123;}}
         function f(string $s, Stringable $x){var_dump($s,$x instanceof Stringable);}
