@@ -402,12 +402,15 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     let op = code[caller].words[0]
     if op == "copy" || op == "unset" || frame.resume is .Debug { release(mut h, result); return caller+1 }
     if op == "isset" {
-        let yes = truth(h, h.cells[result].value)
+        // empty() consumes the getter result directly, without a second fetch.
+        let getter = code[frame.target].words[0] == "hook"
+        let yes = if getter && code[caller].target == 0 { h.cells[result].value != Value.Null } else { truth(h, h.cells[result].value) }
         assign(mut h, result, .Bool(yes))
     }
     let .Some(dst) = destination(mut h, code[caller].words[2], .Assign, mut out) else { assert !out.fatal.is_empty(); return caller }
     bind(mut h, dst, result)
     release(mut h, result)
+    if op == "isset" && code[frame.target].words[0] == "hook" && code[caller].target != 0 { return code[caller].target }
     caller+1
 }
 
@@ -698,6 +701,8 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let full = if ins.words.len() == 4 { ins.words[3].clone() } else if h.frames.is_empty() { "" } else { code[h.frames[h.frames.len()-1].target].words[1].clone() }
             let parts = full.split("::")
             let name = if ins.words[2] == "__TRAIT__" { if ins.words.len() == 4 { parts[0].clone() } else { "" } }
+                else if ins.words[2] == "__PROPERTY__" { if parts.len() == 3 && !full.starts_with("{closure:") && parts[1].starts_with("$$") { parts[1][1..].clone() } else { "" } }
+                else if ins.words[2] == "__FUNCTION__" && parts.len() == 3 && !full.starts_with("{closure:") && parts[1].starts_with("$$") { "${parts[1]}::${parts[2]}" }
                 else if ins.words[2] == "__CLASS__" { scope_of(h) } else if ins.words[2] == "__FUNCTION__" && !full.starts_with("{closure:") { parts[parts.len()-1].clone() } else { full.clone() }
             write_slot(mut h, ins.words[1], .Binary(std.bytes.of_str(name)), mut out)
         } else if op == "constructed" {

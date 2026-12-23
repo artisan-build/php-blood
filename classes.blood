@@ -160,17 +160,28 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         }
         if (static_method && !locked && !readonly) || prototype { fail std.Malformed { at: row(p) } }
         let hint = if is_variable(p) { "" } else { type_hint(mut p)? }
+        let first = p.code[start].words.len()
+        let hooked = false
         loop {
             if !is_variable(p) { fail std.Malformed { at: row(p) } }
             let field = take_token(mut p)?
             if static_method { emit(mut p, member_line, ["declaration_error", "Static property $owner::$field cannot be readonly"]) }
-            let initial = if accept(mut p, "=") {
+            let explicit = accept(mut p, "=")
+            let initial = if explicit {
                 class_initializer(mut p)?
             } else if hint.is_empty() { "n" } else { "" }
-            declare_field(mut p, start, Field { name: field[1..].clone(), owner: owner.clone(), access: access.clone(), hint: hint.clone(), setter: mods.setter.clone(), locked }, move initial, member_line)
-            if !accept(mut p, ",") { break }
+            hooked = accept(mut p, "{")
+            if hooked {
+                if first != p.code[start].words.len() || locked || readonly || kind == "trait" { fail std.Malformed { at: member_line } }
+                if !property_hooks(mut p, owner, field, hint)? && resolve_hooks(p.code, owner, field[1..]).virtual {
+                    if explicit { emit(mut p, member_line, ["declaration_error", "Cannot specify default value for virtual hooked property $owner::$field"]) }
+                    initial = "virtual"
+                }
+            }
+            declare_field(mut p, start, Field { name: field[1..].clone(), owner: owner.clone(), access: access.clone(), hint: hint.clone(), setter: mods.setter.clone(), locked, hooks: no_hooks() }, move initial, member_line)
+            if hooked || !accept(mut p, ",") { break }
         }
-        expect(mut p, ";")?
+        if !hooked { expect(mut p, ";")? }
     }
     compose(mut p, start)?
     patch_here(mut p, start)

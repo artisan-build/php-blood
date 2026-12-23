@@ -1,0 +1,100 @@
+namespace php_blood
+
+@derive(Copy)
+priv struct Hooks { read: u64, write: u64, virtual: bool }
+
+priv fn no_hooks() -> Hooks { Hooks { read: 0, write: 0, virtual: false } }
+
+// Resolve each direction separately. Redeclaring a plain property does not
+// remove an inherited hook, and a backed ancestor always supplies storage.
+priv fn resolve_hooks(code: Vec<Instruction>, owner: str, name: str) -> Hooks {
+    let hooks = no_hooks()
+    let current = owner.clone()
+    hooks.virtual = true
+    for _ in code {
+        let at = class_at(code, current)
+        if at == code.len() { break }
+        let header = code[at].words
+        for i in field_slots(header) {
+            if header[i] != name { continue }
+            if current != owner && header[i+1] == "private" { return hooks }
+            if header[i+3] != "virtual" { hooks.virtual = false }
+            for j in class_members(code, at, code[at].target) {
+                let w = code[j].words
+                if w[0] != "hook" { continue }
+                if hooks.read == 0 && w[1] == "$current::$$$name::get" { hooks.read = j }
+                if hooks.write == 0 && w[1] == "$current::$$$name::set" { hooks.write = j }
+            }
+        }
+        current = header[2].clone()
+        if current.is_empty() { break }
+    }
+    hooks
+}
+
+priv fn in_hook(h: Heap, id: u64, hooks: Hooks) -> bool {
+    if h.frames.is_empty() { return false }
+    let target = h.frames[h.frames.len()-1].target
+    target != 0 && (target == hooks.read || target == hooks.write) && h.cells[h.vars[26]].value == Value.Object(id)
+}
+
+// The presence of a literal $this->name in either body determines storage,
+// even when the expression is unreachable. A short setter implies that write.
+priv fn property_hooks(mut p: Parser, owner: str, field: str, hint: str) -> bool fails { std.Malformed } {
+    let seen: Vec<str> = []
+    let backed = false
+    while !accept(mut p, "}") {
+        let line = row(p)
+        let op = std.text.ascii_lower_str(identifier(mut p)?)
+        if op != "get" && op != "set" { fail std.Malformed { at: line } }
+        if seen.contains(op) { emit(mut p, line, ["declaration_error", "Cannot redeclare property hook \"$op\""]) }
+        seen.push(op.clone())
+        let globals = std.mem.take(mut p.names)
+        let context = std.mem.take(mut p.context)
+        let base = p.temps
+        let full = "$owner::$field::$op"
+        p.context = "$full()"
+        let header: Vec<str> = ["hook", full.clone(), op.clone(), if op == "get" { hint.clone() } else { "void" }]
+        if op == "set" {
+            let param = "$$value"
+            let kind = hint.clone()
+            if accept(mut p, "(") {
+                kind = if is_variable(p) { "" } else { type_hint(mut p)? }
+                param = take_token(mut p)?
+                expect(mut p, ")")?
+                if !subtype(p.code, hint, kind) { fail std.Malformed { at: line } }
+            }
+            if slot_for(mut p, param.clone())? != "a" { fail std.Malformed { at: line } }
+            header.push(move param)
+            header.push("")
+            header.push(move kind)
+        }
+        let start = p.code.len()
+        emit(mut p, line, move header)
+        let begin = p.cursor
+        if accept(mut p, "=>") {
+            let result = expression(mut p)?
+            expect(mut p, ";")?
+            if op == "set" {
+                backed = true
+                emit(mut p, line, ["copy", "this/.${field[1..]}", move result])
+                emit(mut p, line, ["leave", ""])
+            } else { emit(mut p, line, ["leave", move result]) }
+        } else {
+            expect(mut p, "{")?
+            while peek(p) != "}" { statement(mut p)? }
+            let end = row(p)
+            expect(mut p, "}")?
+            emit(mut p, end, ["leave", ""])
+        }
+        for i in begin..p.cursor {
+            if i+3 < p.cursor && p.tokens[i].text == "$$this" && p.tokens[i+1].text == "->" && p.tokens[i+2].text == field[1..] && p.tokens[i+3].text != "(" { backed = true }
+        }
+        patch_here(mut p, start)
+        p.temps = base
+        p.names = move globals
+        p.context = move context
+    }
+    if seen.is_empty() { fail std.Malformed { at: row(p) } }
+    backed
+}

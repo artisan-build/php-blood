@@ -283,7 +283,13 @@ The two readonly surveys matched 24 of 63 programs. Kin failed four, the harness
 
 With `public private(set) int $x = 1`, PHP 8.5.7 rejects `$r =& $a->x` outside the class. Yet `foreach ($a as &$r) { $r = 5; }` changes the same property to 5. Marking the property readonly changes that result: the loop throws before the body runs. Kin checks the direct and iteration paths separately.
 
-`--survey-setters` matched 19 of 39 Zend files. Two failed because they need a property hook or reflection, and 18 required other PHPT sections.
+`--survey-setters` matched 19 of 39 Zend files. Two failed on a compound property assignment and reflection, and 18 required other PHPT sections.
+
+## A line that never runs makes a property writable
+
+In PHP 8.5.7, `public int $x { get { return 99; } }` rejects `$a->x = 42`. Add `if (false) return $this->x;` before `return 99;` and the assignment succeeds. Reading `$a->x` still gives 99. Dumping `$a` shows 42. PHP decides whether to allocate storage by looking for a reference to the property in the hook body, before it executes any branches. [Kin tests both versions](object_tests.py).
+
+`--survey-hooks` matched 44 of 211 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/property_hooks). Kin failed 69, the harness excluded 94 and the CLI disagreed with four literal expectations. One of the four was `isset.phpt`, so the local tests check getter call counts and distinguish false from null independently.
 
 ## What the selection hides
 

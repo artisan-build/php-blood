@@ -55,6 +55,30 @@ def typed_references():
         try{$r=&$o->y;}catch(Error $e){echo $e->getMessage();}var_dump($o);''')
 
 
+def property_hooks():
+    for value, operation, subclass in product(['null', 'false', '0', '"0"', '1', '[]', '"yes"'],
+                                              ['isset($a->x)', 'empty($a->x)', '$a->x'], ['A', 'B']):
+        compare_source(f'hook {subclass} {operation} {value}', f'''<?php
+            class A{{public $x {{ get {{echo __METHOD__;return {value};}} }} }}
+            class B extends A{{public $x {{set {{echo __METHOD__;}}}}}}
+            $a=new {subclass};var_dump({operation});'''.encode())
+    compare_source('unreachable read creates writable storage', b'''<?php
+        class C{public int $x {get {if(false)return $this->x;return 99;}}}
+        $a=new C;$a->x=42;var_dump($a->x,$a);''',
+        b'int(99)\nobject(C)#1 (1) {\n  ["x"]=>\n  int(42)\n}\n')
+    compare_source('virtual getter has no implicit setter', b'''<?php
+        class C{public int $x {get {return 99;}}} $a=new C;
+        try{$a->x=42;}catch(Error $e){echo $e->getMessage();}''', b'Property C::$x is read-only')
+    compare_source('assignment keeps the original argument', b'''<?php
+        class A{public int $x {set=> $value+1;}}$a=new A;var_dump($a->x="3",$a->x);''',
+        b'string(1) "3"\nint(4)\n')
+    compare_source('failed setter argument releases the hook frame', b'''<?php
+        class A{public int $x {set=> $value+1;get=> $this->x+1;}}$a=new A;
+        try{$a->x=[];}catch(TypeError $e){echo $e->getMessage();$a->x=3;}echo $a->x;''')
+    for body in ['public $x {get {} get {}}', 'public $x=2 {get=>1;}']:
+        diagnostics(body, ('<?php class A{' + body + '}').encode(), 255)
+
+
 def setters():
     for visibility, locked, scope, operation in product(
             ['private', 'protected', 'public'], ['', 'readonly'], ['outside', 'child', 'owner'],
@@ -381,6 +405,7 @@ if __name__ == '__main__':
     enums()
     readonly()
     setters()
+    property_hooks()
     intersections()
     composition()
     dispatch()
