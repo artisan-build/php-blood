@@ -131,25 +131,78 @@ priv fn constant_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name:
     .Null
 }
 
+priv fn case_reflector(kind: str) -> bool {
+    kind == "ReflectionEnumUnitCase" || kind == "ReflectionEnumBackedCase"
+}
+
+priv fn enum_backing(code: Vec<Instruction>, owner: str) -> str {
+    if owner == "PropertyHookType" { return "string" }
+    code[class_at(code, owner)+1].words[2].clone()
+}
+
+priv fn reflected_cases(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, mut args: Vec<Value>, mut out: Output) -> Value {
+    let many = label == "getCases"
+    let key = ""
+    if many || label == "isBacked" || label == "getBackingType" {
+        if !args.is_empty() {
+            out.fatal = "ArgumentCountError: ReflectionEnum::$label() expects exactly 0 arguments, ${args.len()} given"
+            return .Null
+        }
+    } else {
+        key = binary_text(reflection_selector(mut h, label, false, mut args, mut out))
+        if !out.fatal.is_empty() { return .Null }
+    }
+    let backing = enum_backing(code, owner)
+    if label == "isBacked" { return .Bool(!backing.is_empty()) }
+    if label == "getBackingType" { return type_reflector(mut h, code, owner, backing) }
+    let kind = if backing.is_empty() { "ReflectionEnumUnitCase" } else { "ReflectionEnumBackedCase" }
+    let dst = if many { allocate(mut h) } else { 0 }
+    for member in constant_members(h, code, owner) {
+        if !many && key != member.name { continue }
+        if owner != "PropertyHookType" && code[member.at].words[6] != "case" {
+            if label == "getCase" { out.fatal = "ReflectionException: $owner::$key is not a case"; return .Null }
+            continue
+        }
+        if label == "hasCase" { return .Bool(true) }
+        let value = reflector(mut h, kind, .Binary(std.bytes.of_str(member.name)), owner)
+        if !many { return value }
+        let cell = create(mut h, move value)
+        append_dense(mut h, dst, cell)
+    }
+    if many { return .Array(dst) }
+    if label == "hasCase" { return .Bool(false) }
+    out.fatal = "ReflectionException: Case $owner::$key does not exist"
+    .Null
+}
+
+priv fn reflected_case_value(mut h: Heap, code: Vec<Instruction>, owner: str, key: str, scalar: bool, mut out: Output) -> Value {
+    let active: Vec<str> = []
+    let cases: Vec<u64> = if owner == "PropertyHookType" { [enum_singleton(mut h, owner, key)] }
+        else { enum_cases(mut h, code, class_at(code, owner), key, true, mut active, mut out) }
+    if cases.is_empty() { return .Null }
+    if scalar { detail(h, cases[0], 1) } else { .Object(cases[0]) }
+}
+
 priv fn reflection_selector(mut h: Heap, label: str, many: bool, mut args: Vec<Value>, mut out: Output) -> Value {
+    let kind = if label == "getCase" || label == "hasCase" { "ReflectionEnum" } else { "ReflectionClass" }
     if label == "getConstructor" {
         if !args.is_empty() { out.fatal = "ArgumentCountError: ReflectionClass::getConstructor() expects exactly 0 arguments, ${args.len()} given" }
         return .Binary(std.bytes.of_str("__construct"))
     }
     if args.len() > 1 || (!many && args.is_empty()) {
         let bound = if many { "at most" } else { "exactly" }
-        out.fatal = "ArgumentCountError: ReflectionClass::$label() expects $bound 1 argument, ${args.len()} given"
+        out.fatal = "ArgumentCountError: $kind::$label() expects $bound 1 argument, ${args.len()} given"
         return .Null
     }
     if !args.is_empty() && !(many && args[0] == Value.Null) {
         let hint = if many { "int" } else { "string" }
         let value = if args[0] == Value.Null && !h.strict {
-            diagnose(mut out, "Deprecated: ReflectionClass::$label(): Passing null to parameter #1 ($$name) of type string is deprecated")
+            diagnose(mut out, "Deprecated: $kind::$label(): Passing null to parameter #1 ($$name) of type string is deprecated")
             Value.Binary([])
         } else { declared_value(mut h, args[0], hint, h.strict, mut out) }
         if value == Value.Undefined {
             let expected = if many { "($$filter) must be of type ?int" } else { "($$name) must be of type string" }
-            out.fatal = "TypeError: ReflectionClass::$label(): Argument #1 $expected, ${given_type(h, args[0])} given"
+            out.fatal = "TypeError: $kind::$label(): Argument #1 $expected, ${given_type(h, args[0])} given"
             return .Null
         }
         args[0] = value.clone()
