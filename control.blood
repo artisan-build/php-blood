@@ -69,6 +69,7 @@ priv fn iterator_start(mut p: Parser, line: u64) -> u64 fails { std.Malformed } 
     expect(mut p, "as")?
     let key = ""
     if is_variable(p) && p.tokens[p.cursor+1].text == "=>" {
+        if bare_globals(p) { reject_globals_write(mut p, line) }
         key = name_of(mut p)?
         expect(mut p, "=>")?
     }
@@ -78,6 +79,7 @@ priv fn iterator_start(mut p: Parser, line: u64) -> u64 fails { std.Malformed } 
     emit(mut p, line, [if by_ref { "ref" } else { "copy" }, array.clone(), move source])
     // An aggregate temporary can die as soon as getIterator hands off.
     if p.temps == source_end { cleanup(mut p, base, line) }
+    if !unpack && bare_globals(p) { reject_globals_write(mut p, line) }
     let value = if unpack { temporary(mut p) } else { name_of(mut p)? }
     let index = temporary(mut p)
     emit(mut p, line, ["set", index.clone(), "i0"])
@@ -665,8 +667,30 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
                     p.code[j-1].target = i
                 }
             }
+            if by_ref && j > 0 && p.code[i].words[2].starts_with("@") {
+                let source = p.code[i].words[2].split("/")[0].clone()
+                let producer = p.code[j-1].words.clone()
+                let symbol = (producer[0] == "global_symbol" || producer[0] == "symbol") && producer[1] == "read" && producer[3] == source
+                let field = producer[0] == "static_access" && producer[3] == "read" && producer[4] == source
+                if symbol || field {
+                    if symbol { p.code[j-1].words[1] = "nested" }
+                    else { p.code[j-1].words[3] = if p.code[i].words[2] == source { "reference" } else { "nested" } }
+                    if named { p.code[i].words.push("live") }
+                    else { p.code[i].words[0] = "ref" }
+                    continue
+                }
+            }
             if named { continue }
-            if by_ref && p.code[i].words[2].starts_with("@") && (i == 0 || p.code[i-1].words[0] != "call_ref") { fail std.Malformed { at } }
+            if by_ref && p.code[i].words[2].starts_with("@") && (i == 0 || p.code[i-1].words[0] != "call_ref") {
+                if i == 0 { fail std.Malformed { at } }
+                let producer = p.code[i-1].words
+                if producer[0] != "set" && !(producer[0] == "global_symbol" && producer[1] == "view") { fail std.Malformed { at } }
+                let pos = parameter_index(p.code[target].words, index)
+                let param = p.code[target].words[pos][1..].clone()
+                let label = if index >= (p.code[target].words.len()-4)/3 { "" } else { " ($param)" }
+                p.code[i].words = ["argument_error", "Error: ${p.code[target].words[1]}(): Argument #${index+1}$label could not be passed by reference"]
+                continue
+            }
             p.code[i].words[0] = if by_ref { "ref" } else { "copy" }
             continue
         }

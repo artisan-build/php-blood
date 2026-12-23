@@ -76,7 +76,7 @@ priv fn array_literal(mut p: Parser, line: u64, close: str) -> str fails { std.M
 }
 
 priv fn increment(mut p: Parser, line: u64, path: str, op: str, postfix: bool) -> str {
-    if !postfix && path != "this" && !path.contains("/") {
+    if !postfix && path != "this" && !path.starts_with("@") && !path.contains("/") {
         let name = p.names[variable(path)].clone()
         emit(mut p, line, ["check_var", path.clone(), move name])
     }
@@ -126,16 +126,21 @@ priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { s
         }
         return
     }
-    if accept(mut p, "$$GLOBALS") {
-        expect(mut p, "[")?
-        let key = expression(mut p)?
-        expect(mut p, "]")?
-        emit_symbol(mut p, line, move action, move key, dst.clone(), true)
+    if bare_globals(p) {
+        p.cursor += 1
+        emit(mut p, line, ["set", dst.clone(), if empty { "f" } else { "t" }])
         return
     }
-    if peek(p) == "$$" {
+    if peek(p) == "$$" || peek(p) == "$$GLOBALS" {
+        let global = peek(p) == "$$GLOBALS"
         let key = symbol_key(mut p, line, true)?
-        emit_symbol(mut p, line, move action, move key, dst.clone(), false)
+        let root = temporary(mut p)
+        let path = path_tail(mut p, root.clone())?
+        if path == root { emit_symbol(mut p, line, move action, move key, dst.clone(), global) }
+        else {
+            emit_symbol(mut p, line, "quiet", move key, move root, global)
+            test_path(mut p, line, dst, empty, move path)?
+        }
         return
     }
     let path = path_of(mut p)?
@@ -252,12 +257,6 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         emit(mut p, line, ["set", result.clone(), "i1"])
         return result
     }
-    if accept(mut p, "$$GLOBALS") {
-        expect(mut p, "[")?
-        let key = expression(mut p)?
-        expect(mut p, "]")?
-        return symbol_expr(mut p, line, move key, true)?
-    }
     if call_attribute(p) || peek(p) == "fn" || peek(p) == "function" || (peek(p) == "static" && p.tokens[p.cursor+1].text != "::") {
         let attrs = call_attributes(mut p)?
         let unbound = accept(mut p, "static")
@@ -291,13 +290,33 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     if peek(p) == "++" || peek(p) == "--" {
         let op = take_token(mut p)?
         if static_access(p) { return static_expression(mut p, line, move op)? }
+        if bare_globals(p) { p.cursor += 1; reject_globals_write(mut p, line); return temporary(mut p) }
+        if peek(p) == "$$" || peek(p) == "$$GLOBALS" {
+            let global = peek(p) == "$$GLOBALS"
+            let key = symbol_key(mut p, line, false)?
+            return symbol_expr(mut p, line, move key, global, move op)?
+        }
         let path = path_of(mut p)?
         return increment(mut p, line, path, op, false)
     }
     if static_access(p) { return static_expression(mut p, line, "")? }
-    if peek(p) == "$$" {
+    if bare_globals(p) {
+        p.cursor += 1
+        if peek(p) != "=" && peek(p) != "??=" && peek(p) != "++" && peek(p) != "--" && !compound_operator(peek(p)) {
+            let dst = temporary(mut p)
+            emit(mut p, line, ["global_symbol", "view", "", dst.clone()])
+            return members(mut p, move dst)?
+        }
+        reject_globals_write(mut p, line)
+        let op = take_token(mut p)?
+        if op == "++" || op == "--" { return temporary(mut p) }
+        let _ = accept(mut p, "&")
+        return assignment_expr(mut p)?
+    }
+    if peek(p) == "$$" || peek(p) == "$$GLOBALS" {
+        let global = peek(p) == "$$GLOBALS"
         let key = symbol_key(mut p, line, false)?
-        return symbol_expr(mut p, line, move key, false)?
+        return symbol_expr(mut p, line, move key, global, "")?
     }
     if is_variable(p) {
         let name = peek(p).to_owned()
