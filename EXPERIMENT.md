@@ -329,6 +329,12 @@ Write `$x = '1e2';` and `++$x` returns `float(101)`. `str_increment('1e2')` retu
 
 The first implementation treated `++` as addition by one. That lost PHP's warnings on booleans and its deprecation for nonnumeric strings. The [Zend directory](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/in-de-crement) went from eight matches to 21. Five still fail and 13 need other PHPT sections. Five separate string function tests match; the polyfill fixture's literal expectation disagrees with our CLI over a trailing newline.
 
+## Naming an argument puts count back in the trace
+
+`count(null)` and `count(value: null)` throw the same `TypeError`. At top level the first trace goes straight to `#0 {main}`. The second starts with `count(NULL)` and ends with `#1 {main}`. PHP compiles the one positional argument to a dedicated instruction. Giving it a name or passing the default mode explicitly leaves a function call in the trace.
+
+The [diagnostic tests](coercion_tests.py) check both forms, a missing first argument, strict mode and a first-class callable. The [upstream invalid mode test](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/tests/array/count_invalid_mode.phpt) also checks that weak mode accepts both booleans. We exclude `count_basic.phpt`: the reference prints `Done` without the final newline in the literal expectation.
+
 ## An iterator can return a value that never reaches the loop
 
 `foreach ($it as $v)` skips `key()` entirely. Add `$k =>` and PHP calls `current()` before `key()`, then assigns the loop variables. Throw from `key()` and the old `$k` and `$v` both survive. The [iterator tests](object_tests.py) distinguish this from assigning `$v` immediately after `current()` returns.

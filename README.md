@@ -59,7 +59,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 799 chosen Zend regressions and 35 standard extension tests (28 array, seven string) and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 799 chosen Zend regressions and 37 standard extension tests (30 array, seven string) and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -178,7 +178,9 @@ Nested functions become globally callable when execution reaches their declarati
 
 Functions, closures and methods accept variadic parameters, including `int ...$args` and `&...$args`. Calls to user code can mix positional arguments, unpacked arrays and named arguments in that order. String keys bind by parameter name. Extra names retain their keys in variadic arrays. Property references through dynamic calls, promoted reference parameters, unpacking iterators, named calls to built-ins and implicit callbacks remain incomplete or unsupported. `array_fill` accepts integer start and count, up to 65,536 elements.
 
-Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while`, `for` with one statement per clause, and array `foreach` with optional keys and by-reference values. `break` and `continue` accept a positive literal depth. Integer counters support `++`, `--`, `+=` and `-=`. `count` accepts an array or a `Countable` object.
+Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while`, `for` with one statement per clause, and array `foreach` with optional keys and by-reference values. `break` and `continue` accept a positive literal depth. Integer counters support `++`, `--`, `+=` and `-=`.
+
+`count` and `sizeof` accept arrays and `Countable` objects. `COUNT_RECURSIVE` follows nested arrays, counts shared children on each path and warns on cycles. Kin stops at 128 active arrays or a million combined array and slot visits. Counting the whole `$GLOBALS` symbol table remains unsupported.
 
 `foreach` calls [user-defined iterators](iterators.blood) through `Iterator` and `IteratorAggregate`. It skips `key()` in value-only loops and rejects by-reference iteration over an `Iterator`. Generator methods, SPL's `ArrayIterator`, unpacking traversable arguments and full interface validation remain unsupported.
 

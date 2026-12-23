@@ -176,6 +176,12 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    diagnostics('cycle warning per path', b'<?php $a=[1];$a[]=&$a;var_dump(sizeof([$a,$a],1),count($a,1));')
+    diagnostics('nullable count mode', b'<?php var_dump(count([],null));')
+    for body in ['count(mode:1);', 'count();', 'count(null,2);', 'count(false);', 'sizeof([],"junk");',
+                 'declare(strict_types=1);count([],true);', 'function f(){count(value:null);} f();',
+                 '$f=sizeof(...);$f(false);']:
+        diagnostics(body, ('<?php '+body).encode(), 255)
     string_steps()
     powers()
     number_literals()
