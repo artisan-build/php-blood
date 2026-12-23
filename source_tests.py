@@ -8,6 +8,7 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+bug71154 inheritance/bug60161 foreach/foreach_empty_loop_leak
 bug26229 bug32674 bug32993 bug49269 exceptions/bug30725 foreach/foreach_003
 bug23104 bug37715 bug38808 bug40509 bug41372 bug73753 gh13178_4
 foreach/bug40705 foreach/foreach_014 foreach/foreach_015
@@ -467,6 +468,8 @@ if __name__ == '__main__':
             raise SystemExit(f'{name}: unexpected PHPT sections')
         compare_source(name, *parts)
     print(f'{len(ZEND_CASES)} selected Zend tests passed')
+    seek = root.parents[1] / 'ext/spl/tests/ArrayObject/array_014.phpt'
+    compare_source('SPL ArrayIterator::seek', *fixture_parts(seek))
     standard = root.parents[1] / 'ext/standard/tests'
     cases = '''
         strings/bin2hex strings/bin2hex_basic strings/str_increment_basic strings/str_increment_errors

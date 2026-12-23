@@ -262,6 +262,17 @@ test "throwing key releases the suspended iterator value" {
     }
 }
 
+test "iterator clone keeps the original and its reference alive" {
+    let code = compile_php("<?php $$a=new ArrayIterator([1]);$$b=clone $$a;unset($$a);$$b->append(2);foreach($$b as &$$v){$$v+=3;}unset($$b);echo $$v;")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "recursive count releases path and exception trace" {
     let code = compile_php("<?php $$a=[1];try{count($$a,2);}catch(ValueError $$e){$$trace=$$e->getTraceAsString();echo sizeof([&$$a,&$$a,null],1);}")?
     provide { Allocator, LibMath } {

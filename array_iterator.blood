@@ -1,0 +1,68 @@
+namespace php_blood
+
+// Store the array as a private field so references and object destruction
+// use the usual heap ownership rules. The iterator owns a separate cursor.
+priv fn array_iterator(mut h: Heap) -> Value {
+    let id = allocate(mut h)
+    let number = handle(mut h)
+    h.tables[id].handle = number
+    h.tables[id].lineage.push("ArrayIterator")
+    h.tables[id].interfaces = ["SeekableIterator", "Traversable", "Iterator", "ArrayAccess", "Serializable", "Countable"]
+    let field = dynamic_field("storage")
+    field.owner = "ArrayIterator"
+    field.access = "private"
+    let empty = allocate(mut h)
+    add_field(mut h, id, move field, .Array(empty))
+    .Object(id)
+}
+
+priv fn iterator_storage(h: Heap, id: u64) -> u64 {
+    // A clone points to its original, even when that is itself a clone.
+    let owner = id
+    loop {
+        let value = h.cells[h.tables[owner].entries[0].cell].value
+        if value is .Array(src) { return src }
+        let .Object(parent) = value else { assert false; return 0 }
+        owner = parent
+    }
+}
+
+priv fn array_iterator_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
+    let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
+    if h.tables[id].lineage[0] != "ArrayIterator" { return false }
+    let method = std.text.ascii_lower_str(w[1])
+    let src = iterator_storage(h, id)
+    let size = h.tables[src].entries.len()
+    let i = h.tables[id].cursor
+    let result = Value.Null
+    if method == "__construct" {
+        if w.len() > 5 { out.unsupported = true; return true }
+        if w.len() == 5 {
+            let arg = read_value(h, w[4], mut out)
+            let .Array(input) = arg else { out.unsupported = true; return true }
+            let copy = duplicate(mut h, input)
+            assign(mut h, h.tables[id].entries[0].cell, .Array(copy))
+        }
+        h.tables[id].cursor = 0
+    } else if method == "seek" && w.len() == 5 {
+        let .Int(n) = read_value(h, w[4], mut out) else { out.unsupported = true; return true }
+        if n >= 0 { h.tables[id].cursor = if n.to_u64() < size { n.to_u64() } else { size } }
+        if n < 0 || n.to_u64() >= size { out.fatal = "OutOfBoundsException: Seek position $n is out of range" }
+    } else if method == "append" && w.len() == 5 {
+        let key = h.tables[src].next
+        if key == std.i64.MAX { out.unsupported = true; return true }
+        let v = read_value(h, w[4], mut out)
+        let cell = create(mut h, move v)
+        insert(mut h, src, .Int(if key == std.i64.MIN { 0 } else { key }), cell)
+    } else if w.len() != 4 { out.unsupported = true }
+    else if method == "rewind" || method == "__clone" { h.tables[id].cursor = 0 }
+    else if method == "next" { if i < size { h.tables[id].cursor += 1 } }
+    else if method == "valid" { result = .Bool(i < size) }
+    else if method == "current" { if i < size { result = h.cells[h.tables[src].entries[i].cell].value.clone() } }
+    else if method == "key" { if i < size { result = h.tables[src].entries[i].key.clone() } }
+    else if method == "getarraycopy" { result = .Array(duplicate(mut h, src)) }
+    else if method == "count" { result = .Int(live_count(h.tables[src])) }
+    else { out.unsupported = true }
+    write_slot(mut h, w[2], move result, mut out)
+    true
+}

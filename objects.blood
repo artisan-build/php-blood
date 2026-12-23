@@ -41,6 +41,7 @@ priv fn add_field(mut h: Heap, id: u64, move field: Field, move value: Value) {
 }
 
 priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Output) -> Value {
+    if std.text.eq_ignore_ascii_case(name, "ArrayIterator") { return array_iterator(mut h) }
     let chain: Vec<u64> = []
     let lineage: Vec<str> = []
     let next = name.clone()
@@ -115,6 +116,10 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
 
 priv fn clone_object(mut h: Heap, src: u64) -> Value {
     let id = duplicate(mut h, src)
+    if h.tables[src].lineage[0] == "ArrayIterator" {
+        assign(mut h, h.tables[id].entries[0].cell, .Object(src))
+        h.tables[id].cursor = 0
+    }
     let number = handle(mut h)
     let lineage = h.tables[src].lineage.clone()
     let interfaces = h.tables[src].interfaces.clone()
@@ -256,6 +261,7 @@ priv fn object_cast(mut h: Heap, v: Value, mut out: Output) -> Value {
 }
 
 priv fn property_array(mut h: Heap, id: u64) -> u64 {
+    if h.tables[id].lineage[0] == "ArrayIterator" { return duplicate(mut h, iterator_storage(h, id)) }
     let dst = allocate(mut h)
     if h.tables[id].closure is .Some(_) {
         let c = create(mut h, .Object(id))

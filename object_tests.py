@@ -529,6 +529,23 @@ def magic():
 
 
 def iterators():
+    compare_source('clones share storage but start at the first key', b'''<?php
+        $a=['a'=>1,4=>2];$i=new ArrayIterator($a);$i->next();$c=clone $i;$d=clone $c;
+        $d->append(3);var_dump($i->key(),$c->key(),$d,count($i),$a);
+        unset($i,$c);foreach($d as $k=>&$v){$v+=10;echo $k,$d->current();}
+        var_dump($d->getArrayCopy(),(array)$d,$d->valid(),$d->key());''')
+    compare_source('seek below zero preserves position, past the end exhausts it', b'''<?php
+        $i=new ArrayIterator([3,4]);$i->next();
+        foreach([-1,2] as $n)try{$i->seek($n);}catch(OutOfBoundsException $e){var_dump($i->key());}
+        $i->append(5);var_dump($i->current());foreach($i as $v){echo $v;$i->next();}''',
+        b'int(1)\nNULL\nint(5)\n35')
+    aggregate = b'''<?php class A implements IteratorAggregate {
+        function getIterator():Traversable{echo 'G';return new ArrayIterator([1,2]);}
+        function __destruct(){echo 'D';'''
+    compare_source('aggregate dies before the first item', aggregate + b'''} }
+        foreach(new A as $v)echo $v;echo 'E';''', b'GD12E')
+    compare_source('throwing destructor prevents a nonempty loop', aggregate + b'''throw new Exception;} }
+        try{foreach(new A as $v)echo $v;}catch(Exception $e){echo 'E';}''', b'GDE')
     iterator = b'''<?php
         class I implements Iterator {
             public $n=0;
