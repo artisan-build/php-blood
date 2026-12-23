@@ -59,7 +59,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 927 chosen Zend regressions, 84 standard extension tests (75 array, seven string, two object) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 930 chosen Zend regressions, 84 standard extension tests (75 array, seven string, two object) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -234,7 +234,7 @@ The [class parser](classes.blood) accepts named classes, single inheritance, sca
 
 [Contracts](contracts.blood) cover multiple inherited interfaces, abstract methods, final classes and selected parameter and return type rules. [Trait composition](traits.blood) supports nested uses, aliases, visibility changes, `insteadof`, instance properties and scalar constants. Declare traits before using them. Validation remains incomplete for conflicts, overrides, variance and references to typed properties. Most built-in interfaces, autoloading and final methods remain unsupported.
 
-[Static properties](static_properties.blood) share storage by declaration. Kin resolves `self`, `parent`, `static`, class strings and objects, including typed writes, quiet reads and increments. Static references, trait declarations, nested writes and full validation of defaults and redeclarations remain outside this slice.
+[Static properties](static_properties.blood) share storage by declaration. Kin resolves `self`, `parent`, `static`, class strings and objects, including typed writes, quiet reads and increments. A subclass that uses the same trait again gets separate static properties. Static references, nested writes and full validation of defaults and redeclarations remain outside this slice.
 
 [Object lifetime](lifetime.blood) covers `__destruct` at last release and request shutdown, including selected cycles and resurrection. [Magic dispatch](magic.blood) handles `__get`, `__set`, `__isset`, `__unset`, `__call`, `__callStatic`, `__invoke`, `__toString`, `Stringable` and direct `__debugInfo` views in `var_dump` and `print_r`. Use `isset` and `empty` with a single variable path. Literal-key writes to `$GLOBALS` let hooks replace a global binding. Nested overloaded paths, debug views inside arrays, serialization and export hooks, and cleanup during exception unwinding remain incomplete or unsupported.
 

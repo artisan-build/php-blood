@@ -678,6 +678,10 @@ if __name__ == '__main__':
         var_dump($a==$b, $b===$a); $b->n=7; var_dump($a<=>$b,$b<=>$a);
         var_dump([$a]); var_dump($a<=>$b,$b<=>$a);
         unset($a->a); $a->a=5; unset($b); $c=new A; var_dump(spl_object_id($c),$a);''')
+    compare_source('reusing a trait splits a shared static', b'''<?php
+        trait T {public static $n=1;} class A {use T;}
+        class B extends A {use T;} class C extends A {}
+        B::$n=2; C::$n=3; var_dump(A::$n,B::$n,C::$n);''')
     compare_source('inherited static shares until redeclared', b'''<?php
         class A {public static int $n=1; public static function read(){return [self::$n,static::$n];}}
         class B extends A {} class C extends B {public static int $n=9;}
@@ -696,6 +700,7 @@ if __name__ == '__main__':
     diagnostics('dynamic properties and numeric conversion', b'''<?php
         class A {} $a=new A; $a->x=1; var_dump($a->y, (int)$a, (float)$a, $a==1, $a<=>2);''')
     for name, body in {
+        'static trait conflict': 'trait A{public static $n=1;}trait B{public static $n=2;}class C{use A,B;}',
         'static visibility': 'class A {private static $n;} class B extends A {} echo B::$n;',
         'static unset': 'class A {public static $n;} unset(A::$n);',
         'static type error': 'class A {public static int $n;} A::$n="bad";',
