@@ -1,0 +1,119 @@
+namespace php_blood
+
+// Accessors can run arbitrary PHP. Resume the same row after each property
+// lookup and never ask for the index if the requested column was absent.
+priv fn column_loop(mut p: Parser, line: u64, move call: Vec<str>) {
+    let begin = p.code.len()
+    let dst = call[1].clone()
+    emit(mut p, line, call.clone())
+    if call.len() < 4 || call.len() > 5 { return }
+    let column = temporary(mut p)
+    let index = temporary(mut p)
+    let cursor = temporary(mut p)
+    let row = temporary(mut p)
+    let value = temporary(mut p)
+    let key = temporary(mut p)
+    let found = temporary(mut p)
+    p.code.push(Instruction { words: ["column_key", call[3].clone(), column.clone(), "column"], line, target: begin })
+    if call.len() == 5 {
+        p.code.push(Instruction { words: ["column_key", call[4].clone(), index.clone(), "index"], line, target: begin })
+    } else { emit(mut p, line, ["set", index.clone(), "n"]) }
+    emit(mut p, line, ["set", cursor.clone(), "i0"])
+    let step = p.code.len()
+    emit(mut p, line, ["next", call[2].clone(), move cursor, "", row.clone()])
+    column_read(mut p, line, begin, row, column, false, value, found)
+    p.code.push(Instruction { words: ["unless", found.clone()], line, target: step })
+    column_read(mut p, line, begin, row, index, true, key, found)
+    p.code.push(Instruction { words: ["column_put", move dst, move value, move key, move found], line, target: begin })
+    jump(mut p, step)
+    patch_here(mut p, step)
+}
+
+priv fn column_read(mut p: Parser, line: u64, begin: u64, row: str, key: str, indexing: bool, dst: str, found: str) {
+    let probe = p.code.len()
+    emit(mut p, line, ["column_probe", row.clone(), dst.clone(), key.clone(), found.clone(), if indexing { "index" } else { "column" }])
+    p.code.push(Instruction { words: ["isset", "$row/.:$key", found.clone(), "array_column"], line, target: begin })
+    let skip = p.code.len()
+    emit(mut p, line, ["unless", found.clone()])
+    p.code.push(Instruction { words: ["fetch", row.clone(), dst.clone(), ":$key", "array_column"], line, target: begin })
+    patch_here(mut p, skip)
+    patch_here(mut p, probe)
+}
+
+priv fn column_probe(mut h: Heap, ins: Instruction, pc: u64, mut out: Output) -> u64 {
+    let w = ins.words
+    let row = read_value(h, w[1], mut out)
+    let key = read_value(h, w[3], mut out)
+    write_slot(mut h, w[4], .Bool(false), mut out)
+    if key == Value.Null {
+        if w[5] == "index" { return ins.target }
+        write_slot(mut h, w[2], move row, mut out)
+    } else if row is .Array(id) {
+        let k = offset_key(move key, mut out)
+        let pos = position(h.tables[id], k)
+        if pos == h.tables[id].entries.len() { return ins.target }
+        let value = detail(h, id, pos)
+        write_slot(mut h, w[2], move value, mut out)
+    } else if row is .Object(id) {
+        let name = property_name(h, ":${w[3]}", mut out)
+        let i = field_index(h, id, name, mut out)
+        if !out.fatal.is_empty() || i == h.tables[id].fields.len() { out.fatal = ""; return pc+1 }
+        let c = h.tables[id].entries[i].cell
+        if h.cells[c].value == Value.Undefined && h.tables[id].fields[i].hooks.read == 0 { return pc+1 }
+        // Public null is present. Reading the getter once also preserves a null result.
+        write_slot(mut h, w[4], .Bool(true), mut out)
+        return ins.target-1
+    } else { return ins.target }
+    write_slot(mut h, w[4], .Bool(true), mut out)
+    ins.target
+}
+
+priv fn column_step(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    if w[0] == "array_column" {
+        let count = w.len()-2
+        if count < 2 || count > 3 {
+            let expected = if count < 2 { "at least 2" } else { "at most 3" }
+            out.fatal = "ArgumentCountError: array_column() expects $expected arguments, $count given"
+        } else if w[2].is_empty() { out.fatal = "ArgumentCountError: array_column(): Argument #1 ($$array) not passed" }
+        else if w[3].is_empty() { out.fatal = "ArgumentCountError: array_column(): Argument #2 ($$column_key) not passed" }
+        else {
+            let input = read_value(h, w[2], mut out)
+            if !(input is .Array(_)) { out.fatal = "TypeError: array_column(): Argument #1 ($$array) must be of type array, ${given_type(h, input)} given" }
+            else { execute(mut h, ["array", w[1].clone()], mut out) }
+        }
+    } else if w[0] == "column_key" {
+        let raw = read_value(h, w[1], mut out)
+        if !h.strict && raw is .Object(id) {
+            let owner = h.tables[id].lineage[0].clone()
+            let target = implementation(code, owner, "__toString")
+            if target < code.len() { return hook_frame(mut h, code, pc, target, raw, owner, .Store, [], mut out) }
+        }
+        let key = declared_value(mut h, raw, "string|int|null", h.strict, mut out)
+        if key == Value.Undefined {
+            let param = if w[3] == "column" { "#2 ($$column_key)" } else { "#3 ($$index_key)" }
+            out.fatal = "TypeError: array_column(): Argument $param must be of type string|int|null, ${given_type(h, raw)} given"
+        } else { write_slot(mut h, w[2], move key, mut out) }
+    } else {
+        let .Array(dst) = read_value(h, w[1], mut out) else { assert false; return pc }
+        let keyed = read_value(h, w[4], mut out) == Value.Bool(true)
+        let key = if keyed {
+            let raw = read_value(h, w[3], mut out)
+            if raw is .Object(_) || raw is .Array(_) {
+                out.fatal = "TypeError: Cannot access offset of type ${given_type(h, raw)} on array"
+                return pc+1
+            }
+            offset_key(move raw, mut out)
+        } else {
+            let n = h.tables[dst].next
+            Value.Int(if n == std.i64.MIN { 0 } else { n })
+        }
+        let pos = position(h.tables[dst], key)
+        let value = read_value(h, w[2], mut out)
+        if pos == h.tables[dst].entries.len() {
+            let c = create(mut h, move value)
+            insert(mut h, dst, move key, c)
+        } else if keyed { set_detail(mut h, dst, pos, move value) }
+    }
+    pc+1
+}

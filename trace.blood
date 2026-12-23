@@ -107,9 +107,18 @@ priv fn numbered_trace(h: Heap, code: Vec<Instruction>, first: u64) -> str {
         let index = depth-1-i
         let frame = h.frames[index]
         let header = code[h.frames[index].target].words
-        let name = if header[0] == "method" { header[1].replace("::", "->") } else { header[1].clone() }
+        let column = if frame.caller < code.len() {
+            let w = code[frame.caller].words
+            w[0] == "column_key" || (w[0] == "isset" && w.len() == 4 && w[3] == "array_column") ||
+                (w[0] == "fetch" && w.len() == 5 && w[4] == "array_column")
+        } else { false }
+        let name = if header[0] == "method" { header[1].replace("::", "->") }
+            else if column && header[0] == "hook" {
+                let parts = header[1].split("::")
+                "${parts[0]}->${parts[1]}::${parts[2]}"
+            } else { header[1].clone() }
         let mapping = frame.caller < code.len() && code[frame.caller].words[0] == "callable" && array_callback(code[frame.caller].words[1])
-        if frame.caller == code.len() || mapping { text.push_str("#$number [internal function]: $name(") }
+        if frame.caller == code.len() || mapping || column { text.push_str("#$number [internal function]: $name(") }
         else { text.push_str("#$number Standard input code(${frame.line}): $name(") }
         for j in 0..frame.argc {
             if j != 0 { text.push_str(", ") }
@@ -118,6 +127,16 @@ priv fn numbered_trace(h: Heap, code: Vec<Instruction>, first: u64) -> str {
         }
         text.push_str(")\n")
         number += 1
+        if column {
+            let args = code[code[frame.caller].target].words
+            text.push_str("#$number Standard input code(${frame.line}): array_column(")
+            for j in 2..args.len() {
+                if j > 2 { text.push_str(", ") }
+                text.push_str(trace_value(h, h.cells[frame.vars[variable(args[j])]].value))
+            }
+            text.push_str(")\n")
+            number += 1
+        }
         if mapping {
             let slot = variable(code[frame.caller-1].words[1])
             if h.cells[frame.vars[slot]].value is .Array(id) {

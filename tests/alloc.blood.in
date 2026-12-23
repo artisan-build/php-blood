@@ -31,6 +31,17 @@ test "early returns release suspended frames and live iterators" {
     }
 }
 
+test "throwing column access releases partial results and getter frames" {
+    let code = compile_php("<?php class C{public $$x{get{throw new Exception;}}}try{array_column([['x'=>new stdClass],new C],'x');}catch(Exception $$e){echo 5;}")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "early array matches release the remaining objects and reduction carry" {
     let code = compile_php("<?php $$a=[new stdClass,new stdClass];$$b=array_filter($$a);$$x=array_find($$b,fn($$v)=>true);echo array_reduce($$b,fn($$n,$$v)=>$$n+1,3);")?
     provide { Allocator, LibMath } {

@@ -520,6 +520,8 @@ if __name__ == '__main__':
         array/array_product_variation2 array/array_product_variation3 array/array_product_variation4
         array/array_chunk2 array/array_chunk_variation5 array/array_slice_variation1
         array/array_keys_basic array/array_keys_variation_003 array/array_keys_variation_004
+        array/array_column_numeric_string_key array/array_column_object_cast array/array_column_property_visibility
+        array/array_column_variant array/array_column_variant_objects
     '''.split()
     for case in cases:
         path = standard / (case + '.phpt')
@@ -528,6 +530,15 @@ if __name__ == '__main__':
             raise SystemExit(f'{path}: unexpected PHPT sections')
         compare_source(path.name, *parts)
     print(f'{len(cases)} selected standard extension tests passed')
+    compare_source('missing columns skip the index, null columns keep it', b'''<?php
+        class A{function __isset($k){echo $k;return false;}}
+        class B{public $x {get {echo 'g';return null;}}public $id=9;}
+        $v=7;$a=[new A,new B,['x'=>&$v],['x'=>2,'id'=>'09'],['x'=>3,'id'=>'9']];
+        $b=array_column(column_key:'x',index_key:'id',array:$a);$v=8;var_dump($b);''')
+    compare_source('column reads public null but skips uninitialized properties', b'''<?php
+        class C{public $x=null;public int $y;function __isset($k){echo 'i',$k;return true;}
+            function __get($k){echo 'g',$k;return null;}}
+        foreach(['x','y','z'] as $k)var_dump(array_column([new C],$k));''')
     compare_source('array windows as callables', b'''<?php declare(strict_types=1);
         $f=array_slice(...);var_dump($f,$f([1,2,3],-2),array_map('array_chunk',[[1,2],[3,4]],['1','2']));''')
     compare_source('slice bounds count live elements and clamp before adding', b'''<?php

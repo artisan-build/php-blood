@@ -669,7 +669,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 "iterator_count" | "iterator_to_array" | "function_exists" | "is_callable" | "strlen" | "strtolower" | "strtoupper" | "count" | "sizeof" | "call_user_func" |
                 "class_exists" | "enum_exists" | "interface_exists" | "trait_exists" | "var_dump" | "print_r" |
                 "get_class" | "get_parent_class" | "get_called_class" | "spl_object_id" | "define" | "defined" | "constant" |
-                "range" | "array_fill" | "str_repeat" | "error_reporting" | "trigger_error" | "set_error_handler" | "set_exception_handler" |
+                "range" | "array_fill" | "array_column" | "str_repeat" | "error_reporting" | "trigger_error" | "set_error_handler" | "set_exception_handler" |
                 "restore_error_handler" | "restore_exception_handler" | "register_shutdown_function" | "error_get_last" | "error_clear_last" => true,
                 _ => false,
             }
@@ -937,6 +937,14 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             next = start_consumer(mut h, code, pc, mut out)
         } else if op == "collect_item" || op == "spread_item" {
             collect_item(mut h, ins.words, mut out)
+        } else if op == "array_column" || op == "column_key" || op == "column_put" {
+            next = column_step(mut h, code, pc, mut out)
+            if !out.fatal.is_empty() {
+                let origin = if op == "array_column" { pc } else { ins.target }
+                builtin_error(mut h, code, origin, "array_column", 2, mut out)
+            }
+        } else if op == "column_probe" {
+            next = column_probe(mut h, ins, pc, mut out)
         } else if array_window(op) || (op == "named_lookup" && array_window(ins.words[2])) {
             let name = if op == "named_lookup" { ins.words[2].clone() } else { op.clone() }
             window_call(mut h, code, pc, name, if op == "named_lookup" { 3 } else { 2 }, ins.words[1], mut out)

@@ -176,6 +176,15 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    diagnostics('column index casts and exhausted integer keys', b'''<?php
+        foreach([null,false,true,3.1,'01','2',-3,PHP_INT_MAX] as $k)
+            var_dump(array_column([['v'=>7,'id'=>$k],['v'=>8]],'v','id'));''')
+    for body in ['array_column([[1,[]]],0,1);','array_column([],[]);','array_column(array:[],index_key:"k");',
+                 'declare(strict_types=1);array_column([],false);',
+                 'class C{public $x{get{throw new Exception;}}}array_column([new C],"x");',
+                 'class C{function __toString(){throw new Exception;}}array_column([],new C);',
+                 'class C{function __isset($k){return true;}function __get($k){throw new Exception;}}array_column([new C],"x");']:
+        diagnostics(body, ('<?php '+body).encode(), 255)
     diagnostics('nullable and weak array bounds', b'''<?php
         var_dump(array_slice([1,2],null,null,null),array_chunk([1,2],'1'),array_reverse([1],null));''')
     for body in ['array_keys([],strict:true);','array_slice([],preserve_keys:true);','array_slice([],0,[]);',
