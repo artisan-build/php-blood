@@ -1,12 +1,27 @@
 namespace php_blood
 
-priv fn map_header() -> Vec<str> {
+priv fn array_callback(op: str) -> bool {
+    op == "array_map" || op == "array_filter" || op == "array_reduce" || op == "array_find" ||
+        op == "array_find_key" || op == "array_any" || op == "array_all"
+}
+
+priv fn map_header(op: str) -> Vec<str> {
+    if op != "array_map" {
+        let words: Vec<str> = ["function", op.clone(), "copy", "", "$$array", "", "array", "$$callback", "", ""]
+        if op == "array_filter" || op == "array_reduce" {
+            words.push(if op == "array_filter" { "$$mode" } else { "$$initial" })
+            words.push("n")
+            words.push("")
+        }
+        return words
+    }
     ["function", "array_map", "copy", "array", "$$callback", "", "", "$$array", "", "array", "$$arrays", "...", "array"]
 }
 
 // Capture all columns before invoking user code. The ordinary call frame
 // handles nested maps, exceptions and callbacks that return generators.
 priv fn map_expression(mut p: Parser, line: u64, dst: str) fails { std.Malformed } {
+    let op = take_token(mut p)?
     expect(mut p, "(")?
     let columns = temporary(mut p)
     let callback = temporary(mut p)
@@ -16,13 +31,21 @@ priv fn map_expression(mut p: Parser, line: u64, dst: str) fails { std.Malformed
     let result = temporary(mut p)
     emit(mut p, line, ["array", columns.clone()])
     let unpack = false
+    let named = false
     while !accept(mut p, ")") {
-        if accept(mut p, "...") {
+        if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
+            named = true
+            let label = identifier(mut p)?
+            expect(mut p, ":")?
+            let value = expression(mut p)?
+            emit(mut p, line, ["spread_args", columns.clone(), move value, "map", op.clone(), move label])
+        } else if named { fail std.Malformed { at: line } }
+        else if accept(mut p, "...") {
             unpack = true
             let value = expression(mut p)?
             let saved = temporary(mut p)
             emit(mut p, line, ["copy", saved.clone(), move value])
-            unpack_arguments(mut p, line, ["spread_args", columns.clone(), move saved, "map", "array_map", ""], 0)
+            unpack_arguments(mut p, line, ["spread_args", columns.clone(), move saved, "map", op.clone(), ""], 0)
         } else {
             if unpack { fail std.Malformed { at: line } }
             let value = expression(mut p)?
@@ -31,13 +54,16 @@ priv fn map_expression(mut p: Parser, line: u64, dst: str) fails { std.Malformed
         if !accept(mut p, ",") { expect(mut p, ")")?; break }
     }
     let begin = p.code.len()
-    emit(mut p, line, ["map_init", columns.clone(), dst.clone(), callback.clone(), cursors.clone()])
+    emit(mut p, line, ["map_init", columns.clone(), dst.clone(), callback.clone(), cursors.clone(), op.clone()])
     let step = p.code.len()
-    emit(mut p, line, ["map_row", move columns, move cursors, key.clone(), args.clone(), result.clone(), dst.clone()])
-    emit(mut p, line, ["callable", "array_map", result.clone(), move callback, "...$args"])
-    emit(mut p, line, ["element", "$dst/:$key", move result])
+    emit(mut p, line, [if op == "array_map" { "map_row" } else { "scan_row" }, columns.clone(), cursors.clone(), key.clone(), args.clone(), result.clone(), dst.clone(), op.clone()])
+    emit(mut p, line, ["callable", op.clone(), result.clone(), move callback, "...$args"])
+    let finish = p.code.len()
+    if op == "array_map" { emit(mut p, line, ["element", "$dst/:$key", move result]) }
+    else { emit(mut p, line, ["scan_result", move columns, move cursors, move result, dst.clone(), op.clone()]) }
     emit(mut p, line, ["unset", move args])
     jump(mut p, step)
+    if op != "array_map" { patch_here(mut p, finish) }
     patch_here(mut p, step)
     patch_here(mut p, begin)
 }
@@ -45,7 +71,8 @@ priv fn map_expression(mut p: Parser, line: u64, dst: str) fails { std.Malformed
 priv fn start_map(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
-    let count = order_arguments(mut h.tables[id], map_header(), 0)
+    let count = order_arguments(mut h.tables[id], map_header(w[5]), 0)
+    if w[5] != "array_map" { return start_scan(mut h, code, pc, id, count, mut out) }
     if count < 2 {
         out.fatal = "ArgumentCountError: array_map() expects at least 2 arguments, $count given"
         return pc
@@ -56,9 +83,7 @@ priv fn start_map(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output)
     }
     let callback = detail(h, id, 0)
     if callback != Value.Null && !callable_value(h, code, callback) {
-        let reason = if callback is .Binary(_) { "function \"${binary_text(callback)}\" not found or invalid function name" }
-            else if callback is .Array(a) && live_count(h.tables[a]) != 2 { "array callback must have exactly two members" }
-            else { "no array or string given" }
+        let reason = callback_reason(h, callback)
         out.fatal = "TypeError: array_map(): Argument #1 ($$callback) must be a valid callback or null, $reason"
         return pc
     }
@@ -115,7 +140,7 @@ priv fn map_builtin(mut h: Heap, code: Vec<Instruction>, pc: u64, name: str, mut
     }
     if !out.fatal.is_empty() {
         let .Array(inputs) = h.cells[h.vars[variable(code[pc-1].words[1])]].value else { assert false; return .Null }
-        let trace = "#0 [internal function]: $name(${trace_arguments(h, row)})\n#1 Standard input code(${out.line}): array_map(${trace_arguments(h, inputs)})\n${numbered_trace(h, code, 2)}"
+        let trace = "#0 [internal function]: $name(${trace_arguments(h, row)})\n#1 Standard input code(${out.line}): ${code[pc].words[1]}(${trace_arguments(h, inputs)})\n${numbered_trace(h, code, 2)}"
         engine_error(mut h, code, mut out)
         if h.cells[h.raised].value is .Object(id) { set_detail(mut h, id, 5, .Binary(std.bytes.of_str(trace))) }
     }
@@ -163,14 +188,24 @@ priv fn map_row(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -
     }
     write_slot(mut h, w[3], move key, mut out)
     if callback == Value.Null { write_slot(mut h, w[5], .Array(row), mut out); return pc+2 }
+    callback_warnings(h, code, binding, row, mut out)
+    pc+1
+}
+
+priv fn callback_reason(h: Heap, callback: Value) -> str {
+    if callback is .Binary(_) { return "function \"${binary_text(callback)}\" not found or invalid function name" }
+    if callback is .Array(a) && live_count(h.tables[a]) != 2 { return "array callback must have exactly two members" }
+    "no array or string given"
+}
+
+priv fn callback_warnings(h: Heap, code: Vec<Instruction>, binding: Binding, row: u64, mut out: Output) {
     if binding.target < code.len() {
         let header = code[binding.target].words
-        for i in 0..count {
+        for i in 0..h.tables[row].entries.len() {
             if reference_parameter(header, i) && !h.cells[h.tables[row].entries[i].cell].reference {
                 let name = header[parameter_index(header, i)][1..]
                 diagnose(mut out, "Warning: ${header[1]}(): Argument #${i+1} ($name) must be passed by reference, value given")
             }
         }
     }
-    pc+1
 }

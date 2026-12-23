@@ -1,0 +1,131 @@
+namespace php_blood
+
+priv fn start_scan(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, count: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let op = w[5]
+    let filter = op == "array_filter"
+    let reduce = op == "array_reduce"
+    let expected = if !filter && !reduce && count != 2 { "exactly 2 arguments" }
+        else if count > 3 { "at most 3 arguments" }
+        else if filter && count == 0 { "at least 1 argument" }
+        else if reduce && count < 2 { "at least 2 arguments" } else { "" }
+    if !expected.is_empty() {
+        out.fatal = "ArgumentCountError: $op() expects $expected, $count given"
+        return pc
+    }
+    if h.tables[id].entries[0].cell == 0 {
+        out.fatal = "ArgumentCountError: $op(): Argument #1 ($$array) not passed"
+        return pc
+    }
+    let input = detail(h, id, 0)
+    if !(input is .Array(_)) {
+        out.fatal = "TypeError: $op(): Argument #1 ($$array) must be of type array, ${given_type(h, input)} given"
+        return pc
+    }
+    if !filter && h.tables[id].entries[1].cell == 0 {
+        out.fatal = "ArgumentCountError: $op(): Argument #2 ($$callback) not passed"
+        return pc
+    }
+    let callback = if count < 2 || h.tables[id].entries[1].cell == 0 { Value.Null } else { detail(h, id, 1) }
+    if !(filter && callback == Value.Null) && !callable_value(h, code, callback) {
+        let nullable = if filter { " or null" } else { "" }
+        out.fatal = "TypeError: $op(): Argument #2 ($$callback) must be a valid callback$nullable, ${callback_reason(h, callback)}"
+        return pc
+    }
+    if filter && count == 3 {
+        let raw = detail(h, id, 2)
+        let mode = if raw == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: array_filter(): Passing null to parameter #3 ($$mode) of type int is deprecated")
+            Value.Int(0)
+        } else { declared_value(mut h, raw, "int", h.strict, mut out) }
+        if mode == Value.Undefined {
+            out.fatal = "TypeError: array_filter(): Argument #3 ($$mode) must be of type int, ${given_type(h, raw)} given"
+            return pc
+        }
+        set_detail(mut h, id, 2, move mode)
+    }
+    let initial = if filter { Value.Array(allocate(mut h)) } else if reduce && count == 3 { detail(h, id, 2) }
+        else if op == "array_all" || op == "array_any" { Value.Bool(op == "array_all") } else { Value.Null }
+    write_slot(mut h, w[2], move initial, mut out)
+    write_slot(mut h, w[3], move callback, mut out)
+    write_slot(mut h, w[4], .Int(0), mut out)
+    pc+1
+}
+
+priv fn scan_row(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
+    let .Array(src) = detail(h, id, 0) else { assert false; return pc }
+    let cursor = h.vars[variable(w[2])]
+    let .Int(n) = h.cells[cursor].value else { assert false; return pc }
+    let pos = n.to_u64()
+    let end = h.tables[src].entries.len()
+    while pos < end && h.tables[src].entries[pos].cell == 0 { pos += 1 }
+    if pos == end { return code[pc].target }
+    assign(mut h, cursor, .Int(pos.to_i64()+1))
+    let c = h.tables[src].entries[pos].cell
+    let callback = h.cells[h.vars[variable(code[pc+1].words[3])]].value.clone()
+    if callback == Value.Null {
+        let keep = truth(h, h.cells[c].value)
+        write_slot(mut h, w[5], .Bool(keep), mut out)
+        return pc+2
+    }
+    let row = allocate(mut h)
+    let binding = resolve_callable(h, code, callback, mut out)
+    let reduce = w[7] == "array_reduce"
+    let mode = if w[7] != "array_filter" { Value.Int(1) }
+        else if h.tables[id].entries.len() == 3 { detail(h, id, 2) } else { Value.Int(0) }
+    if reduce {
+        let carry = h.cells[h.vars[variable(w[6])]].value.clone()
+        let first = create(mut h, move carry)
+        append_dense(mut h, row, first)
+    }
+    if mode != Value.Int(2) {
+        let index = h.tables[row].entries.len()
+        let item = if h.cells[c].reference && binding.target < code.len() && reference_parameter(code[binding.target].words, index) {
+            h.cells[c].owners += 1
+            c
+        } else {
+            let value = h.cells[c].value.clone()
+            create(mut h, move value)
+        }
+        append_dense(mut h, row, item)
+    }
+    if !reduce && (mode == Value.Int(1) || mode == Value.Int(2)) {
+        let key = h.tables[src].entries[pos].key.clone()
+        let last = create(mut h, move key)
+        append_dense(mut h, row, last)
+    }
+    write_slot(mut h, w[4], .Array(row), mut out)
+    callback_warnings(h, code, binding, row, mut out)
+    pc+1
+}
+
+priv fn scan_result(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let result = h.cells[h.vars[variable(w[3])]].value.clone()
+    let op = w[5]
+    if op == "array_reduce" { write_slot(mut h, w[4], move result, mut out); return pc+1 }
+    let keep = truth(h, result)
+    if keep == (op == "array_all") { return pc+1 }
+    let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
+    let .Array(src) = detail(h, id, 0) else { assert false; return pc }
+    let .Int(n) = h.cells[h.vars[variable(w[2])]].value else { assert false; return pc }
+    let entry = h.tables[src].entries[n.to_u64()-1].clone()
+    if op == "array_filter" {
+        let .Array(dst) = h.cells[h.vars[variable(w[4])]].value else { assert false; return pc }
+        let item = if h.cells[entry.cell].reference {
+            h.cells[entry.cell].owners += 1
+            entry.cell
+        } else {
+            let value = h.cells[entry.cell].value.clone()
+            create(mut h, move value)
+        }
+        insert(mut h, dst, entry.key.clone(), item)
+        return pc+1
+    }
+    let value = if op == "array_find_key" { entry.key.clone() }
+        else if op == "array_find" { h.cells[entry.cell].value.clone() } else { Value.Bool(keep) }
+    write_slot(mut h, w[4], move value, mut out)
+    code[pc].target
+}
