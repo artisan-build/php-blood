@@ -39,6 +39,7 @@ type_declarations/scalar_strict_declaration_placement_004 type_declarations/scal
 jump/jump01 jump/jump02 jump/jump03 jump/jump04 jump/jump05 jump/jump11
 jump/jump14 jump/jump15 jump/jump16 jump/jump17 try/try_finally_018 try/try_finally_019
 ArrayAccess/bug30346 ArrayAccess/bug33710 ArrayAccess/bug39297 ArrayAccess/bug64417 ArrayAccess/bug68896
+ArrayAccess/bug78356
 namespaces/ns_035 namespaces/ns_036
 namespaces/bug47593 namespaces/bug48912 namespaces/gh11152
 namespaces/namespace_first_stmt_nop namespaces/namespace_name_reserved_keywords

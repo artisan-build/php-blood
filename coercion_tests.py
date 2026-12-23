@@ -186,6 +186,13 @@ if __name__ == '__main__':
         $v="42x"; $r=&$v; var_dump(settype(type:new T, var:$v),$r,get_debug_type($r));
         var_dump(get_debug_type(new class extends T {}),get_debug_type(false),boolval("0"),
                  floatval("2.5x"),doubleval(true),strval(new T),fdiv(1,-0.0),fdiv(-1,0));''')
+    diagnostics('minimum ties depend on the call site', b'''<?php
+        $f=min(...);$a=[1,1.0];
+        var_dump(min(1,1.0),max(1,1.0),min($a),min(...$a),$f(1,1.0),call_user_func_array('min',$a));
+        var_dump(min(1,'1'),min(1,'1',2),max([1=>1],[2=>2]),max(...[[1=>1],[2=>2]]));
+        var_dump(max(1,NAN),max([1,NAN]),max(...[1,NAN]),max(...[PHP_INT_MAX,NAN]),min(NAN,PHP_INT_MAX));''')
+    for call in ['min()', 'max([])', 'min(new stdClass)', 'max(1,values:2)', 'min(extra:1)']:
+        diagnostics(call, ('<?php try{'+call+';}catch(Throwable $e){echo $e;}').encode())
     diagnostics('signed zero, overflow and logarithm bases', b'''<?php
         var_dump(abs(PHP_INT_MIN),abs('-3'),abs('-3.0'),ceil(-0.25),floor(-0.0),sqrt(-1),fmod(1,0));
         var_dump(log(5,1),log(5,10),log(5)/log(10),atan2(y:-1,x:2),hypot(3,4));

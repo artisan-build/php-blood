@@ -90,6 +90,7 @@ if __name__ == '__main__':
     if not directory:
         extensions = {
             'standard': ['array/array_count_values2', 'array/array_flip', 'array/array_flip_variation2',
+                         'array/min_variation1', 'array/min_variation2', 'array/max_variation1', 'array/max_variation2',
                          'array/array_walk/array_walk_rec_objects', 'array/array_walk/bug39576',
                          'array/array_walk/array_walk_closure',
                          'array/array_flip_variation3', 'array/array_fill_object', 'array/array_fill_variation3',
