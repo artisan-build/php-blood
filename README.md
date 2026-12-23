@@ -59,9 +59,9 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,756 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,757 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,166 Zend programs, 256 standard extension tests (174 array, 62 string, four object, eleven general functions and five math tests) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Literal tests](source_tests.py) compare 1,167 Zend programs, 266 standard extension tests (184 array, 62 string, four object, eleven general functions and five math tests) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * [Formatted tests](formatted_tests.py) run 590 [selected Zend programs](formatted_cases.txt), 66 standard extension tests and five SPL tests with `--EXPECTF--`. Only PHP gets to use the placeholders. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. Only three-section files qualify. The formatted runner excludes raw PCRE and multiline wildcards. It does not execute setup, skip or cleanup sections.
@@ -318,7 +318,9 @@ The first argument also depends on how the caller produced it. `array_walk([1, 2
 
 [`array_slice`, `array_chunk` and `array_reverse`](windows.blood) count live entries and support `preserve_keys`. `array_keys` accepts loose and strict filters. These functions and `array_values` work in direct calls, first-class callables and `array_map`. Reading the entire `$GLOBALS` table is still unsupported.
 
-[Array operations](array_sets.blood) support `array_merge`, `array_replace`, `array_diff` and `array_intersect`, including the `_key` and `_assoc` variants. Value comparisons use string spellings, so `false` matches null but not zero. Recursive merges, custom comparators and conversion through `__toString` inside these operations remain unsupported.
+[Array operations](array_sets.blood) support `array_merge`, `array_replace`, `array_diff` and `array_intersect`, including the `_key` and `_assoc` variants. Value comparisons use string spellings, so `false` matches null but not zero. Custom comparators and conversion through `__toString` inside these operations remain unsupported.
+
+`array_merge_recursive` appends numeric keys and collects colliding string values. `array_replace_recursive` descends only when both values are arrays. With `$x = [1]; $a = ['k' => &$x];`, PHP 8.5.7 throws `Recursion detected` for `array_replace_recursive($a, $a)` even though the input has no cycle. Adding `$y =& $x` makes the same call succeed. Kin reproduces that alternating behavior for shared references. It limits recursive work to 65,536 visited or copied entries and 128 active table IDs.
 
 [Duplicate removal](sorting.blood) keeps the first key for each distinct value. With `[5 => 'A', 6 => 'a', 20 => 'a']`, `array_unique` and `array_unique` with `SORT_REGULAR` both keep keys 5 and 6. Append another item and the new keys differ: 7 for the default string comparison, 21 for regular comparison. The former builds a new array while the latter removes duplicates from a copy. Object string conversion is supported on the default path only.
 

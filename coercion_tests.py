@@ -492,7 +492,19 @@ if __name__ == '__main__':
     for call in ['implode([1,2],null)', 'join(1)', 'join(null)', 'implode(1)', 'implode(null)',
                  '$f="implode"; $f(1)', 'explode(null,123)', 'explode("", "x")', 'join([new stdClass])']:
         diagnostics(call, f'<?php {call};'.encode(), 255)
+    diagnostics('recursive replacement alternates on shared references', b'''<?php
+        $x=[1];$a=['k'=>&$x];$aliases=[];
+        for($i=0;$i<6;$i++){
+            try{var_dump(array_replace_recursive($a,$a));}catch(Error $e){echo $e->getMessage();}
+            $aliases[]=&$x;
+        }
+        var_dump($a,$x);''')
+    diagnostics('recursive collisions preserve plain null but cast referenced null', b'''<?php
+        $x=null;$left=['a'=>null,'b'=>&$x,'c'=>[7=>1],'d'=>(object)['k'=>1]];
+        $right=['a'=>2,'b'=>2,'c'=>[4=>3],'d'=>(object)['k'=>2]];
+        var_dump(array_merge_recursive($left,$right),array_replace_recursive($left,$right),$left);''')
     for call in ['array_diff([],1)', 'array_merge(1)', 'array_replace()', 'array_merge(a:[1])',
+                 'array_replace_recursive(other:[])','array_merge_recursive([],1)', 'array_replace(other:[])',
                  'array_diff(foo:[])', 'array_diff_key(foo:[1],array:[1],b:[3])',
                  'array_diff([],a:[],a:[])', 'array_intersect([],123)']:
         diagnostics(call, f'<?php {call};'.encode(), 255)

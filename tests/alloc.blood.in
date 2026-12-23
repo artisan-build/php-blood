@@ -20,6 +20,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     audit(h)
 }
 
+test "recursive overlays release partial copies on nested append failure" {
+    let code = compile_php("<?php $$a=['x'=>[PHP_INT_MAX=>5]]; try{array_merge_recursive($$a,['x'=>[2]]);}catch(Error $$e){echo $$a['x'][PHP_INT_MAX];}")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "key conversion releases replaced arrays and abandoned keys" {
     let code = compile_php("<?php class K{function __toString(){return '1';}} class Bad{function __toString(){throw new Exception;}} $$a=array_combine([new K,1],[[4],[5]]); try{array_fill_keys([new K,new Bad],$$a);}catch(Exception $$e){echo $$a[1][0];}")?
     provide { Allocator, LibMath } {
