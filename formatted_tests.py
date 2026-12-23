@@ -34,11 +34,20 @@ def check_output(kind, source, expected):
             return 'disputed'
     else:
         return 'excluded'
+    # Check both modes before attributing a failure to Kin. A random value
+    # can repeat in the first pair even when the second pair differs.
+    references = []
     for mode, args in [('stderr', []), ('1', ['--inline'])]:
         cmd = [PHP, *FLAGS, '-d', 'display_errors=' + mode]
         reference = run(cmd, source)
         if reference[0] != status or reference != run(cmd, source):
             return 'unstable'
+        if kind == b'EXPECT' and reference != (0, expected, b''):
+            return 'unstable'
+        if kind != b'EXPECT' and status == 0 and mode == '1' and reference[1] != output:
+            return 'unstable'
+        references.append((args, reference))
+    for args, reference in references:
         actual = run(['./php_blood', '--php', *args], source)
         if actual[0] is None:
             return 'timeout'

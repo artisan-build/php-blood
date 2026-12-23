@@ -297,6 +297,20 @@ priv fn property_write(mut h: Heap, id: u64, name: str, mode: WriteMode, mut out
     .Some(.Item { table: id, index: i })
 }
 
+// A cast preserves the original key for array views and property lookup.
+// Only display and iteration decode a visibility prefix on a public key.
+priv fn displayed_field(field: Field) -> Field {
+    let name = field.name
+    if field.access != "public" || name.len() < 3 || name.byte(0) != 0 || name.byte(1) == 0 { return field.clone() }
+    let end: u64 = 2
+    while end < name.len() && name.byte(end) != 0 { end += 1 }
+    if end == name.len() { return field.clone() }
+    let result = dynamic_field(name[end+1..].clone())
+    result.owner = name[1..end].clone()
+    result.access = if result.owner == "*" { "protected" } else { "private" }
+    result
+}
+
 priv fn object_cast(mut h: Heap, v: Value, mut out: Output) -> Value {
     if v is .Object(_) { return v.clone() }
     warn_nan(v, "object", mut out)
@@ -309,9 +323,13 @@ priv fn object_cast(mut h: Heap, v: Value, mut out: Output) -> Value {
         for i in 0..h.tables[id].entries.len() {
             let key = h.tables[id].entries[i].key
             let name = if key is .Int(n) { "$n" } else if key is .Binary(bytes) {
-                if !bytes.is_empty() && bytes[0] == 0 { out.unsupported = true; return .Null }
                 std.text.from_utf8_slice(bytes) catch {
-                    std.Malformed { .. } => { out.unsupported = true; return .Null },
+                    std.Malformed { .. } => {
+                        let root = create(mut h, .Object(id))
+                        release(mut h, root)
+                        out.unsupported = true
+                        return .Null
+                    },
                 }
             } else { assert false; "" }
             h.tables[id].entries[i].key = .Binary(std.bytes.of_str(name))

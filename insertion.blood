@@ -49,12 +49,33 @@ priv fn edit_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u
     } else if extras { out.fatal = "ArgumentCountError: $op() does not accept unknown named parameters" }
     else {
         let cell = h.vars[variable(w[base])]
+        if op == "array_unshift" && argc > 1 { advance_prepend(mut h, code, pc, cell, (argc-1).to_i64()) }
         let result = if array_sort(op) { sort_array(mut h, op, cell, args, mut out) }
             else { insert_values(mut h, op, cell, args, mut out) }
         if out.fatal.is_empty() { write_slot(mut h, dst, move result, mut out); return }
     }
     if extras { builtin_error(mut h, code, pc, op, base, mut out) }
     else { window_error(mut h, code, op, args, mut out) }
+}
+
+// An unshift moves the next element of every live by-reference loop, even
+// when a helper prepends through an alias. Value loops own separate snapshots.
+priv fn advance_prepend(mut h: Heap, code: Vec<Instruction>, pc: u64, cell: u64, count: i64) {
+    for i in 0..code.len() {
+        let ins = code[i]
+        if ins.words[0] != "next_ref" { continue }
+        let root = variable(ins.words[1])
+        let slot = variable(ins.words[2])
+        for j in 0..h.frames.len()+1 {
+            let current = j == h.frames.len()
+            let at = if current { pc } else { h.frames[j].caller }
+            if at <= i || at >= ins.target { continue }
+            let source = if current { h.vars[root] } else { h.frames[j].vars[root] }
+            if source != cell { continue }
+            let cursor = if current { h.vars[slot] } else { h.frames[j].vars[slot] }
+            if h.cells[cursor].value is .Int(n) { assign(mut h, cursor, .Int(n+count)) }
+        }
+    }
 }
 
 // Both splice outputs start dense and can acquire string keys, never holes.
