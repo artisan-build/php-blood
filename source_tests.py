@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 ZEND_CASES = '''
 ctor_promotion/bug79897 ctor_promotion/ctor_promotion_attributes
 attributes/004_name_resolution attributes/006_filter attributes/017_closure_scope
+attributes/011_inheritance attributes/014_class_const_group attributes/015_property_group
 attributes/027_trailing_comma_args attributes/034_target_values
 ctor_promotion/ctor_promotion_basic ctor_promotion/ctor_promotion_by_ref
 ctor_promotion/ctor_promotion_defaults ctor_promotion/ctor_promotion_trait

@@ -59,9 +59,9 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,197 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,200 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,341 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 20 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Literal tests](source_tests.py) compare 1,344 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 20 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * [Formatted tests](formatted_tests.py) run 856 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, seven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
@@ -352,7 +352,7 @@ The [class parser](classes.blood) accepts named classes, single inheritance, sca
 
 [Override checks](contracts.blood) compare `#[Override]` on methods and properties, including promoted fields, with visible ancestor declarations. An abstract constructor counts, but an ordinary parent constructor doesn't. This is a targeted check, not general attribute or reflection support.
 
-PHP accepts `#[MissingTag(UNKNOWN)] class A {}` even when neither name exists. Instantiating `A` does not instantiate its attributes. Kin checks class attribute syntax, including duplicate names and illegal unpacking, but does not retain user metadata for reflection.
+PHP accepts `#[MissingTag(UNKNOWN)] class A {}` even when neither name exists. Instantiating `A` does not instantiate its attributes. Kin retains attributes for every property and class constant in a grouped declaration. A trait's imported members resolve `self::` in the consuming class. Inherited members keep the declaring class's scope.
 
 [`#[NoDiscard]`](discard.blood) warns on unused standalone calls to user functions, methods and closures. Assigning the result or explicitly discarding it with `(void)` suppresses the warning. Kin checks invalid declarations and routes warnings to `E_USER_WARNING` handlers. Native attributes, reflection and arbitrary attribute expressions remain incomplete.
 

@@ -229,7 +229,7 @@ priv fn conflicting_property(target: Instruction, first: str, origin: str, field
     "$first and $origin define the same property ($field) in the composition of $owner. However, the definition differs and is considered incompatible. Class was composed"
 }
 
-priv fn compose(mut p: Parser, start: u64) {
+priv fn compose(mut p: Parser, start: u64, mut member_attrs: Vec<Instruction>) {
     let end = p.code.len()
     let owner = p.code[start].words[1].clone()
     let members = class_members(p.code, start, end)
@@ -286,6 +286,7 @@ priv fn compose(mut p: Parser, start: u64) {
                 }
             }
             if duplicate { continue }
+            import_attributes(p.code, src, mut member_attrs, owner, "8", name)
             origins.push(origin.clone())
             for offset in 0..7 {
                 let word = p.code[src].words[j+offset].clone()
@@ -345,6 +346,8 @@ priv fn compose(mut p: Parser, start: u64) {
                     continue
                 }
                 words[1] = owner.clone()
+                if op == "static_field" { import_attributes(p.code, src, mut member_attrs, owner, "8", words[2][1..].clone()) }
+                else { import_attributes(p.code, src, mut member_attrs, owner, "16", words[2]) }
                 if words.len() == width { words.push(origin.clone()) } else { words[width] = origin.clone() }
                 let line = p.code[j].line
                 let target = if op == "static_field" {

@@ -1,5 +1,27 @@
 namespace php_blood
 
+priv fn member_attributes(mut dst: Vec<Instruction>, records: Vec<Instruction>, owner: str, target: str, name: str) {
+    for record in records {
+        let attr = record.clone()
+        attr.words[2] = target.clone()
+        attr.words[3] = owner.clone()
+        attr.words[4] = name.clone()
+        dst.push(move attr)
+    }
+}
+
+priv fn import_attributes(code: Vec<Instruction>, src: u64, mut dst: Vec<Instruction>, owner: str, target: str, name: str) {
+    let end = code[src].target
+    let start = end
+    while start > src+1 && code[start-1].words[0] == "attribute" { start -= 1 }
+    for i in start..end {
+        if code[i].words[2] != target || code[i].words[4] != name { continue }
+        let attr = code[i].clone()
+        attr.words[3] = owner.clone()
+        dst.push(move attr)
+    }
+}
+
 // Metadata follows the declaration's executable body. Keep argument expressions
 // unevaluated: a constant can be defined between getAttributes and getArguments.
 priv fn attribute_record(mut p: Parser, line: u64, name: str, target: str, owner: str, mut error: str) -> Instruction fails { std.Malformed } {
@@ -87,18 +109,28 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
             if site < code.len() && concrete(code[site].words[0]) { "4" } else { "2" }
         },
         "ReflectionParameter" => "32",
-        "ReflectionProperty" => {
+        "ReflectionProperty" | "ReflectionClassConstant" => {
             let owner = binary_text(detail(h, id, 1))
-            site = implementation(code, owner, "__construct")
-            if site >= code.len() || !std.text.eq_ignore_ascii_case(code[site].words[1], "$owner::__construct") { return .Array(allocate(mut h)) }
-            "8"
+            site = class_at(code, owner)
+            if kind == "ReflectionClassConstant" { "16" } else {
+                let ctor = implementation(code, owner, "__construct")
+                if ctor < code.len() && std.text.eq_ignore_ascii_case(code[ctor].words[1], "$owner::__construct") && promoted_member(code, ctor, name) { site = ctor }
+                "8"
+            }
         },
         _ => { out.unsupported = true; return .Null },
     }
     if site >= code.len() { out.unsupported = true; return .Null }
     let dst = allocate(mut h)
     let end = code[site].target
-    if target != "1" {
+    if code[site].words[0] != "class" {
+        // Imported trait methods jump to the original body. Their attribute
+        // expressions run in the consuming class, even through an alias.
+        while concrete(code[site].words[0]) && code[site].target == 0 && site+1 < code.len() && code[site+1].words[0] == "jump" && code[site+1].target > 0 && code[site+1].target <= site {
+            if bound.is_empty() { bound = code[site].words[1].split("::")[0].clone() }
+            site = code[site+1].target-1
+            end = code[site].target
+        }
         while end > site+1 {
             let op = code[end-1].words[0]
             if op != "promoted" && op != "sensitive" && op != "parameter_lines" && op != "generator" { break }
@@ -115,7 +147,7 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
         if value is .Object(obj) {
             h.tables[obj].reflected_scope = i
             // A rebound closure changes self:: without retaining its receiver.
-            h.tables[obj].attribute_scope = if cell != 0 { bound.clone() } else { w[3].clone() }
+            h.tables[obj].attribute_scope = if cell != 0 || !bound.is_empty() { bound.clone() } else { w[3].clone() }
         }
         let cell = create(mut h, move value)
         append_dense(mut h, dst, cell)
