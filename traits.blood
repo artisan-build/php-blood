@@ -1,9 +1,17 @@
 namespace php_blood
 
+priv fn check_trait_name(mut p: Parser, line: u64, name: str) {
+    let key = std.text.ascii_lower_str(name)
+    if key == "static" || key == "parent" || key == "self" {
+        emit(mut p, line, ["declaration_error", "Cannot use \"$name\" as trait name, as it is reserved"])
+    }
+}
+
 priv fn trait_use(mut p: Parser, owner: str) fails { std.Malformed } {
     let line = row(p)
     loop {
         let name = identifier(mut p)?
+        check_trait_name(mut p, line, name)
         emit(mut p, line, ["use", owner.clone(), move name])
         if !accept(mut p, ",") { break }
     }
@@ -12,17 +20,26 @@ priv fn trait_use(mut p: Parser, owner: str) fails { std.Malformed } {
     while !accept(mut p, "}") {
         let first = identifier(mut p)?
         let origin = if accept(mut p, "::") { first.clone() } else { "" }
+        if !origin.is_empty() { check_trait_name(mut p, line, origin) }
         let name = if origin.is_empty() { first.clone() } else { identifier(mut p)? }
         if accept(mut p, "insteadof") {
             if origin.is_empty() { fail std.Malformed { at: line } }
             loop {
                 let other = identifier(mut p)?
+                check_trait_name(mut p, line, other)
                 emit(mut p, line, ["exclude", move other, name.clone(), origin.clone()])
                 if !accept(mut p, ",") { break }
             }
         } else {
             expect(mut p, "as")?
             let modifier_line = row(p)
+            if peek(p) == "static" || peek(p) == "abstract" {
+                let modifier = take_token(mut p)?
+                emit(mut p, line, ["declaration_error", "Cannot use \"$modifier\" as method modifier in trait alias"])
+                if peek(p) != ";" { let _ = identifier(mut p)? }
+                expect(mut p, ";")?
+                continue
+            }
             if peek(p) == "readonly" {
                 emit(mut p, modifier_line, ["modifier_error", "Cannot use the readonly modifier on a method"])
                 p.cursor += 1
@@ -89,7 +106,9 @@ priv fn import_method(mut p: Parser, start: u64, end: u64, src: u64, name: str, 
         if i < end { return }
         let previous = p.code[i+1].target-1
         if previous == src { return }
-        let message = "Trait method ${p.code[src].words[1]} has not been applied as $full, because of collision with ${p.code[previous].words[1]}"
+        let prior = p.code[previous].words[1].split("::")[0].clone()
+        let alias = p.code[i].words[1].split("::")[1].clone()
+        let message = "Trait method ${p.code[src].words[1]} has not been applied as $full, because of collision with $prior::$alias"
         let line = p.code[start].line
         emit(mut p, line, ["collision", move message])
         return
@@ -114,20 +133,32 @@ priv fn adaptation_error(code: Vec<Instruction>, start: u64, rule: Vec<str>) -> 
     let name = rule[2]
     let selected = if rule[0] == "exclude" { rule[3].clone() } else { rule[1].clone() }
     let excluded = false
+    let used = false
+    let repeated = false
     for i in class_members(code, start, code.len()) {
+        let w = code[i].words
+        if rule[0] == "exclude" && w[0] == "exclude" && std.text.eq_ignore_ascii_case(w[1], rule[1]) && std.text.eq_ignore_ascii_case(w[2], name) {
+            if repeated { return "Failed to evaluate a trait precedence ($name). Method of trait ${rule[1]} was defined to be excluded multiple times" }
+            repeated = true
+        }
         if code[i].words[0] != "use" { continue }
         let origin = code[i].words[2]
         if std.text.eq_ignore_ascii_case(origin, rule[1]) { excluded = true }
         if !selected.is_empty() && !std.text.eq_ignore_ascii_case(origin, selected) { continue }
+        used = true
+        if std.text.eq_ignore_ascii_case(first, origin) { continue }
         if implementation(code, origin, name) == code.len() { continue }
         if !first.is_empty() { return "An alias was defined for method $name(), which exists in both $first and $origin. Use $first::$name or $origin::$name to resolve the ambiguity" }
         first = origin.clone()
     }
     if rule[0] == "exclude" {
+        if !used { return "Could not find trait $selected" }
         if !excluded { return "Could not find trait ${rule[1]}" }
         if first.is_empty() { return "A precedence rule was defined for $selected::$name but this method does not exist" }
+        if std.text.eq_ignore_ascii_case(selected, rule[1]) { return "Inconsistent insteadof definition. The method $name is to be used from $selected, but $selected is also on the exclude list" }
     } else if first.is_empty() {
         if !selected.is_empty() { return "An alias was defined for $selected::$name but this method does not exist" }
+        if rule[3].is_empty() { return "The modifiers of the trait method $name() are changed, but this method does not exist. Error" }
         return "An alias (${rule[3]}) was defined for method $name(), but this method does not exist"
     }
     ""
@@ -230,6 +261,11 @@ priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
                 let width: u64 = if op == "constant" { 7 } else { 6 }
                 if previous < p.code.len() {
                     let prior = p.code[previous].words.clone()
+                    if op == "constant" && prior[6] == "case" {
+                        let line = p.code[start].line
+                        emit(mut p, line, ["collision", "Cannot use trait $origin, because $origin::${words[2]} conflicts with enum case $owner::${words[2]}"])
+                        continue
+                    }
                     for k in 3..width {
                         if prior[k] == words[k] { continue }
                         let first = prior[if prior.len() > width { width } else { 1 }]

@@ -410,6 +410,15 @@ def composition():
     compare_source('trait alias keeps lexical names', b'''<?php
         trait T { function f(){var_dump(__TRAIT__,__CLASS__,__METHOD__,__FUNCTION__,static::class);} }
         class A {use T {f as other;}} class B extends A {} (new B)->other();''')
+    compare_source('trait constants belong to the consuming class', br'''<?php
+        trait Example {const N=42;} class A {use Example; const M=self::N;}
+        var_dump(\defined('Example::N'),A::N,A::M);
+        try {echo example::N;} catch(Error $e) {echo $e->getMessage();}
+        try {echo \constant('example::N');} catch(Error $e) {echo $e->getMessage();}''')
+    compare_source('a visibility modifier turns reserved modifiers into aliases', b'''<?php
+        trait T {function f(){return 1;}}
+        class A {use T {f as public static; f as public abstract;}}
+        var_dump(get_class_methods('A'));''')
     compare_source('public trait requirement with private implementation', b'''<?php
         trait T {abstract public function f(); function call(){return $this->f();}}
         class C {use T; private function f(){return 42;}} var_dump((new C)->call());''')
