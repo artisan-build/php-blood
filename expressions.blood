@@ -80,7 +80,7 @@ priv fn increment(mut p: Parser, line: u64, path: str, op: str, postfix: bool) -
         let name = p.names[variable(path)].clone()
         emit(mut p, line, ["check_var", path.clone(), move name])
     }
-    let src = fetch_fields(mut p, line, path.clone())
+    let src = fetch_fields(mut p, line, path.clone(), true)
     let result = temporary(mut p)
     emit(mut p, line, ["copy", result.clone(), move src])
     let old = if postfix { temporary(mut p) } else { "" }
@@ -300,7 +300,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         if empty {
             let branch = p.code.len()
             emit(mut p, line, ["unless", dst.clone()])
-            let value = fetch_fields(mut p, line, move path)
+            let value = fetch_fields(mut p, line, move path, false)
             emit(mut p, line, ["bool", dst.clone(), move value])
             patch_here(mut p, branch)
             patch_here(mut p, check)
@@ -312,11 +312,12 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let name = take_token(mut p)?
         emit(mut p, line, ["magic", dst.clone(), move name])
     } else if accept(mut p, "new") {
+        let dynamic = dynamic_attribute(mut p)?
         let class_line = row(p)
         let serial = p.anonymous
         let readonly = class_modifiers(mut p, true)?.locked
         let anonymous = accept(mut p, "class")
-        if readonly && !anonymous { fail std.Malformed { at: class_line } }
+        if (readonly || dynamic) && !anonymous { fail std.Malformed { at: class_line } }
         let name = if anonymous { p.anonymous += 1; "" } else { identifier(mut p)? }
         let allocation = p.code.len()
         emit(mut p, line, ["new", dst.clone(), move name])
@@ -334,7 +335,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
             let loops = std.mem.take(mut p.loops)
             let temps = p.temps
             p.temps = 0
-            class_body(mut p, class_line, "class", owner, readonly)?
+            class_body(mut p, class_line, "class", owner, readonly, dynamic)?
             patch_here(mut p, skip)
             p.temps = temps
             p.loops = move loops

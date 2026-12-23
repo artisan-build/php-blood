@@ -94,6 +94,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
         let at = chain.pop() ?? 0
         let words = code[at].words
         h.tables[id].readonly_class = words[4] == "readonly"
+        if words[4] == "dynamic" { h.tables[id].allow_dynamic = true }
         for i in field_slots(words) {
             let field = Field { name: words[i].clone(), owner: words[1].clone(), access: words[i+1].clone(), hint: words[i+2].clone(), locked: words[i+4] == "readonly", setter: words[i+5].clone(), hooks: resolve_hooks(code, words[1], words[i]) }
             let init = words[i+3]
@@ -128,6 +129,7 @@ priv fn clone_object(mut h: Heap, src: u64) -> Value {
     let lineage = h.tables[src].lineage.clone()
     let interfaces = h.tables[src].interfaces.clone()
     h.tables[id].readonly_class = h.tables[src].readonly_class
+    h.tables[id].allow_dynamic = h.tables[src].allow_dynamic
     let closure = h.tables[src].closure.clone()
     h.tables[id].closure = move closure
     h.tables[id].destructor = h.tables[src].destructor
@@ -230,8 +232,8 @@ priv fn property_write(mut h: Heap, id: u64, name: str, mode: WriteMode, mut out
             return .None
         }
         h.tables[id].materialized = true
-        if !inherits(h.tables[id], "stdClass") {
-            diagnose(mut out, "Deprecated: Creation of dynamic property $owner::$$$name is deprecated")
+        if !h.tables[id].allow_dynamic && !inherits(h.tables[id], "stdClass") {
+            diagnose(mut out, "Deprecated: Creation of dynamic property ${display_class(owner)}::$$$name is deprecated")
         }
         add_field(mut h, id, dynamic_field(name.clone()), .Null)
     }

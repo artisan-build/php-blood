@@ -242,6 +242,12 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         let valid = !inaccessible && !missing && !undefined && h.cells[h.tables[id].entries[index].cell].value != Value.Null
         write_slot(mut h, w[2], .Bool(valid), mut out)
     } else if op == "fetch" {
+        // A read-modify-write creates a null slot even if the arithmetic throws.
+        if missing && w.len() > 4 && w[4] == "update" {
+            let _ = property_write(mut h, id, name, .Assign, mut out)
+            if !out.fatal.is_empty() { return pc+1 }
+            diagnose(mut out, "Warning: Undefined property: ${display_class(owner)}::$$$name")
+        }
         let c = property_read(h, id, name, mut out)
         let v = if c == 0 { Value.Null } else { h.cells[c].value.clone() }
         write_slot(mut h, w[2], move v, mut out)
