@@ -22,6 +22,11 @@ priv fn modifiers(mut p: Parser, member: bool) -> Modifiers fails { std.Malforme
     let m = no_modifiers()
     loop {
         let line = row(p)
+        if !member && (peek(p) == "static" || peek(p) == "abstract") {
+            let modifier = take_token(mut p)?
+            emit(mut p, line, ["modifier_error", "Cannot use the $modifier modifier on a parameter"])
+            continue
+        }
         if member && accept(mut p, "static") {
             if m.is_static { emit(mut p, line, ["modifier_error", "Multiple static modifiers are not allowed"]) }
             m.is_static = true
@@ -72,6 +77,14 @@ priv fn validate_setter(mut p: Parser, line: u64, name: str, typed: bool, access
 }
 
 priv fn declare_field(mut p: Parser, start: u64, move field: Field, move initial: str, line: u64, is_final: bool) {
+    for i in field_slots(p.code[start].words) {
+        if p.code[start].words[i] == field.name {
+            emit(mut p, line, ["declaration_error", "Cannot redeclare ${field.owner}::$$${field.name}"])
+        }
+    }
+    if type_members(field.hint).contains("callable") {
+        emit(mut p, line, ["declaration_error", "Property ${field.owner}::$$${field.name} cannot have type ${field.hint}"])
+    }
     let locked = field.locked || p.code[start].words[4] == "readonly"
     validate_setter(mut p, line, "${field.owner}::$$${field.name}", !field.hint.is_empty(), field.access, field.setter)
     if field.setter.is_empty() && locked && field.access == "public" { field.setter = "protected" }
