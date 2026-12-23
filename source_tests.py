@@ -983,7 +983,7 @@ if __name__ == '__main__':
         actual = run(['./php_blood', '--php'], source)
         if reference[:2] != (255, b'') or actual != reference:
             raise SystemExit(f'{hint} must fail before execution: {reference!r} vs {actual!r}')
-    for suffix in [b'unsupported();', b'$a = [', b"$a = 'unterminated", b'break;',
+    for suffix in [b'unsupported();', b'$a = [', b"$a = 'unterminated",
                    b'function g() { yield from ; }',
                    b'if (false) { unknown(); }', b'if (true) { function f($x) {} } else { function f(&$x) {} } $v=3; f($v);',
                    b'function f(&$x) {} f(3);', b'function f() {} function F() {}']:

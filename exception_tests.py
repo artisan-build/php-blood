@@ -27,6 +27,7 @@ def transfers():
 
 
 if __name__ == '__main__':
+    diagnostics('bare break stops the script before var_dump', b'<?php $a = [1]; var_dump($a);\nbreak;', 255)
     for op, level in product(['break', 'continue'], ['0', '2', '-1', '1.5', '"2"', '$x', '1+1']):
         body = f'while(false){{{op} {level};}}'
         diagnostics(body, ('<?php echo 1;\n'+body).encode(), 255)
