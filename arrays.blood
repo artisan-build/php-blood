@@ -28,6 +28,12 @@ priv fn count_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, start:
     // PHP compiles the single positional argument to a dedicated opcode.
     // Other forms leave a builtin frame in the exception trace.
     if out.fatal.is_empty() || (start == 2 && w.len() == 3) { return next }
+    builtin_error(mut h, code, pc, op, start, mut out)
+    next
+}
+
+priv fn builtin_error(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, start: u64, mut out: Output) {
+    let w = code[pc].words
     let args = std.bytes.Bytes.new()
     for i in start..w.len() {
         let value = if w[i].is_empty() { Value.Null } else { h.cells[h.vars[variable(w[i])]].value.clone() }
@@ -37,7 +43,6 @@ priv fn count_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, start:
     let trace = "#0 Standard input code(${out.line}): $op(${args.to_str() ?? ""})\n${numbered_trace(h, code, 1)}"
     engine_error(mut h, code, mut out)
     if h.cells[h.raised].value is .Object(id) { set_detail(mut h, id, 5, .Binary(std.bytes.of_str(trace))) }
-    next
 }
 
 priv fn count_result(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, start: u64, mut out: Output) -> u64 {

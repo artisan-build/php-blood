@@ -468,8 +468,9 @@ if __name__ == '__main__':
             raise SystemExit(f'{name}: unexpected PHPT sections')
         compare_source(name, *parts)
     print(f'{len(ZEND_CASES)} selected Zend tests passed')
-    seek = root.parents[1] / 'ext/spl/tests/ArrayObject/array_014.phpt'
-    compare_source('SPL ArrayIterator::seek', *fixture_parts(seek))
+    spl = root.parents[1] / 'ext/spl/tests'
+    for case in ['ArrayObject/array_014', 'iterator_count_array', 'iterator_to_array_array']:
+        compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
     cases = '''
         strings/bin2hex strings/bin2hex_basic strings/str_increment_basic strings/str_increment_errors

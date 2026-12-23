@@ -93,6 +93,7 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
             Value.Binary(std.bytes.of_str(field.name))
         } else { h.tables[id].entries[i].key.clone() }
         assign(mut h, cursor, .Int(i.to_i64()+1))
+        if words[4].is_empty() { return pc+1 }
         if by_ref { bind(mut h, .Var(variable(words[4])), c) } else {
             let v = h.cells[c].value.clone()
             write_slot(mut h, words[4], move v, mut out)
@@ -618,7 +619,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let key = if name.starts_with("\\") { name[1..].clone() } else { name.clone() }
             let internal = match key {
                 "func_get_arg" | "func_get_args" | "func_num_args" | "chr" | "ord" | "bin2hex" | "str_increment" | "str_decrement" => true,
-                "function_exists" | "is_callable" | "strlen" | "strtolower" | "strtoupper" | "count" | "sizeof" | "call_user_func" |
+                "iterator_count" | "iterator_to_array" | "function_exists" | "is_callable" | "strlen" | "strtolower" | "strtoupper" | "count" | "sizeof" | "call_user_func" |
                 "class_exists" | "enum_exists" | "interface_exists" | "trait_exists" | "var_dump" | "print_r" |
                 "get_class" | "get_parent_class" | "get_called_class" | "spl_object_id" | "define" | "defined" | "constant" |
                 "range" | "array_fill" | "str_repeat" | "error_reporting" | "trigger_error" | "set_error_handler" | "set_exception_handler" |
@@ -865,6 +866,10 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             if boolean(h, v, mut out) == (op == "when") { next = ins.target }
         } else if op == "next" || op == "next_ref" {
             next = advance_iterator(mut h, code, pc, mut out)
+        } else if op == "iterator_count" || op == "iterator_to_array" || op == "spread" {
+            next = start_consumer(mut h, code, pc, mut out)
+        } else if op == "collect_item" || op == "spread_item" {
+            collect_item(mut h, ins.words, mut out)
         } else if counting(op) {
             next = count_call(mut h, code, pc, op, 2, mut out)
         } else if op == "named_lookup" && counting(ins.words[2]) {

@@ -1,5 +1,107 @@
 namespace php_blood
 
+priv fn consume_iterator(mut p: Parser, line: u64, dst: str) fails { std.Malformed } {
+    let op = take_token(mut p)?
+    let count = op == "iterator_count"
+    expect(mut p, "(")?
+    let arg = expression(mut p)?
+    let root = temporary(mut p)
+    emit(mut p, line, ["copy", root.clone(), move arg])
+    let setup: Vec<str> = [op.clone(), dst.clone(), root.clone()]
+    if accept(mut p, ",") && peek(p) != ")" {
+        if count { fail std.Malformed { at: line } }
+        if accept(mut p, "preserve_keys") { expect(mut p, ":")? }
+        let flag = expression(mut p)?
+        let saved = temporary(mut p)
+        emit(mut p, line, ["copy", saved.clone(), move flag])
+        setup.push(move saved)
+        let _ = accept(mut p, ",")
+    }
+    expect(mut p, ")")?
+    consumer_loop(mut p, line, move setup)
+}
+
+priv fn consumer_loop(mut p: Parser, line: u64, move setup: Vec<str>) {
+    let count = setup[0] == "iterator_count"
+    let spread = setup[0] == "spread"
+    let dst = setup[1].clone()
+    let root = setup[2].clone()
+    let begin = p.code.len()
+    let flag_slot = if setup.len() == 4 { setup[3].clone() } else { "" }
+    emit(mut p, line, move setup)
+    let cursor = temporary(mut p)
+    emit(mut p, line, ["set", cursor.clone(), "i0"])
+    let key = if count { "" } else { temporary(mut p) }
+    let item = if count { "" } else { temporary(mut p) }
+    let step = p.code.len()
+    emit(mut p, line, ["next", move root, move cursor, key.clone(), item.clone(), flag_slot.clone()])
+    if count { emit(mut p, line, ["++", dst.clone()]) }
+    else {
+        emit(mut p, line, [if spread { "spread_item" } else { "collect_item" }, dst.clone(), key.clone(), item.clone(), move flag_slot])
+        emit(mut p, line, ["unset", move item])
+        emit(mut p, line, ["unset", move key])
+    }
+    jump(mut p, step)
+    patch_here(mut p, step)
+    patch_here(mut p, begin)
+}
+
+priv fn discard_keys(h: Heap, flag: str) -> bool {
+    !flag.is_empty() && !truth(h, h.cells[h.vars[variable(flag)]].value)
+}
+
+priv fn collect_item(mut h: Heap, w: Vec<str>, mut out: Output) {
+    let append = discard_keys(h, w[4])
+    if w[0] == "spread_item" {
+        let key = read_value(h, w[2], mut out)
+        if !(key is .Int(_)) && !(key is .Binary(_)) {
+            out.fatal = "Error: Keys must be of type int|string during array unpacking"
+            return
+        }
+        append = offset_key(move key, mut out) is .Int(_)
+    }
+    let path = if append { "${w[1]}/+" } else { "${w[1]}/:${w[2]}" }
+    execute(mut h, ["element", move path, w[3].clone()], mut out)
+}
+
+priv fn start_consumer(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let op = w[0]
+    let arg = read_value(h, w[2], mut out)
+    let end = code[pc].target
+    if op == "spread" {
+        if arg is .Object(obj) && inherits(h.tables[obj], "Traversable") { return pc+1 }
+        if arg is .Array(a) { combine(mut h, h.vars[variable(w[1])], a, op) }
+        else { out.fatal = "Error: Only arrays and Traversables can be unpacked, ${given_type(h, arg)} given" }
+        return end
+    }
+    if !(arg is .Array(_)) && (!(arg is .Object(obj)) || !inherits(h.tables[obj], "Traversable")) {
+        out.fatal = "TypeError: $op(): Argument #1 ($$iterator) must be of type Traversable|array, ${given_type(h, arg)} given"
+        builtin_error(mut h, code, pc, op, 2, mut out)
+        return end
+    }
+    if op == "iterator_count" {
+        let n = if arg is .Array(a) { live_count(h.tables[a]) } else { 0 }
+        write_slot(mut h, w[1], .Int(n), mut out)
+        return if arg is .Array(_) { end } else { pc+1 }
+    }
+    let keep = true
+    if w.len() == 4 {
+        let flag = read_value(h, w[3], mut out)
+        if (h.strict && !(flag is .Bool(_))) || flag is .Array(_) || flag is .Object(_) {
+            out.fatal = "TypeError: $op(): Argument #2 ($$preserve_keys) must be of type bool, ${given_type(h, flag)} given"
+            builtin_error(mut h, code, pc, op, 2, mut out)
+            return end
+        }
+        if flag == Value.Null { diagnose(mut out, "Deprecated: $op(): Passing null to parameter #2 ($$preserve_keys) of type bool is deprecated") }
+        keep = boolean(h, flag, mut out)
+    }
+    if keep && arg is .Array(_) { write_slot(mut h, w[1], move arg, mut out); return end }
+    execute(mut h, ["array", w[1].clone()], mut out)
+    if arg is .Array(a) { combine(mut h, h.vars[variable(w[1])], a, "array_values"); return end }
+    pc+1
+}
+
 priv fn iterator_interface(name: str) -> bool {
     std.text.eq_ignore_ascii_case(name, "Iterator") || std.text.eq_ignore_ascii_case(name, "IteratorAggregate")
 }
@@ -67,10 +169,11 @@ priv fn resume_iteration(mut h: Heap, code: Vec<Instruction>, pc: u64, method: s
     if method == "rewind" || method == "next" { return iterator_call(mut h, code, pc, id, "valid", mut out) }
     if method == "valid" {
         if !boolean(h, value, mut out) { return code[pc].target }
+        if w[4].is_empty() { assign(mut h, h.vars[variable(w[2])], .Int(1)); return pc+1 }
         return iterator_call(mut h, code, pc, id, "current", mut out)
     }
     let cursor = h.vars[variable(w[2])]
-    if method == "current" && !w[3].is_empty() {
+    if method == "current" && !w[3].is_empty() && !(w.len() == 6 && discard_keys(h, w[5])) {
         assign(mut h, cursor, move value)
         return iterator_call(mut h, code, pc, id, "key", mut out)
     }

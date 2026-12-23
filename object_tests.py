@@ -555,6 +555,22 @@ def iterators():
             function key():mixed{echo 'K';return 'k'.$this->n;}
             function next():void{echo 'N';$this->n++;}
         }'''
+    compare_source('iterator_count skips both key and current', iterator + b'''
+        $i=new I;echo iterator_count($i);echo count(iterator_to_array($i,preserve_keys:false));''',
+        b'RVNVNV2RVCNVCNV2')
+    compare_source('numeric string keys collide when collected but append when spread', iterator + b'''
+        class N extends I{function key():mixed{return "3";}}
+        $i=new N;var_dump(iterator_to_array($i),[8,...$i]);
+        $a=new ArrayIterator(['x'=>4,5=>3]);var_dump(['x'=>1,...$a],iterator_count($a),$a->valid());''')
+    compare_source('bad spread keys throw only when fetched', iterator + b'''
+        class B extends I{function key():mixed{return false;}}
+        $i=new B;try{var_dump([...$i]);}catch(Error $e){echo $e->getMessage();}
+        var_dump(iterator_to_array($i,false));''')
+    compare_source('variable spread errors are catchable', b'''<?php $a=42;
+        try{var_dump([...$a]);}catch(Error $e){echo $e->getMessage();}''')
+    for body in ['echo 1;try{var_dump([...42]);}catch(Error $e){echo 2;}',
+                 'iterator_count(1);','iterator_to_array([],[]);']:
+        diagnostics(body, ('<?php '+body).encode(), 255)
     compare_source('iterator skips key without a key destination', iterator + b'''
         $i=new I;foreach($i as $v)echo $v;foreach($i as $k=>$v){echo $k,$v;break;}''',
         b'RVC3NVC4NVRVCKk03')
