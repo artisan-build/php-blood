@@ -26,6 +26,10 @@ priv fn subtype(code: Vec<Instruction>, narrow: str, broad: str) -> bool {
     if narrow.is_empty() { return false }
     let parents = type_members(broad)
     for child in type_members(narrow) {
+        if child == "iterable" {
+            if !subtype(code, "array|Traversable", broad) { return false }
+            continue
+        }
         let found = for parent in parents { if member_subtype(code, child, parent) { break true } } else { false }
         if !found { return false }
     }
@@ -33,26 +37,47 @@ priv fn subtype(code: Vec<Instruction>, narrow: str, broad: str) -> bool {
 }
 
 priv fn member_subtype(code: Vec<Instruction>, child: str, parent: str) -> bool {
+    if child.contains("&") || parent.contains("&") {
+        let parts = intersection(child)
+        for required in intersection(parent) {
+            let found = for part in parts { if member_subtype(code, part, required) { break true } } else { false }
+            if !found { return false }
+        }
+        return true
+    }
     if parent == "bool" && (child == "true" || child == "false") { return true }
     if parent == "iterable" && (child == "array" || child == "Traversable") { return true }
+    if parent == "object" && (child == "Countable" || child == "Stringable" || child == "Traversable" || child == "stdClass" || child == "Closure" || !exception_type(child).is_empty()) { return true }
     if std.text.eq_ignore_ascii_case(child, parent) { return true }
     for base in bases(code, child) {
         if code[base].words[3] == "trait" { continue }
         if parent == "object" || std.text.eq_ignore_ascii_case(code[base].words[1], parent) { return true }
+        if parent == "iterable" || parent == "Traversable" {
+            for i in class_members(code, base, code[base].target) {
+                if code[i].words[0] == "implements" && std.text.eq_ignore_ascii_case(code[i].words[2], "Traversable") { return true }
+            }
+        }
     }
     false
 }
 
-priv fn compatible(code: Vec<Instruction>, impl: Vec<str>, spec: Vec<str>) -> bool {
+priv fn scoped_hint(w: Vec<str>, hint: str) -> str {
+    if hint == "self" { return w[1].split("::")[0].clone() }
+    if hint == "?self" { return "?${w[1].split("::")[0]}" }
+    hint.clone()
+}
+
+priv fn compatible(code: Vec<Instruction>, impl: Vec<str>, spec: Vec<str>, from_trait: bool) -> bool {
     if !variadic(impl) && (impl.len() < spec.len() || variadic(spec)) { return false }
-    if (!spec[3].is_empty() && impl[3].is_empty()) || !subtype(code, impl[3], spec[3]) { return false }
+    let scope = if from_trait { impl.clone() } else { spec.clone() }
+    if (!spec[3].is_empty() && impl[3].is_empty()) || !subtype(code, scoped_hint(impl, impl[3]), scoped_hint(scope, spec[3])) { return false }
     let size = if impl.len() > spec.len() { impl.len() } else { spec.len() }
     for i in 0..(size-4)/3 {
         let j = parameter_index(impl, i)
         let k = parameter_index(spec, i)
         if impl[j+1].is_empty() && (k >= spec.len() || !spec[k+1].is_empty()) { return false }
         if k < spec.len() && spec[k].starts_with("&") != impl[j].starts_with("&") { return false }
-        if k < spec.len() && !subtype(code, spec[k+2], impl[j+2]) { return false }
+        if k < spec.len() && !subtype(code, scoped_hint(scope, spec[k+2]), scoped_hint(impl, impl[j+2])) { return false }
     }
     true
 }
@@ -98,14 +123,37 @@ priv fn implementation(code: Vec<Instruction>, owner: str, name: str) -> u64 {
 }
 
 priv fn contract_error(code: Vec<Instruction>, spec: Vec<str>, impl: Vec<str>, origin: str, from_trait: bool) -> str {
-    if spec[0] == "abstract_static" && impl[0] != "static_method" { return "Cannot make static method ${spec[1]}() non static in class ${impl[1].split("::")[0]}" }
-    if spec[0] == "abstract_method" && impl[0] == "static_method" { return "Cannot make non static method ${spec[1]}() static in class ${impl[1].split("::")[0]}" }
+    let was_static = spec[0] == "abstract_static" || spec[0] == "static_method"
+    let now_static = impl[0] == "abstract_static" || impl[0] == "static_method"
+    if was_static && !now_static { return "Cannot make static method ${spec[1]}() non static in class ${impl[1].split("::")[0]}" }
+    if !was_static && now_static { return "Cannot make non static method ${spec[1]}() static in class ${impl[1].split("::")[0]}" }
+    if concrete(spec[0]) && std.text.eq_ignore_ascii_case(spec[1].split("::")[1], "__construct") { return "" }
     // PHP checks a trait requirement's signature but permits a private implementation.
     if !from_trait && spec[2] != impl[2] && (spec[2] == "public" || impl[2] == "private") {
         let suffix = if spec[2] == "protected" { " or weaker" } else { "" }
         return "Access level to ${impl[1]}() must be ${spec[2]} (as in class $origin)$suffix"
     }
-    if !compatible(code, impl, spec) { return "Declaration of ${signature(impl)} must be compatible with ${signature(spec)}" }
+    if !compatible(code, impl, spec, from_trait) { return "Declaration of ${signature(impl)} must be compatible with ${signature(spec)}" }
+    ""
+}
+
+priv fn property_contract(code: Vec<Instruction>, child: Vec<str>, parent: Vec<str>) -> str {
+    for a in 0..(child.len()-4)/4 {
+        let i = 4+4*a
+        for b in 0..(parent.len()-4)/4 {
+            let j = 4+4*b
+            if parent[j+1] == "private" || child[i] != parent[j] { continue }
+            let name = "${child[1]}::$$${child[i]}"
+            if child[i+1] != parent[j+1] && (parent[j+1] == "public" || child[i+1] == "private") {
+                let suffix = if parent[j+1] == "protected" { " or weaker" } else { "" }
+                return "Access level to $name must be ${parent[j+1]} (as in class ${parent[1]})$suffix"
+            }
+            if !subtype(code, child[i+2], parent[j+2]) || !subtype(code, parent[j+2], child[i+2]) || child[i+2].is_empty() != parent[j+2].is_empty() {
+                if parent[j+2].is_empty() { return "Type of $name must be omitted to match the parent definition in class ${parent[1]}" }
+                return "Type of $name must be ${parent[j+2]} (as in class ${parent[1]})"
+            }
+        }
+    }
     ""
 }
 
@@ -118,6 +166,7 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
         if i != at && w[0] != "implements" && w[0] != "use" { continue }
         if w[2].is_empty() || (i == at && (w[2] == "stdClass" || !exception_type(w[2]).is_empty())) { continue }
         if w[0] == "implements" && std.text.eq_ignore_ascii_case(w[2], "Stringable") { continue }
+        if w[0] == "implements" && (kind == "abstract" || kind == "interface") && std.text.eq_ignore_ascii_case(w[2], "Traversable") { continue }
         let base = class_at(code, w[2])
         if base == code.len() {
             let label = if i == at { "Class" } else if w[0] == "use" { "Trait" } else { "Interface" }
@@ -130,14 +179,30 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
         if w[0] == "implements" && other != "interface" { out.fatal = "Fatal error: $owner cannot implement ${w[2]} - it is not an interface"; return }
         if w[0] == "use" && base >= at { out.unsupported = true; return }
     }
-    if kind == "interface" || kind == "trait" { return }
+    if kind == "trait" { return }
+    let own = class_members(code, at, code[at].target)
     let missing: Vec<str> = []
     let names = ""
     for base in bases(code, owner) {
         let origin = code[base].words[1]
         let from_trait = code[base].words[3] == "trait"
+        if base != at && !from_trait {
+            let error = property_contract(code, code[at].words, code[base].words)
+            if !error.is_empty() { out.fatal = "Fatal error: $error"; return }
+        }
         for i in class_members(code, base, code[base].target) {
             let w = code[i].words
+            if base != at && !from_trait && (concrete(w[0]) || w[0] == "abstract_method" || w[0] == "abstract_static") && w[2] != "private" {
+                let full = "$owner::${w[1].split("::")[1]}"
+                for j in own {
+                    let impl = code[j].words
+                    if !concrete(impl[0]) && impl[0] != "abstract_method" && impl[0] != "abstract_static" { continue }
+                    if !std.text.eq_ignore_ascii_case(impl[1], full) { continue }
+                    let error = contract_error(code, w, impl, origin, false)
+                    if !error.is_empty() { out.line = code[j].line; out.fatal = "Fatal error: $error"; return }
+                }
+            }
+            if kind == "interface" { continue }
             if w[0] == "implements" && std.text.eq_ignore_ascii_case(w[2], "Stringable") && !missing.contains("__tostring") && implementation(code, owner, "__toString") == code.len() {
                 if !missing.is_empty() { names.push(", ") }
                 names.push("Stringable::__toString")

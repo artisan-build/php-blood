@@ -27,6 +27,35 @@ def dispatch():
     print(f'{count} dispatch comparisons passed')
 
 
+def intersections():
+    prelude = b'''<?php interface A{} interface B{} class Both implements A,B{}
+        class Left implements A{} class Right implements B{} class Other{} '''
+    for hint in ['A&B', '(A&B)|null', 'Other|(B&A)', '(A&B)|int']:
+        compare_source(hint, prelude + f'''
+            function take({hint} $v){{return $v;}} function give($v): {hint} {{return $v;}}
+            class Box{{public {hint} $x;}} $b=new Box;
+            foreach([new Both,new Left,new Right,new Other,null,'12'] as $v){{
+                try{{var_dump(take($v)===$v);}}catch(TypeError $e){{echo $e->getMessage();}}
+                try{{var_dump(give($v)===$v);}}catch(TypeError $e){{echo $e->getMessage();}}
+                try{{$b->x=$v;var_dump($b->x===$v);}}catch(TypeError $e){{echo $e->getMessage();}}
+            }}'''.encode())
+    compare_source('intersection followed by reference', prelude + b'''
+        function replace(A&B &$x){$x=new Left;} $x=new Both;replace($x);echo $x::class;''', b'Left')
+    compare_source('invariant spelling and private redeclaration', prelude + b'''
+        class P{public A&B $x;private A $y;function __construct(int $x){}}
+        class Q extends P{public B&A $x;public B $y;function __construct(string $x){}}
+        $q=new Q('x');$q->x=new Both;echo $q->x::class;''', b'Both')
+    for name, body in {
+        'property widening': 'class P{public A&B $x;}class Q extends P{public A $x;}',
+        'property narrowing': 'class P{public A $x;}class Q extends P{public A&B $x;}',
+        'parameter narrowing': 'class P{function f(A $x){}}class Q extends P{function f(A&B $x){}}',
+        'return widening': 'class P{function f(): A&B{}}class Q extends P{function f(): A{}}',
+        'interface widening': 'interface P{function f(): A&B;}interface Q extends P{function f(): A;}',
+        'extra DNF arm': 'class P{function f(): (A&B)|null{}}class Q extends P{function f(): (A&B)|Other|null{}}',
+    }.items():
+        diagnostics(name, prelude + body.encode(), 255)
+
+
 def composition():
     cases = product(['interface', 'abstract class', 'trait'], ['public', 'protected', 'private'],
                     ['', 'static'], ['', 'static'], ['int', 'string'])
@@ -198,6 +227,7 @@ if __name__ == '__main__':
     diagnostics('NaN object conversion', b'<?php var_dump((object)NAN);')
     lifetime()
     magic()
+    intersections()
     composition()
     dispatch()
     compare_source('inherited static factories and constants', b'''<?php

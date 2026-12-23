@@ -134,6 +134,17 @@ named_params/__invoke named_params/basic named_params/cannot_pass_by_ref named_p
 named_params/duplicate_param named_params/func_get_args named_params/reserved
 named_params/unpack_and_named_1 named_params/variadic
 anon/002 anon/009 anon/010 anon/012 anon/013 anon/014 anon/015 anon/016 exceptions/bug73338
+nullable_types/contravariant_nullable_param_succeeds nullable_types/covariant_nullable_return_succeds
+nullable_types/invariant_param_and_return_succeeds
+type_declarations/intersection_types/added_interface_intersection_type
+type_declarations/intersection_types/parsing_comment type_declarations/intersection_types/redundant_types/inheritence
+type_declarations/intersection_types/variance/valid2 type_declarations/intersection_types/variance/valid3
+type_declarations/intersection_types/variance/valid4 type_declarations/intersection_types/variance/valid5
+type_declarations/intersection_types/variance/valid6 type_declarations/intersection_types/variance/valid7
+type_declarations/intersection_types/variance/valid8 type_declarations/dnf_types/redundant_types/inheritence
+type_declarations/dnf_types/variance/valid2 type_declarations/dnf_types/variance/valid4
+type_declarations/dnf_types/variance/valid5 type_declarations/dnf_types/variance/valid6
+type_declarations/dnf_types/variance/valid7 type_declarations/dnf_types/variance/valid8
 '''.split()
 
 
@@ -288,6 +299,9 @@ if __name__ == '__main__':
     group.add_argument('--survey-args', dest='survey', action='store_const', const='arg_unpack')
     group.add_argument('--survey-named', dest='survey', action='store_const', const='named_params')
     group.add_argument('--survey-anon', dest='survey', action='store_const', const='anon')
+    group.add_argument('--survey-intersections', dest='survey', action='store_const', const='type_declarations/intersection_types')
+    group.add_argument('--survey-dnf', dest='survey', action='store_const', const='type_declarations/dnf_types')
+    group.add_argument('--survey-nullable', dest='survey', action='store_const', const='nullable_types')
     group.add_argument('--survey-constants', dest='survey', action='store_const', const='constants')
     group.add_argument('--survey-indirect', dest='survey', action='store_const', const='indirect_function_call')
     group.add_argument('--survey-variadic', dest='survey', action='store_const', const='variadic')
