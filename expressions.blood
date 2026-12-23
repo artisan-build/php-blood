@@ -346,7 +346,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         expect(mut p, "(")?
         expect(mut p, ")")?
         emit(mut p, line, ["called_class", dst.clone()])
-    } else if array_total(peek(p)) || array_window(peek(p)) {
+    } else if array_total(peek(p)) || array_window(peek(p)) || peek(p) == "array_column" {
         lookup_arguments(mut p, line, dst)?
     } else if peek(p) == "constant" || peek(p) == "defined" || peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
         peek(p) == "chr" || peek(p) == "ord" || peek(p) == "bin2hex" || peek(p) == "str_increment" || peek(p) == "str_decrement" ||
@@ -448,10 +448,12 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
     expect(mut p, "(")?
     let named = named_lookup(p)
     let direct = !named && (op == "array_key_exists" || op == "in_array")
-    let call: Vec<str> = [if named { "named_lookup" } else { op.clone() }, dst.clone()]
-    if named { call.push(op.clone()) }
+    let tagged = named && op != "array_column"
+    let call: Vec<str> = [if tagged { "named_lookup" } else { op.clone() }, dst.clone()]
+    if tagged { call.push(op.clone()) }
     let base = call.len()
     let labels: Vec<str> = if counting(op) { ["value", "mode"] }
+        else if op == "array_column" { ["array", "column_key", "index_key"] }
         else if array_window(op) { window_labels(op) }
         else if array_total(op) { ["array"] }
         else if op == "array_key_exists" || op == "key_exists" { ["key", "array"] } else { ["needle", "haystack", "strict"] }
@@ -474,12 +476,16 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             call.reserve(index+1-call.len())
             while call.len() <= index { call.push("") }
         }
-        if !direct && peek(p) == "," {
+        if op == "array_column" || (!direct && peek(p) == ",") {
             let saved = temporary(mut p)
             emit(mut p, line, ["copy", saved.clone(), move arg])
             call[index] = move saved
         } else { call[index] = evaluated_operand(mut p, line, move arg) }
         if !accept(mut p, ",") { expect(mut p, ")")?; break }
+    }
+    if op == "array_column" {
+        column_loop(mut p, line, move call)
+        return
     }
     for i in base..call.len() {
         if call[i].is_empty() && !counting(op) && !array_window(op) {
