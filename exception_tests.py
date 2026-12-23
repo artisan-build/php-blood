@@ -134,6 +134,11 @@ if __name__ == '__main__':
     for body in ['function f(){break;}', 'while(false){try{}finally{continue;}}',
                  'while(false){try{}finally{while(false){break 2;}}}']:
         diagnostics(body, ('<?php echo 1;\n'+body).encode(), 255)
+    compare_source('Error has a live line but only Exception declares a default', b'''<?php
+        foreach ([new Error, new Exception, new ErrorException] as $e) {
+            $r=new ReflectionObject($e); $p=$r->getProperty('line');
+            var_dump($p->class,$p->hasDefaultValue(),$p->getValue($e),$r->getDefaultProperties());
+        }''')
     compare_source('for lists keep references and skip unused reads', b'''<?php
         for($x,$i=&$a,$i=1;false,$i<4;$i++,$y){if($a==2)continue (0x1);echo $a;}''', b'13')
     compare_source('break stays inside finally', b'<?php try{echo 1;}finally{while(true){break;}echo 2;}', b'12')

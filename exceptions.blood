@@ -82,15 +82,25 @@ priv fn binary_text(v: Value) -> str {
     ""
 }
 
+priv fn throwable_field(owner: str, name: str) -> Field {
+    let access = match name { "string" | "previous" | "trace" => "private", _ => "protected" }
+    let hint = match name {
+        "string" | "file" => "string", "line" | "severity" => "int",
+        "previous" => "?Throwable", "trace" => "array", _ => "",
+    }
+    Field { name: name.clone(), owner: if name == "severity" { "ErrorException" } else { owner.clone() }, access, hint, setter: "", locked: false, hooks: no_hooks() }
+}
+
 priv fn exception_fields(mut h: Heap, id: u64, code: Vec<Instruction>, line: u64) {
     let owner = if inherits(h.tables[id], "Exception") { "Exception" } else { "Error" }
     let trace = trace_array(mut h, code, 0, 0)
     let names: Vec<str> = ["message", "code", "previous", "line", "file", "trace", "severity"]
     let defaults: Vec<Value> = [.Binary([]), .Int(0), .Null, .Int(line.to_i64()), .Binary(std.bytes.of_str("Standard input code")), .Array(trace), .Int(1)]
     for i in 0..names.len() {
-        let access = if i == 2 || i == 5 { "private" } else { "protected" }
-        add_field(mut h, id, Field { name: names[i].clone(), owner: owner.clone(), access, hint: "", locked: false, setter: "", hooks: no_hooks() }, defaults[i].clone())
+        if names[i] == "severity" && !inherits(h.tables[id], "ErrorException") { continue }
+        add_field(mut h, id, throwable_field(owner, names[i]), defaults[i].clone())
     }
+    add_field(mut h, id, throwable_field(owner, "string"), .Binary([]))
 }
 
 priv fn detail(h: Heap, id: u64, index: u64) -> Value {

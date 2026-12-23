@@ -684,8 +684,10 @@ if __name__ == '__main__':
         compare_source('output '+case, *fixture_parts(output / (case+'.phpt')))
     reflection = root.parents[1] / 'ext/reflection/tests'
     for case in ['double_construct', 'getName_basic', 'getConstants_basic', 'getConstructor_basic',
-                 'isInstance_basic', 'isInstantiable_basic', 'isInstantiable_variation', 'isSubclassOf_basic']:
+                 'isInstance_basic', 'isInstantiable_basic', 'isInstantiable_variation', 'isSubclassOf_basic',
+                 'isInternal_basic', 'isUserDefined_basic']:
         compare_source('ReflectionObject '+case, *fixture_parts(reflection / ('ReflectionObject_'+case+'.phpt')))
+    compare_source('ReflectionProperty double construct', *fixture_parts(reflection / 'ReflectionProperty_double_construct.phpt'))
     for case in ['closures_002', 'closures_003', 'closures_004', 'parameters_001']:
         compare_source('reflection '+case, *fixture_parts(reflection / (case+'.phpt')))
     for case in ['getPosition_basic', 'isVariadic_basic', 'invalidMethodInConstructor',
