@@ -1104,6 +1104,18 @@ if __name__ == '__main__':
         class B extends A{use Nested;} class C{use Foo,Foo;}
         foreach(['A','B','C'] as $name){$r=new ReflectionClass($name);
             var_dump($r->getTraitNames(),$r->getTraits(),$r->getTraitAliases());}''')
+    compare_source('constant value queries resolve unrelated initializers, metadata stays lazy', b'''<?php
+        class D{const Good=[1];const Bad=UNDEFINED_NAME;}
+        $r=new ReflectionClass(D::class);
+        var_dump($r->hasConstant('Good'),$r->getReflectionConstant('Good')->getValue());
+        try{$r->getConstant('Good');}catch(Error $e){echo $e->getMessage();}
+        try{$r->getConstants(0);}catch(Error $e){echo $e->getMessage();}''')
+    compare_source('constant reflection keeps declaring class and filters by any matching bit', b'''<?php
+        class A{private const H=1;final protected const int X=2;}
+        class B extends A{public const Y=3;}
+        $r=new ReflectionClass('B');$c=new ReflectionClassConstant(new B, 'X');
+        var_dump($r->getConstants(33),$r->hasConstant('H'),$c->class,$c->getModifiers(),
+            $c->isFinal(),$c->isProtected(),$c->hasType(),$c->getValue());''')
     compare_source('reflection distinguishes implicit and explicit abstraction', b'''<?php
         interface EmptyContract{} interface Contract{function f();}
         trait T{abstract private function f();} abstract class A{} final readonly class B{}

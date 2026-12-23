@@ -665,7 +665,10 @@ if __name__ == '__main__':
         compare_source('output '+case, *fixture_parts(output / (case+'.phpt')))
     reflection = root.parents[1] / 'ext/reflection/tests'
     compare_source('reflection traits003', *fixture_parts(reflection / 'traits003.phpt'))
+    compare_source('reflection enum case', *fixture_parts(reflection / 'ReflectionClassConstant_isEnumCase.phpt'))
     for case in ['getName_basic', 'getNamespaceName', 'getModifiers_basic', 'isEnum', 'isAbstract_basic',
+                 'hasConstant_001', 'hasConstant_002', 'hasConstant_basic', 'getConstants_basic',
+                 'getConstant_typed', 'getReflectionConstant',
                  'isInternal_basic', 'isUserDefined_basic', 'isFinal_basic', 'isInterface_basic', 'isAnonymous',
                  'isInstantiable_basic', 'isInstantiable_variation', 'isInstance_basic', 'isCloneable_002']:
         compare_source('ReflectionClass '+case, *fixture_parts(reflection / ('ReflectionClass_'+case+'.phpt')))

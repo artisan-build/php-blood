@@ -1,14 +1,22 @@
 namespace php_blood
 
 priv fn class_reflector(mut h: Heap, move name: Value) -> Value {
+    reflector(mut h, "ReflectionClass", move name, "")
+}
+
+priv fn reflector(mut h: Heap, kind: str, move name: Value, owner: str) -> Value {
     let id = allocate(mut h)
     let number = handle(mut h)
     h.tables[id].handle = number
-    h.tables[id].lineage.push("ReflectionClass")
+    h.tables[id].lineage.push(kind.clone())
     h.tables[id].interfaces.push("Reflector")
     h.tables[id].interfaces.push("Stringable")
-    let field = Field { name: "name", owner: "ReflectionClass", access: "public", hint: "string", setter: "", locked: false, hooks: no_hooks() }
-    add_field(mut h, id, move field, move name)
+    let field = Field { name: "name", owner: kind.clone(), access: "public", hint: "string", setter: "", locked: false, hooks: no_hooks() }
+    add_field(mut h, id, field.clone(), move name)
+    if kind == "ReflectionClassConstant" {
+        field.name = "class"
+        add_field(mut h, id, move field, .Binary(std.bytes.of_str(owner)))
+    }
     .Object(id)
 }
 
@@ -131,25 +139,44 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
 priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
     let receiver = h.vars[variable(w[3])]
     let .Object(id) = h.cells[receiver].value else { return false }
-    if h.tables[id].lineage[0] != "ReflectionClass" { return false }
+    let kind = h.tables[id].lineage[0].clone()
+    if kind != "ReflectionClass" && kind != "ReflectionClassConstant" { return false }
     let method = std.text.ascii_lower_str(w[1])
     let actual: Vec<Value> = []
     let result = Value.Null
     let label = if method == "newinstance" { "newInstance" } else if method == "isinstance" { "isInstance" } else { "__construct" }
-    if method == "__construct" || method == "isinstance" {
-        if w.len() != 5 { out.fatal = "ArgumentCountError: ReflectionClass::$label() expects exactly 1 argument, ${w.len()-4} given" }
+    let constant = match method {
+        "getconstants" => "getConstants", "getconstant" => "getConstant", "hasconstant" => "hasConstant",
+        "getreflectionconstants" => "getReflectionConstants", "getreflectionconstant" => "getReflectionConstant", _ => "",
+    }
+    let member = kind == "ReflectionClassConstant"
+    if member && method != "__construct" {
+        if w.len() != 4 { out.unsupported = true; return true }
+        let owner = binary_text(detail(h, id, 1))
+        let name = binary_text(detail(h, id, 0))
+        label = "getValue"
+        result = constant_metadata(mut h, code, owner, name, method, mut out)
+    } else if !constant.is_empty() {
+        label = constant.clone()
+        let owner = binary_text(detail(h, id, 0))
+        for i in 4..w.len() { actual.push(read_value(h, w[i], mut out)) }
+        result = reflected_constants(mut h, code, owner, label, mut actual, mut out)
+    } else if method == "__construct" || method == "isinstance" {
+        if member && w.len() != 6 { out.fatal = "ArgumentCountError: $kind::$label() expects exactly 2 arguments, ${w.len()-4} given" }
+        if !member && w.len() != 5 { out.fatal = "ArgumentCountError: $kind::$label() expects exactly 1 argument, ${w.len()-4} given" }
         for i in 4..w.len() { actual.push(read_value(h, w[i], mut out)) }
         if out.fatal.is_empty() && method == "isinstance" {
             if actual[0] is .Object(obj) { result = .Bool(inherits(h.tables[obj], binary_text(detail(h, id, 0)))) }
             else { out.fatal = "TypeError: ReflectionClass::isInstance(): Argument #1 ($$object) must be of type object, ${given_type(h, actual[0])} given" }
         } else if out.fatal.is_empty() {
+            let parameter = if member { "$$class" } else { "$$objectOrClass" }
             let name = if actual[0] is .Object(obj) { h.tables[obj].lineage[0].clone() } else {
                 let text = if actual[0] == Value.Null && !h.strict {
-                    diagnose(mut out, "Deprecated: ReflectionClass::__construct(): Passing null to parameter #1 ($$objectOrClass) of type object|string is deprecated")
+                    diagnose(mut out, "Deprecated: $kind::__construct(): Passing null to parameter #1 ($parameter) of type object|string is deprecated")
                     Value.Binary([])
                 } else { declared_value(mut h, actual[0], "string", h.strict, mut out) }
                 if text == Value.Undefined {
-                    out.fatal = "TypeError: ReflectionClass::__construct(): Argument #1 ($$objectOrClass) must be of type object|string, ${given_type(h, actual[0])} given"
+                    out.fatal = "TypeError: $kind::__construct(): Argument #1 ($parameter) must be of type object|string, ${given_type(h, actual[0])} given"
                     ""
                 } else {
                     actual[0] = move text
@@ -157,8 +184,26 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
                 }
             }
             let canonical = reflected_name(h, code, name)
+            if member && out.fatal.is_empty() {
+                let key = if actual[1] == Value.Null && !h.strict {
+                    diagnose(mut out, "Deprecated: ReflectionClassConstant::__construct(): Passing null to parameter #2 ($$constant) of type string is deprecated")
+                    Value.Binary([])
+                } else { declared_value(mut h, actual[1], "string", h.strict, mut out) }
+                if key == Value.Undefined { out.fatal = "TypeError: ReflectionClassConstant::__construct(): Argument #2 ($$constant) must be of type string, ${given_type(h, actual[1])} given" }
+                else { actual[1] = move key }
+            }
             if canonical.is_empty() && out.fatal.is_empty() { out.fatal = "ReflectionException: Class \"$name\" does not exist" }
-            if out.fatal.is_empty() { set_detail(mut h, id, 0, .Binary(std.bytes.of_str(canonical))) }
+            if member && out.fatal.is_empty() {
+                let key = binary_text(actual[1])
+                out.fatal = "ReflectionException: Constant $canonical::$key does not exist"
+                for entry in constant_members(h, code, canonical) {
+                    if entry.name != key { continue }
+                    out.fatal = ""
+                    set_detail(mut h, id, 0, actual[1].clone())
+                    set_detail(mut h, id, 1, .Binary(std.bytes.of_str(entry.owner)))
+                    break
+                }
+            } else if out.fatal.is_empty() { set_detail(mut h, id, 0, .Binary(std.bytes.of_str(canonical))) }
         }
     } else if w.len() == 4 {
         let owner = binary_text(detail(h, id, 0))
@@ -170,7 +215,7 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
             let cell = create(mut h, value.clone())
             append_dense(mut h, args, cell)
         }
-        internal_exception(mut h, code, label, "ReflectionClass", receiver, args, mut out)
+        internal_exception(mut h, code, label, kind, receiver, args, mut out)
     } else { write_slot(mut h, w[2], move result, mut out) }
     true
 }
