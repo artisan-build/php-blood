@@ -647,18 +647,15 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         emit(mut p, line, ["called_class", dst.clone()])
     } else if array_edit(peek(p)) || array_total(peek(p)) || window_builtin(peek(p)) || peek(p) == "array_column" || peek(p) == "range" || peek(p) == "settype" || peek(p) == "call_user_func_array" {
         lookup_arguments(mut p, line, dst)?
-    } else if peek(p) == "gettype" || peek(p) == "constant" || peek(p) == "defined" || peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
+    } else if peek(p) == "gettype" || peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
         peek(p) == "chr" || peek(p) == "ord" || peek(p) == "bin2hex" || peek(p) == "str_increment" || peek(p) == "str_decrement" ||
         peek(p) == "trait_exists" || peek(p) == "class_exists" || peek(p) == "enum_exists" || peek(p) == "interface_exists" || peek(p) == "is_callable" || peek(p) == "function_exists" ||
         array_reader(peek(p)) || type_predicate(peek(p)) || peek(p) == "get_class" || peek(p) == "get_parent_class" || peek(p) == "spl_object_id" {
         let builtin = take_token(mut p)?
-        if builtin == "constant" { builtin = "read_constant" }
         expect(mut p, "(")?
         if builtin == "is_callable" && peek(p) == "value" && p.tokens[p.cursor+1].text == ":" { p.cursor += 2 }
-        let begin = p.code.len()
         let arg = expression(mut p)?
         let call: Vec<str> = [builtin.clone(), dst.clone(), move arg]
-        if builtin == "defined" && p.scope.name.is_empty() && p.code.len() == begin+1 && p.code[begin].words[0] == "set" { call.push("literal") }
         if type_predicate(builtin) { call[0] = "type_test"; call.push(builtin.clone()) }
         if builtin == "is_callable" && accept(mut p, ",") && peek(p) != ")" {
             let input = temporary(mut p)
@@ -684,7 +681,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         consume_iterator(mut p, line, dst)?
     } else if array_lookup(peek(p)) || counting(peek(p)) {
         lookup_arguments(mut p, line, dst)?
-    } else if peek(p) == "pow" || peek(p) == "define" {
+    } else if peek(p) == "pow" {
         let op = take_token(mut p)?
         expect(mut p, "(")?
         let first = expression(mut p)?
@@ -764,7 +761,8 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
     let named = named_lookup(p, mut count, mut unpacked)
     let fields = if op == "sprintf" && !named && !unpacked { simple_fields(p, count) } else { [] }
     let direct = !named && (op == "array_key_exists" || op == "in_array" || !fields.is_empty())
-    let tagged = named && op != "clone" && op != "array_column" && op != "range" && op != "settype" && op != "var_export" && op != "call_user_func_array"
+    // The bare constant opcode describes a class declaration.
+    let tagged = op == "constant" || (named && op != "clone" && op != "array_column" && op != "range" && op != "settype" && op != "var_export" && op != "call_user_func_array")
     let call: Vec<str> = [if tagged { "named_lookup" } else { op.clone() }, dst.clone()]
     if tagged { call.push(op.clone()) }
     let base = call.len()
@@ -783,6 +781,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
     let labeled = false
     let extras: Vec<str> = []
     let start = p.cursor
+    let begin = p.code.len()
     while !accept(mut p, ")") {
         if missing_argument(mut p, start) { expect(mut p, ")")?; return }
         let index = call.len()
@@ -899,6 +898,10 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
     if op == "settype" && call.len() == 4 {
         // Run any warning handler or __toString before writing through the alias.
         emit(mut p, line, ["prepare_type", call[2].clone(), dst.clone(), call[3].clone()])
+    }
+    if op == "defined" && !named && p.scope.name.is_empty() && p.tokens[start].text != "-" && p.code.len() == begin+1 && p.code[begin].words[0] == "set" {
+        p.code.push(Instruction { words: move call, line, target: 1 })
+        return
     }
     emit(mut p, line, move call)
     // Dropped objects in a temporary input can release their handles before

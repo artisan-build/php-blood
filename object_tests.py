@@ -7,6 +7,10 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    diagnostics('ignored define flag still warns and keeps case significant', b'''<?php
+        var_dump(define("T",4,true),defined("t"),constant("T"));''', 0)
+    diagnostics('define trace retains the original third argument', b'''<?php
+        define("C::N",1,"yes");''', 255)
     compare_source('class attributes defer constructor and constant resolution', b'''<?php
         #[Attribute] class Tag {function __construct(){echo 'called';}}
         #[Tag(MISSING), Tag(value: Unknown::X), MissingTag] class A {}

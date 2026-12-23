@@ -11,6 +11,7 @@ priv fn value_conversion(op: str) -> bool {
 priv fn variadic_window(op: str) -> bool { op == "min" || op == "max" || op == "printf" || op == "sprintf" || array_set(op) }
 
 priv fn window_builtin(op: str) -> bool {
+    if op == "define" || op == "constant" || op == "defined" { return true }
     if op == "vprintf" || op == "vsprintf" { return true }
     if op == "serialize" || op == "unserialize" { return true }
     if op == "assert" || op == "fdiv" || op == "intdiv" || op == "var_export" || op == "print_r" || value_conversion(op) || replacement_call(op) || math_builtin(op) { return true }
@@ -18,6 +19,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if op == "constant" || op == "defined" { return 1 }
     if op == "addcslashes" { return 2 }
     if op == "serialize" || op == "unserialize" { return 1 }
     if math_builtin(op) { return if op == "log" { 1 } else { window_labels(op).len() } }
@@ -42,6 +44,8 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "array_merge" || op == "array_merge_recursive" { return ["arrays"] }
     if array_set(op) { return ["array", "arrays"] }
     match op {
+        "define" => ["constant_name", "value", "case_insensitive"],
+        "defined" => ["constant_name"], "constant" => ["name"],
         "version_compare" => ["version1", "version2", "operator"],
         "assert" => ["assertion", "description"],
         "fdiv" | "intdiv" => ["num1", "num2"],
@@ -160,7 +164,8 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
     let w = code[pc].words
     let pending = call.inputs.len()
     let hooks: Vec<u64> = []
-    let direct = w[0] == "implode" || ((w[0] == "min" || w[0] == "max") && w.len() == 4 && !w[2].starts_with("...") && !w[3].starts_with("..."))
+    let direct = w[0] == "implode" || (w[0] == "defined" && code[pc].target == 1) ||
+        ((w[0] == "min" || w[0] == "max") && w.len() == 4 && !w[2].starts_with("...") && !w[3].starts_with("..."))
     let result = if call.join.cursor > 0 || call.replace.active { resume_elements(mut h, mut call, mut out) }
         else { window_result(mut h, code, call.op, mut call.inputs, direct, mut pending, mut call.join, mut hooks, mut out) }
     if !hooks.is_empty() {
@@ -299,6 +304,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let hint = match label {
+            "constant_name" | "name" => "string",
             "version1" | "version2" => "string", "operator" => "?string",
             "data" => "string", "options" => "array",
             "num1" | "num2" => if op == "intdiv" { "int" } else { "float" }, "base" => "int",
@@ -310,7 +316,11 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             pending = i
             return .Null
         }
-        let value = if raw == Value.Null && !h.strict && (hint == "int" || hint == "bool" || hint == "string" || hint == "float") {
+        // The direct defined() opcode stringifies a numeric literal even
+        // under strict_types. A variable still goes through the signature.
+        let value = if op == "defined" && direct && (raw is .Int(_) || raw is .Double(_)) {
+            convert(mut h, raw, "string", mut out)
+        } else if raw == Value.Null && !h.strict && (hint == "int" || hint == "bool" || hint == "string" || hint == "float") {
             diagnose(mut out, "Deprecated: $op(): Passing null to parameter $parameter of type $hint is deprecated")
             if hint == "int" { Value.Int(0) } else if hint == "float" { Value.Double(0) } else if hint == "string" { Value.Binary([]) } else { Value.Bool(false) }
         } else { declared_value(mut h, raw, hint, h.strict, mut out) }
@@ -318,6 +328,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             out.fatal = "TypeError: $op(): Argument $parameter must be of type $hint, ${given_type(h, raw)} given"
             return .Null
         }
+        // A bool parameter converts into a local. The trace keeps its input.
+        if op == "define" && i == 2 { return register_constant(mut h, binary_text(args[0]), args[1], value == Value.Bool(true), [], mut out) }
         // intdiv converts into locals, leaving both original trace arguments intact.
         if op == "intdiv" && value is .Int(n) {
             if i == 0 { dividend = n; continue }
@@ -333,6 +345,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         return .Null
     }
+    if op == "define" { return register_constant(mut h, binary_text(args[0]), args[1], false, [], mut out) }
+    if op == "constant" || op == "defined" { return constant_call(mut h, code, op, binary_text(args[0]), direct, mut out) }
     if op == "unserialize" { return unserialize_value(mut h, code, args, mut hooks, mut out) }
     if op == "fdiv" { return .Double((as_float(args[0])/as_float(args[1])).to_bits()) }
     if op == "var_export" || op == "print_r" { return .Bool(args.len() == 2 && args[1] == Value.Bool(true)) }

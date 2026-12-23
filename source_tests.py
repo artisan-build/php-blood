@@ -288,6 +288,7 @@ switch/bug71914 inheritance/bug66286 inheritance/update_consts_shadowed_private_
 exceptions/gh10695_2 match/045 try/catch_finally_001 traits/bug74922c traits/bug76539
 constants/018 constants/bug24699 constants/bug30702 constants/bug33732 constants/bug41633_1
 constants/halt_compiler/bug48930 constants/halt_compiler/halt01 constants/halt_compiler/halt_compiler1
+constants/bug42820 constants/constants_003 constants/constants_009 constants/defined_fn_no_ns_fallback
 constants/bug41633_4 constants/bug44827 constants/bug49472 constants/bug51791 constants/bug69676
 constants/bug69676_2 constants/bug69676_3 constants/bug76754 constants/constants_005 constants/constants_007
 constants/final_constants/final_const10 constants/final_constants/final_const4 constants/final_constants/final_const7
@@ -1018,6 +1019,17 @@ if __name__ == '__main__':
         try { needs(1); } catch (ArgumentCountError $e) { echo $e->getMessage(); }
         try { call_user_func('needs'); } catch (TypeError $e) { echo $e->getMessage(); }''')
 
+    compare_source('only a direct numeric literal bypasses strict defined checks', b'''<?php
+        declare(strict_types=1); define("1",42); $n=1;
+        var_dump(defined(1));
+        try {defined($n);} catch(TypeError $e) {echo $e->getMessage();}''')
+    compare_source('named constant calls convert Stringable names once', b'''<?php
+        class N {function __toString(){echo "s"; return "N";}}
+        $n=new N; define(value:22,constant_name:$n);
+        var_dump(constant(name:$n),defined(constant_name:$n));''')
+    compare_source('constant calls through first-class and array callbacks', b'''<?php
+        call_user_func_array("define",["X",2]); $f=constant(...); $g=defined(...);
+        var_dump($f("X"),$g("X"),array_map("constant",["X"]));''')
     compare_source('a constant drops references but retains object identity', b'''<?php
         $n = 1; $o = new stdClass; $o->n =& $n;
         define('PAIR', [&$n, $o]); $n = 9;
