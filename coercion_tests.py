@@ -176,6 +176,11 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    diagnostics('binary floats preserve negative zero and round at single precision', b'''<?php
+        var_dump(bin2hex(pack('GE',-0.0,-0.0)),unpack('Gsingle/Ewide',pack('GE',16777217,16777217)));''')
+    diagnostics('runtime hex checks length before digits and accepts computed arguments', b'''<?php
+        $f=hex2bin(...);$a='0';var_dump($f(string:$a.'f'),hex2bin('z'),hex2bin('zz'));
+        if(false)hex2bin('bad');''')
     diagnostics('binary fields distinguish byte order, signed reads and repeated keys', br'''<?php
         $s=pack('nVJ',0x1234,0x89abcdef,-2);
         var_dump(bin2hex($s),unpack('nshort/Vword/Jwide',$s),unpack('C/C',$s,1),

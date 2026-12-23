@@ -11,10 +11,14 @@ priv fn binary_field(format: Vec<u8>, mut i: u64) -> BinaryField {
         else if i < format.len() && std.text.is_ascii_digit(format[i]) { format_number(format, mut i) } else { 1 }
     let width: u64 = match kind {
         'c' | 'C' => 1, 's' | 'S' | 'n' | 'v' => 2,
-        'i' | 'I' | 'l' | 'L' | 'N' | 'V' => 4,
-        'q' | 'Q' | 'J' | 'P' => 8, _ => 0,
+        'i' | 'I' | 'l' | 'L' | 'N' | 'V' | 'f' | 'g' | 'G' => 4,
+        'q' | 'Q' | 'J' | 'P' | 'd' | 'e' | 'E' => 8, _ => 0,
     }
-    BinaryField { kind, count, rest, width, big: kind == 'n' || kind == 'N' || kind == 'J' }
+    BinaryField { kind, count, rest, width, big: kind == 'n' || kind == 'N' || kind == 'J' || kind == 'G' || kind == 'E' }
+}
+
+priv fn packed_float(k: u8) -> bool {
+    k == 'f' || k == 'd' || k == 'g' || k == 'G' || k == 'e' || k == 'E'
 }
 
 priv fn pack_bytes(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
@@ -41,7 +45,7 @@ priv fn pack_bytes(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
         }
         let hex = k == 'H' || k == 'h'
         if field.width == 0 && !hex && k != 'a' && k != 'A' && k != 'Z' {
-            if k == 'f' || k == 'd' || k == 'g' || k == 'G' || k == 'e' || k == 'E' || k >= 128 { out.unsupported = true }
+            if k >= 128 { out.unsupported = true }
             else { out.fatal = "ValueError: Type $label: unknown format code" }
             return .Null
         }
@@ -53,11 +57,17 @@ priv fn pack_bytes(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
         if field.width != 0 {
             if bytes.len()+count*field.width > 1048576 { out.unsupported = true; return .Null }
             for _ in 0..count {
-                let .Int(n) = convert(mut h, args[arg], "int", mut out) else { assert false; return .Null }
+                let bits = if packed_float(k) {
+                    let .Double(raw) = convert(mut h, args[arg], "float", mut out) else { assert false; return .Null }
+                    if field.width == 4 { std.f64.from_bits(raw).to_f32().to_bits().to_u64() } else { raw }
+                } else {
+                    let .Int(n) = convert(mut h, args[arg], "int", mut out) else { assert false; return .Null }
+                    unsigned_bits(n)
+                }
                 arg += 1
                 for j in 0..field.width {
                     let index = if field.big { field.width-1-j } else { j }
-                    bytes.push(((n >> (index*8).to_i64()) & 255).to_u8())
+                    bytes.push(((bits >> (index*8)) & 255).to_u8())
                 }
             }
             continue
@@ -95,12 +105,17 @@ priv fn unpack_number(text: Vec<u8>, at: u64, field: BinaryField) -> Value {
     let k = field.kind
     let signed = field.width == 8 || k == 'c' || k == 's' || k == 'i' || k == 'l'
     let high = if field.big { at } else { at+field.width-1 }
-    let n: i64 = if signed && text[high] >= 128 { -1 } else { 0 }
+    let bits: u64 = 0
     for j in 0..field.width {
         let index = if field.big { at+j } else { high-j }
-        n = n*256+text[index].to_i64()
+        bits = (bits << 8) | text[index].to_u64()
     }
-    .Int(n)
+    if packed_float(k) { return .Double(if field.width == 4 { std.f32.from_bits(bits.to_u32()).to_f64().to_bits() } else { bits }) }
+    if signed && text[high] >= 128 {
+        let mask = if field.width == 8 { std.u64.MAX } else { (1 << (field.width*8))-1 }
+        return .Int(-1-(mask-bits).to_i64())
+    }
+    .Int(bits.to_i64())
 }
 
 priv fn unpack_string(text: Vec<u8>, at: u64, count: u64, k: u8) -> Value {
@@ -161,7 +176,7 @@ priv fn unpack_bytes(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
         let hex = k == 'H' || k == 'h'
         let string = hex || k == 'a' || k == 'A' || k == 'Z'
         if !string && field.width == 0 && k != 'x' {
-            if k == 'f' || k == 'd' || k == 'g' || k == 'G' || k == 'e' || k == 'E' || k >= 128 { out.unsupported = true }
+            if k >= 128 { out.unsupported = true }
             else { out.fatal = "ValueError: Invalid format type $label" }
             return .Null
         }

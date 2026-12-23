@@ -681,6 +681,7 @@ if __name__ == '__main__':
         strings/htmlspecialchars_decode_variation3 strings/htmlspecialchars_decode_variation7
         strings/html_entity_decode1 strings/html_entity_decode_html4
         strings/pack_arrays general_functions/var_export_basic1
+        strings/pack_float strings/hex2bin_basic
         strings/get_html_translation_table_basic1 strings/get_html_translation_table_basic3
         strings/get_html_translation_table_basic7 strings/get_html_translation_table_basic8
         math/intdiv math/floorceil math/log math/fdiv math/fpow

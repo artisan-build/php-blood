@@ -2,7 +2,7 @@ namespace php_blood
 
 priv fn byte_transform(op: str) -> bool {
     op == "str_split" || op == "chunk_split" || op == "strrev" || op == "str_repeat" || op == "str_pad" || trimming(op) ||
-        op == "lcfirst" || op == "ucfirst" || op == "ucwords" || op == "str_rot13" ||
+        op == "hex2bin" || op == "lcfirst" || op == "ucfirst" || op == "ucwords" || op == "str_rot13" ||
         op == "addslashes" || op == "addcslashes" || op == "stripslashes" || op == "stripcslashes" || op == "quotemeta"
 }
 
@@ -35,6 +35,24 @@ priv fn character_mask(op: str, chars: Vec<u8>, mut out: Output) -> Vec<bool> {
 
 priv fn transform_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(text) = args[0] else { assert false; return .Null }
+    if op == "hex2bin" {
+        if text.len()%2 != 0 {
+            diagnose(mut out, "Warning: hex2bin(): Hexadecimal input string must have an even length")
+            return .Bool(false)
+        }
+        let decoded: Vec<u8> = []
+        decoded.reserve(text.len()/2)
+        for i in 0..text.len()/2 {
+            let high = hex_value(text[2*i])
+            let low = hex_value(text[2*i+1])
+            if high == 16 || low == 16 {
+                diagnose(mut out, "Warning: hex2bin(): Input string must be hexadecimal string")
+                return .Bool(false)
+            }
+            decoded.push((high*16+low).to_u8())
+        }
+        return .Binary(move decoded)
+    }
     if op == "stripslashes" || op == "stripcslashes" { return strip_slashes(text, op == "stripcslashes") }
     if op == "addslashes" || op == "quotemeta" || op == "addcslashes" {
         if text.is_empty() { return .Binary([]) }
