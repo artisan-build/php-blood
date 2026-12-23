@@ -32,8 +32,20 @@ priv fn array_literal(mut p: Parser, line: u64, close: str) -> str fails { std.M
     while !accept(mut p, close) {
         let at = row(p)
         if accept(mut p, "...") {
+            let begin = p.code.len()
             let src = expression(mut p)?
-            emit(mut p, at, ["spread", target.clone(), move src])
+            if p.code.len() == begin+1 && p.code[begin].words[0] == "set" {
+                let kind = type_name(literal(p.code[begin].words[2]))
+                emit(mut p, at, ["declaration_error", "Only arrays and Traversables can be unpacked, $kind given"])
+            } else if p.code.len() == begin+1 && p.code[begin].words[0] == "lookup_const" {
+                let kind = std.text.ascii_lower_str(p.code[begin].words[2])
+                if kind == "true" || kind == "false" || kind == "null" {
+                    emit(mut p, at, ["declaration_error", "Only arrays and Traversables can be unpacked, $kind given"])
+                }
+            }
+            let root = temporary(mut p)
+            emit(mut p, at, ["copy", root.clone(), move src])
+            consumer_loop(mut p, at, ["spread", target.clone(), move root])
         } else {
             let dst = "$target/+"
             let src = ""
@@ -326,6 +338,8 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         }
         expect(mut p, ")")?
         emit(mut p, line, move call)
+    } else if peek(p) == "iterator_count" || peek(p) == "iterator_to_array" {
+        consume_iterator(mut p, line, dst)?
     } else if array_lookup(peek(p)) || counting(peek(p)) {
         lookup_arguments(mut p, line, dst)?
     } else if peek(p) == "define" || peek(p) == "range" || peek(p) == "str_repeat" || peek(p) == "array_fill" {

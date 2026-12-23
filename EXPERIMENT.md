@@ -335,6 +335,12 @@ The first implementation treated `++` as addition by one. That lost PHP's warnin
 
 The [diagnostic tests](coercion_tests.py) check both forms, a missing first argument, strict mode and a first-class callable. The [upstream invalid mode test](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/tests/array/count_invalid_mode.phpt) also checks that weak mode accepts both booleans. We exclude `count_basic.phpt`: the reference prints `Done` without the final newline in the literal expectation.
 
+## An iterator can count values it cannot read
+
+`iterator_count($it)` rewinds the iterator, checks `valid()` and calls `next()` until it runs out. Neither `current()` nor `key()` runs. With `iterator_to_array($it, false)`, PHP calls `current()` but still skips `key()`. An iterator that throws in `key()` can complete both operations, then throw when unpacked into `[...$it]`.
+
+Unpacking also distinguishes literal and variable inputs. `try { $a = [...42]; }` fails before any statement runs. Move 42 into `$x` and the same `try` around `[...$x]` can catch the error. The [controls](object_tests.py) check the output before the failure as well as the error itself.
+
 ## An iterator can return a value that never reaches the loop
 
 `foreach ($it as $v)` skips `key()` entirely. Add `$k =>` and PHP calls `current()` before `key()`, then assigns the loop variables. Throw from `key()` and the old `$k` and `$v` both survive. The [iterator tests](object_tests.py) distinguish this from assigning `$v` immediately after `current()` returns.
