@@ -661,6 +661,16 @@ def iterators():
 
 
 if __name__ == '__main__':
+    compare_source('export runs getters and preserves duplicate private names', br'''<?php
+        class A {private $x=2; public $y { get {echo 'read'; return 4;} }}
+        class B extends A {private $x=3; public int $missing;}
+        $a=["a\0"=>"\0'\xff\\"];
+        foreach([new B,[$a,$a],new stdClass,new ArrayObject([1,'a'=>2]),new ArrayIterator([3])] as $v)
+            var_dump(var_export(return:true,value:$v));''')
+    diagnostics('throwing export getter', b'''<?php
+        class A {public $x {get {throw new Exception;}}} var_export(new A,true);''', 255)
+    diagnostics('recursive export cuts only the back edge', b'''<?php
+        $a=[1];$a[]=&$a;var_dump(var_export($a,true));''')
     for body in ['$o?->p = 1;', '$o?->p += 1;', '$o?->p ??= 1;', '++$o?->p;', '$o?->p--;',
                  'unset($o?->p->q);', '$alias =& $o?->p;', 'function &read($o){return $o?->p;}',
                  'foreach ([1] as $o?->p) {}']:

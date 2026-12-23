@@ -592,7 +592,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
     expect(mut p, "(")?
     let named = named_lookup(p)
     let direct = !named && (op == "array_key_exists" || op == "in_array")
-    let tagged = named && op != "array_column" && op != "range" && op != "settype"
+    let tagged = named && op != "array_column" && op != "range" && op != "settype" && op != "var_export"
     let call: Vec<str> = [if tagged { "named_lookup" } else { op.clone() }, dst.clone()]
     if tagged { call.push(op.clone()) }
     let base = call.len()
@@ -646,7 +646,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             if index == base && !reference { emit(mut p, line, ["argument_error", "Error: $op(): Argument #1 ($$${labels[0]}) could not be passed by reference"]) }
             emit(mut p, line, [if reference { "ref" } else { "copy" }, saved.clone(), move arg])
             call[index] = if spread { "...$saved" } else { move saved }
-        } else if op == "array_column" || op == "range" || string_window(op) || rekeys_array(op) || (!direct && peek(p) == ",") {
+        } else if op == "array_column" || op == "range" || op == "var_export" || string_window(op) || rekeys_array(op) || (!direct && peek(p) == ",") {
             let saved = temporary(mut p)
             emit(mut p, line, ["copy", saved.clone(), move arg])
             call[index] = move saved
@@ -669,6 +669,19 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             emit(mut p, line, ["argument_error", "ArgumentCountError: $op(): Argument #${i-base+1} ($$${labels[i-base]}) not passed"])
             return
         }
+    }
+    if op == "var_export" && call.len() >= 3 && !call[2].is_empty() {
+        let input = call[2].clone()
+        let origin = p.code.len()
+        emit(mut p, line, move call)
+        let cursor = temporary(mut p)
+        let view = temporary(mut p)
+        emit(mut p, line, ["set", cursor.clone(), "i0"])
+        emit(mut p, line, ["set", view.clone(), "n"])
+        let words: Vec<str> = ["export_fields", view.clone(), input.clone(), move cursor]
+        p.code.push(Instruction { words: move words, line, target: origin })
+        emit(mut p, line, ["write_export", dst.clone(), move input, move view])
+        return
     }
     if op == "strval" && !named && call.len() == 3 {
         let text = stringify(mut p, line, call[2].clone())

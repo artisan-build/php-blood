@@ -93,6 +93,7 @@ if __name__ == '__main__':
                          'array/array_flip_variation3', 'array/array_fill_object', 'array/array_fill_variation3',
                          'array/array_push_error2', 'array/array_unshift_object',
                          'general_functions/intval_variation1', 'strings/strval',
+                         'general_functions/var_export_error2', 'general_functions/var_export_error3',
                          'math/decbin_basic', 'math/decoct_basic', 'math/dechex_basic',
                          'strings/substr', 'strings/strrchr_variation1', 'strings/strrchr_variation12',
                          'strings/implode_basic', 'strings/join_variation3', 'strings/join_variation4',

@@ -147,6 +147,7 @@ type_coercion/settype/settype_int_nan_with_error_handler type_coercion/settype/s
 type_coercion/settype/settype_null_nan_with_error_handler type_coercion/settype/settype_null_nan_with_error_handler2
 type_coercion/settype/settype_object_nan_with_error_handler type_coercion/settype/settype_object_nan_with_error_handler2
 type_coercion/settype/settype_string_nan_with_error_handler
+enum/enum-in-var-export type_coercion/nan_comp_op try/bug72188
 bug78271 nullable_types/array nullable_types/float nullable_types/int nullable_types/string
 type_declarations/default_boolean_hint_values type_declarations/scalar_float_with_integer_default_weak
 type_declarations/scalar_float_with_integer_default_strict type_declarations/scalar_weak_reference
@@ -600,6 +601,8 @@ if __name__ == '__main__':
     standard = root.parents[1] / 'ext/standard/tests'
     cases = '''
         general_functions/settype_typed_property general_functions/gettype_settype_error
+        general_functions/var_export_basic2 general_functions/var_export_basic4 general_functions/var_export_basic7
+        general_functions/var_export_bug66179 general_functions/var_export_bug71314
         strings/strval_error strings/strval_variation2
         array/array_combine
         array/array_fill array/array_fill_error array/array_fill_variation6

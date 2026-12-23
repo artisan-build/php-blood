@@ -288,8 +288,10 @@ priv fn copy_property(mut h: Heap, dst: u64, move key: Vec<u8>, c: u64) {
 
 priv fn object_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
+    let exporting = w[0] == "export_fields"
     let receiver = read_value(h, w[2], mut out)
     let .Object(id) = receiver else {
+        if exporting { return pc+1 }
         out.fatal = "TypeError: ${w[0]}(): Argument #1 ($$object) must be of type object, ${given_type(h, receiver)} given"
         builtin_error(mut h, code, pc, w[0], 2, mut out)
         return pc+1
@@ -297,6 +299,10 @@ priv fn object_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let cursor = h.vars[variable(w[3])]
     let .Int(start) = h.cells[cursor].value else { assert false; return pc+1 }
     if start == 0 {
+        if exporting {
+            let hooked = for f in h.tables[id].fields { if f.hooks.read != 0 { break true } } else { false }
+            if !hooked { return pc+1 }
+        }
         let opaque = h.tables[id].closure is .Some(_) || spl_array(h.tables[id].lineage[0])
         let raw = w[0] == "get_mangled_object_vars"
         let dst = if raw && !opaque { property_array(mut h, id) } else { allocate(mut h) }
@@ -307,7 +313,7 @@ priv fn object_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let .Array(dst) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc+1 }
     for i in start.to_u64()..h.tables[id].fields.len() {
         let c = h.tables[id].entries[i].cell
-        if c == 0 || !visible_property(h, id, i, mut out) { continue }
+        if c == 0 || (!exporting && !visible_property(h, id, i, mut out)) { continue }
         let getter = h.tables[id].fields[i].hooks.read
         if getter != 0 && !in_hook(h, id, i) {
             let owner = h.tables[id].lineage[0].clone()
@@ -315,7 +321,8 @@ priv fn object_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
             return hook_frame(mut h, code, pc, getter, receiver, owner, .Accessor(i), [], mut out)
         }
         if h.cells[c].value == Value.Undefined { continue }
-        let key = std.bytes.of_str(h.tables[id].fields[i].name)
+        // Private fields with the same spelling occupy different slots.
+        let key = std.bytes.of_str(if exporting { "$i" } else { h.tables[id].fields[i].name.clone() })
         copy_property(mut h, dst, move key, c)
     }
     pc+1
