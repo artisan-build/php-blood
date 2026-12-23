@@ -91,6 +91,7 @@ if __name__ == '__main__':
         extensions = {
             'standard': ['array/array_count_values2', 'array/array_flip', 'array/array_flip_variation2',
                          'array/array_flip_variation3', 'array/array_fill_object', 'array/array_fill_variation3',
+                         'array/array_push_error2', 'array/array_unshift_object',
                          'strings/substr', 'strings/strrchr_variation1', 'strings/strrchr_variation12',
                          'strings/implode_basic', 'strings/join_variation3', 'strings/join_variation4',
                          'strings/join_variation5', 'strings/join_variation6',
