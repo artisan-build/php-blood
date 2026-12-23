@@ -27,6 +27,15 @@ def transfers():
 
 
 if __name__ == '__main__':
+    diagnostics('chunk thresholds flush complete writes through parents', b'''<?php
+        ob_start(); ob_start(null,5); echo 'a'; ob_start(null,3); echo 'bc';
+        $before=ob_get_status(true); echo 'de'; $after=ob_get_status(true);
+        echo 'x'; ob_flush(); $manual=ob_get_status(true); ob_end_clean();
+        $pending=ob_get_clean(); $sent=ob_get_clean(); var_dump($before,$after,$manual,$pending,$sent);''')
+    diagnostics('aligned chunk capacity and negative sizes', b'''<?php
+        ob_start(null,-1); ob_start(null,4096); echo str_repeat('x',4096);
+        $status=ob_get_status(true); ob_end_clean(); ob_end_clean(); var_dump($status);''')
+    diagnostics('bad buffer size keeps the handler argument in the trace', b'<?php ob_start(null,[]);', 255)
     diagnostics('buffer status follows nested growth, flush and clean', b'''<?php
         var_dump(ob_list_handlers(),ob_get_status(true));
         ob_start(); echo str_repeat('x',16383); $before=ob_get_status();
