@@ -231,6 +231,7 @@ closures/closure_013 closures/closure_015 closures/closure_016 closures/closure_
 is_callable_trampoline_uaf
 closures/closure_write_prop temporary_cleaning/temporary_cleaning_012
 closures/closure_const_expr/default_args
+closures/closure_compare
 closures/closure_024 closures/closure_028 closures/closure_029 closures/closure_036
 closures/closure_037 closures/closure_045 closures/closure_049 closures/closure_050
 closures/closure_051 closures/closure_052 closures/closure_053 closures/closure_054
@@ -634,6 +635,10 @@ if __name__ == '__main__':
         general_functions/print_r_array_circular general_functions/print_r_object_circular
         general_functions/print_r_bools general_functions/print_r_null
         strings/str_ireplace strings/str_replace_array_refs2
+        strings/printf_basic1 strings/printf_basic2 strings/printf_basic4 strings/printf_basic5
+        strings/printf_basic9 strings/printf_error
+        strings/vprintf_basic1 strings/vprintf_basic2 strings/vprintf_basic4 strings/vprintf_basic5
+        strings/vprintf_basic8 strings/vprintf_basic9
         strings/strval_error strings/strval_variation2
         array/array_combine
         array/array_replace array/array_merge_replace_recursive_refs array/array_replace_merge_recursive_ref

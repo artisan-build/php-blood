@@ -1,0 +1,158 @@
+namespace php_blood
+
+priv fn formatting(op: str) -> bool {
+    op == "printf" || op == "sprintf" || op == "vprintf" || op == "vsprintf"
+}
+
+priv fn format_number(bytes: Vec<u8>, mut i: u64) -> u64 {
+    let n: u64 = 0
+    while i < bytes.len() && std.text.is_ascii_digit(bytes[i]) {
+        if n < 2147483647 { n = n*10+(bytes[i]-48).to_u64() }
+        i += 1
+    }
+    n
+}
+
+priv fn format_missing(vector: bool, count: u64, required: u64, mut out: Output) {
+    out.fatal = if vector { "ValueError: The arguments array must contain $required items, $count given" }
+        else { "ArgumentCountError: ${required+1} arguments are required, ${count+1} given" }
+}
+
+priv fn format_field(bytes: Vec<u8>, mut i: u64, args: Vec<Value>, mut next: u64, precision: bool, vector: bool, mut out: Output) -> i64 {
+    let label = if precision { "Precision" } else { "Width" }
+    let min: i64 = if precision { -1 } else { 0 }
+    let n = if i < bytes.len() && bytes[i] == '*' {
+        i += 1
+        if next >= args.len() { format_missing(vector, args.len(), next+1, mut out); return 0 }
+        let .Int(size) = args[next] else { out.fatal = "ValueError: $label must be an integer"; return 0 }
+        next += 1
+        size
+    } else { format_number(bytes, mut i).to_i64() }
+    if n < min || n >= 2147483647 { out.fatal = "ValueError: $label must be between $min and 2147483647" }
+    n
+}
+
+priv fn format_integer(n: i64, kind: u8, plus: bool, precise: bool) -> Vec<u8> {
+    if kind == 'c' { return [(n & 255).to_u8()] }
+    if kind == 'd' { return std.bytes.of_str(if plus && n >= 0 { "+$n" } else { "$n" }) }
+    if kind == 'u' {
+        let unsigned = if n >= 0 { n.to_u64() } else { std.u64.MAX-(-(n+1)).to_u64() }
+        return std.bytes.of_str("$unsigned")
+    }
+    // PHP suppresses the digits of binary, octal and hex with a precision.
+    if precise { return [] }
+    let op = if kind == 'o' { "decoct" } else if kind == 'b' { "decbin" } else { "dechex" }
+    let .Binary(bytes) = render_bits(op, n) else { assert false; return [] }
+    if kind == 'X' { for i in 0..bytes.len() { if bytes[i] >= 'a' { bytes[i] -= 32 } } }
+    bytes
+}
+
+priv fn format_bytes(mut h: Heap, bytes: Vec<u8>, args: Vec<Value>, vector: bool, mut out: Output) -> Vec<u8> {
+    let result = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let next: u64 = 0
+    let required: u64 = 0
+    while i < bytes.len() {
+        if result.len() >= 1048576 { out.unsupported = true; return [] }
+        let ch = bytes[i]
+        i += 1
+        if ch != '%' { result.push_byte(ch); continue }
+        if i < bytes.len() && bytes[i] == '%' { result.push_byte('%'); i += 1; continue }
+        let start = i
+        let index = format_number(bytes, mut i)
+        let positional = i > start && i < bytes.len() && bytes[i] == 36
+        if positional {
+            if index == 0 || index >= 2147483647 {
+                out.fatal = "ValueError: Argument number specifier must be greater than zero and less than 2147483647"
+                return []
+            }
+            i += 1
+        } else { i = start }
+        let pad: u8 = 32
+        let left = false
+        let plus = false
+        while i < bytes.len() {
+            if bytes[i] == '-' { left = true }
+            else if bytes[i] == '+' { plus = true }
+            else if bytes[i] == '0' || bytes[i] == ' ' { pad = bytes[i] }
+            else if bytes[i] == 39 && i+1 < bytes.len() { i += 1; pad = bytes[i] }
+            else { break }
+            i += 1
+        }
+        let width = format_field(bytes, mut i, args, mut next, false, vector, mut out)
+        if !out.fatal.is_empty() { return [] }
+        let precision: i64 = -2
+        if i < bytes.len() && bytes[i] == '.' {
+            i += 1
+            if i < bytes.len() && (std.text.is_ascii_digit(bytes[i]) || bytes[i] == '*') {
+                precision = format_field(bytes, mut i, args, mut next, true, vector, mut out)
+                if !out.fatal.is_empty() { return [] }
+            }
+        }
+        if i < bytes.len() && bytes[i] == 'l' { i += 1 }
+        let slot = if positional { index-1 } else { next += 1; next-1 }
+        if slot >= args.len() {
+            if slot+1 > required { required = slot+1 }
+            continue
+        }
+        if i == bytes.len() { out.fatal = "ValueError: Missing format specifier at end of string"; return [] }
+        let kind = bytes[i]
+        i += 1
+        if kind == '%' { result.push_byte('%'); continue }
+        if kind > 127 || kind == 0 || "eEfFgGhH".contains(std.text.from_utf8_slice([kind]) ?? "") { out.unsupported = true; return [] }
+        if precision == -1 { out.fatal = "ValueError: Precision -1 is only supported for %g, %G, %h and %H"; return [] }
+        let value = args[slot]
+        let data = if kind == 's' {
+            if value is .Object(id) && inherits(h.tables[id], "Stringable") { out.unsupported = true; return [] }
+            let .Binary(raw) = convert(mut h, value, "string", mut out) else { return [] }
+            move raw
+        } else if kind == 'd' || kind == 'u' || kind == 'x' || kind == 'X' || kind == 'b' || kind == 'o' || kind == 'c' {
+            let .Int(n) = convert(mut h, value, "int", mut out) else { return [] }
+            format_integer(n, kind, plus, precision >= 0)
+        } else {
+            let spec = std.text.from_utf8_slice([kind]) ?? ""
+            out.fatal = "ValueError: Unknown format specifier \"$spec\""
+            return []
+        }
+        if !out.fatal.is_empty() { return [] }
+        let size = if kind == 's' && precision >= 0 && precision.to_u64() < data.len() { precision.to_u64() } else { data.len() }
+        let padding = if kind != 'c' && width.to_u64() > size { width.to_u64()-size } else { 0 }
+        if result.len()+size+padding > 1048576 { out.unsupported = true; return [] }
+        let sign = !left && pad == '0' && kind == 'd' && (data[0] == '-' || data[0] == '+')
+        if sign { result.push_byte(data[0]) }
+        if !left { for _ in 0..padding { result.push_byte(pad) } }
+        for j in 0..size { if j != 0 || !sign { result.push_byte(data[j]) } }
+        if left {
+            if (kind == 'd' || kind == 'u') && pad == '0' { pad = ' ' }
+            for _ in 0..padding { result.push_byte(pad) }
+        }
+    }
+    if required != 0 { format_missing(vector, args.len(), required, mut out) }
+    result.into_vec()
+}
+
+priv fn format_call(mut h: Heap, op: str, mut args: Vec<Value>, mut pending: u64, mut out: Output) -> Value {
+    let vector = op == "vsprintf" || op == "vprintf"
+    if (vector || args.is_empty()) && !window_arity(op, window_labels(op), args.len(), mut out) { return .Null }
+    let raw = args[0].clone()
+    if !h.strict && raw is .Object(id) && inherits(h.tables[id], "Stringable") { pending = 0; return .Null }
+    if !h.strict && raw == Value.Null {
+        diagnose(mut out, "Deprecated: $op(): Passing null to parameter #1 ($$format) of type string is deprecated")
+        args[0] = .Binary([])
+    } else {
+        let format = declared_value(mut h, raw, "string", h.strict, mut out)
+        if format == Value.Undefined { out.fatal = "TypeError: $op(): Argument #1 ($$format) must be of type string, ${given_type(h, raw)} given"; return .Null }
+        args[0] = move format
+    }
+    let values: Vec<Value> = []
+    if vector {
+        let .Array(id) = args[1] else { out.fatal = "TypeError: $op(): Argument #2 ($$values) must be of type array, ${given_type(h, args[1])} given"; return .Null }
+        for entry in h.tables[id].entries { if entry.cell != 0 { values.push(h.cells[entry.cell].value.clone()) } }
+    } else { for i in 1..args.len() { values.push(args[i].clone()) } }
+    let .Binary(bytes) = args[0] else { assert false; return .Null }
+    let result = format_bytes(mut h, bytes, values, vector, mut out)
+    if !out.fatal.is_empty() || out.unsupported { return .Null }
+    if op == "sprintf" || op == "vsprintf" { return .Binary(move result) }
+    out.data.push_bytes(result)
+    .Int(result.len().to_i64())
+}
