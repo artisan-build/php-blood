@@ -287,6 +287,7 @@ magic_methods/bug32596 magic_methods/bug44899_2 magic_methods/bug77339 magic_met
 switch/bug71914 inheritance/bug66286 inheritance/update_consts_shadowed_private_prop
 exceptions/gh10695_2 match/045 try/catch_finally_001 traits/bug74922c traits/bug76539
 constants/018 constants/bug24699 constants/bug30702 constants/bug33732 constants/bug41633_1
+constants/halt_compiler/bug48930 constants/halt_compiler/halt01 constants/halt_compiler/halt_compiler1
 constants/bug41633_4 constants/bug44827 constants/bug49472 constants/bug51791 constants/bug69676
 constants/bug69676_2 constants/bug69676_3 constants/bug76754 constants/constants_005 constants/constants_007
 constants/final_constants/final_const10 constants/final_constants/final_const4 constants/final_constants/final_const7
@@ -616,6 +617,17 @@ if __name__ == '__main__':
     compare_source('cast keys keep visibility bytes outside foreach', br'''<?php
         $o=(object)["\0A\0b"=>42,"\0*\0c"=>24];var_dump($o,(array)$o,get_object_vars($o));''')
     compare_source('short tags and newline swallowing', b'A<? echo 1;?>\r\n\r\n<?= __LINE__ ?>', b'A1\r\n3')
+    compare_source('literal and dynamic defined disagree on a file-local halt offset', b'''<?php
+        $name='__COMPILER_HALT_OFFSET__';
+        var_dump(defined('__COMPILER_HALT_OFFSET__'),defined($name),constant($name));
+        __halt_compiler();\xff''')
+    for end in [b';', b'?>\r\n']:
+        prefix = b'#!php\n<?php /* \xc3\xa9 */ echo __COMPILER_HALT_OFFSET__; __HaLt_CoMpIlEr ( )'+end
+        compare_source('halt counts source bytes '+repr(end), prefix+b'\xf0\x9f\x80', str(len(prefix)).encode())
+    for fake in [b'// __halt_compiler();', b'echo "__halt_compiler();";']:
+        status, output, _ = run(['./php_blood', '--php'], b'<?php echo 1;'+fake+b'\xff')
+        if status != 2 or output:
+            raise SystemExit('Invalid source ran after a false halt directive')
     compare_source('location constants in defaults keep their declaration line', b'''<?php
         namespace Example;
         function where($source=[__DiR__, __FiLe__, __LiNe__, __NameSpace__]) {var_dump($source);}

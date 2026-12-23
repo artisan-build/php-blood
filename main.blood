@@ -534,7 +534,19 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         return 0
     }
     let input = std.sys.Stdio.read_all_bytes(1048576)?
-    let text = input.to_str() ?? ""
+    let text = input.to_str() catch {
+        std.Malformed { at } => {
+            // A binary trailer is legal only after a real halt directive.
+            if args.is_empty() || args[0] != "--php" { "" }
+            else {
+                // The decoder may point inside a partial multibyte sequence.
+                // A directive always ends in ASCII, so back up to that boundary.
+                let end = at
+                while end > 0 && input.view_of()[end-1] >= 128 { end -= 1 }
+                std.text.from_utf8_slice(input.view_of()[0..end]) ?? ""
+            }
+        }
+    }
     let out = if !args.is_empty() && args[0] == "--php" {
         if text.is_empty() && !input.is_empty() {
             std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line 1\n")?
@@ -546,6 +558,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line $at\n")?
                 return 2
             }
+        }
+        if text.len() != input.len() && (code.is_empty() || code[0].words[0] != "halt_offset") {
+            std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line 1\n")?
+            return 2
         }
         let h = fresh()
         let inline_errors = args.len() == 2 && args[1] == "--inline"
