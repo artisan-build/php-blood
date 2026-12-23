@@ -27,6 +27,16 @@ def transfers():
 
 
 if __name__ == '__main__':
+    diagnostics('assertions fold literal concatenation before execution', br'''<?php
+        try{assert(false && (0xff . (2 . 'z')));}catch(AssertionError $e){echo $e->getMessage();}
+        try{assert(false && 1 . 2 + 3);}catch(AssertionError $e){echo $e->getMessage();}
+        try{assert(false && (1_000 + 0b101));}catch(AssertionError $e){echo $e->getMessage();}
+        try{assert(false && "a\xff\x00b");}catch(AssertionError $e){var_dump($e->getMessage(),$e->getTrace());}''')
+    diagnostics('assertion groups follow precedence and associativity', b'''<?php
+        try{assert(false && (1+2)*3+(1+2));}catch(AssertionError $e){echo $e->getMessage();}
+        try{assert(false && (1**2)**3+1**(2**3));}catch(AssertionError $e){echo $e->getMessage();}
+        try{assert(false && (float)2+(bool)false+(string)1);}catch(AssertionError $e){echo $e->getMessage();}
+        try{assert(false && (1+2));}catch(AssertionError $e){echo $e->getMessage();}''')
     diagnostics('assertion text is generated only for direct calls', b'''<?php
         $a=assert(...); $n=2;
         try{assert($n+1===4);}catch(AssertionError $e){var_dump($e->getMessage(),$e->getTrace());}

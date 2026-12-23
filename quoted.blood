@@ -144,7 +144,7 @@ priv fn codepoint_bytes(mut bytes: Vec<u8>, n: u64) {
     bytes.push((128 | (n & 63)).to_u8())
 }
 
-priv fn quoted_bytes(mut p: Parser, s: str, line: u64) -> Vec<u8> fails { std.Malformed } {
+priv fn quoted_bytes(mut errors: Vec<Instruction>, s: str, line: u64) -> Vec<u8> fails { std.Malformed } {
     let bytes: Vec<u8> = []
     let end = s.len()-1
     let i: u64 = 1
@@ -167,7 +167,7 @@ priv fn quoted_bytes(mut p: Parser, s: str, line: u64) -> Vec<u8> fails { std.Ma
             }
             if i == begin || i == end || s.byte(i) != '}' || n > 1114111 {
                 let detail = if n > 1114111 { ": Codepoint too large" } else { "" }
-                emit(mut p, line, ["parse_error", "Invalid UTF-8 codepoint escape sequence$detail"])
+                errors.push(Instruction { line, target: 0, words: ["parse_error", "Invalid UTF-8 codepoint escape sequence$detail"] })
                 return []
             }
             codepoint_bytes(mut bytes, n)
@@ -181,7 +181,7 @@ priv fn quoted_bytes(mut p: Parser, s: str, line: u64) -> Vec<u8> fails { std.Ma
             let begin = i-1
             let n = hex_value(c)
             while i < end && i-begin < 3 && hex_value(s.byte(i)) < 8 { n = n*8+hex_value(s.byte(i)); i += 1 }
-            if n > 255 { emit(mut p, line, ["compile_warning", "Warning: Octal escape sequence overflow \\${s[begin..i]} is greater than \\377"]) }
+            if n > 255 { errors.push(Instruction { line, target: 0, words: ["compile_warning", "Warning: Octal escape sequence overflow \\${s[begin..i]} is greater than \\377"] }) }
             bytes.push((n & 255).to_u8())
         } else {
             let value: u8 = match c {
