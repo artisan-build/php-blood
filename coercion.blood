@@ -54,7 +54,7 @@ priv fn is_numeric(v: Value) -> bool {
 
 priv fn type_predicate(name: str) -> bool {
     match name {
-        "is_null" | "is_bool" | "is_int" | "is_integer" | "is_long" | "is_float" | "is_double" |
+        "is_resource" | "is_null" | "is_bool" | "is_int" | "is_integer" | "is_long" | "is_float" | "is_double" |
         "is_numeric" | "is_string" | "is_array" | "is_object" | "is_scalar" | "is_iterable" | "is_countable" => true,
         _ => false,
     }
@@ -181,7 +181,7 @@ priv fn operand(v: Value, integral: bool, mut out: Output) -> Value {
 priv fn type_name(v: Value) -> str {
     match v {
         .Bool(_) => "bool", .Double(_) => "float", .Binary(_) => "string",
-        .Int(_) => "int", .Array(_) => "array", .Object(_) => "object", _ => "null",
+        .Int(_) => "int", .Array(_) => "array", .Object(_) => "object", .Stream(_) => "resource", _ => "null",
     }
 }
 
@@ -302,7 +302,7 @@ priv fn declared_value(mut h: Heap, v: Value, hint: str, strict: bool, mut out: 
     if hint.is_empty() || hint == "mixed" { return v.clone() }
     let members = type_members(hint)
     for kind in members { if exact_type(h, v, kind) { return v.clone() } }
-    if v == Value.Null || v is .Object(_) || v is .Array(_) { return .Undefined }
+    if v == Value.Null || v is .Object(_) || v is .Array(_) || v is .Stream(_) { return .Undefined }
     // A decimal or exponent in a numeric string selects float even if the
     // resulting number is integral. A string arm would already have won above.
     if !strict && members.contains("int") && members.contains("float") && v is .Binary(bytes) {
@@ -362,6 +362,7 @@ priv fn convert(mut h: Heap, v: Value, kind: str, mut out: Output) -> Value {
         return .Array(id)
     }
     if kind == "string" {
+        if v is .Stream(id) { return .Binary(std.bytes.of_str("Resource id #$id")) }
         if v is .Binary(_) { return v.clone() }
         if v is .Array(_) {
             diagnose(mut out, "Warning: Array to string conversion")
@@ -381,7 +382,7 @@ priv fn convert(mut h: Heap, v: Value, kind: str, mut out: Output) -> Value {
         if kind == "float" { return v.clone() }
         return .Int(integer_cast(std.f64.from_bits(x), false, mut out))
     }
-    let n: i64 = match v { .Int(i) => i, _ => if truth(h, v) { 1 } else { 0 } }
+    let n: i64 = match v { .Int(i) | .Stream(i) => i, _ => if truth(h, v) { 1 } else { 0 } }
     if kind == "float" { return .Double(n.to_f64().to_bits()) }
     .Int(n)
 }

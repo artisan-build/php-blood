@@ -176,6 +176,14 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    diagnostics('stream identity, explicit casts and numeric prefix comparisons', b'''<?php
+        foreach ([STDIN,STDOUT,STDERR] as $v) {
+            var_dump($v,is_resource($v),is_scalar($v),gettype($v),get_debug_type($v),
+                get_resource_id(resource:$v),get_resource_type($v),(int)$v,(string)$v,
+                $v==='2',$v=='2tail','2tail'<=>$v,serialize($v),var_export($v,true),print_r($v,true));
+        }''')
+    for expr in ['strlen(STDIN)', 'get_resource_type(1)', 'get_resource_id(null)', '$v=STDOUT; $v++']:
+        diagnostics(expr, f'<?php {expr};'.encode(), 255)
     compare_source('formatted bytes, positions and signed padding', br'''<?php
         var_dump(sprintf('%2$s:%s:%1$s', "a\0b",'xyz'),sprintf("%'#6.2s", "\xff\0x"));
         var_dump(vsprintf('%*.*s',['width'=>6,2,'abcd']),printf('%%:%04d:%c',-4,256));
