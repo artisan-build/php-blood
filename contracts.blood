@@ -166,19 +166,48 @@ priv fn contract_error(code: Vec<Instruction>, spec: Vec<str>, impl: Vec<str>, o
     ""
 }
 
+// A virtual declaration can promise only one direction. Ordinary properties
+// supply both directions without needing executable hook bodies.
+priv fn hook_spec(code: Vec<Instruction>, at: u64, name: str, op: str) -> bool {
+    let header = code[at].words
+    for i in field_slots(header) {
+        if header[i] != name || header[i+1] == "private" { continue }
+        if header[i+3] != "virtual" { return true }
+        for j in class_members(code, at, code[at].target) {
+            let w = code[j].words
+            if (w[0] == "hook" || w[0] == "abstract_hook") && w[1] == "${header[1]}::$$$name::$op" { return true }
+        }
+    }
+    false
+}
+
+priv fn field_class(code: Vec<Instruction>, at: u64, name: str) -> u64 {
+    let current = at
+    for _ in code {
+        if current == code.len() { break }
+        let header = code[current].words
+        for i in field_slots(header) { if header[i] == name { return current } }
+        if header[2].is_empty() { break }
+        current = class_at(code, header[2])
+    }
+    code.len()
+}
+
 priv fn property_contract(code: Vec<Instruction>, child: Vec<str>, parent: Vec<str>) -> str {
     for i in field_slots(child) {
         for j in field_slots(parent) {
             if parent[j+1] == "private" || child[i] != parent[j] { continue }
             let name = "${child[1]}::$$${child[i]}"
+            let virtual = parent[j+3] == "virtual"
+            let writes = !virtual || hook_spec(code, class_at(code, parent[1]), parent[j], "set")
             if parent[j+5] == "private" { return "Cannot override final property ${parent[1]}::$$${parent[j]}" }
             if child[i+5] == "private" && parent[j+5] == "protected" {
                 return "Set access level of $name must be protected(set) (as in class ${parent[1]}) or weaker"
             }
-            if parent[j+1] == "public" && parent[j+4] == child[i+4] && (parent[j+5].is_empty() || parent[j+5] == "public") && (child[i+5] == "private" || child[i+5] == "protected") {
+            if writes && parent[j+1] == "public" && (virtual || parent[j+4] == child[i+4]) && (parent[j+5].is_empty() || parent[j+5] == "public") && (child[i+5] == "private" || child[i+5] == "protected") {
                 return "Set access level of $name must be omitted (as in class ${parent[1]})"
             }
-            if parent[j+4] != child[i+4] {
+            if !virtual && parent[j+4] != child[i+4] {
                 let before = if parent[j+4].is_empty() { "non-readonly" } else { "readonly" }
                 let after = if child[i+4].is_empty() { "non-readonly" } else { "readonly" }
                 return "Cannot redeclare $before property ${parent[1]}::$$${parent[j]} as $after $name"
@@ -187,10 +216,15 @@ priv fn property_contract(code: Vec<Instruction>, child: Vec<str>, parent: Vec<s
                 let suffix = if parent[j+1] == "protected" { " or weaker" } else { "" }
                 return "Access level to $name must be ${parent[j+1]} (as in class ${parent[1]})$suffix"
             }
-            if parent[j+3] == "virtual" {
-                let hooks = resolve_hooks(code, parent[1], parent[j])
-                if hooks.write == 0 && subtype(code, child[i+2], parent[j+2]) { continue }
-                if hooks.read == 0 && subtype(code, parent[j+2], child[i+2]) { continue }
+            if virtual && !parent[j+2].is_empty() {
+                if !writes {
+                    if subtype(code, child[i+2], parent[j+2]) { continue }
+                    return "Type of $name must be subtype of ${parent[j+2]} (as in class ${parent[1]})"
+                }
+                if !hook_spec(code, class_at(code, parent[1]), parent[j], "get") {
+                    if !child[i+2].is_empty() && subtype(code, parent[j+2], child[i+2]) { continue }
+                    return "Type of $name must be supertype of ${parent[j+2]} (as in class ${parent[1]})"
+                }
             }
             if !subtype(code, child[i+2], parent[j+2]) || !subtype(code, parent[j+2], child[i+2]) || child[i+2].is_empty() != parent[j+2].is_empty() {
                 if parent[j+2].is_empty() { return "Type of $name must be omitted to match the parent definition in class ${parent[1]}" }
@@ -240,7 +274,20 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
     let own = class_members(code, at, code[at].target)
     let missing: Vec<str> = []
     let names = ""
-    for base in bases(code, owner) {
+    let ancestors = bases(code, owner)
+    for i in own {
+        let w = code[i].words
+        if w[0] != "hook_override" { continue }
+        let found = for base in ancestors {
+            if base != at && hook_spec(code, base, w[1][1..], w[2]) { break true }
+        } else { false }
+        if !found {
+            out.line = code[i].line
+            out.fatal = "Fatal error: $owner::${w[1]}::${w[2]}() has #[\\Override] attribute, but no matching parent method exists"
+            return
+        }
+    }
+    for base in ancestors {
         let origin = code[base].words[1]
         let from_trait = code[base].words[3] == "trait"
         if base != at && !from_trait {
@@ -273,6 +320,31 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
                 }
             }
             if kind == "interface" { continue }
+            if w[0] == "abstract_hook" {
+                let name = w[1].split("::")[1][1..].clone()
+                let key = "$$$name::${w[2]}"
+                let found = field_class(code, at, name)
+                if found != code.len() && found != base {
+                    let header = code[found].words
+                    if found != at && code[base].words[3] == "interface" {
+                        let error = property_contract(code, header, code[base].words)
+                        if !error.is_empty() { out.fatal = "Fatal error: $error"; return }
+                    }
+                    let hooks = resolve_hooks(code, owner, name)
+                    let target = if w[2] == "get" { hooks.read } else { hooks.write }
+                    if target != 0 && w[4] == "ref" {
+                        out.fatal = "Fatal error: Declaration of ${signature(code[target].words)} must be compatible with & ${signature(w)}"
+                        return
+                    }
+                    let locked = for j in field_slots(header) { if header[j] == name { break header[j+4] == "readonly" } } else { false }
+                    if target != 0 || (!hooks.virtual && (!locked || w[2] == "get")) { continue }
+                }
+                if missing.contains(key) { continue }
+                if !missing.is_empty() { names.push(", ") }
+                names.push(if from_trait { "$owner::$key" } else { w[1].clone() })
+                missing.push(move key)
+                continue
+            }
             if w[0] == "implements" && std.text.eq_ignore_ascii_case(w[2], "Stringable") && !missing.contains("__tostring") && implementation(code, owner, "__toString") == code.len() {
                 if !missing.is_empty() { names.push(", ") }
                 names.push("Stringable::__toString")

@@ -113,10 +113,12 @@ priv fn call_parent_hook(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
 
 // The presence of a literal $this->name in either body determines storage,
 // even when the expression is unreachable. A short setter implies that write.
-priv fn property_hooks(mut p: Parser, owner: str, field: str, hint: str) -> bool fails { std.Malformed } {
+priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, prototype: bool, member_line: u64) -> bool fails { std.Malformed } {
     let seen: Vec<str> = []
-    let class_index = class_at(p.code, owner)
+    let owner = p.code[class_index].words[1].clone()
+    let interface = p.code[class_index].words[3] == "interface"
     let from_trait = p.code[class_index].words[3] == "trait"
+    let required = false
     let backed = false
     while !accept(mut p, "}") {
         let check_override = accept(mut p, "#[")
@@ -125,17 +127,20 @@ priv fn property_hooks(mut p: Parser, owner: str, field: str, hint: str) -> bool
             expect(mut p, "]")?
         }
         let line = row(p)
+        let by_ref = accept(mut p, "&")
         let op = std.text.ascii_lower_str(identifier(mut p)?)
         if op != "get" && op != "set" { fail std.Malformed { at: line } }
-        if check_override {
-            // The current field isn't in the class header until both hooks compile.
-            let inherited = resolve_hooks(p.code, owner, field[1..])
-            if inherited.virtual && (if op == "get" { inherited.read } else { inherited.write }) == 0 {
-                emit(mut p, line, ["declaration_error", "$owner::$field::$op() has #[\\Override] attribute, but no matching parent method exists"])
-            }
-        }
+        if by_ref && (op != "get" || peek(p) != ";") { fail std.Malformed { at: line } }
+        if check_override { emit(mut p, line, ["hook_override", field.clone(), op.clone()]) }
         if seen.contains(op) { emit(mut p, line, ["declaration_error", "Cannot redeclare property hook \"$op\""]) }
         seen.push(op.clone())
+        if accept(mut p, ";") {
+            if !prototype { emit(mut p, line, ["declaration_error", "Non-abstract property hook must have a body"]) }
+            required = true
+            emit(mut p, line, ["abstract_hook", "$owner::$field::$op", op.clone(), hint.clone(), if by_ref { "ref" } else { "" }])
+            continue
+        }
+        if interface { emit(mut p, line, ["declaration_error", "Abstract property hook cannot have body"]) }
         let globals = std.mem.take(mut p.names)
         let context = std.mem.take(mut p.context)
         let base = p.temps
@@ -184,5 +189,6 @@ priv fn property_hooks(mut p: Parser, owner: str, field: str, hint: str) -> bool
         p.context = move context
     }
     if seen.is_empty() { fail std.Malformed { at: row(p) } }
+    if prototype && !required { emit(mut p, member_line, ["declaration_error", "Abstract property $owner::$field must specify at least one abstract hook"]) }
     backed
 }
