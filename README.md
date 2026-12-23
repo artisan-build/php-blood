@@ -59,9 +59,9 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,878 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,880 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,220 Zend programs, 278 standard extension tests (184 array, 62 string, four object, eleven general functions, five math and twelve serialization tests) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Literal tests](source_tests.py) compare 1,222 Zend programs, 280 standard extension tests (184 array, 62 string, four object, thirteen general functions, five math and twelve serialization tests) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * [Formatted tests](formatted_tests.py) run 658 [selected Zend programs](formatted_cases.txt), 88 standard extension tests and five SPL tests with `--EXPECTF--` or `--EXPECTREGEX--`. Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
@@ -90,7 +90,7 @@ These seven directories contain 1,084 distinct files. Their survey matches overl
 |---|---:|---:|---:|---:|
 | `--survey-unpack` | 11 | 0 | 1 | 1 |
 | `--survey-foreach` | 48 | 0 | 0 | 10 |
-| `--survey-closures` | 88 | 29 | 5 | 13 |
+| `--survey-closures` | 89 | 28 | 5 | 13 |
 | `--survey-traits` | 136 | 29 | 3 | 48 |
 | `--survey-types` (includes unions, intersections and DNF) | 362 | 105 | 13 | 16 |
 | `--survey-coercion` | 38 | 8 | 6 | 20 |
@@ -312,6 +312,8 @@ Masking belongs to one call frame. If a function passes a sensitive array to `ar
 [Closures](closures.blood) support `use`, `use (&$x)`, arrow functions, `Closure::getCurrent()`, selected forms of `bind`, `bindTo` and `call`, and first-class callables such as `$object->method(...)` and `$class::$method(...)`. Try `$x = 1; $f = fn() => [$x, $GLOBALS['x']]; $x = 9; var_dump($f());`. The arrow captures `1` but reads `9` from the global table. `global $x, $y` binds local names to global cells. `$GLOBALS` reads and writes require literal keys. `unset($GLOBALS[$key])` also accepts computed strings.
 
 PHP checks a closure's `use` list for duplicate names, `$this` and auto-globals before checking for collisions with parameters. Even `isset($this)` prevents a bound closure from dropping its receiver with `bindTo(null)`. A reference to `$this` inside a nested closure alone does not.
+
+`is_callable($v, true, $name)` accepts even an empty string as callable syntax. An ordinary object still needs an invocation method. PHP writes a name even on failure: a plain `stdClass` gives `stdClass::__invoke`, and a malformed array gives `Array`. Kin checks actual callability against its supported callback targets when syntax-only mode is off.
 
 With `declare(strict_types=1); $f=fn(int $x)=>$x;`, `$f('2')` throws but `$f->__invoke('2')` returns the integer `2`. The explicit method adds an internal caller. Its backtrace shows the original string while the closure frame shows the converted integer. Kin masks sensitive parameters in both frames. Unpacking directly into `call_user_func` remains unsupported.
 

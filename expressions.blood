@@ -532,13 +532,27 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let builtin = take_token(mut p)?
         if builtin == "constant" { builtin = "read_constant" }
         expect(mut p, "(")?
+        if builtin == "is_callable" && peek(p) == "value" && p.tokens[p.cursor+1].text == ":" { p.cursor += 2 }
         let arg = expression(mut p)?
         let call: Vec<str> = [builtin.clone(), dst.clone(), move arg]
         if type_predicate(builtin) { call[0] = "type_test"; call.push(builtin.clone()) }
-        if builtin == "is_callable" && accept(mut p, ",") {
-            if accept(mut p, "callable_name") { expect(mut p, ":")? }
-            else { expect(mut p, "false")?; expect(mut p, ",")? }
-            call.push(name_of(mut p)?)
+        if builtin == "is_callable" && accept(mut p, ",") && peek(p) != ")" {
+            let input = temporary(mut p)
+            emit(mut p, line, ["copy", input.clone(), call[2].clone()])
+            call[2] = move input
+            if peek(p) == "callable_name" && p.tokens[p.cursor+1].text == ":" {
+                p.cursor += 2
+                call.push("")
+                call.push(name_of(mut p)?)
+            } else {
+                if peek(p) == "syntax_only" && p.tokens[p.cursor+1].text == ":" { p.cursor += 2 }
+                call.push(expression(mut p)?)
+                if accept(mut p, ",") && peek(p) != ")" {
+                    if accept(mut p, "callable_name") { expect(mut p, ":")? }
+                    call.push(name_of(mut p)?)
+                }
+            }
+            if call.len() == 5 { let _ = accept(mut p, ",") }
         }
         expect(mut p, ")")?
         emit(mut p, line, move call)
