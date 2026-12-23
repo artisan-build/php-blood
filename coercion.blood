@@ -121,8 +121,14 @@ priv fn integer_cast(x: f64, from_string: bool, mut out: Output) -> i64 {
         let text = float_text(x, true)
         diagnose(mut out, "Warning: The float $text is not representable as an int, cast occurred")
     }
+    if from_string && x.is_finite() { return if x < 0.0 { std.i64.MIN } else { std.i64.MAX } }
+    wrapped_integer(x)
+}
+
+priv fn wrapped_integer(x: f64) -> i64 {
+    let bound = 9223372036854775808.0
     if !x.is_finite() { return 0 }
-    if from_string { return if x < 0.0 { std.i64.MIN } else { std.i64.MAX } }
+    if x >= -bound && x < bound { return x.to_i64() }
     let wrapped = x.rem_euclid(2.0*bound)
     if wrapped >= bound { return (wrapped-2.0*bound).to_i64() }
     wrapped.to_i64()

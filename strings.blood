@@ -87,7 +87,7 @@ priv fn step_value(h: Heap, v: Value, up: bool, mut out: Output) -> Value {
 
 // String offsets accept integer numeric strings like '01' that keep their
 // spelling as array keys. Floats, null and booleans warn before conversion.
-priv fn string_index(h: Heap, key: str, mut out: Output) -> Option<i64> {
+priv fn string_index(h: Heap, key: str, quiet: bool, mut out: Output) -> Option<i64> {
     if key == "+" { out.fatal = "Error: [] operator not supported for strings"; return .None }
     let value = raw_key(h, key, mut out)
     if value is .Int(n) { return .Some(n) }
@@ -102,16 +102,38 @@ priv fn string_index(h: Heap, key: str, mut out: Output) -> Option<i64> {
         }
     }
     if value == Value.Null || value is .Bool(_) || value is .Double(_) {
-        diagnose(mut out, "Warning: String offset cast occurred")
-        if value is .Double(bits) { return .Some(integer_cast(std.f64.from_bits(bits), false, mut out)) }
+        if !quiet { diagnose(mut out, "Warning: String offset cast occurred") }
+        if value is .Double(bits) { return .Some(wrapped_integer(std.f64.from_bits(bits))) }
         return .Some(if value == Value.Bool(true) { 1 } else { 0 })
     }
+    if quiet && value is .Binary(_) { return .None }
     out.fatal = "TypeError: Cannot access offset of type ${given_type(h, value)} on string"
     .None
 }
 
+// isset and empty demand a complete integer string. Unlike ?? they also
+// report precision loss, even when the converted offset is in bounds.
+priv fn tested_index(h: Heap, key: str, mut out: Output) -> Option<i64> {
+    let value = raw_key(h, key, mut out)
+    if value is .Binary(bytes) {
+        let parsed = numeric(bytes)
+        if parsed.full && parsed.value is .Int(n) { return .Some(n) }
+        return .None
+    }
+    if value is .Double(bits) {
+        let x = std.f64.from_bits(bits)
+        let n = integer_cast(x, false, mut out)
+        if n.to_f64() != x {
+            diagnose(mut out, "Deprecated: Implicit conversion from float ${float_text(x, true)} to int loses precision")
+        }
+        return .Some(n)
+    }
+    let .Int(n) = operand(value, true, mut out) else { return .None }
+    .Some(n)
+}
+
 priv fn write_byte(mut h: Heap, cell: u64, key: str, value: Value, mut out: Output) -> Value {
-    let .Some(n) = string_index(h, key, mut out) else { return .Null }
+    let .Some(n) = string_index(h, key, false, mut out) else { return .Null }
     let .Binary(original) = h.cells[cell].value else { assert false; return .Null }
     let offset = if n < 0 { original.len().to_i64() + n } else { n }
     if offset < 0 { diagnose(mut out, "Warning: Illegal string offset $n"); return .Null }

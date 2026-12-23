@@ -11,6 +11,24 @@ priv fn dimension_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
         out.fatal = "Error: Cannot use [] for reading"
         return pc
     }
+    if w[0] == "isset" && parts.len() == 2 && h.cells[root].value is .Binary(bytes) {
+        let coalesce = w.len() == 4
+        let index = if coalesce { string_index(h, parts[1], true, mut out) } else { tested_index(h, parts[1], mut out) }
+        let valid = false
+        let byte: u8 = 0
+        if index is .Some(n) {
+            let at = if n < 0 { bytes.len().to_i64()+n } else { n }
+            valid = at >= 0 && at.to_u64() < bytes.len()
+            if valid { byte = bytes[at.to_u64()] }
+        }
+        if coalesce {
+            if valid { write_slot(mut h, w[3], .Binary([byte]), mut out) }
+        } else {
+            let empty_test = code[pc].target != 0
+            write_slot(mut h, w[2], .Bool(valid && (!empty_test || byte != '0')), mut out)
+        }
+        return if code[pc].target != 0 { code[pc].target } else { pc+1 }
+    }
     if parts.len() == 2 && h.cells[root].value is .Object(id) {
         let owner = h.tables[id].lineage[0].clone()
         if spl_array(owner) || owner == "WeakMap" {

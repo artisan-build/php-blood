@@ -52,12 +52,16 @@ priv fn quiet_read(mut p: Parser, line: u64, move path: str) -> str {
     let dst = temporary(mut p)
     let valid = temporary(mut p)
     emit(mut p, line, ["set", dst.clone(), "n"])
+    let probe = p.code.len()
+    let indexed = path.contains("/") && !path.contains("/.")
     emit(mut p, line, ["isset", path.clone(), valid.clone()])
+    if indexed { p.code[probe].words.push(dst.clone()) }
     let branch = p.code.len()
     emit(mut p, line, ["unless", move valid])
     let src = fetch_fields(mut p, line, move path, false)
     emit(mut p, line, ["copy", dst.clone(), move src])
     patch_here(mut p, branch)
+    if indexed { patch_here(mut p, probe) }
     dst
 }
 
