@@ -27,6 +27,14 @@ def transfers():
 
 
 if __name__ == '__main__':
+    diagnostics('buffer status follows nested growth, flush and clean', b'''<?php
+        var_dump(ob_list_handlers(),ob_get_status(true));
+        ob_start(); echo str_repeat('x',16383); $before=ob_get_status();
+        ob_start(); echo 'a'; $names=ob_list_handlers(); $both=ob_get_status(true);
+        ob_flush(); $flushed=ob_get_status(true); ob_end_clean(); ob_clean();
+        $clean=ob_get_status(); echo str_repeat('z',50000); $large=ob_get_status();
+        ob_end_clean(); var_dump($before,$names,$both,$flushed,$clean,$large);''')
+    diagnostics('buffer status strict argument', b'<?php declare(strict_types=1);ob_get_status(1);', 255)
     diagnostics('nested output captures bytes and flushes into the parent', br'''<?php
         echo 'before'; ob_start(); echo "a\0"; ob_start(); echo 'keep'; ob_flush();
         echo 'drop'; ob_clean(); echo 'b'; $copy=ob_get_contents(); echo 'c';

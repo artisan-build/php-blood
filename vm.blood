@@ -855,7 +855,8 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             write_slot(mut h, ins.words[1], move result, mut out)
         }
         else if op == "buffer" {
-            let value = buffer_operation(ins.words[2], mut out)
+            let value = buffer_operation(mut h, ins.words, mut out)
+            if !out.fatal.is_empty() { builtin_error(mut h, code, pc, ins.words[2], 3, mut out) }
             write_slot(mut h, ins.words[1], move value, mut out)
         }
         else if op == "gc_collect_cycles" {
@@ -1211,6 +1212,10 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             }
         }
         if !out.fatal.is_empty() && out.uncaught.is_empty() && !out.fatal.starts_with("Fatal error:") { engine_error(mut h, code, mut out) }
+        if !out.buffers.is_empty() {
+            let i = out.buffers.len()-1
+            record_output(mut out.buffers[i], out.data.len())
+        }
         audit(h)
         pc = next
     }
