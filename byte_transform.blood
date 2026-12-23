@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv fn byte_transform(op: str) -> bool {
-    op == "str_split" || op == "chunk_split" || op == "strrev" || op == "str_repeat" || trimming(op)
+    op == "str_split" || op == "chunk_split" || op == "strrev" || op == "str_repeat" || op == "str_pad" || trimming(op)
 }
 
 priv fn trimming(op: str) -> bool {
@@ -53,6 +53,24 @@ priv fn transform_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output)
         return .Binary(move result)
     }
     let n = if args.len() >= 2 && args[1] is .Int(v) { v } else if op == "str_split" { 1 } else { 76 }
+    if op == "str_pad" {
+        if n <= text.len().to_i64() { return args[0].clone() }
+        let pattern: Vec<u8> = if args.len() > 2 && args[2] is .Binary(b) { b.clone() } else { [32] }
+        let side = if args.len() > 3 && args[3] is .Int(v) { v } else { 1 }
+        if pattern.is_empty() { out.fatal = "ValueError: str_pad(): Argument #3 ($$pad_string) must not be empty"; return .Null }
+        if side < 0 || side > 2 {
+            out.fatal = "ValueError: str_pad(): Argument #4 ($$pad_type) must be STR_PAD_LEFT, STR_PAD_RIGHT, or STR_PAD_BOTH"
+            return .Null
+        }
+        if n > 1048576 { out.unsupported = true; return .Null }
+        let extra = n.to_u64()-text.len()
+        let left = if side == 0 { extra } else if side == 2 { extra/2 } else { 0 }
+        let padded = std.bytes.Bytes.new()
+        for i in 0..left { padded.push_byte(pattern[i%pattern.len()]) }
+        padded.push_bytes(text)
+        for i in 0..extra-left { padded.push_byte(pattern[i%pattern.len()]) }
+        return .Binary(padded.into_vec())
+    }
     if op == "str_repeat" {
         if n < 0 { out.fatal = "ValueError: str_repeat(): Argument #2 ($$times) must be greater than or equal to 0"; return .Null }
         if text.is_empty() { return .Binary([]) }

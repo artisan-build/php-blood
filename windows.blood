@@ -9,21 +9,28 @@ priv fn value_conversion(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
-    if op == "assert" || op == "fdiv" || op == "intdiv" || op == "var_export" || op == "print_r" || value_conversion(op) || replacement_call(op) { return true }
+    if op == "assert" || op == "fdiv" || op == "intdiv" || op == "var_export" || op == "print_r" || value_conversion(op) || replacement_call(op) || math_builtin(op) { return true }
     array_set(op) || rekeys_array(op) || string_window(op) || op == "array_fill" || op == "array_pad" || op == "array_change_key_case" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
 }
 
 priv fn window_required(op: str) -> u64 {
+    if math_builtin(op) { return if op == "log" { 1 } else { window_labels(op).len() } }
     if replacement_call(op) { return 3 }
     if op == "assert" || op == "var_export" || op == "print_r" || value_conversion(op) { return 1 }
     if op == "array_merge" { return 0 }
     if op == "array_fill" || op == "array_pad" || op == "strncmp" || op == "strncasecmp" { return 3 }
     if op == "array_flip" || op == "array_count_values" || op == "array_change_key_case" { return 1 }
-    if base_string(op) || (byte_transform(op) && op != "str_repeat") { return 1 }
+    if base_string(op) || (byte_transform(op) && op != "str_repeat" && op != "str_pad") { return 1 }
     if array_set(op) || op == "implode" || op == "join" || op == "array_keys" || op == "array_values" || op == "array_reverse" { 1 } else { 2 }
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if math_builtin(op) {
+        return match op {
+            "fpow" => ["num", "exponent"], "log" => ["num", "base"], "fmod" => ["num1", "num2"],
+            "atan2" => ["y", "x"], "hypot" => ["x", "y"], _ => ["num"],
+        }
+    }
     if op == "array_merge" { return ["arrays"] }
     if array_set(op) { return ["array", "arrays"] }
     match op {
@@ -39,6 +46,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "strrev" => ["string"],
         "trim" | "ltrim" | "rtrim" | "chop" => ["string", "characters"],
         "str_repeat" => ["string", "times"],
+        "str_pad" => ["string", "length", "pad_string", "pad_type"],
         "str_split" => ["string", "length"],
         "chunk_split" => ["string", "length", "separator"],
         "implode" | "join" => ["separator", "array"],
@@ -73,7 +81,7 @@ priv fn window_header(op: str) -> Vec<str> {
     header
 }
 
-priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 {
+priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 needs { LibMath } {
     let w = code[pc].words
     if w[0] == "named_lookup" && array_set(op) && code[pc].target != 0 {
         out.fatal = if op == "array_diff" && code[pc].target == base { "ArgumentCountError: array_diff() expects at least 1 argument, 0 given" }
@@ -100,6 +108,12 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
                 }
             } else { inputs.push(if w[i].is_empty() { Value.Undefined } else { read_value(h, w[i], mut out) }) }
         }
+    }
+    if math_builtin(op) {
+        let value = math_call(mut h, op, inputs, mut out)
+        if out.fatal.is_empty() { write_slot(mut h, dst, move value, mut out) }
+        else { window_error(mut h, code, op, inputs, mut out) }
+        return pc+1
     }
     let call = WindowCall { op: op.clone(), dst: dst.clone(), inputs: move inputs, pending: 0, trace: [], join: empty_join(), replace: empty_replacement() }
     continue_window(mut h, code, pc, move call, mut out)
@@ -193,19 +207,24 @@ priv fn window_error(mut h: Heap, code: Vec<Instruction>, op: str, inputs: Vec<V
     builtin_exception(mut h, code, op, args, mut out)
 }
 
+priv fn window_arity(op: str, labels: Vec<str>, argc: u64, mut out: Output) -> bool {
+    let required = window_required(op)
+    if argc < required || argc > labels.len() {
+        let expected = if labels.len() == 1 { "exactly 1 argument" } else if labels.len() == required { "exactly $required arguments" } else if argc > labels.len() { "at most ${labels.len()} arguments" }
+            else if required == 1 { "at least 1 argument" } else { "at least $required arguments" }
+        out.fatal = "ArgumentCountError: $op() expects $expected, $argc given"
+        return false
+    }
+    true
+}
+
 priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut join: JoinState, mut out: Output) -> Value {
     if array_set(op) { return array_set_result(mut h, op, args, mut out) }
     let labels = window_labels(op)
     let slice = op == "array_slice" || op == "substr"
     let chunk = op == "array_chunk"
-    let required = window_required(op)
     let argc = args.len()
-    if argc < required || argc > labels.len() {
-        let expected = if labels.len() == 1 { "exactly 1 argument" } else if labels.len() == required { "exactly $required arguments" } else if argc > labels.len() { "at most ${labels.len()} arguments" }
-            else if required == 1 { "at least 1 argument" } else { "at least $required arguments" }
-        out.fatal = "ArgumentCountError: $op() expects $expected, $argc given"
-        return .Null
-    }
+    if !window_arity(op, labels, argc, mut out) { return .Null }
     if op == "assert" { return assertion_result(mut h, mut args, mut pending, mut out) }
     if op == "implode" || op == "join" {
         if !h.strict && !(direct && argc == 1) && args[0] is .Object(id) && inherits(h.tables[id], "Stringable") {
@@ -220,6 +239,7 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
         let parameter = "#${i+1} ($$$label)"
         if args[i] == Value.Undefined {
             if op == "chunk_split" && i == 1 { args[i] = .Int(76); continue }
+            if op == "str_pad" && i == 2 { args[i] = .Binary([32]); continue }
             if op == "substr_count" && i == 2 { args[i] = .Int(0); continue }
             if slice && i == 2 { args[i] = .Null; continue }
             let reason = if label == "filter_value" { "must be passed explicitly, because the default value is not known" } else { "not passed" }
@@ -246,7 +266,7 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
         let hint = match label {
             "num1" | "num2" => if op == "intdiv" { "int" } else { "float" }, "base" => "int",
             "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" | "characters" => "string", "filter_value" | "value" => "mixed", "offset" | "limit" => "int",
-            "string1" | "string2" => "string",
+            "string1" | "string2" | "pad_string" => "string", "pad_type" => "int",
             "num" | "times" | "start_index" | "case" | "count" => "int", "length" => if chunk || op == "array_pad" || byte_transform(op) || byte_comparison(op) { "int" } else { "?int" }, _ => "bool",
         }
         if ((hint == "string" && !h.strict) || op == "strval") && raw is .Object(id) && inherits(h.tables[id], "Stringable") {
