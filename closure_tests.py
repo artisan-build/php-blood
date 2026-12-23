@@ -21,6 +21,12 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    locals_php = ''.join(f'$x{i}={i};' for i in range(51))
+    compare_source('full local frame keeps receiver, closure and dynamic variables separate',
+                   ('''<?php class A {public $v=99;function run(){return function(){''' + locals_php + '''
+                       $name='extra';$$name=83;
+                       var_dump($this->v,$x25,$x26,$x27,$x28,$x50,$$name,Closure::getCurrent() instanceof Closure);
+                   };}} $f=(new A)->run();$f();''').encode())
     compare_source('class defaults share closures, parameter defaults do not', b'''<?php
         class A {const X=static function(){}; public $f=static function(){static $i=0;echo ++$i;};}
         function make($x=static function(){}){return $x;}

@@ -32,7 +32,7 @@ priv fn capture(mut h: Heap, ins: Instruction, mut out: Output) -> Value {
     if !h.frames.is_empty() {
         b.scope = scope_of(h)
         b.called = h.frames[h.frames.len()-1].called.clone()
-        if !b.unbound && h.vars[26] != 0 { b.receiver = h.cells[h.vars[26]].value.clone() }
+        if !b.unbound && h.vars[receiver_slot()] != 0 { b.receiver = h.cells[h.vars[receiver_slot()]].value.clone() }
     }
     for j in 0..(w.len()-3)/4 { b.refs.push(w[4+j*4] == "ref") }
     let .Object(id) = closure_object(mut h, move b) else { assert false; return .Null }
@@ -67,9 +67,9 @@ priv fn install_binding(mut h: Heap, b: Binding, source: Value, params: u64) {
     let index = h.frames.len()-1
     h.frames[index].scope = b.scope.clone()
     h.frames[index].called = b.called.clone()
-    if b.receiver is .Object(_) { h.vars[26] = create(mut h, b.receiver.clone()) }
+    if b.receiver is .Object(_) { h.vars[receiver_slot()] = create(mut h, b.receiver.clone()) }
     let .Object(id) = source else { return }
-    if b.literal { h.vars[27] = create(mut h, source.clone()) }
+    if b.literal { h.vars[closure_slot()] = create(mut h, source.clone()) }
     let start: u64 = if h.tables[id].closure is .Some(original) && original.receiver != Value.Null { 1 } else { 0 }
     for i in 0..b.refs.len() {
         let c = h.tables[id].entries[start+i].cell
@@ -94,7 +94,7 @@ priv fn static_target(h: Heap) -> u64 {
 // A named function and its callable wrappers share a static. A literal owns
 // its own statics, so a clone starts with the current values and can diverge.
 priv fn static_cell(h: Heap, pc: u64) -> u64 {
-    if h.cells[h.vars[27]].value is .Object(id) {
+    if h.cells[h.vars[closure_slot()]].value is .Object(id) {
         let pos = position(h.tables[id], .Int(pc.to_i64()))
         return if pos < h.tables[id].entries.len() { h.tables[id].entries[pos].cell } else { 0 }
     }
@@ -111,7 +111,7 @@ priv fn static_local(mut h: Heap, code: Vec<Instruction>, pc: u64, w: Vec<str>, 
             else { class_default(mut h, code, scope, w[2], mut active, mut out) }
         if !out.fatal.is_empty() { return }
         c = create(mut h, move value)
-        if h.cells[h.vars[27]].value is .Object(id) {
+        if h.cells[h.vars[closure_slot()]].value is .Object(id) {
             insert(mut h, id, .Int(pc.to_i64()), c)
             h.tables[id].fields.push(Field { name: w[1].clone(), access: "private", owner: "Closure", hint: "", locked: false, setter: "", hooks: no_hooks() })
         } else {
@@ -188,7 +188,7 @@ priv fn invoke_receiver(h: Heap, words: Vec<str>, vars: Vec<u64>) -> u64 {
 priv fn qualified_callback(h: Heap, code: Vec<Instruction>, name: str, mut out: Output) -> Binding {
     let owner = class_name(h, code, name.split("::")[0])
     // PHP can supply $this only when the calling scope also qualifies.
-    if h.vars[26] != 0 && derives(code, scope_of(h), owner) && h.cells[h.vars[26]].value is .Object(id) && inherits(h.tables[id], owner) {
+    if h.vars[receiver_slot()] != 0 && derives(code, scope_of(h), owner) && h.cells[h.vars[receiver_slot()]].value is .Object(id) && inherits(h.tables[id], owner) {
         return resolve_method(h, code, .Object(id), name, mut out)
     }
     resolve_method(h, code, .Null, name, mut out)

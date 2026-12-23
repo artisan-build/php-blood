@@ -348,7 +348,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
                 called = h.frames[h.frames.len()-1].called.clone()
             }
         } else if receiver is .Object(id) { called = h.tables[id].lineage[0].clone() }
-        if header[0] == "method" || header[0] == "hook" { locals[26] = create(mut h, move receiver) }
+        if header[0] == "method" || header[0] == "hook" { locals[receiver_slot()] = create(mut h, move receiver) }
         scope = header[1].split("::")[0].clone()
     }
     let params = (header.len()-4)/3
@@ -449,7 +449,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
         }
     }
     let resume = if call.words[0] == "parent_hook" { h.frames[h.frames.len()-1].resume.clone() }
-    else if call.words[0] == "construct" && call.words[1] == "__clone" && h.cells[locals[26]].value is .Object(id) {
+    else if call.words[0] == "construct" && call.words[1] == "__clone" && h.cells[locals[receiver_slot()]].value is .Object(id) {
         Resume.Cloning(id)
     } else { Resume.Store }
     let frame = Frame { vars: std.mem.take(mut h.vars), caller, target, scope: move scope, called: move called,
@@ -534,11 +534,11 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
     let debug_text = std.bytes.Bytes.new()
     if frame.resume is .Uncaught {
-        let .Object(id) = h.cells[h.vars[26]].value else { assert false; return caller }
+        let .Object(id) = h.cells[h.vars[receiver_slot()]].value else { assert false; return caller }
         uncaught_error(h, id, binary_text(h.cells[result].value), mut out)
     }
     if frame.resume is .Debug { dst, capture: _ } {
-        let .Object(id) = h.cells[h.vars[26]].value else { assert false; return caller }
+        let .Object(id) = h.cells[h.vars[receiver_slot()]].value else { assert false; return caller }
         out.line = frame.line
         if h.cells[result].value == Value.Null {
             diagnose(mut out, "Deprecated: Returning null from ${frame.scope}::__debugInfo() is deprecated, return an empty array instead")
@@ -947,9 +947,9 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         else if op == "static_access" { static_property(mut h, code, ins.words, mut out) }
         else if (op == "invoke" || op == "construct") && weak_call(mut h, code, ins.words, mut out) { next = pc+1 }
         else if op == "invoke" && ins.words[1] == "Closure::getCurrent" && ins.words.len() == 4 {
-            if h.vars[27] == 0 { out.fatal = "Error: Current function is not a closure" }
+            if h.vars[closure_slot()] == 0 { out.fatal = "Error: Current function is not a closure" }
             else {
-                let current = h.cells[h.vars[27]].value.clone()
+                let current = h.cells[h.vars[closure_slot()]].value.clone()
                 write_slot(mut h, ins.words[2], move current, mut out)
             }
         } else if op == "capture" {
