@@ -626,7 +626,15 @@ def iterators():
         class A implements IteratorAggregate{function getIterator():Traversable{return $this;}}
         try{foreach(new A as $x){}}catch(Exception $e){echo $e->getMessage();}''')
     diagnostics('count return type notice', b'<?php class A implements Countable {function count(){return 2;}}echo count(new A);')
+    diagnostics('a tentative void contract still permits a result', b'''<?php
+        class X implements SplObserver {function update(object $s): int{return 42;}}
+        var_dump((new X)->update(new stdClass));''')
+    compare_source('observer parameters can widen and returns can narrow', b'''<?php
+        class X implements SplObserver {function update(object $x): never {throw new Exception;}}
+        var_dump(new X instanceof SplObserver, get_class_methods(SplSubject::class));''')
     for body in ['Iterator{}', 'Iterator,IteratorAggregate{}', 'Traversable{}', 'Countable{}',
+                 'SplSubject{}', 'SplObserver{}', 'SplObserver{function update(&$s):void{}}',
+                 'SplObserver{#[ReturnTypeWillChange] function update(int $s){}}',
                  'Countable{private function count():int{return 1;}}',
                  'Countable{static function count():int{return 1;}}',
                  'Countable{function count($n):int{return 1;}}']:

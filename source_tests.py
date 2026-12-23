@@ -18,7 +18,8 @@ namespaces/ns_023 namespaces/ns_024 namespaces/ns_025 namespaces/ns_031 namespac
 namespaces/ns_034 namespaces/ns_037 namespaces/ns_039 namespaces/ns_040 namespaces/ns_042
 namespaces/ns_043 namespaces/ns_044 namespaces/ns_045 namespaces/ns_046 namespaces/ns_047
 namespaces/ns_048 namespaces/ns_049 namespaces/ns_050 namespaces/ns_051 namespaces/ns_052
-namespaces/ns_055 namespaces/ns_059 namespaces/ns_060 namespaces/ns_061 namespaces/ns_062
+namespaces/ns_054 namespaces/ns_055 namespaces/ns_056 namespaces/ns_059
+namespaces/ns_060 namespaces/ns_061 namespaces/ns_062
 namespaces/ns_063 namespaces/ns_076 namespaces/ns_078 namespaces/ns_082 namespaces/ns_085
 namespaces/ns_089 namespaces/ns_090 namespaces/ns_091 namespaces/ns_095
 frameless_undefined_var
@@ -553,7 +554,8 @@ if __name__ == '__main__':
     total = sum(1 for _ in root.rglob('*.phpt'))
     print(f'{len(set(ZEND_CASES))} selected Zend tests passed out of {total} files in Zend/tests')
     spl = root.parents[1] / 'ext/spl/tests'
-    for case in ['ArrayObject/array_014', 'iterator_count_array', 'iterator_to_array_array']:
+    for case in ['ArrayObject/array_014', 'iterator_count_array', 'iterator_to_array_array',
+                 'SplObjectStorage/observer_001']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
     cases = '''

@@ -502,4 +502,6 @@ namespace A {
 
 PHP 8.5.7 prints **99, 3, 3**. The direct call finds `A\strlen` in a later block. The string names the global function, just like the explicit leading backslash. Imports belong to one block, but functions belong to the whole namespace. Kin initially compiled the first call as a built-in and printed 3 three times.
 
-Kin checks 59 literal and 13 formatted [namespace programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/namespaces). The [resolver](namespaces.blood) handles declarations in one source file, including grouped imports. It does not load files or autoload classes. Conditional function declarations can still change the right answer at runtime.
+Kin checks 61 literal and 13 formatted [namespace programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/namespaces). The [resolver](namespaces.blood) handles declarations in one source file, including grouped imports. It does not load files or autoload classes. Conditional function declarations can still change the right answer at runtime.
+
+Two of those tests need `SplObserver` and `SplSubject`. PHP calls `SplObserver::update(SplSubject $subject): void` a tentative return type. An implementation can widen the parameter to `object`, declare `int` as its return type and return 42. PHP prints a deprecation and the caller gets 42. Narrowing the parameter to `int` stops compilation, even with `#[ReturnTypeWillChange]`.
