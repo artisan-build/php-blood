@@ -269,7 +269,7 @@ Declare `enum E:int { case A=1; case B=1; }`. In PHP 8.5.7, `E::cases()` returns
 
 Zend [enumerates the constants directly](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_enum.c#L266-L288) and [checks for duplicates when building the lookup table](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_enum.c#L197-L264). Kin keeps the objects alive for the request and checks the backing values again on each lookup. This favors matching behavior over speed.
 
-`--survey-enums` matched 52 of 152 files under `Zend/tests/enum`. Kin failed 25, the harness excluded 69 for unsupported sections and the reference CLI disagreed with six literal expectations.
+`--survey-enums` matched 53 of 152 files under `Zend/tests/enum`. Kin failed 24, the harness excluded 69 for unsupported sections and the reference CLI disagreed with six literal expectations.
 
 ## A reference can stop at a readonly property
 
@@ -322,6 +322,12 @@ Give a getter the body `echo "G"; return 3;`. Taking `$r =& $a->x` prints `G` be
 PHP 8.5.7 accepts `"\u{D800}"` and emits `ED A0 80`, three bytes that cannot appear together in valid UTF-8. It rejects `"\u{110000}"` before running the script. The [decoder](quoted.blood) writes bytes directly. [Tests](coercion_tests.py) check the boundaries and compare all 256 octal and hexadecimal escapes with the byte sequence from 0 to 255.
 
 `--survey-concat` matched four of 14 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/concat), including doubling a string to 33,554,432 bytes. Two failed on unsupported syntax and one exceeded the two-second limit while growing a string in 2,000 small steps. Six needed other sections and one disagreed with the reference CLI. The doubling test says little about repeated small appends.
+
+## A heredoc can fail on line zero
+
+Indent the closing marker by two spaces and put `$x` at the start of the first body line. PHP 8.5.7 reports invalid indentation in `[no active file] on line 0`. Add one space before `$x` and the indentation is still wrong, but PHP now names the input and the actual line. The same text in a nowdoc reports its real location either way. The [diagnostic controls](coercion_tests.py) check both error streams and exit status.
+
+`--survey-heredoc` matched nine of 65 [Zend files](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/heredoc_nowdoc). The harness excluded 35 and the CLI disagreed with 21, including programs that require `nowdoc.inc`. That leaves no Blood mismatches among the nine eligible files, a narrow result. The separate tests cover 123 cases, including 108 combinations of delimiters, indentation, line endings and content.
 
 ## What the selection hides
 

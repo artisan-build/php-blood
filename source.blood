@@ -9,7 +9,7 @@ priv struct Parser {
     temps: u64, loops: Vec<u64>, context: str, anonymous: u64
 }
 
-priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
+priv fn lex(source: str, mut errors: Vec<Instruction>) -> Vec<Token> fails { std.Malformed } {
     if !source.starts_with("<?php") || source.len() <= 5 || !std.text.is_ascii_space(source.byte(5)) {
         fail std.Malformed { at: 1 }
     }
@@ -53,6 +53,14 @@ priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
             while i < source.len() && source.byte(i) != '\n' { i += 1 }
             continue
         }
+        let doc = if ch == 'b' || ch == 'B' { i } else { start }
+        if (ch == '<' || doc == i) && source[doc..].starts_with("<<<") {
+            let end = document_tokens(source, doc+3, line, mut tokens, mut errors)?
+            if !errors.is_empty() { return [] }
+            i = end.pos
+            line = end.line
+            continue
+        }
         if i + 1 < source.len() && (ch == '.' || ch == '=' || ch == '!' || ch == '<' || ch == '>' || ch == '?') && source.byte(i) < 128 && source.byte(i+1) < 128 &&
             (source[start..i+2] == "..." || source[start..i+2] == "===" || source[start..i+2] == "!==" || source[start..i+2] == "<=>" || source[start..i+2] == "?->" || source[start..i+2] == "??=" || source[start..i+2] == "<<=" || source[start..i+2] == ">>=") {
             i += 2
@@ -60,35 +68,9 @@ priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
             pairs.contains(source[start..i+1]) {
             i += 1
         } else if ch == 39 || ch == 34 {
-            let segment = i
-            let first_line = line
-            while i < source.len() && source.byte(i) != ch {
-                let b = source.byte(i)
-                if b == '\\' && i+1 < source.len() { i += 1 }
-                else if ch == 34 && (b == 36 || (b == '{' && i+1 < source.len() && source.byte(i+1) == 36)) {
-                    let name = if b == '{' { i+1 } else { i }
-                    if name+1 >= source.len() || source.byte(name+1) == '{' || source.byte(name+1) >= 128 { fail std.Malformed { at: line } }
-                    if !std.text.is_ascii_alpha(source.byte(name+1)) && source.byte(name+1) != '_' { i += 1; continue }
-                    if segment == start+1 { tokens.push(Token { text: "(", line: first_line }) }
-                    tokens.push(Token { text: "\"${source[segment..i]}\"", line })
-                    tokens.push(Token { text: ".", line })
-                    i = interpolated_path(source, name, b == '{', line, mut tokens)?
-                    tokens.push(Token { text: ".", line })
-                    segment = i
-                    continue
-                }
-                if source.byte(i) == '\n' { line += 1 }
-                i += 1
-            }
-            if i == source.len() { fail std.Malformed { at: line } }
-            if segment != start+1 {
-                tokens.push(Token { text: "\"${source[segment..i]}\"", line })
-                tokens.push(Token { text: ")", line })
-                i += 1
-                continue
-            }
-            i += 1
-            tokens.push(Token { text: source[start..i].clone(), line: first_line })
+            let end = quoted_tokens(source, i, ch, line, mut tokens)?
+            i = end.pos
+            line = end.line
             continue
         } else if std.text.is_ascii_alpha(ch) || ch == '_' || ch == 36 {
             while i < source.len() && (std.text.is_ascii_alnum(source.byte(i)) || source.byte(i) == '_') { i += 1 }
@@ -413,7 +395,10 @@ priv fn cleanup(mut p: Parser, base: u64, line: u64) {
 }
 
 priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
-    let p = Parser { tokens: lex(source)?, cursor: 0, names: [], code: [], temps: 0, loops: [], context: "Standard input code", anonymous: 0 }
+    let errors: Vec<Instruction> = []
+    let tokens = lex(source, mut errors)?
+    if !errors.is_empty() { return errors }
+    let p = Parser { tokens: move tokens, cursor: 0, names: [], code: [], temps: 0, loops: [], context: "Standard input code", anonymous: 0 }
     if accept(mut p, "declare") {
         expect(mut p, "(")?
         expect(mut p, "strict_types")?

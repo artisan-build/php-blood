@@ -57,7 +57,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 731 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 741 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -73,7 +73,7 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
 | `--survey-constants` | 25 | 25 | 39 | 6 |
-| `--survey-enums` | 52 | 25 | 69 | 6 |
+| `--survey-enums` | 53 | 24 | 69 | 6 |
 | `--survey-hooks` | 96 | 17 | 94 | 4 |
 | `--survey-setters` | 20 | 1 | 18 | 0 |
 | `--survey-readonly` | 18 | 3 | 18 | 1 |
@@ -97,6 +97,7 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | `--survey-nullsafe` | 12 | 9 | 26 | 0 |
 | `--survey-foreach` | 19 | 19 | 17 | 3 |
 | `--survey-concat` | 4 | 3 | 6 | 1 |
+| `--survey-heredoc` | 9 | 0 | 35 | 21 |
 | `--survey-closures` | 45 | 25 | 62 | 3 |
 | `--survey-arrows` | 2 | 2 | 5 | 0 |
 | `--survey-callables` | 7 | 6 | 44 | 8 |
@@ -221,6 +222,8 @@ The [expression parser](expressions.blood) accepts simple literals, nested array
 [Closures](closures.blood) support `use`, `use (&$x)`, arrow functions, scalar and array static locals, `Closure::getCurrent()`, selected forms of `bind`, `bindTo` and `call`, and first-class callables such as `$object->method(...)` and `$class::$method(...)`. Try `$x = 1; $f = fn() => [$x, $GLOBALS['x']]; $x = 9; var_dump($f());`. The arrow captures `1` but reads `9` from the global table. Reads and writes require literal global keys. `unset($GLOBALS[$key])` also accepts computed strings.
 
 [Quoted strings](quoted.blood) support multiline literals, single- and double-quote escapes, octal and hexadecimal bytes, Unicode code point escapes and `.=`. Double quotes interpolate `$a[key]`, `$o->x` and braced paths like `{$a['nested']['key']}`. Arbitrary expressions and the deprecated `${name}` syntax remain unsupported.
+
+[Heredoc and nowdoc](heredoc.blood) use the closing marker to strip indentation. Heredocs interpolate variables and decode escapes. Nowdocs preserve both literally. The tests cover LF and CRLF, ASCII labels, indentation errors and unterminated strings. Nested documents and complex interpolation remain unsupported.
 
 Dynamic calls support user functions and selected forms of `call_user_func`, `strlen`, `count`, `strtolower` and `strtoupper`. A null receiver in a `?->` chain skips argument evaluation. Direct [closure dumps](closure_debug.blood) show parameters, captures, receivers and static locals. `is_callable` accepts `callable_name: $name` for closures and strings. Reflection, nested debug views, most internal callbacks, binding restrictions and invalid argument diagnostics remain incomplete.
 
