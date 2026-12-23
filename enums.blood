@@ -97,6 +97,29 @@ priv fn enum_cases(mut h: Heap, code: Vec<Instruction>, at: u64, key: str, listi
     cases
 }
 
+priv fn enum_binding(code: Vec<Instruction>, owner: str, name: str) -> Binding {
+    let b = binding(code.len())
+    b.scope = owner.clone()
+    b.called = owner.clone()
+    b.unbound = true
+    b.builtin = "$owner::$name"
+    b
+}
+
+priv fn enum_arguments(h: Heap, src: u64, method: str, mut values: Vec<Value>, mut out: Output) {
+    let named = false
+    for entry in h.tables[src].entries {
+        if entry.cell == 0 { continue }
+        if entry.key is .Binary(_) {
+            let key = binary_text(entry.key)
+            if method == "cases" || key != "value" { out.fatal = "Error: Unknown named parameter $$$key"; return }
+            if !values.is_empty() { out.fatal = "Error: Named parameter $$$key overwrites previous argument"; return }
+            named = true
+        } else if named { out.fatal = "Error: Cannot use positional argument after named argument"; return }
+        values.push(h.cells[entry.cell].value.clone())
+    }
+}
+
 priv fn enum_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
     let parts = w[1].split("::")
     if parts.len() != 2 { return false }
@@ -108,19 +131,42 @@ priv fn enum_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Out
     let builtin = std.text.eq_ignore_ascii_case(raw, "PropertyHookType")
     if !builtin && (at == code.len() || code[at].words[3] != "enum") { return false }
     let owner = if builtin { "PropertyHookType" } else { code[at].words[1].clone() }
-    let backing = if builtin { "string" } else { code[at+1].words[2].clone() }
-    if !list && backing.is_empty() { return false }
+    if !list && enum_backing(code, owner).is_empty() { return false }
     let method = if list { "cases" } else if optional { "tryFrom" } else { "from" }
-    let argc = w.len()-4
+    invoke_enum(mut h, code, owner, method, w, 4, mut out)
+    true
+}
+
+priv fn invoke_enum(mut h: Heap, code: Vec<Instruction>, owner: str, method: str, w: Vec<str>, offset: u64, mut out: Output) {
+    let values: Vec<Value> = []
+    for i in offset..w.len() {
+        if w[i].starts_with("...") {
+            let .Array(src) = read_value(h, w[i][3..].clone(), mut out) else { out.unsupported = true; return }
+            enum_arguments(h, src, method, mut values, mut out)
+        } else { values.push(read_value(h, w[i], mut out)) }
+    }
+    if !out.fatal.is_empty() { return }
+    let strict = h.strict
+    let result = enum_result(mut h, code, owner, method, values, strict, mut out)
+    if out.fatal.is_empty() { write_slot(mut h, w[2], move result, mut out) }
+    else {
+        let list = trace_inputs(mut h, values)
+        internal_exception(mut h, code, method, owner, 0, list, mut out)
+    }
+}
+
+priv fn enum_result(mut h: Heap, code: Vec<Instruction>, owner: str, method: str, args: Vec<Value>, strict: bool, mut out: Output) -> Value {
+    let list = method == "cases"
+    let argc = args.len()
     if (list && argc != 0) || (!list && argc != 1) {
         let required = if list { "0 arguments" } else { "1 argument" }
         out.fatal = "ArgumentCountError: $owner::$method() expects exactly $required, $argc given"
-        return true
+        return .Null
     }
     let value = Value.Null
     if !list {
-        let arg = read_value(h, w[4], mut out)
-        let strict = h.strict
+        let arg = args[0]
+        let backing = enum_backing(code, owner)
         let hint = if !strict && backing == "string" { "string|int" } else { backing.clone() }
         if !strict && arg == Value.Null {
             diagnose(mut out, "Deprecated: $owner::$method(): Passing null to parameter #1 ($$value) of type string|int is deprecated")
@@ -128,14 +174,14 @@ priv fn enum_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Out
         } else { value = declared_value(mut h, arg, hint, strict, mut out) }
         if value == Value.Undefined {
             out.fatal = "TypeError: $owner::$method(): Argument #1 ($$value) must be of type $hint, ${given_type(h, arg)} given"
-            return true
+            return .Null
         }
         if backing == "string" && value is .Int(n) { value = .Binary(std.bytes.of_str("$n")) }
     }
     let active: Vec<str> = []
-    let cases: Vec<u64> = if builtin { [enum_singleton(mut h, owner, "Get"), enum_singleton(mut h, owner, "Set")] }
-        else { enum_cases(mut h, code, at, "", list, mut active, mut out) }
-    if !out.fatal.is_empty() || out.unsupported { return true }
+    let cases: Vec<u64> = if owner == "PropertyHookType" { [enum_singleton(mut h, owner, "Get"), enum_singleton(mut h, owner, "Set")] }
+        else { enum_cases(mut h, code, class_at(code, owner), "", list, mut active, mut out) }
+    if !out.fatal.is_empty() || out.unsupported { return .Null }
     let result = Value.Null
     if list { result = .Array(allocate(mut h)) }
     for i in cases {
@@ -144,9 +190,9 @@ priv fn enum_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Out
             append_dense(mut h, id, cell)
         } else if h.cells[h.tables[i].entries[1].cell].value == value { result = .Object(i); break }
     }
-    if result == Value.Null && !optional {
+    if result == Value.Null && method == "from" {
         let label = if value is .Int(n) { "$n" } else { "\"${binary_text(value)}\"" }
         out.fatal = "ValueError: $label is not a valid backing value for enum $owner"
-    } else { write_slot(mut h, w[2], move result, mut out) }
-    true
+    }
+    result
 }
