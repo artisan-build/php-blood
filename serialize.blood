@@ -56,11 +56,11 @@ priv fn serialize_item(h: Heap, code: Vec<Instruction>, v: Value, cell: u64, mut
             out.fatal = "Exception: Serialization of '${display_class(name)}' is not allowed"
             return
         }
-        if implementation(code, name, "__serialize") < code.len() {
+        if implementation(code, name, "__serialize") < code.len() || (!inherits(t, "Serializable") && implementation(code, name, "__sleep") < code.len()) {
             state.hook = .Some(id)
             return
         }
-        if spl_array(name) || inherits(t, "Serializable") || implementation(code, name, "__sleep") < code.len() {
+        if spl_array(name) || inherits(t, "Serializable") {
             out.unsupported = true
             return
         }
@@ -110,23 +110,67 @@ priv fn serialize_value(h: Heap, code: Vec<Instruction>, value: Value, mut out: 
     .Binary(state.text.into_vec())
 }
 
+priv fn sleep_fields(mut h: Heap, id: u64, result: u64, mut out: Output) -> u64 {
+    let name = h.tables[id].lineage[0].clone()
+    let warning = "Warning: serialize(): $name::__sleep() should return an array only containing the names of instance-variables to serialize"
+    let .Array(names) = h.cells[result].value else {
+        diagnose(mut out, warning)
+        release(mut h, result)
+        return 0
+    }
+    let dst = allocate(mut h)
+    for i in 0..h.tables[names].entries.len() {
+        let c = h.tables[names].entries[i].cell
+        if c == 0 { continue }
+        let raw = h.cells[c].value.clone()
+        if !(raw is .Binary(_)) { diagnose(mut out, warning) }
+        let key = convert(mut h, raw, "string", mut out)
+        if !out.fatal.is_empty() || out.unsupported { break }
+        let label = binary_text(key)
+        let t = h.tables[id]
+        // PHP tries the exact bytes, then the runtime class's private
+        // spelling, then protected. The declaring class of __sleep can differ.
+        let field = t.fields.len()
+        for j in 0..t.fields.len() {
+            let f = t.fields[j]
+            if Value.Binary(property_key(f)) == key { field = j; break }
+            if f.name != label { continue }
+            if (f.access == "private" && f.owner == name) || (f.access == "protected" && field == t.fields.len()) { field = j }
+        }
+        let src = if field == t.fields.len() { 0 } else { t.entries[field].cell }
+        if src == 0 || h.cells[src].value == Value.Undefined {
+            if field < t.fields.len() && !t.fields[field].hint.is_empty() { continue }
+            diagnose(mut out, "Warning: serialize(): \"${display_class(label)}\" returned as member variable from __sleep() but does not exist")
+            continue
+        }
+        let bytes = property_key(t.fields[field])
+        if position(h.tables[dst], .Binary(bytes.clone())) < h.tables[dst].entries.len() {
+            diagnose(mut out, "Warning: serialize(): \"${display_class(label)}\" is returned from __sleep() multiple times")
+        } else { copy_property(mut h, dst, move bytes, src) }
+    }
+    release(mut h, result)
+    create(mut h, .Array(dst))
+}
+
 priv fn serialize_call(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, input: Value, move state: Serialization, result: u64, mut out: Output) -> u64 {
     if result != 0 {
         let .Some(id) = state.hook else { assert false; return pc }
         let name = h.tables[id].lineage[0].clone()
         let .Array(roots) = h.cells[h.vars[variable(dst)]].value else { assert false; return pc }
-        if h.cells[result].value is .Array(fields) {
-            append_dense(mut h, roots, result)
+        let data = if implementation(code, name, "__serialize") == code.len() { sleep_fields(mut h, id, result, mut out) } else { result }
+        if data == 0 { state.text.push_str("N;") }
+        else if h.cells[data].value is .Array(fields) {
+            append_dense(mut h, roots, data)
             state.text.push_str("O:${name.len()}:\"$name\":${live_count(h.tables[fields])}:{")
             state.stack.push(SerialCursor { table: fields, index: 0, pinned: true })
-            state.hook = .None
-            while state.cells.len() < h.cells.len() { state.cells.push(0) }
-            while state.objects.len() < h.tables.len() { state.objects.push(0) }
-            serialize_more(h, code, mut state, mut out)
         } else {
-            release(mut h, result)
+            release(mut h, data)
             out.fatal = "TypeError: $name::__serialize() must return an array"
         }
+        state.hook = .None
+        while state.cells.len() < h.cells.len() { state.cells.push(0) }
+        while state.objects.len() < h.tables.len() { state.objects.push(0) }
+        serialize_more(h, code, mut state, mut out)
     }
     if !out.fatal.is_empty() { window_error(mut h, code, "serialize", [input.clone()], mut out); return pc+1 }
     if state.hook is .Some(id) {
@@ -156,6 +200,7 @@ priv fn serialize_call(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, i
         append_dense(mut h, roots, receiver)
         let name = h.tables[id].lineage[0].clone()
         let target = implementation(code, name, "__serialize")
+        if target == code.len() { target = implementation(code, name, "__sleep") }
         return hook_frame(mut h, code, pc, target, .Object(id), name, .Serialize { dst: dst.clone(), input: input.clone(), state: move state }, [], mut out)
     }
     write_slot(mut h, dst, .Binary(state.text.into_vec()), mut out)
