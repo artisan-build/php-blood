@@ -39,6 +39,18 @@ priv fn class_at(code: Vec<Instruction>, name: str) -> u64 {
 
 priv fn concrete(op: str) -> bool { op == "method" || op == "static_method" }
 
+// An anonymous class in a method has its own traits and contracts.
+priv fn class_members(code: Vec<Instruction>, start: u64, end: u64) -> Vec<u64> {
+    let members: Vec<u64> = [start]
+    let i = start+1
+    while i < end {
+        members.push(i)
+        if concrete(code[i].words[0]) && code[i].target > i { i = code[i].target }
+        else { i += 1 }
+    }
+    members
+}
+
 // The consuming class owns the call frame. The body stays at its original
 // address so branches and lexical magic constants survive aliasing.
 priv fn import_method(mut p: Parser, start: u64, end: u64, src: u64, name: str, access: str) {
@@ -66,7 +78,7 @@ priv fn adaptation_error(code: Vec<Instruction>, start: u64, rule: Vec<str>) -> 
     let name = rule[2]
     let selected = if rule[0] == "exclude" { rule[3].clone() } else { rule[1].clone() }
     let excluded = false
-    for i in start+1..code.len() {
+    for i in class_members(code, start, code.len()) {
         if code[i].words[0] != "use" { continue }
         let origin = code[i].words[2]
         if std.text.eq_ignore_ascii_case(origin, rule[1]) { excluded = true }
@@ -88,7 +100,8 @@ priv fn adaptation_error(code: Vec<Instruction>, start: u64, rule: Vec<str>) -> 
 priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
     let end = p.code.len()
     let owner = p.code[start].words[1].clone()
-    for i in start+1..end {
+    let members = class_members(p.code, start, end)
+    for i in members {
         if p.code[i].words[0] != "alias" && p.code[i].words[0] != "exclude" { continue }
         let error = adaptation_error(p.code, start, p.code[i].words)
         if !error.is_empty() {
@@ -97,7 +110,7 @@ priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
             return
         }
     }
-    for i in start+1..end {
+    for i in members {
         if p.code[i].words[0] != "use" { continue }
         let src = class_at(p.code, p.code[i].words[2])
         if src == p.code.len() { continue }
@@ -124,7 +137,7 @@ priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
                 p.code[start].words.push(move word)
             }
         }
-        for j in src+1..p.code[src].target {
+        for j in class_members(p.code, src, p.code[src].target) {
             let op = p.code[j].words[0].clone()
             if op == "constant" {
                 let words = p.code[j].words.clone()
@@ -136,7 +149,7 @@ priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
             let name = p.code[j].words[1].split("::")[1].clone()
             let access = ""
             let excluded = false
-            for k in start+1..end {
+            for k in members {
                 if p.code[k].words[0] != "exclude" && p.code[k].words[0] != "alias" { continue }
                 let rule = p.code[k].words.clone()
                 if !rule[1].is_empty() && !std.text.eq_ignore_ascii_case(origin, rule[1]) { continue }

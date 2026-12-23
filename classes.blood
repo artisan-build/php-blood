@@ -20,6 +20,30 @@ priv fn class_decl(mut p: Parser) fails { std.Malformed } {
     if std.text.eq_ignore_ascii_case(kind, "class") { kind = "class" }
     if kind == "abstract" || kind == "final" { expect(mut p, "class")? }
     let owner = identifier(mut p)?
+    class_body(mut p, line, kind, owner)?
+}
+
+priv fn anonymous_name(p: Parser, line: u64, serial: u64) -> str fails { std.Malformed } {
+    let base = "class"
+    if peek(p) == "extends" || peek(p) == "implements" {
+        let pos = p.cursor+1
+        if p.tokens[pos].text == "\\" { pos += 1 }
+        base = p.tokens[pos].text.clone()
+    }
+    let digits = "0123456789abcdef"
+    let n = serial
+    let suffix = ""
+    loop {
+        let i = n%16
+        suffix = "${digits[i..i+1]}$suffix"
+        n /= 16
+        if n == 0 { break }
+    }
+    let nul = std.text.from_utf8_slice([0])?
+    "$base@anonymous${nul}Standard input code:$line$$$suffix"
+}
+
+priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str) fails { std.Malformed } {
     let parent = if kind != "interface" && kind != "trait" && accept(mut p, "extends") { identifier(mut p)? } else { "" }
     let start = p.code.len()
     emit(mut p, line, ["class", owner.clone(), move parent, kind.clone()])

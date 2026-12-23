@@ -55,7 +55,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 ## How to read a result
 
-`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 439 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
+`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
+
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 448 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes.
+They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
 
@@ -65,7 +68,7 @@ Run `python3 exception_tests.py` for 60 combinations of control flow, catch type
 
 Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones and rebinding. Separate cases cover recursion, static locals, method scope, callback identity, errors and cleanup. The allocation suite runs 100 requests with a recursive closure and a shutdown callback that captures it.
 
-To see the gaps, run `python3 source_tests.py` with one of the flags below. Only `--survey-switch` and `--survey-variadic` exit zero, with two and twelve files excluded respectively. The matches are already in the 439 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
+To see the gaps, run `python3 source_tests.py` with one of the flags below. Only `--survey-switch` and `--survey-variadic` exit zero, with two and twelve files excluded respectively. The matches are already in the selected set above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
@@ -88,7 +91,8 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | `--survey-arrows` | 2 | 2 | 5 | 0 |
 | `--survey-callables` | 7 | 6 | 44 | 8 |
 | `--survey-try` | 33 | 12 | 24 | 11 |
-| `--survey-exceptions` | 21 | 12 | 54 | 7 |
+| `--survey-exceptions` | 22 | 11 | 54 | 7 |
+| `--survey-anon` | 8 | 4 | 9 | 1 |
 | `--survey-magic` | 33 | 44 | 73 | 7 |
 | `--survey-traits` | 42 | 24 | 117 | 33 |
 | `--survey-inheritance` | 18 | 10 | 36 | 6 |
@@ -169,6 +173,8 @@ Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while
 [Bitwise operators](bitwise.blood) include `&`, `|`, `^`, `~`, `<<`, `>>` and the binary operators' compound assignments as statements. `chr` and `ord` work on bytes. The tests cover every byte, negative shifts, counts at and beyond 64 bits, and PHP 8.5 deprecations.
 
 PHP 8.5 pipes (`|>`) evaluate stages left to right through the [callable dispatcher](closures.blood). A stage takes the previous value as its only argument. It cannot pass that argument by reference, even when the pipeline starts with a variable.
+
+Anonymous classes support constructor arguments, inheritance, interfaces and traits. Each declaration has one identity across repeated executions. `get_class` includes a NUL byte and a source suffix that `var_dump` hides. [Type checks](coercion.blood) such as `is_null`, `is_int`, `is_scalar` and `is_object` work directly and as first-class callables.
 
 Union declarations like `int|float` and `Text|string|null` prefer exact matches before weak conversions. Kin supports `true`, `false` and `null` as literal types. Intersection types, validation of invalid declarations, relative class names inside unions and enforcing multiple property types on one reference remain incomplete or unsupported.
 

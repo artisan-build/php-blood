@@ -52,6 +52,26 @@ priv fn is_numeric(v: Value) -> bool {
     v is .Int(_) || v is .Double(_)
 }
 
+priv fn type_predicate(name: str) -> bool {
+    match name {
+        "is_null" | "is_bool" | "is_int" | "is_integer" | "is_long" | "is_float" | "is_double" |
+        "is_numeric" | "is_string" | "is_array" | "is_object" | "is_scalar" | "is_iterable" | "is_countable" => true,
+        _ => false,
+    }
+}
+
+priv fn test_type(h: Heap, name: str, v: Value) -> bool {
+    match name {
+        "is_numeric" => is_numeric(v),
+        "is_scalar" => v is .Bool(_) || v is .Int(_) || v is .Double(_) || v is .Binary(_),
+        "is_integer" | "is_long" => v is .Int(_),
+        "is_double" => v is .Double(_),
+        "is_countable" => v is .Array(_) || (v is .Object(id) && inherits(h.tables[id], "Countable")),
+        "is_iterable" => v is .Array(_) || (v is .Object(id) && (inherits(h.tables[id], "Traversable") || inherits(h.tables[id], "Iterator") || inherits(h.tables[id], "IteratorAggregate"))),
+        _ => type_name(v) == name[3..],
+    }
+}
+
 priv fn as_float(v: Value) -> f64 {
     if v is .Int(n) { return n.to_f64() }
     let .Double(bits) = v else { assert false; return 0.0 }

@@ -10,7 +10,7 @@ priv fn bases(code: Vec<Instruction>, name: str) -> Vec<u64> {
     while cursor < pending.len() {
         let at = pending[cursor]
         cursor += 1
-        for i in at..code[at].target {
+        for i in class_members(code, at, code[at].target) {
             let op = code[i].words[0]
             if i != at && op != "implements" && op != "use" { continue }
             if code[i].words[2].is_empty() { continue }
@@ -112,7 +112,7 @@ priv fn contract_error(code: Vec<Instruction>, spec: Vec<str>, impl: Vec<str>, o
 priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
     let owner = code[at].words[1]
     let kind = code[at].words[3]
-    for i in at..code[at].target {
+    for i in class_members(code, at, code[at].target) {
         let w = code[i].words
         if w[0] == "collision" { out.fatal = "Fatal error: ${w[1]}"; return }
         if i != at && w[0] != "implements" && w[0] != "use" { continue }
@@ -136,7 +136,7 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
     for base in bases(code, owner) {
         let origin = code[base].words[1]
         let from_trait = code[base].words[3] == "trait"
-        for i in base+1..code[base].target {
+        for i in class_members(code, base, code[base].target) {
             let w = code[i].words
             if w[0] == "implements" && std.text.eq_ignore_ascii_case(w[2], "Stringable") && !missing.contains("__tostring") && implementation(code, owner, "__toString") == code.len() {
                 if !missing.is_empty() { names.push(", ") }

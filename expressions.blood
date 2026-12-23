@@ -238,13 +238,31 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let name = take_token(mut p)?
         emit(mut p, line, ["magic", dst.clone(), move name])
     } else if accept(mut p, "new") {
-        let name = identifier(mut p)?
+        let class_line = row(p)
+        let serial = p.anonymous
+        let anonymous = accept(mut p, "class")
+        let name = if anonymous { p.anonymous += 1; "" } else { identifier(mut p)? }
+        let allocation = p.code.len()
         emit(mut p, line, ["new", dst.clone(), move name])
         let ignored = temporary(mut p)
         let call: Vec<str> = ["construct", "__construct", move ignored, dst.clone()]
         if peek(p) == "(" { arguments(mut p, line, move call)? } else { emit(mut p, line, move call) }
         // Argument evaluation and the constructor can both throw.
         emit(mut p, line, ["constructed", dst.clone()])
+        if anonymous {
+            let owner = anonymous_name(p, class_line, serial)?
+            p.code[allocation].words[2] = owner.clone()
+            let skip = p.code.len()
+            jump(mut p, 0)
+            p.code[allocation].target = p.code.len()
+            let loops = std.mem.take(mut p.loops)
+            let temps = p.temps
+            p.temps = 0
+            class_body(mut p, class_line, "class", owner)?
+            patch_here(mut p, skip)
+            p.temps = temps
+            p.loops = move loops
+        }
     } else if accept(mut p, "clone") {
         let src = primary(mut p)?
         emit(mut p, line, ["clone", dst.clone(), move src])
@@ -279,12 +297,13 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     } else if peek(p) == "constant" || peek(p) == "defined" || peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
         peek(p) == "chr" || peek(p) == "ord" ||
         peek(p) == "trait_exists" || peek(p) == "class_exists" || peek(p) == "interface_exists" || peek(p) == "is_callable" || peek(p) == "function_exists" ||
-        peek(p) == "count" || peek(p) == "is_numeric" || peek(p) == "get_class" || peek(p) == "is_object" || peek(p) == "get_parent_class" || peek(p) == "spl_object_id" {
+        peek(p) == "count" || type_predicate(peek(p)) || peek(p) == "get_class" || peek(p) == "get_parent_class" || peek(p) == "spl_object_id" {
         let builtin = take_token(mut p)?
         if builtin == "constant" { builtin = "read_constant" }
         expect(mut p, "(")?
         let arg = expression(mut p)?
         let call: Vec<str> = [builtin.clone(), dst.clone(), move arg]
+        if type_predicate(builtin) { call[0] = "type_test"; call.push(builtin.clone()) }
         if builtin == "is_callable" && accept(mut p, ",") {
             if accept(mut p, "callable_name") { expect(mut p, ":")? }
             else { expect(mut p, "false")?; expect(mut p, ",")? }

@@ -133,6 +133,7 @@ arg_unpack/many_args arg_unpack/method arg_unpack/new variadic/bug80049 closures
 named_params/__invoke named_params/basic named_params/cannot_pass_by_ref named_params/ctor_extra_named_args
 named_params/duplicate_param named_params/func_get_args named_params/reserved
 named_params/unpack_and_named_1 named_params/variadic
+anon/002 anon/009 anon/010 anon/012 anon/013 anon/014 anon/015 anon/016 exceptions/bug73338
 '''.split()
 
 
@@ -286,6 +287,7 @@ if __name__ == '__main__':
     group.add_argument('--survey-foreach', dest='survey', action='store_const', const='foreach')
     group.add_argument('--survey-args', dest='survey', action='store_const', const='arg_unpack')
     group.add_argument('--survey-named', dest='survey', action='store_const', const='named_params')
+    group.add_argument('--survey-anon', dest='survey', action='store_const', const='anon')
     group.add_argument('--survey-constants', dest='survey', action='store_const', const='constants')
     group.add_argument('--survey-indirect', dest='survey', action='store_const', const='indirect_function_call')
     group.add_argument('--survey-variadic', dest='survey', action='store_const', const='variadic')

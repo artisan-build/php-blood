@@ -265,7 +265,9 @@ The [bitwise checks](coercion_tests.py) compare 22 values in both positions acro
 
 ## What the selection hides
 
-The 439 selected programs include 22 from the 95 files in `constants`. Another 28 failed, 39 needed unsupported sections and six disagreed with our CLI setup.
+The selected programs include 22 from the 95 files in `constants`. Another 28 failed, 39 needed unsupported sections and six disagreed with our CLI setup.
+
+`--survey-anon` matches eight of 22 [anonymous class tests](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/anon). Four fail, nine need other sections and one disagrees with PHP under stdin. [Local cases](object_tests.py) compare full binary names through the hexadecimal transition from `$f` to `$10`. They also check that an interface implemented inside a factory method does not become an interface of the factory itself.
 
 `--survey-named` matches nine of 33 [named parameter tests](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/named_params). Twelve fail and twelve need other sections. For `function f($a=10,$b=20,$c=30,...$rest)`, PHP reports three arguments for `f(c:3)` and zero for `f(extra:3)`. The first call fills skipped slots up to `$c`. The second stores the value under `extra` in `$rest` without adding a positional slot. We compare both explicit names and string keys unpacked from arrays.
 
@@ -285,7 +287,9 @@ The `match`, `coalesce`, `list` and `nullsafe_operator` surveys cover 153 files.
 
 The three surveys `--survey-closures`, `--survey-arrows` and `--survey-callables` cover 209 files. Kin matched 54 and failed 33. The harness excluded 111 files with unsupported sections. PHP disagreed with 11 literal expectations under our stdin setup. For example, [first_class_callable_002](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/first_class_callable/first_class_callable_002.phpt) expects a trailing newline the program doesn't print. We don't count it. [An arrow containing `yield`](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/arrow_functions/008.phpt) is a real failure: Kin has no generators.
 
-Run `python3 source_tests.py --survey-try` and `--survey-exceptions` separately for all 174 files in [try](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/try) and [exceptions](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/exceptions). Kin matched 54 and failed 24. The harness excluded 78 files with other PHPT sections. PHP disagreed with 18 literal expectations under our CLI setup. Kin now handles [two throwing destructors in one operation](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/try/bug73337.phpt) and [an object-method pair as an exception handler](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/exceptions/exception_handler/exception_handler_003.phpt).
+Run `python3 source_tests.py --survey-try` and `--survey-exceptions` separately for all 174 files in [try](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/try) and [exceptions](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/exceptions).
+Kin matched 55 and failed 23. The harness excluded 78 files with other PHPT sections. PHP disagreed with 18 literal expectations under our CLI setup.
+Kin now handles [two throwing destructors in one operation](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/try/bug73337.phpt) and [an object-method pair as an exception handler](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/exceptions/exception_handler/exception_handler_003.phpt).
 
 `python3 source_tests.py --survey-magic` checks all 157 files in [Zend/tests/magic_methods](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/magic_methods). Kin matched 33 and failed 44. Of those failures, 25 hit unsupported syntax. [bug47353](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/magic_methods/bug47353.phpt) exceeded the two-second limit. That destructor creates 3,000 objects. Another 73 files needed other PHPT sections and seven disagreed with our PHP CLI setup.
 
