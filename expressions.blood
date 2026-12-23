@@ -160,6 +160,13 @@ priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { s
 
 priv fn test_path(mut p: Parser, line: u64, dst: str, empty: bool, move path: str) fails { std.Malformed } {
     if path.contains("/+") { emit(mut p, line, ["declaration_error", "Cannot use [] for reading"]); return }
+    if path.contains("/.") {
+        let parts = path.split("/")
+        if parts.len() == 3 && parts[1].starts_with(".") && !parts[2].starts_with(".") {
+            let receiver = quiet_read(mut p, line, "${parts[0]}/${parts[1]}")
+            path = "$receiver/${parts[2]}"
+        }
+    }
     // An undefined offset can throw via an error handler before offsetExists runs.
     if path.contains("/:") {
         let parts = path.split("/")

@@ -20,6 +20,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     audit(h)
 }
 
+test "a throwing default releases previously constructed arguments" {
+    let code = compile_php("<?php class B {function __construct(){throw new Exception;}} function f($$a=new stdClass,$$b=new B){echo 1;} try{f();}catch(Exception $$e){echo 5;}")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "a getter hands its temporary receiver to offsetSet" {
     let code = compile_php("<?php class B implements ArrayAccess {function offsetSet($$k,$$v):void{echo $$v;}function offsetGet($$k):mixed{return null;}function offsetExists($$k):bool{return false;}function offsetUnset($$k):void{}} class A {public $$x {get => new B;}} $$a=new A;$$a->x[]=5;")?
     provide { Allocator, LibMath } {
