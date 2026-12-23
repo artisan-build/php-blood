@@ -5,7 +5,7 @@ priv fn class_reflector(mut h: Heap, move name: Value) -> Value {
 }
 
 priv fn reflector_has_class(kind: str) -> bool {
-    kind == "ReflectionMethod" || kind == "ReflectionProperty" || kind == "ReflectionClassConstant"
+    kind == "ReflectionMethod" || kind == "ReflectionProperty" || kind == "ReflectionClassConstant" || case_reflector(kind)
 }
 
 priv fn reflector(mut h: Heap, kind: str, move name: Value, owner: str) -> Value {
@@ -13,7 +13,9 @@ priv fn reflector(mut h: Heap, kind: str, move name: Value, owner: str) -> Value
     let number = handle(mut h)
     h.tables[id].handle = number
     h.tables[id].lineage.push(kind.clone())
-    if kind == "ReflectionObject" { h.tables[id].lineage.push("ReflectionClass") }
+    if kind == "ReflectionObject" || kind == "ReflectionEnum" { h.tables[id].lineage.push("ReflectionClass") }
+    if kind == "ReflectionEnumBackedCase" { h.tables[id].lineage.push("ReflectionEnumUnitCase") }
+    if case_reflector(kind) { h.tables[id].lineage.push("ReflectionClassConstant") }
     if kind == "ReflectionMethod" || kind == "ReflectionFunction" { h.tables[id].lineage.push("ReflectionFunctionAbstract") }
     h.tables[id].interfaces.push("Reflector")
     h.tables[id].interfaces.push("Stringable")
@@ -203,7 +205,11 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
         "getreflectionconstants" => "getReflectionConstants", "getreflectionconstant" => "getReflectionConstant", _ => "",
     }
     let prop = kind == "ReflectionProperty"
-    let member = kind == "ReflectionClassConstant" || prop
+    let member = kind == "ReflectionClassConstant" || prop || case_reflector(kind)
+    let query = match method {
+        "getcase" => "getCase", "hascase" => "hasCase", "getcases" => "getCases",
+        "isbacked" => "isBacked", "getbackingtype" => "getBackingType", _ => "",
+    }
     let property = match method {
         "hasmethod" => "hasMethod", "hasproperty" => "hasProperty",
         "getstaticproperties" => "getStaticProperties", "getdefaultproperties" => "getDefaultProperties",
@@ -212,8 +218,14 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
     if factory {
         label = "createFromMethodName"
         result = method_from_name(mut h, code, mut actual, mut out)
+    } else if kind == "ReflectionEnum" && !query.is_empty() {
+        label = query.clone()
+        let owner = binary_text(detail(h, id, 0))
+        result = reflected_cases(mut h, code, owner, label, mut actual, mut out)
     } else if method == "getattributes" {
         label = "getAttributes"
+        if kind == "ReflectionEnum" { kind = "ReflectionClass" }
+        if case_reflector(kind) { kind = "ReflectionClassConstant" }
         result = reflected_attributes(mut h, code, id, kind, actual, mut out)
     } else if kind == "ReflectionConstant" {
         result = global_constant_metadata(mut h, id, method, mut actual, mut out)
@@ -281,7 +293,13 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
         let owner = binary_text(detail(h, id, 1))
         let name = binary_text(detail(h, id, 0))
         label = "getValue"
-        result = constant_metadata(mut h, code, owner, name, method, mut out)
+        if case_reflector(kind) && (method == "getenum" || method == "getdeclaringclass") {
+            result = reflector(mut h, "ReflectionEnum", .Binary(std.bytes.of_str(owner)), "")
+        } else if case_reflector(kind) && (method == "getvalue" || (kind == "ReflectionEnumBackedCase" && method == "getbackingvalue")) {
+            if method == "getbackingvalue" { label = "getBackingValue" }
+            else { kind = "ReflectionEnumUnitCase" }
+            result = reflected_case_value(mut h, code, owner, name, method == "getbackingvalue", mut out)
+        } else { result = constant_metadata(mut h, code, owner, name, method, mut out) }
     } else if method == "getmethod" || method == "getmethods" || method == "getconstructor" {
         label = if method == "getmethod" { "getMethod" } else if method == "getmethods" { "getMethods" } else { "getConstructor" }
         let owner = binary_text(detail(h, id, 0))
@@ -347,6 +365,9 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
                 else { actual[1] = move key }
             }
             if canonical.is_empty() && out.fatal.is_empty() { out.fatal = "ReflectionException: Class \"$name\" does not exist" }
+            if kind == "ReflectionEnum" && out.fatal.is_empty() && class_kind(code, canonical) != "enum" {
+                out.fatal = "ReflectionException: Class \"$canonical\" is not an enum"
+            }
             if prop && out.fatal.is_empty() {
                 let key = binary_text(actual[1])
                 let declaring = property_declaration(h, code, canonical, key, actual[0])
@@ -360,6 +381,16 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
                 out.fatal = "ReflectionException: Constant $canonical::$key does not exist"
                 for entry in constant_members(h, code, canonical) {
                     if entry.name != key { continue }
+                    if case_reflector(kind) {
+                        if canonical != "PropertyHookType" && (entry.at == code.len() || code[entry.at].words[6] != "case") {
+                            out.fatal = "ReflectionException: Constant $canonical::$key is not a case"
+                            break
+                        }
+                        if kind == "ReflectionEnumBackedCase" && enum_backing(code, canonical).is_empty() {
+                            out.fatal = "ReflectionException: Enum case $canonical::$key is not a backed case"
+                            break
+                        }
+                    }
                     out.fatal = ""
                     set_detail(mut h, id, 0, actual[1].clone())
                     set_detail(mut h, id, 1, .Binary(std.bytes.of_str(entry.owner)))

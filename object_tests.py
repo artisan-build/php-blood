@@ -1147,6 +1147,10 @@ if __name__ == '__main__':
         foreach((new ReflectionClass('A'))->getProperties() as $p){$t=$p->getType();
             var_dump((string)$t,$t->allowsNull());
             if($t instanceof ReflectionUnionType)foreach($t->getTypes() as $arm)var_dump($arm,(string)$arm);}''')
+    compare_source('reflection reads duplicate backing values without validating the lookup map', b'''<?php
+        enum E:int{case A=1;case B=1;}
+        foreach((new ReflectionEnum(E::class))->getCases() as $c)var_dump($c->getBackingValue());
+        try{var_dump(E::A);}catch(Error $e){echo $e->getMessage();}''')
     compare_source('raw property errors trace the skipped hook with the original argument', b'''<?php
         declare(strict_types=1);class A{public int $x{get=>throw new Exception();set{echo 'called';}}}
         class B extends A{} $o=new B;$r=new ReflectionProperty(A::class,'x');

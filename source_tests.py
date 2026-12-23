@@ -689,6 +689,10 @@ if __name__ == '__main__':
                  'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321', 'gh16135']:
         compare_source('output '+case, *fixture_parts(output / (case+'.phpt')))
     reflection = root.parents[1] / 'ext/reflection/tests'
+    for case in ['construct', 'getBackingType', 'getCase', 'getCases', 'hasCase', 'isBacked',
+                 'UnitCase_construct', 'UnitCase_getValue', 'BackedCase_getBackingValue', 'BackedCase_getBackingValue_002']:
+        prefix = 'ReflectionEnum' if case.startswith(('UnitCase', 'BackedCase')) else 'ReflectionEnum_'
+        compare_source(prefix+case, *fixture_parts(reflection / (prefix+case+'.phpt')))
     for case in ['ReflectionClass_getMethods', 'ReflectionProperty_getHooks', 'ReflectionProperty_getHook_inheritance', 'hook_guard',
                  'ReflectionProperty_getSetRawValue', 'ReflectionProperty_getSetValue', 'ReflectionProperty_isInitialized', 'gh17713']:
         compare_source('reflected hooks '+case, *fixture_parts(reflection / 'property_hooks' / (case+'.phpt')))
