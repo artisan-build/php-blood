@@ -139,7 +139,8 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             continue
         }
         if is_final { fail std.Malformed { at: member_line } }
-        let prototype = abstract_first || accept(mut p, "abstract") || kind == "interface"
+        let abstract_member = abstract_first || accept(mut p, "abstract")
+        let prototype = abstract_member || kind == "interface"
         let static_method = accept(mut p, "static")
         locked = locked || accept(mut p, "readonly")
         if accept(mut p, "function") {
@@ -153,7 +154,12 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             if kind == "trait" { trait_magic(mut p, method) }
             continue
         }
-        if (static_method && !locked && !readonly) || prototype { fail std.Malformed { at: row(p) } }
+        if static_method && !locked && !readonly { fail std.Malformed { at: row(p) } }
+        if kind == "interface" && abstract_member {
+            emit(mut p, member_line, ["declaration_error", "Property in interface cannot be explicitly abstract. All interface members are implicitly abstract"])
+        }
+        if kind == "interface" && access != "public" { emit(mut p, member_line, ["declaration_error", "Property in interface cannot be protected or private"]) }
+        if abstract_member && access == "private" { emit(mut p, member_line, ["declaration_error", "Property hook cannot be both abstract and private"]) }
         let hint = if is_variable(p) { "" } else { type_hint(mut p)? }
         let first = p.code[start].words.len()
         let hooked = false
@@ -166,10 +172,14 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
                 class_initializer(mut p)?
             } else if hint.is_empty() { "n" } else { "" }
             hooked = accept(mut p, "{")
+            if prototype && !hooked {
+                let message = if kind == "interface" { "Interfaces may only include hooked properties" } else { "Only hooked properties may be declared abstract" }
+                emit(mut p, member_line, ["declaration_error", move message])
+            }
             if hooked {
                 if first != p.code[start].words.len() { fail std.Malformed { at: member_line } }
                 if locked || readonly { emit(mut p, member_line, ["declaration_error", "Hooked properties cannot be readonly"]) }
-                if !property_hooks(mut p, owner, field, hint)? && resolve_hooks(p.code, owner, field[1..]).virtual {
+                if !property_hooks(mut p, start, field, hint, prototype, member_line)? && resolve_hooks(p.code, owner, field[1..]).virtual {
                     if explicit { emit(mut p, member_line, ["declaration_error", "Cannot specify default value for virtual hooked property $owner::$field"]) }
                     initial = "virtual"
                 }

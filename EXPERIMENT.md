@@ -289,7 +289,7 @@ With `public private(set) int $x = 1`, PHP 8.5.7 rejects `$r =& $a->x` outside t
 
 In PHP 8.5.7, `public int $x { get { return 99; } }` rejects `$a->x = 42`. Add `if (false) return $this->x;` before `return 99;` and the assignment succeeds. Reading `$a->x` still gives 99. Dumping `$a` shows 42. PHP decides whether to allocate storage by looking for a reference to the property in the hook body, before it executes any branches. [Kin tests both versions](object_tests.py).
 
-`--survey-hooks` matched 70 of 211 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/property_hooks). Kin failed 43, the harness excluded 94 and the CLI disagreed with four literal expectations. One of the four was `isset.phpt`, so the local tests check getter call counts and distinguish false from null independently.
+`--survey-hooks` matched 81 of 211 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/property_hooks). Kin failed 32, the harness excluded 94 and the CLI disagreed with four literal expectations. One of the four was `isset.phpt`, so the local tests check getter call counts and distinguish false from null independently.
 
 ## Writing out a setter changes what it returns
 
@@ -300,6 +300,10 @@ Three positive `#[Override]` programs initially matched even though the lexer di
 ## Two constructor arguments, four values
 
 Promote `$x = 1` and `$y = 2`. Give the first a setter that adds 10, and the second a setter that adds `$this->x`. By the time the constructor body runs, the parameters still hold 1 and 2, but the properties hold 11 and 13. Reversing the order would make the second setter read an uninitialized property. [The test](object_tests.py) checks all four values.
+
+## A reference contract can still refuse a reference
+
+PHP accepts `public readonly int $x;` as an implementation of `public int $x { &get; }`. After the constructor sets `$x` to 1, taking `$r =& $a->x` throws `Cannot indirectly modify readonly property A::$x`. A plain writable property accepts the same reference and lets the caller change it. The [contract tests](object_tests.py) check both the class declaration and the actual write.
 
 ## What the selection hides
 

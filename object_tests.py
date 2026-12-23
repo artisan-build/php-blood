@@ -100,6 +100,32 @@ def parent_hooks():
         diagnostics(body, ('<?php '+body).encode(), 255)
 
 
+def hook_contracts():
+    # The same property may satisfy only one direction of a contract.
+    for declaration, valid in [('', []), ('public int $x;', ['get;', 'set;', 'get;set;', '&get;']),
+                               ('public int|string $x;', ['set;']), ('public readonly int $x;', ['get;', '&get;']),
+                               ('public private(set) int $x;', ['get;', '&get;']), ('public int $x{get=>1;}', ['get;']),
+                               ('public int $x{set{}}', ['set;']), ('public int $x{set=> $value;}', ['get;', 'set;', 'get;set;', '&get;']),
+                               ('public string $x;', []), ('public $x;', []), ('private int $x;', [])]:
+        for ops in ['get;', 'set;', 'get;set;', '&get;']:
+            source = f'<?php interface I{{public int $x{{{ops}}}}}class B implements I{{{declaration}}}'
+            diagnostics(f'{ops} implemented by {declaration}', source.encode(), 0 if ops in valid else 255)
+    compare_source('interface getter accepts a narrower return and Override', b'''<?php
+        interface I{public int|string $x{get;}}class B implements I{public int $x{#[Override] get=>1;}}
+        var_dump((new B)->x);''', b'int(1)\n')
+    for declaration in ['public readonly int $x;', 'public private(set) int $x;',
+                        'public int $x {set=> $value;}', 'public int $x;']:
+        compare_source(f'actual reference through {declaration}', f'''<?php
+            interface I{{public int $x{{&get;}}}}class A implements I{{{declaration}
+                function __construct(){{$this->x=1;}}}}
+            $a=new A;try{{$r=&$a->x;$r=2;}}catch(Error $e){{echo $e->getMessage();}}var_dump($a->x);'''.encode())
+    for body in ['class A{public $x{get;}}', 'abstract class A{abstract public $x{get=>1;}}',
+                 'interface I{public $x{get=>1;}}', 'interface I{public $x;}', 'abstract class A{abstract private $x{get;}}',
+                 'interface I{public int $x{get;}}class A{public string $x;}class B extends A implements I{}',
+                 'abstract class A{abstract public int $x{get;set=> $value;}}class B extends A{}']:
+        diagnostics(body, ('<?php '+body).encode(), 255)
+
+
 def composed_hooks():
     compare_source('promoted hooks see prior writes but leave parameters alone', b'''<?php
         class A{function __construct(public int $x=1{set{$this->x=$value+10;}},
@@ -453,6 +479,7 @@ if __name__ == '__main__':
     property_hooks()
     parent_hooks()
     composed_hooks()
+    hook_contracts()
     intersections()
     composition()
     dispatch()
