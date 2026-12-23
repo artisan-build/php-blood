@@ -134,6 +134,13 @@ if __name__ == '__main__':
     for body in ['function f(){break;}', 'while(false){try{}finally{continue;}}',
                  'while(false){try{}finally{while(false){break 2;}}}']:
         diagnostics(body, ('<?php echo 1;\n'+body).encode(), 255)
+    compare_source('JSON property names depend on the destination, even for valid JSON', br'''<?php
+        $s='{"\u0000key":1}';
+        var_dump(json_validate($s),json_decode($s),json_last_error(),json_decode($s,flags:JSON_OBJECT_AS_ARRAY));
+        var_dump(json_decode('{"first":{},"second":{}}'));
+        var_dump(json_validate('',depth:0),json_last_error());
+        try{json_validate('1',flags:JSON_INVALID_UTF8_SUBSTITUTE);}catch(ValueError $e){echo $e->getMessage();}
+        var_dump(json_last_error());''')
     compare_source('JSON throwing calls preserve the last error unless partial output wins', b'''<?php
         enum Unit{case A;}enum Backed:string{case A='01';}
         json_encode(INF);

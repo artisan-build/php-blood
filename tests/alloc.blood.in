@@ -25,6 +25,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath, Entropy } {
     audit(h)
 }
 
+test "JSON decoding releases overwritten children and incomplete trees" {
+    let code = compile_php("<?php $$x=json_decode('{\"a\":{},\"a\":[{}]}');try{json_decode('[{},[{},'.chr(255),flags:JSON_THROW_ON_ERROR);}catch(JsonException $$e){echo $$e->getCode();}")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "JSON errors release nested partial output and the captured exception trace" {
     let code = compile_php("<?php try{json_encode([[chr(255)]],JSON_THROW_ON_ERROR);}catch(JsonException $$e){echo $$e->getCode();}")?
     provide { Allocator, LibMath, Entropy } {

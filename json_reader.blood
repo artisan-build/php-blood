@@ -1,0 +1,210 @@
+namespace php_blood
+
+@derive(Copy)
+priv struct JsonReader { at: u64, limit: u64, flags: i64, validate: bool, arrays: bool, error: i64 }
+
+priv fn json_space(data: Vec<u8>, mut r: JsonReader) {
+    while r.at < data.len() {
+        let b = data[r.at]
+        if b != 32 && b != 9 && b != 10 && b != 13 { break }
+        r.at += 1
+    }
+}
+
+priv fn json_syntax(data: Vec<u8>, at: u64) -> i64 {
+    if at < data.len() {
+        if data[at] < 32 { return 3 }
+        let i = at
+        if html_scalar(data, mut i) == 1114112 { return 5 }
+    }
+    4
+}
+
+priv fn json_hex(data: Vec<u8>, mut at: u64) -> u64 {
+    let n: u64 = 0
+    for _ in 0..4 {
+        if at == data.len() || hex_value(data[at]) > 15 { return 65536 }
+        n = n*16+hex_value(data[at])
+        at += 1
+    }
+    n
+}
+
+priv fn json_bytes(data: Vec<u8>, mut r: JsonReader) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    r.at += 1
+    while r.at < data.len() {
+        let start = r.at
+        let n = html_scalar(data, mut r.at)
+        if n == 34 { return move bytes }
+        if n < 32 { r.error = 3; return [] }
+        if n == 1114112 {
+            // The decoder consumes one malformed byte per replacement.
+            r.at = start+1
+            if (r.flags & 1048576) != 0 { continue }
+            if (r.flags & 2097152) == 0 { r.error = 5; return [] }
+            n = 65533
+        } else if n == 92 {
+            if r.at == data.len() { break }
+            let escape = data[r.at]
+            r.at += 1
+            if escape == 'u' {
+                n = json_hex(data, mut r.at)
+                if n == 65536 { break }
+                if n >= 55296 && n <= 57343 {
+                    if n >= 56320 || r.at+2 > data.len() || data[r.at] != 92 || data[r.at+1] != 'u' { r.error = 10; return [] }
+                    r.at += 2
+                    let low = json_hex(data, mut r.at)
+                    if low < 56320 || low > 57343 { r.error = 10; return [] }
+                    n = 65536+(n-55296)*1024+(low-56320)
+                }
+            } else if escape == 34 || escape == 92 || escape == '/' { n = escape.to_u64() }
+            else if escape == 'n' { n = 10 } else if escape == 't' { n = 9 }
+            else if escape == 'r' { n = 13 } else if escape == 'b' { n = 8 }
+            else if escape == 'f' { n = 12 } else { break }
+        }
+        if !r.validate { codepoint_bytes(mut bytes, n) }
+    }
+    r.error = 4
+    []
+}
+
+priv fn json_digits(data: Vec<u8>, mut at: u64) -> bool {
+    let start = at
+    while at < data.len() && std.text.is_ascii_digit(data[at]) { at += 1 }
+    start != at
+}
+
+priv fn json_atom(data: Vec<u8>, mut r: JsonReader) -> Value {
+    let start = r.at
+    let b = data[start]
+    if b == 34 { return .Binary(json_bytes(data, mut r)) }
+    if b == 'n' || b == 'f' || b == 't' {
+        let word = if b == 'n' { "null" } else if b == 't' { "true" } else { "false" }
+        for i in 0..word.len() {
+            if r.at == data.len() || data[r.at] != word.byte(i) { r.error = 4; return .Null }
+            r.at += 1
+        }
+        return if b == 'n' { Value.Null } else { Value.Bool(b == 't') }
+    }
+    if b == '-' { r.at += 1 }
+    if r.at < data.len() && data[r.at] == '0' { r.at += 1 }
+    else if !json_digits(data, mut r.at) { r.error = json_syntax(data, start); return .Null }
+    if r.at < data.len() && data[r.at] == '.' {
+        r.at += 1
+        if !json_digits(data, mut r.at) { r.error = 4; return .Null }
+    }
+    if r.at < data.len() && (data[r.at] == 'e' || data[r.at] == 'E') {
+        r.at += 1
+        if r.at < data.len() && (data[r.at] == '-' || data[r.at] == '+') { r.at += 1 }
+        if !json_digits(data, mut r.at) { r.error = 4; return .Null }
+    }
+    if r.validate { return .Null }
+    let text = data[start..r.at].to_vec()
+    let parsed = numeric(text)
+    if parsed.overflow != 0 && (r.flags & 2) != 0 { return .Binary(move text) }
+    parsed.value.clone()
+}
+
+priv fn json_value(mut h: Heap, data: Vec<u8>, mut r: JsonReader, depth: u64, mut out: Output) -> Value {
+    json_space(data, mut r)
+    if r.at == data.len() { r.error = 4; return .Null }
+    let keyed = data[r.at] == '{'
+    if !keyed && data[r.at] != '[' { return json_atom(data, mut r) }
+    if depth >= r.limit { r.error = 1; return .Null }
+    if depth > 256 { out.unsupported = true; return .Null }
+    let object = keyed && !r.arrays
+    let result = Value.Null
+    let close = if keyed { '}' } else { ']' }
+    r.at += 1
+    json_space(data, mut r)
+    let first = true
+    while r.at < data.len() {
+        if data[r.at] == close {
+            r.at += 1
+            if first && !r.validate { return if object { object_cast(mut h, .Null, mut out) } else { Value.Array(allocate(mut h)) } }
+            return move result
+        }
+        if data[r.at] == ']' || data[r.at] == '}' { r.error = 2; return move result }
+        if !first {
+            if data[r.at] != ',' { break }
+            r.at += 1
+            json_space(data, mut r)
+        }
+        let name: Vec<u8> = []
+        if keyed {
+            if r.at == data.len() || data[r.at] != 34 { break }
+            name = json_bytes(data, mut r)
+            if r.error != 0 { return move result }
+            json_space(data, mut r)
+            if r.at == data.len() || data[r.at] != ':' { break }
+            r.at += 1
+        }
+        let item = json_value(mut h, data, mut r, depth+1, mut out)
+        if r.error != 0 || out.unsupported {
+            let root = create(mut h, move item)
+            release(mut h, root)
+            return move result
+        }
+        // PHP allocates a nonempty object after parsing its first value.
+        if !r.validate {
+            if first { result = if object { object_cast(mut h, .Null, mut out) } else { Value.Array(allocate(mut h)) } }
+            let id = match result { .Object(o) => o, .Array(a) => a, _ => 0 }
+            if object {
+                if !name.is_empty() && name[0] == 0 { r.error = 9 }
+                add_field(mut h, id, dynamic_field(std.text.from_utf8_slice(name) ?? ""), move item)
+            } else if keyed {
+                let key = string_key(name)
+                let pos = position(h.tables[id], key)
+                if pos < h.tables[id].entries.len() {
+                    let cell = h.tables[id].entries[pos].cell
+                    assign(mut h, cell, move item)
+                } else {
+                    let cell = create(mut h, move item)
+                    insert(mut h, id, move key, cell)
+                }
+            } else {
+                let cell = create(mut h, move item)
+                append_dense(mut h, id, cell)
+            }
+        }
+        if r.error != 0 { return move result }
+        first = false
+        json_space(data, mut r)
+    }
+    r.error = json_syntax(data, r.at)
+    move result
+}
+
+priv fn read_json(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    let .Binary(data) = args[0] else { assert false; return .Null }
+    let validate = op == "json_validate"
+    let index: u64 = if validate { 1 } else { 2 }
+    let depth = if args.len() > index && args[index] is .Int(n) { n } else { 512 }
+    let flags = if args.len() > index+1 && args[index+1] is .Int(n) { n } else { 0 }
+    if validate && flags != 0 && flags != 1048576 {
+        out.fatal = "ValueError: json_validate(): Argument #3 ($$flags) must be a valid flag (allowed flags: JSON_INVALID_UTF8_IGNORE)"
+        return .Null
+    }
+    let throwing = (flags & 4194304) != 0
+    if !throwing { h.json_error = 0 }
+    if !data.is_empty() && (depth <= 0 || depth > 2147483647) {
+        let reason = if depth <= 0 { "greater than 0" } else { "less than 2147483647" }
+        out.fatal = "ValueError: $op(): Argument #${index+1} ($$depth) must be $reason"
+        return .Null
+    }
+    if data.len() > 1048576 { out.unsupported = true; return .Null }
+    let arrays = if !validate && args.len() > 1 && args[1] is .Bool(b) { b } else { (flags & 1) != 0 }
+    let r = JsonReader { at: 0, limit: if depth > 0 { depth.to_u64() } else { 0 }, flags, validate, arrays, error: 0 }
+    let result = json_value(mut h, data, mut r, 1, mut out)
+    json_space(data, mut r)
+    if r.error == 0 && r.at != data.len() { r.error = json_syntax(data, r.at) }
+    if r.error != 0 || out.unsupported {
+        let root = create(mut h, move result)
+        release(mut h, root)
+        if throwing { json_exception(mut h, code, op, args, r.error, mut out) } else { h.json_error = r.error }
+        return if validate { Value.Bool(false) } else { Value.Null }
+    }
+    if validate { return .Bool(true) }
+    move result
+}
