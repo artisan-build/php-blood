@@ -854,6 +854,10 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             if !out.fatal.is_empty() { builtin_error(mut h, code, pc, op, 2, mut out) }
             write_slot(mut h, ins.words[1], move result, mut out)
         }
+        else if op == "buffer" {
+            let value = buffer_operation(ins.words[2], mut out)
+            write_slot(mut h, ins.words[1], move value, mut out)
+        }
         else if op == "gc_collect_cycles" {
             let .Array(deferred) = h.cells[h.vars[variable(ins.words[1])]].value else { assert false; return false }
             if collect_cycles(mut h, deferred) is .Some(count) { write_slot(mut h, ins.words[1], .Int(count), mut out) }
@@ -878,7 +882,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 "exit" | "die" | "restore_error_handler" | "restore_exception_handler" | "register_shutdown_function" | "error_get_last" | "error_clear_last" => true,
                 _ => false,
             }
-            let present = internal || window_builtin(key) || array_callback(key) || array_reader(key) || array_mutator(key) || array_lookup(key) || type_predicate(key) || callback_at(h, code, key) < code.len()
+            let present = internal || buffer_builtin(key) || window_builtin(key) || array_callback(key) || array_reader(key) || array_mutator(key) || array_lookup(key) || type_predicate(key) || callback_at(h, code, key) < code.len()
             write_slot(mut h, ins.words[1], .Bool(present), mut out)
         }
         else if op == "skip_null" {

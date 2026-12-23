@@ -27,6 +27,20 @@ def transfers():
 
 
 if __name__ == '__main__':
+    diagnostics('nested output captures bytes and flushes into the parent', br'''<?php
+        echo 'before'; ob_start(); echo "a\0"; ob_start(); echo 'keep'; ob_flush();
+        echo 'drop'; ob_clean(); echo 'b'; $copy=ob_get_contents(); echo 'c';
+        $length=ob_get_length(); $child=ob_get_flush(); $parent=ob_get_clean();
+        var_dump($copy,$length,$child,$parent,ob_get_level());''')
+    diagnostics('only inline diagnostics enter the buffer', b'''<?php
+        ob_start(); echo 'start'; trigger_error('inside'); var_dump(ob_get_clean());
+        ob_start(); echo 'discard'; ob_end_clean(); ob_start(); echo 'keep'; ob_end_flush();''')
+    diagnostics('no buffer has different notices for clean and flush', b'''<?php
+        var_dump(ob_get_level(),ob_get_length(),ob_get_contents(),ob_get_clean(),ob_get_flush(),
+                 ob_flush(),ob_clean(),ob_end_clean(),ob_end_flush());''')
+    diagnostics('open buffers survive through shutdown', b'''<?php
+        register_shutdown_function(function(){echo ob_get_level();});
+        echo 'outer'; ob_start(); echo 'middle'; ob_start(); exit('inner');''')
     diagnostics('assertions fold literal concatenation before execution', br'''<?php
         try{assert(false && (0xff . (2 . 'z')));}catch(AssertionError $e){echo $e->getMessage();}
         try{assert(false && 1 . 2 + 3);}catch(AssertionError $e){echo $e->getMessage();}
