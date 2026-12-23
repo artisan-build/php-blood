@@ -1,5 +1,67 @@
 namespace php_blood
 
+priv struct ClassAlias { name: str, original: str }
+
+// Unlike namespace imports, aliases take effect only when the call executes.
+priv fn unalias(h: Heap, name: str) -> str {
+    resolve_alias(h.aliases, name)
+}
+
+priv fn resolve_alias(aliases: Vec<ClassAlias>, name: str) -> str {
+    if name.is_empty() { return "" }
+    for item in aliases {
+        if std.text.eq_ignore_ascii_case(item.name, name) { return item.original.clone() }
+    }
+    name.clone()
+}
+
+priv fn class_alias(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
+    if w.len() < 4 || w.len() > 5 {
+        let bound = if w.len() < 4 { "at least 2" } else { "at most 3" }
+        out.fatal = "ArgumentCountError: class_alias() expects $bound arguments, ${w.len()-2} given"
+        return false
+    }
+    let names: Vec<str> = []
+    for i in 2..w.len() {
+        let raw = read_value(h, w[i], mut out)
+        let hint = if i == 4 { "bool" } else { "string" }
+        let param = if i == 2 { "$$class" } else if i == 3 { "$$alias" } else { "$$autoload" }
+        let value = if raw == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: class_alias(): Passing null to parameter #${i-1} ($param) of type $hint is deprecated")
+            convert(mut h, raw, hint, mut out)
+        } else { declared_value(mut h, raw, hint, h.strict, mut out) }
+        if value == Value.Undefined {
+            out.fatal = "TypeError: class_alias(): Argument #${i-1} ($param) must be of type $hint, ${given_type(h, raw)} given"
+            return false
+        }
+        if i == 4 { break }
+        let name = binary_text(value)
+        if name.starts_with("\\") { name = name[1..].clone() }
+        names.push(move name)
+    }
+    let source = unalias(h, names[0])
+    let kind = class_kind(code, source)
+    if kind.is_empty() { diagnose(mut out, "Warning: Class \"${names[0]}\" not found"); return false }
+    let at = class_at(code, source)
+    let original = if at < code.len() { code[at].words[1].clone() } else { source.clone() }
+    let alias = names[1]
+    let reserved: Vec<str> = ["int", "float", "string", "bool", "true", "false", "null", "mixed", "never", "void", "object", "iterable", "self", "parent", "static", "array", "callable"]
+    let lower = std.text.ascii_lower_str(alias)
+    let parts = lower.split("\\")
+    if reserved.contains(parts[parts.len()-1]) {
+        out.fatal = "Fatal error: Cannot use \"$lower\" as a class alias as it is reserved"
+        return false
+    }
+    if !class_kind(code, unalias(h, alias)).is_empty() {
+        let label = if kind == "interface" || kind == "trait" || kind == "enum" { kind.clone() } else { "class" }
+        let where = if at < code.len() { " (previously declared in Standard input code:${code[at].line})" } else { "" }
+        diagnose(mut out, "Warning: Cannot redeclare $label $alias$where")
+        return false
+    }
+    h.aliases.push(ClassAlias { name: alias.clone(), original: move original })
+    true
+}
+
 priv fn class_kind(code: Vec<Instruction>, name: str) -> str {
     let at = class_at(code, name)
     if at < code.len() { return code[at].words[3].clone() }
@@ -37,6 +99,7 @@ priv fn class_relationship(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut
         if v is .Bool(flag) { allow = flag } else { parent = binary_text(v) }
     }
     if parent.starts_with("\\") { parent = parent[1..].clone() }
+    parent = unalias(h, parent)
     let input = read_value(h, w[2], mut out)
     if input is .Object(id) {
         if subclass && std.text.eq_ignore_ascii_case(h.tables[id].lineage[0], parent) { return false }
@@ -45,9 +108,15 @@ priv fn class_relationship(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut
     if !allow || !(input is .Binary(_)) { return false }
     let child = binary_text(input)
     if child.starts_with("\\") { child = child[1..].clone() }
+    child = unalias(h, child)
     let kind = class_kind(code, child)
     if kind.is_empty() || class_kind(code, parent).is_empty() { return false }
     if std.text.eq_ignore_ascii_case(child, parent) { return !subclass }
+    if !h.aliases.is_empty() {
+        for at in bases(code, child, h.aliases) {
+            if code[at].words[3] != "trait" && std.text.eq_ignore_ascii_case(code[at].words[1], parent) { return true }
+        }
+    }
     let target = std.text.ascii_lower_str(parent)
     let source = std.text.ascii_lower_str(child)
     if kind == "enum" && (target == "unitenum" || target == "backedenum") {

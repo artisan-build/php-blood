@@ -661,6 +661,21 @@ def iterators():
 
 
 if __name__ == '__main__':
+    compare_source('runtime aliases preserve lexical spelling and share state', br'''<?php
+        class A { public static $n=1; static function name(){return static::class;} }
+        var_dump(class_exists('B')); class_alias('A','B'); class_alias('b','Second');
+        B::$n++; $x=new Second; $name='\B';
+        function accept(B $obj):Second{return $obj;}
+        var_dump(B::class, $x::class, B::name(), A::$n, accept($x)===$x, $x instanceof $name,
+            method_exists('Second','name'),property_exists('B','n'),get_class_vars('B'));''')
+    compare_source('alias in parent and interface positions', b'''<?php
+        class A{} interface I{} class_alias('A','B'); class_alias('I','J');
+        class C extends B implements J {} $x=new C;
+        var_dump($x instanceof I, $x instanceof J, get_parent_class($x), is_subclass_of('C','A'),
+            is_subclass_of('C','B'),is_subclass_of('C','J'), is_subclass_of('B','A'));''')
+    diagnostics('reserved names include the last namespace component', br'''<?php class_alias('stdClass','Foo\Int');''', 255)
+    diagnostics('no implicit class at global scope', b'<?php get_class();', 255)
+    diagnostics('no implicit parent at global scope', b'<?php var_dump(get_parent_class());')
     compare_source('array object iterators follow exchanged storage but clones keep their own', b'''<?php
         $a=new ArrayObject([1,2]);$b=clone $a;$i=$a->getIterator();$i->next();
         $old=$a->exchangeArray([7,8]);$i[0]=9;var_dump($old,$b,$i->current(),$a);

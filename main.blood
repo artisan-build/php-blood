@@ -395,7 +395,14 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         "type_test" => Value.Bool(test_type(h, words[3], read_value(h, words[2], mut out))),
         "instanceof" => {
             let obj = read_value(h, words[2], mut out)
-            Value.Bool(obj is .Object(id) && inherits(h.tables[id], words[3]))
+            let name = if words[3].starts_with(":") {
+                let rhs = read_value(h, words[3][1..].clone(), mut out)
+                if rhs is .Object(other) { h.tables[other].lineage[0].clone() }
+                else if rhs is .Binary(_) { binary_text(rhs) }
+                else { out.fatal = "Error: Class name must be a valid object or a string"; return }
+            } else { words[3].clone() }
+            if name.starts_with("\\") { name = name[1..].clone() }
+            Value.Bool(obj is .Object(id) && inherits(h.tables[id], unalias(h, name)))
         },
         "clone" => {
             let .Object(id) = read_value(h, words[2], mut out) else { out.unsupported = true; return }
@@ -534,7 +541,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         if result.parser_error || result.fatal.starts_with("Fatal error:") {
             let message = result.fatal.clone()
             diagnose(mut result, message)
-            let trace = if result.parser_error { "" } else if result.last is .Some(n) && n.level == 256 {
+            let trace = if result.parser_error { "" } else if !result.uncaught.is_empty() { "Stack trace:\n${result.uncaught}\n" }
+            else if result.last is .Some(n) && n.level == 256 {
                 let arg = trace_string(std.bytes.of_str(n.text), 15)
                 "Stack trace:\n#0 Standard input code(${n.line}): trigger_error($arg, 256)\n${numbered_trace(h, code, 1)}\n"
             } else { "Stack trace:\n${stack_trace(h, code)}\n" }

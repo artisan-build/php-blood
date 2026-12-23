@@ -571,3 +571,7 @@ Give two deprecated traits the same two methods. Use `insteadof` to pick the fir
 ## A constant can write its own deprecation message
 
 `#[Deprecated(OLD)] const OLD = 'use NEW';` looks circular. Reading `OLD` once produces [one notice](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/attributes/deprecated/constants/deprecated_constant_as_message_001.phpt): PHP reads the value for the message without warning again. But if two constants supply each other's messages, reading `A` warns about `B` first, then `A`. Kin tracks which messages it is resolving rather than turning off all notices during a lookup.
+
+## A single zero byte can name a class
+
+PHP accepts `class_alias('A', "\0")`. Put the same byte in `$name` and `new $name` finds `A`. The [Zend test](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/class_alias/class_alias_008.phpt) uses an abstract class, so the exception proves which class PHP found. `new $name` fails because `A` is abstract, not because the alias is invalid. Kin keeps the runtime alias table separate from the parser's rules for identifiers.

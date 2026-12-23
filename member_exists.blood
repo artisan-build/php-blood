@@ -15,6 +15,7 @@ priv fn member_exists(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out:
             return false
         }
     if owner.starts_with("\\") { owner = owner[1..].clone() }
+    owner = unalias(h, owner)
     let method = op == "method_exists"
     let param = if method { "$$method" } else { "$$property" }
     let raw = read_value(h, w[3], mut out)
@@ -35,7 +36,7 @@ priv fn member_exists(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out:
         }
     }
     let first = class_at(code, owner)
-    for at in bases(code, owner) {
+    for at in bases(code, owner, h.aliases) {
         let header = code[at].words
         if at != first && header[3] == "trait" { continue }
         if !method {
@@ -87,12 +88,13 @@ priv fn class_methods(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out:
     let subject = read_value(h, w[2], mut out)
     let owner = if subject is .Object(id) { h.tables[id].lineage[0].clone() } else { binary_text(subject) }
     if owner.starts_with("\\") { owner = owner[1..].clone() }
+    owner = unalias(h, owner)
     let scope = scope_of(h)
     let methods: Vec<str> = []
     let seen: Vec<str> = []
     let first = class_at(code, owner)
     let internal = owner.clone()
-    for at in bases(code, owner) {
+    for at in bases(code, owner, h.aliases) {
         let header = code[at].words
         if at != first && header[3] == "trait" { continue }
         if header[3] != "interface" { internal = header[2].clone() }
