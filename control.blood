@@ -465,13 +465,20 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     let context = std.mem.take(mut p.context)
     p.context = "${header[1]}()"
     let locations: Vec<str> = ["parameter_lines"]
+    let sensitive: Vec<str> = ["sensitive"]
     expect(mut p, "(")?
     while !accept(mut p, ")") {
         let param_line = row(p)
         if param_line != line { locations.push("$param_line") }
-        let check_override = constructor && accept(mut p, "#[")
-        if check_override {
-            if !std.text.eq_ignore_ascii_case(identifier(mut p)?, "Override") { fail std.Malformed { at: param_line } }
+        let check_override = false
+        while accept(mut p, "#[") {
+            let absolute = peek(p) == "\\"
+            let local = identifier(mut p)?
+            let attr = if absolute { local.clone() } else { resolve_name(p.scope, local, "class") }
+            if constructor && std.text.eq_ignore_ascii_case(attr, "Override") { check_override = true }
+            else if std.text.eq_ignore_ascii_case(attr, "SensitiveParameter") { sensitive.push("${p.names.len()}") }
+            else { fail std.Malformed { at: param_line } }
+            if accept(mut p, "(") { expect(mut p, ")")? }
             expect(mut p, "]")?
         }
         let mods = if constructor { modifiers(mut p, false)? } else { no_modifiers() }
@@ -575,6 +582,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     }
     link_labels(mut p, start+1)
     check_returns(mut p, start, access == "fn")
+    if sensitive.len() > 1 { emit(mut p, line, move sensitive) }
     // Parameters on the declaration line form a prefix. Store only the
     // remaining locations after the implicit return, outside executable code.
     if locations.len() > 1 { emit(mut p, line, move locations) }

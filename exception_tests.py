@@ -27,6 +27,17 @@ def transfers():
 
 
 if __name__ == '__main__':
+    diagnostics('sensitive slots mask only their own arguments', b'''<?php
+        function f(#[SensitiveParameter] $a,$b,#[SensitiveParameter] ...$rest){
+            $a++;debug_print_backtrace();$trace=(new Exception)->getTrace();
+            $args=$trace[0]['args'];var_dump($args,$args[0]->getValue(),$args['x']->getValue());
+        } f(1,'visible',3,x:4);
+        $g=fn(#[SensitiveParameter] $x)=>debug_backtrace();var_dump($g('hidden',42));''')
+    diagnostics('sensitive values hide debug output but retain the input', b'''<?php
+        $v=new SensitiveParameterValue('sample');var_dump($v,(array)$v,$v->__debugInfo());
+        print_r($v);var_export([$v]);var_dump($v->getValue(),get_mangled_object_vars($v));''')
+    diagnostics('sensitive type failure', b'<?php function f(#[SensitiveParameter] string $x){}f([]);', 255)
+    diagnostics('sensitive wrapper rejects dynamic properties', b'<?php $v=new SensitiveParameterValue(1);$v->x=1;', 255)
     diagnostics('exception arguments freeze scalars but keep object identity', b'''<?php
         function capture(&$n,$o){$n++;$e=new Exception;$n++;$o->x++;return $e;}
         $n=2;$o=new stdClass;$o->x=5;$e=capture($n,$o);$trace=$e->getTrace();

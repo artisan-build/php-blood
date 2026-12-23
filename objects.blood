@@ -40,7 +40,40 @@ priv fn add_field(mut h: Heap, id: u64, move field: Field, move value: Value) {
     }
 }
 
+priv fn sensitive_value(mut h: Heap, move value: Value) -> Value {
+    let id = allocate(mut h)
+    let number = handle(mut h)
+    h.tables[id].handle = number
+    h.tables[id].lineage.push("SensitiveParameterValue")
+    let field = Field { name: "value", owner: "SensitiveParameterValue", access: "private", hint: "mixed", setter: "private", locked: true, hooks: no_hooks() }
+    add_field(mut h, id, move field, move value)
+    .Object(id)
+}
+
+priv fn sensitive_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
+    let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
+    if h.tables[id].lineage[0] != "SensitiveParameterValue" { return false }
+    let method = std.text.ascii_lower_str(w[1])
+    if method == "__construct" {
+        if w.len() != 5 {
+            out.fatal = "ArgumentCountError: SensitiveParameterValue::__construct() expects exactly 1 argument, ${w.len()-4} given"
+        } else if detail(h, id, 0) != Value.Undefined {
+            out.fatal = "Error: Cannot modify readonly property SensitiveParameterValue::$$value"
+        } else {
+            let value = read_value(h, w[4], mut out)
+            set_detail(mut h, id, 0, move value)
+            write_slot(mut h, w[2], .Null, mut out)
+        }
+    } else if method == "getvalue" || method == "__debuginfo" {
+        if w.len() != 4 { out.unsupported = true; return true }
+        let value = if method == "getvalue" { detail(h, id, 0) } else { Value.Array(allocate(mut h)) }
+        write_slot(mut h, w[2], move value, mut out)
+    } else { return false }
+    true
+}
+
 priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Output) -> Value {
+    if std.text.eq_ignore_ascii_case(name, "SensitiveParameterValue") { return sensitive_value(mut h, .Undefined) }
     if spl_array(name) { return array_iterator(mut h, std.text.eq_ignore_ascii_case(name, "ArrayObject")) }
     if std.text.eq_ignore_ascii_case(name, "Generator") {
         out.fatal = "Error: The \"Generator\" class is reserved for internal use and cannot be manually instantiated"
@@ -74,6 +107,8 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     let id = allocate(mut h)
     h.tables[id].lineage = move lineage
     if inherits(h.tables[id], "Exception") || inherits(h.tables[id], "Error") {
+        let number = handle(mut h)
+        h.tables[id].handle = number
         h.tables[id].interfaces.push("Throwable")
         h.tables[id].interfaces.push("Stringable")
         exception_fields(mut h, id, code, out.line)
@@ -116,8 +151,10 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
         }
     }
     // Resolving an enum property default consumes a handle before its owner.
-    let number = handle(mut h)
-    h.tables[id].handle = number
+    if h.tables[id].handle == 0 {
+        let number = handle(mut h)
+        h.tables[id].handle = number
+    }
     .Object(id)
 }
 
@@ -232,7 +269,7 @@ priv fn property_write(mut h: Heap, id: u64, name: str, mode: WriteMode, mut out
     if i == h.tables[id].fields.len() {
         if removing { return .None }
         let owner = h.tables[id].lineage[0].clone()
-        if h.tables[id].closure is .Some(_) || h.tables[id].readonly_class || h.tables[id].generator != 0 {
+        if owner == "SensitiveParameterValue" || h.tables[id].closure is .Some(_) || h.tables[id].readonly_class || h.tables[id].generator != 0 {
             out.fatal = "Error: Cannot create dynamic property ${display_class(owner)}::$$$name"
             return .None
         }

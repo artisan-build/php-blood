@@ -8,6 +8,7 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+function_arguments/sensitive_parameter_value_keeps_object_alive
 backtrace/bug70547 backtrace/bug28377 backtrace/bug69180-backtrace
 property_hooks/gh18268 foreach/foreach_012
 bug52939 bug69532 pipe_operator/call_prefer_by_ref call_user_functions/call_user_func_array_prefer_ref
