@@ -32,6 +32,12 @@ if __name__ == '__main__':
         function make($x=static function(){}){return $x;}
         $a=new A;$b=new A;($a->f)();($b->f)();
         var_dump(A::X===A::X,$a->f===$b->f,make()===make());''', b'12bool(true)\nbool(true)\nbool(false)\n')
+    compare_source('callable identity follows the declaration site', b'''<?php
+        class A {const X=strlen(...); public $f=strlen(...); public $g=strlen(...);}
+        function make($x=strlen(...)){return $x;}
+        $a=new A;$b=new A;
+        var_dump(A::X===A::X,$a->f===$b->f,$a->f===$a->g,make()===make());''',
+        b'bool(true)\nbool(true)\nbool(false)\nbool(false)\n')
     diagnostics('static arrow is not a constant closure', b'<?php echo 1;const X=static fn()=>1;', 255)
     compare_source('syntax checks preserve spelling and invalid callback names', br'''<?php
         class A {private function hidden(){} static function s(){}}
@@ -187,6 +193,19 @@ if __name__ == '__main__':
     compare_source('dynamic class and method are resolved at acquisition', b'''<?php
         class A {static function f(){echo 'A';}} class B {static function g(){echo 'B';}}
         $class='A';$method='f';$f=$class::$method(...);$class='B';$method='g';$f();$class::$method();''', b'AB')
+    compare_source('constant literal name and runtime dynamic method', b'''<?php
+        const F = ('strlen')(...); class A {static function f(){echo 'yes';}}
+        $method='f'; $call=A::$method(...); echo (F)('abc'); $call(); A::$method();''', b'3yesyes')
+    for target in ['$class::method', 'A::$method', '(NAME)', '("A::method")', 'T::missing']:
+        diagnostics('constant callable '+target, ('''<?php echo 'started';
+            const NAME='strlen'; trait T{} class A {static function method(){}}
+            const F =\n''' + target + '(...);').encode(), 255)
+    for declaration in ['function f(\n$x=Missing::f(...)){}\nf();',
+                        'class A{const Closure X=Missing::f(...);}\nvar_dump(A::X);',
+                        'class A{public $x=parent::f(...);}\nnew A;']:
+        diagnostics(declaration, ('<?php ' + declaration).encode(), 255)
+    diagnostics('trait callable reports the declared spelling', b'''<?php
+        trait T {static function run(){}} const F = t::RUN(...);''')
     diagnostics('parentheses preserve the nullsafe receiver of a method callable',
                 b'<?php echo 1; if(false){($x?->foo)->bar(...);}', 255)
     diagnostics('attribute placeholder is not argument unpacking',
