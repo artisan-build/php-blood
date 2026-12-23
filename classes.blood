@@ -188,6 +188,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         }
         let tentative = false
         let check_override = false
+        let discard = if discard_attribute(p) { discard_message(mut p)? } else { "" }
         while accept(mut p, "#[") {
             let attr = identifier(mut p)?
             if std.text.eq_ignore_ascii_case(attr, "Override") { check_override = true }
@@ -232,7 +233,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             }
             if tentative { emit(mut p, member_line, ["tentative_return", owner.clone()]) }
             let method = p.code.len()
-            declaration(mut p, start, access, prototype)?
+            declaration(mut p, start, access, prototype, discard)?
             // Promoted accessors precede the constructor header.
             while method < p.code.len() && p.code[method].words[0] != "method" && p.code[method].words[0] != "abstract_method" {
                 if p.code[method].words[0] == "hook" { method = p.code[method].target } else { method += 1 }

@@ -1,0 +1,75 @@
+namespace php_blood
+
+priv fn discard_attribute(p: Parser) -> bool {
+    if peek(p) != "#[" { return false }
+    let at = p.cursor+1
+    if at >= p.tokens.len() { return false }
+    if p.tokens[at].text == "\\" {
+        return at+1 < p.tokens.len() && std.text.eq_ignore_ascii_case(p.tokens[at+1].text, "NoDiscard")
+    }
+    std.text.eq_ignore_ascii_case(resolve_name(p.scope, p.tokens[at].text, "class"), "NoDiscard")
+}
+
+priv fn discard_message(mut p: Parser) -> str fails { std.Malformed } {
+    expect(mut p, "#[")?
+    let _ = identifier(mut p)?
+    let message = "n"
+    if accept(mut p, "(") && !accept(mut p, ")") {
+        if accept(mut p, "message") { expect(mut p, ":")? }
+        message = initializer(mut p)?
+        let _ = accept(mut p, ",")
+        expect(mut p, ")")?
+    }
+    expect(mut p, "]")?
+    message
+}
+
+priv fn mark_discard(mut p: Parser, start: u64, message: str) {
+    let header = p.code[start].words
+    let line = p.code[start].line
+    let name = header[1]
+    let lower = std.text.ascii_lower_str(name)
+    if lower.ends_with("::__construct") || lower.ends_with("::__destruct") || lower.ends_with("::__clone") {
+        emit(mut p, line, ["declaration_error", "Method $name cannot be #[\\NoDiscard]"])
+    } else if header[3] == "void" || header[3] == "never" {
+        let label = if header[3] == "void" { "void" } else { "never returning" }
+        emit(mut p, line, ["declaration_error", "A $label function does not return a value, but #[\\NoDiscard] requires a return value"])
+    } else { emit(mut p, line, ["nodiscard", message.clone()]) }
+}
+
+// PHP warns at entry, even when the body subsequently throws.
+priv fn warn_discard(mut h: Heap, code: Vec<Instruction>, caller: u64, target: u64, mut out: Output) {
+    if caller+1 >= code.len() || code[caller+1].words[0] != "discard" { return }
+    let header = code[target].words
+    let method = concrete(header[0])
+    // Trait imports have their own name but jump into the original body.
+    let body = target+1
+    while method && body < code.len() && code[body].words[0] == "jump" && code[body].target < body { body = code[body].target }
+    if body >= code.len() || code[body].words[0] != "nodiscard" { return }
+    let kind = if method { "method" } else { "function" }
+    let name = header[1].clone()
+    if method && (name.ends_with("::__call") || name.ends_with("::__callStatic")) {
+        let parts = code[caller].words[1].split("::")
+        name = "${name.split("::")[0]}::${parts[parts.len()-1]}"
+    }
+    let raw = code[body].words[1]
+    let message = ""
+    if raw != "n" {
+        let arg = default_value(mut h, raw, mut out)
+        if !out.fatal.is_empty() { return }
+        let checked = declared_value(mut h, arg, "?string", h.strict, mut out)
+        if checked == Value.Undefined {
+            let given = given_type(h, arg)
+            out.line = code[caller].line
+            out.fatal = "TypeError: NoDiscard::__construct(): Argument #1 ($$message) must be of type ?string, $given given"
+            let args = trace_value(h, arg)
+            if arg is .Array(_) { let root = create(mut h, move arg); release(mut h, root) }
+            builtin_frame(mut h, code, "NoDiscard->__construct", args, mut out)
+            return
+        }
+        let text = if checked == Value.Null { "" } else { binary_text(checked) }
+        if !text.is_empty() { message = ", $text" }
+    }
+    let text = "The return value of $kind $name() should either be used or intentionally ignored by casting it as (void)$message"
+    report(mut out, Notice { level: 512, text: move text, line: code[caller].line })
+}

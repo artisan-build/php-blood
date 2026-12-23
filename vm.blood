@@ -273,6 +273,8 @@ priv fn missing_scope(h: Heap, scope: str, kind: str, value: Value) -> str {
 }
 
 priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Instruction, target: u64, bound_scope: str, bound_class: str, mut out: Output) {
+    warn_discard(mut h, code, caller, target, mut out)
+    if h.raised != 0 || !out.fatal.is_empty() { return }
     let header = code[target].words
     let locals = slots()
     let mapping = (call.words[0] == "callable" && array_callback(call.words[1])) || (call.words[0] == "bound_call" && call.words[1] == "call")
@@ -832,7 +834,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             write_slot(mut h, ins.words[1], .Bool(valid), mut out)
         }
         else if op == "jump" { next = transfer(mut h, code, .Jump(ins.target), "", mut out) }
-        else if op == "switch" || op == "compile_warning" {}
+        else if op == "switch" || op == "compile_warning" || op == "discard" || op == "nodiscard" {}
         else if op == "try" { push_region(mut h, code, pc, out.suppression) }
         else if op == "symbol" { symbol_op(mut h, ins.words, ins.target, mut out) }
         else if op == "get_object_vars" || op == "get_mangled_object_vars" { next = object_vars(mut h, code, pc, mut out) }
