@@ -1,0 +1,85 @@
+namespace php_blood
+
+priv struct Serialization {
+    cells: Vec<u64>, objects: Vec<u64>, next: u64, text: std.bytes.Bytes
+}
+
+priv fn serialized_string(bytes: Vec<u8>, mut text: std.bytes.Bytes) {
+    text.push_str("s:${bytes.len()}:\"")
+    text.push_bytes(bytes)
+    text.push_str("\";")
+}
+
+priv fn serialize_item(h: Heap, code: Vec<Instruction>, v: Value, cell: u64, depth: u64, mut state: Serialization, mut out: Output) {
+    if depth >= 256 || state.text.len() > 1048576 { out.unsupported = true; return }
+    // PHP numbers values, never keys. An alias (R) reuses its position;
+    // a repeated object (r) consumes a position even without a new payload.
+    let alias = cell != 0 && (h.cells[cell].owners > 1 || h.cells[cell].reference)
+    let index = state.next
+    if alias {
+        let prior = state.cells[cell]
+        if prior != 0 { state.text.push_str("R:$prior;"); return }
+        state.cells[cell] = index
+    }
+    if v is .Object(obj) {
+        let prior = state.objects[obj]
+        if prior != 0 {
+            if alias { state.cells[cell] = prior; state.text.push_str("R:$prior;") }
+            else { state.next += 1; state.text.push_str("r:$prior;") }
+            return
+        }
+        state.objects[obj] = index
+    }
+    state.next += 1
+    let id = match v {
+        .Null => { state.text.push_str("N;"); return },
+        .Bool(b) => { state.text.push_str(if b { "b:1;" } else { "b:0;" }); return },
+        .Int(n) => { state.text.push_str("i:$n;"); return },
+        .Double(bits) => { state.text.push_str("d:${float_text(std.f64.from_bits(bits), true)};"); return },
+        .Binary(bytes) => { serialized_string(bytes, mut state.text); return },
+        .Undefined => { out.unsupported = true; return },
+        .Object(o) => o, .Array(a) => a,
+    }
+    let t = h.tables[id]
+    let object = v is .Object(_)
+    if object {
+        let name = t.lineage[0]
+        if inherits(t, "UnitEnum") {
+            let label = "$name:${binary_text(h.cells[t.entries[0].cell].value)}"
+            state.text.push_str("E:${label.len()}:\"$label\";")
+            return
+        }
+        if name == "WeakMap" || name == "WeakReference" || name == "Generator" || name == "Closure" || name == "SensitiveParameterValue" || name.contains("@anonymous") {
+            out.fatal = "Exception: Serialization of '${display_class(name)}' is not allowed"
+            return
+        }
+        if spl_array(name) || inherits(t, "Serializable") || implementation(code, name, "__serialize") < code.len() || implementation(code, name, "__sleep") < code.len() {
+            out.unsupported = true
+            return
+        }
+        let count: u64 = 0
+        for e in t.entries { if e.cell != 0 && h.cells[e.cell].value != Value.Undefined { count += 1 } }
+        state.text.push_str("O:${name.len()}:\"$name\":$count:{")
+    } else { state.text.push_str("a:${live_count(t)}:{") }
+    for i in 0..t.entries.len() {
+        let e = t.entries[i]
+        if e.cell == 0 || h.cells[e.cell].value == Value.Undefined { continue }
+        if object { serialized_string(property_key(t.fields[i]), mut state.text) }
+        else if e.key is .Int(k) { state.text.push_str("i:$k;") }
+        else if e.key is .Binary(bytes) { serialized_string(bytes, mut state.text) }
+        else { out.unsupported = true; return }
+        serialize_item(h, code, h.cells[e.cell].value, e.cell, depth+1, mut state, mut out)
+        if out.unsupported || !out.fatal.is_empty() { return }
+    }
+    state.text.push_str("}")
+}
+
+priv fn serialize_value(h: Heap, code: Vec<Instruction>, value: Value, mut out: Output) -> Value {
+    let state = Serialization { cells: [], objects: [], next: 1, text: std.bytes.Bytes.new() }
+    for _ in h.cells { state.cells.push(0) }
+    for _ in h.tables { state.objects.push(0) }
+    serialize_item(h, code, value, 0, 0, mut state, mut out)
+    if state.text.len() > 1048576 { out.unsupported = true }
+    if out.unsupported || !out.fatal.is_empty() { return .Null }
+    .Binary(state.text.into_vec())
+}

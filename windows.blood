@@ -11,11 +11,13 @@ priv fn value_conversion(op: str) -> bool {
 priv fn variadic_window(op: str) -> bool { op == "min" || op == "max" || array_set(op) }
 
 priv fn window_builtin(op: str) -> bool {
+    if op == "serialize" { return true }
     if op == "assert" || op == "fdiv" || op == "intdiv" || op == "var_export" || op == "print_r" || value_conversion(op) || replacement_call(op) || math_builtin(op) { return true }
     variadic_window(op) || rekeys_array(op) || string_window(op) || op == "array_fill" || op == "array_pad" || op == "array_change_key_case" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
 }
 
 priv fn window_required(op: str) -> u64 {
+    if op == "serialize" { return 1 }
     if math_builtin(op) { return if op == "log" { 1 } else { window_labels(op).len() } }
     if replacement_call(op) { return 3 }
     if op == "assert" || op == "var_export" || op == "print_r" || value_conversion(op) { return 1 }
@@ -42,7 +44,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "var_export" | "print_r" => ["value", "return"],
         "str_replace" | "str_ireplace" => ["search", "replace", "subject", "count"],
         "intval" => ["value", "base"],
-        "get_debug_type" | "boolval" | "floatval" | "doubleval" | "strval" => ["value"],
+        "serialize" | "get_debug_type" | "boolval" | "floatval" | "doubleval" | "strval" => ["value"],
         "strcmp" | "strcasecmp" | "strnatcmp" | "strnatcasecmp" => ["string1", "string2"],
         "strncmp" | "strncasecmp" => ["string1", "string2", "length"],
         "decbin" | "decoct" | "dechex" => ["num"],
@@ -147,7 +149,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
     let pending = call.inputs.len()
     let direct = w[0] == "implode" || ((w[0] == "min" || w[0] == "max") && w.len() == 4 && !w[2].starts_with("...") && !w[3].starts_with("..."))
     let result = if call.join.cursor > 0 || call.replace.active { resume_elements(mut h, mut call, mut out) }
-        else { window_result(mut h, call.op, mut call.inputs, direct, mut pending, mut call.join, mut out) }
+        else { window_result(mut h, code, call.op, mut call.inputs, direct, mut pending, mut call.join, mut out) }
     if replacement_call(call.op) && !call.replace.active && pending == call.inputs.len() && out.fatal.is_empty() {
         call.replace.active = true
         result = resume_elements(mut h, mut call, mut out)
@@ -227,7 +229,7 @@ priv fn window_arity(op: str, labels: Vec<str>, argc: u64, mut out: Output) -> b
     true
 }
 
-priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut join: JoinState, mut out: Output) -> Value {
+priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut join: JoinState, mut out: Output) -> Value {
     if array_set(op) { return array_set_result(mut h, op, args, mut out) }
     if op == "min" || op == "max" { return extremum(h, op, args, direct, mut out) }
     let labels = window_labels(op)
@@ -235,6 +237,7 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
     let chunk = op == "array_chunk"
     let argc = args.len()
     if !window_arity(op, labels, argc, mut out) { return .Null }
+    if op == "serialize" { return serialize_value(h, code, args[0], mut out) }
     if op == "assert" { return assertion_result(mut h, mut args, mut pending, mut out) }
     if op == "implode" || op == "join" {
         if !h.strict && !(direct && argc == 1) && args[0] is .Object(id) && inherits(h.tables[id], "Stringable") {
