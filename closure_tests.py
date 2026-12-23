@@ -236,6 +236,17 @@ if __name__ == '__main__':
     compare_source('named callback arguments bind the count after reordering', b'''<?php
         $a=['count'=>&$n,'search'=>'a','replace'=>'b','subject'=>'aaa'];
         var_dump(call_user_func_array(args:$a,callback:'str_replace'),$n,$a);''')
+    diagnostics('magic array callbacks renumber positional keys and keep explicit references', b'''<?php
+        class A { function __call($name,$args){$args[0]++;$args['k']++;} }
+        $x=42;$y=10; $a=[8=>&$x,'k'=>&$y];
+        call_user_func_array([new A,'change'],$a);var_dump($x,$y,$a);''')
+    diagnostics('forwarded array calls retain a compatible called class even through inheritance', b'''<?php
+        class A { static function who(){echo get_called_class();} }
+        class B extends A { static function go(){
+            call_user_func_array('A::who',[]); forward_static_call_array('A::who',[]);
+            forward_static_call_array('D::who',[]);
+        }}
+        class C extends B {} class D extends A {} C::go(); forward_static_call_array('B::who',[]);''')
     diagnostics('unpacking can create a reference but an array callback cannot', b'''<?php
         function change(&$v){$v++;} $a=[1];$b=[1];
         change(...$a);call_user_func_array('change',$b);var_dump($a,$b);''')

@@ -180,14 +180,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         if w[3] == "callable" {
             let b = resolve_callable(h, code, receiver, mut out)
             if callback && !out.fatal.is_empty() {
-                out.fatal = "TypeError: call_user_func_array(): Argument #1 ($$callback) must be a valid callback, ${callback_reason(h, receiver)}"
-                return
-            }
-            if callback && !b.magic.is_empty() {
-                let args = read_value(h, w[2], mut out)
-                if !(args is .Array(_)) {
-                    out.fatal = "TypeError: call_user_func_array(): Argument #2 ($$args) must be of type array, ${given_type(h, args)} given"
-                } else { write_slot(mut h, w[1], move args, mut out) }
+                out.fatal = "TypeError: ${w[4]}(): Argument #1 ($$callback) must be a valid callback, ${callback_reason(h, receiver)}"
                 return
             }
             magic = !b.magic.is_empty()
@@ -256,7 +249,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     }
     let value = read_value(h, w[2], mut out)
     let .Array(src) = value else {
-        out.fatal = if callback { "TypeError: call_user_func_array(): Argument #2 ($$args) must be of type array, ${given_type(h, value)} given" }
+        out.fatal = if callback { "TypeError: ${w[4]}(): Argument #2 ($$args) must be of type array, ${given_type(h, value)} given" }
             else { "TypeError: Only arrays and Traversables can be unpacked, ${given_type(h, value)} given" }
         return
     }
@@ -277,7 +270,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         }
         // Unlike ...$args, call_user_func_array cannot create a new alias
         // into the supplied array. Only explicit references can write back.
-        let reference = !forward && reference_parameter(header, index)
+        let reference = if callback && magic { h.cells[c].reference } else { !forward && reference_parameter(header, index) }
         if callback && reference && !h.cells[c].reference {
             if internal != "array_multisort" { warn_reference_argument(header, header[1], index, mut out) }
             reference = false
@@ -935,9 +928,9 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let name = std.text.ascii_lower_str(binary_text(v))
             let key = if name.starts_with("\\") { name[1..].clone() } else { name.clone() }
             let internal = match key {
-                "debug_backtrace" | "debug_print_backtrace" | "get_declared_traits" => true,
+                "debug_backtrace" | "debug_print_backtrace" | "get_declared_traits" | "forward_static_call" => true,
                 "gc_collect_cycles" | "func_get_arg" | "func_get_args" | "func_num_args" | "chr" | "ord" | "bin2hex" | "str_increment" | "str_decrement" => true,
-                "iterator_count" | "iterator_to_array" | "function_exists" | "is_callable" | "strlen" | "strtolower" | "strtoupper" | "count" | "sizeof" | "call_user_func" | "call_user_func_array" |
+                "iterator_count" | "iterator_to_array" | "function_exists" | "is_callable" | "strlen" | "strtolower" | "strtoupper" | "count" | "sizeof" | "call_user_func" | "call_user_func_array" | "forward_static_call_array" |
                 "is_a" | "is_subclass_of" | "class_exists" | "enum_exists" | "interface_exists" | "trait_exists" | "method_exists" | "property_exists" | "get_class_methods" | "get_class_vars" | "var_dump" | "print_r" | "get_object_vars" | "get_mangled_object_vars" |
                 "gettype" | "settype" | "pow" | "get_class" | "get_parent_class" | "get_called_class" | "class_alias" | "spl_object_id" | "define" | "defined" | "constant" |
                 "compact" | "extract" | "range" | "array_column" | "error_reporting" | "trigger_error" | "set_error_handler" | "set_exception_handler" |

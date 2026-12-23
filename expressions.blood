@@ -649,7 +649,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         expect(mut p, "(")?
         expect(mut p, ")")?
         emit(mut p, line, ["called_class", dst.clone()])
-    } else if array_edit(peek(p)) || array_total(peek(p)) || window_builtin(peek(p)) || peek(p) == "array_column" || peek(p) == "range" || peek(p) == "settype" || peek(p) == "call_user_func_array" {
+    } else if array_edit(peek(p)) || array_total(peek(p)) || window_builtin(peek(p)) || peek(p) == "array_column" || peek(p) == "range" || peek(p) == "settype" || array_forwarder(peek(p)) {
         lookup_arguments(mut p, line, dst)?
     } else if peek(p) == "gettype" || peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
         peek(p) == "chr" || peek(p) == "ord" || peek(p) == "bin2hex" || peek(p) == "str_increment" || peek(p) == "str_decrement" ||
@@ -718,7 +718,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         emit(mut p, line, ["array_mutate", dst.clone(), move arg, move op])
     } else if peek(p) != "hex2bin" && p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" {
         let name = take_token(mut p)?
-        let op = if error_builtin(name) { "error_api" } else if name == "call_user_func" { "callable" } else { "call" }
+        let op = if error_builtin(name) { "error_api" } else if name == "call_user_func" || name == "forward_static_call" { "callable" } else { "call" }
         arguments(mut p, line, [op, move name, dst.clone()])?
     } else if !peek(p).is_empty() && (peek(p) == "\\" || std.text.is_ascii_alpha(peek(p).byte(0)) || peek(p).byte(0) == '_') &&
         peek(p) != "hex2bin" && !location_token(peek(p)) {
@@ -793,13 +793,13 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
     let fields = if op == "sprintf" && !named && !unpacked { simple_fields(p, count) } else { [] }
     let direct = !named && (op == "array_key_exists" || op == "in_array" || !fields.is_empty())
     // The bare constant opcode describes a class declaration.
-    let tagged = op == "constant" || (named && op != "clone" && op != "array_column" && op != "range" && op != "settype" && op != "var_export" && op != "call_user_func_array")
+    let tagged = op == "constant" || (named && op != "clone" && op != "array_column" && op != "range" && op != "settype" && op != "var_export" && !array_forwarder(op))
     let call: Vec<str> = [if tagged { "named_lookup" } else { op.clone() }, dst.clone()]
     if tagged { call.push(op.clone()) }
     let base = call.len()
     let labels: Vec<str> = if counting(op) { ["value", "mode"] }
         else if op == "clone" { ["object", "withProperties"] }
-        else if op == "call_user_func_array" { ["callback", "args"] }
+        else if array_forwarder(op) { ["callback", "args"] }
         else if op == "settype" { ["var", "type"] }
         else if op == "range" { ["start", "end", "step"] }
         else if op == "array_column" { ["array", "column_key", "index_key"] }
@@ -851,7 +851,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             if output && !reference && op != "array_multisort" { emit(mut p, line, ["argument_error", "Error: $op(): Argument #${index-base+1} ($$${labels[index-base]}) could not be passed by reference"]) }
             emit(mut p, line, [if reference { "ref" } else { "copy" }, saved.clone(), move arg])
             call[index] = if spread { "...$saved" } else { move saved }
-        } else if op == "clone" || op == "array_column" || op == "range" || op == "var_export" || op == "call_user_func_array" || string_window(op) || rekeys_array(op) || (!direct && peek(p) == ",") {
+        } else if op == "clone" || op == "array_column" || op == "range" || op == "var_export" || array_forwarder(op) || string_window(op) || rekeys_array(op) || (!direct && peek(p) == ",") {
             let saved = temporary(mut p)
             emit(mut p, line, ["copy", saved.clone(), move arg])
             call[index] = move saved
@@ -897,7 +897,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
         }
     }
     if op == "clone" { compile_clone(mut p, line, move call); return }
-    if op == "call_user_func_array" {
+    if array_forwarder(op) {
         if call.len() != 4 {
             emit(mut p, line, ["argument_error", "ArgumentCountError: $op() expects exactly 2 arguments, ${call.len()-2} given"])
             return
