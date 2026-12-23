@@ -8,6 +8,7 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+frameless_undefined_var
 function_arguments/argument_count_incorrect_internal
 magic_methods/bug39449 magic_methods/bug72813
 generators/generator_method_by_ref return_types/never_covariance
@@ -532,6 +533,12 @@ if __name__ == '__main__':
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
     cases = '''
+        strings/str_contains strings/str_ends_with strings/str_starts_with strings/stripos
+        strings/strpos_number strings/strpos_variation1 strings/strripos strings/strripos_basic1
+        strings/strripos_basic2 strings/strripos_offset strings/strripos_variation1 strings/strripos_variation2
+        strings/strripos_variation3 strings/strripos_variation4 strings/strripos_variation5 strings/strripos_variation6
+        strings/strrpos strings/strrpos_negative_offset strings/strrpos_offset strings/strrpos_variation14
+        strings/substr_count_basic strings/stristr2 strings/stristr_basic strings/strrchr strings/strstr2 strings/strstr_variation1
         strings/substr_int_min
         strings/bin2hex strings/bin2hex_basic strings/str_increment_basic strings/str_increment_errors
         strings/str_decrement_basic strings/str_decrement_errors strings/str_decrement_underflow

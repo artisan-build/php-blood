@@ -1,11 +1,19 @@
 namespace php_blood
 
 priv fn window_builtin(op: str) -> bool {
-    op == "substr" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
+    byte_search(op) || op == "substr" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
+}
+
+priv fn window_required(op: str) -> u64 {
+    if op == "array_keys" || op == "array_values" || op == "array_reverse" { 1 } else { 2 }
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
     match op {
+        "str_contains" | "str_starts_with" | "str_ends_with" => ["haystack", "needle"],
+        "strstr" | "stristr" | "strchr" | "strrchr" => ["haystack", "needle", "before_needle"],
+        "strpos" | "stripos" | "strrpos" | "strripos" => ["haystack", "needle", "offset"],
+        "substr_count" => ["haystack", "needle", "offset", "length"],
         "substr" => ["string", "offset", "length"],
         "array_slice" => ["array", "offset", "length", "preserve_keys"],
         "array_chunk" => ["array", "length", "preserve_keys"],
@@ -30,10 +38,10 @@ priv fn window_result(mut h: Heap, op: str, inputs: Vec<Value>, mut out: Output)
     let labels = window_labels(op)
     let slice = op == "array_slice" || op == "substr"
     let chunk = op == "array_chunk"
-    let required: u64 = if slice || chunk { 2 } else { 1 }
+    let required = window_required(op)
     let argc = inputs.len()
     if argc < required || argc > labels.len() {
-        let expected = if labels.len() == 1 { "exactly 1 argument" } else if argc > labels.len() { "at most ${labels.len()} arguments" }
+        let expected = if labels.len() == 1 { "exactly 1 argument" } else if labels.len() == required { "exactly 2 arguments" } else if argc > labels.len() { "at most ${labels.len()} arguments" }
             else if required == 1 { "at least 1 argument" } else { "at least 2 arguments" }
         out.fatal = "ArgumentCountError: $op() expects $expected, $argc given"
         return .Null
@@ -43,6 +51,7 @@ priv fn window_result(mut h: Heap, op: str, inputs: Vec<Value>, mut out: Output)
         let label = labels[i]
         let parameter = "#${i+1} ($$$label)"
         if inputs[i] == Value.Undefined {
+            if op == "substr_count" && i == 2 { args.push(.Int(0)); continue }
             if slice && i == 2 { args.push(.Null); continue }
             let reason = if label == "filter_value" { "must be passed explicitly, because the default value is not known" } else { "not passed" }
             out.fatal = "ArgumentCountError: $op(): Argument $parameter $reason"
@@ -50,8 +59,8 @@ priv fn window_result(mut h: Heap, op: str, inputs: Vec<Value>, mut out: Output)
         }
         let raw = inputs[i]
         let hint = match label {
-            "array" => "array", "string" => "string", "filter_value" => "mixed", "offset" => "int",
-            "length" => if slice { "?int" } else { "int" }, _ => "bool",
+            "array" => "array", "string" | "haystack" | "needle" => "string", "filter_value" => "mixed", "offset" => "int",
+            "length" => if chunk { "int" } else { "?int" }, _ => "bool",
         }
         let value = if raw == Value.Null && !h.strict && (hint == "int" || hint == "bool" || hint == "string") {
             diagnose(mut out, "Deprecated: $op(): Passing null to parameter $parameter of type $hint is deprecated")
@@ -63,6 +72,7 @@ priv fn window_result(mut h: Heap, op: str, inputs: Vec<Value>, mut out: Output)
         }
         args.push(move value)
     }
+    if byte_search(op) { return search_bytes(op, args, mut out) }
     let size = match args[0] {
         .Array(id) => live_count(h.tables[id]),
         .Binary(bytes) => bytes.len().to_i64(),
@@ -84,10 +94,7 @@ priv fn window_result(mut h: Heap, op: str, inputs: Vec<Value>, mut out: Output)
     }
     if args[0] is .Binary(bytes) {
         if first >= stop { return .Binary([]) }
-        let result: Vec<u8> = []
-        result.reserve((stop-first).to_u64())
-        for i in first.to_u64()..stop.to_u64() { result.push(bytes[i]) }
-        return .Binary(move result)
+        return byte_window(bytes, first.to_u64(), stop.to_u64())
     }
     let .Array(src) = args[0] else { assert false; return .Null }
     let flag = argc == labels.len() && args[argc-1] == Value.Bool(true)

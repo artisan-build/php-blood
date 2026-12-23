@@ -326,6 +326,26 @@ if __name__ == '__main__':
     for call in ['substr(length:2)', 'substr("x",0,[])', 'substr(1,2,3,4)', 'substr("hi",,1)']:
         diagnostics(call, f'<?php {call};'.encode(), 255)
     diagnostics('strict substr', b'<?php declare(strict_types=1); substr(123,0);', 255)
+    diagnostics('single-byte reverse folding and original spelling', br'''<?php
+        for ($i=0;$i<256;$i++) {
+            $b=chr($i); $s=$b.'A';
+            var_dump(strripos($s,$b),strripos($s,$b.'a'),stripos($s,$b));
+        }
+        var_dump(stristr('aBcD','bc'),strchr('ababa','ba',before_needle:true),
+            strrchr("ab\0cd",''),strrchr('ababa','ab'),strstr('ab','',true));''')
+    diagnostics('forward and reverse search boundaries', br'''<?php
+        foreach (["ababa","aBAbA","\xFF\x00a\x00A","aaaaa"] as $s) {
+            foreach (["","a","AbA","aba","aa","\x00a","\xff","\xdf"] as $n) {
+                for ($i=-5;$i<=5;$i++) {
+                    var_dump(strpos($s,$n,$i),strrpos($s,$n,$i),stripos($s,$n,$i),strripos($s,$n,$i));
+                }
+            }
+        }
+        var_dump(substr_count('ababa','aba',length:5),array_map(strrpos(...),['ababa'],['aba']));''')
+    for call in ['str_contains("x")', 'strpos("x","",PHP_INT_MIN)', 'strrpos("x","x",2)',
+                 'substr_count("a","",2)', 'substr_count("a","a",1,PHP_INT_MAX)',
+                 'substr_count("a","a",1,PHP_INT_MIN)']:
+        diagnostics(call, f'<?php {call};'.encode(), 255)
     diagnostics('invalid second argument', b'''<?php
         function f(int $i, ?string $x) {}
         f('2', []);''', 255)

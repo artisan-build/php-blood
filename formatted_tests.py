@@ -89,7 +89,7 @@ if __name__ == '__main__':
         raise SystemExit(1)
     if not directory:
         standard = ROOT.parents[1] / 'ext/standard/tests'
-        for name in ['strings/substr']:
+        for name in ['strings/substr', 'strings/strrchr_variation1', 'strings/strrchr_variation12']:
             result = check(standard / (name + '.phpt'))
             print(result, 'standard', name)
             if result != 'pass':
