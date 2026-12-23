@@ -1,0 +1,92 @@
+namespace php_blood
+
+priv fn prefix_base(text: str) -> u64 {
+    if text.len() < 3 || text.byte(0) != '0' { return 10 }
+    let base: u64 = match text.byte(1) {
+        'x' | 'X' => 16, 'o' | 'O' => 8, 'b' | 'B' => 2, _ => 10,
+    }
+    if hex_value(text.byte(2)) < base { base } else { 10 }
+}
+
+priv fn digit_end(source: str, start: u64, base: u64) -> u64 {
+    let i = start
+    while i < source.len() && hex_value(source.byte(i)) < base {
+        i += 1
+        if i+1 < source.len() && source.byte(i) == '_' && hex_value(source.byte(i+1)) < base { i += 1 }
+    }
+    i
+}
+
+priv fn number_end(source: str, start: u64, line: u64, tokens: Vec<Token>, mut errors: Vec<Instruction>) -> u64 {
+    let base = prefix_base(source[start..])
+    let i = digit_end(source, if base == 10 { start } else { start+2 }, base)
+    let whole = i
+    if base == 10 {
+        if i < source.len() && source.byte(i) == '.' { i = digit_end(source, i+1, 10) }
+        if i < source.len() && (source.byte(i) == 'e' || source.byte(i) == 'E') {
+            let exp = i+1
+            if exp < source.len() && (source.byte(exp) == '+' || source.byte(exp) == '-') { exp += 1 }
+            let end = digit_end(source, exp, 10)
+            if end > exp { i = end }
+        }
+        // A fraction or exponent makes even 09 a valid decimal mantissa.
+        if i == whole && source.byte(start) == '0' && digit_end(source, start, 8) != i {
+            errors.push(Instruction { words: ["parse_error", "Invalid numeric literal"], line, target: 0 })
+            return i
+        }
+    }
+    if i < source.len() && (source.byte(i) == '_' || (i+1 < source.len() && source.byte(i+1) == '_' && std.text.is_ascii_alpha(source.byte(i)))) {
+        let end = i+1
+        while end < source.len() && (std.text.is_ascii_alnum(source.byte(end)) || source.byte(end) == '_') { end += 1 }
+        let suffix = if !tokens.is_empty() && tokens[tokens.len()-1].text == "(" { ", expecting \")\"" } else { "" }
+        errors.push(Instruction { words: ["parse_error", "syntax error, unexpected identifier \"${source[i..end]}\"$suffix"], line, target: 0 })
+    }
+    i
+}
+
+priv fn number_literal(token: str, line: u64) -> str fails { std.Malformed } {
+    let negative = token.starts_with("-")
+    let sign = if negative { "-" } else { "" }
+    let text = token[sign.len()..].clone().replace("_", "")
+    if text.is_empty() { fail std.Malformed { at: line } }
+    let base = prefix_base(text)
+    let start: u64 = 2
+    if base == 10 {
+        if text.contains(".") || text.contains("e") || text.contains("E") {
+            let value = std.num.parse_f64(text) catch { _ => fail std.Malformed { at: line } }
+            if value != value { fail std.Malformed { at: line } }
+            return "d$sign$text"
+        }
+        if text.byte(0) != '0' {
+            // The scanner classifies the unsigned magnitude before unary minus.
+            let n = std.num.parse_i64(text) catch {
+                std.Overflow => return "d$sign$text",
+                std.Malformed { .. } => fail std.Malformed { at: line },
+            }
+            return "i$sign$n"
+        }
+        start = 0
+        base = 8
+    }
+    let n: i64 = 0
+    let radix = base.to_i64()
+    for i in start..text.len() {
+        let digit = hex_value(text.byte(i)).to_i64()
+        if digit >= radix { fail std.Malformed { at: line } }
+        if n > (std.i64.MAX-digit)/radix {
+            let x = 0.0
+            for j in start..text.len() {
+                x *= radix.to_f64()
+                // Zend adds the ASCII code before subtracting '0' for binary
+                // and octal. Rounding between those steps changes the result.
+                if base == 16 { x += hex_value(text.byte(j)).to_i64().to_f64() }
+                else { x = x + text.byte(j).to_u64().to_i64().to_f64() - 48.0 }
+            }
+            if !x.is_finite() { return "${sign}INF" }
+            return "d$sign${float_text(x, true)}"
+        }
+        n = n*radix+digit
+    }
+    if negative { n = -n }
+    "i$n"
+}

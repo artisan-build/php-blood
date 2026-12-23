@@ -75,12 +75,8 @@ priv fn lex(source: str, mut errors: Vec<Instruction>) -> Vec<Token> fails { std
         } else if std.text.is_ascii_alpha(ch) || ch == '_' || ch == 36 {
             while i < source.len() && (std.text.is_ascii_alnum(source.byte(i)) || source.byte(i) == '_') { i += 1 }
         } else if std.text.is_ascii_digit(ch) || (ch == '.' && i < source.len() && std.text.is_ascii_digit(source.byte(i))) {
-            while i < source.len() && (std.text.is_ascii_digit(source.byte(i)) || source.byte(i) == '.') { i += 1 }
-            if i < source.len() && (source.byte(i) == 'e' || source.byte(i) == 'E') {
-                i += 1
-                if i < source.len() && (source.byte(i) == '+' || source.byte(i) == '-') { i += 1 }
-                while i < source.len() && std.text.is_ascii_digit(source.byte(i)) { i += 1 }
-            }
+            i = number_end(source, start, line, tokens, mut errors)
+            if !errors.is_empty() { return [] }
         } else if ch > 127 { fail std.Malformed { at: line } }
         tokens.push(Token { text: source[start..i].clone(), line })
     }
@@ -138,14 +134,7 @@ priv fn scalar(mut p: Parser) -> str fails { std.Malformed } {
         let text = quoted_bytes(mut p, token, line)?
         return "s${std.enc.hex_str(text)}"
     }
-    if token.contains(".") || token.contains("e") || token.contains("E") {
-        let number = std.num.parse_f64(token) catch { _ => fail std.Malformed { at: line } }
-        if number != number { fail std.Malformed { at: line } }
-        return "d$token"
-    }
-    let n = std.num.parse_i64(token) catch { _ => fail std.Malformed { at: line } }
-    if "$n" != token { fail std.Malformed { at: line } }
-    "i$token"
+    number_literal(token, line)?
 }
 
 priv fn name_of(mut p: Parser) -> str fails { std.Malformed } {

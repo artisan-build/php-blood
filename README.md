@@ -57,7 +57,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 741 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 742 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -98,6 +98,7 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | `--survey-foreach` | 19 | 19 | 17 | 3 |
 | `--survey-concat` | 4 | 3 | 6 | 1 |
 | `--survey-heredoc` | 9 | 0 | 35 | 21 |
+| `--survey-numbers` | 1 | 0 | 10 | 0 |
 | `--survey-closures` | 45 | 25 | 62 | 3 |
 | `--survey-arrows` | 2 | 2 | 5 | 0 |
 | `--survey-callables` | 7 | 6 | 44 | 8 |
@@ -224,6 +225,8 @@ The [expression parser](expressions.blood) accepts simple literals, nested array
 [Quoted strings](quoted.blood) support multiline literals, single- and double-quote escapes, octal and hexadecimal bytes, Unicode code point escapes and `.=`. Double quotes interpolate `$a[key]`, `$o->x` and braced paths like `{$a['nested']['key']}`. Arbitrary expressions and the deprecated `${name}` syntax remain unsupported.
 
 [Heredoc and nowdoc](heredoc.blood) use the closing marker to strip indentation. Heredocs interpolate variables and decode escapes. Nowdocs preserve both literally. The tests cover LF and CRLF, ASCII labels, indentation errors and unterminated strings. Nested documents and complex interpolation remain unsupported.
+
+[Numeric literals](numbers.blood) support binary, octal (both `077` and `0o77`), decimal and hexadecimal integers, decimal fractions and exponents, and underscores between digits. The scanner treats `09` as invalid octal but `09e0` as decimal. Diagnostics for malformed prefixes and separators depend on context and remain partial.
 
 Dynamic calls support user functions and selected forms of `call_user_func`, `strlen`, `count`, `strtolower` and `strtoupper`. A null receiver in a `?->` chain skips argument evaluation. Direct [closure dumps](closure_debug.blood) show parameters, captures, receivers and static locals. `is_callable` accepts `callable_name: $name` for closures and strings. Reflection, nested debug views, most internal callbacks, binding restrictions and invalid argument diagnostics remain incomplete.
 

@@ -7,6 +7,7 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+numeric_literal_separator/numeric_literal_separator_001
 array_addition_not_commutative array_unpack/gh19303 array_unpack/ref1
 array_unpack/unpack_string_keys_compile_time array_unpack_string_keys
 array_with_refs_identical assign_to_var_001 assign_to_var_002 bug33282 bug35163
@@ -394,6 +395,7 @@ if __name__ == '__main__':
     group.add_argument('--survey-foreach', dest='survey', action='store_const', const='foreach')
     group.add_argument('--survey-concat', dest='survey', action='store_const', const='concat')
     group.add_argument('--survey-heredoc', dest='survey', action='store_const', const='heredoc_nowdoc')
+    group.add_argument('--survey-numbers', dest='survey', action='store_const', const='numeric_literal_separator')
     group.add_argument('--survey-args', dest='survey', action='store_const', const='arg_unpack')
     group.add_argument('--survey-named', dest='survey', action='store_const', const='named_params')
     group.add_argument('--survey-anon', dest='survey', action='store_const', const='anon')
