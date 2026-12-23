@@ -185,6 +185,15 @@ priv fn invoke_receiver(h: Heap, words: Vec<str>, vars: Vec<u64>) -> u64 {
     0
 }
 
+priv fn qualified_callback(h: Heap, code: Vec<Instruction>, name: str, mut out: Output) -> Binding {
+    let owner = class_name(h, code, name.split("::")[0])
+    // PHP can supply $this only when the calling scope also qualifies.
+    if h.vars[26] != 0 && derives(code, scope_of(h), owner) && h.cells[h.vars[26]].value is .Object(id) && inherits(h.tables[id], owner) {
+        return resolve_method(h, code, .Object(id), name, mut out)
+    }
+    resolve_method(h, code, .Null, name, mut out)
+}
+
 priv fn resolve_callable(h: Heap, code: Vec<Instruction>, input: Value, mut out: Output) -> Binding {
     let v = closure_source(h, input)
     if v is .Object(id) {
@@ -194,7 +203,7 @@ priv fn resolve_callable(h: Heap, code: Vec<Instruction>, input: Value, mut out:
     } else if v is .Binary(bytes) {
         let name = std.text.from_utf8_slice(bytes) ?? ""
         if name.starts_with("\\") { name = name[1..].clone() }
-        if name.contains("::") { return resolve_method(h, code, .Null, name, mut out) }
+        if name.contains("::") { return qualified_callback(h, code, name, mut out) }
         let b = binding(callback_at(h, code, name))
         if b.target == code.len() {
             let lower = std.text.ascii_lower_str(name)
@@ -210,7 +219,7 @@ priv fn resolve_callable(h: Heap, code: Vec<Instruction>, input: Value, mut out:
             let receiver = detail(h, id, x)
             let method = binary_text(detail(h, id, y))
             if receiver is .Object(_) { return resolve_method(h, code, receiver, method, mut out) }
-            if receiver is .Binary(_) { return resolve_method(h, code, .Null, "${binary_text(receiver)}::$method", mut out) }
+            if receiver is .Binary(_) { return qualified_callback(h, code, "${binary_text(receiver)}::$method", mut out) }
         }
     }
     if out.fatal.is_empty() { out.fatal = "Error: Value of type ${type_name(v)} is not callable" }
@@ -221,6 +230,47 @@ priv fn callable_value(h: Heap, code: Vec<Instruction>, v: Value) -> bool {
     let probe = output(false)
     let b = resolve_callable(h, code, v, mut probe)
     b.target < code.len() || !b.builtin.is_empty()
+}
+
+priv fn inspect_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) {
+    let w = code[pc].words
+    let v = read_value(h, w[2], mut out)
+    let syntax = false
+    if w.len() >= 4 && !w[3].is_empty() {
+        let flag = read_value(h, w[3], mut out)
+        if flag == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: is_callable(): Passing null to parameter #2 ($$syntax_only) of type bool is deprecated")
+        } else if flag is .Array(_) || flag is .Object(_) || (h.strict && !(flag is .Bool(_))) {
+            out.fatal = "TypeError: is_callable(): Argument #2 ($$syntax_only) must be of type bool, ${given_type(h, flag)} given"
+            builtin_error(mut h, code, pc, "is_callable", 2, mut out)
+            return
+        }
+        syntax = boolean(h, flag, mut out)
+    }
+    let valid = false
+    let name = v.clone()
+    if v is .Binary(_) { valid = syntax || callable_value(h, code, v) }
+    else if v is .Object(id) {
+        valid = callable_value(h, code, v)
+        let label = if h.tables[id].closure is .Some(b) { closure_name(code, b) } else { "${h.tables[id].lineage[0]}::__invoke" }
+        name = .Binary(std.bytes.of_str(label))
+    } else if v is .Array(id) {
+        name = .Binary(std.bytes.of_str("Array"))
+        let x = position(h.tables[id], .Int(0))
+        let y = position(h.tables[id], .Int(1))
+        if live_count(h.tables[id]) == 2 && x < h.tables[id].entries.len() && y < h.tables[id].entries.len() && detail(h, id, y) is .Binary(method) {
+            let receiver = detail(h, id, x)
+            if receiver is .Object(_) || receiver is .Binary(_) {
+                valid = syntax || callable_value(h, code, v)
+                let bytes = if receiver is .Object(obj) { std.bytes.of_str(h.tables[obj].lineage[0]) } else if receiver is .Binary(raw) { raw.clone() } else { [] }
+                bytes.push(':'); bytes.push(':')
+                for byte in method { bytes.push(byte) }
+                name = .Binary(move bytes)
+            }
+        }
+    } else if w.len() == 5 { name = convert(mut h, v, "string", mut out) }
+    if w.len() == 5 { write_slot(mut h, w[4], move name, mut out) }
+    write_slot(mut h, w[1], .Bool(valid), mut out)
 }
 
 priv fn first_class(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> Value {

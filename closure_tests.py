@@ -21,6 +21,17 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('syntax checks preserve spelling and invalid callback names', br'''<?php
+        class A {private function hidden(){} static function s(){}}
+        foreach(['',"bad\0name",[new A,'hidden'],[1=>'S',0=>'a'],["\xff","x\0"],
+                 [false,'f'],new stdClass,42,null] as $v){
+            foreach([false,true] as $flag) var_dump(is_callable($v,$flag,$n),$n);
+        }''')
+    compare_source('callback lookup uses the declaring scope and current receiver', b'''<?php
+        class A {function f(){echo get_class($this);} function run(){
+            foreach(['A::f',['B','f']] as $v){if(is_callable(value:$v,callable_name:$n))call_user_func($n);else echo 'no';}
+        }} class B extends A{} (new B)->run();''', b'Bno')
+    diagnostics('syntax flag type', b'<?php declare(strict_types=1);is_callable("strlen",1,$name);', 255)
     for call in ['$f("2")', '$f->__INVOKE("2")', '[$f,"__invoke"]("2")',
                  'call_user_func([$f,"__invoke"],"2")', 'call_user_func_array([$f,"__invoke"],["2"])']:
         diagnostics('strict call through '+call, ('''<?php declare(strict_types=1);

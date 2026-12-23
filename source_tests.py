@@ -227,7 +227,8 @@ first_class_callable/first_class_callable_refs
 closures/bug53958 closures/bug54358 closures/bug70987 closures/bug78689
 closures/closure_001 closures/closure_002 closures/closure_003 closures/closure_006
 closures/closure_007 closures/closure_009 closures/closure_010 closures/closure_011
-closures/closure_013 closures/closure_015 closures/closure_017 closures/closure_021
+closures/closure_013 closures/closure_015 closures/closure_016 closures/closure_017 closures/closure_021
+is_callable_trampoline_uaf
 closures/closure_024 closures/closure_028 closures/closure_029 closures/closure_036
 closures/closure_037 closures/closure_045 closures/closure_049 closures/closure_050
 closures/closure_051 closures/closure_052 closures/closure_053 closures/closure_054
@@ -619,6 +620,7 @@ if __name__ == '__main__':
     standard = root.parents[1] / 'ext/standard/tests'
     cases = '''
         math/intdiv math/floorceil math/log math/fdiv math/fpow
+        general_functions/is_callable_abstract_method general_functions/is_callable_anon
         general_functions/settype_typed_property general_functions/gettype_settype_error
         general_functions/var_export_basic2 general_functions/var_export_basic4 general_functions/var_export_basic7
         general_functions/var_export_bug66179 general_functions/var_export_bug71314
