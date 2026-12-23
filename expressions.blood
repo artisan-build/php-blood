@@ -416,7 +416,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         emit(mut p, line, ["set", cursor.clone(), "i0"])
         emit(mut p, line, [move op, dst.clone(), move receiver, move cursor])
     } else if peek(p) == "compact" || peek(p) == "extract" || peek(p) == "method_exists" || peek(p) == "property_exists" ||
-        peek(p) == "get_class_methods" || peek(p) == "get_class_vars" || peek(p) == "is_a" || peek(p) == "is_subclass_of" {
+        peek(p) == "get_class_methods" || peek(p) == "get_class_vars" || peek(p) == "class_alias" || peek(p) == "is_a" || peek(p) == "is_subclass_of" {
         let op = take_token(mut p)?
         expect(mut p, "(")?
         let call: Vec<str> = [op.clone(), dst.clone()]
@@ -437,6 +437,11 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let index = if op == "func_get_arg" { expression(mut p)? } else { "" }
         expect(mut p, ")")?
         emit(mut p, line, [move op, dst.clone(), move index])
+    } else if (peek(p) == "get_class" || peek(p) == "get_parent_class") && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == ")" {
+        let op = take_token(mut p)?
+        expect(mut p, "(")?
+        expect(mut p, ")")?
+        emit(mut p, line, ["scope_class", dst.clone(), move op])
     } else if accept(mut p, "get_called_class") {
         expect(mut p, "(")?
         expect(mut p, ")")?
@@ -641,7 +646,7 @@ priv fn binary_tail(mut p: Parser, move lhs: str, minimum: u64) -> str fails { s
         let level = precedence(op)
         let dst = temporary(mut p)
         if op == "instanceof" {
-            let name = class_reference(mut p)?
+            let name = if is_variable(p) { ":${name_of(mut p)?}" } else { class_reference(mut p)? }
             emit(mut p, line, ["instanceof", dst.clone(), move lhs, move name])
         } else if op == "|>" {
             // The callable expression can mutate the variable on the left.

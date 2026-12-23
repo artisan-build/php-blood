@@ -1,7 +1,7 @@
 namespace php_blood
 
 // Visit a shared interface only once, even across a diamond.
-priv fn bases(code: Vec<Instruction>, name: str) -> Vec<u64> {
+priv fn bases(code: Vec<Instruction>, name: str, aliases: Vec<ClassAlias>) -> Vec<u64> {
     let pending: Vec<u64> = []
     let first = class_at(code, name)
     if first == code.len() { return pending }
@@ -14,7 +14,7 @@ priv fn bases(code: Vec<Instruction>, name: str) -> Vec<u64> {
             let op = code[i].words[0]
             if i != at && op != "implements" && op != "use" { continue }
             if code[i].words[2].is_empty() { continue }
-            let base = class_at(code, code[i].words[2])
+            let base = class_at(code, resolve_alias(aliases, code[i].words[2]))
             if base < code.len() && !pending.contains(base) { pending.push(base) }
         }
     }
@@ -85,7 +85,7 @@ priv fn member_subtype(code: Vec<Instruction>, child: str, parent: str) -> bool 
     if iterator_interface(child) && (parent == "iterable" || parent == "Traversable" || parent == "object") { return true }
     if parent == "object" && (collection_interface(child) || child == "Stringable" || child == "stdClass" || child == "Closure" || !exception_type(child).is_empty()) { return true }
     if std.text.eq_ignore_ascii_case(child, parent) { return true }
-    for base in bases(code, child) {
+    for base in bases(code, child, []) {
         if code[base].words[3] == "trait" { continue }
         if parent == "object" || std.text.eq_ignore_ascii_case(code[base].words[1], parent) { return true }
         if parent == "iterable" || collection_interface(parent) {
@@ -360,9 +360,11 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
         let w = code[i].words
         if w[0] == "collision" { out.fatal = "Fatal error: ${w[1]}"; return }
         if i != at && w[0] != "implements" && w[0] != "use" { continue }
-        if w[2].is_empty() || (i == at && (std.text.eq_ignore_ascii_case(w[2], "stdClass") || !exception_type(w[2]).is_empty())) { continue }
+        if w[2].is_empty() { continue }
+        let dependency = unalias(h, w[2])
+        if i == at && (std.text.eq_ignore_ascii_case(dependency, "stdClass") || !exception_type(dependency).is_empty()) { continue }
         if w[0] == "implements" {
-            let key = std.text.ascii_lower_str(w[2])
+            let key = std.text.ascii_lower_str(dependency)
             if kind == "enum" && key == "throwable" { out.fatal = "Fatal error: Enum $owner cannot implement interface Throwable"; return }
             if interfaces.contains(key) {
                 let label = if kind == "enum" { "Enum" } else if kind == "interface" { "Interface" } else { "Class" }
@@ -382,8 +384,8 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
             else { out.fatal = "Fatal error: Enum $owner cannot implement previously implemented interface $builtin" }
             return
         }
-        if w[0] == "implements" && collection_interface(w[2]) { continue }
-        let base = class_at(code, w[2])
+        if w[0] == "implements" && collection_interface(dependency) { continue }
+        let base = class_at(code, dependency)
         if base == code.len() {
             let label = if i == at { "Class" } else if w[0] == "use" { "Trait" } else { "Interface" }
             out.fatal = "Error: $label \"${w[2]}\" not found"
@@ -409,7 +411,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     let own = class_members(code, at, code[at].target)
     let missing: Vec<str> = []
     let names = ""
-    let ancestors = bases(code, owner)
+    let ancestors = bases(code, owner, h.aliases)
     let iterator = false
     let aggregate = false
     let traversable = false

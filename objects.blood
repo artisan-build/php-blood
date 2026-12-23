@@ -67,7 +67,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
         if chain.contains(at) { out.unsupported = true; return .Null }
         chain.push(at)
         lineage.push(code[at].words[1].clone())
-        next = code[at].words[2].clone()
+        next = unalias(h, code[at].words[2])
     }
     initialize_constants(mut h, code, chain, mut out)
     if !out.fatal.is_empty() { return .Null }
@@ -79,13 +79,15 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
         exception_fields(mut h, id, code, out.line)
     }
     if implementation(code, name, "__toString") < code.len() { h.tables[id].interfaces.push("Stringable") }
-    for base in bases(code, name) {
+    for base in bases(code, name, h.aliases) {
         if code[base].words[3] == "interface" { h.tables[id].interfaces.push(code[base].words[1].clone()) }
         for i in class_members(code, base, code[base].target) {
             let w = code[i].words
-            if w[0] != "implements" || !collection_interface(w[2]) { continue }
-            h.tables[id].interfaces.push(w[2].clone())
-            if iterator_interface(w[2]) { h.tables[id].interfaces.push("Traversable") }
+            if w[0] != "implements" { continue }
+            let contract = unalias(h, w[2])
+            if !collection_interface(contract) { continue }
+            h.tables[id].interfaces.push(contract.clone())
+            if iterator_interface(contract) { h.tables[id].interfaces.push("Traversable") }
         }
     }
     // Inherited slots precede child slots. Only private names get a separate

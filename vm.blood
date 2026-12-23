@@ -286,7 +286,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
         let receiver = h.cells[h.vars[variable(call.words[3])]].value.clone()
         let qualifier = call.words[1].split("::")
         if header[0] == "static_method" && qualifier.len() == 2 {
-            called = qualifier[0].clone()
+            called = unalias(h, qualifier[0])
             if called == "self" || called == "parent" || called == "static" {
                 if h.frames.is_empty() { out.unsupported = true; return }
                 called = h.frames[h.frames.len()-1].called.clone()
@@ -762,7 +762,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 "func_get_arg" | "func_get_args" | "func_num_args" | "chr" | "ord" | "bin2hex" | "str_increment" | "str_decrement" => true,
                 "iterator_count" | "iterator_to_array" | "function_exists" | "is_callable" | "strlen" | "strtolower" | "strtoupper" | "count" | "sizeof" | "call_user_func" |
                 "is_a" | "is_subclass_of" | "class_exists" | "enum_exists" | "interface_exists" | "trait_exists" | "method_exists" | "property_exists" | "get_class_methods" | "get_class_vars" | "var_dump" | "print_r" | "get_object_vars" | "get_mangled_object_vars" |
-                "gettype" | "pow" | "get_class" | "get_parent_class" | "get_called_class" | "spl_object_id" | "define" | "defined" | "constant" |
+                "gettype" | "pow" | "get_class" | "get_parent_class" | "get_called_class" | "class_alias" | "spl_object_id" | "define" | "defined" | "constant" |
                 "compact" | "extract" | "range" | "array_fill" | "array_column" | "error_reporting" | "trigger_error" | "set_error_handler" | "set_exception_handler" |
                 "exit" | "die" | "restore_error_handler" | "restore_exception_handler" | "register_shutdown_function" | "error_get_last" | "error_clear_last" => true,
                 _ => false,
@@ -839,8 +839,9 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         else if op == "symbol" { symbol_op(mut h, ins.words, ins.target, mut out) }
         else if op == "get_object_vars" || op == "get_mangled_object_vars" { next = object_vars(mut h, code, pc, mut out) }
         else if op == "get_class_vars" { next = class_vars(mut h, code, pc, mut out) }
-        else if op == "method_exists" || op == "property_exists" || op == "get_class_methods" || op == "is_a" || op == "is_subclass_of" {
+        else if op == "method_exists" || op == "property_exists" || op == "get_class_methods" || op == "is_a" || op == "is_subclass_of" || op == "class_alias" {
             let result = if op == "get_class_methods" { class_methods(mut h, code, ins.words, mut out) }
+                else if op == "class_alias" { Value.Bool(class_alias(mut h, code, ins.words, mut out)) }
                 else if op == "is_a" || op == "is_subclass_of" { Value.Bool(class_relationship(mut h, code, ins.words, mut out)) }
                 else { Value.Bool(member_exists(mut h, code, ins.words, mut out)) }
             if !out.fatal.is_empty() { builtin_error(mut h, code, pc, op, 2, mut out) }
@@ -879,6 +880,18 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         }
         else if op == "html" { out.data.push_str(ins.words[1]) }
         else if op == "exit" { next = exit_request(mut h, code, pc, 2, mut out) }
+        else if op == "scope_class" {
+            let builtin = ins.words[2]
+            let owner = scope_of(h)
+            if owner.is_empty() && builtin == "get_class" {
+                out.fatal = "Error: get_class() without arguments must be called from within a class"
+            } else {
+                diagnose(mut out, "Deprecated: Calling $builtin() without arguments is deprecated")
+                let name = if builtin == "get_class" { owner.clone() } else { unalias(h, parent_name(code, owner)) }
+                let value = if name.is_empty() { Value.Bool(false) } else { Value.Binary(std.bytes.of_str(name)) }
+                write_slot(mut h, ins.words[1], move value, mut out)
+            }
+        }
         else if op == "called_class" {
             if h.frames.is_empty() || h.frames[h.frames.len()-1].called.is_empty() {
                 out.fatal = "Error: get_called_class() must be called from within a class"
@@ -988,7 +1001,8 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let target = implementation(code, h.tables[id].lineage[0], "__destruct")
             if target < code.len() { h.tables[id].destructor = target }
         } else if op == "new" || op == "class_name" || op == "class_const" {
-            let name = runtime_class(h, code, ins.words[2], mut out)
+            let name = if op == "class_name" && ins.words[2] != "static" { lexical_class(code, scope_of(h), ins.words[2]) }
+                else { runtime_class(h, code, ins.words[2], mut out) }
             if name.is_empty() && out.fatal.is_empty() { out.unsupported = true; break }
             let v = if op == "new" {
                 if ins.target != 0 { validate_class(mut h, code, ins.target, mut out) }
@@ -1009,8 +1023,9 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 else if arg is .Int(_) && !strict && op != "get_parent_class" { "" }
                 else { out.unsupported = true; break }
             if name.starts_with("\\") { name = name[1..].clone() }
+            name = unalias(h, name)
             let kind = class_kind(code, name)
-            let parent = parent_name(code, name)
+            let parent = unalias(h, parent_name(code, name))
             let value = if op == "get_parent_class" {
                 if parent.is_empty() { Value.Bool(false) } else { Value.Binary(std.bytes.of_str(parent)) }
             } else if op == "class_exists" { Value.Bool(kind == "class" || kind == "enum" || kind == "abstract" || kind == "final") }
