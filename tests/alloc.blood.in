@@ -262,6 +262,28 @@ test "throwing key releases the suspended iterator value" {
     }
 }
 
+test "generator close releases locals and restores nested handlers" {
+    let code = compile_php("<?php function f(){try{yield func_get_args();}finally{echo 5;}} $$g=f(new stdClass);$$g->rewind();unset($$g);")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
+test "generator send and throw release the active frame" {
+    let code = compile_php("<?php function f(){try{$$n=yield;yield new stdClass;}catch(Exception $$e){return $$n;}} $$g=f();$$g->send(5);$$g->throw(new Exception);echo $$g->getReturn();")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "iterator consumers release collected values" {
     let code = compile_php("<?php $$i=new ArrayIterator([new stdClass,2]);$$a=iterator_to_array($$i,false);echo iterator_count($$i)+count([0,...$$i]);")?
     provide { Allocator, LibMath } {

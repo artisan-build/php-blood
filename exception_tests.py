@@ -27,6 +27,26 @@ def transfers():
 
 
 if __name__ == '__main__':
+    compare_source('getReturn starts a generator with an unreachable yield', b'''<?php
+        class C { function f():Generator|ArrayAccess|array {echo 'run';return 42;yield;} }
+        $g=(new C)->f();echo 'before';echo $g->getReturn();''', b'beforerun42')
+    compare_source('fresh send primes the generator and returns the second yield', b'''<?php
+        function f(){echo 'A';$x=yield 10;echo $x;yield 20;return 30;}
+        $g=f();echo 'B';echo $g->send(7);$g->next();echo $g->getReturn();''', b'BA72030')
+    compare_source('throw into a suspended try, then into a closed generator', b'''<?php
+        function f(){try{echo 's';yield 1;}catch(Exception $e){echo $e->getMessage();yield 2;}return 3;}
+        $g=f();echo $g->throw(new Exception('E'));$g->next();
+        try{$g->throw(new Exception('closed'));}catch(Exception $e){echo $e->getMessage();}
+        echo $g->getReturn();''', b'sE2closed3')
+    compare_source('interleaved generator locals and finally regions', b'''<?php
+        function f($n){try{yield $n;yield ++$n;}finally{echo 'F',$n;}}
+        $a=f(2);$b=f(7);echo $a->current(),$b->current();$a->next();unset($b);echo $a->current();unset($a);''', b'27F73F3')
+    compare_source('generator aggregate yields through an implicit call', b'''<?php
+        class A implements IteratorAggregate{function getIterator():Traversable{yield 'k'=>4;yield 2;}}
+        var_dump([...new A]);''')
+    for body in ['function f():int{yield 1;}', 'function f(){yield 1;}$g=f();$g->getReturn();',
+                 'function f(){yield 1;}$g=f();$g->throw(new stdClass);']:
+        diagnostics(body, ('<?php '+body).encode(), 255)
     transfers()
     diagnostics('nested functions cannot be installed twice', b'''<?php
         function install() {

@@ -59,7 +59,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 802 chosen Zend regressions, 37 standard extension tests (30 array, seven string) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 863 chosen Zend regressions, 37 standard extension tests (30 array, seven string) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -70,7 +70,7 @@ Run `python3 exception_tests.py` for 60 combinations of control flow, catch type
 
 Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones and rebinding. Separate cases cover recursion, static locals, method scope, callback identity, errors and cleanup. The allocation suite runs 100 requests with a recursive closure and a shutdown callback that captures it.
 
-To see the gaps, run `python3 source_tests.py` with one of the flags below. Only `--survey-switch`, `--survey-variadic` and `--survey-nullable` exit zero, with two, twelve and four files excluded respectively. Surveys overlap and not every match is in the selected set. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
+To see the gaps, run `python3 source_tests.py` with one of the flags below. Surveys overlap and not every match is in the selected set. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
@@ -85,8 +85,8 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | `--survey-variadic` | 9 | 0 | 12 | 0 |
 | `--survey-args` | 7 | 5 | 2 | 0 |
 | `--survey-named` | 9 | 12 | 12 | 0 |
-| `--survey-types` (includes unions, intersections and DNF) | 128 | 58 | 298 | 12 |
-| `--survey-unions` | 8 | 1 | 38 | 0 |
+| `--survey-types` (includes unions, intersections and DNF) | 129 | 57 | 298 | 12 |
+| `--survey-unions` | 9 | 0 | 38 | 0 |
 | `--survey-intersections` | 11 | 3 | 44 | 0 |
 | `--survey-dnf` | 7 | 2 | 23 | 0 |
 | `--survey-nullable` | 7 | 0 | 4 | 0 |
@@ -103,17 +103,18 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | `--survey-numbers` | 1 | 0 | 10 | 0 |
 | `--survey-statics` | 10 | 2 | 1 | 0 |
 | `--survey-steps` | 21 | 5 | 13 | 0 |
-| `--survey-closures` | 45 | 25 | 61 | 4 |
+| `--survey-closures` | 47 | 23 | 61 | 4 |
 | `--survey-arrows` | 2 | 2 | 5 | 0 |
 | `--survey-callables` | 7 | 6 | 44 | 8 |
-| `--survey-try` | 33 | 12 | 24 | 11 |
+| `--survey-try` | 34 | 11 | 24 | 11 |
 | `--survey-exceptions` | 23 | 10 | 54 | 7 |
 | `--survey-anon` | 8 | 4 | 9 | 1 |
 | `--survey-magic` | 40 | 39 | 71 | 7 |
 | `--survey-traits` | 45 | 21 | 117 | 33 |
 | `--survey-inheritance` | 18 | 10 | 36 | 6 |
 | `--survey-coercion` | 7 | 21 | 39 | 5 |
-| `--survey-unpack` | 3 | 4 | 6 | 0 |
+| `--survey-unpack` | 6 | 1 | 6 | 0 |
+| `--survey-generators` | 54 | 60 | 60 | 10 |
 | `--survey-pipe` | 13 | 6 | 12 | 0 |
 
 [The harness](harness.py) runs PHP twice with `-n`, all diagnostics, a fixed locale and timezone, then checks the Blood result against PHP. It compares raw stdout, stderr and exit status. Cases that produce diagnostics also run with errors displayed inline to check ordering. A PHP failure, unstable reference, crash, timeout or single differing byte fails the run. No skipped cases count as passes.
@@ -182,7 +183,9 @@ Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while
 
 `count` and `sizeof` accept arrays and `Countable` objects. `COUNT_RECURSIVE` follows nested arrays, counts shared children on each path and warns on cycles. Kin stops at 128 active arrays or a million combined array and slot visits. Counting the whole `$GLOBALS` symbol table remains unsupported.
 
-`foreach` calls [user-defined iterators](iterators.blood) through `Iterator` and `IteratorAggregate`. It skips `key()` in value-only loops and rejects by-reference iteration over a user-defined `Iterator`. Direct `iterator_count`, `iterator_to_array` and array literals such as `[...$it]` accept traversables. Generator methods, unpacking traversable function arguments and full interface validation remain unsupported.
+`foreach` calls [user-defined iterators](iterators.blood) through `Iterator` and `IteratorAggregate`. It skips `key()` in value-only loops and rejects by-reference iteration over a user-defined `Iterator`. Direct `iterator_count`, `iterator_to_array` and array literals such as `[...$it]` accept traversables. Unpacking traversable function arguments and full interface validation remain unsupported.
+
+[Generators](generators.blood) suspend local variables and exception handlers at `yield`. Functions, closures and methods can yield keys and values, accept `send` and `throw`, and expose a final result through `getReturn`. Early close runs pending `finally` blocks. `yield from`, some references, complex traces and cycle collection remain gaps.
 
 SPL's [ArrayIterator](array_iterator.blood) accepts arrays and supports by-reference loops, cursor methods, integer `seek`, `append`, counting, cloning and `getArrayCopy`. Object backing, flags, subclasses, sorting, serialization and offset access remain unsupported.
 
@@ -252,7 +255,7 @@ Dynamic calls support user functions and selected forms of `call_user_func`, `st
 
 [Branch expressions](branches.blood) include strict `match`, grouped arms, `UnhandledMatchError`, ternaries, `??` and `??=` on simple paths. [Destructuring](destructure.blood) supports `list()` and `[]`, including nested keys and references in assignments and `foreach`. Computed keys, overloaded offsets and complex nullsafe chains remain incomplete. Two-argument integer `range` stops at 4,096 elements and `str_repeat` limits its output to 1 MiB. These are prototype limits.
 
-Syntax outside this grammar can produce an experimental error (exit 2). Unsupported runtime combinations can still trap or return incorrect results. There is no extension support, automatic cycle collection or complete number formatting. Resources and generators remain outside this subset. Dead slot indices remain allocated until the request ends. Do not run applications or untrusted scripts with this prototype.
+Syntax outside this grammar can produce an experimental error (exit 2). Unsupported runtime combinations can still trap or return incorrect results. There is no extension loading, automatic cycle collection, resource support or complete number formatting. Dead slot indices remain allocated until the request ends. Do not run applications or untrusted scripts with this prototype.
 
 ## License
 

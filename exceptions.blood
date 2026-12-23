@@ -286,6 +286,17 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
         if h.frames.is_empty() { break }
         let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
         if frame.resume is .Warning(_) { out.handling = false }
+        if frame.resume is .Generator(root) {
+            let g = generator_index(h, root)
+            close_generator(mut h, g, 0)
+            if h.generators[g].prior != 0 {
+                let prior = h.generators[g].prior
+                h.generators[g].prior = 0
+                chain_previous(mut h, id, h.cells[prior].value.clone())
+                release(mut h, prior)
+            }
+            release(mut h, root)
+        }
         if frame.resume is .StringWrite { root, index: _ } { release(mut h, root) }
         if frame.resume is .Destructor(root) && root != 0 {
             let prior = h.cells[root].value.clone()
