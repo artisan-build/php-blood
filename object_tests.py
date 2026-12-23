@@ -7,6 +7,17 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('a cached property offset bypasses the lazy initialization handler', b'''<?php
+        class C{public $x=2;public $y;}
+        $r=new ReflectionClass(C::class);$p=$r->getProperty('x');
+        $a=$r->newLazyGhost(function(){echo "first";});
+        $b=$r->newLazyGhost(function(){echo "second";});
+        var_dump($p->isInitialized($a),$p->isInitialized($b),$p->isLazy($b));
+        $q=$r->getProperty('x');var_dump($q->isInitialized($b),$p->isLazy($b));''')
+    compare_source('a proxy wrapper has no stored value after its factory returns', b'''<?php
+        class C{public int $x=2;public $y;}
+        $r=new ReflectionClass(C::class);$p=$r->getProperty('x');$o=$r->newLazyProxy(fn()=>new C);
+        var_dump($p->isInitialized($o),$p->isInitialized($o),$p->getValue($o),$p->isLazy($o));''')
     compare_source('a failed ghost rolls back its properties but keeps captured state', b'''<?php
         class C{public int $x=4;}
         $r=new ReflectionClass(C::class);$n=0;

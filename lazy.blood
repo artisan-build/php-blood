@@ -2,9 +2,24 @@ namespace php_blood
 
 priv fn dormant(t: Table) -> bool { t.lazy != 0 && !t.initializing }
 
+priv fn lazy_slot(t: Table, index: u64) -> bool {
+    dormant(t) && !t.skipped.contains(index) && (index >= t.fields.len() || !t.fields[index].hooks.virtual)
+}
+
+priv fn skip_slot(mut h: Heap, code: Vec<Instruction>, id: u64, index: u64) {
+    if !lazy_slot(h.tables[id], index) { return }
+    h.tables[id].skipped.push(index)
+    for i in 0..h.tables[id].fields.len() { if lazy_slot(h.tables[id], i) { return } }
+    // Skipping the last slot turns even a proxy into an ordinary object.
+    clear_lazy(mut h, id)
+    h.tables[id].proxy = false
+    constructed(mut h, code, id)
+}
+
 priv fn clear_lazy(mut h: Heap, id: u64) {
     let cell = h.tables[id].lazy
     h.tables[id].lazy = 0
+    h.tables[id].skipped = []
     release(mut h, cell)
 }
 
@@ -74,13 +89,24 @@ priv fn lazy_query(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, 
     .Object(real_instance(h, id))
 }
 
-priv fn explicit_lazy(h: Heap, w: Vec<str>) -> bool {
-    if w.len() != 5 || !std.text.eq_ignore_ascii_case(w[1], "initializeLazyObject") { return false }
+priv fn explicit_lazy(h: Heap, code: Vec<Instruction>, w: Vec<str>) -> bool {
+    if w.len() != 5 && w.len() != 6 { return false }
     let .Object(r) = h.cells[h.vars[variable(w[3])]].value else { return false }
     let kind = h.tables[r].lineage[0]
-    if kind != "ReflectionClass" && kind != "ReflectionObject" { return false }
+    if kind != "ReflectionClass" && kind != "ReflectionObject" && kind != "ReflectionProperty" { return false }
     let .Object(id) = h.cells[h.vars[variable(w[4])]].value else { return false }
-    dormant(h.tables[id]) && inherits(h.tables[id], binary_text(detail(h, r, 0)))
+    if !dormant(h.tables[id]) { return false }
+    let name = binary_text(detail(h, r, 0))
+    if kind != "ReflectionProperty" { return w.len() == 5 && std.text.eq_ignore_ascii_case(w[1], "initializeLazyObject") && inherits(h.tables[id], name) }
+    let method = std.text.ascii_lower_str(w[1])
+    if w.len() == 5 && method != "getvalue" && method != "getrawvalue" && method != "isinitialized" { return false }
+    if w.len() == 6 && method != "setvalue" && method != "setrawvalue" { return false }
+    if method == "isinitialized" && h.tables[r].reflected_scope == class_at(code, h.tables[id].lineage[0])+1 { return false }
+    let owner = binary_text(detail(h, r, 1))
+    if !inherits(h.tables[id], owner) { return false }
+    let p = reflected_field(h, code, owner, name)
+    let index = reflected_slot(h, id, p, owner)
+    index < h.tables[id].fields.len() && lazy_slot(h.tables[id], index)
 }
 
 // The callback sees ordinary defaults. A throw discards its property writes,

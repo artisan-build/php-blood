@@ -292,12 +292,26 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
             "getvalue" => "getValue", "isinitialized" => "isInitialized", "setvalue" => "setValue",
             "gethooks" => "getHooks", "gethook" => "getHook", "hashook" => "hasHook",
             "getrawvalue" => "getRawValue", "setrawvalue" => "setRawValue",
+            "islazy" => "isLazy", "skiplazyinitialization" => "skipLazyInitialization",
             "setrawvaluewithoutlazyinitialization" => "setRawValueWithoutLazyInitialization",
             _ => "getDefaultValue",
         }
-        if method == "gethooks" || method == "gethook" || method == "hashook" {
+        // A cached property offset tests the wrapper slot directly. The first
+        // lookup instead goes through the lazy object's property handler.
+        let cached_empty = false
+        if !actual.is_empty() && actual[0] is .Object(obj) && (label.contains("RawValue") || method == "isinitialized" || method == "getvalue" || method == "setvalue") {
+            let scope = class_at(code, h.tables[obj].lineage[0])+1
+            let p = reflected_field(h, code, owner, name)
+            let index = reflected_slot(h, obj, p, owner)
+            if index < h.tables[obj].fields.len() && (p.flags & 528) == 0 && !p.field.owner.is_empty() {
+                cached_empty = method == "isinitialized" && h.tables[id].reflected_scope == scope && (lazy_slot(h.tables[obj], index) || real_instance(h, obj) != obj)
+                h.tables[id].reflected_scope = scope
+            }
+        }
+        if cached_empty && actual.len() == 1 { result = .Bool(false) }
+        else if method == "gethooks" || method == "gethook" || method == "hashook" {
             result = reflected_hooks(mut h, code, owner, name, label, actual, mut out)
-        } else if label.contains("RawValue") {
+        } else if label.contains("RawValue") || label.contains("Lazy") {
             result = raw_property(mut h, code, owner, name, label, actual, mut raw_hook, mut out)
         } else { result = property_metadata(mut h, code, owner, name, method, actual, mut out) }
     } else if member && method != "__construct" {
@@ -381,6 +395,7 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
                 out.fatal = "ReflectionException: Class \"$canonical\" is not an enum"
             }
             if prop && out.fatal.is_empty() {
+                h.tables[id].reflected_scope = 0
                 let key = binary_text(actual[1])
                 let declaring = property_declaration(h, code, canonical, key, actual[0])
                 if declaring.is_empty() { out.fatal = "ReflectionException: Property $canonical::$$$key does not exist" }
