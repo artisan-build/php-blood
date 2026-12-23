@@ -64,14 +64,16 @@ priv fn array_literal(mut p: Parser, line: u64, close: str) -> str fails { std.M
 }
 
 priv fn increment(mut p: Parser, line: u64, path: str, op: str, postfix: bool) -> str {
+    if !postfix && path != "this" && !path.contains("/") {
+        let name = p.names[variable(path)].clone()
+        emit(mut p, line, ["check_var", path.clone(), move name])
+    }
     let src = fetch_fields(mut p, line, path.clone())
-    let one = temporary(mut p)
     let result = temporary(mut p)
-    emit(mut p, line, ["set", one.clone(), "i1"])
     emit(mut p, line, ["copy", result.clone(), move src])
     let old = if postfix { temporary(mut p) } else { "" }
     if postfix { emit(mut p, line, ["copy", old.clone(), result.clone()]) }
-    emit(mut p, line, [if op == "++" { "union" } else { "subtract" }, result.clone(), move one])
+    emit(mut p, line, [op.clone(), result.clone()])
     emit(mut p, line, ["copy", path.clone(), result.clone(), op.clone()])
     if postfix { old } else { result }
 }
@@ -308,7 +310,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         expect(mut p, ")")?
         emit(mut p, line, ["called_class", dst.clone()])
     } else if peek(p) == "constant" || peek(p) == "defined" || peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
-        peek(p) == "chr" || peek(p) == "ord" ||
+        peek(p) == "chr" || peek(p) == "ord" || peek(p) == "str_increment" || peek(p) == "str_decrement" ||
         peek(p) == "trait_exists" || peek(p) == "class_exists" || peek(p) == "enum_exists" || peek(p) == "interface_exists" || peek(p) == "is_callable" || peek(p) == "function_exists" ||
         peek(p) == "count" || type_predicate(peek(p)) || peek(p) == "get_class" || peek(p) == "get_parent_class" || peek(p) == "spl_object_id" {
         let builtin = take_token(mut p)?

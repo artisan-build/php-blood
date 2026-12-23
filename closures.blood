@@ -181,7 +181,7 @@ priv fn resolve_callable(h: Heap, code: Vec<Instruction>, input: Value, mut out:
         let b = binding(callback_at(h, code, name))
         if b.target == code.len() {
             let lower = std.text.ascii_lower_str(name)
-            if type_predicate(lower) || lower == "strlen" || lower == "strtoupper" || lower == "strtolower" || lower == "count" || lower == "call_user_func" || lower == "chr" || lower == "ord" || lower == "var_dump" { b.builtin = lower.clone() }
+            if type_predicate(lower) || lower == "strlen" || lower == "strtoupper" || lower == "strtolower" || lower == "count" || lower == "call_user_func" || lower == "chr" || lower == "ord" || lower == "var_dump" || lower == "str_increment" || lower == "str_decrement" { b.builtin = lower.clone() }
             else { out.fatal = "Error: Call to undefined function $name()" }
         }
         return b
@@ -251,20 +251,19 @@ priv fn dynamic_argument(mut h: Heap, code: Vec<Instruction>, ins: Instruction, 
 priv fn internal_call(mut h: Heap, name: str, arg: Value, mut out: Output) -> Value {
     if type_predicate(name) { return .Bool(test_type(h, name, arg)) }
     if name == "chr" || name == "ord" { return byte_conversion(mut h, name, arg, mut out) }
-    if name == "strlen" && !(arg is .Binary(_)) {
+    if name == "strlen" || name == "str_increment" || name == "str_decrement" {
+        if arg is .Binary(bytes) { return string_builtin(name, bytes, mut out) }
         let strict = h.strict
-        if arg == Value.Null && !strict {
-            diagnose(mut out, "Deprecated: strlen(): Passing null to parameter #1 ($$string) of type string is deprecated")
-            return .Int(0)
-        }
-        let value = declared_value(mut h, arg, "string", strict, mut out)
-        if value is .Binary(bytes) { return .Int(bytes.len().to_i64()) }
-        out.fatal = "TypeError: strlen(): Argument #1 ($$string) must be of type string, ${given_type(h, arg)} given"
+        let value = if arg == Value.Null && !strict {
+            diagnose(mut out, "Deprecated: $name(): Passing null to parameter #1 ($$string) of type string is deprecated")
+            Value.Binary([])
+        } else { declared_value(mut h, arg, "string", strict, mut out) }
+        if value is .Binary(bytes) { return string_builtin(name, bytes, mut out) }
+        out.fatal = "TypeError: $name(): Argument #1 ($$string) must be of type string, ${given_type(h, arg)} given"
         return .Null
     }
     if name == "count" && arg is .Array(id) { return .Int(live_count(h.tables[id])) }
     if arg is .Binary(bytes) {
-        if name == "strlen" { return .Int(bytes.len().to_i64()) }
         if name == "strtolower" || name == "strtoupper" {
             let result = bytes.clone()
             for i in 0..result.len() {

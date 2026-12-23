@@ -164,7 +164,19 @@ def powers():
         $a=2; $b=&$a; var_dump($a**=3**2,$b);''')
 
 
+def string_steps():
+    for op in ['++$x', '--$x', '$x++', '$x--', 'str_increment($x)', 'str_decrement($x)']:
+        diagnostics(op, f'''<?php foreach ([true,false,null,1,-1,PHP_INT_MIN,PHP_INT_MAX,0.1,INF,NAN,
+            '', '-4','zZ','0',' 9','9 ','1e2','0A','0!','!9','A0',[],new stdClass] as $x) {{
+            try {{ $a={op}; var_dump($a,$x); }} catch(Throwable $e) {{ echo $e->getMessage(),PHP_EOL; }}
+        }}'''.encode())
+    compare_source('string carry and borrow via first-class functions', b'''<?php
+        $up=str_increment(...); $down=str_decrement(...);
+        foreach (['Z9','9Z','zZ','Zz','1e2','A0','1a0'] as $x) var_dump($up($x),$down($x));''')
+
+
 if __name__ == '__main__':
+    string_steps()
     powers()
     number_literals()
     documents()

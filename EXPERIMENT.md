@@ -323,6 +323,12 @@ PHP 8.5.7 accepts `"\u{D800}"` and emits `ED A0 80`, three bytes that cannot app
 
 `--survey-concat` matched four of 14 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/concat), including doubling a string to 33,554,432 bytes. Two failed on unsupported syntax and one exceeded the two-second limit while growing a string in 2,000 small steps. Six needed other sections and one disagreed with the reference CLI. The doubling test says little about repeated small appends.
 
+## Incrementing 1e2 gives 101 or 1e3
+
+Write `$x = '1e2';` and `++$x` returns `float(101)`. `str_increment('1e2')` returns the string `1e3`. The operator recognizes scientific notation, while the function advances the last digit. Carry can cross from digits to letters: `str_increment('Z9')` gives `AA0` and `str_increment('9Z')` gives `10A`.
+
+The first implementation treated `++` as addition by one. That lost PHP's warnings on booleans and its deprecation for nonnumeric strings. The [Zend directory](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/in-de-crement) went from eight matches to 21. Five still fail and 13 need other PHPT sections. Five separate string function tests match; the polyfill fixture's literal expectation disagrees with our CLI over a trailing newline.
+
 ## The innermost call initializes the static
 
 In [Zend's recursive test](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/static_variables/static_variables_recursive.phpt), twelve calls start initializing the same static variable. Only the deepest one finishes its initializer without calling the function again. It stores `Done 11`. Each outer initializer returns a different integer, but every call prints `Done 11`.
