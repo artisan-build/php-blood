@@ -1,6 +1,6 @@
 namespace php_blood
 
-priv struct PropertyInfo { field: Field, flags: i64, initial: str, at: u64, hooked: bool }
+priv struct PropertyInfo { field: Field, flags: i64, initial: str, at: u64 }
 
 priv fn reflected_hooks(mut h: Heap, code: Vec<Instruction>, owner: str, name: str, label: str, args: Vec<Value>, mut out: Output) -> Value {
     let many = label == "getHooks"
@@ -49,18 +49,14 @@ priv fn property_info(code: Vec<Instruction>, at: u64, slot: u64) -> PropertyInf
     if field.setter == "private" { flags += 4096 }
     if field.setter == "private" || w[slot+6] == "final" { flags += 32 }
     if w[slot+3] == "virtual" { flags += 512 }
-    let hooked = false
     if !shared {
         let prefix = "${field.owner}::$$${field.name}::"
         for i in class_members(code, at, code[at].target) {
             let op = code[i].words[0]
-            if (op == "hook" || op == "abstract_hook") && code[i].words[1].starts_with(prefix) {
-                hooked = true
-                if op == "abstract_hook" { flags = flags | 64 }
-            }
+            if op == "abstract_hook" && code[i].words[1].starts_with(prefix) { flags = flags | 64 }
         }
     }
-    PropertyInfo { field: move field, flags, initial: w[slot+3].clone(), at, hooked }
+    PropertyInfo { field: move field, flags, initial: w[slot+3].clone(), at }
 }
 
 priv fn property_members(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<PropertyInfo> {
@@ -77,7 +73,7 @@ priv fn property_members(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<Pro
                 let hint = if name == "name" { "string" } else { code[base+1].words[2].clone() }
                 if hint.is_empty() { continue }
                 let field = Field { name: name.clone(), owner: owner.clone(), access: "public", hint: move hint, locked: true, setter: "protected", hooks: no_hooks() }
-                result.push(PropertyInfo { field: move field, flags: 1 | 128 | 2048, initial: "", at: base, hooked: false })
+                result.push(PropertyInfo { field: move field, flags: 1 | 128 | 2048, initial: "", at: base })
             }
             break
         }
@@ -117,7 +113,7 @@ priv fn property_members(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<Pro
                 "code" => "i0", "trace" => "[,]", "previous" => "n", "severity" => "i1", _ => "s",
             }
             let flags: i64 = if field.access == "private" { 4 } else { 2 }
-            result.push(PropertyInfo { field: move field, flags, initial, at: code.len(), hooked: false })
+            result.push(PropertyInfo { field: move field, flags, initial, at: code.len() })
         }
     }
     result
@@ -187,14 +183,55 @@ priv fn promoted_member(code: Vec<Instruction>, target: u64, name: str) -> bool 
     false
 }
 
-priv fn property_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name: str, method: str, args: Vec<Value>, mut out: Output) -> Value {
-    let p = for entry in property_members(h, code, owner) {
+priv fn reflected_field(h: Heap, code: Vec<Instruction>, owner: str, name: str) -> PropertyInfo {
+    for entry in property_members(h, code, owner) {
         if entry.field.name == name { break entry.clone() }
-    } else { PropertyInfo { field: dynamic_field(name.clone()), flags: 1, initial: "", at: code.len(), hooked: false } }
+    } else { PropertyInfo { field: dynamic_field(name.clone()), flags: 1, initial: "", at: code.len() } }
+}
+
+priv fn raw_property(mut h: Heap, code: Vec<Instruction>, owner: str, name: str, label: str, args: Vec<Value>, mut raw_hook: u64, mut out: Output) -> Value {
+    let read = label == "getRawValue"
+    let lazy = label == "setRawValueWithoutLazyInitialization"
+    if args.len() != (if read { 1 } else { 2 }) {
+        let need = if read { "1 argument" } else { "2 arguments" }
+        out.fatal = "ArgumentCountError: ReflectionProperty::$label() expects exactly $need, ${args.len()} given"
+        return .Null
+    }
+    let valid = if args[0] is .Object(id) { !lazy || inherits(h.tables[id], owner) } else { false }
+    if !valid {
+        let hint = if lazy { owner.clone() } else { "object" }
+        out.fatal = "TypeError: ReflectionProperty::$label(): Argument #1 ($$object) must be of type $hint, ${given_type(h, args[0])} given"
+        return .Null
+    }
+    let .Object(id) = args[0] else { return .Null }
+    let actual = h.tables[id].lineage[0].clone()
+    if read && !inherits(h.tables[id], owner) {
+        out.fatal = "ReflectionException: Given object is not an instance of the class this property was declared in"
+        return .Null
+    }
+    let p = reflected_field(h, code, owner, name)
+    if p.field.owner.is_empty() { p = reflected_field(h, code, actual, name) }
+    if (p.flags & 16) != 0 && inherits(h.tables[id], owner) {
+        if lazy { out.fatal = "ReflectionException: Can not use $label on static property ${p.field.owner}::$$$name" }
+        else { out.fatal = "ReflectionException: May not use $label on static properties" }
+        return .Null
+    }
+    // PHP puts a hook in the error trace even though raw access never runs its body.
+    let slot = reflected_slot(h, id, p, owner)
+    if !lazy && slot < h.tables[id].fields.len() {
+        let hooks = h.tables[id].fields[slot].hooks
+        if hooks.virtual { raw_hook = if read { hooks.read } else { hooks.write } }
+    }
+    if read { return inspect_property(mut h, code, p, owner, args, false, true, mut out) }
+    set_reflected_value(mut h, code, p, owner, args, label, mut out)
+}
+
+priv fn property_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name: str, method: str, args: Vec<Value>, mut out: Output) -> Value {
+    let p = reflected_field(h, code, owner, name)
     let flags = p.flags
     let has_default = !p.initial.is_empty() && p.initial != "virtual"
-    if method == "setvalue" { return set_reflected_value(mut h, code, p, owner, args, mut out) }
-    if method == "getvalue" || method == "isinitialized" { return inspect_property(mut h, code, p, owner, args, method == "isinitialized", mut out) }
+    if method == "setvalue" { return set_reflected_value(mut h, code, p, owner, args, "setValue", mut out) }
+    if method == "getvalue" || method == "isinitialized" { return inspect_property(mut h, code, p, owner, args, method == "isinitialized", false, mut out) }
     if !args.is_empty() { out.unsupported = true; return .Null }
     match method {
         "getname" => .Binary(std.bytes.of_str(name)),
@@ -247,8 +284,8 @@ priv fn reflected_slot(h: Heap, id: u64, p: PropertyInfo, owner: str) -> u64 {
     h.tables[id].fields.len()
 }
 
-priv fn set_reflected_value(mut h: Heap, code: Vec<Instruction>, p: PropertyInfo, owner: str, args: Vec<Value>, mut out: Output) -> Value {
-    let shared = (p.flags & 16) != 0
+priv fn set_reflected_value(mut h: Heap, code: Vec<Instruction>, p: PropertyInfo, owner: str, args: Vec<Value>, label: str, mut out: Output) -> Value {
+    let shared = (p.flags & 16) != 0 && label == "setValue"
     if args.len() != 2 && !(shared && args.len() == 1) {
         out.fatal = "ArgumentCountError: ReflectionProperty::setValue() expects exactly 2 arguments, ${args.len()} given"
         return .Null
@@ -278,7 +315,15 @@ priv fn set_reflected_value(mut h: Heap, code: Vec<Instruction>, p: PropertyInfo
         slot = index
     }
     let field = h.tables[id].fields[slot].clone()
-    if field.hooks.write != 0 || field.hooks.read != 0 { out.unsupported = true; return .Null }
+    if field.hooks.virtual {
+        let key = "${h.tables[id].lineage[0]}::$$${field.name}"
+        if label == "setRawValueWithoutLazyInitialization" { out.fatal = "ReflectionException: Can not use $label on virtual property ${field.owner}::$$${field.name}" }
+        else if field.hooks.write == 0 { out.fatal = "Error: Property $key is read-only" }
+        else if label == "setRawValue" { out.fatal = "Error: Must not write to virtual property $key" }
+        else { out.unsupported = true }
+        return .Null
+    }
+    if label == "setValue" && field.hooks.write != 0 { out.unsupported = true; return .Null }
     let cell = h.tables[id].entries[slot].cell
     if field.locked && h.cells[cell].value != Value.Undefined && (!cloning(h, id) || h.tables[id].clone_writes.contains(slot)) {
         out.fatal = "Error: Cannot modify readonly property ${field.owner}::$$${field.name}"
@@ -297,7 +342,7 @@ priv fn write_reflected_cell(mut h: Heap, cell: u64, field: Field, value: Value,
     else { store_checked(mut h, cell, move checked, false, mut out) }
 }
 
-priv fn inspect_property(mut h: Heap, code: Vec<Instruction>, p: PropertyInfo, owner: str, args: Vec<Value>, check: bool, mut out: Output) -> Value {
+priv fn inspect_property(mut h: Heap, code: Vec<Instruction>, p: PropertyInfo, owner: str, args: Vec<Value>, check: bool, raw: bool, mut out: Output) -> Value {
     let label = if check { "isInitialized" } else { "getValue" }
     let name = p.field.name
     if args.len() > 1 { out.fatal = "ArgumentCountError: ReflectionProperty::$label() expects at most 1 argument, ${args.len()} given"; return .Null }
@@ -315,9 +360,19 @@ priv fn inspect_property(mut h: Heap, code: Vec<Instruction>, p: PropertyInfo, o
         if args.is_empty() || args[0] == Value.Null { out.fatal = "TypeError: ReflectionProperty::$label(): Argument #1 ($$object) must be provided for instance properties"; return .Null }
         let .Object(id) = args[0] else { return .Null }
         if !inherits(h.tables[id], owner) { out.fatal = "ReflectionException: Given object is not an instance of the class this property was declared in"; return .Null }
-        if p.hooked { out.unsupported = true; return .Null }
         let i = reflected_slot(h, id, p, owner)
-        if i < h.tables[id].fields.len() { cell = h.tables[id].entries[i].cell }
+        if i < h.tables[id].fields.len() {
+            let hooks = h.tables[id].fields[i].hooks
+            if check && hooks.virtual { return .Bool(true) }
+            if !check && !raw && hooks.read != 0 { out.unsupported = true; return .Null }
+            if hooks.virtual {
+                let key = "${h.tables[id].lineage[0]}::$$$name"
+                if hooks.read == 0 { out.fatal = "Error: Property $key is write-only" }
+                else { out.fatal = "Error: Must not read from virtual property $key" }
+                return .Null
+            }
+            cell = h.tables[id].entries[i].cell
+        }
     }
     if check { return .Bool(cell != 0 && h.cells[cell].value != Value.Undefined) }
     if cell != 0 && h.cells[cell].value != Value.Undefined { return h.cells[cell].value.clone() }

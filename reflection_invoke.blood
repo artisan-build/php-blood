@@ -58,6 +58,7 @@ priv fn reflection_invoker(h: Heap, words: Vec<str>, vars: Vec<u64>) -> u64 {
     if h.cells[c].value is .Object(id) {
         let kind = h.tables[id].lineage[0]
         if kind == "ReflectionAttribute" && std.text.eq_ignore_ascii_case(words[1], "newInstance") { return c }
+        if kind == "ReflectionProperty" && (std.text.eq_ignore_ascii_case(words[1], "getValue") || std.text.eq_ignore_ascii_case(words[1], "setValue")) { return c }
         if (kind == "ReflectionMethod" || kind == "ReflectionFunction") && (std.text.eq_ignore_ascii_case(words[1], "invoke") || std.text.eq_ignore_ascii_case(words[1], "invokeArgs")) { return c }
         if (kind == "ReflectionClass" || kind == "ReflectionObject") && (std.text.eq_ignore_ascii_case(words[1], "newInstance") || std.text.eq_ignore_ascii_case(words[1], "newInstanceArgs")) { return c }
     }
@@ -74,7 +75,7 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let receiver = h.vars[variable(w[3])]
     let .Object(id) = h.cells[receiver].value else { assert false; return pc }
     let kind = h.tables[id].lineage[0].clone()
-    let method = kind == "ReflectionMethod"
+    let method = kind == "ReflectionMethod" || kind == "ReflectionProperty"
     let attribute = kind == "ReflectionAttribute"
     let constructing = kind == "ReflectionClass" || kind == "ReflectionObject"
     let packed = attribute || std.text.eq_ignore_ascii_case(w[1], "invokeArgs") || std.text.eq_ignore_ascii_case(w[1], "newInstanceArgs")
@@ -175,6 +176,30 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
                     out.fatal = "ReflectionException: Access to non-public constructor of class $owner"
                 }
             }
+        }
+    } else if kind == "ReflectionProperty" {
+        let read = std.text.eq_ignore_ascii_case(w[1], "getValue")
+        let owner = binary_text(detail(h, id, 1))
+        let name = binary_text(detail(h, id, 0))
+        let target: u64 = 0
+        if args.len() == (if read { 1 } else { 2 }) && args[0] is .Object(obj) && inherits(h.tables[obj], owner) {
+            let p = reflected_field(h, code, owner, name)
+            let slot = reflected_slot(h, obj, p, owner)
+            if slot < h.tables[obj].fields.len() && (p.flags & 16) == 0 {
+                let hooks = h.tables[obj].fields[slot].hooks
+                target = if read { hooks.read } else { hooks.write }
+                if target != 0 {
+                    b = binding(target)
+                    b.receiver = args[0].clone()
+                    b.called = h.tables[obj].lineage[0].clone()
+                    b.scope = code[target].words[1].split("::")[0].clone()
+                }
+            }
+        }
+        if target == 0 {
+            reflection_dispatch(mut h, code, w, receiver, false, mut out)
+            if w[3].starts_with("@") { bind(mut h, .Var(variable(w[3])), 0) }
+            return pc+1
         }
     } else if method {
         b = reflected_method_binding(h, code, id, label, args, mut out)

@@ -689,7 +689,8 @@ if __name__ == '__main__':
                  'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321', 'gh16135']:
         compare_source('output '+case, *fixture_parts(output / (case+'.phpt')))
     reflection = root.parents[1] / 'ext/reflection/tests'
-    for case in ['ReflectionClass_getMethods', 'ReflectionProperty_getHooks', 'ReflectionProperty_getHook_inheritance', 'hook_guard']:
+    for case in ['ReflectionClass_getMethods', 'ReflectionProperty_getHooks', 'ReflectionProperty_getHook_inheritance', 'hook_guard',
+                 'ReflectionProperty_getSetRawValue', 'ReflectionProperty_getSetValue', 'ReflectionProperty_isInitialized', 'gh17713']:
         compare_source('reflected hooks '+case, *fixture_parts(reflection / 'property_hooks' / (case+'.phpt')))
     for case in ['double_construct', 'getName_basic', 'getConstants_basic', 'getConstructor_basic',
                  'isInstance_basic', 'isInstantiable_basic', 'isInstantiable_variation', 'isSubclassOf_basic',

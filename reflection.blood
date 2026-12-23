@@ -192,6 +192,7 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
     }
     let actual: Vec<Value> = []
     for i in 4..w.len() { actual.push(read_value(h, w[i], mut out)) }
+    let raw_hook: u64 = 0
     let result = Value.Null
     let label = match method {
         "newinstance" => "newInstance", "newinstancewithoutconstructor" => "newInstanceWithoutConstructor",
@@ -266,10 +267,14 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
         label = match method {
             "getvalue" => "getValue", "isinitialized" => "isInitialized", "setvalue" => "setValue",
             "gethooks" => "getHooks", "gethook" => "getHook", "hashook" => "hasHook",
+            "getrawvalue" => "getRawValue", "setrawvalue" => "setRawValue",
+            "setrawvaluewithoutlazyinitialization" => "setRawValueWithoutLazyInitialization",
             _ => "getDefaultValue",
         }
         if method == "gethooks" || method == "gethook" || method == "hashook" {
             result = reflected_hooks(mut h, code, owner, name, label, actual, mut out)
+        } else if label.contains("RawValue") {
+            result = raw_property(mut h, code, owner, name, label, actual, mut raw_hook, mut out)
         } else { result = property_metadata(mut h, code, owner, name, method, actual, mut out) }
     } else if member && method != "__construct" {
         if w.len() != 4 { out.unsupported = true; return true }
@@ -375,6 +380,13 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
             append_dense(mut h, args, cell)
         }
         internal_exception(mut h, code, label, kind, receiver, args, mut out)
+        if raw_hook != 0 {
+            let header = code[raw_hook].words[1]
+            let owner = header.split("::")[0].clone()
+            let inputs = allocate(mut h)
+            if actual.len() == 2 { let cell = create(mut h, actual[1].clone()); append_dense(mut h, inputs, cell) }
+            prepend_internal_frame(mut h, 0, header[owner.len()+2..], owner, receiver, inputs)
+        }
     } else { write_slot(mut h, w[2], move result, mut out) }
     true
 }
