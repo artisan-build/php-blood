@@ -118,6 +118,8 @@ if __name__ == '__main__':
                          'serialize/typed_property_ref_assignment_failure',
                          'serialize/incomplete_class', 'serialize/unserialize_classes', 'serialize/unserialize_subclasses',
                          'class_object/get_declared_traits_basic_001',
+                         'class_object/forward_static_call_001', 'class_object/forward_static_call_002',
+                         'class_object/forward_static_call_003',
                          'math/decbin_basic', 'math/decoct_basic', 'math/dechex_basic',
                          'math/is_finite_basic', 'math/is_infinite_basic', 'math/is_nan_basic',
                          'strings/substr', 'strings/strrchr_variation1', 'strings/strrchr_variation12',

@@ -501,13 +501,43 @@ priv fn warn_reference_argument(header: Vec<str>, name: str, i: u64, mut out: Ou
     diagnose(mut out, "Warning: $name(): Argument #${i+1}$label must be passed by reference, value given")
 }
 
+priv fn array_forwarder(op: str) -> bool {
+    op == "call_user_func_array" || op == "forward_static_call_array"
+}
+
+priv fn warn_relative_callback(h: Heap, input: Value, mut out: Output) {
+    let name = if input is .Array(id) {
+        let at = position(h.tables[id], .Int(0))
+        if at >= h.tables[id].entries.len() { return }
+        binary_text(detail(h, id, at))
+    } else if input is .Binary(_) && binary_text(input).contains("::") {
+        binary_text(input).split("::")[0].clone()
+    } else { return }
+    let lower = std.text.ascii_lower_str(name)
+    if lower == "self" || lower == "parent" || lower == "static" {
+        diagnose(mut out, "Deprecated: Use of \"$lower\" in callables is deprecated")
+    }
+}
+
 priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 needs { LibMath } {
     let call = code[pc].clone()
     let w = code[pc].words
     let input = read_value(h, w[3], mut out)
     let source = closure_source(h, input)
     let b = resolve_callable(h, code, source, mut out)
+    let direct = w[0] == "callable" && w[1] == "forward_static_call"
+    if direct && (!out.fatal.is_empty() || scope_of(h).is_empty()) {
+        out.fatal = if out.fatal.is_empty() { "Error: Cannot call forward_static_call() when no class scope is active" }
+            else { "TypeError: forward_static_call(): Argument #1 ($$callback) must be a valid callback, ${callback_reason(h, input)}" }
+        builtin_error(mut h, code, pc, w[1], 3, mut out)
+        return pc+1
+    }
     if !out.fatal.is_empty() { return pc+1 }
+    if direct || array_forwarder(w[1]) || w[1] == "call_user_func" { warn_relative_callback(h, input, mut out) }
+    if (direct || w[1] == "forward_static_call_array") && !h.frames.is_empty() && !b.called.is_empty() && b.receiver == Value.Null {
+        let caller = h.frames[h.frames.len()-1].called
+        if derives(code, caller, b.called) { b.called = caller.clone() }
+    }
     if b.builtin == "call_user_func" {
         if w.len() < 5 { out.unsupported = true; return pc }
         let callback = read_value(h, w[4], mut out)
@@ -532,7 +562,7 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         return pc+1
     }
     if b.builtin == "var_dump" && w.len() > offset {
-        if w[1] == "call_user_func_array" {
+        if array_forwarder(w[1]) {
             let .Array(id) = h.cells[h.vars[variable(w[4][3..])]].value else { assert false; return pc }
             check_dump(mut h, id, 0, mut out)
             if !out.fatal.is_empty() { builtin_frame(mut h, code, "var_dump", "", mut out); return pc+1 }
@@ -584,7 +614,7 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         return pc+1
     }
     if b.target >= code.len() { out.unsupported = true; return pc }
-    if w[1] == "call_user_func" || call.words[0] == "bound_call" {
+    if direct || w[1] == "call_user_func" || call.words[0] == "bound_call" {
         let header = code[b.target].words
         let name = if input is .Array(_) && source is .Object(_) { "Closure::__invoke" } else { header[1].clone() }
         for i in 0..w.len()-offset {
@@ -611,7 +641,7 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         return pc+1
     }
     if !b.magic.is_empty() {
-        if w[1] == "call_user_func_array" {
+        if array_forwarder(w[1]) {
             let arguments = read_value(h, w[4][3..].clone(), mut out)
             return hook_frame(mut h, code, pc, b.target, b.receiver, b.called, .Store, [.Binary(std.bytes.of_str(b.magic)), move arguments], mut out)
         }
