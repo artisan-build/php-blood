@@ -339,7 +339,11 @@ The [diagnostic tests](coercion_tests.py) check both forms, a missing first argu
 
 `foreach ($it as $v)` skips `key()` entirely. Add `$k =>` and PHP calls `current()` before `key()`, then assigns the loop variables. Throw from `key()` and the old `$k` and `$v` both survive. The [iterator tests](object_tests.py) distinguish this from assigning `$v` immediately after `current()` returns.
 
-One [empty loop fixture](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/foreach/foreach_empty_loop_leak.phpt) printed the right answer for the wrong reason. A destructor throws while Kin is handling a missing `ArrayIterator` class. Replace the throw with a print and the hidden error appears. The survey records the byte match, but we left that program out of the selected set. A separate allocation test exercises a throwing `key()` with a freshly allocated value.
+One [empty loop fixture](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/foreach/foreach_empty_loop_leak.phpt) initially printed the right answer for the wrong reason. A throwing destructor hid a missing `ArrayIterator` class. Implementing the class still left a timing bug: Kin ran a nonempty loop before the destructor threw. PHP destroys the temporary aggregate as soon as it hands off the iterator. Kin now releases it then, and we included the original fixture after checking both a nonempty loop and a destructor that returns normally.
+
+## An ArrayIterator clone keeps the original alive
+
+Start with `$a = new ArrayIterator([1, 2]); $a->next(); $b = clone $a;`. The original sees 2 and the clone sees 1. Now `$b->append(3)` makes `count($a)` return 3. Dump the clone and its private storage is the original iterator. Clone it again and the dump shows another layer. Kin uses that same chain so the cursors stay independent and the values stay shared.
 
 ## Naming the third argument changes the first
 

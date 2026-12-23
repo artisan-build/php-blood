@@ -38,7 +38,10 @@ priv fn conditional(mut p: Parser) fails { std.Malformed } {
 }
 
 priv fn iterator_start(mut p: Parser, line: u64) -> u64 fails { std.Malformed } {
+    let array = temporary(mut p)
+    let base = p.temps
     let source = expression(mut p)?
+    let source_end = p.temps
     expect(mut p, "as")?
     let key = ""
     if is_variable(p) && p.tokens[p.cursor+1].text == "=>" {
@@ -48,10 +51,11 @@ priv fn iterator_start(mut p: Parser, line: u64) -> u64 fails { std.Malformed } 
     let items: Vec<Target> = []
     let unpack = peek(p) == "list" || peek(p) == "["
     let by_ref = if unpack { targets(mut p, "", mut items)? } else { accept(mut p, "&") }
-    let value = if unpack { temporary(mut p) } else { name_of(mut p)? }
-    let array = temporary(mut p)
-    let index = temporary(mut p)
     emit(mut p, line, [if by_ref { "ref" } else { "copy" }, array.clone(), move source])
+    // An aggregate temporary can die as soon as getIterator hands off.
+    if p.temps == source_end { cleanup(mut p, base, line) }
+    let value = if unpack { temporary(mut p) } else { name_of(mut p)? }
+    let index = temporary(mut p)
     emit(mut p, line, ["set", index.clone(), "i0"])
     let start = p.code.len()
     emit(mut p, line, [if by_ref { "next_ref" } else { "next" }, move array, move index, move key, value.clone()])
