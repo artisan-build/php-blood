@@ -31,6 +31,17 @@ test "early returns release suspended frames and live iterators" {
     }
 }
 
+test "interrupted argument unpacking releases captured values" {
+    let code = compile_php("<?php function g(){yield new stdClass;yield 1.2=>2;}function f(...$$a){echo 0;}try{f(...g());}catch(Error $$e){echo 5;}")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "variadic aliases and argument snapshots release their roots" {
     let code = compile_php("<?php class A { static function bump(int &...$$v) { ++$$v[1]; return func_get_args(); } } $$n = '4'; $$args = A::bump($$n, $$n); echo $$args[0];")?
     provide { Allocator, LibMath } {

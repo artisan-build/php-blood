@@ -131,10 +131,19 @@ priv fn check_named(header: Vec<str>, args: Table, fixed: u64, key: Value, mut o
     index
 }
 
+priv fn spread_index(header: Vec<str>, args: Table, fixed: u64, key: Value, mut out: Output) -> u64 {
+    if key is .Binary(_) { return check_named(header, args, fixed, key, mut out) }
+    let size = args.entries.len()
+    if size > 0 && args.entries[size-1].key is .Binary(_) {
+        out.fatal = "Error: Cannot use positional argument after named argument during unpacking"
+    }
+    fixed+size
+}
+
 // Capture each spread before later argument expressions can mutate its source.
 priv fn spread_args(mut h: Heap, code: Vec<Instruction>, ins: Instruction, mut out: Output) {
     let w = ins.words
-    let target = if w[3] == "call" { callback_at(h, code, w[4]) } else {
+    let target = if w[3] == "dump" { code.len() } else if w[3] == "call" { callback_at(h, code, w[4]) } else {
         let receiver = h.cells[h.vars[variable(w[6])]].value
         if w[3] == "callable" {
             let b = resolve_callable(h, code, receiver, mut out)
@@ -142,13 +151,31 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, ins: Instruction, mut o
             b.target
         } else { lookup_method(h, code, receiver, w[4], w[3], mut out) }
     }
-    if target >= code.len() {
+    if target >= code.len() && w[3] != "dump" {
         if w[3] == "construct" && !w[5].is_empty() && out.fatal.is_empty() { out.fatal = "Error: Unknown named parameter $$${w[5]}" }
         else { out.unsupported = true }
         return
     }
     let .Array(dst) = h.cells[h.vars[variable(w[1])]].value else { assert false; return }
-    let header = code[target].words
+    let header = if w[3] == "dump" { dump_header() } else { code[target].words.clone() }
+    if w[0] == "iterator_arg" {
+        let raw = read_value(h, w[5], mut out)
+        if !(raw is .Int(_)) && !(raw is .Binary(_)) {
+            out.fatal = "Error: Keys must be of type int|string during argument unpacking"
+            return
+        }
+        let key = offset_key(move raw, mut out)
+        let index = spread_index(header, h.tables[dst], ins.target, key, mut out)
+        if !out.fatal.is_empty() { return }
+        if reference_parameter(header, index) {
+            let number = if key is .Binary(_) && index == (header.len()-4)/3 { index } else { index+1 }
+            diagnose(mut out, "Warning: Cannot pass by-reference argument $number of ${header[1]}() by unpacking a Traversable, passing by-value instead")
+        }
+        let value = read_value(h, w[2], mut out)
+        let c = create(mut h, move value)
+        if key is .Binary(_) { insert(mut h, dst, move key, c) } else { append_dense(mut h, dst, c) }
+        return
+    }
     if !w[5].is_empty() {
         let key = Value.Binary(std.bytes.of_str(w[5]))
         let index = check_named(header, h.tables[dst], ins.target, key, mut out)
@@ -171,9 +198,6 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, ins: Instruction, mut o
     }
     let value = read_value(h, w[2], mut out)
     let .Array(src) = value else {
-        if value is .Object(obj) {
-            if inherits(h.tables[obj], "Iterator") || inherits(h.tables[obj], "IteratorAggregate") { out.unsupported = true; return }
-        }
         out.fatal = "TypeError: Only arrays and Traversables can be unpacked, ${given_type(h, value)} given"
         return
     }
@@ -187,14 +211,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, ins: Instruction, mut o
         let c = h.tables[id].entries[i].cell
         if c == 0 { continue }
         let key = h.tables[id].entries[i].key.clone()
-        let size = h.tables[dst].entries.len()
-        let index = if key is .Binary(_) { check_named(header, h.tables[dst], ins.target, key, mut out) } else {
-            if size > 0 && h.tables[dst].entries[size-1].key is .Binary(_) {
-                out.fatal = "Error: Cannot use positional argument after named argument during unpacking"
-                return
-            }
-            ins.target+size
-        }
+        let index = spread_index(header, h.tables[dst], ins.target, key, mut out)
         if !out.fatal.is_empty() { return }
         let arg = if reference_parameter(header, index) {
             h.cells[c].owners += 1
@@ -318,7 +335,12 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
         }
         if tail {
             // func_get_args still reads the captured arguments, not the packed array.
-            let item = if header[pos].starts_with("&") { h.cells[c].owners += 1; c }
+            let item = if header[pos].starts_with("&") && argc < params {
+                // With only named extras PHP reuses the argument table. There
+                // is no positional snapshot keeping an extra reference alive.
+                h.tables[spread].entries[i-fixed].cell = 0
+                c
+            } else if header[pos].starts_with("&") { h.cells[c].owners += 1; c }
                 else { let value = h.cells[c].value.clone(); create(mut h, move value) }
             if i >= argc {
                 let key = h.tables[spread].entries[i-fixed].key.clone()
@@ -680,7 +702,20 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let value = first_class(mut h, code, ins.words, mut out)
             write_slot(mut h, ins.words[2], move value, mut out)
         } else if op == "dynamic_arg" { dynamic_argument(mut h, code, ins, mut out) }
-        else if op == "spread_args" { spread_args(mut h, code, ins, mut out) }
+        else if op == "arg_source" {
+            let c = h.vars[variable(ins.words[2])]
+            if h.cells[c].value is .Object(id) && inherits(h.tables[id], "Traversable") {
+                write_slot(mut h, ins.words[1], .Object(id), mut out)
+            } else { next = ins.target }
+        }
+        else if op == "spread_args" || op == "iterator_arg" { spread_args(mut h, code, ins, mut out) }
+        else if op == "check_dump" {
+            let .Array(id) = h.cells[h.vars[variable(ins.words[1])]].value else { return false }
+            let argc = order_arguments(mut h.tables[id], dump_header(), ins.target)
+            if argc == 0 { out.fatal = "ArgumentCountError: var_dump() expects at least 1 argument, 0 given" }
+            else if argc != ins.target+h.tables[id].entries.len() { out.fatal = "ArgumentCountError: var_dump() does not accept unknown named parameters" }
+            if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "var_dump", 2, mut out) }
+        }
         else if op == "is_callable" {
             let v = read_value(h, ins.words[2], mut out)
             let valid = callable_value(h, code, v)

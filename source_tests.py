@@ -8,6 +8,8 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+arg_unpack/basic arg_unpack/non_integer_keys arg_unpack/string_keys arg_unpack/traversable_throwing_exception
+named_params/unknown_named_param generators/bug75786
 arrow_functions/008 generators/basic_yield_from_proxying generators/bug69989_2 generators/bug70904 generators/bug70965
 generators/bug71013 generators/bug71601 generators/bug78434 generators/bug79600 generators/bug79927 generators/bug80240
 generators/dangling_send_target generators/multiple_yield_from_on_same_generator generators/recursive_yield_from
@@ -599,6 +601,17 @@ if __name__ == '__main__':
     compare_source('capture each spread before evaluating the next', b'''<?php
         function change(&$a){$a[0]=9;return [4];} function f($x,$y){echo $x,$y;}
         $a=[1]; f(...$a,...change($a));echo $a[0];''', b'149')
+    compare_source('positional keys repeat, canonical integer strings lose their names', b'''<?php
+        function g(){yield 8=>1;yield 8=>2;yield '3'=>3;yield '03'=>4;}
+        function f(...$args){var_dump($args,func_num_args());}
+        f(...g());f(...iterator_to_array(g()));''')
+    compare_source('a duplicate key aborts the producer before its next yield', b'''<?php
+        function g(){yield 'a'=>1;yield 'a'=>2;echo 'bad';}function f(...$args){echo 'bad';}
+        try{f(...g());}catch(Error $e){echo $e->getMessage();}''', b'Named parameter $a overwrites previous argument')
+    compare_source('dump validates all arguments before emitting the first', b'''<?php
+        function g(){yield 1;yield 'x'=>2;}
+        try{var_dump(0,...g());}catch(ArgumentCountError $e){echo $e->getMessage();}
+        var_dump(1,...[2],...new ArrayIterator([3]));''')
     compare_source('unpacked arguments survive nested inspection and traces', b'''<?php
         function fail(){throw new Exception;}
         function f($a,$b,...$rest){$a++;$rest[0]++;var_dump(func_get_args(),func_num_args(),func_get_arg(2));fail();}

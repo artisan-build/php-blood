@@ -59,7 +59,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 887 chosen Zend regressions, 37 standard extension tests (30 array, seven string) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 893 chosen Zend regressions, 37 standard extension tests (30 array, seven string) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -83,8 +83,8 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Surv
 | `--survey-switch` | 10 | 0 | 2 | 0 |
 | `--survey-indirect` | 2 | 5 | 7 | 0 |
 | `--survey-variadic` | 9 | 0 | 12 | 0 |
-| `--survey-args` | 7 | 5 | 2 | 0 |
-| `--survey-named` | 9 | 12 | 12 | 0 |
+| `--survey-args` | 11 | 1 | 2 | 0 |
+| `--survey-named` | 10 | 11 | 12 | 0 |
 | `--survey-types` (includes unions, intersections and DNF) | 129 | 57 | 298 | 12 |
 | `--survey-unions` | 9 | 0 | 38 | 0 |
 | `--survey-intersections` | 11 | 3 | 44 | 0 |
@@ -114,7 +114,7 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Surv
 | `--survey-inheritance` | 18 | 10 | 36 | 6 |
 | `--survey-coercion` | 7 | 21 | 39 | 5 |
 | `--survey-unpack` | 6 | 1 | 6 | 0 |
-| `--survey-generators` | 77 | 37 | 60 | 10 |
+| `--survey-generators` | 78 | 36 | 60 | 10 |
 | `--survey-pipe` | 13 | 6 | 12 | 0 |
 
 [The harness](harness.py) runs PHP twice with `-n`, all diagnostics, a fixed locale and timezone, then checks the Blood result against PHP. It compares raw stdout, stderr and exit status. Cases that produce diagnostics also run with errors displayed inline to check ordering. A PHP failure, unstable reference, crash, timeout or single differing byte fails the run. No skipped cases count as passes.
@@ -177,13 +177,13 @@ The first two calls return `8` and `10` because `$a` and `$b` share the same obj
 
 Nested functions become globally callable when execution reaches their declaration. Alternatives with different signatures remain unsupported. `function_exists` recognizes user functions and a subset of built-ins. [Argument inspection](trace.blood) covers `func_num_args`, `func_get_args` and integer positions for `func_get_arg` on ordinary positional calls. Missing required arguments can throw `ArgumentCountError`.
 
-Functions, closures and methods accept variadic parameters, including `int ...$args` and `&...$args`. Calls to user code can mix positional arguments, unpacked arrays and named arguments in that order. String keys bind by parameter name. Extra names retain their keys in variadic arrays. Property references through dynamic calls, promoted reference parameters, unpacking iterators, named calls to built-ins and implicit callbacks remain incomplete or unsupported. `array_fill` accepts integer start and count, up to 65,536 elements.
+Functions, closures and methods accept variadic parameters, including `int ...$args` and `&...$args`. Calls to user code can mix positional arguments, unpacked arrays or traversables and named arguments in that order. String keys bind by parameter name after numeric key conversion. Extra names retain their keys in variadic arrays. Property references through dynamic calls, promoted reference parameters, named calls to built-ins and implicit callbacks remain incomplete or unsupported. `array_fill` accepts integer start and count, up to 65,536 elements.
 
 Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while`, `for` with one statement per clause, and array `foreach` with optional keys and by-reference values. `break` and `continue` accept a positive literal depth. Integer counters support `++`, `--`, `+=` and `-=`.
 
 `count` and `sizeof` accept arrays and `Countable` objects. `COUNT_RECURSIVE` follows nested arrays, counts shared children on each path and warns on cycles. Kin stops at 128 active arrays or a million combined array and slot visits. Counting the whole `$GLOBALS` symbol table remains unsupported.
 
-`foreach` calls [user-defined iterators](iterators.blood) through `Iterator` and `IteratorAggregate`. It skips `key()` in value-only loops and rejects by-reference iteration over a user-defined `Iterator`. Direct `iterator_count`, `iterator_to_array` and array literals such as `[...$it]` accept traversables. Unpacking traversable function arguments and full interface validation remain unsupported.
+`foreach` calls [user-defined iterators](iterators.blood) through `Iterator` and `IteratorAggregate`. It skips `key()` in value-only loops and rejects by-reference iteration over a user-defined `Iterator`. Direct `iterator_count`, `iterator_to_array`, `var_dump(...$it)` and array literals such as `[...$it]` accept traversables. Passing an iterator item to a reference parameter via `...` warns and passes a copy. Full interface validation remains unsupported.
 
 [Generators](generators.blood) suspend local variables and exception handlers at `yield`. Functions, closures and methods can yield keys and values, accept `send` and `throw`, and expose a final result through `getReturn`. `yield from` forwards keys from arrays and traversables, and passes input and return values through nested generators. Early close runs pending `finally` blocks. Deep delegation, some references, complex traces and cycle collection remain gaps.
 
