@@ -24,6 +24,11 @@ priv fn signature_metadata(mut h: Heap, code: Vec<Instruction>, target: u64, own
     }
 }
 
+priv fn reflected_function_name(code: Vec<Instruction>, b: Binding) -> str {
+    let name = closure_name(code, b)
+    if !b.literal && name.contains("::") { name.split("::")[1].clone() } else { move name }
+}
+
 priv fn construct_function(mut h: Heap, code: Vec<Instruction>, id: u64, mut args: Vec<Value>, mut out: Output) {
     if args.len() != 1 {
         out.fatal = "ArgumentCountError: ReflectionFunction::__construct() expects exactly 1 argument, ${args.len()} given"
@@ -54,8 +59,7 @@ priv fn construct_function(mut h: Heap, code: Vec<Instruction>, id: u64, mut arg
         }
         move named
     }
-    let name = closure_name(code, b)
-    if !b.literal && name.contains("::") { name = name.split("::")[1].clone() }
+    let name = reflected_function_name(code, b)
     let prior = h.tables[id].reflected_closure
     let cell = if closure { create(mut h, args[0].clone()) } else { 0 }
     h.tables[id].reflected_closure = cell
@@ -67,11 +71,11 @@ priv fn construct_function(mut h: Heap, code: Vec<Instruction>, id: u64, mut arg
 priv fn function_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
     let name = binary_text(detail(h, id, 0))
     let cell = h.tables[id].reflected_closure
-    let target = h.tables[id].reflected_scope
-    let b = binding(target)
+    let b = binding(h.tables[id].reflected_scope)
     if cell != 0 && h.cells[cell].value is .Object(obj) {
         if h.tables[obj].closure is .Some(saved) { b = saved.clone() }
-    } else if target == code.len() { b.builtin = name.clone() }
+    } else if b.target == code.len() { b.builtin = name.clone() }
+    let target = b.target
     if !b.magic.is_empty() {
         match method {
             "getparameters" => return reflected_parameters(mut h, trampoline_signature(b.opaque_magic), target, cell),

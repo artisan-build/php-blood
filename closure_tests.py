@@ -21,6 +21,17 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('a private method callable adds public visibility to its declaring reflector', b'''<?php
+        class A {private function f(int $x){} function make(){return $this->f(...);}}
+        class B extends A {} $f=(new B)->make();$w=WeakReference::create($f);
+        $p=new ReflectionParameter($f,0);unset($f);$r=$p->getDeclaringFunction();unset($p);
+        var_dump($r->class,$r->name,$r->isPublic(),$r->isPrivate(),$r->getModifiers(),
+            $r->getClosureCalledClass()->name,$w->get()!==null);
+        unset($r);var_dump($w->get());''')
+    compare_source('declaring function retains the original closure and its captures', b'''<?php
+        $n=3;$f=function($x)use(&$n){return $n+=$x;};
+        $p=(new ReflectionFunction($f))->getParameters()[0];$r=$p->getDeclaringFunction();
+        unset($p);var_dump($r->getClosure()===$f,$r->invoke(4),$n);''')
     compare_source('magic callable syntax changes the signature and named arguments', b'''<?php
         class A {static function __callStatic($name,$args){var_dump($args);}}
         foreach([A::missing(...),Closure::fromCallable('A::missing')] as $f){

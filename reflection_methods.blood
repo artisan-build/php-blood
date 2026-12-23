@@ -141,6 +141,7 @@ priv fn construct_method(mut h: Heap, code: Vec<Instruction>, id: u64, mut args:
     for at in method_declarations(h, code, owner) {
         let pair = code[at].words[1].split("::")
         if !std.text.eq_ignore_ascii_case(pair[1], key) { continue }
+        share_reflected_closure(mut h, id, 0)
         h.tables[id].reflected_scope = class_at(code, owner)
         set_detail(mut h, id, 0, .Binary(std.bytes.of_str(pair[1])))
         set_detail(mut h, id, 1, .Binary(std.bytes.of_str(pair[0])))
@@ -149,25 +150,40 @@ priv fn construct_method(mut h: Heap, code: Vec<Instruction>, id: u64, mut args:
     out.fatal = "ReflectionException: Method $owner::$key() does not exist"
 }
 
-priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name: str, method: str, scope: u64, mut out: Output) -> Value {
+priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
+    let owner = binary_text(detail(h, id, 1))
+    let name = binary_text(detail(h, id, 0))
+    let scope = h.tables[id].reflected_scope
+    let cell = h.tables[id].reflected_closure
     let lower = std.text.ascii_lower_str(name)
     let target = code.len()
     let prototype = code.len()
-    for at in method_declarations(h, code, owner) {
-        let w = code[at].words
-        let parts = w[1].split("::")
-        if !std.text.eq_ignore_ascii_case(parts[1], name) { continue }
-        if target == code.len() { target = at; continue }
-        if w[2] == "private" || (lower == "__construct" && concrete(w[0])) { continue }
-        if class_kind(code, owner) == "interface" { continue }
-        if prototype < code.len() && class_kind(code, parts[0]) == "interface" {
-            let prior = code[prototype].words[1].split("::")[0].clone()
-            if class_kind(code, prior) == "interface" && bases(code, prior, h.aliases).contains(class_at(code, parts[0])) { continue }
+    let flags: i64 = 0
+    if cell != 0 {
+        // A scoped closure need not appear in the class's method table.
+        // PHP adds public visibility without clearing private or protected.
+        let b = resolve_callable(h, code, h.cells[cell].value, mut out)
+        target = b.target
+        if target >= code.len() { out.unsupported = true; return .Null }
+        flags = if concrete(code[target].words[0]) { reflected_method_flags(code, target) | 1 }
+            else if b.unbound { 17 } else { 1 }
+    } else {
+        for at in method_declarations(h, code, owner) {
+            let w = code[at].words
+            let parts = w[1].split("::")
+            if !std.text.eq_ignore_ascii_case(parts[1], name) { continue }
+            if target == code.len() { target = at; continue }
+            if w[2] == "private" || (lower == "__construct" && concrete(w[0])) { continue }
+            if class_kind(code, owner) == "interface" { continue }
+            if prototype < code.len() && class_kind(code, parts[0]) == "interface" {
+                let prior = code[prototype].words[1].split("::")[0].clone()
+                if class_kind(code, prior) == "interface" && bases(code, prior, h.aliases).contains(class_at(code, parts[0])) { continue }
+            }
+            prototype = at
         }
-        prototype = at
+        if target == code.len() { out.unsupported = true; return .Null }
+        flags = reflected_method_flags(code, target)
     }
-    if target == code.len() { out.unsupported = true; return .Null }
-    let flags = reflected_method_flags(code, target)
     match method {
         "getname" | "getshortname" => .Binary(std.bytes.of_str(name)),
         "getdeclaringclass" => class_reflector(mut h, .Binary(std.bytes.of_str(owner))),
@@ -175,21 +191,29 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name: s
         "ispublic" => .Bool((flags & 1) != 0), "isprotected" => .Bool((flags & 2) != 0), "isprivate" => .Bool((flags & 4) != 0),
         "isstatic" => .Bool((flags & 16) != 0), "isfinal" => .Bool((flags & 32) != 0), "isabstract" => .Bool((flags & 64) != 0),
         "isconstructor" => .Bool(lower == "__construct"), "isdestructor" => .Bool(lower == "__destruct"),
-        "isclosure" | "innamespace" => .Bool(false), "getnamespacename" => .Binary([]),
-        "getclosureusedvariables" => .Array(allocate(mut h)),
-        "getstaticvariables" => {
-            let vars = allocate(mut h)
-            let b = binding(target)
-            b.scope = owner.clone()
-            static_variables(mut h, code, 0, b, vars, mut out)
-            .Array(vars)
-        },
+        "innamespace" => .Bool(false), "getnamespacename" => .Binary([]),
         "hasprototype" => .Bool(prototype != code.len()),
         "getprototype" => {
             if prototype < code.len() { return method_reflector(mut h, code, prototype, code[prototype].words[1].split("::")[0]) }
-            out.fatal = "ReflectionException: Method ${code[scope].words[1]}::$name does not have a prototype"
+            let lookup = if scope < code.len() { code[scope].words[1].clone() } else { owner.clone() }
+            out.fatal = "ReflectionException: Method $lookup::$name does not have a prototype"
             .Null
         },
-        _ => signature_metadata(mut h, code, target, owner, method, mut out),
+        _ => {
+            if cell != 0 { return function_metadata(mut h, code, id, method, mut out) }
+            match method {
+                "isclosure" => .Bool(false),
+                "getclosurethis" | "getclosurescopeclass" | "getclosurecalledclass" => .Null,
+                "getclosureusedvariables" => .Array(allocate(mut h)),
+                "getstaticvariables" => {
+                    let vars = allocate(mut h)
+                    let b = binding(target)
+                    b.scope = owner.clone()
+                    static_variables(mut h, code, 0, b, vars, mut out)
+                    .Array(vars)
+                },
+                _ => signature_metadata(mut h, code, target, owner, method, mut out),
+            }
+        },
     }
 }
