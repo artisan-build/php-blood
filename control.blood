@@ -322,9 +322,11 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         header[1] = move full
         header[2] = access.clone()
     }
+    let locations: Vec<str> = ["parameter_lines"]
     expect(mut p, "(")?
     while !accept(mut p, ")") {
         let param_line = row(p)
+        if param_line != line { locations.push("$param_line") }
         let check_override = constructor && accept(mut p, "#[")
         if check_override {
             if !std.text.eq_ignore_ascii_case(identifier(mut p)?, "Override") { fail std.Malformed { at: param_line } }
@@ -341,6 +343,16 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         if variable(slot) != (header.len() - 4) / 3 { fail std.Malformed { at: line } }
         let fallback = if rest { "..." } else if accept(mut p, "=") { class_initializer(mut p)? } else { "" }
         let param = p.names[variable(slot)].clone()
+        if fallback == "n" && !hint.is_empty() && hint != "mixed" && !type_members(hint).contains("null") {
+            if !visibility.is_empty() {
+                emit(mut p, param_line, ["declaration_error", "Cannot use null as default value for parameter $param of type $hint"])
+            } else {
+                emit(mut p, param_line, ["compile_warning", "Deprecated: ${header[1]}(): Implicitly marking parameter $param as nullable is deprecated, the explicit nullable type must be used instead"])
+                if hint.contains("|") { hint.push("|null") }
+                else if hint.contains("&") { hint = "($hint)|null" }
+                else { hint = "?$hint" }
+            }
+        }
         if check_override {
             if visibility.is_empty() { fail std.Malformed { at: param_line } }
             let class_line = p.code[class_index].line
@@ -415,6 +427,9 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         expect(mut p, "}")?
         emit(mut p, end, ["leave", ""])
     }
+    // Parameters on the declaration line form a prefix. Store only the
+    // remaining locations after the implicit return, outside executable code.
+    if locations.len() > 1 { emit(mut p, line, move locations) }
     if p.yielding {
         let hint = p.code[start].words[3].clone()
         if !hint.is_empty() && !generator_type(hint) {

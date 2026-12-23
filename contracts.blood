@@ -110,18 +110,43 @@ priv fn scoped_hint(code: Vec<Instruction>, owner: str, hint: str) -> str {
     text
 }
 
+// A declaration still says static. A failed call names the called class,
+// which can differ from the class that supplied self and parent.
+priv fn resolved_hint(code: Vec<Instruction>, owner: str, called: str, hint: str) -> str {
+    if !hint.contains("self") && !hint.contains("parent") && !hint.contains("static") && !hint.contains("iterable") { return hint.clone() }
+    let members = type_members(hint)
+    let names: Vec<str> = []
+    let builtins: Vec<str> = ["callable", "object", "array", "string", "int", "float", "bool", "true", "false", "null"]
+    for part in members {
+        if builtins.contains(part) || part == "static" { continue }
+        if part == "iterable" { names.push("Traversable") }
+        else { names.push(lexical_class(code, owner, part)) }
+    }
+    if members.contains("static") { names.push(called.clone()) }
+    for part in builtins {
+        if members.contains(part) || (part == "array" && members.contains("iterable")) { names.push(part.clone()) }
+    }
+    if names.len() == 2 && names[1] == "null" { return "?${names[0]}" }
+    let text = ""
+    for part in names { if !text.is_empty() { text.push("|") }; text.push(part) }
+    text
+}
+
 priv fn covariant(code: Vec<Instruction>, impl: Vec<str>, spec: Vec<str>, from_trait: bool) -> bool {
     let slot: u64 = if impl[0] == "constant" { 5 } else { 3 }
     let child = impl[slot]
     let parent = spec[slot]
     if parent.is_empty() || child == "never" { return true }
-    if child.is_empty() { return false }
+    if child.is_empty() || (child == "void" && parent != "void") { return false }
     let owner = impl[1].split("::")[0].clone()
     let scope = if from_trait { owner.clone() } else { spec[1].split("::")[0].clone() }
-    // A late-bound static may narrow self, but self cannot promise every future subclass.
+    // Only a final owner can promise that self will always be static.
     if type_members(parent).contains("static") {
+        let at = class_at(code, owner)
+        let closed = at < code.len() && (code[at].words[3] == "final" || code[at].words[3] == "enum")
         for part in type_members(child) {
             if part == "static" { continue }
+            if closed && std.text.eq_ignore_ascii_case(lexical_class(code, owner, part), owner) { continue }
             let found = for broad in type_members(parent) {
                 if broad != "static" && subtype(code, scoped_hint(code, owner, part), scoped_hint(code, scope, broad)) { break true }
             } else { false }
@@ -188,6 +213,30 @@ priv fn implementation(code: Vec<Instruction>, owner: str, name: str) -> u64 {
     code.len()
 }
 
+// A scalar mismatch settles the question without loading any classes. If the
+// answer depends on class ancestry, PHP reports the first unavailable name.
+priv fn unresolved_return(code: Vec<Instruction>, child: str, parent: str) -> str {
+    if child.is_empty() || parent.is_empty() { return "" }
+    let scalar: Vec<str> = ["int", "string", "float", "bool", "true", "false", "array", "null", "void", "never", "mixed", "callable", "static", "object"]
+    let requires_class = false
+    for part in type_members(parent) {
+        if part == "object" || !scalar.contains(part) { requires_class = true }
+    }
+    if !requires_class { return "" }
+    for part in type_members(child) {
+        if scalar.contains(part) && !subtype(code, part, parent) { return "" }
+    }
+    for hint in [child.clone(), parent.clone()] {
+        for part in type_members(hint) {
+            if scalar.contains(part) { continue }
+            for name in intersection(part) {
+                if class_kind(code, name).is_empty() { return name.clone() }
+            }
+        }
+    }
+    ""
+}
+
 priv fn contract_error(code: Vec<Instruction>, spec: Vec<str>, impl: Vec<str>, origin: str, from_trait: bool) -> str {
     let was_static = spec[0] == "abstract_static" || spec[0] == "static_method"
     let now_static = impl[0] == "abstract_static" || impl[0] == "static_method"
@@ -199,8 +248,28 @@ priv fn contract_error(code: Vec<Instruction>, spec: Vec<str>, impl: Vec<str>, o
         let suffix = if spec[2] == "protected" { " or weaker" } else { "" }
         return "Access level to ${impl[1]}() must be ${spec[2]} (as in class $origin)$suffix"
     }
-    if !compatible(code, impl, spec, from_trait) { return "Declaration of ${signature(impl)} must be compatible with ${signature(spec)}" }
+    if !compatible(code, impl, spec, from_trait) {
+        let owner = impl[1].split("::")[0].clone()
+        let scope = if from_trait { owner.clone() } else { spec[1].split("::")[0].clone() }
+        let actual = contract_signature(code, owner, impl)
+        let required = contract_signature(code, scope, spec)
+        if !covariant(code, impl, spec, from_trait) {
+            let missing = unresolved_return(code, resolved_hint(code, owner, "static", impl[3]), resolved_hint(code, scope, "static", spec[3]))
+            if !missing.is_empty() { return "Could not check compatibility between $actual and $required, because class $missing is not available" }
+        }
+        return "Declaration of $actual must be compatible with $required"
+    }
     ""
+}
+
+priv fn contract_signature(code: Vec<Instruction>, owner: str, header: Vec<str>) -> str {
+    let w = header.clone()
+    for i in 0..(w.len()-4)/3+1 {
+        let j = 3+3*i
+        let hint = resolved_hint(code, owner, "static", w[j])
+        w[j] = move hint
+    }
+    signature(w)
 }
 
 // A virtual declaration can promise only one direction. Ordinary properties
