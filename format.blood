@@ -18,17 +18,31 @@ priv fn format_missing(vector: bool, count: u64, required: u64, mut out: Output)
         else { "ArgumentCountError: ${required+1} arguments are required, ${count+1} given" }
 }
 
+priv fn format_position(bytes: Vec<u8>, mut i: u64, mut out: Output) -> u64 {
+    let start = i
+    let index = format_number(bytes, mut i)
+    if i == start || i == bytes.len() || bytes[i] != 36 { i = start; return 0 }
+    if index == 0 || index >= 2147483647 {
+        out.fatal = "ValueError: Argument number specifier must be greater than zero and less than 2147483647"
+    }
+    i += 1
+    index
+}
+
 priv fn format_field(bytes: Vec<u8>, mut i: u64, args: Vec<Value>, mut next: u64, precision: bool, vector: bool, mut out: Output) -> i64 {
     let label = if precision { "Precision" } else { "Width" }
-    let min: i64 = if precision { -1 } else { 0 }
-    let n = if i < bytes.len() && bytes[i] == '*' {
+    let star = i < bytes.len() && bytes[i] == '*'
+    let min: i64 = if precision && star { -1 } else { 0 }
+    let n = if star {
         i += 1
-        if next >= args.len() { format_missing(vector, args.len(), next+1, mut out); return 0 }
-        let .Int(size) = args[next] else { out.fatal = "ValueError: $label must be an integer"; return 0 }
-        next += 1
+        let index = format_position(bytes, mut i, mut out)
+        if !out.fatal.is_empty() { return 0 }
+        let slot = if index != 0 { index-1 } else { next += 1; next-1 }
+        if slot >= args.len() { format_missing(vector, args.len(), slot+1, mut out); return 0 }
+        let .Int(size) = args[slot] else { out.fatal = "ValueError: $label must be an integer"; return 0 }
         size
     } else { format_number(bytes, mut i).to_i64() }
-    if n < min || n >= 2147483647 { out.fatal = "ValueError: $label must be between $min and 2147483647" }
+    if n < min || n > 2147483647 || (!star && n == 2147483647) { out.fatal = "ValueError: $label must be between $min and 2147483647" }
     n
 }
 
@@ -47,7 +61,7 @@ priv fn format_integer(n: i64, kind: u8, plus: bool, precise: bool) -> Vec<u8> {
     bytes
 }
 
-priv fn format_bytes(mut h: Heap, bytes: Vec<u8>, args: Vec<Value>, vector: bool, mut out: Output) -> Vec<u8> {
+priv fn format_bytes(mut h: Heap, op: str, bytes: Vec<u8>, args: Vec<Value>, vector: bool, mut out: Output) -> Vec<u8> {
     let result = std.bytes.Bytes.new()
     let i: u64 = 0
     let next: u64 = 0
@@ -58,16 +72,8 @@ priv fn format_bytes(mut h: Heap, bytes: Vec<u8>, args: Vec<Value>, vector: bool
         i += 1
         if ch != '%' { result.push_byte(ch); continue }
         if i < bytes.len() && bytes[i] == '%' { result.push_byte('%'); i += 1; continue }
-        let start = i
-        let index = format_number(bytes, mut i)
-        let positional = i > start && i < bytes.len() && bytes[i] == 36
-        if positional {
-            if index == 0 || index >= 2147483647 {
-                out.fatal = "ValueError: Argument number specifier must be greater than zero and less than 2147483647"
-                return []
-            }
-            i += 1
-        } else { i = start }
+        let index = format_position(bytes, mut i, mut out)
+        if !out.fatal.is_empty() { return [] }
         let pad: u8 = 32
         let left = false
         let plus = false
@@ -82,7 +88,8 @@ priv fn format_bytes(mut h: Heap, bytes: Vec<u8>, args: Vec<Value>, vector: bool
         let width = format_field(bytes, mut i, args, mut next, false, vector, mut out)
         if !out.fatal.is_empty() { return [] }
         let precision: i64 = -2
-        if i < bytes.len() && bytes[i] == '.' {
+        let point = i < bytes.len() && bytes[i] == '.'
+        if point {
             i += 1
             if i < bytes.len() && (std.text.is_ascii_digit(bytes[i]) || bytes[i] == '*') {
                 precision = format_field(bytes, mut i, args, mut next, true, vector, mut out)
@@ -90,7 +97,7 @@ priv fn format_bytes(mut h: Heap, bytes: Vec<u8>, args: Vec<Value>, vector: bool
             }
         }
         if i < bytes.len() && bytes[i] == 'l' { i += 1 }
-        let slot = if positional { index-1 } else { next += 1; next-1 }
+        let slot = if index != 0 { index-1 } else { next += 1; next-1 }
         if slot >= args.len() {
             if slot+1 > required { required = slot+1 }
             continue
@@ -99,10 +106,28 @@ priv fn format_bytes(mut h: Heap, bytes: Vec<u8>, args: Vec<Value>, vector: bool
         let kind = bytes[i]
         i += 1
         if kind == '%' { result.push_byte('%'); continue }
-        if kind > 127 || kind == 0 || "eEfFgGhH".contains(std.text.from_utf8_slice([kind]) ?? "") { out.unsupported = true; return [] }
-        if precision == -1 { out.fatal = "ValueError: Precision -1 is only supported for %g, %G, %h and %H"; return [] }
+        if kind > 127 || kind == 0 { out.unsupported = true; return [] }
+        let general = kind == 'g' || kind == 'G' || kind == 'h' || kind == 'H'
+        let floating = general || kind == 'e' || kind == 'E' || kind == 'f' || kind == 'F'
+        if precision == -1 && !general { out.fatal = "ValueError: Precision -1 is only supported for %g, %G, %h and %H"; return [] }
         let value = args[slot]
-        let data = if kind == 's' {
+        let data = if floating {
+            if point && precision == -2 { precision = 0 }
+            let .Double(bits) = convert(mut h, value, "float", mut out) else { return [] }
+            let x = std.f64.from_bits(bits)
+            if precision > 53 {
+                diagnose(mut out, "Notice: $op(): Requested precision of $precision digits was truncated to PHP maximum of 53 digits")
+                precision = 53
+            }
+            if !x.is_finite() {
+                let signed = plus && !left && pad == '0'
+                if x.is_nan() { result.push_str(if signed { "+aN" } else { "NaN" }) }
+                else { result.push_str(if x < 0.0 { "-INF" } else if signed { "+NF" } else { "INF" }) }
+                if result.len() > 1048576 { out.unsupported = true; return [] }
+                continue
+            }
+            float_field(x, kind, plus, precision)
+        } else if kind == 's' {
             if value is .Object(id) && inherits(h.tables[id], "Stringable") { out.unsupported = true; return [] }
             let .Binary(raw) = convert(mut h, value, "string", mut out) else { return [] }
             move raw
@@ -118,7 +143,7 @@ priv fn format_bytes(mut h: Heap, bytes: Vec<u8>, args: Vec<Value>, vector: bool
         let size = if kind == 's' && precision >= 0 && precision.to_u64() < data.len() { precision.to_u64() } else { data.len() }
         let padding = if kind != 'c' && width.to_u64() > size { width.to_u64()-size } else { 0 }
         if result.len()+size+padding > 1048576 { out.unsupported = true; return [] }
-        let sign = !left && pad == '0' && kind == 'd' && (data[0] == '-' || data[0] == '+')
+        let sign = !left && pad == '0' && (kind == 'd' || floating) && (data[0] == '-' || data[0] == '+')
         if sign { result.push_byte(data[0]) }
         if !left { for _ in 0..padding { result.push_byte(pad) } }
         for j in 0..size { if j != 0 || !sign { result.push_byte(data[j]) } }
@@ -150,7 +175,7 @@ priv fn format_call(mut h: Heap, op: str, mut args: Vec<Value>, mut pending: u64
         for entry in h.tables[id].entries { if entry.cell != 0 { values.push(h.cells[entry.cell].value.clone()) } }
     } else { for i in 1..args.len() { values.push(args[i].clone()) } }
     let .Binary(bytes) = args[0] else { assert false; return .Null }
-    let result = format_bytes(mut h, bytes, values, vector, mut out)
+    let result = format_bytes(mut h, op, bytes, values, vector, mut out)
     if !out.fatal.is_empty() || out.unsupported { return .Null }
     if op == "sprintf" || op == "vsprintf" { return .Binary(move result) }
     out.data.push_bytes(result)

@@ -183,6 +183,12 @@ if __name__ == '__main__':
             var_dump(sprintf('%+06d:%u:%x:%X:%o:%b',$n,$n,$n,$n,$n,$n));
             var_dump(sprintf('%.2d:%.2x:%5.2b:%-05u',$n,$n,$n,$n));
         }''')
+    diagnostics('decimal rounding, signs and numbered stars', br'''<?php
+        foreach ([-0.0, -0.04, 0.125, 2.5, 3.5, 9.9999, 0.00009999, 1e-310, 1e308, INF, -INF, NAN] as $x) {
+            var_dump(sprintf('%+08f:%.0E:%.2g:%+08H', $x, $x, $x, $x));
+            var_dump(vsprintf('%1$*2$.*3$F:%1$.*4$h', [$x, 10, 2, -1]));
+        }
+        var_dump(sprintf('%.53f:%.54e', 0.1, 0.1));''')
     for call in ['sprintf("%q",1)', 'printf("prefix %s:%d",1)', 'vsprintf("%s",[])',
                  'sprintf("%.*s",-1,"abc")', 'vprintf("%*s",["3","abc"])', 'sprintf("%",1)']:
         diagnostics(call, ('<?php '+call+';').encode(), 255)
