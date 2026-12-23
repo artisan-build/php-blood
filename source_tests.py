@@ -8,6 +8,7 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+foreach/foreach_011
 assign_obj_to_ref_inference unset/bug81377 restrict_globals/globals_in_globals
 restrict_globals/invalid_pass_by_ref restrict_globals/key_canonicalization
 type_declarations/typed_properties_068 type_declarations/typed_properties_079
@@ -641,6 +642,20 @@ if __name__ == '__main__':
         class_object/get_object_vars_variation_001 class_object/get_object_vars_variation_002
         class_object/property_exists_error class_object/get_class_vars_variation2
     '''.split()
+    sorts = '''
+        arsort_basic arsort_object1 arsort_object2 arsort_variation10 arsort_variation4 arsort_variation5
+        arsort_variation6 arsort_variation7 arsort_variation8 arsort_variation9 arsort_variation_escape_sequences
+        asort_basic asort_stability asort_variation10 asort_variation4 asort_variation6 asort_variation7
+        asort_variation8 asort_variation9 asort_variation_escape_sequences
+        krsort_basic krsort_variation10 krsort_variation11 krsort_variation3 krsort_variation4
+        krsort_variation5 krsort_variation6 krsort_variation7 krsort_variation9 krsort_variation_escape_sequences
+        ksort_basic ksort_variation10 ksort_variation11 ksort_variation3 ksort_variation4
+        ksort_variation5 ksort_variation6 ksort_variation7 ksort_variation9 ksort_variation_escape_sequences
+        natsort_basic rsort_variation5 rsort_variation_escape_sequences sort_basic sort_variation10
+        sort_variation4 sort_variation5 sort_variation6 sort_variation7 sort_variation8 sort_variation9
+        sort_variation_escape_sequences
+    '''.split()
+    cases.extend('array/sort/'+name for name in sorts)
     for case in cases:
         path = standard / (case + '.phpt')
         parts = fixture_parts(path)
@@ -648,6 +663,13 @@ if __name__ == '__main__':
             raise SystemExit(f'{path}: unexpected PHPT sections')
         compare_source(path.name, *parts)
     print(f'{len(cases)} selected standard extension tests passed')
+    compare_source('descending ties keep aliases and historical append keys', b'''<?php
+        $x='A2';$a=[10=>'a2',1=>&$x,8=>'a10',90=>4];unset($a[90]);end($a);$copy=$a;
+        arsort(flags:SORT_NATURAL|SORT_FLAG_CASE,array:$a);$x='z';$a[]=5;var_dump(key($a),$a,$copy);
+        $f=sort(...);var_dump($f($a,SORT_STRING),$a);''')
+    compare_source('regular comparisons can form a cycle', b'''<?php
+        $a=['11',2,'2a','10','02',5];$b=$a;sort($a);rsort($b);var_dump($a,$b);
+        $a=[9=>1];next($a);asort($a);var_dump(key($a));sort($a);var_dump(key($a));''')
     words = [b'', b' ', b'0', b'02', b'2', b' 02', b'a02', b'a2', b'a12', b'a a', b'aa',
              b'2 a', b'2a', b'[', b'A', b'\0', b'\xff']
     values = ','.join(f"hex2bin('{word.hex()}')" for word in words)

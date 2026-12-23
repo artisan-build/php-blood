@@ -176,6 +176,8 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    for call in ['sort($missing)', 'natsort()', 'ksort($a,1,2)', 'sort($a,[])']:
+        diagnostics(call, ('<?php $a=[];'+call+';').encode(), 255)
     for call in ['strcmp(1,[])', 'strncmp(1,2,-1)', 'strnatcmp(1,[])', 'strnatcasecmp("a")', 'dechex([])']:
         diagnostics(call, ('<?php '+call+';').encode(), 255)
     for call in ['array_push()', 'array_push([],2)', 'array_push($GLOBALS,1)', 'array_push($a,x:3)',

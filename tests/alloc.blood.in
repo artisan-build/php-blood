@@ -416,6 +416,17 @@ test "global aliases and lazy static objects release their roots" {
     }
 }
 
+test "sorting moves cells without splitting aliases or leaking deleted entries" {
+    let code = compile_php("<?php $$x=1; $$a=[3,&$$x,2,4]; unset($$a[2]); $$b=$$a; sort($$a); $$x=5; echo $$a[0];")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "splice keeps nested arrays and shared replacement cells alive" {
     let code = compile_php("<?php $$x=1; $$a=[&$$x]; array_push($$a,$$a); array_unshift($$a,0); $$r=array_splice($$a,1,2,[&$$x]); $$x=5; echo $$r[1][0];")?
     provide { Allocator, LibMath } {
