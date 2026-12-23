@@ -168,7 +168,7 @@ priv fn class_attributes(mut p: Parser) -> bool fails { std.Malformed } {
     allowed
 }
 
-priv fn class_decl(mut p: Parser, attrs: CallAttributes) fails { std.Malformed } {
+priv fn class_decl(mut p: Parser, attrs: CallAttributes, conditional: bool) fails { std.Malformed } {
     let dynamic = class_attributes(mut p)?
     let line = row(p)
     if !attrs.discard.is_empty() { emit(mut p, line, ["declaration_error", "Attribute \"NoDiscard\" cannot target class (allowed targets: function, method)"]) }
@@ -191,7 +191,28 @@ priv fn class_decl(mut p: Parser, attrs: CallAttributes) fails { std.Malformed }
         let label = if kind == "enum" || kind == "interface" { kind.clone() } else { "class" }
         emit(mut p, line, ["declaration_error", "Cannot apply #[\\Deprecated] to $label $full"])
     }
+    let marker = p.code.len()
+    emit(mut p, line, ["conditional_class"])
     class_body(mut p, line, kind, full, readonly, dynamic, attrs)?
+    patch_here(mut p, marker)
+    if !conditional && early_class(p.code, marker+1) { p.code[marker].words[0] = "early_class" }
+}
+
+// PHP can publish simple names before execution. Interfaces (including the
+// implicit ones on enums and Stringable objects) and traits need linking first.
+priv fn early_class(code: Vec<Instruction>, at: u64) -> bool {
+    if code[at].words[3] == "enum" { return false }
+    let parent = code[at].words[2]
+    if !parent.is_empty() && internal_type(parent).is_empty() {
+        let base = class_at(code, parent)
+        if base == 0 || base >= at || code[base-1].words[0] != "early_class" { return false }
+    }
+    for i in class_members(code, at, code[at].target) {
+        let w = code[i].words
+        if w[0] == "implements" || w[0] == "use" { return false }
+        if concrete(w[0]) && std.text.ascii_lower_str(w[1]).ends_with("::__tostring") { return false }
+    }
+    true
 }
 
 priv fn anonymous_name(p: Parser, line: u64, serial: u64) -> str fails { std.Malformed } {

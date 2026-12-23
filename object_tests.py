@@ -1098,6 +1098,13 @@ if __name__ == '__main__':
         abstract class A {public int $i; abstract function __construct(int $i);}
         class B extends A {#[Override] function __construct(#[Override] public int $i){}}
         var_dump((new B(42))->i);''')
+    compare_source('class visibility before and after linking', b'''<?php
+        function inspectNames(){foreach(['Plain','Child','Forward','UsesT','Contract','Text','E'] as $n) var_dump(class_exists($n));}
+        inspectNames();
+        class Plain{} class Child extends Plain{} class Forward extends Later{} class Later{}
+        trait T{} class UsesT{use T;} interface I{} class Contract implements I{}
+        class Text{function __toString(){return '';}} enum E{}
+        inspectNames();''')
     compare_source('conditional class hides skipped methods and failed imports', b'''<?php
         if(false){class A{function f(){return 1;}}}
         try {class A{use Countable;}} catch(Error $e){echo $e->getMessage();}
@@ -1196,6 +1203,7 @@ if __name__ == '__main__':
         'trait via class alias': 'class Original{} class_alias("Original","AliasName"); echo "before"; class C{use AliasName;}',
         'builtin as trait': 'trait T{use countable;}',
         'self as trait': 'class C{use C;}',
+        'later class binds ahead of enum': 'enum Foo{}\nclass fOo{}',
         'static visibility': 'class A {private static $n;} class B extends A {} echo B::$n;',
         'static unset': 'class A {public static $n;} unset(A::$n);',
         'static type error': 'class A {public static int $n;} A::$n="bad";',
