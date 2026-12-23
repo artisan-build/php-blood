@@ -31,6 +31,17 @@ test "early returns release suspended frames and live iterators" {
     }
 }
 
+test "conditional declarations and extra arguments stay request local" {
+    let code = compile_php("<?php function install() { function f($$x) { $$args = func_get_args(); return $$args[1][0]; } } if (!function_exists('f')) install(); echo f(1, [5]);")?
+    provide { Allocator } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "clones and self-referential objects release their request storage" {
     let code = compile_php("<?php class A { protected int $$x = 4; public $$self; function f() { return $$this->x; } } class B extends A { function f() { return parent::f()+1; } } $$a=new B; $$a->self=$$a; $$b=clone $$a; echo $$b->self->f();")?
     provide { Allocator } {

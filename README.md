@@ -55,7 +55,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 ## How to read a result
 
-`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 353 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop and 192 switch programs. This is not a general PHPT runner.
+`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 361 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs and 80 argument inspections. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 typed calls, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
 
@@ -65,12 +65,14 @@ Run `python3 exception_tests.py` for 60 combinations of control flow, catch type
 
 Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones and rebinding. Separate cases cover recursion, static locals, method scope, callback identity, errors and cleanup. The allocation suite runs 100 requests with a recursive closure and a shutdown callback that captures it.
 
-To see the gaps, run `python3 source_tests.py` with one of the flags below. All 18 surveys exit nonzero. The matches are already in the 353 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
+To see the gaps, run `python3 source_tests.py` with one of the flags below. Only `--survey-switch` exits zero, with two files excluded. The matches are already in the 361 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
 | `--survey-constants` | 22 | 28 | 39 | 6 |
-| `--survey-switch` | 9 | 1 | 2 | 0 |
+| `--survey-switch` | 10 | 0 | 2 | 0 |
+| `--survey-indirect` | 2 | 4 | 8 | 0 |
+| `--survey-callbacks` | 2 | 6 | 11 | 0 |
 | `--survey-offsets` | 1 | 1 | 10 | 8 |
 | `--survey-class-name` | 2 | 3 | 10 | 0 |
 | `--survey-match` | 18 | 2 | 13 | 2 |
@@ -145,6 +147,8 @@ The first two calls return `8` and `10` because `$a` and `$b` share the same obj
 ## Where this stops
 
 `--php` accepts trusted UTF-8 snippets on stdin, up to 1 MiB. The [compiler](control.blood) supports top-level named functions, forward calls, recursion, positional parameters, scalar and array defaults, references and early returns. Each call has its own locals. The prototype allows 26 named variables per scope, 256 active calls and 100,000 instructions per program. These are prototype limits, not PHP rules.
+
+Nested functions become globally callable when execution reaches their declaration. Alternatives with different signatures remain unsupported. `function_exists` recognizes user functions and a subset of built-ins. [Argument inspection](trace.blood) covers `func_num_args`, `func_get_args` and integer positions for `func_get_arg` on ordinary positional calls. Missing required arguments can throw `ArgumentCountError`. Variadics, named argument binding and implicit callback frames remain incomplete.
 
 Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while`, `for` with one statement per clause, and array `foreach` with optional keys and by-reference values. `break` and `continue` accept a positive literal depth. Integer counters support `++`, `--`, `+=` and `-=`. `count` accepts an array.
 

@@ -43,8 +43,39 @@ priv fn trace_value(h: Heap, v: Value) -> str {
     }
 }
 
-// PHP displays the current parameter slots, including earlier coercions,
-// but leaves out default arguments the caller didn't supply.
+// Declared parameters are live locals. Extra arguments stay in the caller's
+// temporaries, even when the callee reuses the same slot numbers for locals.
+priv fn argument_cell(h: Heap, code: Vec<Instruction>, index: u64, j: u64) -> u64 {
+    let frame = h.frames[index]
+    if j >= (code[frame.target].words.len()-4)/3 {
+        let words = code[frame.caller].words
+        return frame.vars[variable(words[words.len()-frame.argc+j])]
+    }
+    if index+1 == h.frames.len() { h.vars[j] } else { h.frames[index+1].vars[j] }
+}
+
+priv fn inspect_arguments(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> Value {
+    if h.frames.is_empty() { out.fatal = "Error: ${w[0]}() cannot be called from the global scope"; return .Null }
+    let index = h.frames.len()-1
+    let count = h.frames[index].argc
+    if w[0] == "func_num_args" { return .Int(count.to_i64()) }
+    if w[0] == "func_get_arg" {
+        let .Int(pos) = read_value(h, w[2], mut out) else { out.unsupported = true; return .Null }
+        if pos < 0 { out.fatal = "ValueError: func_get_arg(): Argument #1 ($$position) must be greater than or equal to 0"; return .Null }
+        if pos >= count.to_i64() { out.fatal = "ValueError: func_get_arg(): Argument #1 ($$position) must be less than the number of the arguments passed to the currently executed function"; return .Null }
+        let c = argument_cell(h, code, index, pos.to_u64())
+        return if c == 0 { .Null } else { h.cells[c].value.clone() }
+    }
+    let id = allocate(mut h)
+    for j in 0..count {
+        let c = argument_cell(h, code, index, j)
+        let value = if c == 0 { Value.Null } else { h.cells[c].value.clone() }
+        let cell = create(mut h, move value)
+        insert(mut h, id, .Int(j.to_i64()), cell)
+    }
+    .Array(id)
+}
+
 priv fn numbered_trace(h: Heap, code: Vec<Instruction>, first: u64) -> str {
     let text = std.bytes.Bytes.new()
     let depth = h.frames.len()
@@ -58,11 +89,7 @@ priv fn numbered_trace(h: Heap, code: Vec<Instruction>, first: u64) -> str {
         else { text.push_str("#$number Standard input code(${frame.line}): $name(") }
         for j in 0..frame.argc {
             if j != 0 { text.push_str(", ") }
-            let c = if j >= (header.len()-4)/3 {
-                let words = code[frame.caller].words
-                frame.vars[variable(words[words.len()-frame.argc+j])]
-            }
-                else if i == 0 { h.vars[j] } else { h.frames[index+1].vars[j] }
+            let c = argument_cell(h, code, index, j)
             text.push_str(trace_value(h, h.cells[c].value))
         }
         text.push_str(")\n")

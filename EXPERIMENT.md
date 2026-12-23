@@ -219,11 +219,29 @@ var_dump($a, $b);
 
 The next key is 13 in `$a` and 1 in `$b`. [Zend rebuilds the array](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_builtin_functions.c#L504-L551) from its surviving entries. Kin originally copied the next key along with them. [The new implementation](constants.blood) also follows references inside arrays but keeps objects intact. A constant can therefore hold both a snapshot of a variable and an object that still sees it change.
 
+## A nested function outlives the call that created it
+
+```php
+function install() {
+    function bump($n) { return ++$n; }
+}
+$n = 3;
+try { bump(++$n); } catch (Error $e) { echo $e->getMessage(); }
+install();
+echo bump($n);
+```
+
+The first call fails before PHP increments `$n`. After `install()` returns, `bump` exists globally. Calling `install()` again produces a fatal redeclaration error that even `catch (Throwable)` cannot catch. The [diagnostic tests](exception_tests.py) check the previous declaration line and the active stack.
+
+The [argument matrix](source_tests.py) compares five call forms, four parameter mutations and four argument counts. `func_get_args()` sees the current parameter values, including `null` after `unset`, but it omits defaults the caller never passed. An earlier snapshot keeps its own values even for a reference parameter.
+
 ## What the selection hides
 
-The 353 selected programs include 22 from the 95 files in `constants`. Another 28 failed, 39 needed unsupported sections and six disagreed with our CLI setup.
+The 361 selected programs include 22 from the 95 files in `constants`. Another 28 failed, 39 needed unsupported sections and six disagreed with our CLI setup.
 
-Kin matched 12 programs from the `switch`, `offsets` and `class_name` directories. Another five failed, 22 needed unsupported sections and eight disagreed with our CLI setup. Kin still rejects [a function declared inside a case](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/switch/bug29944.phpt) but handles [a nonempty array property default](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/switch/bug71914.phpt).
+Kin matched 13 programs from the `switch`, `offsets` and `class_name` directories. Another four failed, 22 needed unsupported sections and eight disagreed with our CLI setup. All ten literal `switch` cases matched, including [a function declared inside a case](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/switch/bug29944.phpt). The two remaining switch files require formatted expectations.
+
+Across `indirect_function_call` and `call_user_functions`, four matched, ten failed and 19 needed other PHPT sections. For example, Kin still misses [indirect calls with empty class or method names](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/indirect_function_call/indirect_call_string_002.phpt).
 
 The `match`, `coalesce`, `list` and `nullsafe_operator` surveys cover 153 files. Kin matched 49 and failed 25. Another 75 needed unsupported sections and four disagreed with our CLI setup. For example, [bug 81684](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/coalesce/bug81684.phpt) now initializes a missing global quietly, but [list_reference_007](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/list/list_reference_007.phpt) still needs `ArrayAccess`.
 

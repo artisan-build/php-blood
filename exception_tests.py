@@ -28,6 +28,17 @@ def transfers():
 
 if __name__ == '__main__':
     transfers()
+    diagnostics('nested functions cannot be installed twice', b'''<?php
+        function install() {
+            function nested() {}
+        }
+        install();
+        try { install(); } catch (Throwable $e) { echo 'caught'; }''', 255)
+    diagnostics('too few arguments show the partial frame', b'''<?php
+        function f($x, $y) {}
+        f(7);''', 255)
+    diagnostics('missing required argument preserves earlier output',
+                b'<?php $a = [1]; var_dump($a);\nfunction f($x) {} f();', 255)
     compare_source('cross-frame rethrow preserves identity and creation site', b'''<?php
         class Problem extends RuntimeException {}
         function make($x){return new Problem($x,42);}
