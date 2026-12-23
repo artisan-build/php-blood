@@ -105,6 +105,7 @@ if __name__ == '__main__':
                            'ReflectionFunction_getClosureCalledClass', 'ReflectionFunction_getClosureScopeClass',
                            'ReflectionFunction_isDeprecated_userland',
                            'ReflectionMethod_getClosureThis', 'ReflectionMethod_invoke_basic',
+                           'ReflectionMethod_invokeArgs_basic', 'ReflectionMethod_setAccessible',
                            'ReflectionClass_getMethod_001', 'ReflectionClass_getMethod_002',
                            'ReflectionClass_getMethods_001', 'ReflectionClass_getMethods_003',
                            'ReflectionClass_getProperties_001', 'ReflectionClass_getProperties_003',

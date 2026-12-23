@@ -262,7 +262,7 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-[`ReflectionClass`](reflection.blood) accepts an object or a class name. Kin checks 110 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites. Queries cover canonical names, namespaces, parents, modifiers, instantiability, cloning, instance and subclass checks, interfaces and direct trait imports and aliases. `newInstance()` supports simple classes without constructors. Autoloading and invoking user constructors through reflection remain outside this slice.
+[`ReflectionClass`](reflection.blood) accepts an object or a class name. Kin checks 113 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites. Queries cover canonical names, namespaces, parents, modifiers, instantiability, cloning, instance and subclass checks, interfaces and direct trait imports and aliases. `newInstance()` supports simple classes without constructors. Autoloading and invoking user constructors through reflection remain outside this slice.
 
 [`ReflectionFunction`](reflection_functions.blood) inspects user signatures, generator flags, closure bindings and captured variables. `getClosure()` keeps the original closure identity but creates a fresh closure for a function name. Even after `unset($x)`, reflection can write through a closure's `use (&$x)` capture. A dump of that same closure hides the reference when no other owner remains. Builtin metadata is partial.
 
@@ -278,7 +278,7 @@ A `final static` property can still change. A subclass can write the inherited v
 
 [`ReflectionMethod`](reflection_methods.blood) inspects user methods, including modifiers, declaring classes, reference returns, parameter counts and basic prototypes. A named lookup finds a parent's private method even when `getMethods()` omits it. Internal methods and complex prototype conflicts remain outside this slice.
 
-[`invoke()`](reflection_invoke.blood) calls user functions, closures and methods with positional arguments. For an inherited static method, `invoke(null)` uses the lookup class for `static::class`, while `getClosure()` binds the declaring class. Array argument lists and builtin invocation remain unsupported.
+[`invoke()`](reflection_invoke.blood) calls user functions, closures and methods with positional arguments. For an inherited static method, `invoke(null)` uses the lookup class for `static::class`, while `getClosure()` binds the declaring class. `invokeArgs()` accepts positional and named array entries. A reference parameter can write back through an explicit reference in the array. Builtin invocation remains unsupported.
 
 [`getDefaultProperties()`](reflection_properties.blood) returns declared values, while `getStaticProperties()` reads live cells. Reflected writes apply weak scalar conversion even in a strict file. `hasMethod()` sees a private method inherited from a parent, but `hasProperty()` hides the parent's private properties.
 
@@ -288,7 +288,7 @@ A `final static` property can still change. A subclass can write the inherited v
 
 [`ReflectionType`](reflection_types.blood) describes property, setter, class constant and method return types. `?iterable` stays a named type, while `iterable|string` expands to `Traversable|array|string`. Two named type objects for `int` and `string` compare equal with `==`. Use `getName()` to tell them apart.
 
-Kin and PHP print the same bytes for `traits004`, `traits005`, `ReflectionClass_getDefaultProperties_001`, `ReflectionClass_hasMethod_001`, `ReflectionProperty_constructor_error`, `ReflectionProperty_getValue_error` and `ReflectionProperty_setValue_error` in the reflection extension. Whitespace differs from the literal expectations, so none of these count toward the total.
+Kin and PHP print the same bytes for `traits004`, `traits005`, `ReflectionClass_getDefaultProperties_001`, `ReflectionClass_hasMethod_001`, `ReflectionMethod_invokeArgs_error3`, `ReflectionProperty_constructor_error`, `ReflectionProperty_getValue_error` and `ReflectionProperty_setValue_error` in the reflection extension. Whitespace differs from the literal expectations, so none of these count toward the total.
 
 [Bitwise operators](bitwise.blood) include `&`, `|`, `^`, `~`, `<<`, `>>` and the binary operators' compound assignments as statements. `chr` and `ord` work on bytes. The tests cover every byte, negative shifts, counts at and beyond 64 bits, and PHP 8.5 deprecations.
 

@@ -259,11 +259,15 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         let cell = lookup(h, place)
         writable(mut h, cell)
     } else { src }
+    spread_entries(mut h, id, dst, header, ins.target, callback, magic, forward, internal, mut out)
+}
+
+priv fn spread_entries(mut h: Heap, id: u64, dst: u64, header: Vec<str>, fixed: u64, callback: bool, magic: bool, forward: bool, internal: str, mut out: Output) {
     for i in 0..h.tables[id].entries.len() {
         let c = h.tables[id].entries[i].cell
         if c == 0 { continue }
         let key = h.tables[id].entries[i].key.clone()
-        let index = spread_index(header, h.tables[dst], ins.target, key, mut out)
+        let index = spread_index(header, h.tables[dst], fixed, key, mut out)
         if !out.fatal.is_empty() {
             if callback && key is .Int(_) { out.fatal = "Error: Cannot use positional argument after named argument" }
             return
@@ -403,7 +407,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
         } else {
             let cell = if i >= fixed { h.tables[spread].entries[i-fixed].cell } else { h.vars[variable(call.words[i+offset])] }
             // Internal invocation wrappers retain the original arguments for their trace.
-            if wrapped && !tail && (reflected || !reference_parameter(header, i)) {
+            if wrapped && !tail && ((reflected && spread == 0) || !reference_parameter(header, i)) {
                 let value = h.cells[cell].value.clone()
                 create(mut h, move value)
             } else {

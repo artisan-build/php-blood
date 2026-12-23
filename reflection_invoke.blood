@@ -11,6 +11,10 @@ priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label
         else { out.fatal = "ReflectionException: Trying to invoke abstract method $owner::$name()" }
         return b
     }
+    if label == "invokeArgs" && args.len() != 2 {
+        out.fatal = "ArgumentCountError: ReflectionMethod::invokeArgs() expects exactly 2 arguments, ${args.len()} given"
+        return b
+    }
     if closure && args.len() > 1 {
         out.fatal = "ArgumentCountError: ReflectionMethod::getClosure() expects at most 1 argument, ${args.len()} given"
         return b
@@ -22,6 +26,10 @@ priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label
     let obj = if args.is_empty() { Value.Null } else { args[0].clone() }
     if obj != Value.Null && !(obj is .Object(_)) {
         out.fatal = "TypeError: ReflectionMethod::$label(): Argument #1 ($$object) must be of type ?object, ${given_type(h, obj)} given"
+        return b
+    }
+    if label == "invokeArgs" && !(args[1] is .Array(_)) {
+        out.fatal = "TypeError: ReflectionMethod::invokeArgs(): Argument #2 ($$args) must be of type array, ${given_type(h, args[1])} given"
         return b
     }
     b.scope = owner.clone()
@@ -43,7 +51,7 @@ priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label
 }
 
 priv fn reflection_invoker(h: Heap, words: Vec<str>, vars: Vec<u64>) -> u64 {
-    if words[0] != "invoke" || !std.text.eq_ignore_ascii_case(words[1], "invoke") { return 0 }
+    if words[0] != "invoke" || (!std.text.eq_ignore_ascii_case(words[1], "invoke") && !std.text.eq_ignore_ascii_case(words[1], "invokeArgs")) { return 0 }
     let c = vars[variable(words[3])]
     if h.cells[c].value is .Object(id) {
         let kind = h.tables[id].lineage[0]
@@ -57,30 +65,47 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let w = code[pc].words
     let receiver = h.vars[variable(w[3])]
     let .Object(id) = h.cells[receiver].value else { assert false; return pc }
-    let method = h.tables[id].lineage[0] == "ReflectionMethod"
+    let kind = h.tables[id].lineage[0].clone()
+    let method = kind == "ReflectionMethod"
+    let packed = std.text.eq_ignore_ascii_case(w[1], "invokeArgs")
+    let label = if packed { "invokeArgs" } else { "invoke" }
     if w[w.len()-1].starts_with("...") { out.unsupported = true; return pc }
     let source = Value.Null
     let b = binding(h.tables[id].reflected_scope)
-    if method {
-        let args: Vec<Value> = []
-        for i in 4..w.len() { args.push(read_value(h, w[i], mut out)) }
-        b = reflected_method_binding(h, code, id, "invoke", args, mut out)
-        if !out.fatal.is_empty() {
-            let list = allocate(mut h)
-            for v in args { let c = create(mut h, v.clone()); append_dense(mut h, list, c) }
-            internal_exception(mut h, code, "invoke", "ReflectionMethod", receiver, list, mut out)
-            return pc+1
-        }
+    let args: Vec<Value> = []
+    for i in 4..w.len() { args.push(read_value(h, w[i], mut out)) }
+    if method { b = reflected_method_binding(h, code, id, label, args, mut out) }
+    else if packed && args.len() != 1 {
+        out.fatal = "ArgumentCountError: ReflectionFunction::invokeArgs() expects exactly 1 argument, ${args.len()} given"
+    } else if packed && !(args[0] is .Array(_)) {
+        out.fatal = "TypeError: ReflectionFunction::invokeArgs(): Argument #1 ($$args) must be of type array, ${given_type(h, args[0])} given"
     } else if h.tables[id].reflected_closure != 0 {
         source = h.cells[h.tables[id].reflected_closure].value.clone()
         b = resolve_callable(h, code, source, mut out)
     }
-    if b.target >= code.len() || !b.magic.is_empty() { out.unsupported = true; return pc }
     call.words[0] = if method { "bound_call" } else { "callable" }
     call.words[1] = "invoke"
+    if out.fatal.is_empty() && (b.target >= code.len() || !b.magic.is_empty()) { out.unsupported = true; return pc }
+    if packed && out.fatal.is_empty() {
+        let .Array(src) = args[args.len()-1] else { assert false; return pc }
+        // Preserve the caller's array for traces. The working list occupies the
+        // result temporary until the callee returns, including variadic extras.
+        let dst = allocate(mut h)
+        write_slot(mut h, w[2], .Array(dst), mut out)
+        spread_entries(mut h, src, dst, code[b.target].words, 0, true, false, false, "", mut out)
+        call.words[w.len()-1] = "...${w[2]}"
+    }
+    if !out.fatal.is_empty() {
+        let list = allocate(mut h)
+        for v in args { let c = create(mut h, v.clone()); append_dense(mut h, list, c) }
+        internal_exception(mut h, code, label, kind, receiver, list, mut out)
+        return pc+1
+    }
     let header = code[b.target].words
-    for i in 0..w.len()-argument_offset(call.words) {
-        if reference_parameter(header, i) { warn_reference_argument(header, header[1], i, mut out) }
+    if !packed {
+        for i in 0..w.len()-argument_offset(call.words) {
+            if reference_parameter(header, i) { warn_reference_argument(header, header[1], i, mut out) }
+        }
     }
     let depth = h.frames.len()
     out.line = code[b.target].line
