@@ -1,0 +1,51 @@
+namespace php_blood
+
+priv fn dimension_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let path = if w[0] == "ref" { w[2].clone() } else { w[1].clone() }
+    let parts = path.split("/")
+    let root = h.vars[variable(parts[0])]
+    let argument = w[0] == "dimension" && pc+1 < code.len() && code[pc+1].words[0] == "dynamic_arg" &&
+        code[pc+1].words[2] == w[2] && dynamic_reference(h, code, code[pc+1])
+    if parts.len() == 2 && h.cells[root].value is .Object(id) {
+        let owner = h.tables[id].lineage[0].clone()
+        if !inherits(h.tables[id], "ArrayAccess") {
+            out.fatal = "Error: Cannot use object of type $owner as array"
+            return pc
+        }
+        if w[0] == "copy" && w.len() == 5 {
+            let value = read_value(h, w[2], mut out)
+            write_slot(mut h, w[4], move value, mut out)
+            return pc+1
+        }
+        let method = match w[0] {
+            "copy" => "offsetSet", "unset" => "offsetUnset", "isset" => "offsetExists", _ => "offsetGet",
+        }
+        let target = implementation(code, owner, method)
+        if target == code.len() { out.unsupported = true; return pc }
+        // User methods see the original key, even for decimal strings and objects.
+        let key = if parts[1] == "+" { Value.Null } else { raw_key(h, parts[1], mut out) }
+        let args: Vec<Value> = [move key]
+        if w[0] == "copy" { args.push(read_value(h, w[2], mut out)) }
+        if !out.fatal.is_empty() { return pc }
+        return hook_frame(mut h, code, if argument { pc+1 } else { pc }, target, .Object(id), owner, .Store, move args, mut out)
+    }
+    if w[0] == "dimension" {
+        if argument {
+            execute(mut h, ["ref", code[pc+1].words[1].clone(), move path], mut out)
+            return pc+2
+        } else if parts[1] == "+" {
+            write_slot(mut h, w[2], .Null, mut out)
+        } else {
+            execute(mut h, ["copy", w[2].clone(), path.clone()], mut out)
+        }
+    } else if w[0] == "isset" {
+        let valid = is_set(h, path, mut out)
+        write_slot(mut h, w[2], .Bool(valid), mut out)
+    } else { execute(mut h, w, mut out) }
+    pc+1
+}
+
+priv fn indirect_offset(w: Vec<str>) -> bool {
+    w[0] == "ref" || w[0] == "dynamic_arg" || (w[0] == "dimension" && w.len() == 4)
+}

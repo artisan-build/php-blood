@@ -505,3 +505,11 @@ PHP 8.5.7 prints **99, 3, 3**. The direct call finds `A\strlen` in a later block
 Kin checks 61 literal and 13 formatted [namespace programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/namespaces). The [resolver](namespaces.blood) handles declarations in one source file, including grouped imports. It does not load files or autoload classes. Conditional function declarations can still change the right answer at runtime.
 
 Two of those tests need `SplObserver` and `SplSubject`. PHP calls `SplObserver::update(SplSubject $subject): void` a tentative return type. An implementation can widen the parameter to `object`, declare `int` as its return type and return 42. PHP prints a deprecation and the caller gets 42. Narrowing the parameter to `int` stops compilation, even with `#[ReturnTypeWillChange]`.
+
+## Increment skips the setter
+
+Give an `ArrayAccess` object a getter that returns the integer 2 and a setter that saves the new value. `++$box[1]` evaluates to **3**, but PHP prints a notice and the stored value stays **2**. `$box[1] += 1` also evaluates to **3** and the stored value becomes **3**.
+
+The increment operates on whatever `offsetGet()` handed back. It never calls `offsetSet()`. Return a reference from [the getter](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/ArrayAccess/bug64417.phpt) and the increment sticks. Compound assignment calls both methods either way.
+
+Kin checks [direct offsets](array_access.blood), including string, array and object keys, references, appends, `isset`, `empty`, `??` and `unset`. Nested overloaded offsets and SPL `ArrayObject` storage remain outside this slice. The literal runner excludes `bug69955`: PHP's first output byte is a newline missing from the expectation, even though Kin reproduces it.

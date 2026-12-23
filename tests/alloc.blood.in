@@ -471,6 +471,17 @@ test "failed reference return after finally releases the saved object" {
     }
 }
 
+test "ArrayAccess references outlive the object that provided them" {
+    let code = compile_php("<?php class A implements ArrayAccess {public $$n=3;function &offsetGet($$k):mixed{return $$this->n;} function offsetSet($$k,$$v):void{} function offsetUnset($$k):void{} function offsetExists($$k):bool{return true;}} $$a=new A; $$a[1]++; $$x=&$$a[1]; unset($$a); echo ++$$x;")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {

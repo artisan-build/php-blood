@@ -81,12 +81,17 @@ priv fn increment(mut p: Parser, line: u64, path: str, op: str, postfix: bool) -
         emit(mut p, line, ["check_var", path.clone(), move name])
     }
     let src = fetch_fields(mut p, line, path.clone(), true)
+    let offset = if !p.code.is_empty() && p.code[p.code.len()-1].words[0] == "dimension" && p.code[p.code.len()-1].words[2] == src {
+        p.code[p.code.len()-1].words.push("step")
+        src.clone()
+    } else { "" }
     let result = temporary(mut p)
     emit(mut p, line, ["copy", result.clone(), move src])
     let old = if postfix { temporary(mut p) } else { "" }
     if postfix { emit(mut p, line, ["copy", old.clone(), result.clone()]) }
     emit(mut p, line, [op.clone(), result.clone()])
     emit(mut p, line, ["copy", path.clone(), result.clone(), op.clone()])
+    if !offset.is_empty() { p.code[p.code.len()-1].words.push(move offset) }
     if postfix { old } else { result }
 }
 
@@ -118,6 +123,17 @@ priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { s
         return
     }
     let path = path_of(mut p)?
+    // An undefined offset can throw via an error handler before offsetExists runs.
+    if path.contains("/:") {
+        let parts = path.split("/")
+        if parts.len() == 2 && parts[1].len() > 2 && parts[1].byte(2) == 36 {
+            let key = temporary(mut p)
+            let slot = parts[1][1..2].clone()
+            emit(mut p, line, ["check_var", slot.clone(), parts[1][2..].clone()])
+            emit(mut p, line, ["copy", key.clone(), move slot])
+            path = "${parts[0]}/:$key"
+        }
+    }
     // __isset can replace both the receiver and the property name before __get.
     if empty && path.contains("/.") {
         let parts = path.split("/.")
