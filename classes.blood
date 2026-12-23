@@ -269,12 +269,14 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         }
     }
     expect(mut p, "{")?
+    let member_attrs: Vec<Instruction> = []
     while !accept(mut p, "}") {
         if accept(mut p, "use") { trait_use(mut p, owner, kind == "interface")?; continue }
         let member_line = row(p)
-        let attrs = call_attributes(mut p)?
+        let attrs = declaration_attributes(mut p, true)?
         if kind == "enum" && accept(mut p, "case") {
             let key = identifier(mut p)?
+            member_attributes(mut member_attrs, attrs.records, owner, "16", key)
             let value = if accept(mut p, "=") { class_initializer(mut p)? } else { "" }
             expect(mut p, ";")?
             emit(mut p, member_line, ["constant", owner.clone(), move key, move value, "public", "", "case", owner.clone(), attrs.deprecated.clone(), attrs.since.clone()])
@@ -285,13 +287,6 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         for record in attrs.records {
             if std.text.eq_ignore_ascii_case(record.words[1], "Override") { check_override = true }
             if std.text.eq_ignore_ascii_case(record.words[1], "ReturnTypeWillChange") { tentative = true }
-        }
-        while accept(mut p, "#[") {
-            let attr = identifier(mut p)?
-            if std.text.eq_ignore_ascii_case(attr, "Override") { check_override = true }
-            else if std.text.eq_ignore_ascii_case(attr, "ReturnTypeWillChange") { tentative = true }
-            else { fail std.Malformed { at: member_line } }
-            expect(mut p, "]")?
         }
         let before_modifiers = p.code.len()
         let mods = modifiers(mut p, true)?
@@ -311,6 +306,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             let hint = if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "=" { "" } else { type_hint(mut p, start, hint_line)? }
             loop {
                 let key = identifier(mut p)?
+                member_attributes(mut member_attrs, attrs.records, owner, "16", key)
                 expect(mut p, "=")?
                 let value = declared_initializer(mut p, true)?
                 emit(mut p, member_line, ["constant", owner.clone(), move key, move value, access.clone(), hint.clone(), if is_final { "final" } else { "" }, owner.clone(), attrs.deprecated.clone(), attrs.since.clone()])
@@ -366,6 +362,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             if !is_variable(p) { fail std.Malformed { at: row(p) } }
             if kind == "enum" { emit(mut p, member_line, ["declaration_error", "Enum $owner cannot include properties"]) }
             let field = take_token(mut p)?
+            member_attributes(mut member_attrs, attrs.records, owner, "8", field[1..].clone())
             if check_override { emit(mut p, line, ["property_override", field.clone()]) }
             if static_method && (locked || readonly) { emit(mut p, member_line, ["declaration_error", "Static property $owner::$field cannot be readonly"]) }
             let explicit = accept(mut p, "=")
@@ -404,7 +401,8 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         }
         if !hooked { expect(mut p, ";")? }
     }
-    compose(mut p, start)
+    compose(mut p, start, mut member_attrs)
+    for attr in member_attrs { p.code.push(attr.clone()) }
     for record in records {
         let attr = record.clone()
         attr.words[3] = owner.clone()
