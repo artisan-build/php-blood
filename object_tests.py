@@ -488,6 +488,10 @@ def composition():
         function go(Root $a): Right {return clone $a;}
         $c=go(new Child); var_dump($c->work(3), $c instanceof left, $c instanceof Other,
             $c instanceof Root, get_parent_class($c), interface_exists('ROOT'), class_exists('Root'));''')
+    compare_source('declared traits preserve spelling but aliases use lowercase lookup keys', b'''<?php
+        var_dump(get_declared_traits()); trait First {} trait Second {} class A {}
+        class_alias(First::class, 'MixedCase'); class_alias(A::class, 'Other');
+        var_dump(get_declared_traits(),function_exists('get_declared_traits'));''')
     compare_source('trait alias keeps lexical names', b'''<?php
         trait T { function f(){var_dump(__TRAIT__,__CLASS__,__METHOD__,__FUNCTION__,static::class);} }
         class A {use T {f as other;}} class B extends A {} (new B)->other();''')

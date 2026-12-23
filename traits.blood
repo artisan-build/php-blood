@@ -1,5 +1,28 @@
 namespace php_blood
 
+priv fn declared_traits(mut h: Heap, code: Vec<Instruction>, argc: u64, mut out: Output) -> Value {
+    if argc != 0 {
+        out.fatal = "ArgumentCountError: get_declared_traits() expects exactly 0 arguments, $argc given"
+        return .Null
+    }
+    let id = allocate(mut h)
+    for ins in code {
+        if ins.words[0] == "class" && ins.words[3] == "trait" {
+            let cell = create(mut h, .Binary(std.bytes.of_str(ins.words[1])))
+            append_dense(mut h, id, cell)
+        }
+    }
+    // Aliases enter the runtime class table under their folded lookup key.
+    for i in 0..h.aliases.len() {
+        if class_kind(code, h.aliases[i].original) == "trait" {
+            let name = std.text.ascii_lower_str(h.aliases[i].name)
+            let cell = create(mut h, .Binary(std.bytes.of_str(name)))
+            append_dense(mut h, id, cell)
+        }
+    }
+    .Array(id)
+}
+
 priv fn check_trait_name(mut p: Parser, line: u64, name: str) {
     let key = std.text.ascii_lower_str(name)
     if key == "static" || key == "parent" || key == "self" {

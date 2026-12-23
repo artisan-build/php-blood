@@ -194,6 +194,7 @@ traits/bug78787 traits/bug80055 traits/gh14009_003 traits/gh14009_005 traits/gh1
 traits/gh15753 traits/gh18295 traits/interface_001 traits/language020 traits/property006
 traits/property007 traits/property008 traits/property009 traits/trait_constant_001
 traits/trait_constant_002 traits/trait_exists_001 traits/trait_exists_003
+traits/get_declared_traits_004
 traits/gh16198_2 traits/methods_001 traits/methods_003
 magic_methods/bug24635 magic_methods/bug36006 magic_methods/bug36759 magic_methods/bug37707
 magic_methods/bug52879 magic_methods/bug53826 magic_methods/bug61782 magic_methods/bug69025
