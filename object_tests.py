@@ -27,6 +27,34 @@ def dispatch():
     print(f'{count} dispatch comparisons passed')
 
 
+def typed_references():
+    for left, right, reverse, target in product(['?int', '?string', '?float'], ['?int', '?string', '?float'],
+                                               [False, True], ['$r', '$o->a', '$o->b']):
+        first, second = 'ba' if reverse else 'ab'
+        compare_source(f'{left} {right} {first} {target}', f'''<?php
+            class T{{public {left} $a; public {right} $b;}}
+            $o=new T;$r=null;$o->{first}=&$r;$o->{second}=&$r;
+            foreach([4,'5',6.0,null,[],false,'bad'] as $v){{
+                try{{var_dump({target}=$v);}}catch(TypeError $e){{echo $e->getMessage();}}
+                var_dump($r,$v);
+            }}
+            unset($o->{first});$r=7;var_dump($r);unset($o);$r=[];var_dump($r);'''.encode())
+    compare_source('array auto-initialization respects every source', b'''<?php
+        class Box{public ?int $i=null;public array $a;} $o=new Box;$r=&$o->i;
+        try{$r[]=1;}catch(TypeError $e){echo $e->getMessage();}
+        try{$o->i[]=1;}catch(TypeError $e){echo $e->getMessage();}
+        $o->a[]=1;var_dump($o->a,$r);''')
+    compare_source('reference follows a clone after rebind', b'''<?php
+        class Box{public int $x=1;} $o=new Box;$r=&$o->x;$p=clone $o;$n='2';$o->x=&$n;
+        try{$r='bad';}catch(TypeError $e){echo $e->getMessage();}
+        var_dump($p->x,$n);unset($p);$r='free';var_dump($r,$o->x);''')
+    compare_source('typed properties constrain reference arguments', b'''<?php
+        class Box{public int $x=1;public int $y;} $o=new Box;
+        function f(string &$v){} $g=function(int &$v){$v='7';};$g($o->x);
+        try{f($o->x);}catch(TypeError $e){echo $e->getMessage();}
+        try{$r=&$o->y;}catch(Error $e){echo $e->getMessage();}var_dump($o);''')
+
+
 def intersections():
     prelude = b'''<?php interface A{} interface B{} class Both implements A,B{}
         class Left implements A{} class Right implements B{} class Other{} '''
@@ -227,6 +255,7 @@ if __name__ == '__main__':
     diagnostics('NaN object conversion', b'<?php var_dump((object)NAN);')
     lifetime()
     magic()
+    typed_references()
     intersections()
     composition()
     dispatch()

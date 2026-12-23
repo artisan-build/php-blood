@@ -114,8 +114,17 @@ priv fn destination(mut h: Heap, path: str, removing: bool, mut out: Output) -> 
             p = field
             continue
         }
-        if h.cells[parent].value == Value.Null || h.cells[parent].value == Value.Bool(false) {
+        if h.cells[parent].value == Value.Null || h.cells[parent].value == Value.Bool(false) || h.cells[parent].value == Value.Undefined {
             if removing { return .None }
+            for src in h.cells[parent].sources {
+                let f = source_field(h, src)
+                let members = type_members(f.hint)
+                if f.hint == "mixed" || members.contains("array") || members.contains("iterable") { continue }
+                let direct = p is .Item { table, index } && table == src.table && index == src.index
+                let prefix = if direct { "" } else { "a reference held by " }
+                out.fatal = "TypeError: Cannot auto-initialize an array inside $prefix${property_label(f)}"
+                return .None
+            }
             if h.cells[parent].value == Value.Bool(false) { diagnose(mut out, "Deprecated: Automatic conversion of false to array is deprecated") }
             let child = allocate(mut h)
             assign(mut h, parent, .Array(child))
@@ -260,9 +269,10 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
     if op == "ref" {
         let .Some(src) = destination(mut h, words[2], false, mut out) else { assert !out.fatal.is_empty(); return }
         let target = lookup(h, src)
-        h.cells[target].reference = true
+        take_reference(mut h, target, mut out)
+        if !out.fatal.is_empty() { return }
         let .Some(p) = destination(mut h, path, false, mut out) else { assert !out.fatal.is_empty(); return }
-        bind(mut h, p, target)
+        bind_reference(mut h, p, target, mut out)
         return
     }
     if op == "unset" {
@@ -422,18 +432,26 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         return
     }
     let c = lookup(h, p)
+    if op == "copy" && words.len() == 4 && v is .Double(_) {
+        check_overflow(h, c, words[3], mut out)
+        if !out.fatal.is_empty() { drop_value(mut h, v); return }
+    }
     if p is .Item { table, index } && h.tables[table].handle != 0 {
         let field = h.tables[table].fields[index].clone()
         let strict = h.strict
         let checked = declared_value(mut h, v, field.hint, strict, mut out)
         if checked == Value.Undefined {
             out.fatal = "TypeError: Cannot assign ${given_type(h, v)} to property ${field.owner}::$$${field.name} of type ${field.hint}"
-        } else { assign(mut h, c, move checked) }
+        } else { store_cell(mut h, c, move checked, mut out) }
     } else if op == "element" && h.cells[c].owners > 1 {
         let replacement = create(mut h, v.clone())
         bind(mut h, p, replacement)
         release(mut h, replacement)
-    } else { assign(mut h, c, v.clone()) }
+    } else { store_cell(mut h, c, v.clone(), mut out) }
+    if op == "copy" && words.len() == 4 && out.fatal.is_empty() && !h.cells[c].sources.is_empty() {
+        let result = h.cells[c].value.clone()
+        write_slot(mut h, words[2], move result, mut out)
+    }
     drop_value(mut h, v)
     if op == "return" { bind(mut h, .Var(variable(words[2])), 0) }
 }

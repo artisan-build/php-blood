@@ -36,7 +36,7 @@ priv fn integer_op(op: str, x: i64, y: i64, mut out: Output) -> Value {
 priv fn write_slot(mut h: Heap, name: str, move v: Value, mut out: Output) {
     let .Some(place) = destination(mut h, name, false, mut out) else { assert false; return }
     let c = lookup(h, place)
-    assign(mut h, c, move v)
+    store_cell(mut h, c, move v, mut out)
 }
 
 priv fn advance_iterator(mut h: Heap, words: Vec<str>, mut out: Output) -> bool {
@@ -63,7 +63,6 @@ priv fn advance_iterator(mut h: Heap, words: Vec<str>, mut out: Output) -> bool 
             let field = h.tables[id].fields[i]
             if field.access == "private" && scope_of(h) != field.owner { continue }
             if field.access == "protected" && !inherits(h.tables[id], scope_of(h)) { continue }
-            if by_ref && !field.hint.is_empty() { out.unsupported = true; return false }
             Value.Binary(std.bytes.of_str(field.name))
         } else { h.tables[id].entries[i].key.clone() }
         assign(mut h, cursor, .Int(i.to_i64()+1))
@@ -128,7 +127,8 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, ins: Instruction, mut o
             }
             let .Some(place) = destination(mut h, w[2], false, mut out) else { return }
             let cell = lookup(h, place)
-            h.cells[cell].reference = true
+            take_reference(mut h, cell, mut out)
+            if !out.fatal.is_empty() { return }
             h.cells[cell].owners += 1
             cell
         } else {
@@ -276,7 +276,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
             let kind = if hint == "self" { scope.clone() } else { hint.clone() }
             let coerced = if type_members(kind).contains("callable") && callable_value(h, code, v) { v.clone() }
                 else { declared_value(mut h, v, kind, strict, mut out) }
-            if coerced == Value.Undefined {
+            if coerced == Value.Undefined || (coerced != v && !h.cells[c].sources.is_empty()) {
                 let param = header[pos].replace("&", "")
                 let label = if tail { "" } else { " ($param)" }
                 out.fatal = "TypeError: ${header[1]}(): Argument #${i+1}$label must be of type $kind, ${given_type(h, v)} given, called in Standard input code on line ${call.line}"
@@ -305,7 +305,8 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     let result = if caller < code.len() && (code[caller].words[0] == "call_ref" || code[caller].words[0] == "callable_ref") && !src.is_empty() {
         let .Some(place) = destination(mut h, src, false, mut out) else { assert false; return 0 }
         let c = lookup(h, place)
-        h.cells[c].reference = true
+        take_reference(mut h, c, mut out)
+        if !out.fatal.is_empty() { return caller }
         h.cells[c].owners += 1
         c
     } else {
@@ -624,6 +625,10 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 let v = compare_values(h, op, a, b, mut out)
                 write_slot(mut h, ins.words[1], move v, mut out)
             }
+        }
+        else if op == "fetch" && next < code.len() && code[next].words[0] == "dynamic_arg" && code[next].words[2] == ins.words[2] && dynamic_reference(h, code, code[next]) {
+            execute(mut h, ["ref", code[next].words[1].clone(), "${ins.words[1]}/.${ins.words[3]}"], mut out)
+            next += 1
         }
         else if op == "fetch" || op == "isset" || ((op == "copy" || op == "unset") && ins.words[1].contains("/.")) {
             next = property_op(mut h, code, pc, mut out)
