@@ -1,6 +1,8 @@
 namespace php_blood
 
-priv struct JsonWriter { flags: i64, depth: i64, error: i64, path: Vec<u64>, text: std.bytes.Bytes }
+@derive(Copy)
+priv struct JsonCursor { table: u64, index: u64, list: bool, first: bool, custom: bool, pinned: bool }
+priv struct JsonWriter { flags: i64, depth: i64, error: i64, level: u64, path: Vec<JsonCursor>, hook: Option<u64>, text: std.bytes.Bytes }
 
 priv fn json_message(error: i64) -> str {
     match error {
@@ -60,7 +62,12 @@ priv fn json_float(mut state: JsonWriter, x: f64) {
     if (state.flags & 1024) != 0 && !number.contains(".") { state.text.push_str(".0") }
 }
 
-priv fn json_item(h: Heap, value: Value, mut state: JsonWriter, mut out: Output) {
+priv fn json_active(state: JsonWriter, id: u64) -> bool {
+    for cursor in state.path { if cursor.table == id { return true } }
+    false
+}
+
+priv fn json_item(h: Heap, value: Value, plain: bool, mut state: JsonWriter, mut out: Output) {
     if state.path.len() >= 256 || state.text.len() > 1048576 { out.unsupported = true; return }
     let flags = state.flags
     let id = match value {
@@ -84,36 +91,64 @@ priv fn json_item(h: Heap, value: Value, mut state: JsonWriter, mut out: Output)
     }
     let object = value is .Object(_)
     let t = h.tables[id]
-    if object && inherits(t, "UnitEnum") {
-        if !inherits(t, "BackedEnum") { state.error = 11; state.text.push_byte('0'); return }
-        json_item(h, h.cells[t.entries[1].cell].value, mut state, mut out)
+    if json_active(state, id) { state.error = 6; state.text.push_str("null"); return }
+    if object && !plain && inherits(t, "JsonSerializable") {
+        for frame in h.frames {
+            if frame.resume is .Json { dst: _, inputs: _, state: outer } && json_active(outer, id) {
+                state.error = 6
+                state.text.push_str("null")
+                return
+            }
+        }
+        state.path.push(JsonCursor { table: id, index: 0, list: false, first: true, custom: true, pinned: false })
+        state.hook = .Some(id)
         return
     }
-    if state.path.contains(id) { state.error = 6; state.text.push_str("null"); return }
-    state.path.push(id)
+    if object && !plain && inherits(t, "UnitEnum") {
+        if !inherits(t, "BackedEnum") { state.error = 11; state.text.push_byte('0'); return }
+        json_item(h, h.cells[t.entries[1].cell].value, false, mut state, mut out)
+        return
+    }
     let list = !object && (flags & 16) == 0 && array_read(h, "array_is_list", value, mut out) == Value.Bool(true)
-    let pretty = (flags & 128) != 0
+    state.path.push(JsonCursor { table: id, index: 0, list, first: true, custom: false, pinned: false })
+    state.level += 1
     state.text.push_byte(if list { '[' } else { '{' })
-    let first = true
-    for i in 0..t.entries.len() {
+}
+
+priv fn json_more(h: Heap, mut state: JsonWriter, mut out: Output) {
+    let pretty = (state.flags & 128) != 0
+    let partial = (state.flags & 512) != 0
+    // A nonfinite float writes a zero and records an error, but later
+    // callbacks still run even when the whole result will be discarded.
+    while !state.path.is_empty() && !out.unsupported && (state.error == 0 || state.error == 7 || partial) {
+        if state.hook is .Some(_) { return }
+        let at = state.path.len()-1
+        let cursor = state.path[at]
+        let t = h.tables[cursor.table]
+        let i = cursor.index
+        if cursor.custom || i >= t.entries.len() {
+            let _ = state.path.pop() ?? cursor
+            if cursor.custom { continue }
+            if state.level.to_i64() > state.depth { state.error = 1 }
+            state.level -= 1
+            if pretty && !cursor.first { state.text.push_byte(10); state.text.push_str(std.text.repeat("    ", state.level)) }
+            state.text.push_byte(if cursor.list { ']' } else { '}' })
+            continue
+        }
+        state.path[at].index += 1
         let e = t.entries[i]
         if e.cell == 0 || h.cells[e.cell].value == Value.Undefined { continue }
-        if object && (i >= t.fields.len() || t.fields[i].access != "public" || t.fields[i].name.starts_with("\0")) { continue }
-        if !first { state.text.push_byte(',') }
-        first = false
-        if pretty { state.text.push_byte(10); state.text.push_str(std.text.repeat("    ", state.path.len())) }
-        if !list {
+        if t.handle != 0 && (i >= t.fields.len() || t.fields[i].access != "public" || t.fields[i].name.starts_with("\0")) { continue }
+        if !cursor.first { state.text.push_byte(',') }
+        state.path[at].first = false
+        if pretty { state.text.push_byte(10); state.text.push_str(std.text.repeat("    ", state.level)) }
+        if !cursor.list {
             if e.key is .Int(n) { state.text.push_str("\"$n\"") }
             else if e.key is .Binary(bytes) { json_string(mut state, bytes, true) }
             state.text.push_str(if pretty { ": " } else { ":" })
         }
-        if state.error == 0 || (flags & 512) != 0 { json_item(h, h.cells[e.cell].value, mut state, mut out) }
-        if out.unsupported || (state.error != 0 && (flags & 512) == 0) { return }
+        if state.error == 0 || state.error == 7 || partial { json_item(h, h.cells[e.cell].value, false, mut state, mut out) }
     }
-    if state.path.len().to_i64() > state.depth { state.error = 1 }
-    let _ = state.path.pop() ?? 0
-    if pretty && !first { state.text.push_byte(10); state.text.push_str(std.text.repeat("    ", state.path.len())) }
-    state.text.push_byte(if list { ']' } else { '}' })
 }
 
 priv fn json_exception(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, error: i64, mut out: Output) {
@@ -122,20 +157,67 @@ priv fn json_exception(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<V
     if h.cells[h.raised].value is .Object(id) { set_detail(mut h, id, 2, .Int(error)) }
 }
 
-priv fn encode_json(mut h: Heap, code: Vec<Instruction>, args: Vec<Value>, mut out: Output) -> Value {
+priv fn start_json(h: Heap, args: Vec<Value>, mut out: Output) -> JsonWriter {
     let flags = if args.len() > 1 && args[1] is .Int(n) { n } else { 0 }
     let depth = if args.len() > 2 && args[2] is .Int(n) { n } else { 512 }
-    let state = JsonWriter { flags, depth, error: 0, path: [], text: std.bytes.Bytes.new() }
-    json_item(h, args[0], mut state, mut out)
+    let state = JsonWriter { flags, depth, error: 0, level: 0, path: [], hook: .None, text: std.bytes.Bytes.new() }
+    json_item(h, args[0], false, mut state, mut out)
+    json_more(h, mut state, mut out)
+    move state
+}
+
+priv fn json_throws(flags: i64) -> bool { (flags & 4194304) != 0 && (flags & 512) == 0 }
+
+priv fn finish_json(mut h: Heap, code: Vec<Instruction>, args: Vec<Value>, move state: JsonWriter, mut out: Output) -> Value {
+    let flags = state.flags
     if state.text.len() > 1048576 { out.unsupported = true }
     if out.unsupported { return .Null }
     // Throwing calls leave the previous error untouched, even on success.
     let partial = (flags & 512) != 0
-    if (flags & 4194304) == 0 || partial { h.json_error = state.error }
+    if !json_throws(flags) { h.json_error = state.error }
     else if state.error != 0 {
         json_exception(mut h, code, "json_encode", args, state.error, mut out)
         return .Null
     }
     if state.error != 0 && !partial { return .Bool(false) }
     .Binary(state.text.into_vec())
+}
+
+priv fn json_call(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, move inputs: Vec<Value>, move state: JsonWriter, result: u64, mut out: Output) -> u64 {
+    if result != 0 {
+        let .Some(id) = state.hook else { assert false; return pc }
+        let .Array(roots) = h.cells[h.vars[variable(dst)]].value else { assert false; return pc }
+        append_dense(mut h, roots, result)
+        state.hook = .None
+        // Returning this exact object selects its public fields. A reference
+        // inside the returned value still counts as recursion.
+        let plain = h.cells[result].value == Value.Object(id)
+        if plain { state.path.truncate(state.path.len()-1) }
+        json_item(h, h.cells[result].value, plain, mut state, mut out)
+        json_more(h, mut state, mut out)
+    }
+    if state.hook is .Some(id) {
+        let name = h.tables[id].lineage[0].clone()
+        let target = implementation(code, name, "jsonSerialize")
+        if target == code.len() { out.unsupported = true; return pc+1 }
+        let roots = if result == 0 {
+            let storage = allocate(mut h)
+            write_slot(mut h, dst, .Array(storage), mut out)
+            storage
+        } else {
+            let .Array(storage) = h.cells[h.vars[variable(dst)]].value else { assert false; return pc }
+            storage
+        }
+        for i in 0..state.path.len() {
+            if state.path[i].pinned { continue }
+            let parent = state.path[i].table
+            let anchor = create(mut h, if h.tables[parent].handle == 0 { Value.Array(parent) } else { Value.Object(parent) })
+            append_dense(mut h, roots, anchor)
+            state.path[i].pinned = true
+        }
+        return hook_frame(mut h, code, pc, target, .Object(id), name, .Json { dst: dst.clone(), inputs: move inputs, state: move state }, [], mut out)
+    }
+    let value = finish_json(mut h, code, inputs, move state, mut out)
+    if h.raised == 0 && !out.unsupported { write_slot(mut h, dst, move value, mut out) }
+    pc+1
 }

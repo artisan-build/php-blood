@@ -2,6 +2,20 @@ namespace php_blood
 
 priv struct Field { name: str, owner: str, access: str, hint: str, setter: str, locked: bool, hooks: Hooks }
 
+priv fn attach_interfaces(mut h: Heap, code: Vec<Instruction>, name: str, id: u64) {
+    for base in bases(code, name, h.aliases) {
+        if code[base].words[3] == "interface" { h.tables[id].interfaces.push(code[base].words[1].clone()) }
+        for i in class_members(code, base, code[base].target) {
+            let w = code[i].words
+            if w[0] != "implements" { continue }
+            let contract = unalias(h, w[2])
+            if !collection_interface(contract) { continue }
+            h.tables[id].interfaces.push(contract.clone())
+            if iterator_interface(contract) { h.tables[id].interfaces.push("Traversable") }
+        }
+    }
+}
+
 priv fn dynamic_field(move name: str) -> Field {
     Field { name: move name, owner: "", access: "public", hint: "", setter: "", locked: false, hooks: no_hooks() }
 }
@@ -145,17 +159,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
         exception_fields(mut h, id, code, out.line)
     }
     if implementation(code, name, "__toString") < code.len() { h.tables[id].interfaces.push("Stringable") }
-    for base in bases(code, name, h.aliases) {
-        if code[base].words[3] == "interface" { h.tables[id].interfaces.push(code[base].words[1].clone()) }
-        for i in class_members(code, base, code[base].target) {
-            let w = code[i].words
-            if w[0] != "implements" { continue }
-            let contract = unalias(h, w[2])
-            if !collection_interface(contract) { continue }
-            h.tables[id].interfaces.push(contract.clone())
-            if iterator_interface(contract) { h.tables[id].interfaces.push("Traversable") }
-        }
-    }
+    attach_interfaces(mut h, code, name, id)
     // Inherited slots precede child slots. Only private names get a separate
     // key when a subclass declares another property with the same spelling.
     while !chain.is_empty() && out.fatal.is_empty() {

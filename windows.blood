@@ -198,6 +198,10 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         ((w[0] == "min" || w[0] == "max") && w.len() == 4 && !w[2].starts_with("...") && !w[3].starts_with("..."))
     let result = if call.join.cursor > 0 || call.replace.active { resume_elements(mut h, mut call, mut out) }
         else { window_result(mut h, code, call.op, mut call.inputs, direct, mut pending, mut call.join, mut hooks, mut out) }
+    if call.op == "json_encode" && out.fatal.is_empty() && !out.unsupported {
+        let state = start_json(h, call.inputs, mut out)
+        return json_call(mut h, code, pc, call.dst, move call.inputs, move state, 0, mut out)
+    }
     if !hooks.is_empty() {
         let roots = allocate(mut h)
         let saved = create(mut h, move result)
@@ -410,7 +414,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         return .Bool(op == "${kind}_exists")
     }
     if op == "unpack" { return unpack_bytes(mut h, args, mut out) }
-    if op == "json_encode" { return encode_json(mut h, code, args, mut out) }
+    // Dispatch after binding so a nested jsonSerialize() can suspend the call.
+    if op == "json_encode" { return .Null }
     if op == "json_decode" || op == "json_validate" { return read_json(mut h, code, op, args, mut out) }
     if html_codec(op) { return html_bytes(mut h, op, args, mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }

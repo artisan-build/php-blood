@@ -9,7 +9,7 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
-enum/no-new-through-reflection asymmetric_visibility/readonly
+enum/no-new-through-reflection enum/json_encode asymmetric_visibility/readonly
 ctor_promotion/bug79897 ctor_promotion/ctor_promotion_attributes
 attributes/004_name_resolution attributes/006_filter attributes/017_closure_scope
 attributes/007_self_reflect_attribute
@@ -692,7 +692,10 @@ if __name__ == '__main__':
                  'json_encode_pretty_print2', 'json_encode_u2028_u2029', 'json_encode_unescaped_slashes',
                  '007', '008', 'bug41067', 'bug41504', 'bug41567', 'bug45791', 'bug47644', 'bug54484',
                  'bug62010', 'bug63737', 'bug64874_part1', 'bug64874_part2', 'bug68546', 'bug68938', 'bug69187',
-                 'json_exceptions_error_clearing', 'pass002', 'json_decode_error', 'json_decode_invalid_utf8', 'json_validate_001']:
+                 'json_exceptions_error_clearing', 'pass002', 'json_decode_error', 'json_decode_invalid_utf8', 'json_validate_001',
+                 'bug61537', 'bug61978', 'bug66025', 'bug68992', 'bug71835', 'bug72069', 'serialize',
+                 'json_encode_recursion_01', 'json_encode_recursion_02', 'json_encode_recursion_03',
+                 'json_encode_recursion_04', 'json_encode_recursion_05', 'json_encode_recursion_06']:
         compare_source('JSON '+case, *fixture_parts(json_tests / (case+'.phpt')))
     for case in ['ob_get_clean_basic_001', 'ob_get_clean_basic_002', 'ob_get_contents_basic_001',
                  'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321', 'gh16135']:
