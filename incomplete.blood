@@ -1,0 +1,52 @@
+namespace php_blood
+
+// The original class is visible in casts and dumps as the first property,
+// but belongs in the header when PHP serializes the object again.
+priv fn incomplete_object(mut h: Heap, name: str) -> Value {
+    let id = allocate(mut h)
+    let number = handle(mut h)
+    h.tables[id].handle = number
+    h.tables[id].lineage.push("__PHP_Incomplete_Class")
+    h.tables[id].materialized = true
+    if !name.is_empty() {
+        add_field(mut h, id, dynamic_field("__PHP_Incomplete_Class_Name"), .Binary(std.bytes.of_str(name)))
+    }
+    .Object(id)
+}
+
+priv fn incomplete_name(h: Heap, id: u64) -> str {
+    let t = h.tables[id]
+    if t.fields.is_empty() || t.fields[0].name != "__PHP_Incomplete_Class_Name" { return "" }
+    binary_text(h.cells[t.entries[0].cell].value)
+}
+
+priv fn incomplete_error(h: Heap, id: u64, action: str) -> str {
+    let name = incomplete_name(h, id)
+    if name.is_empty() { name = "unknown" }
+    "The script tried to $action on an incomplete object. Please ensure that the class definition \"$name\" of the object you are trying to operate on was loaded _before_ unserialize() gets called or provide an autoloader to load the class definition"
+}
+
+priv fn incomplete_read(h: Heap, id: u64, caller: str, mut out: Output) {
+    let message = incomplete_error(h, id, "access a property")
+    diagnose(mut out, "Warning: $caller(): $message")
+}
+
+priv fn incomplete_field(mut h: Heap, id: u64, name: str, mut out: Output) -> u64 {
+    let index = h.tables[id].fields.len()
+    let key = Value.Binary(std.bytes.of_str(name))
+    let pos = position(h.tables[id], key)
+    if pos < index { return pos }
+    let field = dynamic_field(name.clone())
+    if !name.is_empty() && name.byte(0) == 0 {
+        let end: u64 = 1
+        while end < name.len() && name.byte(end) != 0 { end += 1 }
+        if end == name.len() { out.unsupported = true; return index }
+        field.owner = name[1..end].clone()
+        field.access = if field.owner == "*" { "protected" } else { "private" }
+        field.name = name[end+1..].clone()
+    }
+    let c = create(mut h, .Null)
+    insert(mut h, id, move key, c)
+    h.tables[id].fields.push(move field)
+    index
+}

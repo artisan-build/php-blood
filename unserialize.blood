@@ -173,7 +173,11 @@ priv fn allowed_class(h: Heap, filter: Value, name: str) -> bool {
 
 priv fn decode_object(mut h: Heap, code: Vec<Instruction>, name: str, filter: Value, custom: bool, mut out: Output) -> Value {
     let owner = unalias(h, name)
-    if name.is_empty() || !allowed_class(h, filter, name) || class_kind(code, owner).is_empty() { out.unsupported = true; return .Null }
+    if name.is_empty() { out.unsupported = true; return .Null }
+    if !allowed_class(h, filter, name) || class_kind(code, owner).is_empty() {
+        if custom { out.unsupported = true; return .Null }
+        return incomplete_object(mut h, name)
+    }
     for denied in ["Closure", "Generator", "WeakMap", "WeakReference", "SensitiveParameterValue"] {
         if std.text.eq_ignore_ascii_case(owner, denied) {
             out.fatal = "Exception: Unserialization of '$denied' is not allowed"
@@ -193,6 +197,8 @@ priv fn decode_object(mut h: Heap, code: Vec<Instruction>, name: str, filter: Va
 priv fn decoded_property(mut h: Heap, id: u64, key: Value, mut out: Output) -> u64 {
     let name = if key is .Int(n) { "$n" } else { binary_text(key) }
     let size = h.tables[id].fields.len()
+    if key is .Binary(raw) && raw.len() != name.len() { out.unsupported = true; return size }
+    if h.tables[id].lineage[0] == "__PHP_Incomplete_Class" { return incomplete_field(mut h, id, name, mut out) }
     let found = size
     for i in 0..size {
         let field = h.tables[id].fields[i]
@@ -207,7 +213,7 @@ priv fn decoded_property(mut h: Heap, id: u64, key: Value, mut out: Output) -> u
         }
         return found
     }
-    if key is .Binary(bytes) && (bytes.len() != name.len() || (!bytes.is_empty() && bytes[0] == 0)) { out.unsupported = true; return size }
+    if !name.is_empty() && name.byte(0) == 0 { out.unsupported = true; return size }
     let _ = property_write(mut h, id, name, .Assign, mut out)
     size
 }

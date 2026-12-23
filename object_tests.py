@@ -7,6 +7,12 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    diagnostics('a filtered object keeps private bytes but blocks property access', b'''<?php
+        class A {private $x=1; protected $y=2; public $z=3;}
+        $a=unserialize(serialize(new A),['allowed_classes'=>false]);
+        var_dump($a, get_object_vars($a), isset($a->z), property_exists($a,'z'));
+        try{$a->f();}catch(Error $e){echo $e->getMessage();}
+        var_dump(unserialize(serialize($a)));''', 0)
     compare_source('object restoration bypasses constructors and keeps private slots distinct', b'''<?php
         class A {private $x=1; function __construct(){echo "once";}}
         class B extends A {private $x=2; public int $n=3; public $alias;}

@@ -623,6 +623,7 @@ if __name__ == '__main__':
         serialize/counting_of_references serialize/__serialize_002 serialize/sleep_deref
         serialize/unserialize_allowed_classes_option_invalid_value
         serialize/overwrite_untyped_ref serialize/typed_property_ref_overwrite serialize/typed_property_refs
+        serialize/serialization_objects_incomplete serialize/unserialize_allowed_classes_option_invalid_class_names
         general_functions/print_r_array_circular general_functions/print_r_object_circular
         general_functions/print_r_bools general_functions/print_r_null
         strings/str_ireplace strings/str_replace_array_refs2
