@@ -54,6 +54,21 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let id = if h.cells[root].value is .Object(obj) {
         if h.tables[obj].closure is .Some(_) { return done }
         if h.tables[obj].generator != 0 { return drive_generator(mut h, code, pc, obj, mut out) }
+        if h.tables[obj].lineage[0] == "SplObjectStorage" {
+            if by_ref { out.fatal = "Error: An iterator cannot be used with foreach by reference"; return done }
+            let src = iterator_storage(h, obj)
+            if n == 0 { h.tables[src].cursor = 0; h.tables[obj].cursor = 0 }
+            else { h.tables[src].cursor += 1; h.tables[obj].cursor += 1 }
+            let i = h.tables[src].cursor
+            if i >= h.tables[src].entries.len() { return done }
+            let key = h.tables[obj].cursor.to_i64()
+            let pair = storage_pair(h, src, i)
+            let value = h.cells[h.tables[pair].entries[0].cell].value.clone()
+            assign(mut h, cursor, .Int(n+1))
+            if !words[4].is_empty() { write_slot(mut h, words[4], move value, mut out) }
+            if !words[3].is_empty() { write_slot(mut h, words[3], .Int(key), mut out) }
+            return pc+1
+        }
         if h.tables[obj].lineage[0] == "WeakMap" { iterator_storage(h, obj) }
         else if spl_array(h.tables[obj].lineage[0]) {
             let storage = iterator_storage(h, obj)

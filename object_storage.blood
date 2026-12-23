@@ -1,0 +1,122 @@
+namespace php_blood
+
+// Store PHP's debug pairs directly. Both the object and its associated info
+// are strong edges, including when either points back to the storage.
+priv fn storage_pair(h: Heap, src: u64, i: u64) -> u64 {
+    let .Array(pair) = h.cells[h.tables[src].entries[i].cell].value else { assert false; return 0 }
+    pair
+}
+
+priv fn object_offset(mut h: Heap, src: u64, op: str, key: Value, move value: Value, mut out: Output) -> u64 {
+    let method = match op {
+        "offsetset" | "copy" => "offsetSet", "offsetunset" | "unset" => "offsetUnset",
+        "offsetexists" | "isset" => "offsetExists", _ => "offsetGet",
+    }
+    if !(key is .Object(_)) {
+        out.fatal = "TypeError: SplObjectStorage::$method(): Argument #1 ($$object) must be of type object, ${given_type(h, key)} given"
+        return 0
+    }
+    let size = h.tables[src].entries.len()
+    for i in 0..size {
+        let pair = storage_pair(h, src, i)
+        if h.cells[h.tables[pair].entries[0].cell].value != key { continue }
+        if method == "offsetUnset" {
+            let old = h.tables[src].entries[i].cell
+            for j in i+1..size { h.tables[src].entries[j-1].cell = h.tables[src].entries[j].cell }
+            let _ = h.tables[src].entries.pop() catch { std.NotFound => { assert false; return 0 } }
+            h.tables[src].next = size.to_i64()-1
+            if i < h.tables[src].cursor { h.tables[src].cursor -= 1 }
+            release(mut h, old)
+            return 0
+        }
+        if method == "offsetSet" {
+            let dst = writable(mut h, h.tables[src].entries[i].cell)
+            let cell = h.tables[dst].entries[1].cell
+            assign(mut h, cell, move value)
+            return cell
+        }
+        return h.tables[pair].entries[1].cell
+    }
+    if method == "offsetSet" {
+        let pair = allocate(mut h)
+        h.tables[pair].internal_storage = true
+        debug_item(mut h, pair, "obj", key.clone())
+        debug_item(mut h, pair, "inf", move value)
+        let cell = create(mut h, .Array(pair))
+        append_dense(mut h, src, cell)
+        return h.tables[pair].entries[1].cell
+    }
+    if method == "offsetGet" { out.fatal = "UnexpectedValueException: Object not found" }
+    0
+}
+
+priv fn object_storage_call(mut h: Heap, id: u64, w: Vec<str>, mut out: Output) -> Value {
+    if w[0] == "construct" { return .Null }
+    let method = std.text.ascii_lower_str(w[1])
+    let src = iterator_storage(h, id)
+    let size = h.tables[src].entries.len()
+    // Removing an earlier entry changes the physical position but not key().
+    let i = h.tables[src].cursor
+    if method == "attach" || method == "contains" || method == "detach" {
+        let replacement = if method == "attach" { "offsetSet" } else if method == "contains" { "offsetExists" } else { "offsetUnset" }
+        diagnose(mut out, "Deprecated: Method SplObjectStorage::$method() is deprecated since 8.5, use method SplObjectStorage::$replacement() instead")
+        method = std.text.ascii_lower_str(replacement)
+    }
+    if (method == "addall" || method == "removeall" || method == "removeallexcept") && w.len() == 5 {
+        let .Object(other) = read_value(h, w[4], mut out) else { out.unsupported = true; return .Null }
+        if h.tables[other].lineage[0] != "SplObjectStorage" { out.unsupported = true; return .Null }
+        let input = iterator_storage(h, other)
+        if method == "addall" {
+            for j in 0..h.tables[input].entries.len() {
+                let pair = storage_pair(h, input, j)
+                let key = h.cells[h.tables[pair].entries[0].cell].value.clone()
+                let info = h.cells[h.tables[pair].entries[1].cell].value.clone()
+                let _ = object_offset(mut h, src, "offsetset", key, move info, mut out)
+            }
+        } else {
+            let j = size
+            while j > 0 {
+                j -= 1
+                let pair = storage_pair(h, src, j)
+                let key = h.cells[h.tables[pair].entries[0].cell].value.clone()
+                let found = object_offset(mut h, input, "offsetexists", key, .Null, mut out) != 0
+                if found == (method == "removeall") { let _ = object_offset(mut h, src, "offsetunset", key, .Null, mut out) }
+            }
+            h.tables[src].cursor = 0
+        }
+        h.tables[id].cursor = 0
+        return .Int(h.tables[src].entries.len().to_i64())
+    }
+    if (method == "offsetset" && (w.len() == 5 || w.len() == 6)) ||
+        ((method == "offsetget" || method == "offsetunset" || method == "offsetexists") && w.len() == 5) {
+        let key = read_value(h, w[4], mut out)
+        let info = if w.len() == 6 { read_value(h, w[5], mut out) } else { Value.Null }
+        let cell = object_offset(mut h, src, method, key, move info, mut out)
+        if method == "offsetexists" { return .Bool(cell != 0) }
+        if method == "offsetget" && cell != 0 { return h.cells[cell].value.clone() }
+    } else if method == "seek" && w.len() == 5 {
+        let .Int(n) = read_value(h, w[4], mut out) else { out.unsupported = true; return .Null }
+        if n < 0 || n >= size.to_i64() { out.fatal = "OutOfBoundsException: Seek position $n is out of range" }
+        else { h.tables[src].cursor = n.to_u64(); h.tables[id].cursor = n.to_u64() }
+    } else if method == "setinfo" && w.len() == 5 {
+        if i < size {
+            let pair = writable(mut h, h.tables[src].entries[i].cell)
+            let info = read_value(h, w[4], mut out)
+            assign(mut h, h.tables[pair].entries[1].cell, move info)
+        }
+    } else if w.len() != 4 { out.unsupported = true }
+    else if method == "count" { return .Int(size.to_i64()) }
+    else if method == "valid" { return .Bool(i < size) }
+    else if method == "key" { return .Int(h.tables[id].cursor.to_i64()) }
+    else if method == "rewind" || method == "__clone" { h.tables[src].cursor = 0; h.tables[id].cursor = 0 }
+    else if method == "next" { if i < size { h.tables[src].cursor += 1 }; h.tables[id].cursor += 1 }
+    else if method == "current" || method == "getinfo" {
+        if i < size {
+            let pair = storage_pair(h, src, i)
+            let index: u64 = if method == "current" { 0 } else { 1 }
+            return h.cells[h.tables[pair].entries[index].cell].value.clone()
+        }
+        if method == "current" { out.fatal = "RuntimeException: Called current() on invalid iterator" }
+    } else { out.unsupported = true }
+    .Null
+}
