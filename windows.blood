@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv fn string_window(op: str) -> bool {
-    byte_search(op) || byte_transform(op) || byte_comparison(op) || base_string(op) || op == "implode" || op == "join" || op == "explode" || op == "substr"
+    byte_search(op) || byte_transform(op) || byte_comparison(op) || base_string(op) || op == "implode" || op == "join" || op == "explode" || op == "substr" || op == "version_compare"
 }
 
 priv fn value_conversion(op: str) -> bool {
@@ -41,6 +41,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "array_merge" || op == "array_merge_recursive" { return ["arrays"] }
     if array_set(op) { return ["array", "arrays"] }
     match op {
+        "version_compare" => ["version1", "version2", "operator"],
         "assert" => ["assertion", "description"],
         "fdiv" | "intdiv" => ["num1", "num2"],
         "var_export" | "print_r" => ["value", "return"],
@@ -295,13 +296,14 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let hint = match label {
+            "version1" | "version2" => "string", "operator" => "?string",
             "data" => "string", "options" => "array",
             "num1" | "num2" => if op == "intdiv" { "int" } else { "float" }, "base" => "int",
             "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" | "characters" => "string", "filter_value" | "value" => "mixed", "offset" | "limit" => "int",
             "string1" | "string2" | "pad_string" => "string", "pad_type" | "flags" => "int",
             "num" | "times" | "start_index" | "case" | "count" => "int", "length" => if chunk || op == "array_pad" || byte_transform(op) || byte_comparison(op) { "int" } else { "?int" }, _ => "bool",
         }
-        if ((hint == "string" && !h.strict) || op == "strval") && raw is .Object(id) && inherits(h.tables[id], "Stringable") {
+        if (((hint == "string" || hint == "?string") && !h.strict) || op == "strval") && raw is .Object(id) && inherits(h.tables[id], "Stringable") {
             pending = i
             return .Null
         }
@@ -334,6 +336,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if value_conversion(op) { return converted_value(mut h, op, args, mut out) }
     if byte_search(op) { return search_bytes(op, args, mut out) }
     if byte_comparison(op) { return compare_bytes(op, args, mut out) }
+    if op == "version_compare" { return compare_versions(args, mut out) }
     if base_string(op) && args[0] is .Int(n) { return render_bits(op, n) }
     if op == "explode" { return explode_bytes(mut h, args, mut out) }
     if byte_transform(op) { return transform_bytes(mut h, op, args, mut out) }
