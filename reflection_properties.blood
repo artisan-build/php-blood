@@ -1,0 +1,101 @@
+namespace php_blood
+
+priv fn reflected_property(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, mut args: Vec<Value>, mut out: Output) -> Value {
+    let defaults = label == "getDefaultProperties"
+    let listing = defaults || label == "getStaticProperties"
+    let setter = label == "setStaticPropertyValue"
+    let getter = label == "getStaticPropertyValue"
+    let required: u64 = if listing { 0 } else if setter { 2 } else { 1 }
+    if args.len() < required || args.len() > (if getter { 2 } else { required }) {
+        let bound = if getter { if args.is_empty() { "at least 1 argument" } else { "at most 2 arguments" } }
+            else if required == 1 { "exactly 1 argument" } else { "exactly $required arguments" }
+        out.fatal = "ArgumentCountError: ReflectionClass::$label() expects $bound, ${args.len()} given"
+        return .Null
+    }
+    let key = ""
+    if !listing {
+        let name = if args[0] == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: ReflectionClass::$label(): Passing null to parameter #1 ($$name) of type string is deprecated")
+            Value.Binary([])
+        } else { declared_value(mut h, args[0], "string", h.strict, mut out) }
+        if name == Value.Undefined {
+            out.fatal = "TypeError: ReflectionClass::$label(): Argument #1 ($$name) must be of type string, ${given_type(h, args[0])} given"
+            return .Null
+        }
+        key = binary_text(name)
+        args[0] = move name
+        if !setter && !getter { return .Bool(declared_member(h, code, owner, key, label == "hasMethod", true)) }
+    }
+    let chain: Vec<u64> = []
+    let at = class_at(code, owner)
+    while at < code.len() && !chain.contains(at) {
+        chain.push(at)
+        at = class_at(code, unalias(h, code[at].words[2]))
+    }
+    if listing { initialize_constants(mut h, code, chain, mut out) }
+    if !out.fatal.is_empty() { return .Null }
+    let result = if listing { allocate(mut h) } else { 0 }
+    let seen: Vec<str> = []
+    for base in chain {
+        for i in class_members(code, base, code[base].target) {
+            let field = code[i].words
+            if field[0] != "static_field" || (base != chain[0] && field[3] == "private") { continue }
+            let name = field[2][1..]
+            if seen.contains(name) || (!listing && name != key) { continue }
+            seen.push(name.clone())
+            if defaults {
+                if !field[5].is_empty() { class_var(mut h, code, result, field, 2, true, mut out) }
+                continue
+            }
+            let root = static_storage(mut h, code, i, mut out)
+            if root == 0 { break }
+            let .Array(table) = h.cells[root].value else { assert false; return .Null }
+            let cell = h.tables[table].entries[0].cell
+            if setter {
+                // Reflection writes use weak scalar conversion even from strict files.
+                if h.cells[cell].reference {
+                    store_checked(mut h, cell, args[1].clone(), false, mut out)
+                    return .Null
+                }
+                let value = declared_value(mut h, args[1], field[4], false, mut out)
+                if value == Value.Undefined { out.fatal = "TypeError: Cannot assign ${given_type(h, args[1])} to property ${field[1]}::${field[2]} of type ${field[4]}" }
+                else { store_cell(mut h, cell, move value, mut out) }
+                return .Null
+            }
+            let value = h.cells[cell].value.clone()
+            if getter {
+                if value != Value.Undefined { return value }
+                if args.len() == 2 { return args[1].clone() }
+                out.fatal = "Error: Typed property $owner::$$$key must not be accessed before initialization"
+                return .Null
+            }
+            if value != Value.Undefined { debug_item(mut h, result, name, move value) }
+        }
+        if !out.fatal.is_empty() || h.raised != 0 { break }
+    }
+    if !listing {
+        if !out.fatal.is_empty() || h.raised != 0 { return .Null }
+        if getter && args.len() == 2 { return args[1].clone() }
+        out.fatal = if setter { "ReflectionException: Class $owner does not have a property named $key" }
+            else { "ReflectionException: Property $owner::$$$key does not exist" }
+        return .Null
+    }
+    if defaults {
+        for base in chain {
+            let header = code[base].words
+            for slot in field_slots(header) {
+                if base != chain[0] && header[slot+1] == "private" { continue }
+                if seen.contains(header[slot]) { continue }
+                seen.push(header[slot].clone())
+                if header[slot+3].is_empty() || header[slot+3] == "virtual" { continue }
+                class_var(mut h, code, result, header, slot, true, mut out)
+            }
+        }
+    }
+    if !out.fatal.is_empty() || h.raised != 0 {
+        let root = create(mut h, .Array(result))
+        release(mut h, root)
+        return .Null
+    }
+    .Array(result)
+}

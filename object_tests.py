@@ -1104,6 +1104,16 @@ if __name__ == '__main__':
         class B extends A{use Nested;} class C{use Foo,Foo;}
         foreach(['A','B','C'] as $name){$r=new ReflectionClass($name);
             var_dump($r->getTraitNames(),$r->getTraits(),$r->getTraitAliases());}''')
+    compare_source('reflected static writes through an alias coerce even in strict files', b'''<?php
+        declare(strict_types=1);
+        class A{public static int $n=1; private function hidden(){} private $p;}
+        class B extends A{public static $alias; public static int $uninitialized; public $instance=3;}
+        B::$alias=&A::$n; $r=new ReflectionClass('B');
+        $r->setStaticPropertyValue('alias','5');
+        var_dump(A::$n,$r->getStaticProperties(),$r->getDefaultProperties(),
+            $r->getStaticPropertyValue('uninitialized',42),$r->hasMethod('hidden'),$r->hasProperty('p'));
+        try{$r->setStaticPropertyValue('n',[]);}catch(TypeError $e){echo $e->getMessage();}
+        try{A::$n='6';}catch(TypeError $e){echo $e->getMessage();}''')
     compare_source('an empty subclass reverses inherited interfaces but an explicit list preserves them', b'''<?php
         interface A{} interface B{} interface C extends A,B{} interface D{}
         class ParentClass implements C,D{} class EmptyChild extends ParentClass{}
