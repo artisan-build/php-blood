@@ -528,6 +528,8 @@ if __name__ == '__main__':
         array/range/range_bug70239_1 array/range/range_bug71132 array/range/range_bug72017
         array/range/range_inputs_string_digits
         array/compact_no_this array/compact_order array/compact_this array/compact_variation1
+        array/extract_error array/extract_typed_ref array/extract_variation6
+        array/extract_variation10 array/extract_variation11
     '''.split()
     for case in cases:
         path = standard / (case + '.phpt')
@@ -754,6 +756,14 @@ if __name__ == '__main__':
         var_dump(range(2,-2), range(3,3), str_repeat(hex2bin('ff00'), 2), str_repeat('x', 0));
         try { str_repeat('x', -1); } catch (ValueError $e) { echo $e->getMessage(); }''')
 
+    for mode, refs in product(range(7), [0, 256]):
+        compare_source(f'extract mode {mode}, refs {refs}', f'''<?php
+            $x=null; $a=['x'=>1,'y'=>2,0=>3,'4j'=>4,'bad name'=>5,''=>6]; $copy=$a;
+            var_dump(extract($a,{mode+refs},'p')); $a['x']=9; $a['y']=8;
+            var_dump($x,$y??null,$p_x??null,$p_y??null,$p_0??null,$p_4j??null,$p_??null,$copy);
+        '''.encode())
+    compare_source('extract can replace its own input', b'''<?php
+        $a=['a'=>1,'x'=>2]; var_dump(extract($a,EXTR_REFS),$a,$x);''')
     compare_source('compact keeps numeric strings and drops outer aliases', b'''<?php
         ${'1'}='hello'; $a=1; $b=&$a; $names=['b','1'];
         $x=compact([$names,$names]); $a=2;

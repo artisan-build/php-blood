@@ -31,6 +31,17 @@ test "early returns release suspended frames and live iterators" {
     }
 }
 
+test "extract pins its source across a colliding reference import" {
+    let code = compile_php("<?php $$a=['a'=>new stdClass,'x'=>5]; extract($$a,EXTR_REFS); echo $$x;")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "compact releases a partial result on recursive input" {
     let code = compile_php("<?php $$a=new stdClass; $$x=['a']; $$x[]=&$$x; try {compact($$x);} catch(Error $$e){echo 5;}")?
     provide { Allocator, LibMath } {

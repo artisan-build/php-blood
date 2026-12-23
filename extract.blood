@@ -1,0 +1,92 @@
+namespace php_blood
+
+priv fn valid_symbol(name: str) -> bool {
+    if name.is_empty() || std.text.is_ascii_digit(name.byte(0)) { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b < 128 && b != '_' && !std.text.is_ascii_alnum(b) { return false }
+    }
+    true
+}
+
+priv fn extract_call(mut h: Heap, ins: Instruction, mut out: Output) {
+    let argc = ins.target-2
+    if argc == 0 || argc > 3 {
+        let limit = if argc == 0 { "at least 1 argument" } else { "at most 3 arguments" }
+        out.fatal = "ArgumentCountError: extract() expects $limit, $argc given"
+        return
+    }
+    let input = read_value(h, ins.words[2], mut out)
+    let .Array(src) = input else {
+        out.fatal = "TypeError: extract(): Argument #1 ($$array) must be of type array, ${given_type(h, input)} given"
+        return
+    }
+    let flags: i64 = 0
+    let prefix = ""
+    for i in 3..ins.target {
+        let raw = read_value(h, ins.words[i], mut out)
+        let hint = if i == 3 { "int" } else { "string" }
+        let param = if i == 3 { "#2 ($$flags)" } else { "#3 ($$prefix)" }
+        let value = if raw == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: extract(): Passing null to parameter $param of type $hint is deprecated")
+            if i == 3 { Value.Int(0) } else { Value.Binary([]) }
+        } else { declared_value(mut h, raw, hint, h.strict, mut out) }
+        if value == Value.Undefined {
+            out.fatal = "TypeError: extract(): Argument $param must be of type $hint, ${given_type(h, raw)} given"
+            return
+        }
+        if value is .Int(n) { flags = n } else { prefix = binary_text(value) }
+    }
+    let mode = flags & 255
+    if mode > 6 { out.fatal = "ValueError: extract(): Argument #2 ($$flags) must be a valid extract type"; return }
+    if mode >= 2 && mode <= 5 && argc < 3 {
+        out.fatal = "ValueError: extract(): Argument #3 ($$prefix) is required when using this extract type"
+        return
+    }
+    if !prefix.is_empty() && !valid_symbol(prefix) {
+        out.fatal = "ValueError: extract(): Argument #3 ($$prefix) must be a valid identifier"
+        return
+    }
+    let refs = (flags & 256) != 0
+    let cell = h.vars[variable(ins.words[2])]
+    let table = if refs { writable(mut h, cell) } else { src }
+    // An extracted key may overwrite the variable holding the input itself.
+    retain(mut h, .Array(table))
+    let count: i64 = 0
+    for i in 0..h.tables[table].entries.len() {
+        let entry = h.tables[table].entries[i].clone()
+        if entry.cell == 0 { continue }
+        let name = if entry.key is .Int(n) { "$n" } else { binary_text(entry.key) }
+        if entry.key is .Int(_) && mode != 3 && mode != 4 { continue }
+        if name.is_empty() && mode != 4 { continue }
+        let old = symbol_place(mut h, ins.words, ins.target, ins.words.len(), entry.key, false, false)
+        let exists = old is .Some(dst) && lookup(h, dst) != 0
+        if (mode == 1 && exists) || (mode == 6 && !exists) { continue }
+        if name == "this" && (mode == 1 || mode >= 5) { continue }
+        // PREFIX_IF_EXISTS still imports missing names without a prefix.
+        if mode == 3 || (mode == 5 && exists) || (mode == 2 && (exists || name == "this")) || (mode == 4 && (!valid_symbol(name) || name == "this")) {
+            name = "${prefix}_$name"
+        }
+        if !valid_symbol(name) { continue }
+        if name == "this" { out.fatal = "Error: Cannot re-assign $$this"; break }
+        let key = Value.Binary(std.bytes.of_str(name))
+        let .Some(dst) = symbol_place(mut h, ins.words, ins.target, ins.words.len(), key, true, false) else { assert false; break }
+        let current = lookup(h, dst)
+        if refs {
+            h.cells[entry.cell].reference = true
+            bind(mut h, dst, entry.cell)
+        } else {
+            let value = h.cells[entry.cell].value.clone()
+            if current != 0 { store_cell(mut h, current, move value, mut out) }
+            else {
+                let fresh = create(mut h, move value)
+                bind(mut h, dst, fresh)
+                release(mut h, fresh)
+            }
+        }
+        if !out.fatal.is_empty() { break }
+        count += 1
+    }
+    release_table(mut h, table)
+    if out.fatal.is_empty() { write_slot(mut h, ins.words[1], .Int(count), mut out) }
+}

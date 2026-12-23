@@ -274,6 +274,8 @@ if __name__ == '__main__':
     compare_source('array comparison skips deleted keys', b'''<?php
         $x=[1,2,3]; unset($x[1]); $y=[2=>'3', 0=>1]; var_dump($x==$y, $x===$y, $x<=>$y);''')
     compare_source('concatenation precedence', b"<?php var_dump('a' . 1+2, '2' . 3 == 23);")
+    for args in ['', '1', '[],7', '[],3', "[],3,'1'", "['this'=>1]", "[],0,'p',1"]:
+        diagnostics('invalid extract '+args, f'<?php extract({args});'.encode(), 255)
     diagnostics('compact ignores absent this but warns on absent locals', b'''<?php
         var_dump(compact('this','absent',[42,[true]],null,new stdClass));''')
     diagnostics('recursive compact trace', b'<?php $x=[];$x[]=&$x;compact($x);', 255)
