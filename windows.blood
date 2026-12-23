@@ -13,7 +13,7 @@ priv fn value_conversion(op: str) -> bool {
 priv fn variadic_window(op: str) -> bool { op == "pack" || op == "min" || op == "max" || op == "printf" || op == "sprintf" || array_set(op) }
 
 priv fn class_probe(op: str) -> bool {
-    op == "class_exists" || op == "trait_exists" || op == "enum_exists" || op == "interface_exists"
+    op == "class_exists" || op == "trait_exists" || op == "enum_exists" || op == "interface_exists" || class_listing(op)
 }
 
 priv fn window_builtin(op: str) -> bool {
@@ -43,6 +43,7 @@ priv fn window_required(op: str) -> u64 {
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if class_listing(op) { return ["object_or_class", "autoload"] }
     if class_probe(op) { return [op[0..op.len()-7].clone(), "autoload"] }
     if formatting(op) || op == "pack" { return ["format", "values"] }
     if op == "unpack" { return ["format", "string", "offset"] }
@@ -318,6 +319,11 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             return .Null
         }
         let raw = args[i]
+        if label == "object_or_class" {
+            if raw is .Object(_) || raw is .Binary(_) { continue }
+            out.fatal = "TypeError: $op(): Argument $parameter must be of type object|string, ${given_type(h, raw)} given"
+            return .Null
+        }
         if replacement_call(op) {
             if i == 3 || raw is .Array(_) || raw is .Binary(_) { continue }
             if !h.strict && raw is .Object(id) && inherits(h.tables[id], "Stringable") { pending = i; return .Null }
@@ -382,6 +388,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         return .Null
     }
+    if class_listing(op) { return list_relations(mut h, code, op, args, mut out) }
     if class_probe(op) {
         let name = binary_text(args[0])
         if name.starts_with("\\") { name = name[1..].clone() }

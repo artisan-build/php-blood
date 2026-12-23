@@ -1104,6 +1104,14 @@ if __name__ == '__main__':
         class B extends A{use Nested;} class C{use Foo,Foo;}
         foreach(['A','B','C'] as $name){$r=new ReflectionClass($name);
             var_dump($r->getTraitNames(),$r->getTraits(),$r->getTraitAliases());}''')
+    compare_source('an empty subclass reverses inherited interfaces but an explicit list preserves them', b'''<?php
+        interface A{} interface B{} interface C extends A,B{} interface D{}
+        class ParentClass implements C,D{} class EmptyChild extends ParentClass{}
+        class ExplicitChild extends ParentClass implements D{} class GrandChild extends EmptyChild{}
+        $parents=class_parents(...);
+        foreach(['ParentClass','EmptyChild','ExplicitChild','GrandChild'] as $name){
+            var_dump(class_implements($name),(new ReflectionClass($name))->getInterfaceNames(),
+                $parents(autoload:false,object_or_class:$name));}''')
     compare_source('constant value queries resolve unrelated initializers, metadata stays lazy', b'''<?php
         class D{const Good=[1];const Bad=UNDEFINED_NAME;}
         $r=new ReflectionClass(D::class);
