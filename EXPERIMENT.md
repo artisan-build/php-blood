@@ -271,11 +271,19 @@ Zend [enumerates the constants directly](https://github.com/php/php-src/blob/php
 
 `--survey-enums` matched 52 of 152 files under `Zend/tests/enum`. Kin failed 25, the harness excluded 69 for unsupported sections and the reference CLI disagreed with six literal expectations.
 
+## A reference can stop at a readonly property
+
+When a readonly property holds an object, PHP accepts `$r =& $box->value`. Changing `$r->n` changes the object inside the box. Assigning a new object to `$r` leaves the original inside the box. With an integer in the property, taking the reference itself throws. Kin gives the caller a separate cell pointing to the same object, then tests both mutations.
+
+Cloning grants each readonly property one successful replacement. A failed type check leaves that opportunity available. Calling `__clone()` directly grants none. [Zend clears the permission when the clone handler returns](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_objects.c#L268-L282). Kin ties it to the active clone frame and the new object's identity.
+
+The two readonly surveys matched 23 of 63 programs. Kin failed five, the harness excluded 34 and the CLI disagreed with one literal expectation.
+
 ## What the selection hides
 
 The selected programs include 25 from the 95 files in `constants`. Another 25 failed, 39 needed unsupported sections and six disagreed with our CLI setup.
 
-`--survey-types` covers all 496 files under `type_declarations`, including the intersection, DNF and union surveys. Kin matched 124, failed 62 and excluded 298 for unsupported sections. PHP disagreed with 12 literal expectations under our CLI setup. A declaration that should compile can pass even when the interpreter ignores its type. [Negative controls](object_tests.py) narrow an inherited parameter, widen a return and change a writable property's type in either direction. All must fail. Reordering `A&B` to `B&A` must succeed.
+`--survey-types` covers all 496 files under `type_declarations`, including the intersection, DNF and union surveys. Kin matched 128, failed 58 and excluded 298 for unsupported sections. PHP disagreed with 12 literal expectations under our CLI setup. A declaration that should compile can pass even when the interpreter ignores its type. [Negative controls](object_tests.py) narrow an inherited parameter, widen a return and change a writable property's type in either direction. All must fail. Reordering `A&B` to `B&A` must succeed.
 
 `defined('T::X')` can throw. Give an `int` constant the initializer `INPUT` and then define `INPUT` as a string. The name exists, but resolving it raises a `TypeError`. Reading an unrelated literal on the same class works. [The matrix](object_tests.py) compares 42 type and value pairs through `defined`, a direct read and `new T`. [Zend's repeated read](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/type_declarations/typed_class_constants_type_error2.phpt) checks that a failed lookup does not make the next one succeed.
 
@@ -309,7 +317,7 @@ Kin now handles [two throwing destructors in one operation](https://github.com/p
 
 In [bug75420.1](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/magic_methods/bug75420.1.phpt), `__isset` changes the variable holding a property name from `"foo"` to `24`. The next `__get` still receives `"foo"` because the `??` expression already captured the name. Reading the variable afterward gives `24`.
 
-`python3 source_tests.py --survey-traits` checks all 216 files in [Zend/tests/traits](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/traits). Kin matched 43 and failed 23. One failure, [GH-17728](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/traits/gh_17728.phpt), calls a static method directly on a trait. Kin reaches `__callStatic` instead of raising the deprecation that the handler converts to an exception. Another 117 files needed other PHPT sections and 33 disagreed with PHP under our CLI setup.
+`python3 source_tests.py --survey-traits` checks all 216 files in [Zend/tests/traits](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/traits). Kin matched 44 and failed 22. One failure, [GH-17728](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/traits/gh_17728.phpt), calls a static method directly on a trait. Kin reaches `__callStatic` instead of raising the deprecation that the handler converts to an exception. Another 117 files needed other PHPT sections and 33 disagreed with PHP under our CLI setup.
 
 `python3 source_tests.py --survey-inheritance` checks all 70 files in [Zend/tests/inheritance](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/inheritance). Eighteen matched, nine hit unsupported syntax, one needed `Traversable`, 36 needed other PHPT sections and six disagreed with the literal expectation on our PHP CLI setup. [Bug 63468](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/inheritance/bug63468.phpt) exposed a lookup mistake. Inside the parent, `[$this, 'f']` can select the parent's private static method while `[Child::class, 'f']` selects the child's public one. Kin originally called the parent both times.
 

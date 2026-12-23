@@ -7,20 +7,32 @@ priv fn identifier(mut p: Parser) -> str fails { std.Malformed } {
     name
 }
 
-priv fn declare_field(mut p: Parser, start: u64, move field: Field, move initial: str) {
+// Class headers and each property record occupy five words. The last word
+// records readonly independently of visibility and the declared type.
+priv fn declare_field(mut p: Parser, start: u64, move field: Field, move initial: str, readonly: bool, line: u64) {
+    let locked = readonly || p.code[start].words[4] == "readonly"
+    if locked && (field.hint.is_empty() || !initial.is_empty()) {
+        let reason = if field.hint.is_empty() { "must have type" } else { "cannot have default value" }
+        emit(mut p, line, ["declaration_error", "Readonly property ${field.owner}::$$${field.name} $reason"])
+    }
     p.code[start].words.push(move field.name)
     p.code[start].words.push(move field.access)
     p.code[start].words.push(move field.hint)
     p.code[start].words.push(move initial)
+    p.code[start].words.push(if locked { "readonly" } else { "" })
 }
 
 priv fn class_decl(mut p: Parser) fails { std.Malformed } {
     let line = row(p)
+    let readonly = accept(mut p, "readonly")
     let kind = take_token(mut p)?
     if std.text.eq_ignore_ascii_case(kind, "class") { kind = "class" }
-    if kind == "abstract" || kind == "final" { expect(mut p, "class")? }
+    if kind == "abstract" || kind == "final" {
+        readonly = readonly || accept(mut p, "readonly")
+        expect(mut p, "class")?
+    }
     let owner = identifier(mut p)?
-    class_body(mut p, line, kind, owner)?
+    class_body(mut p, line, kind, owner, readonly)?
 }
 
 priv fn anonymous_name(p: Parser, line: u64, serial: u64) -> str fails { std.Malformed } {
@@ -43,10 +55,10 @@ priv fn anonymous_name(p: Parser, line: u64, serial: u64) -> str fails { std.Mal
     "$base@anonymous${nul}Standard input code:$line$$$suffix"
 }
 
-priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str) fails { std.Malformed } {
+priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bool) fails { std.Malformed } {
     let parent = if kind != "interface" && kind != "trait" && accept(mut p, "extends") { identifier(mut p)? } else { "" }
     let start = p.code.len()
-    emit(mut p, line, ["class", owner.clone(), move parent, kind.clone()])
+    emit(mut p, line, ["class", owner.clone(), move parent, kind.clone(), if readonly { "readonly" } else { "" }])
     if kind == "enum" {
         let backing = if accept(mut p, ":") { identifier(mut p)? } else { "" }
         emit(mut p, line, ["enum_type", owner.clone(), move backing])
@@ -71,10 +83,16 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str) fails { std.
         }
         let final_first = accept(mut p, "final")
         let abstract_first = accept(mut p, "abstract")
+        let locked = accept(mut p, "readonly")
         let access = if accept(mut p, "private") { "private" } else if accept(mut p, "protected") { "protected" }
             else { let _ = accept(mut p, "public") || accept(mut p, "var"); "public" }
+        if accept(mut p, "readonly") {
+            if locked { emit(mut p, member_line, ["modifier_error", "Multiple readonly modifiers are not allowed"]) }
+            locked = true
+        }
         let is_final = final_first || accept(mut p, "final")
         if accept(mut p, "const") {
+            if locked { emit(mut p, member_line, ["modifier_error", "Cannot use the readonly modifier on a class constant"]) }
             let hint = if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "=" { "" } else { type_hint(mut p)? }
             loop {
                 let key = identifier(mut p)?
@@ -89,7 +107,9 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str) fails { std.
         if is_final { fail std.Malformed { at: member_line } }
         let prototype = abstract_first || accept(mut p, "abstract") || kind == "interface"
         let static_method = accept(mut p, "static")
+        locked = locked || accept(mut p, "readonly")
         if accept(mut p, "function") {
+            if locked { emit(mut p, member_line, ["modifier_error", "Cannot use the readonly modifier on a method"]) }
             let method = p.code.len()
             declaration(mut p, start, access, prototype)?
             if static_method { p.code[method].words[0] = if prototype { "abstract_static" } else { "static_method" } }
@@ -103,15 +123,16 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str) fails { std.
             }
             continue
         }
-        if static_method || prototype { fail std.Malformed { at: row(p) } }
+        if (static_method && !locked && !readonly) || prototype { fail std.Malformed { at: row(p) } }
         let hint = if is_variable(p) { "" } else { type_hint(mut p)? }
         loop {
             if !is_variable(p) { fail std.Malformed { at: row(p) } }
             let field = take_token(mut p)?
+            if static_method { emit(mut p, member_line, ["declaration_error", "Static property $owner::$field cannot be readonly"]) }
             let initial = if accept(mut p, "=") {
                 class_initializer(mut p)?
             } else if hint.is_empty() { "n" } else { "" }
-            declare_field(mut p, start, Field { name: field[1..].clone(), owner: owner.clone(), access: access.clone(), hint: hint.clone() }, move initial)
+            declare_field(mut p, start, Field { name: field[1..].clone(), owner: owner.clone(), access: access.clone(), hint: hint.clone() }, move initial, locked, member_line)
             if !accept(mut p, ",") { break }
         }
         expect(mut p, ";")?

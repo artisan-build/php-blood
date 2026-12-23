@@ -78,8 +78,9 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     while !chain.is_empty() && out.fatal.is_empty() {
         let at = chain.pop() ?? 0
         let words = code[at].words
-        for j in 0..(words.len()-4)/4 {
-            let i = 4+j*4
+        h.tables[id].readonly_class = words[4] == "readonly"
+        for j in 1..words.len()/5 {
+            let i = j*5
             let field = Field { name: words[i].clone(), owner: words[1].clone(), access: words[i+1].clone(), hint: words[i+2].clone() }
             let init = words[i+3]
             let active: Vec<str> = []
@@ -91,7 +92,9 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
                     out.fatal = "TypeError: Cannot assign ${given_type(h, value)} to ${property_label(field)}"
                 } else { value = move checked }
             }
+            let index = h.tables[id].fields.len()
             add_field(mut h, id, move field, move value)
+            if words[i+4] == "readonly" && index < h.tables[id].fields.len() { h.tables[id].readonly_fields.push(index) }
             if !out.fatal.is_empty() { break }
         }
     }
@@ -106,6 +109,9 @@ priv fn clone_object(mut h: Heap, src: u64) -> Value {
     let number = handle(mut h)
     let lineage = h.tables[src].lineage.clone()
     let interfaces = h.tables[src].interfaces.clone()
+    let locked = h.tables[src].readonly_fields.clone()
+    h.tables[id].readonly_fields = move locked
+    h.tables[id].readonly_class = h.tables[src].readonly_class
     let closure = h.tables[src].closure.clone()
     h.tables[id].closure = move closure
     h.tables[id].destructor = h.tables[src].destructor
@@ -177,21 +183,16 @@ priv fn property_read(h: Heap, id: u64, name: str, mut out: Output) -> u64 {
 }
 
 priv fn property_write(mut h: Heap, id: u64, name: str, mode: WriteMode, mut out: Output) -> Option<Place> {
-    let removing = mode == WriteMode.Remove
+    let removing = mode == WriteMode.Remove || mode == WriteMode.NestedRemove
     let i = field_index(h, id, name, mut out)
-    if inherits(h.tables[id], "UnitEnum") {
-        let field = "${h.tables[id].lineage[0]}::$$$name"
-        if i < h.tables[id].fields.len() {
-            let action = if removing { "unset" } else if mode == WriteMode.Reference { "indirectly modify" } else { "modify" }
-            out.fatal = "Error: Cannot $action readonly property $field"
-        } else if !removing { out.fatal = "Error: Cannot create dynamic property $field" }
-        return .None
-    }
+    if !out.fatal.is_empty() { return .None }
+    if mode == WriteMode.NestedRemove && i < h.tables[id].fields.len() && h.cells[h.tables[id].entries[i].cell].value == Value.Undefined { return .None }
+    if !allow_write(h, id, i, mode, mut out) { return .None }
     if i == h.tables[id].fields.len() {
         if removing { return .None }
         let owner = h.tables[id].lineage[0].clone()
-        if h.tables[id].closure is .Some(_) {
-            out.fatal = "Error: Cannot create dynamic property Closure::$$$name"
+        if h.tables[id].closure is .Some(_) || h.tables[id].readonly_class {
+            out.fatal = "Error: Cannot create dynamic property ${display_class(owner)}::$$$name"
             return .None
         }
         h.tables[id].materialized = true

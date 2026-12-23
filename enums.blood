@@ -4,7 +4,7 @@ priv fn enum_declaration(code: Vec<Instruction>, at: u64, mut out: Output) -> st
     let owner = code[at].words[1]
     let backing = code[at+1].words[2]
     if !backing.is_empty() && backing != "int" && backing != "string" { return "Enum backing type must be int or string, $backing given" }
-    if code[at].words.len() > 4 { return "Enum $owner cannot include properties" }
+    if code[at].words.len() > 5 { return "Enum $owner cannot include properties" }
     for i in class_members(code, at, code[at].target) {
         let w = code[i].words
         if w[0] == "constant" && w[6] == "case" {
@@ -70,12 +70,15 @@ priv fn enum_cases(mut h: Heap, code: Vec<Instruction>, at: u64, key: str, listi
         h.tables[id].handle = number
         h.tables[id].lineage.push(owner.clone())
         h.tables[id].interfaces.push("UnitEnum")
+        h.tables[id].readonly_class = true
+        h.tables[id].readonly_fields.push(0)
         for base in bases(code, owner) {
             if code[base].words[3] == "interface" { h.tables[id].interfaces.push(code[base].words[1].clone()) }
         }
         add_field(mut h, id, Field { name: "name", owner: owner.clone(), access: "public", hint: "string" }, .Binary(std.bytes.of_str(w[2])))
         if !backing.is_empty() {
             h.tables[id].interfaces.push("BackedEnum")
+            h.tables[id].readonly_fields.push(1)
             add_field(mut h, id, Field { name: "value", owner: owner.clone(), access: "public", hint: backing.clone() }, move value)
         }
         let cell = create(mut h, .Object(id))

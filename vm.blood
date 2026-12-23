@@ -46,10 +46,6 @@ priv fn advance_iterator(mut h: Heap, words: Vec<str>, mut out: Output) -> bool 
     let by_ref = words[0] == "next_ref"
     let id = if h.cells[root].value is .Object(obj) {
         if h.tables[obj].closure is .Some(_) { return false }
-        if by_ref && inherits(h.tables[obj], "UnitEnum") {
-            out.fatal = "Error: Cannot acquire reference to readonly property ${h.tables[obj].lineage[0]}::$$name"
-            return false
-        }
         if inherits(h.tables[obj], "Traversable") || inherits(h.tables[obj], "Iterator") || inherits(h.tables[obj], "IteratorAggregate") {
             out.unsupported = true
             return false
@@ -67,6 +63,10 @@ priv fn advance_iterator(mut h: Heap, words: Vec<str>, mut out: Output) -> bool 
             let field = h.tables[id].fields[i]
             if field.access == "private" && scope_of(h) != field.owner { continue }
             if field.access == "protected" && !inherits(h.tables[id], scope_of(h)) { continue }
+            if by_ref && h.tables[id].readonly_fields.contains(i) {
+                out.fatal = "Error: Cannot acquire reference to readonly property ${display_class(field.owner)}::$$${field.name}"
+                return false
+            }
             Value.Binary(std.bytes.of_str(field.name))
         } else { h.tables[id].entries[i].key.clone() }
         assign(mut h, cursor, .Int(i.to_i64()+1))
@@ -129,11 +129,8 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, ins: Instruction, mut o
                 out.fatal = "Error: ${header[1]}(): Argument #${index+1}$label could not be passed by reference"
                 return
             }
-            let .Some(place) = destination(mut h, w[2], .Reference, mut out) else { return }
-            let cell = lookup(h, place)
-            take_reference(mut h, cell, mut out)
-            if !out.fatal.is_empty() { return }
-            h.cells[cell].owners += 1
+            let cell = reference_cell(mut h, w[2], mut out)
+            if cell == 0 { return }
             cell
         } else {
             let value = read_value(h, w[2], mut out)
@@ -299,8 +296,11 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
             } else { append_dense(mut h, packed, item) }
         }
     }
+    let resume = if call.words[0] == "construct" && call.words[1] == "__clone" && h.cells[locals[26]].value is .Object(id) {
+        Resume.Cloning(id)
+    } else { Resume.Store }
     let frame = Frame { vars: std.mem.take(mut h.vars), caller, target, scope: move scope, called: move called,
-        resume: .Store, argc, line: call.line, pending_base: h.pending.len() }
+        resume: move resume, argc, line: call.line, pending_base: h.pending.len() }
     h.frames.push(move frame)
     h.vars = move locals
 }
@@ -308,11 +308,8 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
 priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool, mut out: Output) -> u64 {
     let caller = h.frames[h.frames.len()-1].caller
     let result = if caller < code.len() && (code[caller].words[0] == "call_ref" || code[caller].words[0] == "callable_ref") && !src.is_empty() {
-        let .Some(place) = destination(mut h, src, .Reference, mut out) else { return caller }
-        let c = lookup(h, place)
-        take_reference(mut h, c, mut out)
-        if !out.fatal.is_empty() { return caller }
-        h.cells[c].owners += 1
+        let c = reference_cell(mut h, src, mut out)
+        if c == 0 { return caller }
         c
     } else {
         let value = if src.is_empty() { Value.Null } else { read_value(h, src, mut out) }
@@ -378,7 +375,10 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         let c = h.tables[id].entries[index].cell
         let text = h.cells[result].value.clone()
         out.line = frame.line
-        store_cell(mut h, c, text.clone(), mut out)
+        if allow_write(h, id, index, .Assign, mut out) {
+            store_cell(mut h, c, text.clone(), mut out)
+            if out.fatal.is_empty() { record_write(mut h, id, index) }
+        }
         if code[caller].words.len() == 4 && out.fatal.is_empty() {
             write_slot(mut h, code[caller].words[2], move text, mut out)
         }
@@ -418,6 +418,12 @@ priv fn interpret(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> bool 
     for index in 0..code.len() {
         let ins = code[index]
         if ins.words[0] == "function" { h.functions.push(index) }
+        if ins.words[0] == "declaration_error" || ins.words[0] == "modifier_error" {
+            out.parser_error = ins.words[0] == "modifier_error"
+            out.line = ins.line
+            out.fatal = "Fatal error: ${ins.words[1]}"
+            return true
+        }
         if ins.words[0] == "class" && (std.text.eq_ignore_ascii_case(ins.words[1], "UnitEnum") || std.text.eq_ignore_ascii_case(ins.words[1], "BackedEnum")) {
             out.line = ins.line
             out.fatal = "Fatal error: Cannot redeclare interface ${ins.words[1]}"

@@ -3,13 +3,13 @@ namespace php_blood
 priv struct Output {
     data: std.bytes.Bytes, errors: std.bytes.Bytes, inline_errors: bool, line: u64, unsupported: bool, fatal: str,
     uncaught: str, file: str, reporting: i64, suppression: u64, handling: bool, handlers: Vec<Callback>, exceptions: Vec<Callback>,
-    notices: Vec<Notice>, last: Option<Notice>, shutdown: Vec<u64>, shutdown_index: u64
+    notices: Vec<Notice>, last: Option<Notice>, shutdown: Vec<u64>, shutdown_index: u64, parser_error: bool
 }
 
 priv fn output(inline_errors: bool) -> Output {
     Output { data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1, unsupported: false, fatal: "",
         uncaught: "", file: "Standard input code", reporting: -1, suppression: 0, handling: false, handlers: [], exceptions: [], notices: [], last: .None,
-        shutdown: [], shutdown_index: 0 }
+        shutdown: [], shutdown_index: 0, parser_error: false }
 }
 
 priv fn diagnose(mut out: Output, message: str) {
@@ -94,7 +94,7 @@ priv fn variable(s: str) -> u64 {
 }
 
 @derive(Eq, Copy)
-priv enum WriteMode { Assign, Reference, Remove }
+priv enum WriteMode { Assign, Reference, Bind, Remove, Nested, NestedRemove }
 
 priv fn destination(mut h: Heap, path: str, mode: WriteMode, mut out: Output) -> Option<Place> {
     let removing = mode == WriteMode.Remove
@@ -115,7 +115,8 @@ priv fn destination(mut h: Heap, path: str, mode: WriteMode, mut out: Output) ->
         if parts[i].starts_with(".") {
             let .Object(obj) = h.cells[parent].value else { out.unsupported = true; return .Some(p) }
             let name = property_name(h, parts[i][1..].clone(), mut out)
-            let .Some(field) = property_write(mut h, obj, name, mode, mut out) else { return .None }
+            let access = if i+1 == parts.len() { mode } else if removing { WriteMode.NestedRemove } else { WriteMode.Nested }
+            let .Some(field) = property_write(mut h, obj, name, access, mut out) else { return .None }
             p = field
             continue
         }
@@ -273,12 +274,10 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         return
     }
     if op == "ref" {
-        let .Some(src) = destination(mut h, words[2], .Reference, mut out) else { assert !out.fatal.is_empty(); return }
-        let target = lookup(h, src)
-        take_reference(mut h, target, mut out)
-        if !out.fatal.is_empty() { return }
-        let .Some(p) = destination(mut h, path, .Reference, mut out) else { assert !out.fatal.is_empty(); return }
-        bind_reference(mut h, p, target, mut out)
+        let target = reference_cell(mut h, words[2], mut out)
+        if target == 0 { return }
+        if destination(mut h, path, .Bind, mut out) is .Some(p) { bind_reference(mut h, p, target, mut out) }
+        release(mut h, target)
         return
     }
     if op == "unset" {
@@ -453,7 +452,10 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         let checked = declared_value(mut h, v, field.hint, strict, mut out)
         if checked == Value.Undefined {
             out.fatal = "TypeError: Cannot assign ${given_type(h, v)} to property ${field.owner}::$$${field.name} of type ${field.hint}"
-        } else { store_cell(mut h, c, move checked, mut out) }
+        } else {
+            store_cell(mut h, c, move checked, mut out)
+            if out.fatal.is_empty() { record_write(mut h, table, index) }
+        }
     } else if op == "element" && h.cells[c].owners > 1 {
         let replacement = create(mut h, v.clone())
         bind(mut h, p, replacement)
@@ -518,7 +520,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         if result.fatal.starts_with("Fatal error:") {
             let message = result.fatal.clone()
             diagnose(mut result, message)
-            let trace = if result.last is .Some(n) && n.level == 256 {
+            let trace = if result.parser_error { "" } else if result.last is .Some(n) && n.level == 256 {
                 let arg = trace_string(std.bytes.of_str(n.text))
                 "Stack trace:\n#0 Standard input code(${n.line}): trigger_error($arg, 256)\n${numbered_trace(h, code, 1)}\n"
             } else { "Stack trace:\n${stack_trace(h, code)}\n" }

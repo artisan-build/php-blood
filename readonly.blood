@@ -1,0 +1,43 @@
+namespace php_blood
+
+// The permission belongs to the cloned object, including calls made by
+// __clone. Calling __clone directly does not grant another write.
+priv fn cloning(h: Heap, id: u64) -> bool {
+    for frame in h.frames { if frame.resume is .Cloning(obj) && obj == id { return true } }
+    false
+}
+
+priv fn record_write(mut h: Heap, id: u64, index: u64) {
+    if h.tables[id].readonly_fields.contains(index) && cloning(h, id) {
+        h.tables[id].clone_writes.push(index)
+    }
+}
+
+priv fn allow_write(h: Heap, id: u64, index: u64, mode: WriteMode, mut out: Output) -> bool {
+    let t = h.tables[id]
+    if !t.readonly_fields.contains(index) { return true }
+    let field = t.fields[index]
+    let name = "${display_class(field.owner)}::$$${field.name}"
+    let current = h.cells[t.entries[index].cell].value
+    if mode == WriteMode.Nested || mode == WriteMode.NestedRemove || mode == WriteMode.Reference || mode == WriteMode.Bind {
+        if current is .Object(_) {
+            if mode != WriteMode.Bind { return true }
+            out.fatal = "Error: Cannot assign by reference to overloaded object"
+            return false
+        }
+        out.fatal = "Error: Cannot indirectly modify readonly property $name"
+        return false
+    }
+    let action = if mode == WriteMode.Remove { "unset" } else { "modify" }
+    if current != Value.Undefined && (!cloning(h, id) || t.clone_writes.contains(index)) {
+        out.fatal = "Error: Cannot $action readonly property $name"
+        return false
+    }
+    let scope = scope_of(h)
+    if !t.lineage.contains(scope) {
+        let from = if scope.is_empty() { "global scope" } else { "scope $scope" }
+        out.fatal = "Error: Cannot $action protected(set) readonly property $name from $from"
+        return false
+    }
+    true
+}

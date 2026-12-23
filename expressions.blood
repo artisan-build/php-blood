@@ -240,7 +240,9 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     } else if accept(mut p, "new") {
         let class_line = row(p)
         let serial = p.anonymous
+        let readonly = accept(mut p, "readonly")
         let anonymous = accept(mut p, "class")
+        if readonly && !anonymous { fail std.Malformed { at: class_line } }
         let name = if anonymous { p.anonymous += 1; "" } else { identifier(mut p)? }
         let allocation = p.code.len()
         emit(mut p, line, ["new", dst.clone(), move name])
@@ -258,7 +260,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
             let loops = std.mem.take(mut p.loops)
             let temps = p.temps
             p.temps = 0
-            class_body(mut p, class_line, "class", owner)?
+            class_body(mut p, class_line, "class", owner, readonly)?
             patch_here(mut p, skip)
             p.temps = temps
             p.loops = move loops
