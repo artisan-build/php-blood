@@ -334,6 +334,8 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
         return
     }
     // PHP resolves the function before evaluating any argument expressions.
+    let begin = p.code.len()
+    let invalid = false
     if call[0] == "call" { emit(mut p, line, ["resolve", call[1].clone()]) }
     let spread = ""
     let named = false
@@ -346,11 +348,17 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
             named = true
             move name
         } else { "" }
-        if named && label.is_empty() {
+        if label.is_empty() && (named || (!spread.is_empty() && peek(p) != "...")) {
             let at = row(p)
             let message = if accept(mut p, "...") { "Cannot use argument unpacking after named arguments" }
+                else if !named { "Cannot use positional argument after argument unpacking" }
                 else { "Cannot use positional argument after named argument" }
-            emit(mut p, at, ["declaration_error", move message])
+            if !invalid {
+                // The malformed call never reaches function resolution.
+                while p.code.len() > begin { let _ = p.code.pop() catch { _ => fail std.Malformed { at } } }
+                emit(mut p, at, ["declaration_error", move message])
+                invalid = true
+            }
             let _ = expression(mut p)?
             if !accept(mut p, ",") { expect(mut p, ")")?; break }
             continue
@@ -377,7 +385,6 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
             if !accept(mut p, ",") { expect(mut p, ")")?; break }
             continue
         }
-        if !spread.is_empty() { fail std.Malformed { at: line } }
         let arg = expression(mut p)?
         let captured = temporary(mut p)
         if (call[0] == "callable" && call[1] != "call_user_func") || call[0] == "invoke" || call[0] == "construct" {
@@ -394,6 +401,7 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
         call.push(move captured)
         if !accept(mut p, ",") { expect(mut p, ")")?; break }
     }
+    if invalid { return }
     if !spread.is_empty() { call.push("...$spread") }
     if call[0] == "callable" && call.len() < 4 { fail std.Malformed { at: line } }
     if call[0] == "error_api" && (call[1] == "trigger_error" || call[1] == "user_error") && call.len() == 5 {

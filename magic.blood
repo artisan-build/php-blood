@@ -121,6 +121,30 @@ priv fn string_argument(mut h: Heap, code: Vec<Instruction>, pc: u64, target: u6
     pc
 }
 
+// Magic methods receive the original names in insertion order, without
+// binding them to the two formal parameters of __call or __callStatic.
+priv fn magic_arguments(mut h: Heap, w: Vec<str>, offset: u64, mut out: Output) -> Value {
+    let list = allocate(mut h)
+    for i in offset..w.len() {
+        if w[i].starts_with("...") {
+            let src = h.vars[variable(w[i][3..])]
+            let .Array(id) = h.cells[src].value else { assert false; return .Null }
+            for j in 0..h.tables[id].entries.len() {
+                let entry = h.tables[id].entries[j]
+                let key = entry.key.clone()
+                let value = h.cells[entry.cell].value.clone()
+                let c = create(mut h, move value)
+                if key is .Int(_) { append_dense(mut h, list, c) } else { insert(mut h, list, move key, c) }
+            }
+        } else {
+            let value = read_value(h, w[i], mut out)
+            let c = create(mut h, move value)
+            append_dense(mut h, list, c)
+        }
+    }
+    .Array(list)
+}
+
 priv fn missing_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let parts = w[1].split("::")
@@ -133,13 +157,8 @@ priv fn missing_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
     out.fatal = ""
     warn_call(mut h, code, pc, target, code[pc].line, mut out)
     if h.raised != 0 || !out.fatal.is_empty() { return pc+1 }
-    let list = allocate(mut h)
-    for j in 4..w.len() {
-        let v = h.cells[h.vars[variable(w[j])]].value.clone()
-        let c = create(mut h, move v)
-        insert(mut h, list, .Int((j-4).to_i64()), c)
-    }
-    let args: Vec<Value> = [.Binary(std.bytes.of_str(parts[parts.len()-1])), .Array(list)]
+    let list = magic_arguments(mut h, w, 4, mut out)
+    let args: Vec<Value> = [.Binary(std.bytes.of_str(parts[parts.len()-1])), move list]
     hook_frame(mut h, code, pc, target, receiver, owner, .Store, move args, mut out)
 }
 

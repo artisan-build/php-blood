@@ -7,6 +7,14 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    for target in ['$o->missing', 'A::missing', '$bound', '$static']:
+        diagnostics('magic argument keys '+target, ('''<?php
+            class A {
+                function __call($name,$args){var_dump($name,$args);}
+                static function __callStatic($name,$args){var_dump($name,$args);}
+            }
+            $o=new A; $bound=$o->missing(...); $static=A::missing(...);
+            '''+target+'(1,...[7=>2,"args"=>3],name:4);').encode())
     diagnostics('constructor parentheses bind after a dynamic class path', b'''<?php
         class Item {function __construct(public $v){}}
         class Factory {public static $kind=Item::class;public $name=Item::class;}
