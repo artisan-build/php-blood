@@ -488,14 +488,14 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
             if peek(p) != "(" { fail std.Malformed { at: line } }
             continue
         }
-        let name = if direct { "__invoke" } else { identifier(mut p)? }
+        let name = if direct { "" } else { identifier(mut p)? }
         if peek(p) != "(" { path = fetch_fields(mut p, line, "$path/.$name", false); continue }
         if !skips.is_empty() && p.tokens[p.cursor+1].text == "..." && p.tokens[p.cursor+2].text == ")" { fail std.Malformed { at: line } }
         let receiver = temporary(mut p)
         emit(mut p, line, ["copy", receiver.clone(), move path])
         path = temporary(mut p)
         let invoke = direct || std.text.eq_ignore_ascii_case(name, "__invoke")
-        arguments(mut p, line, [if invoke { "callable" } else { "invoke" }, if invoke { "__invoke" } else { move name }, path.clone(), move receiver])?
+        arguments(mut p, line, [if invoke { "callable" } else { "invoke" }, if invoke && !direct { "__invoke" } else { move name }, path.clone(), move receiver])?
     }
     if !skips.is_empty() && (peek(p) == "=" || peek(p) == "??=" || compound_operator(peek(p)) || peek(p) == "++" || peek(p) == "--") {
         emit(mut p, first, ["declaration_error", "Can't use nullsafe operator in write context"])

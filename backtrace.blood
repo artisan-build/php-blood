@@ -18,14 +18,16 @@ priv fn trace_argument(mut h: Heap, cell: u64, sensitive: bool) -> u64 {
 
 // Trace arguments snapshot the current parameter values, not their reference
 // cells. Objects keep their identity and nested arrays still separate on write.
-priv fn trace_args_array(mut h: Heap, code: Vec<Instruction>, index: u64) -> u64 {
+priv fn trace_args_array(mut h: Heap, code: Vec<Instruction>, index: u64, wrapper: bool) -> u64 {
     let args = allocate(mut h)
     let target = h.frames[index].target
     let header = code[target].words
     let params = (header.len()-4)/3
     let rest_sensitive = variadic(header) && sensitive_slot(code, target, params-1)
     for j in 0..h.frames[index].argc {
-        let c = argument_cell(h, code, index, j)
+        let c = if wrapper && j < params && !reference_parameter(header, j) {
+            caller_argument(h, code[h.frames[index].caller].words, h.frames[index], j)
+        } else { argument_cell(h, code, index, j) }
         let hidden = if j < params { sensitive_slot(code, target, j) } else { rest_sensitive }
         let copy = trace_argument(mut h, c, hidden)
         append_dense(mut h, args, copy)
@@ -93,10 +95,21 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let receiver = if index+1 == depth { h.vars[26] } else { h.frames[index+1].vars[26] }
         let row = trace_row(mut h, dst, line, name, scope, receiver, options)
         if (options & 2) == 0 {
-            let args = trace_args_array(mut h, code, index)
+            let args = trace_args_array(mut h, code, index, false)
             debug_item(mut h, row, "args", .Array(args))
         }
         if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
+        if caller < code.len() && h.frames[index].resume is .Store {
+            let closure = invoke_receiver(h, code[caller].words, h.frames[index].vars)
+            if closure != 0 {
+                let wrapper = trace_row(mut h, dst, at, "__invoke", "Closure", closure, options)
+                if (options & 2) == 0 {
+                    let args = trace_args_array(mut h, code, index, true)
+                    debug_item(mut h, wrapper, "args", .Array(args))
+                }
+                continue
+            }
+        }
         let values: Vec<Value> = []
         let outer = if mapping {
             let slot = variable(code[caller-1].words[1])
