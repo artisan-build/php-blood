@@ -154,6 +154,12 @@ priv fn resolve_method(h: Heap, code: Vec<Instruction>, receiver: Value, method:
     let parts = method.split("::")
     let owner = if parts.len() == 2 { class_name(h, code, parts[0]) }
         else if receiver is .Object(id) { h.tables[id].lineage[0].clone() } else { return binding(code.len()) }
+    if class_kind(code, owner) == "enum" {
+        let canonical = reflected_name(h, code, owner)
+        for name in enum_methods(code, canonical) {
+            if std.text.eq_ignore_ascii_case(name, parts[parts.len()-1]) { return enum_binding(code, canonical, name) }
+        }
+    }
     if parts.len() == 1 && reflector_kind(owner) {
         let b = binding(code.len())
         for name in internal_methods(owner) {
@@ -604,6 +610,11 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         call.words[0] = "bound_call"
     } else { call.words[0] = "callable" }
     let offset = argument_offset(call.words)
+    if !b.builtin.is_empty() && class_kind(code, b.scope) == "enum" {
+        let name = b.builtin[b.scope.len()+2..].clone()
+        invoke_enum(mut h, code, b.scope, name, w, offset, mut out)
+        return pc+1
+    }
     if !b.builtin.is_empty() && reflector_kind(b.scope) {
         if offset != 4 || w[w.len()-1].starts_with("...") { out.unsupported = true; return pc }
         call.words[0] = "invoke"

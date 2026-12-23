@@ -1147,6 +1147,12 @@ if __name__ == '__main__':
         foreach((new ReflectionClass('A'))->getProperties() as $p){$t=$p->getType();
             var_dump((string)$t,$t->allowsNull());
             if($t instanceof ReflectionUnionType)foreach($t->getTypes() as $arm)var_dump($arm,(string)$arm);}''')
+    compare_source('enum reflection coerces a named value but its closure uses caller strictness', b'''<?php
+        declare(strict_types=1);enum E:int{case A=3;}
+        $m=new ReflectionMethod(E::class,'from');$f=$m->getClosure();
+        var_dump($m->invokeArgs(null,['value'=>'3'])===$f(value:3));
+        try{$f('3');}catch(TypeError $e){echo $e;}
+        try{$m->invoke(null,'4');}catch(ValueError $e){echo $e;}''')
     compare_source('enum methods report internal prototypes and an enum declaring class', b'''<?php
         enum E:int{case A=1; function f(){}}
         foreach((new ReflectionClass(E::class))->getMethods() as $m){
