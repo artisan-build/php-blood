@@ -678,6 +678,14 @@ if __name__ == '__main__':
         var_dump($a==$b, $b===$a); $b->n=7; var_dump($a<=>$b,$b<=>$a);
         var_dump([$a]); var_dump($a<=>$b,$b<=>$a);
         unset($a->a); $a->a=5; unset($b); $c=new A; var_dump(spl_object_id($c),$a);''')
+    compare_source('override on an abstract constructor and promoted property', b'''<?php
+        abstract class A {public int $i; abstract function __construct(int $i);}
+        class B extends A {#[Override] function __construct(#[Override] public int $i){}}
+        var_dump((new B(42))->i);''')
+    compare_source('abstract trait requirement and inherited interface', b'''<?php
+        trait T {abstract function f();} interface I {public int $p {get;}}
+        class A implements I {use T; #[Override] function F(){return 2;} #[Override] public int $p=1;}
+        $a=new A; var_dump($a->f(),$a->p);''')
     compare_source('visibility turns final into an alias', b'''<?php
         trait T {function f(){echo 'T';}} class A {use T {f as public final;}}
         class B extends A {function f(){echo 'B';}} var_dump(get_class_methods('B')); (new B)->final();''')
@@ -717,6 +725,11 @@ if __name__ == '__main__':
     diagnostics('dynamic properties and numeric conversion', b'''<?php
         class A {} $a=new A; $a->x=1; var_dump($a->y, (int)$a, (float)$a, $a==1, $a<=>2);''')
     for name, body in {
+        'override concrete constructor': 'class A{function __construct(){}}class B extends A{#[Override]\nfunction __construct(){}}',
+        'override concrete trait': 'trait T{function f(){}}class A{use T;#[Override] function f(){}}',
+        'override private parent': 'class A{private function f(){}}trait T{#[Override]\nfunction f(){}}class B extends A{use T;}',
+        'override missing promoted field': 'class A{\nfunction __construct(#[Override] public int $x){}}',
+        'override anonymous field': 'interface I{} $a=new class implements I{\n#[Override] public $x;};',
         'final method case': 'class A{final function f(){}} class B extends A{} class C extends B{\nfunction F(){}}',
         'private final constructor': 'class A{final private function __construct(){}}class B extends A{function __construct(){}}',
         'final interface method': 'interface A{final function f();}',

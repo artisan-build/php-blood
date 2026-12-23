@@ -21,6 +21,39 @@ priv fn bases(code: Vec<Instruction>, name: str) -> Vec<u64> {
     pending
 }
 
+priv fn override_target(code: Vec<Instruction>, ancestors: Vec<u64>, attr: Vec<str>) -> bool {
+    let property = attr[0] == "property_override"
+    let name = attr[1]
+    for base in ancestors {
+        let header = code[base].words
+        let trait = header[3] == "trait"
+        if property && base != ancestors[0] && !trait {
+            for slot in field_slots(header) {
+                if header[slot] == name[1..] && header[slot+1] != "private" { return true }
+            }
+        }
+        for i in class_members(code, base, code[base].target) {
+            let w = code[i].words
+            if !property && (i == base || w[0] == "implements") && class_at(code, w[2]) == code.len() {
+                for method in internal_methods(w[2]) {
+                    if std.text.eq_ignore_ascii_case(name, method) { return true }
+                }
+            }
+            if base == ancestors[0] { continue }
+            if property {
+                if !trait && w[0] == "static_field" && w[2] == name && w[3] != "private" { return true }
+                continue
+            }
+            // A concrete constructor or a trait body supplies no contract.
+            if concrete(w[0]) {
+                if trait || std.text.eq_ignore_ascii_case(name, "__construct") { continue }
+            } else if w[0] != "abstract_method" && w[0] != "abstract_static" { continue }
+            if w[2] != "private" && std.text.eq_ignore_ascii_case(w[1], "${header[1]}::$name") { return true }
+        }
+    }
+    false
+}
+
 priv fn subtype(code: Vec<Instruction>, narrow: str, broad: str) -> bool {
     if broad.is_empty() || broad == "mixed" || std.text.eq_ignore_ascii_case(narrow, broad) { return true }
     if narrow.is_empty() { return false }
@@ -294,6 +327,14 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
     }
     for i in own {
         let w = code[i].words
+        if w[0] == "method_override" || w[0] == "property_override" {
+            if override_target(code, ancestors, w) { continue }
+            let label = if w[0] == "method_override" { "method" } else { "property" }
+            let suffix = if label == "method" { "()" } else { "" }
+            out.line = code[i].line
+            out.fatal = "Fatal error: ${display_class(owner)}::${w[1]}$suffix has #[\\Override] attribute, but no matching parent $label exists"
+            return
+        }
         if w[0] != "hook_override" { continue }
         let found = for base in ancestors {
             if base != at && hook_spec(code, base, w[1][1..], w[2]) { break true }

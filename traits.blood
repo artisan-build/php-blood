@@ -90,6 +90,8 @@ priv fn import_method(mut p: Parser, start: u64, end: u64, src: u64, name: str, 
     header[1] = move full
     if !access.is_empty() { header[2] = access.clone() }
     let line = p.code[src].line
+    let attr = if p.code[src-1].words[0] == "tentative_return" { src-2 } else { src-1 }
+    if p.code[attr].words[0] == "method_override" { emit(mut p, line, ["method_override", name.clone()]) }
     let method = p.code.len()
     emit(mut p, line, move header)
     jump(mut p, src+1)
@@ -194,6 +196,11 @@ priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
         }
         for j in class_members(p.code, src, p.code[src].target) {
             let op = p.code[j].words[0].clone()
+            if op == "property_override" {
+                let line = p.code[start].line
+                let field = p.code[j].words[1].clone()
+                emit(mut p, line, ["property_override", move field])
+            }
             if op == "hook" {
                 let header = p.code[j].words.clone()
                 let parts = header[1].split("::")
