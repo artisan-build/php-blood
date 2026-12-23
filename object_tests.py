@@ -733,6 +733,17 @@ if __name__ == '__main__':
         class A {private function f(){} protected function g(){} function h(){var_dump(get_class_methods($this));}}
         class B extends A {function i(){}} $b=new B;
         var_dump(method_exists(B::class,'f'),method_exists($b,'F'),get_class_methods($b)); $b->h();''')
+    diagnostics('failed arithmetic leaves a null dynamic property', b'''<?php
+        class T{} $t=new T;
+        try{$t->x += [];}catch(Throwable $e){echo $e->getMessage();}
+        var_dump($t,isset($t->x),property_exists($t,'x'));''')
+    diagnostics('dynamic permission survives inheritance and cloning', br'''<?php
+        #[\AllowDynamicProperties()] class A{} class B extends A{}
+        $b=new B; $b->x=1; $c=clone $b; $c->y=2;
+        $a=new #[AllowDynamicProperties] class{}; $a->x=1;
+        var_dump($b,$c,$a->x);''')
+    diagnostics('recreating a removed property warns again', b'''<?php
+        class A{} $a=new A; $a->x=1; unset($a->x); $a->x=2; var_dump($a);''')
     compare_source('declared and dynamic property existence without reading getters', b'''<?php
         class A {public int $x; public int $v {get{echo 'read';return 1;}} public static $s;}
         $a=new A; unset($a->x); $b=new stdClass; $b->x=null;
