@@ -32,7 +32,8 @@ priv fn property_members(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<Pro
     let result: Vec<PropertyInfo> = []
     let seen: Vec<str> = []
     let chain: Vec<u64> = []
-    let base = class_at(code, owner)
+    let parent = owner.clone()
+    let base = class_at(code, parent)
     while base < code.len() && !chain.contains(base) {
         chain.push(base)
         let header = code[base].words
@@ -65,7 +66,24 @@ priv fn property_members(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<Pro
             seen.push(w[2][1..].clone())
             result.push(property_info(code, i, 2))
         }
-        base = class_at(code, unalias(h, header[2]))
+        parent = unalias(h, header[2])
+        base = class_at(code, parent)
+    }
+    let builtin = exception_type(parent)
+    if !builtin.is_empty() {
+        let root = builtin.clone()
+        while root != "Exception" && root != "Error" { root = exception_parent(root) }
+        for name in ["message", "string", "code", "file", "line", "trace", "previous", "severity"] {
+            if seen.contains(name) || (name == "severity" && builtin != "ErrorException") { continue }
+            let field = throwable_field(root, name)
+            if field.access == "private" && owner != root { continue }
+            let initial = match name {
+                "line" => if root == "Error" { "" } else { "i0" },
+                "code" => "i0", "trace" => "[,]", "previous" => "n", "severity" => "i1", _ => "s",
+            }
+            let flags: i64 = if field.access == "private" { 4 } else { 2 }
+            result.push(PropertyInfo { field: move field, flags, initial, at: code.len(), hooked: false })
+        }
     }
     result
 }
@@ -84,7 +102,7 @@ priv fn property_declaration(h: Heap, code: Vec<Instruction>, owner: str, key: s
 }
 
 priv fn property_reflectors(mut h: Heap, code: Vec<Instruction>, owner: str, selector: Value, inspected: Value, mut out: Output) -> Value {
-    if class_at(code, owner) == code.len() && owner != "stdClass" { out.unsupported = true; return .Null }
+    if class_at(code, owner) == code.len() && owner != "stdClass" && exception_type(owner).is_empty() { out.unsupported = true; return .Null }
     if selector is .Int(mask) {
         let result = allocate(mut h)
         for entry in property_members(h, code, owner) {
@@ -152,7 +170,7 @@ priv fn property_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name:
         "isstatic" => .Bool((flags & 16) != 0), "isfinal" => .Bool((flags & 32) != 0), "isabstract" => .Bool((flags & 64) != 0),
         "isreadonly" => .Bool((flags & 128) != 0), "isvirtual" => .Bool((flags & 512) != 0),
         "isprotectedset" => .Bool((flags & 2048) != 0), "isprivateset" => .Bool((flags & 4096) != 0),
-        "isdynamic" => .Bool(p.at == code.len()), "isdefault" => .Bool(p.at != code.len()),
+        "isdynamic" => .Bool(p.field.owner.is_empty()), "isdefault" => .Bool(!p.field.owner.is_empty()),
         "ispromoted" => {
             let ctor = implementation(code, owner, "__construct")
             // A child can redeclare the field while inheriting the parameter.
