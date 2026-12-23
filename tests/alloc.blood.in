@@ -130,6 +130,17 @@ test "object casts preserve shared cells across live iteration" {
     }
 }
 
+test "unpacked arguments separate copies and release references" {
+    let code = compile_php("<?php function bump(&$$x,&...$$tail){++$$x;++$$tail[0];} $$a=[1,2]; $$b=$$a; bump(...$$a); echo $$a[0]+$$a[1];")?
+    provide { Allocator } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {

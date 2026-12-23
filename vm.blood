@@ -77,6 +77,53 @@ priv fn advance_iterator(mut h: Heap, words: Vec<str>, mut out: Output) -> bool 
     false
 }
 
+// Capture each spread before later argument expressions can mutate its source.
+priv fn spread_args(mut h: Heap, code: Vec<Instruction>, ins: Instruction, mut out: Output) {
+    let w = ins.words
+    let value = read_value(h, w[2], mut out)
+    let .Array(src) = value else {
+        if value is .Object(obj) {
+            if inherits(h.tables[obj], "Iterator") || inherits(h.tables[obj], "IteratorAggregate") { out.unsupported = true; return }
+        }
+        out.fatal = "TypeError: Only arrays and Traversables can be unpacked, ${given_type(h, value)} given"
+        return
+    }
+    let target = if w[3] == "call" { callback_at(h, code, w[4]) } else {
+        let receiver = h.cells[h.vars[variable(w[5])]].value
+        if w[3] == "callable" {
+            let b = resolve_callable(h, code, receiver, mut out)
+            if !b.magic.is_empty() { out.unsupported = true; return }
+            b.target
+        } else { lookup_method(h, code, receiver, w[4], w[3], mut out) }
+    }
+    if target >= code.len() { out.unsupported = true; return }
+    let .Array(dst) = h.cells[h.vars[variable(w[1])]].value else { assert false; return }
+    let header = code[target].words
+    let start = h.tables[dst].entries.len()
+    let count = live_count(h.tables[src]).to_u64()
+    let by_ref = for i in 0..count { if reference_parameter(header, ins.target+start+i) { break true } } else { false }
+    let id = if by_ref {
+        let .Some(place) = destination(mut h, w[2], false, mut out) else { out.unsupported = true; return }
+        let cell = lookup(h, place)
+        writable(mut h, cell)
+    } else { src }
+    for i in 0..h.tables[id].entries.len() {
+        let c = h.tables[id].entries[i].cell
+        if c == 0 { continue }
+        if !(h.tables[id].entries[i].key is .Int(_)) { out.unsupported = true; return }
+        let index = h.tables[dst].entries.len()
+        let arg = if reference_parameter(header, ins.target+index) {
+            h.cells[c].owners += 1
+            h.cells[c].reference = true
+            c
+        } else {
+            let item = h.cells[c].value.clone()
+            create(mut h, move item)
+        }
+        append_dense(mut h, dst, arg)
+    }
+}
+
 priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Instruction, target: u64, mut out: Output) {
     let header = code[target].words
     let locals = slots()
@@ -98,7 +145,15 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
         scope = header[1].split("::")[0].clone()
     }
     let params = (header.len()-4)/3
-    let argc = call.words.len()-offset
+    let fixed = call.words.len()-offset
+    let argc = fixed
+    let last = call.words[call.words.len()-1]
+    let spread = if fixed > 0 && last.starts_with("...") {
+        let .Array(id) = h.cells[h.vars[variable(last[3..])]].value else { assert false; return }
+        fixed -= 1
+        argc = fixed+h.tables[id].entries.len()
+        id
+    } else { 0 }
     let rest = variadic(header)
     let total = if rest && argc > params { argc } else { params }
     let packed = if rest { allocate(mut h) } else { 0 }
@@ -118,6 +173,10 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
             }
             let value = default_value(mut h, header[5+3*i], mut out)
             create(mut h, move value)
+        } else if i >= fixed {
+            let cell = h.tables[spread].entries[i-fixed].cell
+            if !tail { h.tables[spread].entries[i-fixed].cell = 0 }
+            cell
         } else {
             let slot = variable(call.words[i+offset])
             let cell = h.vars[slot]
@@ -144,11 +203,11 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
             // func_get_args still reads the captured arguments, not the packed array.
             let item = if header[pos].starts_with("&") { h.cells[c].owners += 1; c }
                 else { let value = h.cells[c].value.clone(); create(mut h, move value) }
-            insert(mut h, packed, .Int((i+1-params).to_i64()), item)
+            append_dense(mut h, packed, item)
         }
     }
     let frame = Frame { vars: std.mem.take(mut h.vars), caller, target, scope: move scope, called: move called,
-        resume: .Store, argc: call.words.len()-offset, line: call.line, pending_base: h.pending.len() }
+        resume: .Store, argc, line: call.line, pending_base: h.pending.len() }
     h.frames.push(move frame)
     h.vars = move locals
 }
@@ -339,7 +398,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 "function_exists" | "is_callable" | "strlen" | "strtolower" | "strtoupper" | "count" | "call_user_func" |
                 "class_exists" | "interface_exists" | "trait_exists" | "var_dump" | "print_r" | "is_numeric" | "is_object" |
                 "get_class" | "get_parent_class" | "get_called_class" | "spl_object_id" | "define" | "defined" | "constant" |
-                "range" | "str_repeat" | "error_reporting" | "trigger_error" | "set_error_handler" | "set_exception_handler" |
+                "range" | "array_fill" | "str_repeat" | "error_reporting" | "trigger_error" | "set_error_handler" | "set_exception_handler" |
                 "restore_error_handler" | "restore_exception_handler" | "register_shutdown_function" | "error_get_last" | "error_clear_last" => true,
                 _ => false,
             }
@@ -366,6 +425,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let value = first_class(mut h, code, ins.words, mut out)
             write_slot(mut h, ins.words[2], move value, mut out)
         } else if op == "dynamic_arg" { dynamic_argument(mut h, code, ins, mut out) }
+        else if op == "spread_args" { spread_args(mut h, code, ins, mut out) }
         else if op == "is_callable" {
             let v = read_value(h, ins.words[2], mut out)
             let valid = callable_value(h, code, v)
