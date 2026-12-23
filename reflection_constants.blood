@@ -8,6 +8,7 @@ priv fn constant_members(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<Ref
     let builtins: Vec<str> = match owner {
         "ReflectionClass" => ["IS_IMPLICIT_ABSTRACT", "IS_EXPLICIT_ABSTRACT", "IS_FINAL", "IS_READONLY", "SKIP_INITIALIZATION_ON_SERIALIZE", "SKIP_DESTRUCTOR"],
         "ReflectionClassConstant" => ["IS_PUBLIC", "IS_PROTECTED", "IS_PRIVATE", "IS_FINAL"],
+        "ReflectionMethod" => ["IS_STATIC", "IS_PUBLIC", "IS_PROTECTED", "IS_PRIVATE", "IS_ABSTRACT", "IS_FINAL"],
         _ => if spl_array(owner) { ["STD_PROP_LIST", "ARRAY_AS_PROPS"] } else { [] },
     }
     for key in builtins { members.push(ReflectedConstant { owner: owner.clone(), name: key.clone(), at: code.len(), flags: 1 }) }
@@ -60,16 +61,16 @@ priv fn constant_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name:
     .Null
 }
 
-priv fn reflected_constants(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, mut args: Vec<Value>, mut out: Output) -> Value {
-    let many = label.ends_with("s")
-    let metadata = label.starts_with("getReflection")
+priv fn reflection_selector(mut h: Heap, label: str, many: bool, mut args: Vec<Value>, mut out: Output) -> Value {
+    if label == "getConstructor" {
+        if !args.is_empty() { out.fatal = "ArgumentCountError: ReflectionClass::getConstructor() expects exactly 0 arguments, ${args.len()} given" }
+        return .Binary(std.bytes.of_str("__construct"))
+    }
     if args.len() > 1 || (!many && args.is_empty()) {
         let bound = if many { "at most" } else { "exactly" }
         out.fatal = "ArgumentCountError: ReflectionClass::$label() expects $bound 1 argument, ${args.len()} given"
         return .Null
     }
-    let mask: i64 = -1
-    let key = ""
     if !args.is_empty() && !(many && args[0] == Value.Null) {
         let hint = if many { "int" } else { "string" }
         let value = if args[0] == Value.Null && !h.strict {
@@ -81,9 +82,19 @@ priv fn reflected_constants(mut h: Heap, code: Vec<Instruction>, owner: str, lab
             out.fatal = "TypeError: ReflectionClass::$label(): Argument #1 $expected, ${given_type(h, args[0])} given"
             return .Null
         }
-        if value is .Int(n) { mask = n } else { key = binary_text(value) }
-        args[0] = move value
+        args[0] = value.clone()
+        return value
     }
+    .Int(-1)
+}
+
+priv fn reflected_constants(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, mut args: Vec<Value>, mut out: Output) -> Value {
+    let many = label.ends_with("s")
+    let metadata = label.starts_with("getReflection")
+    let selector = reflection_selector(mut h, label, many, mut args, mut out)
+    if !out.fatal.is_empty() { return .Null }
+    let mask = if selector is .Int(n) { n } else { 0 }
+    let key = binary_text(selector)
     let result = if many { allocate(mut h) } else { 0 }
     let found = Value.Undefined
     for member in constant_members(h, code, owner) {

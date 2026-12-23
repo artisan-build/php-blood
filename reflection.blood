@@ -9,11 +9,12 @@ priv fn reflector(mut h: Heap, kind: str, move name: Value, owner: str) -> Value
     let number = handle(mut h)
     h.tables[id].handle = number
     h.tables[id].lineage.push(kind.clone())
+    if kind == "ReflectionMethod" { h.tables[id].lineage.push("ReflectionFunctionAbstract") }
     h.tables[id].interfaces.push("Reflector")
     h.tables[id].interfaces.push("Stringable")
     let field = Field { name: "name", owner: kind.clone(), access: "public", hint: "string", setter: "", locked: false, hooks: no_hooks() }
     add_field(mut h, id, field.clone(), move name)
-    if kind == "ReflectionClassConstant" {
+    if kind != "ReflectionClass" {
         field.name = "class"
         add_field(mut h, id, move field, .Binary(std.bytes.of_str(owner)))
     }
@@ -152,10 +153,11 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
 }
 
 priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
-    let receiver = h.vars[variable(w[3])]
-    let .Object(id) = h.cells[receiver].value else { return false }
-    let kind = h.tables[id].lineage[0].clone()
-    if kind != "ReflectionClass" && kind != "ReflectionClassConstant" { return false }
+    let factory = std.text.eq_ignore_ascii_case(w[1], "ReflectionMethod::createFromMethodName")
+    let receiver = if factory { 0 } else { h.vars[variable(w[3])] }
+    let id = if factory { 0 } else if h.cells[receiver].value is .Object(obj) { obj } else { return false }
+    let kind = if factory { "ReflectionMethod" } else { h.tables[id].lineage[0].clone() }
+    if !reflector_kind(kind) { return false }
     let method = std.text.ascii_lower_str(w[1])
     let actual: Vec<Value> = []
     for i in 4..w.len() { actual.push(read_value(h, w[i], mut out)) }
@@ -171,12 +173,28 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
         "getstaticproperties" => "getStaticProperties", "getdefaultproperties" => "getDefaultProperties",
         "getstaticpropertyvalue" => "getStaticPropertyValue", "setstaticpropertyvalue" => "setStaticPropertyValue", _ => "",
     }
-    if member && method != "__construct" {
+    if factory {
+        label = "createFromMethodName"
+        result = method_from_name(mut h, code, mut actual, mut out)
+    } else if kind == "ReflectionMethod" {
+        if method == "__construct" { construct_method(mut h, code, id, mut actual, mut out) }
+        else if actual.is_empty() {
+            let owner = binary_text(detail(h, id, 1))
+            let name = binary_text(detail(h, id, 0))
+            label = "getPrototype"
+            let scope = h.tables[id].reflected_scope
+            result = method_metadata(mut h, code, owner, name, method, scope, mut out)
+        } else { out.unsupported = true }
+    } else if member && method != "__construct" {
         if w.len() != 4 { out.unsupported = true; return true }
         let owner = binary_text(detail(h, id, 1))
         let name = binary_text(detail(h, id, 0))
         label = "getValue"
         result = constant_metadata(mut h, code, owner, name, method, mut out)
+    } else if method == "getmethod" || method == "getmethods" || method == "getconstructor" {
+        label = if method == "getmethod" { "getMethod" } else if method == "getmethods" { "getMethods" } else { "getConstructor" }
+        let owner = binary_text(detail(h, id, 0))
+        result = reflected_methods(mut h, code, owner, label, mut actual, mut out)
     } else if !property.is_empty() {
         label = property.clone()
         let owner = binary_text(detail(h, id, 0))
