@@ -55,7 +55,8 @@ priv fn declaration_name(mut p: Parser, line: u64, kind: str, local: str) -> str
 }
 
 priv fn import_names(mut p: Parser) fails { std.Malformed } {
-    let outer = if peek(p) == "function" || peek(p) == "const" { take_token(mut p)? } else { "class" }
+    let outer = if std.text.eq_ignore_ascii_case(peek(p), "const") { p.cursor += 1; "const" }
+        else if accept(mut p, "function") { "function" } else { "class" }
     let prefix = ""
     let first = if peek(p) == "\\" { p.cursor+1 } else { p.cursor }
     if first+2 < p.tokens.len() && p.tokens[first+1].text == "\\" && p.tokens[first+2].text == "{" {
@@ -65,8 +66,8 @@ priv fn import_names(mut p: Parser) fails { std.Malformed } {
     loop {
         let line = row(p)
         let kind = outer.clone()
-        if !prefix.is_empty() && (peek(p) == "function" || peek(p) == "const") {
-            kind = take_token(mut p)?
+        if !prefix.is_empty() && (peek(p) == "function" || std.text.eq_ignore_ascii_case(peek(p), "const")) {
+            kind = std.text.ascii_lower_str(take_token(mut p)?)
             if outer != "class" { emit(mut p, line, ["parse_error", "syntax error, unexpected token \"$kind\", expecting \"}\""]) }
         }
         let absolute = peek(p) == "\\"

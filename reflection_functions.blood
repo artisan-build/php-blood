@@ -18,11 +18,8 @@ priv fn signature_metadata(mut h: Heap, code: Vec<Instruction>, target: u64, own
         "hasreturntype" => .Bool(!w[3].is_empty()),
         "getreturntype" => type_reflector(mut h, code, owner, w[3]),
         "getnumberofparameters" => .Int(((w.len()-4)/3).to_i64()),
-        "getnumberofrequiredparameters" => {
-            let count: i64 = 0
-            for i in 0..(w.len()-4)/3 { if w[5+i*3].is_empty() { count = (i+1).to_i64() } }
-            .Int(count)
-        },
+        "getnumberofrequiredparameters" => .Int(required_parameters(w).to_i64()),
+        "getparameters" => reflected_parameters(mut h, w, target, 0),
         _ => { out.unsupported = true; .Null },
     }
 }
@@ -85,6 +82,10 @@ priv fn function_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: 
         "innamespace" => .Bool(qualified),
         "getnamespacename" => if !qualified { .Binary([]) } else { .Binary(std.bytes.of_str(name[..name.len()-short.len()-1])) },
         "isclosure" => .Bool(cell != 0), "isanonymous" => .Bool(b.literal),
+        "getparameters" => {
+            if target == code.len() { out.unsupported = true; return .Null }
+            reflected_parameters(mut h, code[target].words, target, cell)
+        },
         "isstatic" => .Bool(b.unbound || (target < code.len() && code[target].words[0] == "static_method")),
         "getclosure" => {
             if cell != 0 { return h.cells[cell].value.clone() }

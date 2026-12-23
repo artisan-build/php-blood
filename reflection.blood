@@ -4,6 +4,10 @@ priv fn class_reflector(mut h: Heap, move name: Value) -> Value {
     reflector(mut h, "ReflectionClass", move name, "")
 }
 
+priv fn reflector_has_class(kind: str) -> bool {
+    kind == "ReflectionMethod" || kind == "ReflectionProperty" || kind == "ReflectionClassConstant"
+}
+
 priv fn reflector(mut h: Heap, kind: str, move name: Value, owner: str) -> Value {
     let id = allocate(mut h)
     let number = handle(mut h)
@@ -14,7 +18,7 @@ priv fn reflector(mut h: Heap, kind: str, move name: Value, owner: str) -> Value
     h.tables[id].interfaces.push("Stringable")
     let field = Field { name: "name", owner: kind.clone(), access: "public", hint: "string", setter: "", locked: false, hooks: no_hooks() }
     add_field(mut h, id, field.clone(), move name)
-    if kind != "ReflectionClass" && kind != "ReflectionFunction" {
+    if reflector_has_class(kind) {
         field.name = "class"
         add_field(mut h, id, move field, .Binary(std.bytes.of_str(owner)))
     }
@@ -191,6 +195,17 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
         else if declared_value(mut h, actual[0], "bool", h.strict, mut out) == Value.Undefined {
             out.fatal = "TypeError: $kind::setAccessible(): Argument #1 ($$accessible) must be of type bool, ${given_type(h, actual[0])} given"
         }
+    } else if kind == "ReflectionParameter" {
+        if method == "__construct" { construct_parameter(mut h, code, id, mut actual, mut out) }
+        else if actual.is_empty() {
+            label = match method {
+                "isdefaultvalueconstant" => "isDefaultValueConstant",
+                "getdefaultvalueconstantname" => "getDefaultValueConstantName",
+                _ => "getDefaultValue",
+            }
+            result = parameter_metadata(mut h, code, id, method, mut out)
+        }
+        else { out.unsupported = true }
     } else if kind == "ReflectionFunction" {
         if method == "__construct" { construct_function(mut h, code, id, mut actual, mut out) }
         else if actual.is_empty() { result = function_metadata(mut h, code, id, method, mut out) }

@@ -21,6 +21,33 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('reflection names constants before lookup or fallback', br'''<?php
+        namespace Lib {CONST MiXeD=4;}
+        namespace N {use CoNsT Lib\MiXeD;
+            class A {Const Key=2; function f($a=MiXeD,$b=self::Key,$c=Missing,$d=self::{'Key'}){}}
+            foreach((new \ReflectionMethod(A::class,'f'))->getParameters() as $p){
+                var_dump($p->getDefaultValueConstantName());
+                if($p->name!='c'){var_dump($p->getDefaultValue());}
+            }
+        }''')
+    compare_source('parameter names differ from offsets and function names ignore case', b'''<?php
+        function demo(&$x,...$rest){} class A {private function f($arg){}}
+        $p=new ReflectionParameter('DEMO',0);var_dump($p->name,$p->isPassedByReference());
+        foreach(['0','X','rest',-1] as $key){try{$p->__construct('demo',$key);}
+            catch(Throwable $e){echo $e->getMessage();}var_dump($p->name);}
+        $p->__construct([new A,'F'],'arg');var_dump($p->getDeclaringClass()->name,$p->getPosition());''')
+    compare_source('each reflected parameter keeps the closure alive', b'''<?php
+        $f=function(?int &$x=null,...$rest){};$weak=WeakReference::create($f);
+        $params=(new ReflectionFunction($f))->getParameters();unset($f);
+        var_dump($weak->get()!==null,$params[0]->getType()->getName(),
+            $params[0]->allowsNull(),$params[0]->getDefaultValue(),$params[0]->canBePassedByValue());
+        unset($params[0]);var_dump($weak->get()!==null,$params[1]->isOptional(),
+            $params[1]->isDefaultValueAvailable());unset($params);var_dump($weak->get()===null);''')
+    compare_source('method parameter defaults use the declaring class', b'''<?php
+        class A {const K=3; function f(array $a=[self::K]){}}
+        class B extends A {const K=5;}
+        $p=(new ReflectionMethod(B::class,'f'))->getParameters()[0];
+        $a=$p->getDefaultValue();$a[]=4;var_dump($p->getDefaultValue(),$p->getDeclaringClass()->name);''')
     compare_source('bound functions and builtins disagree about the receiver', b'''<?php
         class A {} function f() {} $a=new A;
         foreach ([f(...),strlen(...)] as $fn) {
