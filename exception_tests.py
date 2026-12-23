@@ -27,6 +27,15 @@ def transfers():
 
 
 if __name__ == '__main__':
+    for body in ['function f():?int {return;}', 'function f():mixed {return;}',
+                 'function f():void {return (NULL);}', 'function f():never {if(false){return 1;}}',
+                 'function f():void {yield 1;return 3;}', 'class A{function f():never{}} (new A)->f();',
+                 '$f=fn():never=>1; $f();']:
+        diagnostics(body, ('<?php echo "before";\n'+body).encode(), 255)
+    compare_source('nested returns have independent contracts', b'''<?php
+        function f():void {$g=fn()=>1; echo $g(); return;}
+        function stop():never {throw new Error('x');}
+        f(); try {stop();} catch(Error $e){echo $e->getMessage();}''', b'1x')
     for op, (arg, status) in product(['exit', 'die'], [
         ('', 0), ('-1', 255), ('257', 1), ('status: 7', 7), ('true', 1), ('null', 0),
         ('1.5', 1), ('"12"', 0), ('"a".chr(0)."b"', 0), ('[]', 255), ('1,2', 255),
