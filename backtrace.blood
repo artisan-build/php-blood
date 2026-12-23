@@ -1,25 +1,43 @@
 namespace php_blood
 
+priv fn sensitive_slot(code: Vec<Instruction>, target: u64, slot: u64) -> bool {
+    let end = code[target].target
+    if end > target+1 && code[end-1].words[0] == "generator" { end -= 1 }
+    if end > target+1 && code[end-1].words[0] == "parameter_lines" { end -= 1 }
+    end > target+1 && code[end-1].words[0] == "sensitive" && code[end-1].words.contains("$slot")
+}
+
+priv fn trace_argument(mut h: Heap, cell: u64, sensitive: bool) -> u64 {
+    let value = if cell == 0 { Value.Null } else { h.cells[cell].value.clone() }
+    if sensitive {
+        let wrapper = sensitive_value(mut h, move value)
+        return create(mut h, move wrapper)
+    }
+    create(mut h, move value)
+}
+
 // Trace arguments snapshot the current parameter values, not their reference
 // cells. Objects keep their identity and nested arrays still separate on write.
 priv fn trace_args_array(mut h: Heap, code: Vec<Instruction>, index: u64) -> u64 {
     let args = allocate(mut h)
+    let target = h.frames[index].target
+    let header = code[target].words
+    let params = (header.len()-4)/3
+    let rest_sensitive = variadic(header) && sensitive_slot(code, target, params-1)
     for j in 0..h.frames[index].argc {
         let c = argument_cell(h, code, index, j)
-        let value = if c == 0 { Value.Null } else { h.cells[c].value.clone() }
-        let copy = create(mut h, move value)
+        let hidden = if j < params { sensitive_slot(code, target, j) } else { rest_sensitive }
+        let copy = trace_argument(mut h, c, hidden)
         append_dense(mut h, args, copy)
     }
-    let header = code[h.frames[index].target].words
     if variadic(header) {
-        let slot = (header.len()-4)/3-1
+        let slot = params-1
         let c = if index+1 == h.frames.len() { h.vars[slot] } else { h.frames[index+1].vars[slot] }
         if h.cells[c].value is .Array(rest) {
             for j in 0..h.tables[rest].entries.len() {
                 let entry = h.tables[rest].entries[j].clone()
                 if entry.cell == 0 || !(entry.key is .Binary(_)) { continue }
-                let value = h.cells[entry.cell].value.clone()
-                let item = create(mut h, move value)
+                let item = trace_argument(mut h, entry.cell, rest_sensitive)
                 insert(mut h, args, entry.key.clone(), item)
             }
         }

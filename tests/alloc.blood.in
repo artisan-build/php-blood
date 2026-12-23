@@ -625,6 +625,17 @@ test "export releases earlier getter results when the next getter throws" {
     }
 }
 
+test "sensitive trace wrappers retain nested values until release" {
+    let code = compile_php("<?php function f(#[SensitiveParameter] ...$$xs){return debug_backtrace();} $$t=f(new stdClass,[5]);$$v=$$t[0]['args'][1];unset($$t);echo $$v->getValue()[0];")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "trace snapshots release closure views and captured arguments" {
     let code = compile_php("<?php function f($$cb,$$o){$$e=new Exception;$$s=print_r($$e->getTrace(),true);return $$e;} $$e=f(fn()=>42,new stdClass);echo count($$e->getTrace())+4;")?
     provide { Allocator, LibMath } {
