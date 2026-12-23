@@ -1,0 +1,108 @@
+namespace php_blood
+
+priv fn byte_search(op: str) -> bool {
+    match op {
+        "strstr" | "stristr" | "strchr" | "strrchr" => true,
+        "str_contains" | "str_starts_with" | "str_ends_with" | "strpos" | "stripos" | "strrpos" | "strripos" | "substr_count" => true,
+        _ => false,
+    }
+}
+
+priv fn search_byte(b: u8, fold: bool) -> u8 {
+    if fold && b >= 'A' && b <= 'Z' { b+32 } else { b }
+}
+
+priv fn byte_window(bytes: Vec<u8>, start: u64, stop: u64) -> Value {
+    let result: Vec<u8> = []
+    result.reserve(stop-start)
+    for i in start..stop { result.push(bytes[i]) }
+    .Binary(move result)
+}
+
+priv fn match_part(text: Vec<u8>, at: u64, before: bool) -> Value {
+    if before { byte_window(text, 0, at) } else { byte_window(text, at, text.len()) }
+}
+
+priv fn search_bytes(op: str, args: Vec<Value>, mut out: Output) -> Value {
+    let .Binary(text) = args[0] else { assert false; return .Null }
+    let .Binary(pattern) = args[1] else { assert false; return .Null }
+    if op == "str_starts_with" || op == "str_ends_with" {
+        if pattern.len() > text.len() { return .Bool(false) }
+        let base = if op == "str_starts_with" { 0 } else { text.len()-pattern.len() }
+        for i in 0..pattern.len() { if text[base+i] != pattern[i] { return .Bool(false) } }
+        return .Bool(true)
+    }
+    let before = args.len() == 3 && args[2] == Value.Bool(true)
+    if op == "strrchr" {
+        // PHP reads the terminating NUL when the needle is empty.
+        let needle: u8 = if pattern.is_empty() { 0 } else { pattern[0] }
+        let i = text.len()
+        while i > 0 {
+            i -= 1
+            if text[i] == needle { return match_part(text, i, before) }
+        }
+        return .Bool(false)
+    }
+    let part = op == "strstr" || op == "strchr" || op == "stristr"
+    let count = op == "substr_count"
+    let reverse = op == "strrpos" || op == "strripos"
+    let fold = op == "stripos" || op == "strripos" || op == "stristr"
+    if count && pattern.is_empty() {
+        out.fatal = "ValueError: substr_count(): Argument #2 ($$needle) must not be empty"
+        return .Null
+    }
+    let size = text.len().to_i64()
+    let offset: i64 = 0
+    if args.len() > 2 && args[2] is .Int(n) { offset = n }
+    if offset < -size || offset > size {
+        out.fatal = "ValueError: $op(): Argument #3 ($$offset) must be contained in argument #1 ($$haystack)"
+        return .Null
+    }
+    let start = if offset < 0 { size+offset } else { offset }
+    let stop = size
+    if args.len() > 3 && args[3] is .Int(n) {
+        if n < start-size || n > size-start {
+            out.fatal = "ValueError: substr_count(): Argument #4 ($$length) must be contained in argument #1 ($$haystack)"
+            return .Null
+        }
+        stop = if n < 0 { size+n } else { start+n }
+    }
+    // A negative reverse offset limits the start of a match, not its end.
+    if reverse && offset < 0 {
+        if pattern.len().to_i64() < size-start { stop = start+pattern.len().to_i64() }
+        start = 0
+    }
+    if pattern.is_empty() {
+        if op == "str_contains" { return .Bool(true) }
+        if part { return match_part(text, 0, before) }
+        return .Int(if reverse { stop } else { start })
+    }
+    // PHP 8.5.7 on x86-64 compares a signed single-byte needle to unsigned folded bytes.
+    if op == "strripos" && pattern.len() == 1 && pattern[0] >= 128 { return .Bool(false) }
+    let result = if count { Value.Int(0) } else { Value.Bool(false) }
+    if pattern.len() > (stop-start).to_u64() { return result }
+    // Prefix lengths keep repeated partial matches linear even for binary input.
+    let prefix: Vec<u64> = [0]
+    let matched: u64 = 0
+    for i in 1..pattern.len() {
+        let b = search_byte(pattern[i], fold)
+        while matched > 0 && b != search_byte(pattern[matched], fold) { matched = prefix[matched-1] }
+        if b == search_byte(pattern[matched], fold) { matched += 1 }
+        prefix.push(matched)
+    }
+    matched = 0
+    let hits: i64 = 0
+    for i in start.to_u64()..stop.to_u64() {
+        let b = search_byte(text[i], fold)
+        while matched > 0 && b != search_byte(pattern[matched], fold) { matched = prefix[matched-1] }
+        if b == search_byte(pattern[matched], fold) { matched += 1 }
+        if matched != pattern.len() { continue }
+        if count { hits += 1; matched = 0; continue }
+        if op == "str_contains" { return .Bool(true) }
+        if part { return match_part(text, i+1-matched, before) }
+        result = .Int((i+1-matched).to_i64())
+        if !reverse { break }
+        matched = prefix[matched-1]
+    }
+    if count { .Int(hits) } else { result }
+}
