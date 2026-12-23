@@ -184,7 +184,9 @@ priv fn display_object(h: Heap, id: u64, properties: u64, indent: str, mut seen:
     if verbose {
         let count: u64 = if obj.weak_target is .Some(_) { 1 } else { 0 }
         if dormant(obj) || obj.proxy { out.push_str(if obj.proxy { "lazy proxy " } else { "lazy ghost " }) }
-        if !pending { for e in t.entries { if h.cells[e.cell].value != Value.Undefined { count += 1 } } }
+        for i in 0..t.entries.len() {
+            if (!pending || !lazy_slot(t, i)) && h.cells[t.entries[i].cell].value != Value.Undefined { count += 1 }
+        }
         out.push_str("object($label)#${obj.handle} ($count) {\n")
     } else { out.push_str("$indent(\n") }
     if obj.weak_target is .Some(target) {
@@ -205,7 +207,7 @@ priv fn display_object(h: Heap, id: u64, properties: u64, indent: str, mut seen:
         let c = t.entries[i].cell
         if c == 0 { continue }
         let v = h.cells[c].value
-        let undefined = pending || v == Value.Undefined
+        let undefined = (pending && lazy_slot(t, i)) || v == Value.Undefined
         let quote = if verbose { "\"" } else { "" }
         if id == view {
             let f = displayed_field(t.fields[i])
