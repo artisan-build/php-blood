@@ -336,12 +336,19 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
                     if !error.is_empty() { out.fatal = "Fatal error: $error"; return }
                 }
             }
-            if base != at && !from_trait && (concrete(w[0]) || w[0] == "abstract_method" || w[0] == "abstract_static") && w[2] != "private" {
+            if base != at && !from_trait && (concrete(w[0]) || w[0] == "abstract_method" || w[0] == "abstract_static") {
+                let sealed = concrete(w[0]) && final_method(code, i)
+                if w[2] == "private" && !(sealed && std.text.eq_ignore_ascii_case(w[1], "$origin::__construct")) { continue }
                 let full = "$owner::${w[1].split("::")[1]}"
                 for j in own {
                     let impl = code[j].words
                     if !concrete(impl[0]) && impl[0] != "abstract_method" && impl[0] != "abstract_static" { continue }
                     if !std.text.eq_ignore_ascii_case(impl[1], full) { continue }
+                    if sealed {
+                        out.line = code[j].line
+                        out.fatal = "Fatal error: Cannot override final method $origin::${impl[1].split("::")[1]}()"
+                        return
+                    }
                     let error = contract_error(code, w, impl, origin, false)
                     if !error.is_empty() { out.line = code[j].line; out.fatal = "Fatal error: $error"; return }
                 }

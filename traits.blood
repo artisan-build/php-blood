@@ -23,8 +23,10 @@ priv fn trait_use(mut p: Parser, owner: str) fails { std.Malformed } {
         } else {
             expect(mut p, "as")?
             let access = if peek(p) == "public" || peek(p) == "protected" || peek(p) == "private" { take_token(mut p)? } else { "" }
-            let alias = if !access.is_empty() && peek(p) == ";" { "" } else { identifier(mut p)? }
-            emit(mut p, line, ["alias", move origin, move name, move alias, move access])
+            // After a visibility modifier, `final` is the alias itself.
+            let seal = access.is_empty() && accept(mut p, "final")
+            let alias = if (seal || !access.is_empty()) && peek(p) == ";" { "" } else { identifier(mut p)? }
+            emit(mut p, line, ["alias", move origin, move name, move alias, move access, if seal { "final" } else { "" }])
         }
         expect(mut p, ";")?
     }
@@ -51,9 +53,24 @@ priv fn class_members(code: Vec<Instruction>, start: u64, end: u64) -> Vec<u64> 
     members
 }
 
+// Keep the flag outside the positional argument header and the executable body.
+priv fn mark_final(mut p: Parser, method: u64, line: u64, warn: bool) {
+    let name = p.code[method].words[1].clone()
+    emit(mut p, line, ["final_method"])
+    if warn && p.code[method].words[2] == "private" && !std.text.eq_ignore_ascii_case(name.split("::")[1], "__construct") {
+        emit(mut p, line, ["compile_warning", "Warning: Private methods cannot be final as they are never overridden by other classes"])
+    }
+}
+
+priv fn final_method(code: Vec<Instruction>, method: u64) -> bool {
+    // Imported methods consist of a header and a jump to the trait body.
+    let after = if code[method].target == 0 { method+2 } else { code[method].target }
+    after < code.len() && code[after].words[0] == "final_method"
+}
+
 // The consuming class owns the call frame. The body stays at its original
 // address so branches and lexical magic constants survive aliasing.
-priv fn import_method(mut p: Parser, start: u64, end: u64, src: u64, name: str, access: str) {
+priv fn import_method(mut p: Parser, start: u64, end: u64, src: u64, name: str, access: str, seal: bool) {
     if p.code[start].words[3] == "enum" {
         if std.text.eq_ignore_ascii_case(name, "cases") { return }
         if !p.code[start+1].words[2].is_empty() && (std.text.eq_ignore_ascii_case(name, "from") || std.text.eq_ignore_ascii_case(name, "tryFrom")) { return }
@@ -73,8 +90,13 @@ priv fn import_method(mut p: Parser, start: u64, end: u64, src: u64, name: str, 
     header[1] = move full
     if !access.is_empty() { header[2] = access.clone() }
     let line = p.code[src].line
+    let method = p.code.len()
     emit(mut p, line, move header)
     jump(mut p, src+1)
+    if seal || final_method(p.code, src) {
+        let owner_line = p.code[start].line
+        mark_final(mut p, method, owner_line, seal)
+    }
 }
 
 priv fn adaptation_error(code: Vec<Instruction>, start: u64, rule: Vec<str>) -> str {
@@ -210,6 +232,7 @@ priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
             if !concrete(op) { continue }
             let name = p.code[j].words[1].split("::")[1].clone()
             let access = ""
+            let seal = false
             let excluded = false
             for k in members {
                 if p.code[k].words[0] != "exclude" && p.code[k].words[0] != "alias" { continue }
@@ -217,10 +240,10 @@ priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
                 if !rule[1].is_empty() && !std.text.eq_ignore_ascii_case(origin, rule[1]) { continue }
                 if !std.text.eq_ignore_ascii_case(name, rule[2]) { continue }
                 if rule[0] == "exclude" { excluded = true }
-                else if rule[3].is_empty() { access = rule[4].clone() }
-                else { import_method(mut p, start, end, j, rule[3], rule[4]) }
+                else if rule[3].is_empty() { access = rule[4].clone(); seal = rule[5] == "final" }
+                else { import_method(mut p, start, end, j, rule[3], rule[4], rule[5] == "final") }
             }
-            if !excluded { import_method(mut p, start, end, j, name, access) }
+            if !excluded { import_method(mut p, start, end, j, name, access, seal) }
         }
     }
 }
