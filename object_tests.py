@@ -7,6 +7,10 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    diagnostics('sleep selects the runtime private slot and truncates warning names at NUL', br'''<?php
+        class A {private $x=1; function __sleep(){return ['x',"\0B\0x"];}}
+        class B extends A {private $x=2;}
+        echo serialize(new B);''', 0)
     compare_source('nested serializer can detach the array being visited', b'''<?php
         class A {function __serialize(){global $a; unset($a->b); echo 'once'; return [$this];}}
         $a=new stdClass; $o=new A; $a->b=[$o,2,$o]; echo serialize($a); var_dump($a);''')
