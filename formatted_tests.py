@@ -89,7 +89,9 @@ if __name__ == '__main__':
         raise SystemExit(1)
     if not directory:
         extensions = {
-            'standard': ['strings/substr', 'strings/strrchr_variation1', 'strings/strrchr_variation12',
+            'standard': ['array/array_count_values2', 'array/array_flip', 'array/array_flip_variation2',
+                         'array/array_flip_variation3',
+                         'strings/substr', 'strings/strrchr_variation1', 'strings/strrchr_variation12',
                          'strings/implode_basic', 'strings/join_variation3', 'strings/join_variation4',
                          'strings/join_variation5', 'strings/join_variation6',
                          'strings/chop_basic', 'strings/chop_variation3', 'strings/chop_variation4',

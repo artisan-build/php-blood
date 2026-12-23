@@ -20,6 +20,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     audit(h)
 }
 
+test "key conversion releases replaced arrays and abandoned keys" {
+    let code = compile_php("<?php class K{function __toString(){return '1';}} class Bad{function __toString(){throw new Exception;}} $$a=array_combine([new K,1],[[4],[5]]); try{array_fill_keys([new K,new Bad],$$a);}catch(Exception $$e){echo $$a[1][0];}")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "jumps release iterators and install catch handlers at the destination" {
     let code = compile_php("<?php foreach([new stdClass] as $$a){goto x;} try{x:throw new Exception;}catch(Exception $$e){goto y;}finally{echo 5;} y:")?
     provide { Allocator, LibMath } {

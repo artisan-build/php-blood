@@ -176,6 +176,12 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    for call in ['array_combine([1],[])', 'array_combine([],3)', 'array_fill_keys(1,2)',
+                 'array_count_values(1)', 'array_flip()', 'array_combine([new stdClass],[1])']:
+        diagnostics(call, ('<?php '+call+';').encode(), 255)
+    diagnostics('only combine and fill stringify array keys', b'''<?php
+        $a=[true,false,1.5,null,[]]; var_dump(array_flip($a),array_count_values($a),
+            array_combine($a,[1,2,3,4,5]),array_fill_keys($a,6));''')
     for source in [b'<?php ?>\n\n<?php declare(strict_types=1);', b'<?php declare(strict_types=true);',
                    b'<?php declare(strict_types="1");', b'<?php if(true): ?>unfinished',
                    b'<?php while(false):', b'<?php declare(strict_types=1);declare(strict_types=0);function f(int $a){}f("1");']:
