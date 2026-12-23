@@ -181,6 +181,23 @@ def lifetime():
 
 
 def magic():
+    for strict, result, clone in product([0, 1], ['7', "'7'", "'bad'", 'null'], ['', '$o=clone $o;']):
+        compare_source(f'unset getter {strict} {result} {clone}', f'''<?php declare(strict_types={strict});
+            class T{{public int $x;function __get($n){{echo 'G';return {result};}}
+                function __isset($n){{echo 'I';return true;}} function __unset($n){{echo 'U';}}}}
+            class B extends T{{}} $o=new B;
+            try{{var_dump($o->x);}}catch(Error $e){{echo $e->getMessage();}}
+            unset($o->x);{clone}unset($o->x);var_dump(isset($o->x));
+            try{{var_dump($o->x);}}catch(Error $e){{echo $e->getMessage();}}
+            $o->x=1;var_dump($o->x);'''.encode())
+    compare_source('property coercion keeps the source and prefers an exact match', b'''<?php
+        class S{function __toString(){echo 'C';return '42';}}
+        class T{public string $x;public S|string $y;} $o=new T;$s=new S;
+        var_dump($o->x=$s,$o->x,$s instanceof S);$o->y=$s;var_dump($o->y===$s);''')
+    compare_source('throwing string conversion leaves the old value intact', b'''<?php
+        class S{function __toString(){throw new Exception('stop');}}
+        class T{public string $x='old';} $o=new T;try{$o->x=new S;}catch(Exception $e){echo $e->getMessage();}
+        var_dump($o->x);''')
     compare_source('property overloading and visibility', b'''<?php
         class Box {
             private $hidden=3; private array $items=[];

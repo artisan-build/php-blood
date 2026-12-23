@@ -344,6 +344,17 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         release(mut h, local)
     }
     h.vars = move frame.vars
+    if frame.resume is .Property { guard: _, check } && check is .Some(field) {
+        let value = h.cells[result].value.clone()
+        let checked = declared_value(mut h, value, field.hint, strict, mut out)
+        if checked == Value.Undefined {
+            out.line = frame.line
+            out.fatal = "TypeError: Value of type ${given_type(h, value)} returned from ${frame.scope}::__get() must be compatible with unset ${property_label(field)}"
+            release(mut h, result)
+            return caller
+        }
+        assign(mut h, result, move checked)
+    }
     if frame.resume is .Warning(notice) {
         out.handling = false
         if h.cells[result].value == Value.Bool(false) { fallback(mut out, notice) }
@@ -357,6 +368,19 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     }
     if frame.resume is .Shutdown { release(mut h, result); return caller }
     if frame.resume is .Destructor(root) { h.raised = root; release(mut h, result); return caller }
+    if frame.resume is .StringWrite { root, index } {
+        let .Object(id) = h.cells[root].value else { assert false; return caller }
+        let c = h.tables[id].entries[index].cell
+        let text = h.cells[result].value.clone()
+        out.line = frame.line
+        store_cell(mut h, c, text.clone(), mut out)
+        if code[caller].words.len() == 4 && out.fatal.is_empty() {
+            write_slot(mut h, code[caller].words[2], move text, mut out)
+        }
+        release(mut h, result)
+        release(mut h, root)
+        return caller+1
+    }
     if frame.resume is .Argument(slot) {
         bind(mut h, .Var(slot), result)
         release(mut h, result)

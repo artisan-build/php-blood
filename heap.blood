@@ -7,7 +7,7 @@ priv enum Value {
 
 @derive(Copy)
 priv struct SourceProperty { table: u64, index: u64 }
-priv struct Cell { owners: u64, value: Value, reference: bool, sources: Vec<SourceProperty> }
+priv struct Cell { owners: u64, value: Value, reference: bool, was_unset: bool, sources: Vec<SourceProperty> }
 priv struct Entry { key: Value, cell: u64 }
 priv struct Table {
     owners: u64, next: i64, packed_capacity: i64, entries: Vec<Entry>,
@@ -16,7 +16,8 @@ priv struct Table {
 }
 priv enum Resume {
     Warning(Notice), Handled { index: u64, root: u64 }, Shutdown,
-    Store, Destructor(u64), Debug, Property(str), Argument(u64), Compare { left: bool, bytes: Vec<u8> }
+    StringWrite { root: u64, index: u64 },
+    Store, Destructor(u64), Debug, Property { guard: str, check: Option<Field> }, Argument(u64), Compare { left: bool, bytes: Vec<u8> }
 }
 priv struct Frame {
     vars: Vec<u64>, caller: u64, target: u64, scope: str, called: str,
@@ -37,7 +38,7 @@ priv fn slots() -> Vec<u64> {
 
 // Slot zero is reserved for an unbound name or a deleted entry.
 priv fn fresh() -> Heap {
-    Heap { vars: slots(), frames: [], cells: [Cell { owners: 0, value: .Undefined, reference: false, sources: [] }], tables: [], handles: [], next_handle: 1, strict: false, pending: [], regions: [], raised: 0, callbacks: [], statics: [], constants: [], functions: [] }
+    Heap { vars: slots(), frames: [], cells: [Cell { owners: 0, value: .Undefined, reference: false, was_unset: false, sources: [] }], tables: [], handles: [], next_handle: 1, strict: false, pending: [], regions: [], raised: 0, callbacks: [], statics: [], constants: [], functions: [] }
 }
 
 priv fn allocate(mut h: Heap) -> u64 {
@@ -54,7 +55,7 @@ priv fn retain(mut h: Heap, v: Value) {
 priv fn create(mut h: Heap, move v: Value) -> u64 {
     retain(mut h, v)
     let id = h.cells.len()
-    h.cells.push(Cell { owners: 1, value: move v, reference: false, sources: [] })
+    h.cells.push(Cell { owners: 1, value: move v, reference: false, was_unset: false, sources: [] })
     id
 }
 
@@ -103,6 +104,7 @@ priv fn assign(mut h: Heap, cell: u64, move v: Value) {
     assert cell != 0
     retain(mut h, v)
     let old = h.cells[cell].value.clone()
+    h.cells[cell].was_unset = false
     h.cells[cell].value = move v
     drop_value(mut h, old)
 }
@@ -132,7 +134,9 @@ priv fn duplicate(mut h: Heap, id: u64) -> u64 {
             c
         } else {
             let v = h.cells[c].value.clone()
-            create(mut h, move v)
+            let copy = create(mut h, move v)
+            h.cells[copy].was_unset = h.cells[c].was_unset
+            copy
         }
         h.tables[dst].entries.push(Entry { key: move k, cell: target })
     }
