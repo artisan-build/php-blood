@@ -38,6 +38,29 @@ priv fn in_hook(h: Heap, id: u64, index: u64) -> bool {
     slot == index && h.cells[h.vars[26]].value == Value.Object(id)
 }
 
+// A reference argument and an explicit =& both need the getter to run
+// before PHP decides whether its result can be bound to the destination.
+priv fn property_reference(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, path: str, mut out: Output) -> u64 {
+    let parts = path.split("/.")
+    if parts.len() == 2 && !parts[1].contains("/") && !parts[0].contains("/") {
+        let obj = read_value(h, parts[0], mut out)
+        if obj is .Object(id) {
+            let name = property_name(h, parts[1], mut out)
+            let index = field_index(h, id, name, mut out)
+            if !out.fatal.is_empty() { return pc+1 }
+            if index < h.tables[id].fields.len() && !in_hook(h, id, index) {
+                let target = h.tables[id].fields[index].hooks.read
+                if target != 0 {
+                    let owner = h.tables[id].lineage[0].clone()
+                    return hook_frame(mut h, code, pc, target, obj, owner, .Accessor(index), [], mut out)
+                }
+            }
+        }
+    }
+    execute(mut h, ["ref", dst.clone(), path.clone()], mut out)
+    pc+1
+}
+
 priv fn parent_access(mut p: Parser, line: u64, dst: str) fails { std.Malformed } {
     let field = take_token(mut p)?
     expect(mut p, "::")?
@@ -133,7 +156,7 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
         let by_ref = accept(mut p, "&")
         let op = std.text.ascii_lower_str(identifier(mut p)?)
         if op != "get" && op != "set" { fail std.Malformed { at: line } }
-        if by_ref && (op != "get" || peek(p) != ";") { fail std.Malformed { at: line } }
+        if by_ref && op != "get" { fail std.Malformed { at: line } }
         if check_override { emit(mut p, line, ["hook_override", field.clone(), op.clone()]) }
         if seen.contains(op) { emit(mut p, line, ["declaration_error", "Cannot redeclare property hook \"$op\""]) }
         seen.push(op.clone())
@@ -150,7 +173,8 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
         let base = p.temps
         let full = "$owner::$field::$op"
         p.context = "$full()"
-        let header: Vec<str> = ["hook", full.clone(), if is_final { "final" } else { "" }, if op == "get" { hint.clone() } else { "void" }]
+        let flags = if is_final { if by_ref { "final_ref" } else { "final" } } else if by_ref { "ref" } else { "" }
+        let header: Vec<str> = ["hook", full.clone(), move flags, if op == "get" { hint.clone() } else { "void" }]
         if op == "set" {
             let param = "$$value"
             let kind = hint.clone()

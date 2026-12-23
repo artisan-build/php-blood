@@ -289,7 +289,7 @@ With `public private(set) int $x = 1`, PHP 8.5.7 rejects `$r =& $a->x` outside t
 
 In PHP 8.5.7, `public int $x { get { return 99; } }` rejects `$a->x = 42`. Add `if (false) return $this->x;` before `return 99;` and the assignment succeeds. Reading `$a->x` still gives 99. Dumping `$a` shows 42. PHP decides whether to allocate storage by looking for a reference to the property in the hook body, before it executes any branches. [Kin tests both versions](object_tests.py).
 
-`--survey-hooks` matched 90 of 211 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/property_hooks). Kin failed 23, the harness excluded 94 and the CLI disagreed with four literal expectations. One of the four was `isset.phpt`, so the local tests check getter call counts and distinguish false from null independently.
+`--survey-hooks` matched 95 of 211 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/property_hooks). Kin failed 18, the harness excluded 94 and the CLI disagreed with four literal expectations. One of the four was `isset.phpt`, so the local tests check getter call counts and distinguish false from null independently.
 
 ## Writing out a setter changes what it returns
 
@@ -312,6 +312,10 @@ In [GH-19044](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/asymmetri
 ## A private final property depends on where you declare it
 
 PHP 8.5.7 rejects `final private $x;` in a class body. Write `function __construct(final private $x) {}` instead and the class compiles, the constructor stores the argument privately, and a child declaring `public $x;` gets a fatal error. The [tests](object_tests.py) check both the successful construction and the failed redeclaration. Marking just a getter final leaves the child free to supply a setter. Marking the property final blocks the entire redeclaration.
+
+## Two failed references, only one getter call
+
+Give a getter the body `echo "G"; return 3;`. Taking `$r =& $a->x` prints `G` before PHP refuses the reference. Iterating with `foreach ($a as &$v)` refuses it without printing `G`. With `&get` both paths can expose the underlying slot. One [Zend test](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/property_hooks/foreach_002.phpt) matched even when Kin skipped the getter and visited raw storage. The [extra probes](object_tests.py) make the getter print and add a field, so a loop that skips it now fails.
 
 ## What the selection hides
 
