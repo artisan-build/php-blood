@@ -767,6 +767,16 @@ def iterators():
 
 
 if __name__ == '__main__':
+    compare_source('write through a call result without repeating the call', b'''<?php
+        class Box { public $n=1,$data=[]; function get(){echo 'g';return $this;} }
+        function pick($b){echo 'p';return $b;}
+        $b=new Box;$f=fn()=>$b;$key='n';
+        $b->get()->data[]=9;
+        var_dump(pick($b)->$key+=2,$f()->n++,$b->get()->data[1]??=4,$b);''')
+    diagnostics('static property errors use the declared spelling', b'''<?php
+        class Example{} foreach(['eXAMPLE','stdclass','NoSuchClass'] as $class){
+            try{echo $class::$missing;}catch(Error $e){echo $e->getMessage();}
+        }''')
     compare_source('discarding print_r can change object ordering', b'''<?php
         class C{public int $x;} $a=new C;$b=new C;$b->x=1;
         var_dump($a<=>$b,$a<$b);print_r($a,true);var_dump($a<=>$b,$a<$b);''')

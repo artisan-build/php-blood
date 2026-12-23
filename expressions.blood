@@ -196,6 +196,26 @@ priv fn test_path(mut p: Parser, line: u64, dst: str, empty: bool, move path: st
     }
 }
 
+priv fn path_operand(mut p: Parser, line: u64, move path: str, move name: str) -> str fails { std.Malformed } {
+    if accept(mut p, "=") { return assign_path(mut p, line, move path)? }
+    if compound_operator(peek(p)) {
+        let op = take_token(mut p)?
+        return compound_assignment(mut p, line, move path, op)?
+    }
+    if peek(p) == "??" { return quiet_read(mut p, line, move path) }
+    if accept(mut p, "??=") { return coalesce_assign(mut p, line, move path)? }
+    if peek(p) == "?->" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "??" {
+        p.cursor += 1
+        let field = identifier(mut p)?
+        return quiet_read(mut p, line, "$path/.$field")
+    }
+    let step = peek(p) == "++" || peek(p) == "--"
+    if !name.is_empty() && name != "$$this" && (step || !path.contains("/+")) { emit(mut p, line, ["check_var", path.clone(), move name]) }
+    if !step { return members(mut p, move path)? }
+    let op = take_token(mut p)?
+    increment(mut p, line, path, op, true)
+}
+
 priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
     if void_cast(mut p) {
@@ -337,23 +357,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     if is_variable(p) {
         let name = peek(p).to_owned()
         let path = path_of(mut p)?
-        if accept(mut p, "=") { return assign_path(mut p, line, move path)? }
-        if compound_operator(peek(p)) {
-            let op = take_token(mut p)?
-            return compound_assignment(mut p, line, move path, op)?
-        }
-        if peek(p) == "??" { return quiet_read(mut p, line, move path) }
-        if accept(mut p, "??=") { return coalesce_assign(mut p, line, move path)? }
-        if peek(p) == "?->" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "??" {
-            p.cursor += 1
-            let field = identifier(mut p)?
-            return quiet_read(mut p, line, "$path/.$field")
-        }
-        let step = peek(p) == "++" || peek(p) == "--"
-        if name != "$$this" && (step || !path.contains("/+")) { emit(mut p, line, ["check_var", path.clone(), move name]) }
-        if !step { return members(mut p, move path)? }
-        let op = take_token(mut p)?
-        return increment(mut p, line, path, op, true)
+        return path_operand(mut p, line, move path, move name)?
     }
     if accept(mut p, "(unset)") {
         if peek(p) == ";" {

@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,880 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,885 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,222 Zend programs, 280 standard extension tests (184 array, 62 string, four object, thirteen general functions, five math and twelve serialization tests) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 658 [selected Zend programs](formatted_cases.txt), 88 standard extension tests and five SPL tests with `--EXPECTF--` or `--EXPECTREGEX--`. Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
+* [Literal tests](source_tests.py) compare 1,224 Zend programs, 280 standard extension tests (184 array, 62 string, four object, thirteen general functions, five math and twelve serialization tests) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 661 [selected Zend programs](formatted_cases.txt), 88 standard extension tests and five SPL tests with `--EXPECTF--` or `--EXPECTREGEX--`. Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
 
@@ -90,7 +90,7 @@ These seven directories contain 1,084 distinct files. Their survey matches overl
 |---|---:|---:|---:|---:|
 | `--survey-unpack` | 11 | 0 | 1 | 1 |
 | `--survey-foreach` | 48 | 0 | 0 | 10 |
-| `--survey-closures` | 89 | 28 | 5 | 13 |
+| `--survey-closures` | 91 | 26 | 5 | 13 |
 | `--survey-traits` | 136 | 29 | 3 | 48 |
 | `--survey-types` (includes unions, intersections and DNF) | 362 | 105 | 13 | 16 |
 | `--survey-coercion` | 38 | 8 | 6 | 20 |
@@ -280,6 +280,8 @@ The [class parser](classes.blood) accepts named classes, single inheritance, sca
 [Member inspection](member_exists.blood) distinguishes class names from objects in `method_exists`, checks declared and dynamic properties without running getters in `property_exists`, and filters `get_class_methods` by caller scope. Internal class metadata is partial. Kin doesn't autoload unknown names.
 
 `#[AllowDynamicProperties]` suppresses creation deprecations on named and anonymous classes, their descendants and clones. It does not suppress undefined-property warnings. A compound update can leave a new property set to `null` even when the arithmetic throws. General attribute reflection and delayed validation remain unsupported.
+
+Calls returning objects can be write targets. `pick($box)->items[] = 9` and `$box->get()->n++` evaluate the receiver once. A returned closure still rejects dynamic properties. Static property errors use the declared class spelling, including when a string names an internal class.
 
 [Static properties](static_properties.blood) share storage by declaration. Kin resolves `self`, `parent`, `static`, class strings and objects, including typed writes, quiet reads, nested offsets and asymmetric setters. A subclass that uses the same trait again gets separate static properties. Rebinding a typed static property transfers its constraint to the new variable. The old alias can now hold a different type. Default and redeclaration checks remain incomplete.
 
