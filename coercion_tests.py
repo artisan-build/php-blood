@@ -92,7 +92,32 @@ def diagnostics(name, source, status=0):
     print('PASS', name)
 
 
+def quoted_strings():
+    for fmt in ['\\%03o', '\\x%02x', '\\X%02X']:
+        literal = ''.join(fmt % n for n in range(256))
+        compare_source(fmt, f'<?php echo "{literal}";'.encode(), bytes(range(256)))
+    compare_source('Unicode escape boundaries including surrogates', br'''<?php
+        var_dump("\u{0}\u{7f}\u{80}\u{7ff}\u{800}\u{d800}\u{ffff}\u{10000}\u{10ffff}");''')
+    diagnostics('quotes, unknown escapes and multiline strings', br'''<?php
+        var_dump('single\n\t\x30\'\\', "\n\r\t\v\e\f\"\\\$\q\xZ\x1g\1234", "$1 $!");
+        var_dump("line one
+line two",__LINE__);''')
+    diagnostics('octal overflow before execution', br'''<?php
+        echo 'before';if(false){echo "\777";}var_dump("\400");''')
+    for escape in [br'\u{}', br'\u{ff', br'\u{xyz}', br'\u{110000}', br'\u{FFFFFFFFFFFF}']:
+        diagnostics(str(escape), b'<?php echo 1; echo "'+escape+b'";', 255)
+    compare_source('braces, keys, suffixes and escaped dollars', br'''<?php
+        $a=['name'=>'Kin', 'nest'=>['v'=>7]]; $key='name';$s='abc';$o=new stdClass;$o->x='yes';
+        var_dump("$a[name] {$a['name']} $a[$key] {$a['nest']['v']} $s[-1] {$s}z $o->x {$o->x} \$s");''')
+    compare_source('leading zero in a simple interpolated key', br'''<?php
+        $a=['01'=>'string',1=>'integer'];$s='abc';var_dump("$a[01] $a[1] $s[01]");''')
+    compare_source('self concatenation, alias and property stringification', br'''<?php
+        class A { public $x='start'; function __toString(){return '!';} }
+        $a=new A; $s=false; $r=&$s; var_dump($s.=$s,$r,$a->x.=$a,$a);''')
+
+
 if __name__ == '__main__':
+    quoted_strings()
     comparisons()
     declarations()
     union_declarations()

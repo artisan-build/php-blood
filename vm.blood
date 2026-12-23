@@ -480,6 +480,13 @@ priv fn interpret(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> bool 
             }
             h.classes.push(ClassScope { name: ins.words[1].clone(), parent: ins.words[2].clone(), properties: move properties })
         }
+        if ins.words[0] == "compile_warning" { out.line = ins.line; diagnose(mut out, ins.words[1].clone()) }
+        if ins.words[0] == "parse_error" {
+            out.parser_error = true
+            out.line = ins.line
+            out.fatal = "Parse error: ${ins.words[1]}"
+            return true
+        }
         if ins.words[0] == "declaration_error" || ins.words[0] == "modifier_error" {
             out.parser_error = ins.words[0] == "modifier_error"
             out.line = ins.line
@@ -639,7 +646,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             write_slot(mut h, ins.words[1], .Bool(valid), mut out)
         }
         else if op == "jump" { next = transfer(mut h, code, .Jump(ins.target), "", mut out) }
-        else if op == "switch" {}
+        else if op == "switch" || op == "compile_warning" {}
         else if op == "try" { push_region(mut h, code, pc, out.suppression) }
         else if op == "check_var" {
             if h.vars[variable(ins.words[1])] == 0 {

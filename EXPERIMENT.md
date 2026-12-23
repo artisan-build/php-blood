@@ -289,7 +289,7 @@ With `public private(set) int $x = 1`, PHP 8.5.7 rejects `$r =& $a->x` outside t
 
 In PHP 8.5.7, `public int $x { get { return 99; } }` rejects `$a->x = 42`. Add `if (false) return $this->x;` before `return 99;` and the assignment succeeds. Reading `$a->x` still gives 99. Dumping `$a` shows 42. PHP decides whether to allocate storage by looking for a reference to the property in the hook body, before it executes any branches. [Kin tests both versions](object_tests.py).
 
-`--survey-hooks` matched 95 of 211 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/property_hooks). Kin failed 18, the harness excluded 94 and the CLI disagreed with four literal expectations. One of the four was `isset.phpt`, so the local tests check getter call counts and distinguish false from null independently.
+`--survey-hooks` matched 96 of 211 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/property_hooks). Kin failed 17, the harness excluded 94 and the CLI disagreed with four literal expectations. One of the four was `isset.phpt`, so the local tests check getter call counts and distinguish false from null independently.
 
 ## Writing out a setter changes what it returns
 
@@ -317,6 +317,12 @@ PHP 8.5.7 rejects `final private $x;` in a class body. Write `function __constru
 
 Give a getter the body `echo "G"; return 3;`. Taking `$r =& $a->x` prints `G` before PHP refuses the reference. Iterating with `foreach ($a as &$v)` refuses it without printing `G`. With `&get` both paths can expose the underlying slot. One [Zend test](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/property_hooks/foreach_002.phpt) matched even when Kin skipped the getter and visited raw storage. The [extra probes](object_tests.py) make the getter print and add a field, so a loop that skips it now fails.
 
+## A Unicode escape can produce invalid UTF-8
+
+PHP 8.5.7 accepts `"\u{D800}"` and emits `ED A0 80`, three bytes that cannot appear together in valid UTF-8. It rejects `"\u{110000}"` before running the script. The [decoder](quoted.blood) writes bytes directly. [Tests](coercion_tests.py) check the boundaries and compare all 256 octal and hexadecimal escapes with the byte sequence from 0 to 255.
+
+`--survey-concat` matched four of 14 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/concat), including doubling a string to 33,554,432 bytes. Two failed on unsupported syntax and one exceeded the two-second limit while growing a string in 2,000 small steps. Six needed other sections and one disagreed with the reference CLI. The doubling test says little about repeated small appends.
+
 ## What the selection hides
 
 The selected programs include 25 from the 95 files in `constants`. Another 25 failed, 39 needed unsupported sections and six disagreed with our CLI setup.
@@ -331,7 +337,7 @@ The [typed reference case](https://github.com/php/php-src/blob/php-8.5.7/Zend/te
 
 `--survey-named` matches nine of 33 [named parameter tests](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/named_params). Twelve fail and twelve need other sections. For `function f($a=10,$b=20,$c=30,...$rest)`, PHP reports three arguments for `f(c:3)` and zero for `f(extra:3)`. The first call fills skipped slots up to `$c`. The second stores the value under `extra` in `$rest` without adding a positional slot. We compare both explicit names and string keys unpacked from arrays.
 
-`--survey-foreach` matches 17 of 58 [loop tests](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/foreach). Another 21 fail, 17 need other sections and three disagree with our CLI. One apparent match, `foreach_unset_globals`, only removed names that were absent. A local control with a live global exposed a no-op. Kin now removes the binding while preserving an alias and a same-named local. The control runs alongside the original fixture.
+`--survey-foreach` matches 19 of 58 [loop tests](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/foreach). Another 19 fail, 17 need other sections and three disagree with our CLI. One apparent match, `foreach_unset_globals`, only removed names that were absent. A local control with a live global exposed a no-op. Kin now removes the binding while preserving an alias and a same-named local. The control runs alongside the original fixture.
 
 `--survey-pipe` matches 13 of 31 [pipe operator tests](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/pipe_operator). Six fail on assertions, namespaces, generators or `array_multisort`. Twelve require unsupported PHPT sections. [Local comparisons](closure_tests.py) also check interruption, precedence and evaluation order. If `choose(&$v)` sets `$v` to 99 and returns an identity function, starting at 1 gives **1** for `$v |> choose($v)` and **99** for `choose($v)($v)`. The pipe reads its input before it evaluates the callable.
 
@@ -351,7 +357,7 @@ Run `python3 source_tests.py --survey-try` and `--survey-exceptions` separately 
 Kin matched 55 and failed 23. The harness excluded 78 files with other PHPT sections. PHP disagreed with 18 literal expectations under our CLI setup.
 Kin now handles [two throwing destructors in one operation](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/try/bug73337.phpt) and [an object-method pair as an exception handler](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/exceptions/exception_handler/exception_handler_003.phpt).
 
-`python3 source_tests.py --survey-magic` checks all 157 files in [Zend/tests/magic_methods](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/magic_methods). Kin matched 37 and failed 40. Of those failures, 24 hit unsupported syntax. [bug47353](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/magic_methods/bug47353.phpt) exceeded the two-second limit. That destructor creates 3,000 objects. Another 73 files needed other PHPT sections and seven disagreed with our PHP CLI setup.
+`python3 source_tests.py --survey-magic` checks all 157 files in [Zend/tests/magic_methods](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/magic_methods). Kin matched 38 and failed 39. Of those failures, 22 hit unsupported syntax. [bug47353](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/magic_methods/bug47353.phpt) exceeded the two-second limit. That destructor creates 3,000 objects. Another 73 files needed other PHPT sections and seven disagreed with our PHP CLI setup.
 
 In [bug75420.1](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/magic_methods/bug75420.1.phpt), `__isset` changes the variable holding a property name from `"foo"` to `24`. The next `__get` still receives `"foo"` because the `??` expression already captured the name. Reading the variable afterward gives `24`.
 
