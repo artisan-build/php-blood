@@ -380,6 +380,15 @@ if __name__ == '__main__':
     for call in ['str_repeat(123,-1)', 'str_split("",0)', 'chunk_split("x",PHP_INT_MIN)',
                  'declare(strict_types=1); strrev(1)']:
         diagnostics(call, f'<?php {call};'.encode(), 255)
+    diagnostics('a value return writes through an existing alias', b'''<?php
+        function f(){echo 'called';return 42;}
+        $a=[];$b=7;$c=&$b;var_dump($a[]=&$b,$b=&f(),$b,$c,$a);
+        $a=[PHP_INT_MAX=>1];try{var_dump($a[]=&f());}catch(Error $e){echo $e->getMessage();}
+        $fn=fn()=>8;var_dump($b=&$fn(),$c);''')
+    diagnostics('reference expressions snapshot their results', b'''<?php
+        class C{public $n=2;function &ref(){return $this->n;}function val(){return 5;}}
+        $o=new C;$a=[];$copy=($a[]=&$o->n);$o->n++;var_dump($copy,$a);
+        var_dump($x=&$o->ref());$x++;var_dump($x=&$o->val(),$o->n,$a);''')
     diagnostics('binary fields and limits', br'''<?php
         foreach ([PHP_INT_MIN,-3,-2,-1,0,1,2,3,PHP_INT_MAX] as $n) {
             var_dump(explode('aa','aaaaa',$n), explode('::','::x::::',$n), explode(',', '', $n));
