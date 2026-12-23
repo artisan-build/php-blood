@@ -35,11 +35,15 @@ priv fn subtype(code: Vec<Instruction>, narrow: str, broad: str) -> bool {
 }
 
 priv fn compatible(code: Vec<Instruction>, impl: Vec<str>, spec: Vec<str>) -> bool {
-    if impl.len() < spec.len() || (!spec[3].is_empty() && impl[3].is_empty()) || !subtype(code, impl[3], spec[3]) { return false }
-    for i in 0..(impl.len()-4)/3 {
-        let j = 4+3*i
-        if impl[j+1].is_empty() && (j >= spec.len() || !spec[j+1].is_empty()) { return false }
-        if j < spec.len() && !subtype(code, spec[j+2], impl[j+2]) { return false }
+    if !variadic(impl) && (impl.len() < spec.len() || variadic(spec)) { return false }
+    if (!spec[3].is_empty() && impl[3].is_empty()) || !subtype(code, impl[3], spec[3]) { return false }
+    let size = if impl.len() > spec.len() { impl.len() } else { spec.len() }
+    for i in 0..(size-4)/3 {
+        let j = parameter_index(impl, i)
+        let k = parameter_index(spec, i)
+        if impl[j+1].is_empty() && (k >= spec.len() || !spec[k+1].is_empty()) { return false }
+        if k < spec.len() && spec[k].starts_with("&") != impl[j].starts_with("&") { return false }
+        if k < spec.len() && !subtype(code, spec[k+2], impl[j+2]) { return false }
     }
     true
 }
@@ -50,6 +54,11 @@ priv fn signature(w: Vec<str>) -> str {
         let j = 4+3*i
         if i > 0 { text.push(", ") }
         if !w[j+2].is_empty() { text.push("${w[j+2]} ") }
+        if w[j+1] == "..." {
+            if w[j].starts_with("&") { text.push("&..."); text.push(w[j][1..]) }
+            else { text.push("..."); text.push(w[j]) }
+            continue
+        }
         text.push(w[j])
         if !w[j+1].is_empty() {
             let value = literal(w[j+1])

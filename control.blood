@@ -205,12 +205,14 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     expect(mut p, "(")?
     while !accept(mut p, ")") {
         let visibility = if constructor && (peek(p) == "public" || peek(p) == "private" || peek(p) == "protected") { take_token(mut p)? } else { "" }
-        let hint = if is_variable(p) || peek(p) == "&" { "" } else { type_hint(mut p)? }
+        let hint = if is_variable(p) || peek(p) == "&" || peek(p) == "..." { "" } else { type_hint(mut p)? }
         let reference = accept(mut p, "&")
-        if reference && !owner.is_empty() { fail std.Malformed { at: line } }
+        if reference && !visibility.is_empty() { fail std.Malformed { at: line } }
+        let rest = accept(mut p, "...")
+        if rest && !visibility.is_empty() { fail std.Malformed { at: line } }
         let slot = name_of(mut p)?
         if variable(slot) != (header.len() - 4) / 3 { fail std.Malformed { at: line } }
-        let fallback = if accept(mut p, "=") { initializer(mut p)? } else { "" }
+        let fallback = if rest { "..." } else if accept(mut p, "=") { initializer(mut p)? } else { "" }
         let param = p.names[variable(slot)].clone()
         if !visibility.is_empty() {
             let field = Field { name: param[1..].clone(), owner: owner.clone(), access: move visibility, hint: hint.clone() }
@@ -220,6 +222,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         header.push(if reference { "&$param" } else { param.clone() })
         header.push(move fallback)
         header.push(move hint)
+        if rest { let _ = accept(mut p, ","); expect(mut p, ")")?; break }
         if !accept(mut p, ",") { expect(mut p, ")")?; break }
     }
     let params = p.names.len()
@@ -280,6 +283,20 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     }
 }
 
+priv fn variadic(header: Vec<str>) -> bool {
+    header.len() > 4 && header[header.len()-2] == "..."
+}
+
+priv fn parameter_index(header: Vec<str>, index: u64) -> u64 {
+    let pos = 4+3*index
+    if pos >= header.len() && variadic(header) { header.len()-3 } else { pos }
+}
+
+priv fn reference_parameter(header: Vec<str>, index: u64) -> bool {
+    let pos = parameter_index(header, index)
+    pos < header.len() && header[pos].starts_with("&")
+}
+
 // Resolve forward calls before any output, including calls in untaken branches.
 priv fn link_calls(mut p: Parser) fails { std.Malformed } {
     for i in 0..p.code.len() {
@@ -303,11 +320,10 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
         if target == std.u64.MAX { fail std.Malformed { at } }
         if op == "function" { continue }
         if op == "resolve" { p.code[i].target = target; continue }
-        let count = (p.code[target].words.len() - 4) / 3
         if op == "send" {
             // Capture each argument before evaluating later calls that can mutate it.
             let index = p.code[i].target
-            let by_ref = index < count && p.code[target].words[4+3*index].starts_with("&")
+            let by_ref = reference_parameter(p.code[target].words, index)
             // Taking a reference needs the original property cell, not the
             // temporary produced by reading the property for a value argument.
             let j = i

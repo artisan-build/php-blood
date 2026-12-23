@@ -82,39 +82,55 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
         if header[0] == "method" { locals[26] = create(mut h, move receiver) }
         scope = header[1].split("::")[0].clone()
     }
-    for i in 0..(header.len()-4)/3 {
-        if i+offset >= call.words.len() {
+    let params = (header.len()-4)/3
+    let argc = call.words.len()-offset
+    let rest = variadic(header)
+    let total = if rest && argc > params { argc } else { params }
+    let packed = if rest { allocate(mut h) } else { 0 }
+    if rest { locals[params-1] = create(mut h, .Array(packed)) }
+    for i in 0..total {
+        let pos = parameter_index(header, i)
+        let tail = header[pos+1] == "..."
+        if tail && i >= argc { break }
+        let c = if i >= argc {
             if header[5+3*i].is_empty() {
                 if !out.fatal.is_empty() { break }
-                let count = (header.len()-4)/3
                 let required = i+1
-                while required < count && header[5+3*required].is_empty() { required += 1 }
-                let qualifier = if required == count { "exactly" } else { "at least" }
+                while required < params && header[5+3*required].is_empty() { required += 1 }
+                let qualifier = if required == params || (rest && required+1 == params) { "exactly" } else { "at least" }
                 out.fatal = "ArgumentCountError: Too few arguments to function ${header[1]}(), $i passed in Standard input code on line ${call.line} and $qualifier $required expected"
                 break
             }
             let value = default_value(mut h, header[5+3*i], mut out)
-            locals[i] = create(mut h, move value)
+            create(mut h, move value)
         } else {
             let slot = variable(call.words[i+offset])
-            locals[i] = h.vars[slot]
-            h.vars[slot] = 0
+            let cell = h.vars[slot]
+            if !tail { h.vars[slot] = 0 }
+            cell
         }
-        let hint = header[6+3*i]
+        if !tail { locals[i] = c }
+        let hint = header[pos+2]
         if !hint.is_empty() && out.fatal.is_empty() {
-            let c = locals[i]
             let v = h.cells[c].value.clone()
-            if v == Value.Null && header[5+3*i] == "n" { continue }
+            if v == Value.Null && header[pos+1] == "n" { continue }
             let kind = if hint == "self" { scope.clone() } else { hint.clone() }
             let coerced = if kind == "callable" || kind == "?callable" {
                 if callable_value(h, code, v) || (kind == "?callable" && v == Value.Null) { v.clone() } else { Value.Undefined }
             } else { declared_value(mut h, v, kind, strict, mut out) }
             if coerced == Value.Undefined {
-                let param = header[4+3*i].replace("&", "")
-                out.fatal = "TypeError: ${header[1]}(): Argument #${i+1} ($param) must be of type $kind, ${given_type(h, v)} given, called in Standard input code on line ${call.line}"
+                let param = header[pos].replace("&", "")
+                let label = if tail { "" } else { " ($param)" }
+                out.fatal = "TypeError: ${header[1]}(): Argument #${i+1}$label must be of type $kind, ${given_type(h, v)} given, called in Standard input code on line ${call.line}"
                 continue
             }
             assign(mut h, c, move coerced)
+        }
+        if tail {
+            // func_get_args still reads the captured arguments, not the packed array.
+            let item = if header[pos].starts_with("&") { h.cells[c].owners += 1; c }
+                else { let value = h.cells[c].value.clone(); create(mut h, move value) }
+            insert(mut h, packed, .Int((i+1-params).to_i64()), item)
         }
     }
     let frame = Frame { vars: std.mem.take(mut h.vars), caller, target, scope: move scope, called: move called,
@@ -352,8 +368,12 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         else if op == "switch" {}
         else if op == "try" { push_region(mut h, code, pc, out.suppression) }
         else if op == "check_var" {
-            let by_ref = next < code.len() && (code[next].words[0] == "ref" || (code[next].words[0] == "leave" && !h.frames.is_empty() && code[h.frames[h.frames.len()-1].target].words[2] == "ref"))
-            if !by_ref && h.vars[variable(ins.words[1])] == 0 { diagnose(mut out, "Warning: Undefined variable ${ins.words[2]}") }
+            if h.vars[variable(ins.words[1])] == 0 {
+                let by_ref = next < code.len() && (code[next].words[0] == "ref" ||
+                    (code[next].words[0] == "dynamic_arg" && dynamic_reference(h, code, code[next])) ||
+                    (code[next].words[0] == "leave" && !h.frames.is_empty() && code[h.frames[h.frames.len()-1].target].words[2] == "ref"))
+                if !by_ref { diagnose(mut out, "Warning: Undefined variable ${ins.words[2]}") }
+            }
         }
         else if op == "complete" { next = transfer(mut h, code, .Normal, "", mut out) }
         else if op == "resume" { next = resume_exit(mut h, code, pc, mut out) }
