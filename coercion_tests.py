@@ -307,6 +307,25 @@ if __name__ == '__main__':
         var_dump('2.5'%2, 3.5%2, '2.5px'%2, PHP_INT_MAX+1, PHP_INT_MIN / -1, PHP_INT_MIN % -1);''')
     for expr in ['1/0', '1%0', "'abc'+1", '[]-1', "'23px'/0", 'true+[]']:
         diagnostics(expr, f"<?php echo 'before';\nvar_dump({expr}); echo 'after';".encode(), 255)
+    diagnostics('isset stops before computing the next key', b'''<?php
+        $a=[false,null,3]; $i=0; $name='a';
+        var_dump(isset($missing,$a[$i++],),$i);
+        var_dump(isset($$name,$GLOBALS['a'],$a[$i++],$a[$i++],$a[$i++],),$i);
+        var_dump(isset($a[0],$a[2],)); unset($a[0],$a[2],); var_dump($a);''')
+    for call in ['empty($x,)', 'isset()', 'unset()', 'isset($x,,)', 'unset(,)',
+                 'unknown(1,\n,other())', 'var_dump(1,,)']:
+        diagnostics(call, f"<?php echo 'before';\n{call};".encode(), 255)
+    diagnostics('substr byte windows', br'''<?php
+        $s="\x00\xc3\xa9\xff";
+        foreach ([PHP_INT_MIN,-5,-4,-1,0,1,4,5,PHP_INT_MAX] as $i) {
+            foreach ([PHP_INT_MIN,-5,-1,0,1,4,PHP_INT_MAX,null] as $n) {
+                var_dump(bin2hex(substr(length:$n,string:$s,offset:$i,)));
+            }
+        }
+        var_dump(substr(null,null,2.5),array_map(substr(...),[123,'ab'],[1,-1]));''')
+    for call in ['substr(length:2)', 'substr("x",0,[])', 'substr(1,2,3,4)', 'substr("hi",,1)']:
+        diagnostics(call, f'<?php {call};'.encode(), 255)
+    diagnostics('strict substr', b'<?php declare(strict_types=1); substr(123,0);', 255)
     diagnostics('invalid second argument', b'''<?php
         function f(int $i, ?string $x) {}
         f('2', []);''', 255)

@@ -87,3 +87,10 @@ if __name__ == '__main__':
     print('Zend EXPECTF:', dict(counts))
     if not paths or len(set(paths)) != len(paths) or counts['pass'] != len(paths):
         raise SystemExit(1)
+    if not directory:
+        standard = ROOT.parents[1] / 'ext/standard/tests'
+        for name in ['strings/substr']:
+            result = check(standard / (name + '.phpt'))
+            print(result, 'standard', name)
+            if result != 'pass':
+                raise SystemExit(1)
