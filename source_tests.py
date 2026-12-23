@@ -667,7 +667,11 @@ if __name__ == '__main__':
     reflection = root.parents[1] / 'ext/reflection/tests'
     compare_source('reflection traits003', *fixture_parts(reflection / 'traits003.phpt'))
     compare_source('reflection enum case', *fixture_parts(reflection / 'ReflectionClassConstant_isEnumCase.phpt'))
+    for case in ['static_properties_002', 'static_properties_with_typed_class_constants1']:
+        compare_source('reflection '+case, *fixture_parts(reflection / (case+'.phpt')))
     for case in ['getName_basic', 'getNamespaceName', 'getModifiers_basic', 'isEnum', 'isAbstract_basic',
+                 'hasMethod_002', 'hasMethod_basic', 'hasProperty_001', 'hasProperty_002', 'hasProperty_basic',
+                 'getStaticPropertyValue_001', 'setStaticPropertyValue_001', 'setStaticPropertyValue_003',
                  'hasConstant_001', 'hasConstant_002', 'hasConstant_basic', 'getConstants_basic',
                  'getConstant_typed', 'getReflectionConstant',
                  'getInterfaceNames_basic', 'getInterfaces_001', 'getInterfaces_002', 'isSubclassOf_basic',

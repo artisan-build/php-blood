@@ -158,6 +158,7 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
     if kind != "ReflectionClass" && kind != "ReflectionClassConstant" { return false }
     let method = std.text.ascii_lower_str(w[1])
     let actual: Vec<Value> = []
+    for i in 4..w.len() { actual.push(read_value(h, w[i], mut out)) }
     let result = Value.Null
     let label = if method == "newinstance" { "newInstance" } else if method == "isinstance" { "isInstance" } else { "__construct" }
     let constant = match method {
@@ -165,26 +166,32 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
         "getreflectionconstants" => "getReflectionConstants", "getreflectionconstant" => "getReflectionConstant", _ => "",
     }
     let member = kind == "ReflectionClassConstant"
+    let property = match method {
+        "hasmethod" => "hasMethod", "hasproperty" => "hasProperty",
+        "getstaticproperties" => "getStaticProperties", "getdefaultproperties" => "getDefaultProperties",
+        "getstaticpropertyvalue" => "getStaticPropertyValue", "setstaticpropertyvalue" => "setStaticPropertyValue", _ => "",
+    }
     if member && method != "__construct" {
         if w.len() != 4 { out.unsupported = true; return true }
         let owner = binary_text(detail(h, id, 1))
         let name = binary_text(detail(h, id, 0))
         label = "getValue"
         result = constant_metadata(mut h, code, owner, name, method, mut out)
+    } else if !property.is_empty() {
+        label = property.clone()
+        let owner = binary_text(detail(h, id, 0))
+        result = reflected_property(mut h, code, owner, label, mut actual, mut out)
     } else if method == "implementsinterface" || method == "issubclassof" {
         label = if method == "implementsinterface" { "implementsInterface" } else { "isSubclassOf" }
         let owner = binary_text(detail(h, id, 0))
-        for i in 4..w.len() { actual.push(read_value(h, w[i], mut out)) }
         result = reflected_relationship(mut h, code, owner, label, mut actual, mut out)
     } else if !constant.is_empty() {
         label = constant.clone()
         let owner = binary_text(detail(h, id, 0))
-        for i in 4..w.len() { actual.push(read_value(h, w[i], mut out)) }
         result = reflected_constants(mut h, code, owner, label, mut actual, mut out)
     } else if method == "__construct" || method == "isinstance" {
         if member && w.len() != 6 { out.fatal = "ArgumentCountError: $kind::$label() expects exactly 2 arguments, ${w.len()-4} given" }
         if !member && w.len() != 5 { out.fatal = "ArgumentCountError: $kind::$label() expects exactly 1 argument, ${w.len()-4} given" }
-        for i in 4..w.len() { actual.push(read_value(h, w[i], mut out)) }
         if out.fatal.is_empty() && method == "isinstance" {
             if actual[0] is .Object(obj) { result = .Bool(inherits(h.tables[obj], binary_text(detail(h, id, 0)))) }
             else { out.fatal = "TypeError: ReflectionClass::isInstance(): Argument #1 ($$object) must be of type object, ${given_type(h, actual[0])} given" }

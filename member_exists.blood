@@ -36,6 +36,10 @@ priv fn member_exists(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out:
             if field.owner.is_empty() || field.owner == scope_of(h) { return true }
         }
     }
+    declared_member(h, code, owner, name, method, object)
+}
+
+priv fn declared_member(h: Heap, code: Vec<Instruction>, owner: str, name: str, method: bool, include_private_methods: bool) -> bool {
     let first = class_at(code, owner)
     for at in bases(code, owner, h.aliases) {
         let header = code[at].words
@@ -49,7 +53,7 @@ priv fn member_exists(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out:
             let entry = code[i].words
             if method && (concrete(entry[0]) || entry[0] == "abstract_method" || entry[0] == "abstract_static") {
                 if std.text.eq_ignore_ascii_case(entry[1], "${header[1]}::$name") {
-                    return object || at == first || entry[2] != "private"
+                    return include_private_methods || at == first || entry[2] != "private"
                 }
             } else if !method && entry[0] == "static_field" && entry[2] == "$$$name" {
                 return at == first || entry[3] != "private"

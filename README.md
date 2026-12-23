@@ -262,13 +262,15 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-[`ReflectionClass`](reflection.blood) accepts an object or a class name. Kin checks 36 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites. Queries cover canonical names, namespaces, parents, modifiers, instantiability, cloning, instance and subclass checks, interfaces and direct trait imports and aliases. `newInstance()` supports simple classes without constructors. Method and property reflection, autoloading and invoking user constructors through reflection remain outside this slice.
+[`ReflectionClass`](reflection.blood) accepts an object or a class name. Kin checks 48 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites. Queries cover canonical names, namespaces, parents, modifiers, instantiability, cloning, instance and subclass checks, interfaces and direct trait imports and aliases. `newInstance()` supports simple classes without constructors. Method and property reflector objects, autoloading and invoking user constructors through reflection remain outside this slice.
+
+[`getDefaultProperties()`](reflection_properties.blood) returns declared values, while `getStaticProperties()` reads live cells. Reflected writes apply weak scalar conversion even in a strict file. `hasMethod()` sees a private method inherited from a parent, but `hasProperty()` hides the parent's private properties.
 
 [`class_implements`](reflection_interfaces.blood) and `getInterfaceNames()` preserve PHP's ordering. If a parent implements A and B, an empty subclass reports B then A. Explicitly implementing A again restores the parent's order. `class_parents()` walks from the nearest parent outward. `class_uses()` lists only traits used directly.
 
 [`ReflectionClassConstant`](reflection_constants.blood) exposes the declaring class, modifiers, enum case status, deprecation, type presence and value. `getConstants(0)` selects nothing but can still throw if an initializer fails. `getReflectionConstant('Good')->getValue()` can succeed on the same class because it resolves only the named constant. Doc comments, type objects and reflector string formatting remain unsupported.
 
-Kin and PHP print the same bytes for `traits004` and `traits005` in the reflection extension. Both emit an extra newline compared with the literal expectations, so neither program counts toward the 36.
+Kin and PHP print the same bytes for `traits004`, `traits005`, `ReflectionClass_getDefaultProperties_001` and `ReflectionClass_hasMethod_001` in the reflection extension. Whitespace differs from the literal expectations, so none of these count toward the 48.
 
 [Bitwise operators](bitwise.blood) include `&`, `|`, `^`, `~`, `<<`, `>>` and the binary operators' compound assignments as statements. `chr` and `ord` work on bytes. The tests cover every byte, negative shifts, counts at and beyond 64 bits, and PHP 8.5 deprecations.
 

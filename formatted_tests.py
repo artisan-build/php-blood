@@ -102,6 +102,7 @@ if __name__ == '__main__':
     if not directory:
         extensions = {
             'reflection': ['ReflectionClass_getParentClass', 'ReflectionClass_getConstant_basic',
+                           'ReflectionClass_getStaticPropertyValue_002', 'ReflectionClass_setStaticPropertyValue_002',
                            'ReflectionClass_getInterfaces_003', 'ReflectionClass_implementsInterface_001',
                            'ReflectionClass_isSubclassOf_002', 'ReflectionClass_isSubclassOf_error1',
                            'ReflectionClass_getConstant_error', 'ReflectionClass_getConstants_filter',

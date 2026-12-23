@@ -92,6 +92,24 @@ priv fn runtime_class(h: Heap, code: Vec<Instruction>, operand: str, mut out: Ou
     ""
 }
 
+// Reflection and direct access share the same type source and reference cell.
+priv fn static_storage(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Output) -> u64 {
+    let root = named_static(h, at, at)
+    if root != 0 { return root }
+    let field = code[at].words
+    let active: Vec<str> = []
+    let initial = if field[5].is_empty() { Value.Undefined } else { class_default(mut h, code, field[1], field[5], mut active, mut out) }
+    if !out.fatal.is_empty() || h.raised != 0 { return 0 }
+    let id = allocate(mut h)
+    let info = dynamic_field(field[2][1..].clone())
+    info.owner = field[1].clone()
+    info.hint = field[4].clone()
+    add_field(mut h, id, move info, move initial)
+    root = create(mut h, .Array(id))
+    h.statics.push(StaticLocal { target: at, pc: at, cell: root })
+    root
+}
+
 priv fn static_property(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) {
     let name = runtime_class(h, code, w[1], mut out)
     if !out.fatal.is_empty() { return }
@@ -128,21 +146,8 @@ priv fn static_property(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
         if !allowed {
             if !quiet { out.fatal = "Error: Cannot access $access property $name::$field_name"; return }
         } else {
-            // Keep the declaration's type source alive independently of any
-            // one alias. The table is private and consumes no object handle.
-            let root = named_static(h, at, at)
-            if root == 0 {
-                let active: Vec<str> = []
-                let initial = if field[5].is_empty() { Value.Undefined } else { class_default(mut h, code, field[1], field[5], mut active, mut out) }
-                if !out.fatal.is_empty() || h.raised != 0 { return }
-                let id = allocate(mut h)
-                let info = dynamic_field(field[2][1..].clone())
-                info.owner = field[1].clone()
-                info.hint = field[4].clone()
-                add_field(mut h, id, move info, move initial)
-                root = create(mut h, .Array(id))
-                h.statics.push(StaticLocal { target: at, pc: at, cell: root })
-            }
+            let root = static_storage(mut h, code, at, mut out)
+            if root == 0 { return }
             let .Array(table) = h.cells[root].value else { assert false; return }
             let c = h.tables[table].entries[0].cell
             let action = w[3]

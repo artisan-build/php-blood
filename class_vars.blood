@@ -1,13 +1,13 @@
 namespace php_blood
 
-priv fn class_var(mut h: Heap, code: Vec<Instruction>, dst: u64, header: Vec<str>, slot: u64, mut out: Output) {
+priv fn class_var(mut h: Heap, code: Vec<Instruction>, dst: u64, header: Vec<str>, slot: u64, reflected: bool, mut out: Output) {
     if !out.fatal.is_empty() { return }
     let owner = header[1]
     let name = if header[0] == "static_field" { header[slot][1..].clone() } else { header[slot].clone() }
     let access = header[slot+1]
     let hint = header[slot+2]
     let initial = header[slot+3]
-    let scope = scope_of(h)
+    let scope = if reflected { owner.clone() } else { scope_of(h) }
     if access == "private" && scope != owner { return }
     if access == "protected" && !derives(code, scope, owner) && !derives(code, owner, scope) { return }
     let key = Value.Binary(std.bytes.of_str(name))
@@ -70,13 +70,13 @@ priv fn class_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output
         }
         for i in field_slots(header) {
             if header[i+3] == "virtual" { continue }
-            class_var(mut h, code, dst, header, i, mut out)
+            class_var(mut h, code, dst, header, i, false, mut out)
         }
     }
     for base in chain {
         for i in class_members(code, base, code[base].target) {
             let field = code[i].words
-            if field[0] == "static_field" { class_var(mut h, code, dst, field, 2, mut out) }
+            if field[0] == "static_field" { class_var(mut h, code, dst, field, 2, false, mut out) }
         }
     }
     if !out.fatal.is_empty() { builtin_error(mut h, code, pc, w[0], 2, mut out) }
