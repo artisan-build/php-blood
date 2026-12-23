@@ -1,7 +1,51 @@
 namespace php_blood
 
+priv struct OutputBuffer {
+    parent: std.bytes.Bytes, capacity: u64, used: u64, started: bool
+}
+
+// PHP reports its own block size, not the host byte vector's capacity.
+// Filling the last byte also grows the buffer. Cleaning retains that space.
+priv fn record_output(mut buffer: OutputBuffer, used: u64) {
+    if used > buffer.used && used >= buffer.capacity {
+        let rounded = (used+4095)/4096*4096
+        let grown = buffer.capacity+16384
+        buffer.capacity = if rounded > grown { rounded } else { grown }
+    }
+    buffer.used = used
+}
+
+priv fn buffer_info(mut h: Heap, out: Output, handlers: bool, full: bool) -> Value {
+    let result = allocate(mut h)
+    let depth = out.buffers.len()
+    for i in 0..depth {
+        let label = Value.Binary(std.bytes.of_str("default output handler"))
+        if handlers {
+            let c = create(mut h, move label)
+            append_dense(mut h, result, c)
+            continue
+        }
+        if !full && i+1 != depth { continue }
+        let b = out.buffers[i]
+        let row = if full { allocate(mut h) } else { result }
+        debug_item(mut h, row, "name", move label)
+        debug_item(mut h, row, "type", .Int(0))
+        debug_item(mut h, row, "flags", .Int(if b.started { 20592 } else { 112 }))
+        debug_item(mut h, row, "level", .Int(i.to_i64()))
+        debug_item(mut h, row, "chunk_size", .Int(0))
+        debug_item(mut h, row, "buffer_size", .Int(b.capacity.to_i64()))
+        debug_item(mut h, row, "buffer_used", .Int(b.used.to_i64()))
+        if full {
+            let cell = create(mut h, .Array(row))
+            append_dense(mut h, result, cell)
+        }
+    }
+    .Array(result)
+}
+
 priv fn buffer_builtin(name: str) -> bool {
     match name {
+        "ob_list_handlers" | "ob_get_status" => true,
         "ob_start" | "ob_get_level" | "ob_get_length" | "ob_get_contents" | "ob_get_clean" | "ob_get_flush" |
         "ob_clean" | "ob_flush" | "ob_end_clean" | "ob_end_flush" => true,
         _ => false,
@@ -10,13 +54,28 @@ priv fn buffer_builtin(name: str) -> bool {
 
 // The current sink stays in out.data so dumps, echo and inline diagnostics
 // all see the same buffer. The separate stderr sink never enters this stack.
-priv fn buffer_operation(name: str, mut out: Output) -> Value {
+priv fn buffer_operation(mut h: Heap, w: Vec<str>, mut out: Output) -> Value {
+    let name = w[2]
+    if name == "ob_get_status" || name == "ob_list_handlers" {
+        let full = false
+        if w.len() > 3 {
+            let flag = read_value(h, w[3], mut out)
+            if !out.fatal.is_empty() { return .Null }
+            if flag is .Array(_) || flag is .Object(_) || (h.strict && !(flag is .Bool(_))) {
+                out.fatal = "TypeError: ob_get_status(): Argument #1 ($$full_status) must be of type bool, ${given_type(h, flag)} given"
+                return .Null
+            }
+            if flag == Value.Null { diagnose(mut out, "Deprecated: ob_get_status(): Passing null to parameter #1 ($$full_status) of type bool is deprecated") }
+            full = boolean(h, flag, mut out)
+        }
+        return buffer_info(mut h, out, name == "ob_list_handlers", full)
+    }
     if name == "ob_start" {
         let parent = std.mem.take(mut out.data)
-        out.parents.push(move parent)
+        out.buffers.push(OutputBuffer { parent: move parent, capacity: 16384, used: 0, started: false })
         return .Bool(true)
     }
-    let depth = out.parents.len()
+    let depth = out.buffers.len()
     if name == "ob_get_level" { return .Int(depth.to_i64()) }
     if depth == 0 {
         let action = match name {
@@ -32,12 +91,18 @@ priv fn buffer_operation(name: str, mut out: Output) -> Value {
     if name == "ob_get_length" { return .Int(out.data.len().to_i64()) }
     if name == "ob_get_contents" { return .Binary(out.data.view_of().to_vec()) }
     if name == "ob_flush" || name == "ob_clean" {
-        if name == "ob_flush" { out.parents[depth-1].push_bytes(out.data) }
+        if name == "ob_flush" {
+            out.buffers[depth-1].parent.push_bytes(out.data)
+            let used = out.buffers[depth-1].parent.len()
+            if depth > 1 { record_output(mut out.buffers[depth-2], used) }
+        }
+        out.buffers[depth-1].started = true
         out.data.clear()
         return .Bool(true)
     }
     let current = std.mem.take(mut out.data)
-    out.data = out.parents.pop() catch { _ => { assert false; return .Null } }
+    let buffer = out.buffers.pop() catch { _ => { assert false; return .Null } }
+    out.data = move buffer.parent
     if name == "ob_end_flush" || name == "ob_get_flush" { out.data.push_bytes(current) }
     if name == "ob_get_clean" || name == "ob_get_flush" { return .Binary(current.into_vec()) }
     .Bool(true)

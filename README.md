@@ -61,7 +61,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,921 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,238 Zend programs, 299 standard extension tests (184 array, 81 string, four object, thirteen general functions, five math and twelve serialization tests), nine SPL tests and five core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Literal tests](source_tests.py) compare 1,238 Zend programs, 299 standard extension tests (184 array, 81 string, four object, thirteen general functions, five math and twelve serialization tests), nine SPL tests and seven core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * [Formatted tests](formatted_tests.py) run 683 [selected Zend programs](formatted_cases.txt), 89 standard extension tests, five SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`. Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
@@ -77,6 +77,8 @@ Run `python3 object_tests.py` for 108 dispatch combinations, 72 method contracts
 Run `python3 exception_tests.py` for 60 combinations of control flow, catch types and `finally` blocks. Separate cases check rethrows, destructor failures, suppressed warnings, handler return values and uncaught traces. The allocation suite checks 100 requests that chain an `Error` to an `Exception` across frames.
 
 [Output buffers](buffers.blood) nest across calls. `ob_flush()` sends the current bytes to the parent and keeps the buffer open. `ob_get_flush()` also returns those bytes and closes the buffer. Inline diagnostics enter the current buffer, while stderr bypasses it. Kin runs shutdown callbacks before draining open buffers. Handler callbacks, flags, chunk sizes and real-time streaming remain unsupported.
+
+`ob_list_handlers()` and `ob_get_status(true)` list default buffers from outermost to innermost. Writing exactly 16,384 bytes doubles the reported capacity. Cleaning drops usage to zero but keeps the larger capacity. Kin tracks growth at instruction boundaries, so operations that PHP splits into multiple writes can report a different capacity.
 
 Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones and rebinding. Separate cases cover recursion, static locals, method scope, callback identity, errors and cleanup. The allocation suite runs 100 requests with a recursive closure and a shutdown callback that captures it.
 
