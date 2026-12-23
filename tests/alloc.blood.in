@@ -31,6 +31,17 @@ test "early returns release suspended frames and live iterators" {
     }
 }
 
+test "dynamic aliases survive global removal and release with the frame" {
+    let code = compile_php("<?php function f($$n){global $$$$n; $$$$n=5; unset($$GLOBALS[$$n]); echo $$$$n;} f('a b');")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "throwing column access releases partial results and getter frames" {
     let code = compile_php("<?php class C{public $$x{get{throw new Exception;}}}try{array_column([['x'=>new stdClass],new C],'x');}catch(Exception $$e){echo 5;}")?
     provide { Allocator, LibMath } {

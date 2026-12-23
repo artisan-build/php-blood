@@ -8,6 +8,8 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+variable_with_integer_name variable_with_boolean_name varvars_by_ref bug38211
+global_with_side_effect_name global_to_string_exception bug35470
 arg_unpack/internal
 arg_unpack/basic arg_unpack/non_integer_keys arg_unpack/string_keys arg_unpack/traversable_throwing_exception
 named_params/unknown_named_param generators/bug75786
@@ -751,6 +753,21 @@ if __name__ == '__main__':
         var_dump(range(2,-2), range(3,3), str_repeat(hex2bin('ff00'), 2), str_repeat('x', 0));
         try { str_repeat('x', -1); } catch (ValueError $e) { echo $e->getMessage(); }''')
 
+    compare_source('read the target name after assigning the RHS', b'''<?php
+        $n='x'; $$n=($n='y'); var_dump(isset($x),$y);
+        $n='a'; $a='b'; $b=5; var_dump($$$n);
+        ${false}=1; ${true}=2; var_dump(${null},${'1'});''')
+    compare_source('import an uncached global then detach its name', b'''<?php
+        function inner($n) { global $$n; $$n=5; unset($GLOBALS[$n]);
+            var_dump($$n,isset($GLOBALS[$n])); }
+        function outer($n) { $$n=9; inner($n); var_dump($$n); }
+        outer('a b'); var_dump(isset(${'a b'}));''')
+    compare_source('generator retains a dynamic alias across suspension', b'''<?php
+        function gen($n,&$x) { $$n=&$x; yield $$n; yield $$n; }
+        $a=1; foreach(gen('a b',$a) as $v) { echo $v; $a++; }''')
+    compare_source('string conversion runs on both legs of coalescing assignment', b'''<?php
+        class Key {function __toString(){echo 'call';return 'a';}}
+        $k=new Key; $$k ??= 4; $$k ??= 5; var_dump($a);''')
     compare_source('recursive forward call with isolated locals', b'''<?php
         $n = 99; var_dump(FACT(6), $n);
         function fact($n) { if ($n <= 1) return 1; return $n * fact($n - 1); }''')

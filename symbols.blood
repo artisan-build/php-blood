@@ -1,0 +1,136 @@
+namespace php_blood
+
+// Finalize inner scopes first. A dynamic write can precede the first spelling
+// of its target, so the parser cannot choose a local slot at the write site.
+priv fn link_symbols(mut p: Parser, start: u64) {
+    for i in start..p.code.len() {
+        if p.code[i].words[0] != "symbol" || p.code[i].target != 0 { continue }
+        for name in p.names { p.code[i].words.push(name.clone()) }
+        p.code[i].target = p.code[i].words.len()
+    }
+}
+
+priv fn emit_symbol(mut p: Parser, line: u64, move action: str, move key: str, move dst: str, global: bool) {
+    let text = temporary(mut p)
+    emit(mut p, line, ["stringify", move key, text.clone()])
+    emit(mut p, line, [if global { "global_symbol" } else { "symbol" }, move action, move text, move dst])
+}
+
+priv fn symbol_key(mut p: Parser, line: u64, quiet: bool) -> str fails { std.Malformed } {
+    expect(mut p, "$$")?
+    if accept(mut p, "{") {
+        let key = expression(mut p)?
+        expect(mut p, "}")?
+        return key
+    }
+    if peek(p) == "$$" {
+        let inner = symbol_key(mut p, line, false)?
+        let key = temporary(mut p)
+        emit_symbol(mut p, line, "read", move inner, key.clone(), false)
+        return key
+    }
+    let name = peek(p).to_owned()
+    let key = name_of(mut p)?
+    if !quiet { emit(mut p, line, ["check_var", key.clone(), move name]) }
+    key
+}
+
+priv fn symbol_expr(mut p: Parser, line: u64, move key: str, global: bool) -> str fails { std.Malformed } {
+    let dst = temporary(mut p)
+    if accept(mut p, "=") {
+        if !global && accept(mut p, "&") {
+            let path = path_of(mut p)?
+            emit_symbol(mut p, line, "bind", move key, path.clone(), false)
+            return path
+        }
+        let rhs = assignment_expr(mut p)?
+        emit(mut p, line, ["copy", dst.clone(), move rhs])
+        emit_symbol(mut p, line, "write", move key, dst.clone(), global)
+        return dst
+    }
+    let action = if peek(p) == "??" || peek(p) == "??=" { "quiet" } else { "read" }
+    emit_symbol(mut p, line, move action, key.clone(), dst.clone(), global)
+    if accept(mut p, "??=") {
+        let end = p.code.len()
+        emit(mut p, line, ["not_null", dst.clone()])
+        let rhs = assignment_expr(mut p)?
+        emit(mut p, line, ["copy", dst.clone(), move rhs])
+        emit_symbol(mut p, line, "write", move key, dst.clone(), global)
+        patch_here(mut p, end)
+    }
+    members(mut p, move dst)?
+}
+
+priv fn symbol_place(mut h: Heap, w: Vec<str>, start: u64, end: u64, key: Value, writing: bool, global: bool) -> Option<Place> {
+    let name = "$$${binary_text(key)}"
+    if name == "$$this" { return .Some(.Var(26)) }
+    for i in start..end { if name == w[i] { return .Some(.Var(i-start)) } }
+    let outer = global && !h.frames.is_empty()
+    let root = if outer { h.frames[0].vars[28] } else { h.vars[28] }
+    if root == 0 {
+        if !writing { return .None }
+        let table = allocate(mut h)
+        root = create(mut h, .Array(table))
+        if outer { h.frames[0].vars[28] = root } else { h.vars[28] = root }
+    }
+    let .Array(table) = h.cells[root].value else { assert false; return .None }
+    let index = position(h.tables[table], key)
+    if index == h.tables[table].entries.len() {
+        if !writing { return .None }
+        let c = create(mut h, .Null)
+        insert(mut h, table, key.clone(), c)
+    }
+    .Some(.Item { table, index })
+}
+
+priv fn symbol_op(mut h: Heap, w: Vec<str>, end: u64, mut out: Output) {
+    let action = w[1]
+    let raw = read_value(h, w[2], mut out)
+    let key = convert(mut h, raw, "string", mut out)
+    if !out.fatal.is_empty() { return }
+    let writing = action == "write" || action == "bind" || action == "global"
+    let global = w[0] == "global_symbol"
+    let outer = global && !h.frames.is_empty()
+    let place = symbol_place(mut h, w, 4, end, key, writing, global)
+    let c = if place is .Some(local) {
+        if outer && local is .Var(slot) { h.frames[0].vars[slot] } else { lookup(h, local) }
+    } else { 0 }
+    if writing || action == "unset" {
+        let .Some(dst) = place else { return }
+        if dst is .Var(slot) && slot == 26 {
+            out.fatal = if writing { "Error: Cannot re-assign $$this" } else { "Error: Cannot unset $$this" }
+        } else if action == "unset" {
+            if outer && dst is .Var(slot) { h.frames[0].vars[slot] = 0; release(mut h, c) }
+            else { bind(mut h, dst, 0) }
+        }
+        else if action == "global" {
+            let .Some(src) = symbol_place(mut h, w, end, w.len(), key, true, true) else { assert false; return }
+            let cell = if src is .Var(slot) && !h.frames.is_empty() { h.frames[0].vars[slot] } else { lookup(h, src) }
+            if cell == 0 && src is .Var(slot) {
+                cell = create(mut h, .Null)
+                if h.frames.is_empty() { h.vars[slot] = cell } else { h.frames[0].vars[slot] = cell }
+            }
+            h.cells[cell].reference = true
+            bind(mut h, dst, cell)
+        } else if action == "bind" {
+            let source = reference_cell(mut h, w[3], mut out)
+            if source != 0 { bind_reference(mut h, dst, source, mut out); release(mut h, source) }
+        } else {
+            let value = read_value(h, w[3], mut out)
+            if c == 0 {
+                let fresh = create(mut h, move value)
+                if outer && dst is .Var(slot) { h.frames[0].vars[slot] = fresh }
+                else { bind(mut h, dst, fresh); release(mut h, fresh) }
+            } else { store_cell(mut h, c, move value, mut out) }
+        }
+        return
+    }
+    if c == 0 && action == "read" {
+        let kind = if global { "global variable" } else { "variable" }
+        diagnose(mut out, "Warning: Undefined $kind $$${binary_text(key)}")
+    }
+    let value = if action == "isset" { Value.Bool(c != 0 && h.cells[c].value != Value.Null) }
+        else if action == "empty" { Value.Bool(c == 0 || !truth(h, h.cells[c].value)) }
+        else if c == 0 { Value.Null } else { h.cells[c].value.clone() }
+    write_slot(mut h, w[3], move value, mut out)
+}
