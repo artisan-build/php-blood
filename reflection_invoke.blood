@@ -3,7 +3,8 @@ namespace php_blood
 priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label: str, args: Vec<Value>, mut out: Output) -> Binding {
     let owner = binary_text(detail(h, id, 1))
     let name = binary_text(detail(h, id, 0))
-    let target = implementation(code, owner, name)
+    let snapshot = h.tables[id].invoke_snapshot
+    let target = if snapshot { h.tables[id].reflected_scope } else { implementation(code, owner, name) }
     let b = binding(target)
     let closure = label == "getClosure"
     if target == code.len() {
@@ -33,7 +34,7 @@ priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label
         return b
     }
     b.scope = owner.clone()
-    if code[target].words[0] == "static_method" {
+    if !snapshot && code[target].words[0] == "static_method" {
         // invoke retains the lookup class; getClosure binds the declaration.
         b.called = if closure { owner.clone() } else { code[h.tables[id].reflected_scope].words[1].clone() }
         b.unbound = true
@@ -42,6 +43,7 @@ priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label
             out.fatal = "ReflectionException: Given object is not an instance of the class this method was declared in"
             return b
         }
+        if snapshot { return resolve_callable(h, code, obj, mut out) }
         b.called = h.tables[receiver].lineage[0].clone()
         b.receiver = obj.clone()
     } else if closure {
@@ -74,7 +76,10 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let b = binding(h.tables[id].reflected_scope)
     let args: Vec<Value> = []
     for i in 4..w.len() { args.push(read_value(h, w[i], mut out)) }
-    if method { b = reflected_method_binding(h, code, id, label, args, mut out) }
+    if method {
+        b = reflected_method_binding(h, code, id, label, args, mut out)
+        if h.tables[id].invoke_snapshot && out.fatal.is_empty() { source = args[0].clone() }
+    }
     else if packed && args.len() != 1 {
         out.fatal = "ArgumentCountError: ReflectionFunction::invokeArgs() expects exactly 1 argument, ${args.len()} given"
     } else if packed && !(args[0] is .Array(_)) {
@@ -86,13 +91,20 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     call.words[0] = if method { "bound_call" } else { "callable" }
     call.words[1] = "invoke"
     if out.fatal.is_empty() && (b.target >= code.len() || !b.magic.is_empty()) { out.unsupported = true; return pc }
+    // Closure::__invoke binds names and references against the inspected
+    // signature, but executes the closure supplied at invocation time.
+    let snapshot = h.tables[id].invoke_snapshot
+    let signature = if snapshot { h.tables[id].reflected_scope } else { b.target }
     if packed && out.fatal.is_empty() {
         let .Array(src) = args[args.len()-1] else { assert false; return pc }
         // Preserve the caller's array for traces. The working list occupies the
         // result temporary until the callee returns, including variadic extras.
         let dst = allocate(mut h)
         write_slot(mut h, w[2], .Array(dst), mut out)
-        spread_entries(mut h, src, dst, code[b.target].words, 0, true, false, false, "", mut out)
+        let params = code[signature].words.clone()
+        if snapshot { params[1] = "Closure::__invoke" }
+        spread_entries(mut h, src, dst, params, 0, true, false, false, "", mut out)
+        if snapshot && !variadic(params) { order_arguments(mut h.tables[dst], params, 0) }
         call.words[w.len()-1] = "...${w[2]}"
     }
     if !out.fatal.is_empty() {
@@ -104,7 +116,8 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let header = code[b.target].words
     if !packed {
         for i in 0..w.len()-argument_offset(call.words) {
-            if reference_parameter(header, i) { warn_reference_argument(header, header[1], i, mut out) }
+            let params = code[signature].words
+            if reference_parameter(params, i) { warn_reference_argument(params, if snapshot { "Closure::__invoke" } else { params[1].clone() }, i, mut out) }
         }
     }
     let depth = h.frames.len()

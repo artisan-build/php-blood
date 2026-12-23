@@ -21,6 +21,13 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('invoke metadata outlives its closure and dispatches to a new receiver', b'''<?php
+        $f=static function(int $x=5){};$w=WeakReference::create($f);
+        $r=new ReflectionMethod($f,'__invoke');$p=$r->getParameters()[0];unset($f,$r);
+        $r=$p->getDeclaringFunction();$i=6;$g=fn($y)=>$i+$y;
+        var_dump($w->get(),$r->isInternal(),$r->isStatic(),$p->isOptional(),$p->isDefaultValueAvailable());
+        var_dump($r->getClosure($g)===$g,$r->invoke($g,4),$r->invokeArgs($g,['x'=>3]));
+        try{$r->invokeArgs($g,['y'=>4]);}catch(Error $e){echo $e->getMessage();}''')
     compare_source('a private method callable adds public visibility to its declaring reflector', b'''<?php
         class A {private function f(int $x){} function make(){return $this->f(...);}}
         class B extends A {} $f=(new B)->make();$w=WeakReference::create($f);

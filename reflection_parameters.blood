@@ -34,13 +34,14 @@ priv fn share_reflected_closure(mut h: Heap, id: u64, closure: u64) {
     release(mut h, prior)
 }
 
-priv fn reflected_parameters(mut h: Heap, w: Vec<str>, target: u64, closure: u64) -> Value {
+priv fn reflected_parameters(mut h: Heap, w: Vec<str>, target: u64, closure: u64, snapshot: bool) -> Value {
     let list = allocate(mut h)
     for i in 0..(w.len()-4)/3 {
         let name = w[4+i*3].replace("&", "")
         let value = reflector(mut h, "ReflectionParameter", .Binary(std.bytes.of_str(name[1..])), "")
         if value is .Object(id) {
             h.tables[id].reflected_scope = target
+            h.tables[id].invoke_snapshot = snapshot
             share_reflected_closure(mut h, id, closure)
         }
         let cell = create(mut h, move value)
@@ -49,7 +50,7 @@ priv fn reflected_parameters(mut h: Heap, w: Vec<str>, target: u64, closure: u64
     .Array(list)
 }
 
-priv fn parameter_target(mut h: Heap, code: Vec<Instruction>, input: Value, mut out: Output) -> u64 {
+priv fn parameter_target(mut h: Heap, code: Vec<Instruction>, input: Value, mut snapshot: bool, mut out: Output) -> u64 {
     if input is .Binary(_) {
         let raw = binary_text(input)
         let target = callback_at(h, code, raw)
@@ -78,7 +79,14 @@ priv fn parameter_target(mut h: Heap, code: Vec<Instruction>, input: Value, mut 
         let method = detail(h, list, y)
         if !(method is .Binary(_)) { out.unsupported = true; return code.len() }
         key = binary_text(method)
-        if receiver is .Object(obj) { raw = h.tables[obj].lineage[0].clone() }
+        if receiver is .Object(obj) {
+            if std.text.eq_ignore_ascii_case(key, "__invoke") && h.tables[obj].closure is .Some(b) {
+                if b.target >= code.len() || !b.magic.is_empty() { out.unsupported = true; return code.len() }
+                snapshot = true
+                return b.target
+            }
+            raw = h.tables[obj].lineage[0].clone()
+        }
         else if receiver is .Binary(_) { raw = binary_text(receiver) }
         else { out.unsupported = true; return code.len() }
     } else {
@@ -108,7 +116,8 @@ priv fn construct_parameter(mut h: Heap, code: Vec<Instruction>, id: u64, mut ar
         return
     }
     args[1] = move selector
-    let target = parameter_target(mut h, code, args[0], mut out)
+    let snapshot = false
+    let target = parameter_target(mut h, code, args[0], mut snapshot, mut out)
     if target == code.len() { return }
     let w = parameter_header(h, code, target, args[0])
     let count = (w.len()-4)/3
@@ -127,6 +136,7 @@ priv fn construct_parameter(mut h: Heap, code: Vec<Instruction>, id: u64, mut ar
     h.tables[id].reflected_closure = cell
     release(mut h, prior)
     h.tables[id].reflected_scope = target
+    h.tables[id].invoke_snapshot = snapshot
     set_detail(mut h, id, 0, .Binary(std.bytes.of_str(name[1..])))
 }
 
@@ -177,6 +187,7 @@ priv fn parameter_class(mut h: Heap, code: Vec<Instruction>, owner: str, hint: s
 priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
     let target = h.tables[id].reflected_scope
     let closure = h.tables[id].reflected_closure
+    let snapshot = h.tables[id].invoke_snapshot
     let w = parameter_header(h, code, target, h.cells[closure].value)
     let name = binary_text(detail(h, id, 0))
     let index = parameter_offset(w, name)
@@ -184,6 +195,7 @@ priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
     let hint = w[6+index*3]
     let optional = index >= required_parameters(w)
     let owner = if w[0] != "lambda" && w[1].contains("::") { w[1].split("::")[0].clone() } else { "" }
+    if snapshot { owner = "Closure" }
     if closure != 0 && h.cells[closure].value is .Object(obj) {
         if h.tables[obj].closure is .Some(b) { owner = b.scope.clone() }
     }
@@ -210,23 +222,24 @@ priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
         "allowsnull" => .Bool(hint.is_empty() || hint == "mixed" || type_members(hint).contains("null")),
         "getdeclaringclass" => if owner.is_empty() { .Null } else { class_reflector(mut h, .Binary(std.bytes.of_str(owner))) },
         "getdeclaringfunction" => {
-            if closure == 0 && !owner.is_empty() { return method_reflector(mut h, code, target, owner) }
+            if !snapshot && closure == 0 && !owner.is_empty() { return method_reflector(mut h, code, target, owner) }
             let method_scope = !owner.is_empty()
             let kind = if method_scope { "ReflectionMethod" } else { "ReflectionFunction" }
-            let label = if closure == 0 { w[1].clone() } else {
+            let label = if snapshot { "__invoke" } else if closure == 0 { w[1].clone() } else {
                 let b = resolve_callable(h, code, h.cells[closure].value, mut out)
                 reflected_function_name(code, b)
             }
             let value = reflector(mut h, kind, .Binary(std.bytes.of_str(label)), owner)
             if value is .Object(obj) {
-                h.tables[obj].reflected_scope = if method_scope { class_at(code, owner) } else { target }
+                h.tables[obj].invoke_snapshot = snapshot
+                h.tables[obj].reflected_scope = if method_scope && !snapshot { class_at(code, owner) } else { target }
                 share_reflected_closure(mut h, obj, closure)
             }
             value
         },
-        "isdefaultvalueavailable" => .Bool(optional && fallback != "..."),
+        "isdefaultvalueavailable" => .Bool(!snapshot && optional && fallback != "..."),
         "getdefaultvalue" | "isdefaultvalueconstant" | "getdefaultvalueconstantname" => {
-            if !optional || fallback == "..." {
+            if snapshot || !optional || fallback == "..." {
                 out.fatal = "ReflectionException: Internal error: Failed to retrieve the default value"
                 return .Null
             }

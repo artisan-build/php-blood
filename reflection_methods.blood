@@ -137,11 +137,24 @@ priv fn construct_method(mut h: Heap, code: Vec<Instruction>, id: u64, mut args:
     }
     let owner = reflected_name(h, code, raw)
     if owner.is_empty() { out.fatal = "ReflectionException: Class \"$raw\" does not exist"; return }
+    if owner == "Closure" && std.text.eq_ignore_ascii_case(key, "__invoke") {
+        if args[0] is .Object(obj) && h.tables[obj].closure is .Some(b) {
+            if b.target >= code.len() || !b.magic.is_empty() { out.unsupported = true; return }
+            let target = b.target
+            share_reflected_closure(mut h, id, 0)
+            h.tables[id].invoke_snapshot = true
+            h.tables[id].reflected_scope = target
+            set_detail(mut h, id, 0, .Binary(std.bytes.of_str("__invoke")))
+            set_detail(mut h, id, 1, .Binary(std.bytes.of_str(owner)))
+        } else { out.fatal = "ReflectionException: Method $owner::$key() does not exist" }
+        return
+    }
     if class_at(code, owner) == code.len() && owner != "stdClass" { out.unsupported = true; return }
     for at in method_declarations(h, code, owner) {
         let pair = code[at].words[1].split("::")
         if !std.text.eq_ignore_ascii_case(pair[1], key) { continue }
         share_reflected_closure(mut h, id, 0)
+        h.tables[id].invoke_snapshot = false
         h.tables[id].reflected_scope = class_at(code, owner)
         set_detail(mut h, id, 0, .Binary(std.bytes.of_str(pair[1])))
         set_detail(mut h, id, 1, .Binary(std.bytes.of_str(pair[0])))
@@ -159,7 +172,17 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
     let target = code.len()
     let prototype = code.len()
     let flags: i64 = 0
-    if cell != 0 {
+    if h.tables[id].invoke_snapshot {
+        target = scope
+        flags = 1
+        match method {
+            "isinternal" => return .Bool(true),
+            "isuserdefined" | "getfilename" | "getstartline" | "getendline" | "isgenerator" | "isdeprecated" => return .Bool(false),
+            "getstaticvariables" => return .Array(allocate(mut h)),
+            "getparameters" => return reflected_parameters(mut h, code[target].words, target, 0, true),
+            _ => {},
+        }
+    } else if cell != 0 {
         // A scoped closure need not appear in the class's method table.
         // PHP adds public visibility without clearing private or protected.
         let b = resolve_callable(h, code, h.cells[cell].value, mut out)
@@ -195,7 +218,7 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
         "hasprototype" => .Bool(prototype != code.len()),
         "getprototype" => {
             if prototype < code.len() { return method_reflector(mut h, code, prototype, code[prototype].words[1].split("::")[0]) }
-            let lookup = if scope < code.len() { code[scope].words[1].clone() } else { owner.clone() }
+            let lookup = if scope < code.len() && !h.tables[id].invoke_snapshot { code[scope].words[1].clone() } else { owner.clone() }
             out.fatal = "ReflectionException: Method $lookup::$name does not have a prototype"
             .Null
         },
