@@ -1,9 +1,9 @@
 namespace php_blood
 
-priv struct Field { name: str, owner: str, access: str, hint: str, setter: str, locked: bool }
+priv struct Field { name: str, owner: str, access: str, hint: str, setter: str, locked: bool, hooks: Hooks }
 
 priv fn dynamic_field(move name: str) -> Field {
-    Field { name: move name, owner: "", access: "public", hint: "", setter: "", locked: false }
+    Field { name: move name, owner: "", access: "public", hint: "", setter: "", locked: false, hooks: no_hooks() }
 }
 
 priv fn scope_of(h: Heap) -> str {
@@ -84,10 +84,12 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
         let words = code[at].words
         h.tables[id].readonly_class = words[4] == "readonly"
         for i in field_slots(words) {
-            let field = Field { name: words[i].clone(), owner: words[1].clone(), access: words[i+1].clone(), hint: words[i+2].clone(), locked: words[i+4] == "readonly", setter: words[i+5].clone() }
+            let field = Field { name: words[i].clone(), owner: words[1].clone(), access: words[i+1].clone(), hint: words[i+2].clone(), locked: words[i+4] == "readonly", setter: words[i+5].clone(), hooks: resolve_hooks(code, words[1], words[i]) }
             let init = words[i+3]
             let active: Vec<str> = []
-            let value = if init.is_empty() { Value.Undefined } else { class_default(mut h, code, words[1], init, mut active, mut out) }
+            // Virtual slots retain visibility but have no typed storage to dump.
+            let value = if field.hooks.virtual { field.hint = ""; Value.Undefined }
+                else if init.is_empty() { Value.Undefined } else { class_default(mut h, code, words[1], init, mut active, mut out) }
             if value != Value.Undefined && !field.hint.is_empty() && out.fatal.is_empty() {
                 // Constant defaults never use the caller's weak scalar conversions.
                 let checked = declared_value(mut h, value, field.hint, true, mut out)

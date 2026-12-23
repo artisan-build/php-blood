@@ -204,6 +204,20 @@ asymmetric_visibility/dim_add asymmetric_visibility/nested_write asymmetric_visi
 asymmetric_visibility/override_protected_public asymmetric_visibility/private asymmetric_visibility/protected
 asymmetric_visibility/reference asymmetric_visibility/reference_2 asymmetric_visibility/scope_rebinding
 asymmetric_visibility/unset asymmetric_visibility/variation asymmetric_visibility/variation_nested
+property_hooks/backed_implicit_get property_hooks/backed_implicit_set property_hooks/backing_value_simple
+property_hooks/default_on_hooks property_hooks/explicit_set_value_parameter property_hooks/field_assign
+property_hooks/field_guard property_hooks/get property_hooks/get_by_ref property_hooks/get_by_ref_auto
+property_hooks/get_type_check property_hooks/gh15644 property_hooks/gh16040 property_hooks/indirect_modification
+property_hooks/inheritance property_hooks/magic_consts property_hooks/magic_interaction
+property_hooks/magic_method_from_hooked property_hooks/no_default_value_untyped_001
+property_hooks/no_default_value_untyped_002 property_hooks/oss-fuzz-391975641 property_hooks/override_add_get
+property_hooks/override_add_get_contravariant property_hooks/override_add_set property_hooks/override_add_set_covariant
+property_hooks/override_by_plain_prop property_hooks/override_default_value property_hooks/override_implicit_with_explicit
+property_hooks/override_plain_set property_hooks/private_override property_hooks/property_access_within_closure
+property_hooks/property_const property_hooks/property_const_nested property_hooks/protected_to_public
+property_hooks/recursion property_hooks/set property_hooks/set_shorthand property_hooks/set_value_parameter_type_variance_006
+property_hooks/static_variables property_hooks/syntax property_hooks/type_compatibility property_hooks/unset
+property_hooks/update_constants_virtual_prop property_hooks/var_property
 '''.split()
 
 
@@ -367,6 +381,7 @@ if __name__ == '__main__':
     group.add_argument('--survey-readonly', dest='survey', action='store_const', const='readonly_props')
     group.add_argument('--survey-readonly-classes', dest='survey', action='store_const', const='readonly_classes')
     group.add_argument('--survey-setters', dest='survey', action='store_const', const='asymmetric_visibility')
+    group.add_argument('--survey-hooks', dest='survey', action='store_const', const='property_hooks')
     group.add_argument('--survey-indirect', dest='survey', action='store_const', const='indirect_function_call')
     group.add_argument('--survey-variadic', dest='survey', action='store_const', const='variadic')
     group.add_argument('--survey-unions', dest='survey', action='store_const', const='type_declarations/union_types')
