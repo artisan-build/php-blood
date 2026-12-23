@@ -505,7 +505,7 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         return
     }
     if class_start(p) || (peek(p) == "function" && p.tokens[p.cursor+1].text != "(") {
-        let attrs = call_attributes(mut p)?
+        let attrs = declaration_attributes(mut p)?
         let loops = std.mem.take(mut p.loops)
         if accept(mut p, "function") {
             declaration(mut p, std.u64.MAX, "conditional", false, attrs)?
@@ -787,8 +787,8 @@ priv fn compile_in(source: str, move directory: str) -> Vec<Instruction> fails {
             break
         } else if accept(mut p, "use") {
             import_names(mut p)?
-        } else if std.text.eq_ignore_ascii_case(peek(p), "const") || call_attribute(p) || (peek(p) == "function" && p.tokens[p.cursor+1].text != "(") {
-            let attrs = call_attributes(mut p)?
+        } else if std.text.eq_ignore_ascii_case(peek(p), "const") || class_start(p) || (peek(p) == "function" && p.tokens[p.cursor+1].text != "(") {
+            let attrs = declaration_attributes(mut p)?
             if accept(mut p, "function") {
                 declaration(mut p, std.u64.MAX, "", false, attrs)?
                 continue
@@ -836,10 +836,6 @@ priv fn compile_in(source: str, move directory: str) -> Vec<Instruction> fails {
                 }
             }
             expect(mut p, ";")?
-        }
-        else if class_start(p) {
-            let attrs = call_attributes(mut p)?
-            class_decl(mut p, attrs, false)?
         }
         else { statement(mut p)? }
     }

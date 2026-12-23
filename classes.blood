@@ -119,52 +119,8 @@ priv fn class_modifiers(mut p: Parser, anonymous: bool) -> ClassModifiers fails 
     mods
 }
 
-// PHP checks argument syntax at declaration time. It does not instantiate
-// an attribute or resolve constants in its arguments until reflection.
-priv fn class_attributes(mut p: Parser, mut records: Vec<Instruction>) -> bool fails { std.Malformed } {
-    let allowed = false
-    let marker = ""
-    let error = ""
-    while accept(mut p, "#[") {
-        loop {
-            let line = row(p)
-            let name = ""
-            if peek(p).starts_with("$$") {
-                let variable = take_token(mut p)?
-                emit(mut p, line, ["parse_error", "syntax error, unexpected variable \"$variable\""])
-            } else {
-                name = class_reference(mut p)?
-                let lower = std.text.ascii_lower_str(name)
-                if lower == "allowdynamicproperties" {
-                    if allowed && error.is_empty() { error = "Attribute \"$name\" must not be repeated" }
-                    allowed = true
-                } else if lower == "attribute" {
-                    if !marker.is_empty() && error.is_empty() { error = "Attribute \"$marker\" must not be repeated" }
-                    marker = name.clone()
-                } else if lower == "deprecated" { fail std.Malformed { at: line } }
-                else {
-                    let targets = match lower {
-                        "nodiscard" => "function, method",
-                        "override" => "method, property", "sensitiveparameter" => "parameter",
-                        "returntypewillchange" => "method", _ => ""
-                    }
-                    if !targets.is_empty() && error.is_empty() { error = "Attribute \"$name\" cannot target class (allowed targets: $targets)" }
-                }
-            }
-            records.push(attribute_record(mut p, line, name, "1", "", mut error)?)
-            if !accept(mut p, ",") || peek(p) == "]" { break }
-        }
-        expect(mut p, "]")?
-    }
-    if !error.is_empty() { let at = row(p); emit(mut p, at, ["declaration_error", move error]) }
-    allowed
-}
-
 priv fn class_decl(mut p: Parser, attrs: CallAttributes, conditional: bool) fails { std.Malformed } {
-    let records: Vec<Instruction> = []
-    let dynamic = class_attributes(mut p, mut records)?
     let line = row(p)
-    if !attrs.discard.is_empty() { emit(mut p, line, ["declaration_error", "Attribute \"NoDiscard\" cannot target class (allowed targets: function, method)"]) }
     let mods = class_modifiers(mut p, false)?
     let readonly = mods.locked
     let kind_line = row(p)
@@ -188,13 +144,9 @@ priv fn class_decl(mut p: Parser, attrs: CallAttributes, conditional: bool) fail
         emit(mut p, kind_line, ["declaration_error", "Cannot use \"$owner\" as $description name as it is reserved"])
     }
     let full = declaration_name(mut p, line, "class", owner)
-    if !attrs.deprecated.is_empty() && kind != "trait" {
-        let label = if kind == "enum" || kind == "interface" { kind.clone() } else { "class" }
-        emit(mut p, line, ["declaration_error", "Cannot apply #[\\Deprecated] to $label $full"])
-    }
     let marker = p.code.len()
     emit(mut p, line, ["conditional_class"])
-    class_body(mut p, line, kind, full, readonly, dynamic, attrs, records)?
+    class_body(mut p, line, kind, full, readonly, attrs)?
     patch_here(mut p, marker)
     if !conditional && early_class(p.code, marker+1) { p.code[marker].words[0] = "early_class" }
 }
@@ -236,7 +188,12 @@ priv fn anonymous_name(p: Parser, line: u64, serial: u64) -> str fails { std.Mal
     "$base@anonymous${nul}Standard input code:$line$$$suffix"
 }
 
-priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bool, dynamic: bool, attributes: CallAttributes, records: Vec<Instruction>) fails { std.Malformed } {
+priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bool, attributes: CallAttributes) fails { std.Malformed } {
+    let records = attributes.records
+    let dynamic = false
+    for record in records {
+        if std.text.eq_ignore_ascii_case(record.words[1], "AllowDynamicProperties") { dynamic = true }
+    }
     let parent = if kind != "interface" && kind != "trait" && accept(mut p, "extends") { class_reference(mut p)? } else { "" }
     let start = p.code.len()
     emit(mut p, line, ["class", owner.clone(), move parent, kind.clone(), if readonly { "readonly" } else if dynamic { "dynamic" } else { "" }])
@@ -247,17 +204,14 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         let backing = if accept(mut p, ":") { identifier(mut p)? } else { "" }
         emit(mut p, line, ["enum_type", owner.clone(), move backing])
     }
-    if kind != "class" && kind != "final" {
-        let label = if kind == "abstract" { "abstract class" } else { kind.clone() }
+    let delayed = delayed_validation(records, 0)
+    let marker_error = validate_markers(records, 0, 1, false)
+    if !marker_error.is_empty() { emit(mut p, line, ["declaration_error", move marker_error]) }
+    if !delayed {
         for record in records {
-            if !std.text.eq_ignore_ascii_case(record.words[1], "Attribute") { continue }
-            emit(mut p, line, ["declaration_error", "Cannot apply #[\\Attribute] to $label ${display_class(owner)}"])
-            break
+            let error = class_marker_error(internal_type(record.words[1]), owner, kind, readonly)
+            if !error.is_empty() { emit(mut p, line, ["declaration_error", move error]); break }
         }
-    }
-    if dynamic && (readonly || kind == "trait" || kind == "interface" || kind == "enum") {
-        let label = if readonly { "readonly class" } else { kind.clone() }
-        emit(mut p, line, ["declaration_error", "Cannot apply #[\\AllowDynamicProperties] to $label ${display_class(owner)}"])
     }
     let extends_trait = kind == "trait" && std.text.eq_ignore_ascii_case(peek(p), "extends")
     if extends_trait || ((kind == "trait" || kind == "interface") && std.text.eq_ignore_ascii_case(peek(p), "implements")) {
@@ -281,8 +235,10 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
     while !accept(mut p, "}") {
         if accept(mut p, "use") { trait_use(mut p, owner, kind == "interface")?; continue }
         let member_line = row(p)
-        let attrs = declaration_attributes(mut p, true)?
+        let attrs = declaration_attributes(mut p)?
         if kind == "enum" && accept(mut p, "case") {
+            let error = validate_markers(attrs.records, 0, 16, false)
+            if !error.is_empty() { let at = row(p); emit(mut p, at, ["declaration_error", move error]) }
             let key = identifier(mut p)?
             member_attributes(mut member_attrs, attrs.records, owner, "16", key)
             let value = if accept(mut p, "=") { class_initializer(mut p)? } else { "" }
@@ -303,10 +259,13 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         let access = if mods.access.is_empty() { "public" } else { mods.access.clone() }
         let is_final = mods.is_final
         let constant = std.text.eq_ignore_ascii_case(peek(p), "const")
-        if !attrs.deprecated.is_empty() && peek(p) != "function" && !constant { fail std.Malformed { at: member_line } }
+        if peek(p) != "function" {
+            let error = validate_markers(attrs.records, 0, if constant { 16 } else { 8 }, false)
+            if !error.is_empty() { let at = row(p); emit(mut p, at, ["declaration_error", move error]) }
+        }
         if constant {
             p.cursor += 1
-            if !mods.setter.is_empty() || check_override || tentative { fail std.Malformed { at: member_line } }
+            if !mods.setter.is_empty() { fail std.Malformed { at: member_line } }
             if mods.is_static { emit(mut p, member_line, ["modifier_error", "Cannot use the static modifier on a class constant"]) }
             if mods.is_abstract { emit(mut p, member_line, ["modifier_error", "Cannot use the abstract modifier on a class constant"]) }
             if locked { emit(mut p, member_line, ["modifier_error", "Cannot use the readonly modifier on a class constant"]) }
@@ -354,7 +313,6 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             continue
         }
         if abstract_member && is_final { emit(mut p, member_line, ["modifier_error", "Cannot use the final modifier on an abstract property"]) }
-        if tentative { fail std.Malformed { at: row(p) } }
         if is_final && kind == "interface" { emit(mut p, member_line, ["declaration_error", "Property in interface cannot be final"]) }
         if is_final && access == "private" { emit(mut p, member_line, ["declaration_error", "Property cannot be both final and private"]) }
         if kind == "interface" && abstract_member {
@@ -411,11 +369,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
     }
     compose(mut p, start, mut member_attrs)
     for attr in member_attrs { p.code.push(attr.clone()) }
-    for record in records {
-        let attr = record.clone()
-        attr.words[3] = owner.clone()
-        p.code.push(move attr)
-    }
+    member_attributes(mut p.code, records, owner, "1", "")
     patch_here(mut p, start)
 }
 

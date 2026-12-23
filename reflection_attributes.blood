@@ -57,16 +57,34 @@ priv fn attribute_record(mut p: Parser, line: u64, name: str, target: str, owner
 priv fn internal_attribute_flags(name: str) -> i64 {
     match name {
         "Attribute" | "AllowDynamicProperties" => 1, "Override" => 12, "ReturnTypeWillChange" => 4,
-        "SensitiveParameter" => 32, "NoDiscard" => 6, "Deprecated" => 87, _ => 0,
+        "SensitiveParameter" => 32, "NoDiscard" => 6, "Deprecated" => 87, "DelayedTargetValidation" => 127, _ => 0,
     }
 }
 
+priv fn class_marker_error(marker: str, owner: str, kind: str, readonly: bool) -> str {
+    let label = match marker {
+        "Deprecated" => if kind == "trait" { return "" } else if kind == "enum" || kind == "interface" { kind.clone() } else { "class" },
+        "Attribute" => if kind == "class" || kind == "final" { return "" } else if kind == "abstract" { "abstract class" } else { kind.clone() },
+        "AllowDynamicProperties" => if readonly { "readonly class" } else if kind == "trait" || kind == "interface" || kind == "enum" { kind.clone() } else { return "" },
+        _ => return "",
+    }
+    "Cannot apply #[\\$marker] to $label ${display_class(owner)}"
+}
+
+priv fn delayed_validation(records: Vec<Instruction>, start: u64) -> bool {
+    for i in start..records.len() {
+        if std.text.eq_ignore_ascii_case(records[i].words[1], "DelayedTargetValidation") { return true }
+    }
+    false
+}
+
 priv fn validate_markers(records: Vec<Instruction>, start: u64, target: i64, promoted: bool) -> str {
+    let delayed = delayed_validation(records, start)
     for i in start..records.len() {
         let name = records[i].words[1]
         let flags = internal_attribute_flags(internal_type(name))
         if flags == 0 { continue }
-        if (flags & target) == 0 && !(promoted && (flags & 8) != 0) {
+        if !delayed && (flags & target) == 0 && !(promoted && (flags & 8) != 0) {
             return "Attribute \"$name\" cannot target ${target_list(target)} (allowed targets: ${target_list(flags)})"
         }
         for j in i+1..records.len() {
@@ -93,6 +111,8 @@ priv fn marker_object(mut h: Heap, name: str) -> u64 {
 }
 
 priv fn init_marker(mut h: Heap, id: u64, name: str, mut args: Vec<Value>, mut out: Output) {
+    // DelayedTargetValidation has no constructor. PHP ignores positional arguments.
+    if name == "DelayedTargetValidation" { return }
     let header = marker_header(name)
     let count = (header.len()-4)/3
     if args.len() > count {
@@ -126,7 +146,7 @@ priv fn marker_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
     let receiver = h.vars[variable(w[3])]
     let .Object(id) = h.cells[receiver].value else { return false }
     let name = h.tables[id].lineage[0].clone()
-    if internal_attribute_flags(name) == 0 { return false }
+    if internal_attribute_flags(name) == 0 || name == "DelayedTargetValidation" { return false }
     let args: Vec<Value> = []
     for i in 4..w.len() {
         if w[i].starts_with("...") {
@@ -335,6 +355,13 @@ priv fn attribute_arguments(mut h: Heap, code: Vec<Instruction>, id: u64, owner:
     if (flags & target) == 0 {
         out.fatal = "Error: Attribute \"$name\" cannot target ${target_list(target)} (allowed targets: ${target_list(flags)})"
         return .Null
+    }
+    if target == 1 && site == code.len() {
+        let at = class_at(code, record[3])
+        if at < code.len() {
+            let error = class_marker_error(owner, record[3], code[at].words[3], code[at].words[4] == "readonly")
+            if !error.is_empty() { out.fatal = "Error: $error"; return .Null }
+        }
     }
     if (flags & 128) == 0 && attribute_metadata(mut h, code, id, "isrepeated", mut out) == Value.Bool(true) {
         out.fatal = "Error: Attribute \"$name\" must not be repeated"

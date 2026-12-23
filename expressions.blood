@@ -343,8 +343,8 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         emit(mut p, line, ["set", result.clone(), "i1"])
         return result
     }
-    if call_attribute(p) || peek(p) == "fn" || peek(p) == "function" || (peek(p) == "static" && p.tokens[p.cursor+1].text != "::") {
-        let attrs = call_attributes(mut p)?
+    if peek(p) == "#[" || peek(p) == "fn" || peek(p) == "function" || (peek(p) == "static" && p.tokens[p.cursor+1].text != "::") {
+        let attrs = declaration_attributes(mut p)?
         let unbound = accept(mut p, "static")
         let kind = take_token(mut p)?
         if kind != "fn" && kind != "function" { fail std.Malformed { at: line } }
@@ -464,8 +464,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     } else if accept(mut p, "new") {
         let previous = if p.cursor >= 2 { p.tokens[p.cursor-2].text.clone() } else { "" }
         let attributed = peek(p) == "#["
-        let records: Vec<Instruction> = []
-        let dynamic = class_attributes(mut p, mut records)?
+        let attrs = declaration_attributes(mut p)?
         let class_line = row(p)
         let serial = p.anonymous
         let readonly = class_modifiers(mut p, true)?.locked
@@ -523,7 +522,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
             let loops = std.mem.take(mut p.loops)
             let temps = p.temps
             p.temps = 0
-            class_body(mut p, class_line, "class", owner, readonly, dynamic, CallAttributes { discard: "", deprecated: "", since: "n", records: [] }, records)?
+            class_body(mut p, class_line, "class", owner, readonly, attrs)?
             patch_here(mut p, skip)
             p.temps = temps
             p.loops = move loops

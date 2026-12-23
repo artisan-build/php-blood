@@ -2,41 +2,17 @@ namespace php_blood
 
 priv struct CallAttributes { discard: str, deprecated: str, since: str, records: Vec<Instruction> }
 
-priv fn call_attribute(p: Parser) -> bool {
-    if peek(p) != "#[" { return false }
-    let at = p.cursor+1
-    if at >= p.tokens.len() { return false }
-    let name = if p.tokens[at].text == "\\" && at+1 < p.tokens.len() { p.tokens[at+1].text.clone() }
-        else { resolve_name(p.scope, p.tokens[at].text, "class") }
-    if std.text.eq_ignore_ascii_case(name, "NoDiscard") || std.text.eq_ignore_ascii_case(name, "Deprecated") { return true }
-    // Look past complete groups, including nested array arguments, before
-    // choosing the function or class declaration parser.
-    let depth: u64 = 1
-    for i in at..p.tokens.len() {
-        let token = p.tokens[i].text
-        if token == "#[" || token == "[" { depth += 1; continue }
-        if depth != 0 {
-            if token == "]" { depth -= 1 }
-            continue
-        }
-        if token == "public" || token == "private" || token == "protected" || token == "final" || token == "abstract" || token == "static" { continue }
-        return token == "function" || token == "fn" || token == "const"
-    }
-    false
-}
-
-priv fn call_attributes(mut p: Parser) -> CallAttributes fails { std.Malformed } {
-    declaration_attributes(mut p, false)?
-}
-
-priv fn declaration_attributes(mut p: Parser, member: bool) -> CallAttributes fails { std.Malformed } {
+priv fn declaration_attributes(mut p: Parser) -> CallAttributes fails { std.Malformed } {
     let attrs = CallAttributes { discard: "", deprecated: "", since: "n", records: [] }
     let error = ""
-    while peek(p) == "#[" && (member || call_attribute(p)) {
-        expect(mut p, "#[")?
+    while accept(mut p, "#[") {
         loop {
             let at = row(p)
-            let name = class_reference(mut p)?
+            let name = if is_variable(p) {
+                let variable = take_token(mut p)?
+                emit(mut p, at, ["parse_error", "syntax error, unexpected variable \"$variable\""])
+                ""
+            } else { class_reference(mut p)? }
             let record = attribute_record(mut p, at, name, "2", "", mut error)?
             let deprecated = std.text.eq_ignore_ascii_case(name, "Deprecated")
             if deprecated || std.text.eq_ignore_ascii_case(name, "NoDiscard") {
@@ -124,7 +100,7 @@ priv fn deprecate(mut h: Heap, code: Vec<Instruction>, owner: str, args: Vec<str
 // Deprecation precedes NoDiscard regardless of the order in source.
 priv fn warn_call(mut h: Heap, code: Vec<Instruction>, caller: u64, target: u64, line: u64, mut out: Output) {
     let header = code[target].words
-    let method = concrete(header[0])
+    let method = concrete(header[0]) || header[0] == "hook"
     // Trait imports have their own name but jump into the original body.
     let body = target+1
     while method && body < code.len() && code[body].words[0] == "jump" && code[body].target < body { body = code[body].target }
