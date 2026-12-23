@@ -394,7 +394,12 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
         }
         if w[0] == "implements" && collection_interface(dependency) { continue }
         let base = class_at(code, dependency)
-        if base == code.len() {
+        if w[0] == "use" && base != at {
+            let origin = if base == code.len() { internal_type(dependency) }
+                else if code[base].words[3] != "trait" { code[base].words[1].clone() } else { "" }
+            if !origin.is_empty() { out.fatal = "Error: $owner cannot use $origin - it is not a trait"; return }
+        }
+        if base == code.len() || (w[0] == "use" && base == at) {
             let label = if i == at { "Class" } else if w[0] == "use" { "Trait" } else { "Interface" }
             out.fatal = "Error: $label \"${w[2]}\" not found"
             return
