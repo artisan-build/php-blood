@@ -21,7 +21,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "assert" || op == "var_export" || op == "print_r" || value_conversion(op) { return 1 }
     if op == "array_merge" { return 0 }
     if op == "array_fill" || op == "array_pad" || op == "strncmp" || op == "strncasecmp" { return 3 }
-    if op == "array_flip" || op == "array_count_values" || op == "array_change_key_case" { return 1 }
+    if op == "array_flip" || op == "array_count_values" || op == "array_change_key_case" || op == "array_unique" { return 1 }
     if base_string(op) || (byte_transform(op) && op != "str_repeat" && op != "str_pad") { return 1 }
     if variadic_window(op) || op == "implode" || op == "join" || op == "array_keys" || op == "array_values" || op == "array_reverse" { 1 } else { 2 }
 }
@@ -67,6 +67,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "array_fill" => ["start_index", "count", "value"],
         "array_pad" => ["array", "length", "value"],
         "array_change_key_case" => ["array", "case"],
+        "array_unique" => ["array", "flags"],
         "array_reverse" => ["array", "preserve_keys"],
         _ => ["array"],
     }
@@ -275,7 +276,7 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
         let hint = match label {
             "num1" | "num2" => if op == "intdiv" { "int" } else { "float" }, "base" => "int",
             "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" | "characters" => "string", "filter_value" | "value" => "mixed", "offset" | "limit" => "int",
-            "string1" | "string2" | "pad_string" => "string", "pad_type" => "int",
+            "string1" | "string2" | "pad_string" => "string", "pad_type" | "flags" => "int",
             "num" | "times" | "start_index" | "case" | "count" => "int", "length" => if chunk || op == "array_pad" || byte_transform(op) || byte_comparison(op) { "int" } else { "?int" }, _ => "bool",
         }
         if ((hint == "string" && !h.strict) || op == "strval") && raw is .Object(id) && inherits(h.tables[id], "Stringable") {

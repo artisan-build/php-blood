@@ -1,12 +1,16 @@
 namespace php_blood
 
 priv fn rekeys_array(op: str) -> bool {
-    op == "array_flip" || op == "array_count_values" || op == "array_combine" || op == "array_fill_keys"
+    op == "array_flip" || op == "array_count_values" || op == "array_combine" || op == "array_fill_keys" || op == "array_unique"
 }
 
 priv fn rekey_array(mut h: Heap, op: str, args: Vec<Value>, mut state: JoinState, mut out: Output) -> Value {
     let .Array(src) = args[0] else { assert false; return .Null }
     if op == "array_flip" || op == "array_count_values" { return flip_or_count(mut h, op, src, mut out) }
+    if op == "array_unique" {
+        if live_count(h.tables[src]) < 2 { return .Array(src) }
+        if args.len() == 2 && args[1] is .Int(flags) && flags != 2 { return sorted_unique(mut h, src, flags, mut out) }
+    }
     let values = if op == "array_combine" && args[1] is .Array(id) { id } else { src }
     if state.cursor == 0 && live_count(h.tables[src]) != live_count(h.tables[values]) {
         out.fatal = "ValueError: array_combine(): Argument #1 ($$keys) and argument #2 ($$values) must have the same number of elements"
@@ -22,16 +26,31 @@ priv fn rekey_array(mut h: Heap, op: str, args: Vec<Value>, mut state: JoinState
             state.item = h.cells[cell].value.clone()
             if state.item is .Object(id) && inherits(h.tables[id], "Stringable") { return .Null }
         }
-        if state.item is .Int(n) { state.keys.push(.Int(n)) }
+        if op != "array_unique" && state.item is .Int(n) { state.keys.push(.Int(n)) }
         else {
             let .Binary(bytes) = convert(mut h, state.item, "string", mut out) else { assert false; return .Null }
             if !out.fatal.is_empty() { return .Null }
-            state.keys.push(string_key(bytes))
+            state.keys.push(if op == "array_unique" { Value.Binary(bytes.clone()) } else { string_key(bytes) })
         }
         state.item = .Undefined
     }
     let dst = allocate(mut h)
     let cursor: u64 = 0
+    if op == "array_unique" {
+        let seen = Map.new<str,bool>()
+        for value in state.keys {
+            let .Binary(bytes) = value else { assert false; return .Null }
+            let key = std.enc.hex_str(bytes)
+            let i = forward_entry(h.tables[src], cursor)
+            cursor = i+1
+            if seen.lookup(key) ?? false { continue }
+            seen.insert(move key, true)
+            let original = h.tables[src].entries[i].key.clone()
+            let item = copy_element(mut h, h.tables[src].entries[i].cell)
+            insert(mut h, dst, move original, item)
+        }
+        return .Array(dst)
+    }
     for key in state.keys {
         let item = if op == "array_combine" {
             cursor = forward_entry(h.tables[values], cursor)

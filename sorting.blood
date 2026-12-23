@@ -15,18 +15,23 @@ priv fn sort_order(h: Heap, a: Value, b: Value, flags: i64, mut out: Output) -> 
         if flags == 6 || flags == 14 { return natural_order(x, y, flags == 14) }
         return byte_order(x, y)
     }
+    // Distinct enum cases are unordered under <=>, but regular sorting
+    // groups them by object handle, including across enum classes.
+    if a is .Object(x) && b is .Object(y) && inherits(h.tables[x], "UnitEnum") && inherits(h.tables[y], "UnitEnum") {
+        return if x == y { 0 } else if h.tables[x].handle < h.tables[y].handle { -1 } else { 1 }
+    }
     let seen: Vec<u64> = []
     loose(h, a, b, mut seen, mut out)
 }
 
-priv struct SortKeys { values: Vec<Value>, flags: i64, reverse: bool, positions: Vec<u64>, table: u64 }
+priv struct SortKeys { values: Vec<Value>, flags: i64, reverse: bool, stable: bool, positions: Vec<u64>, table: u64 }
 
 priv fn after_key(h: Heap, keys: Vec<SortKeys>, i: u64, j: u64, mut out: Output) -> bool {
     for column in keys {
         let cmp = sort_order(h, column.values[i], column.values[j], column.flags, mut out)
         if cmp != 0 { return if column.reverse { cmp < 0 } else { cmp > 0 } }
     }
-    i > j
+    keys[0].stable && i > j
 }
 
 priv fn exchange(mut order: Vec<u64>, a: u64, b: u64) {
@@ -88,7 +93,7 @@ priv fn sort_run(h: Heap, keys: Vec<SortKeys>, mut order: Vec<u64>, start: u64, 
     while left < right {
         while left < right && after_key(h, keys, pivot, order[left], mut out) { left += 1 }
         while left < right && after_key(h, keys, order[right-1], pivot, mut out) { right -= 1 }
-        if left >= right { break }
+        if left+1 >= right { break }
         right -= 1
         exchange(mut order, left, right)
         left += 1
@@ -141,7 +146,33 @@ priv fn sort_keys(mut h: Heap, id: u64, flags: i64, reverse: bool, by_key: bool,
         keys.push(move v)
         positions.push(i)
     }
-    SortKeys { values: move keys, flags, reverse, positions: move positions, table: id }
+    SortKeys { values: move keys, flags, reverse, stable: true, positions: move positions, table: id }
+}
+
+// Non-default array_unique flags delete duplicates from a copy. Even the
+// next append key survives, unlike the fresh array built by SORT_STRING.
+priv fn sorted_unique(mut h: Heap, src: u64, flags: i64, mut out: Output) -> Value {
+    let columns: Vec<SortKeys> = [sort_keys(mut h, src, flags, false, false, mut out)]
+    columns[0].stable = false
+    if out.unsupported || !out.fatal.is_empty() { return .Null }
+    let count = columns[0].values.len()
+    let order: Vec<u64> = []
+    for i in 0..count { order.push(i) }
+    sort_run(h, columns, mut order, 0, count, 0, mut out)
+    if out.unsupported || !out.fatal.is_empty() { return .Null }
+    let drop: Vec<u64> = []
+    let first = order[0]
+    for i in 1..count {
+        let next = order[i]
+        let cmp = sort_order(h, columns[0].values[first], columns[0].values[next], flags, mut out)
+        if !out.fatal.is_empty() { return .Null }
+        if cmp != 0 { first = next }
+        else if first < next { drop.push(next) }
+        else { drop.push(first); first = next }
+    }
+    let dst = duplicate(mut h, src)
+    for index in drop { bind(mut h, .Item { table: dst, index }, 0) }
+    .Array(dst)
 }
 
 priv fn sort_columns(mut h: Heap, columns: Vec<SortKeys>, renumber: bool, multi: bool, mut out: Output) -> Value {
