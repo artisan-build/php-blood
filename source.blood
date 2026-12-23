@@ -198,7 +198,9 @@ priv fn path_of(mut p: Parser) -> str fails { std.Malformed } {
         }
         p.cursor += 1
         if accept(mut p, "]") { path.push("/+"); break }
-        let key = key_operand(mut p)?
+        let key = if peek(p) != "[" && p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "]" {
+            key_operand(mut p)?
+        } else { computed_key(mut p)? }
         expect(mut p, "]")?
         path.push("/$key")
     }
@@ -269,6 +271,7 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
     }
     if accept(mut p, "try") { try_statement(mut p, line)?; return }
     if accept(mut p, "if") { conditional(mut p)?; return }
+    if accept(mut p, "switch") { switch_statement(mut p, line)?; return }
     if peek(p) == "foreach" || peek(p) == "while" || peek(p) == "for" || peek(p) == "do" { repetition(mut p)?; return }
     if peek(p) == "break" || peek(p) == "continue" {
         let op = take_token(mut p)?
@@ -281,7 +284,7 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         let high = p.temps
         cleanup(mut p, keep, line)
         p.temps = high
-        p.code.push(Instruction { words: [move op], line, target: depth })
+        p.code.push(Instruction { words: [move op, "$depth"], line, target: depth })
     } else if peek(p) == "static" && p.tokens[p.cursor+1].text.starts_with("$$") {
         p.cursor += 1
         loop {
@@ -320,11 +323,12 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         let args: Vec<str> = []
         loop {
             let path = expression(mut p)?
-            if !accept(mut p, ",") { args.push(move path); break }
+            let more = accept(mut p, ",")
+            if !more && !path.contains("/") { args.push(move path); break }
             let captured = temporary(mut p)
             emit(mut p, line, ["copy", captured.clone(), move path])
             args.push(move captured)
-            if peek(p) == ")" { break }
+            if !more || peek(p) == ")" { break }
         }
         expect(mut p, ")")?
         for arg in args { emit(mut p, line, ["dump", arg.clone()]) }

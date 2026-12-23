@@ -89,6 +89,11 @@ nullsafe_operator/035 nullsafe_operator/036 nullsafe_operator/039 nullsafe_opera
 nullsafe_operator/constant_propagation nullsafe_operator/gh8661
 magic_methods/bug75420.4 magic_methods/bug75420.7
 try/bug70228 try/bug70228_5 try/bug70228_6 try/bug70228_7
+switch/bug26281 switch/bug26696 switch/bug26801 switch/bug38623 switch/bug71756
+switch/bug72508 switch/bug80046 switch/switch_on_numeric_strings match/gh11134 try/bug70228_8
+class_name/bug66811 class_name/class_on_object offsets/null_offset_dep_promoted
+closures/closure_array_key_error closures/closure_array_offset_error nullsafe_operator/037
+illegal_offset_unset_isset_empty init_array_illegal_offset_type str_offset_005 str_offset_008
 '''.split()
 
 
@@ -124,6 +129,24 @@ def check_loop_exits():
         if error := mismatch(f'loop-{number}', source.encode()):
             raise SystemExit(f'{error}\n{source}')
     print(f'{number} loop exit comparisons passed')
+
+
+def check_switches():
+    subjects = ['null', 'false', 'true', '0', '1', '2', '3', "'01'", "'2'", "'2e0'", "'abc'", '[]']
+    actions = ['', 'break;', 'continue 2;', 'break 2;']
+    for number, (value, position, action) in enumerate(product(subjects, range(4), actions), 1):
+        labels = ["case mark(1): echo 'a'; " + action, "case mark(2): echo 'b'; break;"]
+        if position < 3:
+            labels.insert(position, "default: echo 'd';")
+        source = f'''<?php
+            function mark($n) {{ echo $n; return $n; }}
+            for ($i = 0; $i < 2; $i++) {{
+                try {{ switch ({value}) {{ {' '.join(labels)} }} echo 'z'; }}
+                finally {{ echo 'f'; }}
+            }} echo $i;'''.encode()
+        if error := mismatch(f'switch-{number}', source):
+            raise SystemExit(f'{error}\n{source}')
+    print(f'{number} switch comparisons passed')
 
 
 def fixture_parts(path):
@@ -179,6 +202,9 @@ if __name__ == '__main__':
     group.add_argument('--survey-coalesce', dest='survey', action='store_const', const='coalesce')
     group.add_argument('--survey-nullsafe', dest='survey', action='store_const', const='nullsafe_operator')
     group.add_argument('--survey-list', dest='survey', action='store_const', const='list')
+    group.add_argument('--survey-switch', dest='survey', action='store_const', const='switch')
+    group.add_argument('--survey-offsets', dest='survey', action='store_const', const='offsets')
+    group.add_argument('--survey-class-name', dest='survey', action='store_const', const='class_name')
     if directory := parser.parse_args().survey:
         raise SystemExit(survey(root / directory))
     for case in ZEND_CASES:
@@ -189,7 +215,16 @@ if __name__ == '__main__':
         compare_source(name, *parts)
     print(f'{len(ZEND_CASES)} selected Zend tests passed')
     check_loop_exits()
+    check_switches()
 
+    compare_source('computed key evaluated once and live key read on insertion', b'''<?php
+        $i = 0; $a = []; $a[++$i] ??= 42; var_dump($a, $i);
+        $x = 1; var_dump([$x => ++$x]);
+        $x = 1; var_dump([$x + 0 => ++$x]);
+        $b = [1]; var_dump([$b[0] => ++$b[0]]);''')
+    compare_source('loose switch versus strict match', b'''<?php
+        switch ('1'): case '01': echo 'a'; break; case '1': echo 'b'; endswitch;
+        echo match ('1') { '01' => 'a', '1' => 'b' };''', b'ab')
     compare_source('live match slot versus computed values', b'''<?php
         $x = 0; echo match ($x) { ++$x => 'first', 0 => 'zero', 1 => 'one' };
         $x = 0; echo match ($x + 0) { ++$x => 'first', 0 => 'zero', 1 => 'one' };
