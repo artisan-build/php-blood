@@ -139,10 +139,21 @@ priv fn display_object(h: Heap, id: u64, properties: u64, indent: str, mut seen:
     seen.push(id)
     let pad = if verbose { "$indent  " } else { "$indent    " }
     if verbose {
-        let count: u64 = 0
+        let count: u64 = if obj.weak_target is .Some(_) { 1 } else { 0 }
         for e in t.entries { if h.cells[e.cell].value != Value.Undefined { count += 1 } }
         out.push_str("object($label)#${obj.handle} ($count) {\n")
     } else { out.push_str("$indent(\n") }
+    if obj.weak_target is .Some(target) {
+        let value = weak_value(h, target)
+        if verbose {
+            out.push_str("$pad[\"object\"]=>\n$pad")
+            dump(h, value, pad, mut seen, mut out)
+        } else {
+            out.push_str("$pad[object] => ")
+            print_value(h, value, "$pad    ", mut seen, mut out)
+            out.push_str("\n")
+        }
+    }
     for i in 0..t.entries.len() {
         let c = t.entries[i].cell
         if c == 0 { continue }

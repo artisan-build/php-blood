@@ -1,0 +1,68 @@
+namespace php_blood
+
+// Table indices last for the request. PHP object handles can be reused, so
+// storing a handle here could accidentally resurrect an unrelated object.
+priv fn weak_value(h: Heap, target: u64) -> Value {
+    if h.tables[target].owners == 0 { .Null } else { .Object(target) }
+}
+
+priv fn weak_wrapper(mut h: Heap, target: Option<u64>) -> Value {
+    if target is .Some(wanted) {
+        for i in 0..h.tables.len() {
+            if h.tables[i].owners != 0 && h.tables[i].weak_target is .Some(id) && id == wanted { return .Object(i) }
+        }
+    }
+    let id = allocate(mut h)
+    let number = handle(mut h)
+    h.tables[id].handle = number
+    h.tables[id].lineage.push("WeakReference")
+    h.tables[id].weak_target = target
+    .Object(id)
+}
+
+priv fn weak_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
+    let factory = std.text.eq_ignore_ascii_case(w[1], "WeakReference::create")
+    let receiver = if factory { 0 } else { h.vars[variable(w[3])] }
+    let method = if factory { "create" } else {
+        let .Object(id) = h.cells[receiver].value else { return false }
+        if h.tables[id].lineage[0] != "WeakReference" { return false }
+        std.text.ascii_lower_str(w[1])
+    }
+    if method != "create" && method != "get" && method != "__construct" { return false }
+    let actual: Vec<Value> = []
+    for i in 4..w.len() {
+        if w[i].starts_with("...") {
+            let .Array(id) = h.cells[h.vars[variable(w[i][3..])]].value else { out.unsupported = true; return true }
+            for entry in h.tables[id].entries { actual.push(h.cells[entry.cell].value.clone()) }
+        } else { actual.push(read_value(h, w[i], mut out)) }
+    }
+    let argc = actual.len()
+    if method == "__construct" {
+        out.fatal = "Error: Direct instantiation of WeakReference is not allowed, use WeakReference::create instead"
+    } else if method == "create" {
+        if argc != 1 { out.fatal = "ArgumentCountError: WeakReference::create() expects exactly 1 argument, $argc given" }
+        else {
+            let value = actual[0]
+            if value is .Object(target) {
+                let wrapper = weak_wrapper(mut h, .Some(target))
+                write_slot(mut h, w[2], move wrapper, mut out)
+                return true
+            }
+            out.fatal = "TypeError: WeakReference::create(): Argument #1 ($$object) must be of type object, ${given_type(h, value)} given"
+        }
+    } else if argc != 0 { out.fatal = "ArgumentCountError: WeakReference::get() expects exactly 0 arguments, $argc given" }
+    else {
+        let .Object(id) = h.cells[receiver].value else { assert false; return false }
+        let .Some(target) = h.tables[id].weak_target else { return false }
+        let value = weak_value(h, target)
+        write_slot(mut h, w[2], move value, mut out)
+        return true
+    }
+    let args = allocate(mut h)
+    for item in actual {
+        let c = create(mut h, item.clone())
+        append_dense(mut h, args, c)
+    }
+    internal_exception(mut h, code, method, "WeakReference", if method == "create" { 0 } else { receiver }, args, mut out)
+    true
+}
