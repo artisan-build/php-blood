@@ -10,7 +10,7 @@ priv fn value_conversion(op: str) -> bool {
     op == "get_debug_type" || op == "boolval" || op == "floatval" || op == "doubleval" || op == "strval" || op == "intval"
 }
 
-priv fn variadic_window(op: str) -> bool { op == "min" || op == "max" || op == "printf" || op == "sprintf" || array_set(op) }
+priv fn variadic_window(op: str) -> bool { op == "pack" || op == "min" || op == "max" || op == "printf" || op == "sprintf" || array_set(op) }
 
 priv fn class_probe(op: str) -> bool {
     op == "class_exists" || op == "trait_exists" || op == "enum_exists" || op == "interface_exists"
@@ -20,7 +20,7 @@ priv fn window_builtin(op: str) -> bool {
     if class_probe(op) { return true }
     if op == "define" || op == "constant" || op == "defined" { return true }
     if op == "vprintf" || op == "vsprintf" { return true }
-    if op == "serialize" || op == "unserialize" { return true }
+    if op == "serialize" || op == "unserialize" || op == "unpack" { return true }
     if op == "assert" || op == "fdiv" || op == "intdiv" || op == "var_export" || op == "print_r" || value_conversion(op) || replacement_call(op) || math_builtin(op) { return true }
     variadic_window(op) || rekeys_array(op) || string_window(op) || op == "array_fill" || op == "array_pad" || op == "array_change_key_case" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
 }
@@ -44,7 +44,8 @@ priv fn window_required(op: str) -> u64 {
 
 priv fn window_labels(op: str) -> Vec<str> {
     if class_probe(op) { return [op[0..op.len()-7].clone(), "autoload"] }
-    if formatting(op) { return ["format", "values"] }
+    if formatting(op) || op == "pack" { return ["format", "values"] }
+    if op == "unpack" { return ["format", "string", "offset"] }
     if math_builtin(op) {
         return match op {
             "fpow" => ["num", "exponent"], "log" => ["num", "base"], "fmod" => ["num1", "num2"],
@@ -279,7 +280,7 @@ priv fn window_arity(op: str, labels: Vec<str>, argc: u64, mut out: Output) -> b
 priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut join: JoinState, mut hooks: Vec<u64>, mut out: Output) -> Value {
     if array_set(op) { return array_set_result(mut h, op, args, mut out) }
     if op == "min" || op == "max" { return extremum(h, op, args, direct, mut out) }
-    if formatting(op) { return format_call(mut h, op, mut args, mut pending, mut join, mut out) }
+    if formatting(op) || op == "pack" { return format_call(mut h, op, mut args, mut pending, mut join, mut out) }
     let labels = window_labels(op)
     let slice = op == "array_slice" || op == "substr"
     let chunk = op == "array_chunk"
@@ -335,6 +336,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         let hint = match label {
             "class" | "trait" | "enum" | "interface" => "string",
+            "format" => "string",
             "filename" => "string", "context" => "?resource",
             "table" => "int", "encoding" => if op == "get_html_translation_table" { "string" } else { "?string" },
             "resource" => "resource",
@@ -387,6 +389,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         if op == "class_exists" { return .Bool(kind == "class" || kind == "enum" || kind == "abstract" || kind == "final") }
         return .Bool(op == "${kind}_exists")
     }
+    if op == "unpack" { return unpack_bytes(mut h, args, mut out) }
     if html_codec(op) { return html_bytes(mut h, op, args, mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }
     if op == "file_get_contents" { return inline_data(args, mut out) }

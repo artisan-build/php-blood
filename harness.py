@@ -22,7 +22,7 @@ def pinned_cli():
 # A single false condition on the pinned CLI. Never run fixture PHP to
 # decide eligibility, including when it follows a recognized condition.
 PLATFORM_GUARD = re.compile(
-    rb'<\?php\s+if\s*\(\s*PHP_INT_SIZE\s*(?:!==?\s*8|===?\s*4)\s*\)\s*'
+    rb'<\?php\s+if\s*\(\s*PHP_INT_SIZE\s*(?:!==?\s*8|===?\s*4|<\s*8)\s*\)\s*'
     rb'(?P<brace>\{\s*)?die\s*\(\s*(?P<quote>[\x22\x27])(?i:skip)[a-zA-Z0-9 :=.-]*(?P=quote)\s*\)\s*;\s*'
     rb'(?(brace)\}\s*)\?>'
 )

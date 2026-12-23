@@ -24,6 +24,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     audit(h)
 }
 
+test "unpacking releases overwritten fields with repeated keys" {
+    let code = compile_php("<?php $$a=unpack('C/C',pack('C2',9,5));echo $$a[1];")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "HTML entity tables release names on each request" {
     let code = compile_php("<?php echo strlen(html_entity_decode(htmlentities('&euro;&A',double_encode:false)));")?
     provide { Allocator, LibMath } {
