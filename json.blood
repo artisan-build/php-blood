@@ -116,6 +116,12 @@ priv fn json_item(h: Heap, value: Value, mut state: JsonWriter, mut out: Output)
     state.text.push_byte(if list { ']' } else { '}' })
 }
 
+priv fn json_exception(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, error: i64, mut out: Output) {
+    out.fatal = "JsonException: ${json_message(error)}"
+    window_error(mut h, code, op, args, mut out)
+    if h.cells[h.raised].value is .Object(id) { set_detail(mut h, id, 2, .Int(error)) }
+}
+
 priv fn encode_json(mut h: Heap, code: Vec<Instruction>, args: Vec<Value>, mut out: Output) -> Value {
     let flags = if args.len() > 1 && args[1] is .Int(n) { n } else { 0 }
     let depth = if args.len() > 2 && args[2] is .Int(n) { n } else { 512 }
@@ -127,9 +133,7 @@ priv fn encode_json(mut h: Heap, code: Vec<Instruction>, args: Vec<Value>, mut o
     let partial = (flags & 512) != 0
     if (flags & 4194304) == 0 || partial { h.json_error = state.error }
     else if state.error != 0 {
-        out.fatal = "JsonException: ${json_message(state.error)}"
-        window_error(mut h, code, "json_encode", args, mut out)
-        if h.cells[h.raised].value is .Object(id) { set_detail(mut h, id, 2, .Int(state.error)) }
+        json_exception(mut h, code, "json_encode", args, state.error, mut out)
         return .Null
     }
     if state.error != 0 && !partial { return .Bool(false) }

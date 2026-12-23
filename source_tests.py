@@ -689,7 +689,10 @@ if __name__ == '__main__':
     for case in ['002', '005', '006', 'bug40503', 'bug41034', 'bug43941', 'bug46215', 'bug46944', 'bug53946',
                  'bug55543', 'bug64695', 'bug68567', 'bug81532', 'inf_nan_error', 'json_last_error_error',
                  'json_last_error_msg_error', 'json_encode_basic_utf8', 'json_encode_invalid_utf8', 'json_encode_numeric',
-                 'json_encode_pretty_print2', 'json_encode_u2028_u2029', 'json_encode_unescaped_slashes']:
+                 'json_encode_pretty_print2', 'json_encode_u2028_u2029', 'json_encode_unescaped_slashes',
+                 '007', '008', 'bug41067', 'bug41504', 'bug41567', 'bug45791', 'bug47644', 'bug54484',
+                 'bug62010', 'bug63737', 'bug64874_part1', 'bug64874_part2', 'bug68546', 'bug68938', 'bug69187',
+                 'json_exceptions_error_clearing', 'pass002', 'json_decode_error', 'json_decode_invalid_utf8', 'json_validate_001']:
         compare_source('JSON '+case, *fixture_parts(json_tests / (case+'.phpt')))
     for case in ['ob_get_clean_basic_001', 'ob_get_clean_basic_002', 'ob_get_contents_basic_001',
                  'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321', 'gh16135']:
