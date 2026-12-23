@@ -76,7 +76,9 @@ Run `python3 object_tests.py` for 108 dispatch combinations, 72 method contracts
 
 Run `python3 exception_tests.py` for 60 combinations of control flow, catch types and `finally` blocks. Separate cases check rethrows, destructor failures, suppressed warnings, handler return values and uncaught traces. The allocation suite checks 100 requests that chain an `Error` to an `Exception` across frames.
 
-[Output buffers](buffers.blood) nest across calls. `ob_flush()` sends the current bytes to the parent and keeps the buffer open. `ob_get_flush()` also returns those bytes and closes the buffer. Inline diagnostics enter the current buffer, while stderr bypasses it. Kin runs shutdown callbacks before draining open buffers. Handler callbacks, custom flags and real-time streaming remain unsupported.
+[Output buffers](buffers.blood) nest across calls. `ob_flush()` sends the current bytes to the parent and keeps the buffer open. `ob_get_flush()` also returns those bytes and closes the buffer. Inline diagnostics enter the current buffer, while stderr bypasses it. Kin runs shutdown callbacks before draining open buffers. Handler callbacks and real-time streaming remain unsupported.
+
+`ob_start(null, 0, PHP_OUTPUT_HANDLER_REMOVABLE)` allows `ob_end_clean()` but denies `ob_clean()`. With no removal permission, `ob_get_clean()` still returns a snapshot, emits two notices and leaves the original buffer open.
 
 `ob_start(null, 3)` flushes all four bytes if two writes of two bytes cross the threshold. The parent can flush in turn. Kin accepts chunk sizes up to 1 MiB and checks thresholds at instruction boundaries.
 

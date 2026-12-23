@@ -36,6 +36,17 @@ if __name__ == '__main__':
         ob_start(null,-1); ob_start(null,4096); echo str_repeat('x',4096);
         $status=ob_get_status(true); ob_end_clean(); ob_end_clean(); var_dump($status);''')
     diagnostics('bad buffer size keeps the handler argument in the trace', b'<?php ob_start(null,[]);', 255)
+    diagnostics('invalid buffer flags', b'<?php ob_start(null,0,[]);', 255)
+    diagnostics('failed removal returns the bytes before both notices', b'''<?php
+        ob_start(); ob_start(null,0,PHP_OUTPUT_HANDLER_CLEANABLE | PHP_OUTPUT_HANDLER_FLUSHABLE);
+        echo 'first'; $snapshot=ob_get_clean(); $level=ob_get_level(); ob_clean();
+        echo 'second'; $sent=ob_get_flush(); ob_flush(); var_dump($snapshot,$sent,$level,ob_get_status());''')
+    diagnostics('removable alone allows ending but not flushing or cleaning', b'''<?php
+        ob_start(null,0,PHP_OUTPUT_HANDLER_REMOVABLE | PHP_OUTPUT_HANDLER_STARTED | PHP_OUTPUT_HANDLER_DISABLED);
+        echo 'kept'; $flags=ob_get_status()['flags']; $flush=ob_flush(); $clean=ob_clean();
+        var_dump(ob_get_clean(),$flags,$flush,$clean,ob_get_level());''')
+    diagnostics('chunk threshold ignores manual flush permissions', b'''<?php
+        ob_start(null,2,0); echo 'abc'; var_dump(ob_get_length(),ob_get_status()['flags']);''')
     diagnostics('buffer status follows nested growth, flush and clean', b'''<?php
         var_dump(ob_list_handlers(),ob_get_status(true));
         ob_start(); echo str_repeat('x',16383); $before=ob_get_status();
