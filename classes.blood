@@ -411,7 +411,16 @@ priv fn fetch_fields(mut p: Parser, line: u64, move path: str, update: bool) -> 
     if !path.contains("/.") { return path }
     let src = parts[0].clone()
     for i in 1..parts.len() {
-        if !parts[i].starts_with(".") { src.push("/${parts[i]}"); continue }
+        if !parts[i].starts_with(".") {
+            src.push("/${parts[i]}")
+            if !update && !p.returns_ref {
+                // A getter may have returned an ArrayAccess receiver.
+                let value = temporary(mut p)
+                emit(mut p, line, ["dimension", move src, value.clone()])
+                src = move value
+            }
+            continue
+        }
         let dst = temporary(mut p)
         emit(mut p, line, ["fetch", move src, dst.clone(), parts[i][1..].clone()])
         if update && i+1 == parts.len() { p.code[p.code.len()-1].words.push("update") }
@@ -459,7 +468,7 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
             let key = computed_key(mut p)?
             expect(mut p, "]")?
             let dst = temporary(mut p)
-            emit(mut p, line, ["copy", dst.clone(), "$path/$key"])
+            emit(mut p, line, ["dimension", "$path/$key", dst.clone()])
             path = move dst
             continue
         }

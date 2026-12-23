@@ -501,7 +501,8 @@ priv fn returned_cell(mut h: Heap, code: Vec<Instruction>, src: str, pending: bo
         if cell != 0 {
             if result_value != value { assign(mut h, cell, result_value.clone()) }
             let forwarded = caller+1 < code.len() && code[caller+1].words[0] == "leave" && h.frames.len() > 1 && returns_reference(code, h.frames[h.frames.len()-2].target)
-            let indirect = h.frames[h.frames.len()-1].resume is .Property { guard: _, check: _, indirect: .Some(_) }
+            let indirect = h.frames[h.frames.len()-1].resume is .Property { guard: _, check: _, indirect: .Some(_) } ||
+                ((op == "copy" || op == "unset") && h.frames[h.frames.len()-1].resume is .Accessor(_))
             if pending || forwarded || assigned || indirect || op == "call_ref" || op == "callable_ref" || (caller < code.len() && indirect_offset(code[caller].words)) || op == "next_ref" || op == "get_object_vars" {
                 cell
             } else {
@@ -574,6 +575,25 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
             return caller
         }
         assign(mut h, result, move checked)
+    }
+    let getter = frame.resume is .Accessor(_) && code[frame.target].words[1].ends_with("::get")
+    let indirect = getter || frame.resume is .Property { guard: _, check: _, indirect: .Some(_) }
+    if indirect && (code[caller].words[0] == "copy" || code[caller].words[0] == "unset") {
+        out.line = frame.line
+        let path = code[caller].words[1].split("/")
+        if path.len() == 3 && !path[2].starts_with(".") && h.cells[result].value is .Object(_) {
+            let next = dimension_at(mut h, code, caller, result, [path[1].clone(), path[2].clone()], mut out)
+            release(mut h, result)
+            return next
+        }
+        if getter {
+            let field = code[frame.target].words[1].split("::")[1].clone()
+            if !h.cells[result].reference && !(h.cells[result].value is .Object(_)) {
+                out.fatal = "Error: Indirect modification of ${frame.called}::$field is not allowed"
+                release(mut h, result)
+            } else { indirect_write(mut h, code[caller].words, result, frame.called, field, mut out) }
+            return caller+1
+        }
     }
     if frame.resume is .Property { guard: _, check: _, indirect: .Some(name) } {
         out.line = frame.line
