@@ -259,7 +259,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
             if !std.text.eq_ignore_ascii_case(identifier(mut p)?, "Override") { fail std.Malformed { at: param_line } }
             expect(mut p, "]")?
         }
-        let mods = if constructor { modifiers(mut p, param_line)? } else { Modifiers { access: "", setter: "", locked: false, is_final: false } }
+        let mods = if constructor { modifiers(mut p, false)? } else { no_modifiers() }
         let visibility = mods.access.clone()
         let hint = if is_variable(p) || peek(p) == "&" || peek(p) == "..." { "" } else { type_hint(mut p)? }
         let reference = accept(mut p, "&")
@@ -282,7 +282,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
                 if mods.locked || p.code[class_index].words[4] == "readonly" {
                     emit(mut p, param_line, ["declaration_error", "Hooked properties cannot be readonly"])
                 }
-                if !property_hooks(mut p, class_index, param, hint, false, param_line, field.access, field.setter)? && resolve_hooks(p.code, owner, param[1..]).virtual { initial = "virtual" }
+                if !property_hooks(mut p, class_index, param, hint, false, field.access, field.setter)? && resolve_hooks(p.code, owner, param[1..]).virtual { initial = "virtual" }
             }
             declare_field(mut p, class_index, move field, move initial, param_line, mods.is_final)
             promoted.push(move slot)
@@ -310,11 +310,15 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     }
     let start = p.code.len()
     emit(mut p, line, move header)
-    if prototype {
-        expect(mut p, ";")?
+    if prototype && accept(mut p, ";") {
         p.code[start].words[0] = "abstract_method"
         p.names = move globals
         return
+    }
+    if prototype {
+        let label = if p.code[class_index].words[3] == "interface" { "Interface" } else { "Abstract" }
+        let full = p.code[start].words[1].clone()
+        emit(mut p, line, ["declaration_error", "$label function $full() cannot contain body"])
     }
     for slot in promoted {
         let param = p.names[variable(slot)].clone()

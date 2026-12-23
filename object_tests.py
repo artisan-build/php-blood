@@ -288,6 +288,15 @@ def readonly():
 
 
 def enums():
+    diagnostics('trace distinguishes cases from ordinary objects', b'''<?php
+        enum E:int {case X=1;}
+        function fail($x,$y) {throw new Exception;}
+        fail(E::X,new stdClass);''', 255)
+    for body in ['interface I{} class A implements I,i{}', 'interface I{} interface J extends I,I{}',
+                 'abstract class A {abstract function f() {}}', 'interface I {function f() {}}',
+                 'class A {static\npublic\nstatic function f() {}}', 'class A {public static const X=1;}',
+                 'class A {abstract const X=1;}']:
+        diagnostics(body, ('<?php ' + body).encode(), 255)
     for strict, (kind, value), method, arg in product(
             [0, 1], [('int', '1'), ('string', "'1'")], ['from', 'tryFrom'],
             ['1', '1.5', "'1'", "'01'", "'bad'", 'true', 'false', 'null', '[]']):
