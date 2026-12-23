@@ -21,6 +21,18 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('multiline arrow return errors point at the expression end', b'''<?php
+        $f=fn():int=>
+            [];
+        $r=new ReflectionFunction($f);var_dump($r->getStartLine(),$r->getEndLine());
+        try{$f();}catch(TypeError $e){var_dump($e->getLine(),$e->getMessage());}''')
+    compare_source('reflection skips trailing generator and parameter metadata', b'''<?php
+        function demo(
+            #[SensitiveParameter] $v
+        ) {yield $v;
+        }
+        foreach(['demo','STRLEN','array_map','iterator_count'] as $name){
+            $r=new ReflectionFunction($name);var_dump($r->getExtensionName(),$r->getEndLine());}''')
     compare_source('reflected statics expose live aliases only while shared', b'''<?php
         function init(){echo "init";return 3;}
         function demo(){static $s=init();$r=new ReflectionFunction('demo');
