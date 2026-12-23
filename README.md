@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,678 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,693 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,115 Zend programs, 211 standard extension tests (149 array, 58 string, four object) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 563 [selected Zend programs](formatted_cases.txt), 51 standard extension tests and five SPL tests with `--EXPECTF--`. Only PHP gets to use the placeholders. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
+* [Literal tests](source_tests.py) compare 1,122 Zend programs, 211 standard extension tests (149 array, 58 string, four object) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 571 [selected Zend programs](formatted_cases.txt), 51 standard extension tests and five SPL tests with `--EXPECTF--`. Only PHP gets to use the placeholders. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. Only three-section files qualify. The formatted runner excludes raw PCRE and multiline wildcards. It does not execute setup, skip or cleanup sections.
 
@@ -101,7 +101,7 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Surv
 | `--survey-match` | 18 | 2 | 13 | 2 |
 | `--survey-coalesce` | 2 | 5 | 6 | 0 |
 | `--survey-list` | 18 | 8 | 30 | 2 |
-| `--survey-nullsafe` | 12 | 9 | 26 | 0 |
+| `--survey-nullsafe` | 19 | 2 | 26 | 0 |
 | `--survey-foreach` | 24 | 14 | 17 | 3 |
 | `--survey-concat` | 4 | 3 | 6 | 1 |
 | `--survey-heredoc` | 9 | 0 | 35 | 21 |
@@ -329,6 +329,8 @@ Each [array](arrays.blood) has an internal pointer independent of `foreach`. `ke
 Dynamic calls support user functions and selected forms of `call_user_func`, `strlen`, `count`, `strtolower` and `strtoupper`. A null receiver in a `?->` chain skips argument evaluation. Direct [closure dumps](closure_debug.blood) show parameters, captures, receivers and static locals. `is_callable` accepts `callable_name: $name` for closures and strings. Reflection, nested debug views, most internal callbacks, binding restrictions and invalid argument diagnostics remain incomplete.
 
 [Branch expressions](branches.blood) include strict `match`, grouped arms, `UnhandledMatchError`, ternaries, `??` and `??=` on simple paths. [Destructuring](destructure.blood) supports `list()` and `[]`, including nested keys and references in assignments and `foreach`. Computed keys, overloaded offsets and complex nullsafe chains remain incomplete.
+
+PHP rejects writes through `?->` before execution, even inside `if (false)`. Passing the result to a reference parameter instead raises a catchable `Error` at the call. And [iterating by reference](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/nullsafe_operator/023.phpt) is legal: `foreach ($o?->items as &$v)` works on a copy of the array, but entries already shared by reference still point to their original cells.
 
 [`range`](ranges.blood) accepts integer, floating-point and byte endpoints, optional steps and named arguments. The prototype stops at 4,096 elements. `str_repeat` limits its output to 1 MiB. Direct `pow` calls use the exponentiation operator and `gettype` reports PHP's legacy type names.
 

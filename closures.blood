@@ -234,21 +234,29 @@ priv fn first_class(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
     closure_object(mut h, move b)
 }
 
-priv fn dynamic_reference(h: Heap, code: Vec<Instruction>, ins: Instruction) -> bool {
+priv fn argument_target(h: Heap, code: Vec<Instruction>, ins: Instruction) -> u64 {
     let w = ins.words
     let v = h.cells[h.vars[variable(w[3])]].value
     let probe = output(false)
-    let target = if w.len() == 4 {
+    if w.len() == 4 {
         let b = resolve_callable(h, code, v, mut probe)
-        if array_mutator(b.builtin) { return ins.target == 0 }
+        if array_mutator(b.builtin) && ins.target == 0 { return std.u64.MAX }
         b.target
     } else { lookup_method(h, code, v, w[4], w[5], mut probe) }
-    target < code.len() && reference_parameter(code[target].words, ins.target)
+}
+
+priv fn dynamic_reference(h: Heap, code: Vec<Instruction>, ins: Instruction) -> bool {
+    let target = argument_target(h, code, ins)
+    target == std.u64.MAX || (target < code.len() && reference_parameter(code[target].words, ins.target))
 }
 
 priv fn dynamic_argument(mut h: Heap, code: Vec<Instruction>, ins: Instruction, mut out: Output) {
     let w = ins.words
     let reference = dynamic_reference(h, code, ins)
+    if reference && w[0] == "dynamic_value" {
+        let target = argument_target(h, code, ins)
+        if target < code.len() { out.fatal = reference_error(code[target].words, ins.target); return }
+    }
     if reference && w[2].starts_with("@") { out.unsupported = true; return }
     execute(mut h, [if reference { "ref" } else { "copy" }, w[1].clone(), w[2].clone()], mut out)
     // The captured argument owns the value now. Keeping an extra temporary

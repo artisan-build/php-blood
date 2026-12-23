@@ -293,6 +293,7 @@ priv fn reference_assignment(mut p: Parser, line: u64, move dst: str, expression
         else if p.code[last].words[0] != "invoke" { fail std.Malformed { at: line } }
         move value
     }
+    reject_nullsafe(mut p, line, src, "Cannot take reference of a nullsafe chain")?
     let op = if p.code.len() > start { p.code[p.code.len()-1].words[0].clone() } else { "" }
     let call = (op == "invoke" || op == "call_ref" || op == "callable_ref") && src.starts_with("@") && !src.contains("/")
     let words: Vec<str> = ["ref", dst.clone(), move src, if call { "call" } else { "assignment" }]
@@ -473,6 +474,9 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         }
     } else if accept(mut p, "return") {
         let src = if peek(p) == ";" { "" } else { expression(mut p)? }
+        if p.returns_ref && nullsafe_result(p.code, p.code.len(), src) {
+            emit(mut p, line, ["declaration_error", "Cannot take reference of a nullsafe chain"])
+        }
         emit(mut p, line, ["leave", move src])
     } else if accept(mut p, "unset") {
         expect(mut p, "(")?
@@ -508,6 +512,7 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
                 }
             } else {
                 let dst = path_of(mut p)?
+                reject_nullsafe(mut p, line, dst, "Can't use nullsafe operator in write context")?
                 emit(mut p, line, ["unset", move dst])
             }
             if !accept(mut p, ",") || peek(p) == ")" { break }

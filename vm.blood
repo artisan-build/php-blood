@@ -77,7 +77,10 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         }
     } else if h.cells[root].value is .Array(src) {
         if by_ref { writable(mut h, root) } else { src }
-    } else { out.unsupported = true; return done }
+    } else {
+        diagnose(mut out, "Warning: foreach() argument must be of type array|object, ${given_type(h, h.cells[root].value)} given")
+        return done
+    }
     for i in n.to_u64()..h.tables[id].entries.len() {
         let c = h.tables[id].entries[i].cell
         if c == 0 { continue }
@@ -800,7 +803,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         } else if op == "first" || (op == "invoke" && ins.words[1] == "Closure::fromCallable") {
             let value = first_class(mut h, code, ins.words, mut out)
             write_slot(mut h, ins.words[2], move value, mut out)
-        } else if op == "dynamic_arg" { dynamic_argument(mut h, code, ins, mut out) }
+        } else if op == "dynamic_arg" || op == "dynamic_value" { dynamic_argument(mut h, code, ins, mut out) }
         else if op == "arg_source" {
             let c = h.vars[variable(ins.words[2])]
             if h.cells[c].value is .Object(id) && inherits(h.tables[id], "Traversable") {

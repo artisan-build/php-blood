@@ -661,6 +661,13 @@ def iterators():
 
 
 if __name__ == '__main__':
+    for body in ['$o?->p = 1;', '$o?->p += 1;', '$o?->p ??= 1;', '++$o?->p;', '$o?->p--;',
+                 'unset($o?->p->q);', '$alias =& $o?->p;', 'function &read($o){return $o?->p;}',
+                 'foreach ([1] as $o?->p) {}']:
+        diagnostics('unreachable nullsafe write '+body, ('<?php echo "before"; if(false){\n'+body+'}').encode(), 255)
+    for body in ['function change(&$arg){} change(arg:$o?->p);',
+                 'class C{function change(&$arg){}} $c=new C;$c->change($o?->p);']:
+        diagnostics('nullsafe reference argument '+body, ('<?php $o=null; '+body).encode(), 255)
     compare_source('runtime aliases preserve lexical spelling and share state', br'''<?php
         class A { public static $n=1; static function name(){return static::class;} }
         var_dump(class_exists('B')); class_alias('A','B'); class_alias('b','Second');
