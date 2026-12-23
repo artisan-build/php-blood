@@ -9,6 +9,7 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
+foreach/bug34310 foreach/bug34467 foreach/bug34873 foreach/bug68215 foreach/foreach_by_ref_to_property
 foreach/foreach_016 foreach/foreach_018
 add_005 div_001 bug73998 gh20714 gc/gc_004 gc/gc_007
 try/try_catch_finally_004 try/try_catch_finally_005 try/try_catch_finally_006 try/try_catch_finally_007
@@ -915,6 +916,16 @@ if __name__ == '__main__':
         $a=array_fill(-2,3,[1]);$a[-1][0]=9;$a[]=2;var_dump($a,array_fill(7,0,null));
         $b=array_fill(3,2,new stdClass);$b[3]->x=9;var_dump($b);
         foreach([-1,2147483648,2] as $n){try{array_fill(PHP_INT_MAX,$n,0);}catch(Throwable $e){echo $e->getMessage();}}''')
+    compare_source('foreach writes the value before evaluating the key destination', b'''<?php
+        class A {function __set($k,$v){echo $k,$v;}}
+        $a=new A; foreach([3=>4] as $a->k=>$a->v){}
+        $i=0;$b=[];foreach([5=>7,3=>9] as $b[$i++]=>$b[$i++]){}var_dump($b);''')
+    compare_source('foreach property keeps a reference to the last item', b'''<?php
+        $a=[1,2];$o=new stdClass;foreach($a as &$o->x){++$o->x;}
+        $o->x=9;var_dump($a);''')
+    compare_source('defined variables separate plain values but keep reference groups', b'''<?php
+        function f($x){$y=&$x;$z=4;$name='dynamic';$$name=2;$t=get_defined_vars();
+            $t['y']++;$t['z']++;var_dump($x,$z,$t);}f(1);''')
     compare_source('foreach unsets a global without unsetting its alias or local', b'''<?php
         function remove(){ $x=3; foreach(['x','missing'] as $key) unset($GLOBALS[$key]); echo $x; }
         $x=7; $alias=&$x; remove(); var_dump(isset($x),$alias);''', b'3bool(false)\nint(7)\n')

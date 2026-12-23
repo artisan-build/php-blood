@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,852 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,858 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,215 Zend programs, 278 standard extension tests (184 array, 62 string, four object, eleven general functions, five math and twelve serialization tests) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 637 [selected Zend programs](formatted_cases.txt), 88 standard extension tests and five SPL tests with `--EXPECTF--` or `--EXPECTREGEX--`. Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
+* [Literal tests](source_tests.py) compare 1,220 Zend programs, 278 standard extension tests (184 array, 62 string, four object, eleven general functions, five math and twelve serialization tests) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 638 [selected Zend programs](formatted_cases.txt), 88 standard extension tests and five SPL tests with `--EXPECTF--` or `--EXPECTREGEX--`. Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
 
@@ -88,8 +88,8 @@ These seven directories contain 1,084 distinct files. Their survey matches overl
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
-| `--survey-unpack` | 10 | 1 | 1 | 1 |
-| `--survey-foreach` | 42 | 6 | 0 | 10 |
+| `--survey-unpack` | 11 | 0 | 1 | 1 |
+| `--survey-foreach` | 48 | 0 | 0 | 10 |
 | `--survey-closures` | 76 | 41 | 5 | 13 |
 | `--survey-traits` | 136 | 29 | 3 | 48 |
 | `--survey-types` (includes unions, intersections and DNF) | 362 | 105 | 13 | 16 |
@@ -199,7 +199,7 @@ Each part of a `for` header accepts comma-separated expressions. Only the last c
 
 `--php` accepts trusted UTF-8 snippets on stdin, up to 1 MiB. The [compiler](control.blood) supports top-level named functions, forward calls, recursion, positional parameters, scalar and array defaults, references and early returns. Each call has its own locals. The prototype allows 26 named variables per scope, 256 active calls and 100,000 instructions per program. These are prototype limits, not PHP rules.
 
-[Variable variables](symbols.blood) share locals with ordinary variables, including names first spelled later in the function. `$$name`, `${expr}`, `global $$name` and individual `$GLOBALS[$key]` entries support computed names. Nested writes and increments reach the original variable. A copy of `$GLOBALS` preserves existing reference groups but separates ordinary values. Kin only includes program variables in this view. Host superglobals, insertion order and some indirect reference arguments remain incomplete.
+[Variable variables](symbols.blood) share locals with ordinary variables, including names first spelled later in the function. `$$name`, `${expr}`, `global $$name` and individual `$GLOBALS[$key]` entries support computed names. Nested writes and increments reach the original variable. `get_defined_vars()` snapshots the current scope, while `$GLOBALS` snapshots the outer scope. Both preserve reference groups and separate ordinary values. Kin only includes program variables in these views. Host superglobals, insertion order and some indirect reference arguments remain incomplete.
 
 [compact](compact.blood) reads positional names and nested arrays in the caller's scope. It copies values in first-seen order and rejects recursive input. Kin does not populate PHP's CLI superglobals.
 
@@ -218,6 +218,8 @@ Functions, closures and methods accept variadic parameters, including `int ...$a
 Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while`, `for` with one statement per clause, and array `foreach` with optional keys and by-reference values. `break` and `continue` accept a positive literal depth. Integer counters support `++`, `--`, `+=` and `-=`.
 
 `count` and `sizeof` accept arrays and `Countable` objects. `COUNT_RECURSIVE` follows nested arrays, counts shared children on each path and warns on cycles. Kin stops at 128 active arrays or a million combined array and slot visits. Counting the whole `$GLOBALS` symbol table remains unsupported.
+
+`foreach` assigns the value before evaluating the key destination. With `foreach ([3 => 4] as $o->k => $o->v)`, a magic setter sees `v` first. Array offsets and properties can also receive references that remain live after the loop.
 
 `foreach` calls [user-defined iterators](iterators.blood) through `Iterator` and `IteratorAggregate`. It skips `key()` in value-only loops and rejects by-reference iteration over a user-defined `Iterator`. Direct `iterator_count`, `iterator_to_array`, `var_dump(...$it)` and array literals such as `[...$it]` accept traversables. Passing an iterator item to a reference parameter via `...` warns and passes a copy. Full interface validation remains unsupported.
 
