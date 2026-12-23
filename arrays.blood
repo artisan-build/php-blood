@@ -1,6 +1,45 @@
 namespace php_blood
 
-priv fn take_endpoint(mut h: Heap, op: str, dst: str, path: str, mut out: Output) {
+priv fn forward_entry(t: Table, start: u64) -> u64 {
+    for i in start..t.entries.len() {
+        if t.entries[i].cell != 0 { return i }
+    }
+    t.entries.len()
+}
+
+priv fn preceding_entry(t: Table, limit: u64) -> u64 {
+    for j in 0..limit {
+        let i = limit-1-j
+        if t.entries[i].cell != 0 { return i }
+    }
+    t.entries.len()
+}
+
+priv fn array_reader(op: str) -> bool {
+    op == "key" || op == "current" || op == "pos" || op == "array_key_first" || op == "array_key_last" || op == "array_first" || op == "array_last"
+}
+
+priv fn array_mutator(op: str) -> bool {
+    op == "reset" || op == "end" || op == "next" || op == "prev" || op == "array_pop" || op == "array_shift"
+}
+
+priv fn array_read(h: Heap, op: str, arg: Value, mut out: Output) -> Value {
+    let .Array(id) = arg else {
+        out.fatal = "TypeError: $op(): Argument #1 ($$array) must be of type array, ${given_type(h, arg)} given"
+        return .Null
+    }
+    let count = h.tables[id].entries.len()
+    let i = match op {
+        "array_key_first" | "array_first" => forward_entry(h.tables[id], 0),
+        "array_key_last" | "array_last" => preceding_entry(h.tables[id], count),
+        _ => h.tables[id].cursor,
+    }
+    if i >= count { return if op == "current" || op == "pos" { .Bool(false) } else { .Null } }
+    if op == "key" || op == "array_key_first" || op == "array_key_last" { return h.tables[id].entries[i].key.clone() }
+    h.cells[h.tables[id].entries[i].cell].value.clone()
+}
+
+priv fn mutate_array(mut h: Heap, op: str, dst: str, path: str, mut out: Output) {
     let .Some(place) = destination(mut h, path, .Reference, mut out) else { return }
     let cell = lookup(h, place)
     if !(h.cells[cell].value is .Array(_)) {
@@ -9,15 +48,27 @@ priv fn take_endpoint(mut h: Heap, op: str, dst: str, path: str, mut out: Output
     }
     let id = writable(mut h, cell)
     let count = h.tables[id].entries.len()
+    if op != "array_shift" && op != "array_pop" {
+        let cursor = h.tables[id].cursor
+        if op == "reset" { h.tables[id].cursor = forward_entry(h.tables[id], 0) }
+        else if op == "end" { h.tables[id].cursor = preceding_entry(h.tables[id], count) }
+        else if cursor < count {
+            h.tables[id].cursor = if op == "next" { forward_entry(h.tables[id], cursor+1) }
+                else { preceding_entry(h.tables[id], cursor) }
+        }
+        let value = array_read(h, "current", .Array(id), mut out)
+        write_slot(mut h, dst, move value, mut out)
+        return
+    }
     let shift = op == "array_shift"
-    for j in 0..count {
-        let i = if shift { j } else { count-1-j }
+    let i = if shift { forward_entry(h.tables[id], 0) } else { preceding_entry(h.tables[id], count) }
+    if i < count {
         let c = h.tables[id].entries[i].cell
-        if c == 0 { continue }
         // Root the return value before the removed cell loses its last owner.
         let value = h.cells[c].value.clone()
         write_slot(mut h, dst, move value, mut out)
         bind(mut h, .Item { table: id, index: i }, 0)
+        h.tables[id].cursor = forward_entry(h.tables[id], 0)
         if shift {
             let next: i64 = 0
             for k in i+1..count {
