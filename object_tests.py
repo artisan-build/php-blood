@@ -7,6 +7,18 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    diagnostics('earlier scalar is rejected before execution', b'''<?php echo 'before';
+        class A {const I=1; const X=[...self::I];}''', 255)
+    diagnostics('forward scalar fails only when unpacked', b'''<?php echo 'before';
+        class A {const X=[...self::I]; const I=1;}
+        try {var_dump(A::X);} catch(Error $e){echo $e->getMessage();}''')
+    diagnostics('constant unpack rejects a traversable even when ordinary unpack accepts it', b'''<?php
+        var_dump([...new ArrayObject([1])]);
+        const X = [...new ArrayObject([1])];''', 255)
+    compare_source('unpacked defaults renumber integers and replace string keys in place', b'''<?php
+        const A=[7=>1,'x'=>[2],-4=>3];
+        function f($x=['x'=>0,...A,...[5]]){$x['x'][]=7;var_dump($x);}
+        f(); f(); var_dump(A);''')
     diagnostics('custom restoration beats wakeup and preserves self identity', b'''<?php
         class A {function __wakeup(){echo 'wrong';}
             function __unserialize(array $data){var_dump($this===$data['x']);}}
