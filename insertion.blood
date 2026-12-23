@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv fn array_edit(op: str) -> bool {
-    op == "array_push" || op == "array_unshift" || op == "array_splice" || array_sort(op)
+    op == "array_push" || op == "array_unshift" || op == "array_splice" || op == "array_multisort" || array_sort(op)
 }
 
 priv fn edit_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) {
@@ -9,17 +9,26 @@ priv fn edit_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u
     let extras = w[0] == "named_lookup" && code[pc].target != 0
     let end = if extras { code[pc].target } else { w.len() }
     let args: Vec<Value> = []
+    let cells: Vec<u64> = []
     for i in base..end {
         if w[i].starts_with("...") {
-            if i == base || extras { out.unsupported = true; return }
+            if (i == base && op != "array_multisort") || extras { out.unsupported = true; return }
             let input = read_value(h, w[i][3..].clone(), mut out)
             let .Array(id) = input else { out.unsupported = true; return }
+            if op == "array_multisort" {
+                let cell = h.vars[variable(w[i][3..])]
+                id = writable(mut h, cell)
+            }
             for entry in h.tables[id].entries {
                 if entry.cell == 0 { continue }
                 if !(entry.key is .Int(_)) { out.unsupported = true; return }
+                if op == "array_multisort" { cells.push(entry.cell) }
                 args.push(h.cells[entry.cell].value.clone())
             }
-        } else { args.push(if w[i].is_empty() { Value.Null } else { read_value(h, w[i], mut out) }) }
+        } else {
+            if op == "array_multisort" { cells.push(h.vars[variable(w[i])]) }
+            args.push(if w[i].is_empty() { Value.Null } else { read_value(h, w[i], mut out) })
+        }
     }
     let splice = op == "array_splice"
     let argc = args.len()
@@ -31,6 +40,10 @@ priv fn edit_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u
         let expected = if argc < 2 { "at least 2" } else { "at most 4" }
         out.fatal = "ArgumentCountError: $op() expects $expected arguments, $argc given"
     } else if argc == 0 { out.fatal = "ArgumentCountError: $op() expects at least 1 argument, 0 given" }
+    else if op == "array_multisort" {
+        let result = multisort(mut h, cells, mut out)
+        if out.fatal.is_empty() { write_slot(mut h, dst, move result, mut out); return }
+    }
     else if !(args[0] is .Array(_)) {
         out.fatal = "TypeError: $op(): Argument #1 ($$array) must be of type array, ${given_type(h, args[0])} given"
     } else if extras { out.fatal = "ArgumentCountError: $op() does not accept unknown named parameters" }

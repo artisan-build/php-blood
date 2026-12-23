@@ -189,7 +189,14 @@ if __name__ == '__main__':
     for call in ['settype($x,123)', 'settype($x,null)', 'settype($x,"binary")', 'settype($x,"resource")',
                  'settype(42,"int")', 'strval(new stdClass)', 'strval(value:new stdClass)', 'fdiv(1,[])']:
         diagnostics(call, ('<?php $x=1;'+call+';').encode(), 255)
-    for call in ['sort($missing)', 'natsort()', 'ksort($a,1,2)', 'sort($a,[])']:
+    diagnostics('multisort preserves string keys but counts them on append', b'''<?php
+        $a=['x'=>2,5=>1,'y'=>3];$b=[10,11,12];$original=$b;
+        array_multisort($a,$b);$a[]=4;var_dump($a,$b,$original);
+        $columns=[[2,1,2],['a','b','c'],SORT_DESC];$copy=$columns;
+        array_multisort(...$columns);var_dump($columns,$copy);
+        $f=array_multisort(...);$f($b,SORT_DESC);var_dump($b);''')
+    for call in ['sort($missing)', 'natsort()', 'ksort($a,1,2)', 'sort($a,[])',
+                 'array_multisort($a,[1])', 'array_multisort($a,7)', 'array_multisort(1)']:
         diagnostics(call, ('<?php $a=[];'+call+';').encode(), 255)
     for call in ['strcmp(1,[])', 'strncmp(1,2,-1)', 'strnatcmp(1,[])', 'strnatcasecmp("a")', 'dechex([])']:
         diagnostics(call, ('<?php '+call+';').encode(), 255)

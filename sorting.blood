@@ -19,11 +19,14 @@ priv fn sort_order(h: Heap, a: Value, b: Value, flags: i64, mut out: Output) -> 
     loose(h, a, b, mut seen, mut out)
 }
 
-priv struct SortKeys { values: Vec<Value>, flags: i64, reverse: bool }
+priv struct SortKeys { values: Vec<Value>, flags: i64, reverse: bool, positions: Vec<u64>, table: u64 }
 
-priv fn after_key(h: Heap, keys: SortKeys, i: u64, j: u64, mut out: Output) -> bool {
-    let cmp = sort_order(h, keys.values[i], keys.values[j], keys.flags, mut out)
-    if cmp == 0 { i > j } else if keys.reverse { cmp < 0 } else { cmp > 0 }
+priv fn after_key(h: Heap, keys: Vec<SortKeys>, i: u64, j: u64, mut out: Output) -> bool {
+    for column in keys {
+        let cmp = sort_order(h, column.values[i], column.values[j], column.flags, mut out)
+        if cmp != 0 { return if column.reverse { cmp < 0 } else { cmp > 0 } }
+    }
+    i > j
 }
 
 priv fn exchange(mut order: Vec<u64>, a: u64, b: u64) {
@@ -32,7 +35,7 @@ priv fn exchange(mut order: Vec<u64>, a: u64, b: u64) {
     order[b] = saved
 }
 
-priv fn sort_three(h: Heap, keys: SortKeys, mut order: Vec<u64>, a: u64, b: u64, c: u64, mut out: Output) {
+priv fn sort_three(h: Heap, keys: Vec<SortKeys>, mut order: Vec<u64>, a: u64, b: u64, c: u64, mut out: Output) {
     if after_key(h, keys, order[a], order[b], mut out) {
         if !after_key(h, keys, order[c], order[b], mut out) { exchange(mut order, a, c); return }
         exchange(mut order, a, b)
@@ -46,7 +49,7 @@ priv fn sort_three(h: Heap, keys: SortKeys, mut order: Vec<u64>, a: u64, b: u64,
 // PHP's loose comparisons can form cycles. Even a stable merge sort gives a
 // different result for ["11", 2, "2a", "10", "02", 5]. Follow the comparison
 // order observable through usort: partition long runs and insert short ones.
-priv fn sort_run(h: Heap, keys: SortKeys, mut order: Vec<u64>, start: u64, end: u64, depth: u64, mut out: Output) {
+priv fn sort_run(h: Heap, keys: Vec<SortKeys>, mut order: Vec<u64>, start: u64, end: u64, depth: u64, mut out: Output) {
     if end-start < 2 || out.unsupported { return }
     if depth > 64 { out.unsupported = true; return }
     if end-start <= 16 {
@@ -113,6 +116,11 @@ priv fn sort_array(mut h: Heap, op: str, cell: u64, args: Vec<Value>, mut out: O
     let renumber = op == "sort" || op == "rsort"
     let id = writable(mut h, cell)
     if !renumber && live_count(h.tables[id]) < 2 { return .Bool(true) }
+    let spec = sort_keys(mut h, id, flags, reverse, by_key, mut out)
+    sort_columns(mut h, [move spec], renumber, false, mut out)
+}
+
+priv fn sort_keys(mut h: Heap, id: u64, flags: i64, reverse: bool, by_key: bool, mut out: Output) -> SortKeys {
     let keys: Vec<Value> = []
     let positions: Vec<u64> = []
     for i in 0..h.tables[id].entries.len() {
@@ -121,7 +129,7 @@ priv fn sort_array(mut h: Heap, op: str, cell: u64, args: Vec<Value>, mut out: O
         let v = if by_key { h.tables[id].entries[i].key.clone() } else { h.cells[c].value.clone() }
         if flags == 1 || flags == 9 { v = convert(mut h, v, "float", mut out) }
         else if flags == 2 || flags == 5 || flags == 6 || flags == 10 || flags == 13 || flags == 14 {
-            if v is .Object(_) { out.unsupported = true; return .Null }
+            if v is .Object(_) { out.unsupported = true; break }
             v = convert(mut h, v, "string", mut out)
             if flags == 10 { v = internal_call(mut h, "strtolower", v, mut out) }
             if (flags == 5 || flags == 13) && v is .Binary(bytes) && bytes.contains(0) {
@@ -133,25 +141,79 @@ priv fn sort_array(mut h: Heap, op: str, cell: u64, args: Vec<Value>, mut out: O
         keys.push(move v)
         positions.push(i)
     }
-    let order: Vec<u64> = []
-    for i in 0..keys.len() { order.push(i) }
-    let spec = SortKeys { values: move keys, flags, reverse }
-    sort_run(h, spec, mut order, 0, positions.len(), 0, mut out)
+    SortKeys { values: move keys, flags, reverse, positions: move positions, table: id }
+}
+
+priv fn sort_columns(mut h: Heap, columns: Vec<SortKeys>, renumber: bool, multi: bool, mut out: Output) -> Value {
     if out.unsupported || !out.fatal.is_empty() { return .Null }
+    let count = columns[0].values.len()
+    let order: Vec<u64> = []
+    for i in 0..count { order.push(i) }
+    sort_run(h, columns, mut order, 0, count, 0, mut out)
+    if out.unsupported || !out.fatal.is_empty() { return .Null }
+    let sorted: Vec<u64> = []
+    for column in columns {
+        if sorted.contains(column.table) { continue }
+        sorted.push(column.table)
+        reorder(mut h, column.table, column.positions, order, renumber, multi)
+    }
+    .Bool(true)
+}
+
+priv fn reorder(mut h: Heap, id: u64, positions: Vec<u64>, order: Vec<u64>, renumber: bool, multi: bool) {
     let entries: Vec<Entry> = []
+    let numeric: i64 = 0
     for j in order {
         let e = h.tables[id].entries[positions[j]]
-        let key = if renumber { Value.Int(entries.len().to_i64()) } else { e.key.clone() }
+        let key = if renumber || (multi && e.key is .Int(_)) { numeric += 1; Value.Int(numeric-1) } else { e.key.clone() }
         entries.push(Entry { key: move key, cell: e.cell })
     }
     h.tables[id].cursor = 0
     h.tables[id].packed_capacity = 0
-    if renumber {
+    if renumber || (multi && numeric == entries.len().to_i64()) {
         let capacity: i64 = 8
         while capacity < entries.len().to_i64() { capacity *= 2 }
         h.tables[id].packed_capacity = capacity
-        h.tables[id].next = entries.len().to_i64()
     }
+    if renumber || multi { h.tables[id].next = entries.len().to_i64() }
     h.tables[id].entries = move entries
-    .Bool(true)
+}
+
+priv fn multisort(mut h: Heap, cells: Vec<u64>, mut out: Output) -> Value {
+    let columns: Vec<SortKeys> = []
+    let i: u64 = 0
+    while i < cells.len() {
+        let cell = cells[i]
+        let array = h.cells[cell].value is .Array(_)
+        if array { i += 1 }
+        let direction: i64 = -1
+        let flags: i64 = -1
+        while i < cells.len() && !(h.cells[cells[i]].value is .Array(_)) {
+            let label = if i == 0 { "#1 ($$array)" } else { "#${i+1}" }
+            let .Int(flag) = h.cells[cells[i]].value else {
+                out.fatal = "TypeError: array_multisort(): Argument $label must be an array or a sort flag"
+                return .Null
+            }
+            let kind = flag & -9
+            if kind < 0 || kind > 6 {
+                out.fatal = "ValueError: array_multisort(): Argument $label must be a valid sort flag"
+                return .Null
+            }
+            let sort_direction = kind == 3 || kind == 4
+            if !array || (sort_direction && direction != -1) || (!sort_direction && flags != -1) {
+                out.fatal = "TypeError: array_multisort(): Argument $label must be an array or a sort flag that has not already been specified"
+                return .Null
+            }
+            if sort_direction { direction = flag } else { flags = flag }
+            i += 1
+        }
+        let id = writable(mut h, cell)
+        if !columns.is_empty() && live_count(h.tables[id]) != columns[0].values.len().to_i64() {
+            out.fatal = "ValueError: Array sizes are inconsistent"
+            return .Null
+        }
+        columns.push(sort_keys(mut h, id, flags, direction == 3, false, mut out))
+        if out.unsupported || !out.fatal.is_empty() { return .Null }
+    }
+    sort_columns(mut h, columns, false, true, mut out)
 }

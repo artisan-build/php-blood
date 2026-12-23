@@ -90,7 +90,14 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
         }
     } else {
         for i in base..w.len() {
-            inputs.push(if w[i].is_empty() { Value.Undefined } else { read_value(h, w[i], mut out) })
+            if array_set(op) && w[i].starts_with("...") {
+                let .Array(id) = h.cells[h.vars[variable(w[i][3..])]].value else { out.unsupported = true; return pc+1 }
+                for entry in h.tables[id].entries {
+                    if entry.cell == 0 { continue }
+                    if !(entry.key is .Int(_)) { out.unsupported = true; return pc+1 }
+                    inputs.push(h.cells[entry.cell].value.clone())
+                }
+            } else { inputs.push(if w[i].is_empty() { Value.Undefined } else { read_value(h, w[i], mut out) }) }
         }
     }
     let call = WindowCall { op: op.clone(), dst: dst.clone(), inputs: move inputs, pending: 0, trace: "", join: empty_join(), replace: empty_replacement() }

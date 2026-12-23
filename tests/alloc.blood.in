@@ -625,6 +625,17 @@ test "export releases earlier getter results when the next getter throws" {
     }
 }
 
+test "multisort moves reference cells once even with duplicate columns" {
+    let code = compile_php("<?php $$x=5;$$a=[2,1];$$b=[3,&$$x];array_multisort($$a,$$b,$$a);echo $$b[0];")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "array callbacks retain explicit references across magic dispatch" {
     let code = compile_php("<?php function inc(&$$i){$$i++;} class A{function __call($$n,$$args){call_user_func_array('inc',$$args);}} $$x=4;call_user_func_array([new A,'go'],[&$$x]);echo $$x;")?
     provide { Allocator, LibMath } {

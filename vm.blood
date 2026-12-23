@@ -169,7 +169,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
                 return
             }
             if !b.magic.is_empty() { out.unsupported = true; return }
-            if callback && (b.builtin == "var_dump" || (window_builtin(b.builtin) && b.builtin != "var_export" && !array_set(b.builtin))) { internal = b.builtin.clone() }
+            if callback && (b.builtin == "var_dump" || b.builtin == "array_multisort" || (window_builtin(b.builtin) && b.builtin != "var_export" && !array_set(b.builtin))) { internal = b.builtin.clone() }
             b.target
         } else { lookup_method(h, code, receiver, w[4], w[3], mut out) }
     }
@@ -179,7 +179,8 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         return
     }
     let .Array(dst) = h.cells[h.vars[variable(w[1])]].value else { assert false; return }
-    let header = if w[3] == "dump" || internal == "var_dump" { dump_header() } else if w[3] == "map" { map_header(w[4]) }
+    let header: Vec<str> = if w[3] == "dump" || internal == "var_dump" { dump_header() } else if w[3] == "map" { map_header(w[4]) }
+        else if internal == "array_multisort" { ["function", internal.clone(), "copy", "bool", "&$$array", "", "", "&$$rest", "...", ""] }
         else if !internal.is_empty() { window_header(internal) } else { code[target].words.clone() }
     if w[0] == "iterator_arg" {
         let raw = read_value(h, w[5], mut out)
@@ -248,7 +249,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         // into the supplied array. Only explicit references can write back.
         let reference = reference_parameter(header, index)
         if callback && reference && !h.cells[c].reference {
-            warn_reference_argument(header, header[1], index, mut out)
+            if internal != "array_multisort" { warn_reference_argument(header, header[1], index, mut out) }
             reference = false
         }
         let arg = if reference {
