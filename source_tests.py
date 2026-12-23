@@ -8,6 +8,7 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+objects/objects_033
 bug34879
 foreach/foreach_011
 assign_obj_to_ref_inference unset/bug81377 restrict_globals/globals_in_globals
@@ -604,6 +605,8 @@ if __name__ == '__main__':
         general_functions/settype_typed_property general_functions/gettype_settype_error
         general_functions/var_export_basic2 general_functions/var_export_basic4 general_functions/var_export_basic7
         general_functions/var_export_bug66179 general_functions/var_export_bug71314
+        general_functions/print_r_array_circular general_functions/print_r_object_circular
+        general_functions/print_r_bools general_functions/print_r_null
         strings/str_ireplace strings/str_replace_array_refs2
         strings/strval_error strings/strval_variation2
         array/array_combine
