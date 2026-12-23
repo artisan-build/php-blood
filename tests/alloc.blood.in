@@ -36,6 +36,17 @@ test "lazy initialization releases snapshots on throw and proxy targets on destr
     }
 }
 
+test "reset detaches typed references and releases old proxy targets" {
+    let code = compile_php("<?php class C{public int $$x=5;function __destruct(){}}$$r=new ReflectionClass(C::class);$$o=new C;$$a=&$$o->x;$$r->resetAsLazyProxy($$o,fn()=>new C);$$a='ok';$$r->initializeLazyObject($$o);$$r->resetAsLazyGhost($$o,fn()=>null);echo $$o->x;")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "lazy codecs release pending sleep names and nested roots" {
     let code = compile_php("<?php class C{public $$x=5;function __sleep(){return ['x'];}}$$r=new ReflectionClass(C::class);$$g=$$r->newLazyGhost(function(){throw new Exception;});try{serialize([$$g]);}catch(Exception $$e){}$$p=$$r->newLazyProxy(fn()=>new C);$$s=serialize([$$p,$$p]);$$q=$$r->newLazyProxy(fn()=>new C);echo json_decode(json_encode([$$q]))[0]->x;")?
     provide { Allocator, LibMath, Entropy } {

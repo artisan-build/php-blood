@@ -7,6 +7,11 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('an observed property table keeps its count after a lazy reset', b'''<?php
+        class C{public int $x=3;}$r=new ReflectionClass(C::class);
+        foreach([false,true] as $observe){$o=new C;if($observe)get_object_vars($o);
+            $r->resetAsLazyGhost($o,fn()=>null,ReflectionClass::SKIP_INITIALIZATION_ON_SERIALIZE);
+            var_dump($o,serialize($o));}''')
     compare_source('JSON detects recursion through proxy storage while serialize numbers the wrapper', b'''<?php
         class C{public $x;}$r=new ReflectionClass(C::class);
         $o=$r->newLazyProxy(function()use(&$o){$x=new C;$x->x=$o;return $x;});
