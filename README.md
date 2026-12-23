@@ -55,7 +55,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 ## How to read a result
 
-`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 430 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections and 48 variadic comparisons. This is not a general PHPT runner.
+`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 439 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
 
@@ -65,7 +65,7 @@ Run `python3 exception_tests.py` for 60 combinations of control flow, catch type
 
 Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones and rebinding. Separate cases cover recursion, static locals, method scope, callback identity, errors and cleanup. The allocation suite runs 100 requests with a recursive closure and a shutdown callback that captures it.
 
-To see the gaps, run `python3 source_tests.py` with one of the flags below. Only `--survey-switch` and `--survey-variadic` exit zero, with two and twelve files excluded respectively. The matches are already in the 430 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
+To see the gaps, run `python3 source_tests.py` with one of the flags below. Only `--survey-switch` and `--survey-variadic` exit zero, with two and twelve files excluded respectively. The matches are already in the 439 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
@@ -74,6 +74,7 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | `--survey-indirect` | 2 | 4 | 8 | 0 |
 | `--survey-variadic` | 9 | 0 | 12 | 0 |
 | `--survey-args` | 7 | 5 | 2 | 0 |
+| `--survey-named` | 9 | 12 | 12 | 0 |
 | `--survey-unions` | 6 | 3 | 38 | 0 |
 | `--survey-callbacks` | 2 | 6 | 11 | 0 |
 | `--survey-offsets` | 1 | 1 | 10 | 8 |
@@ -155,7 +156,7 @@ The first two calls return `8` and `10` because `$a` and `$b` share the same obj
 
 Nested functions become globally callable when execution reaches their declaration. Alternatives with different signatures remain unsupported. `function_exists` recognizes user functions and a subset of built-ins. [Argument inspection](trace.blood) covers `func_num_args`, `func_get_args` and integer positions for `func_get_arg` on ordinary positional calls. Missing required arguments can throw `ArgumentCountError`.
 
-Functions, closures and methods accept variadic parameters, including `int ...$args` and `&...$args`. Calls to user code can unpack integer-keyed arrays, including multiple spreads after positional arguments. Method arguments can bind to variables and array elements by reference. Property references through dynamic calls, promoted reference parameters, unpacking iterators, named arguments and implicit callbacks remain incomplete or unsupported. `array_fill` accepts integer start and count, up to 65,536 elements.
+Functions, closures and methods accept variadic parameters, including `int ...$args` and `&...$args`. Calls to user code can mix positional arguments, unpacked arrays and named arguments in that order. String keys bind by parameter name. Extra names retain their keys in variadic arrays. Property references through dynamic calls, promoted reference parameters, unpacking iterators, named calls to built-ins and implicit callbacks remain incomplete or unsupported. `array_fill` accepts integer start and count, up to 65,536 elements.
 
 Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while`, `for` with one statement per clause, and array `foreach` with optional keys and by-reference values. `break` and `continue` accept a positive literal depth. Integer counters support `++`, `--`, `+=` and `-=`. `count` accepts an array.
 

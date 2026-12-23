@@ -77,9 +77,67 @@ priv fn advance_iterator(mut h: Heap, words: Vec<str>, mut out: Output) -> bool 
     false
 }
 
+priv fn named_index(header: Vec<str>, key: Value) -> u64 {
+    let name = "$$${binary_text(key)}"
+    let count = (header.len()-4)/3
+    for i in 0..count {
+        if header[5+3*i] != "..." && header[4+3*i].replace("&", "") == name { return i }
+    }
+    count
+}
+
+priv fn check_named(header: Vec<str>, args: Table, fixed: u64, key: Value, mut out: Output) -> u64 {
+    let index = named_index(header, key)
+    let extra = index == (header.len()-4)/3
+    let supplied = !extra && (index < fixed || (index-fixed < args.entries.len() && args.entries[index-fixed].key is .Int(_)))
+    if extra && !variadic(header) {
+        out.fatal = "Error: Unknown named parameter $$${binary_text(key)}"
+    } else if supplied || position(args, key) < args.entries.len() {
+        out.fatal = "Error: Named parameter $$${binary_text(key)} overwrites previous argument"
+    }
+    index
+}
+
 // Capture each spread before later argument expressions can mutate its source.
 priv fn spread_args(mut h: Heap, code: Vec<Instruction>, ins: Instruction, mut out: Output) {
     let w = ins.words
+    let target = if w[3] == "call" { callback_at(h, code, w[4]) } else {
+        let receiver = h.cells[h.vars[variable(w[6])]].value
+        if w[3] == "callable" {
+            let b = resolve_callable(h, code, receiver, mut out)
+            if !b.magic.is_empty() { out.unsupported = true; return }
+            b.target
+        } else { lookup_method(h, code, receiver, w[4], w[3], mut out) }
+    }
+    if target >= code.len() {
+        if w[3] == "construct" && !w[5].is_empty() && out.fatal.is_empty() { out.fatal = "Error: Unknown named parameter $$${w[5]}" }
+        else { out.unsupported = true }
+        return
+    }
+    let .Array(dst) = h.cells[h.vars[variable(w[1])]].value else { assert false; return }
+    let header = code[target].words
+    if !w[5].is_empty() {
+        let key = Value.Binary(std.bytes.of_str(w[5]))
+        let index = check_named(header, h.tables[dst], ins.target, key, mut out)
+        if !out.fatal.is_empty() { return }
+        let c = if reference_parameter(header, index) {
+            if w[2].starts_with("@") && !h.cells[h.vars[variable(w[2])]].reference {
+                let label = if index == (header.len()-4)/3 { "" } else { " ($$${w[5]})" }
+                out.fatal = "Error: ${header[1]}(): Argument #${index+1}$label could not be passed by reference"
+                return
+            }
+            let .Some(place) = destination(mut h, w[2], false, mut out) else { return }
+            let cell = lookup(h, place)
+            h.cells[cell].reference = true
+            h.cells[cell].owners += 1
+            cell
+        } else {
+            let value = read_value(h, w[2], mut out)
+            create(mut h, move value)
+        }
+        insert(mut h, dst, move key, c)
+        return
+    }
     let value = read_value(h, w[2], mut out)
     let .Array(src) = value else {
         if value is .Object(obj) {
@@ -88,20 +146,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, ins: Instruction, mut o
         out.fatal = "TypeError: Only arrays and Traversables can be unpacked, ${given_type(h, value)} given"
         return
     }
-    let target = if w[3] == "call" { callback_at(h, code, w[4]) } else {
-        let receiver = h.cells[h.vars[variable(w[5])]].value
-        if w[3] == "callable" {
-            let b = resolve_callable(h, code, receiver, mut out)
-            if !b.magic.is_empty() { out.unsupported = true; return }
-            b.target
-        } else { lookup_method(h, code, receiver, w[4], w[3], mut out) }
-    }
-    if target >= code.len() { out.unsupported = true; return }
-    let .Array(dst) = h.cells[h.vars[variable(w[1])]].value else { assert false; return }
-    let header = code[target].words
-    let start = h.tables[dst].entries.len()
-    let count = live_count(h.tables[src]).to_u64()
-    let by_ref = for i in 0..count { if reference_parameter(header, ins.target+start+i) { break true } } else { false }
+    let by_ref = for i in 0..(header.len()-4)/3 { if reference_parameter(header, i) { break true } } else { false }
     let id = if by_ref {
         let .Some(place) = destination(mut h, w[2], false, mut out) else { out.unsupported = true; return }
         let cell = lookup(h, place)
@@ -110,9 +155,17 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, ins: Instruction, mut o
     for i in 0..h.tables[id].entries.len() {
         let c = h.tables[id].entries[i].cell
         if c == 0 { continue }
-        if !(h.tables[id].entries[i].key is .Int(_)) { out.unsupported = true; return }
-        let index = h.tables[dst].entries.len()
-        let arg = if reference_parameter(header, ins.target+index) {
+        let key = h.tables[id].entries[i].key.clone()
+        let size = h.tables[dst].entries.len()
+        let index = if key is .Binary(_) { check_named(header, h.tables[dst], ins.target, key, mut out) } else {
+            if size > 0 && h.tables[dst].entries[size-1].key is .Binary(_) {
+                out.fatal = "Error: Cannot use positional argument after named argument during unpacking"
+                return
+            }
+            ins.target+size
+        }
+        if !out.fatal.is_empty() { return }
+        let arg = if reference_parameter(header, index) {
             h.cells[c].owners += 1
             h.cells[c].reference = true
             c
@@ -120,8 +173,33 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, ins: Instruction, mut o
             let item = h.cells[c].value.clone()
             create(mut h, move item)
         }
-        append_dense(mut h, dst, arg)
+        if key is .Binary(_) { insert(mut h, dst, move key, arg) } else { append_dense(mut h, dst, arg) }
     }
+}
+
+// Only declared arguments contribute to the positional count. Keep unknown
+// names in insertion order after the positional slots for the variadic tail.
+priv fn order_arguments(mut args: Table, header: Vec<str>, fixed: u64) -> u64 {
+    let count = args.entries.len()
+    if count == 0 || args.entries[count-1].key is .Int(_) { return fixed+count }
+    let entries = std.mem.take(mut args.entries)
+    let params = (header.len()-4)/3
+    let extra: Vec<Entry> = []
+    for entry in entries {
+        let index = if entry.key is .Int(_) { fixed+args.entries.len() } else {
+            let slot = named_index(header, entry.key)
+            if slot == params { extra.push(entry.clone()); continue }
+            slot
+        }
+        while args.entries.len()+fixed <= index { args.entries.push(Entry { key: .Null, cell: 0 }) }
+        args.entries[index-fixed] = entry.clone()
+    }
+    let argc = fixed+args.entries.len()
+    if !extra.is_empty() {
+        while args.entries.len()+fixed < params-1 { args.entries.push(Entry { key: .Null, cell: 0 }) }
+        for entry in extra { args.entries.push(entry.clone()) }
+    }
+    argc
 }
 
 priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Instruction, target: u64, mut out: Output) {
@@ -147,24 +225,31 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
     let params = (header.len()-4)/3
     let fixed = call.words.len()-offset
     let argc = fixed
+    let supplied = fixed
     let last = call.words[call.words.len()-1]
     let spread = if fixed > 0 && last.starts_with("...") {
         let .Array(id) = h.cells[h.vars[variable(last[3..])]].value else { assert false; return }
         fixed -= 1
-        argc = fixed+h.tables[id].entries.len()
+        argc = order_arguments(mut h.tables[id], header, fixed)
+        supplied = fixed+h.tables[id].entries.len()
         id
     } else { 0 }
     let rest = variadic(header)
-    let total = if rest && argc > params { argc } else { params }
+    let total = if rest && supplied > params { supplied } else { params }
     let packed = if rest { allocate(mut h) } else { 0 }
     if rest { locals[params-1] = create(mut h, .Array(packed)) }
     for i in 0..total {
         let pos = parameter_index(header, i)
         let tail = header[pos+1] == "..."
-        if tail && i >= argc { break }
-        let c = if i >= argc {
+        if tail && i >= supplied { break }
+        let c = if i >= supplied || (i >= fixed && h.tables[spread].entries[i-fixed].cell == 0) {
             if header[5+3*i].is_empty() {
                 if !out.fatal.is_empty() { break }
+                if i < argc {
+                    let name = header[pos].replace("&", "")
+                    out.fatal = "ArgumentCountError: ${header[1]}(): Argument #${i+1} ($name) not passed"
+                    break
+                }
                 let required = i+1
                 while required < params && header[5+3*required].is_empty() { required += 1 }
                 let qualifier = if required == params || (rest && required+1 == params) { "exactly" } else { "at least" }
@@ -203,7 +288,10 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
             // func_get_args still reads the captured arguments, not the packed array.
             let item = if header[pos].starts_with("&") { h.cells[c].owners += 1; c }
                 else { let value = h.cells[c].value.clone(); create(mut h, move value) }
-            append_dense(mut h, packed, item)
+            if i >= argc {
+                let key = h.tables[spread].entries[i-fixed].key.clone()
+                insert(mut h, packed, move key, item)
+            } else { append_dense(mut h, packed, item) }
         }
     }
     let frame = Frame { vars: std.mem.take(mut h.vars), caller, target, scope: move scope, called: move called,
@@ -217,6 +305,7 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     let result = if caller < code.len() && (code[caller].words[0] == "call_ref" || code[caller].words[0] == "callable_ref") && !src.is_empty() {
         let .Some(place) = destination(mut h, src, false, mut out) else { assert false; return 0 }
         let c = lookup(h, place)
+        h.cells[c].reference = true
         h.cells[c].owners += 1
         c
     } else {

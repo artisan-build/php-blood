@@ -91,8 +91,16 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
     // PHP resolves the function before evaluating any argument expressions.
     if call[0] == "call" { emit(mut p, line, ["resolve", call[1].clone()]) }
     let spread = ""
+    let named = false
     while !accept(mut p, ")") {
-        if accept(mut p, "...") {
+        let label = if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
+            let name = identifier(mut p)?
+            expect(mut p, ":")?
+            named = true
+            move name
+        } else { "" }
+        if named && label.is_empty() { fail std.Malformed { at: line } }
+        if named || accept(mut p, "...") {
             if call[0] != "call" && call[0] != "construct" && call[0] != "invoke" && call[0] != "callable" { fail std.Malformed { at: line } }
             if call[1] == "call_user_func" || call.len() < argument_offset(call) { fail std.Malformed { at: line } }
             if spread.is_empty() {
@@ -101,12 +109,12 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
             }
             let input = expression(mut p)?
             // A dimension fetch supplies a temporary even for reference parameters.
-            if input.contains("/") {
+            if !named && input.contains("/") {
                 let saved = temporary(mut p)
                 emit(mut p, line, ["copy", saved.clone(), move input])
                 input = move saved
             }
-            let words: Vec<str> = ["spread_args", spread.clone(), move input, call[0].clone(), call[1].clone()]
+            let words: Vec<str> = ["spread_args", spread.clone(), move input, call[0].clone(), call[1].clone(), move label]
             if call[0] != "call" { words.push(call[3].clone()) }
             p.code.push(Instruction { words: move words, line, target: call.len()-argument_offset(call) })
             if !accept(mut p, ",") { expect(mut p, ")")?; break }

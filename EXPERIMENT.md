@@ -265,7 +265,9 @@ The [bitwise checks](coercion_tests.py) compare 22 values in both positions acro
 
 ## What the selection hides
 
-The 430 selected programs include 22 from the 95 files in `constants`. Another 28 failed, 39 needed unsupported sections and six disagreed with our CLI setup.
+The 439 selected programs include 22 from the 95 files in `constants`. Another 28 failed, 39 needed unsupported sections and six disagreed with our CLI setup.
+
+`--survey-named` matches nine of 33 [named parameter tests](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/named_params). Twelve fail and twelve need other sections. For `function f($a=10,$b=20,$c=30,...$rest)`, PHP reports three arguments for `f(c:3)` and zero for `f(extra:3)`. The first call fills skipped slots up to `$c`. The second stores the value under `extra` in `$rest` without adding a positional slot. We compare both explicit names and string keys unpacked from arrays.
 
 `--survey-foreach` matches 17 of 58 [loop tests](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/foreach). Another 21 fail, 17 need other sections and three disagree with our CLI. One apparent match, `foreach_unset_globals`, only removed names that were absent. A local control with a live global exposed a no-op. Kin now removes the binding while preserving an alias and a same-named local. The control runs alongside the original fixture.
 

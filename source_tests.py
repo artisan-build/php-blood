@@ -130,6 +130,9 @@ foreach/foreach_009 foreach/foreach_010 foreach/foreach_list_001 foreach/foreach
 foreach/foreach_unset_globals
 arg_unpack/by_ref arg_unpack/by_ref_separation arg_unpack/dynamic arg_unpack/invalid_type
 arg_unpack/many_args arg_unpack/method arg_unpack/new variadic/bug80049 closures/bug80929
+named_params/__invoke named_params/basic named_params/cannot_pass_by_ref named_params/ctor_extra_named_args
+named_params/duplicate_param named_params/func_get_args named_params/reserved
+named_params/unpack_and_named_1 named_params/variadic
 '''.split()
 
 
@@ -223,6 +226,22 @@ def check_variadics():
     print(f'{number} variadic comparisons passed')
 
 
+def check_named():
+    cases = product(['probe', '$f', '$o->probe', 'A::probe'],
+                    ['c:3,a:1', 'extra:9', '1,c:3,x:4,y:5', 'b:2,x:9,a:1', '1,2,3,4,z:5'],
+                    [False, True])
+    for number, (call, args, unpack) in enumerate(cases, 1):
+        if unpack:
+            args = '...[' + ','.join("'%s'=>%s" % tuple(arg.split(':')) if ':' in arg else arg
+                                      for arg in args.split(',')) + ']'
+        body = '''($a=10,$b=20,$c=30,...$rest){
+            var_dump(func_num_args(),func_get_args(),$a,$b,$c,$rest);
+        }'''
+        source = f'''<?php function probe{body} class A {{static function probe{body}}}
+            $o=new A; $f=function{body}; {call}({args});'''.encode()
+        compare_source(f'named arguments {number}', source)
+
+
 def fixture_parts(path):
     fixture = path.read_bytes()
     sections = [line for line in fixture.splitlines() if line.startswith(b'--') and line.endswith(b'--')]
@@ -266,6 +285,7 @@ if __name__ == '__main__':
     group.add_argument('--survey-pipe', dest='survey', action='store_const', const='pipe_operator')
     group.add_argument('--survey-foreach', dest='survey', action='store_const', const='foreach')
     group.add_argument('--survey-args', dest='survey', action='store_const', const='arg_unpack')
+    group.add_argument('--survey-named', dest='survey', action='store_const', const='named_params')
     group.add_argument('--survey-constants', dest='survey', action='store_const', const='constants')
     group.add_argument('--survey-indirect', dest='survey', action='store_const', const='indirect_function_call')
     group.add_argument('--survey-variadic', dest='survey', action='store_const', const='variadic')
@@ -300,6 +320,17 @@ if __name__ == '__main__':
     check_switches()
     check_arguments()
     check_variadics()
+    check_named()
+    compare_source('named parameter order differs from evaluation order', b'''<?php
+        function mark($n){echo $n;return $n;}function f($a,$b=2,$c=3){echo ':',$a,$b,$c;}
+        f(c:mark(4),a:mark(1));''', b'41:124')
+    compare_source('named reference survives a reference return and property fetch', b'''<?php
+        function &id(&$n){return $n;}function bump(&$x){$x++;}
+        $n=1;$o=(object)['n'=>4];bump(x:id($n));bump(x:$o->n);echo $n,$o->n;''', b'25')
+    compare_source('missing, case-sensitive, repeated and misplaced arguments', b'''<?php
+        function f($a,$b){} foreach([['b'=>1],['A'=>1],['a'=>2,3]] as $args){
+            try{f(...$args);}catch(Error $e){echo $e::class,':',$e->getMessage();}}
+        try{f(...['a'=>2],...['a'=>4]);}catch(Error $e){echo $e->getMessage();}''')
     compare_source('unpacked offsets are temporaries unless already aliased', b'''<?php
         function bump(&$x){$x++;} $a=[[1]]; bump(...$a[0]); echo $a[0][0];
         $b=$a[0]; bump(...$b); echo $b[0],$a[0][0]; $n=1; $c=[[&$n]]; bump(...$c[0]); echo $n;''', b'1212')

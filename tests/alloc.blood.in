@@ -141,6 +141,17 @@ test "unpacked arguments separate copies and release references" {
     }
 }
 
+test "named variadics release references and skipped defaults" {
+    let code = compile_php("<?php function f($$a=[1],$$b=2,&...$$tail){ ++$$tail['n']; echo $$a[0]+$$b+$$tail['n']; } $$n=1; f(n:$$n,b:2);")?
+    provide { Allocator } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {
