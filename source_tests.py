@@ -8,6 +8,23 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+try/bug71604 closures/bug70397 closures/closure_call_leak_with_exception
+type_declarations/union_types/generator_return_multiple_classes
+array_unpack/basic array_unpack/non_integer_keys array_unpack/string_keys
+generators/bug71980 generators/bug74606 generators/get_return_errors
+generators/aborted_yield_during_nested_fcalls generators/aborted_yield_during_new generators/aborted_yield_during_switch
+generators/auto_incrementing_keys generators/bug68775 generators/bug69989_1 generators/bug72373 generators/bug72523
+generators/bug74157 generators/bug74840 generators/bug76946 generators/clone generators/dynamic_call generators/dynamic_properties
+generators/errors/count_error generators/errors/resume_running_generator_error_002 generators/fibonacci
+generators/finally/finally_ran_on_close generators/finally/return_return generators/finally/return_yield generators/finally/yield_return
+generators/func_get_args generators/gc_order generators/generator_closure generators/generator_closure_unused
+generators/generator_closure_with_this generators/generator_method generators/generator_return_return_type
+generators/generator_returns_generator generators/generator_send generators/generator_throwing_exception
+generators/generator_trampoline generators/generator_with_keys generators/get_return generators/get_return_and_finally
+generators/get_return_types generators/gh11028_1 generators/gh11028_3 generators/gh9752 generators/nested_method_calls
+generators/no_foreach_var_leaks generators/send_after_close generators/unused_return_value generators/xrange
+generators/yield_array_key generators/yield_array_offset_by_ref generators/yield_by_reference generators/yield_during_function_call
+generators/yield_during_method_call generators/yield_in_finally_cleanup generators/yield_without_value
 bug71154 inheritance/bug60161 foreach/foreach_empty_loop_leak
 bug26229 bug32674 bug32993 bug49269 exceptions/bug30725 foreach/foreach_003
 bug23104 bug37715 bug38808 bug40509 bug41372 bug73753 gh13178_4
@@ -418,6 +435,7 @@ if __name__ == '__main__':
     root = Path('.tools/php-8.5.7/Zend/tests')
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument('--survey-generators', dest='survey', action='store_const', const='generators')
     group.add_argument('--survey-unpack', dest='survey', action='store_const', const='array_unpack')
     group.add_argument('--survey-pipe', dest='survey', action='store_const', const='pipe_operator')
     group.add_argument('--survey-foreach', dest='survey', action='store_const', const='foreach')
@@ -762,7 +780,7 @@ if __name__ == '__main__':
         $a = array(); $a['key'][2] = hex2bin('6100ff');
         print_r($a); var_dump($a);''')
     for suffix in [b'unsupported();', b'$a = [', b"$a = 'unterminated", b'break;',
-                   b'function g() { yield; }', b'function f(?int|float $x) {}',
+                   b'function g() { yield from []; }', b'function f(?int|float $x) {}',
                    b'function f(int|INT $x) {}', b'function f(false|true $x) {}',
                    b'if (false) { unknown(); }', b'if (true) { function f($x) {} } else { function f(&$x) {} } $v=3; f($v);',
                    b'function f(&$x) {} f(3);', b'function f() {} function F() {}']:

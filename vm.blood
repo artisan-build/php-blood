@@ -48,6 +48,7 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let by_ref = words[0] == "next_ref"
     let id = if h.cells[root].value is .Object(obj) {
         if h.tables[obj].closure is .Some(_) { return done }
+        if h.tables[obj].generator != 0 { return drive_generator(mut h, code, pc, obj, mut out) }
         if h.tables[obj].lineage[0] == "ArrayIterator" {
             let storage = iterator_storage(h, obj)
             let pos = if n == 0 { 0 } else { h.tables[obj].cursor+1 }
@@ -340,7 +341,8 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         let value = if src.is_empty() { Value.Null } else { read_value(h, src, mut out) }
         if !out.fatal.is_empty() { return caller }
         let header = code[h.frames[h.frames.len()-1].target].words
-        let hint = if header[3].is_empty() && std.text.ascii_lower_str(header[1]).ends_with("::__tostring") { "string" } else { header[3].clone() }
+        let hint = if h.frames[h.frames.len()-1].resume is .Generator(_) { "" }
+            else if header[3].is_empty() && std.text.ascii_lower_str(header[1]).ends_with("::__tostring") { "string" } else { header[3].clone() }
         let kind = class_name(h, code, hint)
         let result_value = if hint == "void" && src.is_empty() { Value.Null }
             else if type_members(kind).contains("callable") && callable_value(h, code, value) { value.clone() }
@@ -385,6 +387,19 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         release(mut h, local)
     }
     h.vars = move frame.vars
+    if frame.resume is .Generator(root) {
+        let g = generator_index(h, root)
+        close_generator(mut h, g, result)
+        if h.generators[g].closing {
+            h.raised = h.generators[g].prior
+            h.generators[g].prior = 0
+            release(mut h, root)
+            return caller
+        }
+        let next = generator_result(mut h, code, caller, g, mut out)
+        release(mut h, root)
+        return next
+    }
     if frame.resume is .Property { guard: _, check } && check is .Some(field) {
         let value = h.cells[result].value.clone()
         let checked = declared_value(mut h, value, field.hint, strict, mut out)
@@ -591,7 +606,8 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         steps += 1
         if steps > 100000 { return false }
         let next = pc+1
-        if op == "class" { validate_class(code, pc, mut out); next = ins.target }
+        if op == "yield" { next = pause_generator(mut h, code, pc, mut out) }
+        else if op == "class" { validate_class(code, pc, mut out); next = ins.target }
         else if op == "define" || op == "declare_const" || op == "lookup_const" || op == "read_constant" || op == "defined" {
             constant_op(mut h, code, ins.words, mut out)
         }
@@ -844,7 +860,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 else if arg is .Int(_) && !strict && op != "get_parent_class" { "" }
                 else { out.unsupported = true; break }
             let at = class_at(code, name)
-            let kind = if at < code.len() { code[at].words[3].clone() } else if !exception_type(name).is_empty() || std.text.eq_ignore_ascii_case(name, "ArrayIterator") { "class" }
+            let kind = if at < code.len() { code[at].words[3].clone() } else if !exception_type(name).is_empty() || std.text.eq_ignore_ascii_case(name, "ArrayIterator") || std.text.eq_ignore_ascii_case(name, "Generator") { "class" }
                 else if std.text.eq_ignore_ascii_case(name, "Throwable") || std.text.eq_ignore_ascii_case(name, "UnitEnum") || std.text.eq_ignore_ascii_case(name, "BackedEnum") { "interface" } else { "" }
             let parent = parent_name(code, name)
             let value = if op == "get_parent_class" {
@@ -880,6 +896,8 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         } else if op == "callable" || op == "callable_ref" || (op == "invoke" && ins.words[1] == "call" && h.cells[h.vars[variable(ins.words[3])]].value is .Object(id) && h.tables[id].closure is .Some(_)) {
             if h.frames.len() >= 256 { return false }
             next = invoke_callable(mut h, code, pc, mut out)
+        } else if op == "invoke" && h.cells[h.vars[variable(ins.words[3])]].value is .Object(id) && h.tables[id].generator != 0 {
+            next = drive_generator(mut h, code, pc, id, mut out)
         } else if (op == "invoke" || op == "construct") && array_iterator_call(mut h, ins.words, mut out) {
             next = pc+1
         } else if op == "invoke" && enum_call(mut h, code, ins.words, mut out) {
@@ -900,6 +918,13 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         } else if op == "leave" {
             next = transfer(mut h, code, .Returning(!ins.words[1].is_empty()), ins.words[1], mut out)
         } else { execute(mut h, ins.words, mut out) }
+        if !h.frames.is_empty() && out.fatal.is_empty() && !out.unsupported {
+            let frame = h.frames[h.frames.len()-1]
+            if next == frame.target+1 && !(frame.resume is .Generator(_)) && code[frame.target].target > next && code[code[frame.target].target-1].words[0] == "generator" {
+                if frame.resume is .Store || frame.resume is .Iteration(_) { next = make_generator(mut h, code, mut out) }
+                else { out.unsupported = true }
+            }
+        }
         if !out.fatal.is_empty() && !out.fatal.starts_with("Fatal error:") { engine_error(mut h, code, mut out) }
         audit(h)
         pc = next

@@ -98,8 +98,24 @@ priv fn stringify(mut p: Parser, line: u64, move path: str) -> str {
 
 priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
-    // A bare yield changes the whole function, even if it is never reached.
-    if std.text.eq_ignore_ascii_case(peek(p), "yield") { fail std.Malformed { at: line } }
+    if std.text.eq_ignore_ascii_case(peek(p), "yield") {
+        p.cursor += 1
+        if p.context == "Standard input code" || peek(p) == "from" { fail std.Malformed { at: line } }
+        p.yielding = true
+        let dst = temporary(mut p)
+        let key = ""
+        let value = ""
+        if peek(p) != ";" && peek(p) != ")" && peek(p) != "," && peek(p) != "]" {
+            value = assignment_expr(mut p)?
+            if accept(mut p, "=>") {
+                key = temporary(mut p)
+                emit(mut p, line, ["copy", key.clone(), move value])
+                value = assignment_expr(mut p)?
+            }
+        }
+        emit(mut p, line, ["yield", dst.clone(), move key, move value])
+        return dst
+    }
     if peek(p) == "~" || peek(p) == "+" || peek(p) == "-" {
         let op = take_token(mut p)?
         let arg = binary_expr(mut p, precedence("**"))?

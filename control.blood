@@ -311,6 +311,8 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         emit(mut p, line, ["copy", "this/.${param[1..]}", slot.clone()])
     }
     let context = std.mem.take(mut p.context)
+    let outer_yield = p.yielding
+    p.yielding = false
     let outer_statics = std.mem.take(mut p.static_names)
     for i in 0..refs.len() { p.static_names.push(p.names[params+i].clone()) }
     p.context = "${p.code[start].words[1]}()"
@@ -326,6 +328,14 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         expect(mut p, "}")?
         emit(mut p, end, ["leave", ""])
     }
+    if p.yielding {
+        let hint = p.code[start].words[3].clone()
+        if !hint.is_empty() && !generator_type(hint) {
+            emit(mut p, line, ["declaration_error", "Generator return type must be a supertype of Generator, $hint given"])
+        }
+        emit(mut p, line, ["generator"])
+    }
+    p.yielding = outer_yield
     p.context = move context
     p.static_names = move outer_statics
     patch_here(mut p, start)

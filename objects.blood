@@ -42,6 +42,10 @@ priv fn add_field(mut h: Heap, id: u64, move field: Field, move value: Value) {
 
 priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Output) -> Value {
     if std.text.eq_ignore_ascii_case(name, "ArrayIterator") { return array_iterator(mut h) }
+    if std.text.eq_ignore_ascii_case(name, "Generator") {
+        out.fatal = "Error: The \"Generator\" class is reserved for internal use and cannot be manually instantiated"
+        return .Null
+    }
     let chain: Vec<u64> = []
     let lineage: Vec<str> = []
     let next = name.clone()
@@ -221,7 +225,7 @@ priv fn property_write(mut h: Heap, id: u64, name: str, mode: WriteMode, mut out
     if i == h.tables[id].fields.len() {
         if removing { return .None }
         let owner = h.tables[id].lineage[0].clone()
-        if h.tables[id].closure is .Some(_) || h.tables[id].readonly_class {
+        if h.tables[id].closure is .Some(_) || h.tables[id].readonly_class || h.tables[id].generator != 0 {
             out.fatal = "Error: Cannot create dynamic property ${display_class(owner)}::$$$name"
             return .None
         }
