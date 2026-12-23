@@ -1104,6 +1104,16 @@ if __name__ == '__main__':
         class B extends A{use Nested;} class C{use Foo,Foo;}
         foreach(['A','B','C'] as $name){$r=new ReflectionClass($name);
             var_dump($r->getTraitNames(),$r->getTraits(),$r->getTraitAliases());}''')
+    compare_source('private lookup retains the requested scope but lists omit the method', b'''<?php
+        class A{private function Hidden(){}} class B extends A{}
+        $r=new ReflectionClass('B'); $m=$r->getMethod('hidden');
+        var_dump($r->getMethods(),$m->class,$m->name,$m->getDeclaringClass()->name);
+        try{$m->getPrototype();}catch(ReflectionException $e){echo $e->getMessage();}''')
+    compare_source('prototypes distinguish redeclared interfaces from overrides', b'''<?php
+        interface I{function f();} interface J extends I{function f();}
+        class A implements J{function f(){}} class B extends A{function f(){}}
+        foreach(['J','A','B'] as $class){$m=new ReflectionMethod($class,'f');
+            if($m->hasPrototype())var_dump($m->getPrototype()->class);else echo 'none';}''')
     compare_source('reflected static writes through an alias coerce even in strict files', b'''<?php
         declare(strict_types=1);
         class A{public static int $n=1; private function hidden(){} private $p;}

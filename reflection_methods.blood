@@ -1,0 +1,199 @@
+namespace php_blood
+
+priv fn reflector_kind(name: str) -> bool {
+    name == "ReflectionClass" || name == "ReflectionClassConstant" || name == "ReflectionMethod"
+}
+
+priv fn reflected_method_flags(code: Vec<Instruction>, at: u64) -> i64 {
+    let w = code[at].words
+    let flags: i64 = match w[2] { "private" => 4, "protected" => 2, _ => 1 }
+    if w[0] == "static_method" || w[0] == "abstract_static" { flags += 16 }
+    if final_method(code, at) { flags += 32 }
+    if !concrete(w[0]) { flags += 64 }
+    flags
+}
+
+priv fn method_declarations(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<u64> {
+    let declarations: Vec<u64> = []
+    let chain = bases(code, owner, h.aliases)
+    for contracts in [false, true] {
+        for at in chain {
+            let kind = code[at].words[3]
+            if (kind == "interface") != contracts || (kind == "trait" && at != chain[0]) { continue }
+            for i in class_members(code, at, code[at].target) {
+                let op = code[i].words[0]
+                if concrete(op) || op == "abstract_method" || op == "abstract_static" { declarations.push(i) }
+            }
+        }
+    }
+    declarations
+}
+
+priv fn method_reflector(mut h: Heap, code: Vec<Instruction>, at: u64, scope: str) -> Value {
+    let parts = code[at].words[1].split("::")
+    let value = reflector(mut h, "ReflectionMethod", .Binary(std.bytes.of_str(parts[1])), parts[0])
+    if value is .Object(id) { h.tables[id].reflected_scope = class_at(code, scope) }
+    value
+}
+
+priv fn reflected_methods(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, mut args: Vec<Value>, mut out: Output) -> Value {
+    let many = label == "getMethods"
+    let ctor = label == "getConstructor"
+    let selector = reflection_selector(mut h, label, many, mut args, mut out)
+    if !out.fatal.is_empty() { return .Null }
+    let key = binary_text(selector)
+    let mask = if selector is .Int(n) { n } else { 0 }
+    if class_at(code, owner) == code.len() && owner != "stdClass" { out.unsupported = true; return .Null }
+    let result = if many { allocate(mut h) } else { 0 }
+    let seen: Vec<str> = []
+    for at in method_declarations(h, code, owner) {
+        let w = code[at].words
+        let parts = w[1].split("::")
+        if !many {
+            if std.text.eq_ignore_ascii_case(parts[1], key) { return method_reflector(mut h, code, at, owner) }
+            continue
+        }
+        let lower = std.text.ascii_lower_str(parts[1])
+        if seen.contains(lower) { continue }
+        seen.push(move lower)
+        // A named lookup can reach a parent's private method. A list cannot.
+        if w[2] == "private" && parts[0] != owner { continue }
+        if (mask & reflected_method_flags(code, at)) == 0 { continue }
+        let value = method_reflector(mut h, code, at, owner)
+        let cell = create(mut h, move value)
+        append_dense(mut h, result, cell)
+    }
+    if many { return .Array(result) }
+    if !ctor { out.fatal = "ReflectionException: Method $owner::$key() does not exist" }
+    .Null
+}
+
+priv fn method_from_name(mut h: Heap, code: Vec<Instruction>, mut args: Vec<Value>, mut out: Output) -> Value {
+    if args.len() != 1 {
+        out.fatal = "ArgumentCountError: ReflectionMethod::createFromMethodName() expects exactly 1 argument, ${args.len()} given"
+        return .Null
+    }
+    let text = if args[0] == Value.Null && !h.strict {
+        diagnose(mut out, "Deprecated: ReflectionMethod::createFromMethodName(): Passing null to parameter #1 ($$method) of type string is deprecated")
+        Value.Binary([])
+    } else { declared_value(mut h, args[0], "string", h.strict, mut out) }
+    if text == Value.Undefined {
+        out.fatal = "TypeError: ReflectionMethod::createFromMethodName(): Argument #1 ($$method) must be of type string, ${given_type(h, args[0])} given"
+        return .Null
+    }
+    args[0] = move text
+    let raw = binary_text(args[0])
+    let pair = raw.split("::")
+    if pair.len() < 2 {
+        out.fatal = "ReflectionException: ReflectionMethod::createFromMethodName(): Argument #1 ($$method) must be a valid method name"
+        return .Null
+    }
+    let owner = reflected_name(h, code, pair[0])
+    if owner.is_empty() { out.fatal = "ReflectionException: Class \"${pair[0]}\" does not exist"; return .Null }
+    let key: Vec<Value> = [.Binary(std.bytes.of_str(raw[pair[0].len()+2..]))]
+    reflected_methods(mut h, code, owner, "getMethod", mut key, mut out)
+}
+
+priv fn construct_method(mut h: Heap, code: Vec<Instruction>, id: u64, mut args: Vec<Value>, mut out: Output) {
+    if args.is_empty() || args.len() > 2 {
+        let bound = if args.is_empty() { "at least 1 argument" } else { "at most 2 arguments" }
+        out.fatal = "ArgumentCountError: ReflectionMethod::__construct() expects $bound, ${args.len()} given"
+        return
+    }
+    if args.len() == 1 { diagnose(mut out, "Deprecated: Calling ReflectionMethod::__construct() with 1 argument is deprecated, use ReflectionMethod::createFromMethodName() instead") }
+    let raw = if args[0] is .Object(obj) { h.tables[obj].lineage[0].clone() } else {
+        let value = if args[0] == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: ReflectionMethod::__construct(): Passing null to parameter #1 ($$objectOrMethod) of type object|string is deprecated")
+            Value.Binary([])
+        } else { declared_value(mut h, args[0], "string", h.strict, mut out) }
+        if value == Value.Undefined {
+            out.fatal = "TypeError: ReflectionMethod::__construct(): Argument #1 ($$objectOrMethod) must be of type object|string, ${given_type(h, args[0])} given"
+            return
+        }
+        args[0] = move value
+        binary_text(args[0])
+    }
+    let key = ""
+    if args.len() == 1 || args[1] == Value.Null {
+        if args[0] is .Object(_) {
+            out.fatal = "ValueError: ReflectionMethod::__construct(): Argument #2 ($$method) cannot be null when argument #1 ($$objectOrMethod) is an object"
+            return
+        }
+        let pair = raw.split("::")
+        if pair.len() < 2 {
+            out.fatal = "ReflectionException: ReflectionMethod::__construct(): Argument #1 ($$objectOrMethod) must be a valid method name"
+            return
+        }
+        key = raw[pair[0].len()+2..].clone()
+        raw = pair[0].clone()
+    } else {
+        let value = declared_value(mut h, args[1], "string", h.strict, mut out)
+        if value == Value.Undefined {
+            out.fatal = "TypeError: ReflectionMethod::__construct(): Argument #2 ($$method) must be of type ?string, ${given_type(h, args[1])} given"
+            return
+        }
+        args[1] = move value
+        key = binary_text(args[1])
+    }
+    let owner = reflected_name(h, code, raw)
+    if owner.is_empty() { out.fatal = "ReflectionException: Class \"$raw\" does not exist"; return }
+    if class_at(code, owner) == code.len() && owner != "stdClass" { out.unsupported = true; return }
+    for at in method_declarations(h, code, owner) {
+        let pair = code[at].words[1].split("::")
+        if !std.text.eq_ignore_ascii_case(pair[1], key) { continue }
+        h.tables[id].reflected_scope = class_at(code, owner)
+        set_detail(mut h, id, 0, .Binary(std.bytes.of_str(pair[1])))
+        set_detail(mut h, id, 1, .Binary(std.bytes.of_str(pair[0])))
+        return
+    }
+    out.fatal = "ReflectionException: Method $owner::$key() does not exist"
+}
+
+priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name: str, method: str, scope: u64, mut out: Output) -> Value {
+    let lower = std.text.ascii_lower_str(name)
+    let target = code.len()
+    let prototype = code.len()
+    for at in method_declarations(h, code, owner) {
+        let w = code[at].words
+        let parts = w[1].split("::")
+        if !std.text.eq_ignore_ascii_case(parts[1], name) { continue }
+        if target == code.len() { target = at; continue }
+        if w[2] == "private" || (lower == "__construct" && concrete(w[0])) { continue }
+        if class_kind(code, owner) == "interface" { continue }
+        if prototype < code.len() && class_kind(code, parts[0]) == "interface" {
+            let prior = code[prototype].words[1].split("::")[0].clone()
+            if bases(code, prior, h.aliases).contains(class_at(code, parts[0])) { continue }
+        }
+        prototype = at
+    }
+    if target == code.len() { out.unsupported = true; return .Null }
+    let flags = reflected_method_flags(code, target)
+    let w = code[target].words
+    match method {
+        "getname" | "getshortname" => .Binary(std.bytes.of_str(name)),
+        "getdeclaringclass" => class_reflector(mut h, .Binary(std.bytes.of_str(owner))),
+        "getmodifiers" => .Int(flags),
+        "ispublic" => .Bool((flags & 1) != 0), "isprotected" => .Bool((flags & 2) != 0), "isprivate" => .Bool((flags & 4) != 0),
+        "isstatic" => .Bool((flags & 16) != 0), "isfinal" => .Bool((flags & 32) != 0), "isabstract" => .Bool((flags & 64) != 0),
+        "isconstructor" => .Bool(lower == "__construct"), "isdestructor" => .Bool(lower == "__destruct"),
+        "isdeprecated" => .Bool(target+1 < code.len() && code[target+1].words[0] == "deprecated"),
+        "isinternal" | "isclosure" | "innamespace" => .Bool(false), "isuserdefined" => .Bool(true),
+        "getnamespacename" => .Binary([]), "getfilename" => .Binary(std.bytes.of_str("Standard input code")),
+        "getstartline" => .Int(code[target].line.to_i64()),
+        "returnsreference" => .Bool(returns_reference(code, target)), "isvariadic" => .Bool(variadic(w)),
+        "hasreturntype" => .Bool(!w[3].is_empty()),
+        "getnumberofparameters" => .Int(((w.len()-4)/3).to_i64()),
+        "getnumberofrequiredparameters" => {
+            let count: i64 = 0
+            for i in 0..(w.len()-4)/3 { if w[5+i*3].is_empty() { count = (i+1).to_i64() } }
+            .Int(count)
+        },
+        "hasprototype" => .Bool(prototype != code.len()),
+        "getprototype" => {
+            if prototype < code.len() { return method_reflector(mut h, code, prototype, code[prototype].words[1].split("::")[0]) }
+            out.fatal = "ReflectionException: Method ${code[scope].words[1]}::$name does not have a prototype"
+            .Null
+        },
+        _ => { out.unsupported = true; .Null },
+    }
+}
