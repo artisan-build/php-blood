@@ -477,7 +477,7 @@ if __name__ == '__main__':
         array/next_variation2 array/prev_basic array/prev_variation2 array/reset_basic array/reset_variation2
         array/reset_variation3 array/array_search1 array/array_search_variation1 array/array_search_variation2
         array/array_search_variation3 array/in_array_variation1 array/in_array_variation2 array/in_array_variation3
-        array/in_array_with_ref
+        array/in_array_with_ref array/count_invalid array/count_invalid_mode
     '''.split()
     for case in cases:
         path = standard / (case + '.phpt')
@@ -486,6 +486,14 @@ if __name__ == '__main__':
             raise SystemExit(f'{path}: unexpected PHPT sections')
         compare_source(path.name, *parts)
     print(f'{len(cases)} selected standard extension tests passed')
+    compare_source('count shared subarrays once per path', b'''<?php
+        $a=[1,2,3];unset($a[1]);$b=[&$a,&$a,[]];$f=sizeof(...);
+        var_dump(count($b),sizeof(mode:COUNT_RECURSIVE,value:$b),$f($b,'1'));
+        var_dump(count($b,$b=1));''', b'int(3)\nint(7)\nint(7)\nint(7)\n')
+    compare_source('recursive count only descends into arrays', b'''<?php
+        class C implements Countable{function count():int{echo 'C';return -2;}}
+        $a=new C;$f=count(...);var_dump(sizeof(value:$a,mode:1),$f($a,1),count([[$a]],1));''',
+        b'CCint(-2)\nint(-2)\nint(2)\n')
     values = "null,true,false,0,1,42,1.5,'','0','1','01','42','4.2e1','hello',[],[1],['1'],NAN,INF,-INF"
     for needle in values.split(','):
         compare_source(f'search keys and membership for {needle}', f'''<?php

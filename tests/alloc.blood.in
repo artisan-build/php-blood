@@ -262,6 +262,17 @@ test "throwing key releases the suspended iterator value" {
     }
 }
 
+test "recursive count releases path and exception trace" {
+    let code = compile_php("<?php $$a=[1];try{count($$a,2);}catch(ValueError $$e){$$trace=$$e->getTraceAsString();echo sizeof([&$$a,&$$a,null],1);}")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {

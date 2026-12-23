@@ -1,5 +1,87 @@
 namespace php_blood
 
+priv fn counting(op: str) -> bool { op == "count" || op == "sizeof" }
+
+// Shared children count once per path. Only a back edge to an active
+// ancestor warns. Bound work even for exponentially branching aliases.
+priv fn recursive_count(h: Heap, id: u64, op: str, mut path: Vec<u64>, mut budget: u64, mut out: Output) -> i64 {
+    if path.contains(id) { diagnose(mut out, "Warning: $op(): Recursion detected"); return 0 }
+    if path.len() >= 128 || h.tables[id].entries.len()+1 > budget { out.unsupported = true; return 0 }
+    budget -= h.tables[id].entries.len()+1
+    path.push(id)
+    let total: i64 = 0
+    for entry in h.tables[id].entries {
+        if entry.cell == 0 { continue }
+        total += 1
+        if h.cells[entry.cell].value is .Array(child) {
+            total += recursive_count(h, child, op, mut path, mut budget, mut out)
+            if out.unsupported { break }
+        }
+    }
+    let _last = path.pop() ?? std.u64.MAX
+    total
+}
+
+priv fn count_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, start: u64, mut out: Output) -> u64 {
+    let next = count_result(mut h, code, pc, op, start, mut out)
+    let w = code[pc].words
+    // PHP compiles the single positional argument to a dedicated opcode.
+    // Other forms leave a builtin frame in the exception trace.
+    if out.fatal.is_empty() || (start == 2 && w.len() == 3) { return next }
+    let args = std.bytes.Bytes.new()
+    for i in start..w.len() {
+        let value = if w[i].is_empty() { Value.Null } else { h.cells[h.vars[variable(w[i])]].value.clone() }
+        if i > start { args.push_str(", ") }
+        args.push_str(trace_value(h, value))
+    }
+    let trace = "#0 Standard input code(${out.line}): $op(${args.to_str() ?? ""})\n${numbered_trace(h, code, 1)}"
+    engine_error(mut h, code, mut out)
+    if h.cells[h.raised].value is .Object(id) { set_detail(mut h, id, 5, .Binary(std.bytes.of_str(trace))) }
+    next
+}
+
+priv fn count_result(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, start: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let argc = w.len()-start
+    if argc == 0 || argc > 2 {
+        let expected = if argc == 0 { "at least 1 argument" } else { "at most 2 arguments" }
+        out.fatal = "ArgumentCountError: $op() expects $expected, $argc given"
+        return pc+1
+    }
+    if w[start].is_empty() {
+        out.fatal = "ArgumentCountError: $op(): Argument #1 ($$value) not passed"
+        return pc+1
+    }
+    let arg = read_value(h, w[start], mut out)
+    let recursive = false
+    if argc == 2 {
+        let raw = read_value(h, w[start+1], mut out)
+        let mode = if raw == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: $op(): Passing null to parameter #2 ($$mode) of type int is deprecated")
+            Value.Int(0)
+        } else { declared_value(mut h, raw, "int", h.strict, mut out) }
+        let .Int(n) = mode else {
+            out.fatal = "TypeError: $op(): Argument #2 ($$mode) must be of type int, ${given_type(h, raw)} given"
+            return pc+1
+        }
+        if n != 0 && n != 1 {
+            out.fatal = "ValueError: $op(): Argument #2 ($$mode) must be either COUNT_NORMAL or COUNT_RECURSIVE"
+            return pc+1
+        }
+        recursive = n == 1
+    }
+    if arg is .Object(obj) && inherits(h.tables[obj], "Countable") { return iterator_call(mut h, code, pc, obj, "count", mut out) }
+    let .Array(id) = arg else {
+        out.fatal = "TypeError: $op(): Argument #1 ($$value) must be of type Countable|array, ${given_type(h, arg)} given"
+        return pc+1
+    }
+    let path: Vec<u64> = []
+    let budget: u64 = 1000000
+    let total = if recursive { recursive_count(h, id, op, mut path, mut budget, mut out) } else { live_count(h.tables[id]) }
+    write_slot(mut h, if start <= 3 { w[1] } else { w[2] }, .Int(total), mut out)
+    pc+1
+}
+
 priv fn forward_entry(t: Table, start: u64) -> u64 {
     for i in start..t.entries.len() {
         if t.entries[i].cell != 0 { return i }
