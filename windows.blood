@@ -1,14 +1,17 @@
 namespace php_blood
 
 priv fn window_builtin(op: str) -> bool {
-    byte_search(op) || op == "substr" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
+    array_set(op) || byte_search(op) || op == "substr" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
 }
 
 priv fn window_required(op: str) -> u64 {
-    if op == "array_keys" || op == "array_values" || op == "array_reverse" { 1 } else { 2 }
+    if op == "array_merge" { return 0 }
+    if array_set(op) || op == "array_keys" || op == "array_values" || op == "array_reverse" { 1 } else { 2 }
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if op == "array_merge" { return ["arrays"] }
+    if array_set(op) { return ["array", "arrays"] }
     match op {
         "str_contains" | "str_starts_with" | "str_ends_with" => ["haystack", "needle"],
         "strstr" | "stristr" | "strchr" | "strrchr" => ["haystack", "needle", "before_needle"],
@@ -25,6 +28,12 @@ priv fn window_labels(op: str) -> Vec<str> {
 
 priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) {
     let w = code[pc].words
+    if w[0] == "named_lookup" && array_set(op) && code[pc].target != 0 {
+        out.fatal = if op == "array_diff" && code[pc].target == base { "ArgumentCountError: array_diff() expects at least 1 argument, 0 given" }
+            else { "ArgumentCountError: $op() does not accept unknown named parameters" }
+        builtin_error(mut h, code, pc, op, base, mut out)
+        return
+    }
     let inputs: Vec<Value> = []
     for i in base..w.len() {
         inputs.push(if w[i].is_empty() { Value.Undefined } else { read_value(h, w[i], mut out) })
@@ -35,6 +44,7 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
 }
 
 priv fn window_result(mut h: Heap, op: str, inputs: Vec<Value>, mut out: Output) -> Value {
+    if array_set(op) { return array_set_result(mut h, op, inputs, mut out) }
     let labels = window_labels(op)
     let slice = op == "array_slice" || op == "substr"
     let chunk = op == "array_chunk"

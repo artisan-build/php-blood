@@ -346,6 +346,10 @@ if __name__ == '__main__':
                  'substr_count("a","",2)', 'substr_count("a","a",1,PHP_INT_MAX)',
                  'substr_count("a","a",1,PHP_INT_MIN)']:
         diagnostics(call, f'<?php {call};'.encode(), 255)
+    for call in ['array_diff([],1)', 'array_merge(1)', 'array_replace()', 'array_merge(a:[1])',
+                 'array_diff(foo:[])', 'array_diff_key(foo:[1],array:[1],b:[3])',
+                 'array_diff([],a:[],a:[])', 'array_intersect([],123)']:
+        diagnostics(call, f'<?php {call};'.encode(), 255)
     diagnostics('invalid second argument', b'''<?php
         function f(int $i, ?string $x) {}
         f('2', []);''', 255)

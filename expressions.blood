@@ -531,6 +531,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
         else if array_total(op) { ["array"] }
         else if op == "array_key_exists" || op == "key_exists" { ["key", "array"] } else { ["needle", "haystack", "strict"] }
     let labeled = false
+    let extras: Vec<str> = []
     let start = p.cursor
     while !accept(mut p, ")") {
         if missing_argument(mut p, start) { expect(mut p, ")")?; return }
@@ -542,7 +543,18 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             expect(mut p, ":")?
             index = base
             while index-base < labels.len() && labels[index-base] != label { index += 1 }
-            if index-base == labels.len() { error = "Error: Unknown named parameter $$$label" }
+            if array_set(op) && (op == "array_merge" || label != "array") {
+                let arg = expression(mut p)?
+                let saved = temporary(mut p)
+                emit(mut p, line, ["copy", saved.clone(), move arg])
+                for j in 0..extras.len()/2 {
+                    if extras[2*j] == label { emit(mut p, line, ["argument_error", "Error: Named parameter $$$label overwrites previous argument"]) }
+                }
+                extras.push(move label)
+                extras.push(move saved)
+                if !accept(mut p, ",") { expect(mut p, ")")?; break }
+                continue
+            } else if index-base == labels.len() { error = "Error: Unknown named parameter $$$label" }
             else if index < call.len() && !call[index].is_empty() { error = "Error: Named parameter $$$label overwrites previous argument" }
         } else if labeled { fail std.Malformed { at: line } }
         let arg = expression(mut p)?
@@ -557,6 +569,12 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             call[index] = move saved
         } else { call[index] = evaluated_operand(mut p, line, move arg) }
         if !accept(mut p, ",") { expect(mut p, ")")?; break }
+    }
+    if !extras.is_empty() {
+        let target = call.len()
+        for word in extras { call.push(word.clone()) }
+        p.code.push(Instruction { words: move call, line, target })
+        return
     }
     if op == "array_column" {
         column_loop(mut p, line, move call)

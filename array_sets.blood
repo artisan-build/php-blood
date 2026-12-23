@@ -1,0 +1,115 @@
+namespace php_blood
+
+priv fn array_set(op: str) -> bool {
+    match op {
+        "array_merge" | "array_replace" | "array_diff" | "array_diff_key" | "array_diff_assoc" |
+        "array_intersect" | "array_intersect_key" | "array_intersect_assoc" => true,
+        _ => false,
+    }
+}
+
+priv fn overlay_arrays(mut h: Heap, tables: Vec<u64>, merge: bool) -> Value {
+    let dst = if merge { allocate(mut h) } else { duplicate(mut h, tables[0]) }
+    let next: i64 = 0
+    for i in 0..tables.len() {
+        if !merge && i == 0 { continue }
+        let src = tables[i]
+        for j in 0..h.tables[src].entries.len() {
+            let c = h.tables[src].entries[j].cell
+            if c == 0 { continue }
+            let key = h.tables[src].entries[j].key.clone()
+            let item = copy_element(mut h, c)
+            if merge && key is .Int(_) {
+                insert(mut h, dst, .Int(next), item)
+                next += 1
+                continue
+            }
+            let index = position(h.tables[dst], key)
+            if index == h.tables[dst].entries.len() { insert(mut h, dst, move key, item) }
+            else {
+                let old = h.tables[dst].entries[index].cell
+                h.tables[dst].entries[index].cell = item
+                release(mut h, old)
+            }
+        }
+    }
+    .Array(dst)
+}
+
+priv fn set_string(mut h: Heap, cell: u64, mut out: Output) -> str {
+    let v = h.cells[cell].value.clone()
+    let .Binary(bytes) = convert(mut h, v, "string", mut out) else { assert false; return "" }
+    std.enc.hex_str(bytes)
+}
+
+priv fn array_set_result(mut h: Heap, op: str, inputs: Vec<Value>, mut out: Output) -> Value {
+    if inputs.is_empty() && op != "array_merge" {
+        out.fatal = "ArgumentCountError: $op() expects at least 1 argument, 0 given"
+        return .Null
+    }
+    let tables: Vec<u64> = []
+    for i in 0..inputs.len() {
+        let .Array(id) = inputs[i] else {
+            let label = if i == 0 && op != "array_merge" { " ($$array)" } else { "" }
+            out.fatal = "TypeError: $op(): Argument #${i+1}$label must be of type array, ${given_type(h, inputs[i])} given"
+            return .Null
+        }
+        tables.push(id)
+    }
+    if op == "array_merge" || op == "array_replace" { return overlay_arrays(mut h, tables, op == "array_merge") }
+    let src = tables[0]
+    let intersection = op.starts_with("array_intersect")
+    let values = op == "array_intersect" || op == "array_diff"
+    let assoc = op.ends_with("_assoc")
+    // One match per input table, even when the same value occurs several times.
+    let membership = Map.new<str,u64>()
+    if values {
+        for i in 1..tables.len() {
+            let id = tables[i]
+            for j in 0..h.tables[id].entries.len() {
+                let c = h.tables[id].entries[j].cell
+                if c == 0 { continue }
+                let key = set_string(mut h, c, mut out)
+                if !out.fatal.is_empty() { return .Null }
+                if !intersection || (membership.lookup(key) ?? 0) == i-1 { membership.insert(move key, i) }
+            }
+        }
+        if !intersection && membership.len() == 0 { return .Array(src) }
+    }
+    let keep: Vec<u64> = []
+    for i in 0..h.tables[src].entries.len() {
+        let c = h.tables[src].entries[i].cell
+        if c == 0 { continue }
+        let include = true
+        if values && tables.len() > 1 {
+            let key = set_string(mut h, c, mut out)
+            if !out.fatal.is_empty() { return .Null }
+            let hits = membership.lookup(key) ?? 0
+            include = if intersection { hits == tables.len()-1 } else { hits == 0 }
+        } else if !values {
+            for j in 1..tables.len() {
+                let id = tables[j]
+                let k = position(h.tables[id], h.tables[src].entries[i].key)
+                let found = k < h.tables[id].entries.len()
+                if found && assoc {
+                    let other = h.tables[id].entries[k].cell
+                    let lhs = set_string(mut h, c, mut out)
+                    found = lhs == set_string(mut h, other, mut out)
+                    if !out.fatal.is_empty() { return .Null }
+                }
+                if found != intersection { include = false; break }
+            }
+        }
+        if include { keep.push(i) }
+    }
+    let dst = allocate(mut h)
+    for i in keep {
+        let key = h.tables[src].entries[i].key.clone()
+        let c = h.tables[src].entries[i].cell
+        let item = copy_element(mut h, c)
+        insert(mut h, dst, move key, item)
+    }
+    // PHP intersects values by deleting from a copy, retaining the old append index.
+    if op == "array_intersect" { h.tables[dst].next = h.tables[src].next }
+    .Array(dst)
+}
