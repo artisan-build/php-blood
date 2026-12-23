@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,118 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,119 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,307 Zend programs, 323 standard extension tests (184 array, 101 string, four object, thirteen general functions, five math, three versioning, twelve serialization and one URL test), 16 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 811 [selected Zend programs](formatted_cases.txt), 102 standard extension tests, seven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Literal tests](source_tests.py) compare 1,308 Zend programs, 329 standard extension tests (184 array, 107 string, four object, thirteen general functions, five math, three versioning, twelve serialization and one URL test), 16 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 811 [selected Zend programs](formatted_cases.txt), 103 standard extension tests, seven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
@@ -99,14 +99,14 @@ Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones 
 
 To reproduce a tracker row, run `python3 source_tests.py` with its flag. Each file gets one verdict across `EXPECT`, `EXPECTF` and `EXPECTREGEX`. A match requires exact stdout, stderr and status in both diagnostic modes. A Blood failure includes unsupported PHP, a mismatch, a timeout or a crash. Excluded files need unsupported PHPT sections or settings. CLI disagreements include unstable PHP output and expectations PHP cannot reproduce on stdin.
 
-Across these eleven directories, 896 of 1,253 files matched, 188 failed in Kin, 18 had unsupported sections and 151 had CLI disagreements. Of the 896 matches, 715 also run in the selected regression suite. These directories cover specific features, so their results do not predict compatibility across PHP.
+Across these eleven directories, 897 of 1,253 files matched, 187 failed in Kin, 18 had unsupported sections and 151 had CLI disagreements. Of the 897 matches, 716 also run in the selected regression suite. These directories cover specific features, so their results do not predict compatibility across PHP.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
 | `--survey-unpack` | 12 | 0 | 0 | 1 |
 | `--survey-foreach` | 48 | 0 | 0 | 10 |
 | `--survey-closures` | 100 | 20 | 1 | 14 |
-| `--survey-named` | 27 | 5 | 0 | 1 |
+| `--survey-named` | 28 | 4 | 0 | 1 |
 | `--survey-callables` | 46 | 10 | 0 | 9 |
 | `--survey-coalesce` | 11 | 0 | 0 | 2 |
 | `--survey-list` | 55 | 0 | 0 | 3 |
@@ -441,6 +441,8 @@ The CLI skips a leading `#!` line but counts its bytes in `__COMPILER_HALT_OFFSE
 [`define`, `defined` and `constant`](constants.blood) accept named arguments, first-class calls and weak `Stringable` conversions. The third argument to `define` still accepts a boolean, but passing true warns and leaves names case-sensitive. Even with `strict_types=1`, a direct `defined(1)` in global scope looks for the string `"1"`. Passing the same integer in a variable throws `TypeError`.
 
 [Destructuring](destructure.blood) evaluates the source before computed keys and destinations, reads each nested parent once and calls `ArrayAccess::offsetGet` with the original key. If `replace` expects a reference, `replace(list($x) = $a)` fails after assigning `$x`. Adding `&` in `list(&$x)` lets `replace` overwrite the entire source array.
+
+With `ENT_QUOTES | ENT_XHTML`, [`htmlspecialchars`](html.blood) writes `&apos;` for an apostrophe but `htmlentities` writes `&#039;`. Kin covers HTML 4.01, XML and XHTML references, UTF-8 and ISO-8859-1, including single-pass decoding and malformed UTF-8 substitution. The full HTML5 entity table, `ENT_DISALLOWED` encoding and other character sets remain unsupported.
 
 [`file_get_contents`](data_urls.blood) reads only inline `data:` URLs. It decodes percent escapes or Base64 before applying offsets and lengths. An unescaped `+` becomes a space in plain data. Kin rejects filesystem paths, network URLs and other stream wrappers without opening them.
 

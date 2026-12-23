@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv fn string_window(op: str) -> bool {
-    if url_codec(op) || op == "file_get_contents" { return true }
+    if html_codec(op) || url_codec(op) || op == "file_get_contents" { return true }
     byte_search(op) || byte_transform(op) || byte_comparison(op) || base_string(op) || op == "implode" || op == "join" || op == "explode" || op == "substr" || op == "version_compare"
 }
 
@@ -27,7 +27,7 @@ priv fn window_builtin(op: str) -> bool {
 
 priv fn window_required(op: str) -> u64 {
     if class_probe(op) { return 1 }
-    if url_codec(op) || op == "file_get_contents" { return 1 }
+    if html_codec(op) || url_codec(op) || op == "file_get_contents" { return 1 }
     if op == "constant" || op == "defined" { return 1 }
     if op == "addcslashes" { return 2 }
     if op == "serialize" || op == "unserialize" { return 1 }
@@ -70,6 +70,9 @@ priv fn window_labels(op: str) -> Vec<str> {
         "decbin" | "decoct" | "dechex" => ["num"],
         "file_get_contents" => ["filename", "use_include_path", "context", "offset", "length"],
         "base64_decode" => ["string", "strict"],
+        "htmlspecialchars_decode" => ["string", "flags"],
+        "html_entity_decode" => ["string", "flags", "encoding"],
+        "htmlspecialchars" | "htmlentities" => ["string", "flags", "encoding", "double_encode"],
         "base64_encode" | "rawurlencode" | "urlencode" | "rawurldecode" | "urldecode" => ["string"],
         "strrev" | "lcfirst" | "ucfirst" | "str_rot13" => ["string"],
         "addslashes" | "stripslashes" | "stripcslashes" | "quotemeta" => ["string"],
@@ -294,6 +297,10 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let label = labels[i]
         let parameter = "#${i+1} ($$$label)"
         if args[i] == Value.Undefined {
+            if html_codec(op) && i > 0 {
+                args[i] = if i == 1 { Value.Int(11) } else { Value.Null }
+                continue
+            }
             if op == "file_get_contents" && i > 0 {
                 args[i] = if i == 1 { Value.Bool(false) } else if i == 3 { Value.Int(0) } else { Value.Null }
                 continue
@@ -326,6 +333,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let hint = match label {
             "class" | "trait" | "enum" | "interface" => "string",
             "filename" => "string", "context" => "?resource",
+            "encoding" => "?string",
             "resource" => "resource",
             "constant_name" | "name" => "string",
             "version1" | "version2" => "string", "operator" => "?string",
@@ -376,6 +384,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         if op == "class_exists" { return .Bool(kind == "class" || kind == "enum" || kind == "abstract" || kind == "final") }
         return .Bool(op == "${kind}_exists")
     }
+    if html_codec(op) { return html_bytes(op, args, mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }
     if op == "file_get_contents" { return inline_data(args, mut out) }
     if op == "define" { return register_constant(mut h, binary_text(args[0]), args[1], false, [], mut out) }

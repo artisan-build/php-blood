@@ -176,6 +176,13 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    diagnostics('XHTML distinguishes the two apostrophe encoders', br'''<?php
+        $flags = ENT_QUOTES | ENT_XHTML;
+        var_dump(htmlentities("'", $flags), htmlspecialchars("'", $flags),
+            html_entity_decode('&apos;&#039;&amp;lt;', $flags));''')
+    diagnostics('invalid UTF-8 consumes a partial character before the next starter', br'''<?php
+        $s="A\xe1\xffB\xed\xa0\x80<\xc0\x80";
+        var_dump(htmlspecialchars($s),htmlspecialchars($s,ENT_IGNORE),htmlspecialchars($s,ENT_QUOTES));''')
     diagnostics('data streams decode bytes before slicing', br'''<?php
         var_dump(file_get_contents('data:text/plain,a+b%2B%00%FF',offset:-3,length:2),
             file_get_contents('data://text/plain;base64,YQ=='),file_get_contents("data:,\xff"),
