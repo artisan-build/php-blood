@@ -59,7 +59,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 863 chosen Zend regressions, 37 standard extension tests (30 array, seven string) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 887 chosen Zend regressions, 37 standard extension tests (30 array, seven string) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -104,7 +104,7 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Surv
 | `--survey-statics` | 10 | 2 | 1 | 0 |
 | `--survey-steps` | 21 | 5 | 13 | 0 |
 | `--survey-closures` | 47 | 23 | 61 | 4 |
-| `--survey-arrows` | 2 | 2 | 5 | 0 |
+| `--survey-arrows` | 3 | 1 | 5 | 0 |
 | `--survey-callables` | 7 | 6 | 44 | 8 |
 | `--survey-try` | 34 | 11 | 24 | 11 |
 | `--survey-exceptions` | 23 | 10 | 54 | 7 |
@@ -114,7 +114,7 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Surv
 | `--survey-inheritance` | 18 | 10 | 36 | 6 |
 | `--survey-coercion` | 7 | 21 | 39 | 5 |
 | `--survey-unpack` | 6 | 1 | 6 | 0 |
-| `--survey-generators` | 54 | 60 | 60 | 10 |
+| `--survey-generators` | 77 | 37 | 60 | 10 |
 | `--survey-pipe` | 13 | 6 | 12 | 0 |
 
 [The harness](harness.py) runs PHP twice with `-n`, all diagnostics, a fixed locale and timezone, then checks the Blood result against PHP. It compares raw stdout, stderr and exit status. Cases that produce diagnostics also run with errors displayed inline to check ordering. A PHP failure, unstable reference, crash, timeout or single differing byte fails the run. No skipped cases count as passes.
@@ -185,7 +185,7 @@ Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while
 
 `foreach` calls [user-defined iterators](iterators.blood) through `Iterator` and `IteratorAggregate`. It skips `key()` in value-only loops and rejects by-reference iteration over a user-defined `Iterator`. Direct `iterator_count`, `iterator_to_array` and array literals such as `[...$it]` accept traversables. Unpacking traversable function arguments and full interface validation remain unsupported.
 
-[Generators](generators.blood) suspend local variables and exception handlers at `yield`. Functions, closures and methods can yield keys and values, accept `send` and `throw`, and expose a final result through `getReturn`. Early close runs pending `finally` blocks. `yield from`, some references, complex traces and cycle collection remain gaps.
+[Generators](generators.blood) suspend local variables and exception handlers at `yield`. Functions, closures and methods can yield keys and values, accept `send` and `throw`, and expose a final result through `getReturn`. `yield from` forwards keys from arrays and traversables, and passes input and return values through nested generators. Early close runs pending `finally` blocks. Deep delegation, some references, complex traces and cycle collection remain gaps.
 
 SPL's [ArrayIterator](array_iterator.blood) accepts arrays and supports by-reference loops, cursor methods, integer `seek`, `append`, counting, cloning and `getArrayCopy`. Object backing, flags, subclasses, sorting, serialization and offset access remain unsupported.
 

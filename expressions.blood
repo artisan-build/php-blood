@@ -100,8 +100,14 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
     if std.text.eq_ignore_ascii_case(peek(p), "yield") {
         p.cursor += 1
-        if p.context == "Standard input code" || peek(p) == "from" { fail std.Malformed { at: line } }
+        if p.context == "Standard input code" { fail std.Malformed { at: line } }
         p.yielding = true
+        if std.text.eq_ignore_ascii_case(peek(p), "from") {
+            p.cursor += 1
+            if p.returns_ref { emit(mut p, line, ["declaration_error", "Cannot use \"yield from\" inside a by-reference generator"]) }
+            let source = assignment_expr(mut p)?
+            return delegate_loop(mut p, line, move source)
+        }
         let dst = temporary(mut p)
         let key = ""
         let value = ""

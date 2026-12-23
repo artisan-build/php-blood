@@ -45,6 +45,11 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let root = h.vars[variable(words[1])]
     let cursor = h.vars[variable(words[2])]
     let .Int(n) = h.cells[cursor].value else { assert false; return done }
+    if words[0] == "delegate" && !(h.cells[root].value is .Array(_)) &&
+        (!(h.cells[root].value is .Object(obj)) || !inherits(h.tables[obj], "Traversable")) {
+        out.fatal = "Error: Can use \"yield from\" only with arrays and Traversables"
+        return done
+    }
     let by_ref = words[0] == "next_ref"
     let id = if h.cells[root].value is .Object(obj) {
         if h.tables[obj].closure is .Some(_) { return done }
@@ -606,7 +611,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         steps += 1
         if steps > 100000 { return false }
         let next = pc+1
-        if op == "yield" { next = pause_generator(mut h, code, pc, mut out) }
+        if op == "yield" || op == "relay" { next = pause_generator(mut h, code, pc, mut out) }
         else if op == "class" { validate_class(code, pc, mut out); next = ins.target }
         else if op == "define" || op == "declare_const" || op == "lookup_const" || op == "read_constant" || op == "defined" {
             constant_op(mut h, code, ins.words, mut out)
@@ -880,7 +885,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         else if op == "when" || op == "unless" {
             let v = read_value(h, ins.words[1], mut out)
             if boolean(h, v, mut out) == (op == "when") { next = ins.target }
-        } else if op == "next" || op == "next_ref" {
+        } else if op == "next" || op == "next_ref" || op == "delegate" {
             next = advance_iterator(mut h, code, pc, mut out)
         } else if op == "iterator_count" || op == "iterator_to_array" || op == "spread" {
             next = start_consumer(mut h, code, pc, mut out)
