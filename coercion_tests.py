@@ -376,6 +376,12 @@ if __name__ == '__main__':
         switch (1) { case 1: echo 'once'; continue; default: echo 'never'; }
         while (false) { switch (0) { case 0: continue; } }
         switch (2) { case 1: while (false) { continue 2; } default; echo 'end'; }''')
+    diagnostics('quiet string offsets use distinct integer rules', b'''<?php
+        $s='a0c';
+        foreach (['01','1x',' 1 ','+1','1.0',null,true,false,[],new stdClass,1.5,10e120,NAN,INF,-1,-4] as $k) {
+            var_dump(isset($s[$k]),empty($s[$k]));
+            try {var_dump($s[$k] ?? 'missing');} catch(TypeError $e){echo $e->getMessage();}
+        }''')
     diagnostics('string offset conversions and repeated indexing', b'''<?php
         $s = 'abc';
         foreach (['01', '1x', '+1', ' 1 ', '1.1', null, true, [], 1.3] as $k) {

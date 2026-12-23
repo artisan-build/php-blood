@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,914 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,915 selected programs in two groups. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 1,238 Zend programs, 299 standard extension tests (184 array, 81 string, four object, thirteen general functions, five math and twelve serialization tests) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 676 [selected Zend programs](formatted_cases.txt), 89 standard extension tests and five SPL tests with `--EXPECTF--` or `--EXPECTREGEX--`. Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
+* [Formatted tests](formatted_tests.py) run 677 [selected Zend programs](formatted_cases.txt), 89 standard extension tests and five SPL tests with `--EXPECTF--` or `--EXPECTREGEX--`. Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
 
@@ -95,7 +95,7 @@ These seven directories contain 1,084 distinct files. Their survey matches overl
 | `--survey-closures` | 100 | 17 | 5 | 13 |
 | `--survey-traits` | 136 | 29 | 3 | 48 |
 | `--survey-types` (includes unions, intersections and DNF) | 369 | 103 | 7 | 17 |
-| `--survey-coercion` | 40 | 9 | 3 | 20 |
+| `--survey-coercion` | 41 | 8 | 3 | 20 |
 | `--survey-exceptions` | 48 | 16 | 4 | 26 |
 
 The remaining rows are historical literal-only results. The same flags now survey all three formats. Some directories overlap, including the type subsets.
@@ -231,7 +231,9 @@ SPL's [ArrayIterator and ArrayObject](array_iterator.blood) support direct offse
 
 For ordinary objects, `foreach` visits visible, initialized properties, including new properties added during iteration. By-reference loops preserve property types. Casting an array to `object` turns integer keys into string property names. Casting back to `array` restores canonical integer keys. For a key like `"\0A\0b"`, `foreach` reports `b`, `var_dump` labels it private to `A` and the array cast keeps all four bytes. Malformed visibility prefixes and invalid UTF-8 remain outside this conversion.
 
-`switch` uses loose comparison and supports fallthrough, `default` anywhere and `endswitch`. A `continue` targeting the switch warns even in unreachable code. [String offsets](strings.blood) support negative reads, repeated indexing and single-level writes below 1 MiB. Writes take one byte and pad gaps with spaces. Nested writes, quiet reads with unusual keys and mutations inside error handlers remain incomplete.
+`switch` uses loose comparison and supports fallthrough, `default` anywhere and `endswitch`. A `continue` targeting the switch warns even in unreachable code.
+
+[String offsets](strings.blood) support negative reads, repeated indexing and single-level writes below 1 MiB. Writes take one byte and pad gaps with spaces. For `$s = 'abc'`, `isset($s['1x'])` is false but `$s['1x'] ?? 'missing'` warns and returns `b`. Nested writes, nested quiet reads and mutations inside error handlers remain incomplete.
 
 [Coercion](coercion.blood) covers casts to `int`, `float`, `bool`, `string` and `array`, `is_numeric`, unary signs, arithmetic (`+`, `-`, `*`, `/`, `%`, `**`) and concatenation (`.`). Powers associate to the right and bind more tightly than unary signs. The expression parser supports `**=`; constant initializers still use a narrower grammar. [Comparisons](comparison.blood) include loose equality, identity, ordering and `<=>` for scalars, null and arrays. Functions accept those five declared types, nullable forms and `mixed` for parameters and by-value returns. A leading `declare(strict_types=1);` switches the snippet to strict checking.
 
