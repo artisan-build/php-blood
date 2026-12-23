@@ -7,6 +7,14 @@ priv fn required_parameters(w: Vec<str>) -> u64 {
     count
 }
 
+priv fn parameter_offset(w: Vec<str>, name: str) -> u64 {
+    let count = (w.len()-4)/3
+    for i in 0..count {
+        if w[4+i*3].replace("&", "") == "$$$name" { return i }
+    }
+    count
+}
+
 priv fn reflected_parameters(mut h: Heap, w: Vec<str>, target: u64, closure: u64) -> Value {
     let list = allocate(mut h)
     for i in 0..(w.len()-4)/3 {
@@ -25,13 +33,92 @@ priv fn reflected_parameters(mut h: Heap, w: Vec<str>, target: u64, closure: u64
     .Array(list)
 }
 
+priv fn parameter_target(mut h: Heap, code: Vec<Instruction>, input: Value, mut out: Output) -> u64 {
+    if input is .Binary(_) {
+        let raw = binary_text(input)
+        let target = callback_at(h, code, raw)
+        if target == code.len() {
+            if !function_extension(std.text.ascii_lower_str(raw)).is_empty() { out.unsupported = true }
+            else { out.fatal = "ReflectionException: Function $raw() does not exist" }
+        }
+        return target
+    }
+    let raw = ""
+    let key = "__invoke"
+    if input is .Object(obj) {
+        if h.tables[obj].closure is .Some(b) {
+            if b.target == code.len() { out.unsupported = true }
+            return b.target
+        }
+        raw = h.tables[obj].lineage[0].clone()
+    } else if input is .Array(list) {
+        let x = position(h.tables[list], .Int(0))
+        let y = position(h.tables[list], .Int(1))
+        if x >= h.tables[list].entries.len() || y >= h.tables[list].entries.len() {
+            out.fatal = "ReflectionException: Expected array($$object, $$method) or array($$classname, $$method)"
+            return code.len()
+        }
+        let receiver = detail(h, list, x)
+        let method = detail(h, list, y)
+        if !(method is .Binary(_)) { out.unsupported = true; return code.len() }
+        key = binary_text(method)
+        if receiver is .Object(obj) { raw = h.tables[obj].lineage[0].clone() }
+        else if receiver is .Binary(_) { raw = binary_text(receiver) }
+        else { out.unsupported = true; return code.len() }
+    } else {
+        out.fatal = "ReflectionException: ReflectionParameter::__construct(): Argument #1 ($$function) must be a string, an array(class, method), or a callable object, ${given_type(h, input)} given"
+        return code.len()
+    }
+    let owner = reflected_name(h, code, raw)
+    if owner.is_empty() { out.fatal = "ReflectionException: Class \"$raw\" does not exist"; return code.len() }
+    for at in method_declarations(h, code, owner) {
+        if std.text.eq_ignore_ascii_case(code[at].words[1].split("::")[1], key) { return at }
+    }
+    out.fatal = "ReflectionException: Method $owner::$key() does not exist"
+    code.len()
+}
+
+priv fn construct_parameter(mut h: Heap, code: Vec<Instruction>, id: u64, mut args: Vec<Value>, mut out: Output) {
+    if args.len() != 2 {
+        out.fatal = "ArgumentCountError: ReflectionParameter::__construct() expects exactly 2 arguments, ${args.len()} given"
+        return
+    }
+    let selector = if args[1] == Value.Null && !h.strict {
+        diagnose(mut out, "Deprecated: ReflectionParameter::__construct(): Passing null to parameter #2 ($$param) of type string|int is deprecated")
+        Value.Int(0)
+    } else { declared_value(mut h, args[1], "string|int", h.strict, mut out) }
+    if selector == Value.Undefined {
+        out.fatal = "TypeError: ReflectionParameter::__construct(): Argument #2 ($$param) must be of type string|int, ${given_type(h, args[1])} given"
+        return
+    }
+    args[1] = move selector
+    let target = parameter_target(mut h, code, args[0], mut out)
+    if target == code.len() { return }
+    let w = code[target].words
+    let count = (w.len()-4)/3
+    let index = if args[1] is .Int(n) {
+        if n < 0 { out.fatal = "ValueError: ReflectionParameter::__construct(): Argument #2 ($$param) must be greater than or equal to 0"; return }
+        if n.to_u64() >= count { out.fatal = "ReflectionException: The parameter specified by its offset could not be found"; return }
+        n.to_u64()
+    } else {
+        let offset = parameter_offset(w, binary_text(args[1]))
+        if offset == count { out.fatal = "ReflectionException: The parameter specified by its name could not be found"; return }
+        offset
+    }
+    let name = w[4+index*3].replace("&", "")
+    let prior = h.tables[id].reflected_closure
+    let cell = if args[0] is .Object(obj) && h.tables[obj].closure is .Some(_) { create(mut h, args[0].clone()) } else { 0 }
+    h.tables[id].reflected_closure = cell
+    release(mut h, prior)
+    h.tables[id].reflected_scope = target
+    set_detail(mut h, id, 0, .Binary(std.bytes.of_str(name[1..])))
+}
+
 priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
     let target = h.tables[id].reflected_scope
     let w = code[target].words
     let name = binary_text(detail(h, id, 0))
-    let index = for i in 0..(w.len()-4)/3 {
-        if w[4+i*3].replace("&", "") == "$$$name" { break i }
-    } else { out.unsupported = true; return .Null }
+    let index = parameter_offset(w, name)
     let fallback = w[5+index*3]
     let hint = w[6+index*3]
     let optional = index >= required_parameters(w)

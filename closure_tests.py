@@ -21,6 +21,12 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('parameter names differ from offsets and function names ignore case', b'''<?php
+        function demo(&$x,...$rest){} class A {private function f($arg){}}
+        $p=new ReflectionParameter('DEMO',0);var_dump($p->name,$p->isPassedByReference());
+        foreach(['0','X','rest',-1] as $key){try{$p->__construct('demo',$key);}
+            catch(Throwable $e){echo $e->getMessage();}var_dump($p->name);}
+        $p->__construct([new A,'F'],'arg');var_dump($p->getDeclaringClass()->name,$p->getPosition());''')
     compare_source('each reflected parameter keeps the closure alive', b'''<?php
         $f=function(?int &$x=null,...$rest){};$weak=WeakReference::create($f);
         $params=(new ReflectionFunction($f))->getParameters();unset($f);

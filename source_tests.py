@@ -673,7 +673,7 @@ if __name__ == '__main__':
                  'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321', 'gh16135']:
         compare_source('output '+case, *fixture_parts(output / (case+'.phpt')))
     reflection = root.parents[1] / 'ext/reflection/tests'
-    for case in ['getPosition_basic', 'isVariadic_basic']:
+    for case in ['getPosition_basic', 'isVariadic_basic', 'invalidMethodInConstructor']:
         compare_source('ReflectionParameter '+case, *fixture_parts(reflection / ('ReflectionParameter_'+case+'.phpt')))
     for case in ['001', 'getExtensionName', 'isDeprecated_basic',
                  'construct.001', 'getClosureThis', 'getClosureUsedVariables', 'getClosure_basic',
