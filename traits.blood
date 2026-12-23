@@ -184,22 +184,26 @@ priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
                 patch_here(mut p, hook)
                 continue
             }
-            if op == "constant" {
+            if op == "constant" || op == "static_field" {
                 let words = p.code[j].words.clone()
                 let previous = for k in class_members(p.code, start, p.code.len()) {
-                    if p.code[k].words[0] == "constant" && p.code[k].words[2] == words[2] { break k }
+                    if p.code[k].words[0] == op && p.code[k].words[2] == words[2] { break k }
                 } else { p.code.len() }
+                let width: u64 = if op == "constant" { 7 } else { 6 }
                 if previous < p.code.len() {
                     let prior = p.code[previous].words.clone()
-                    if prior[3] != words[3] || prior[4] != words[4] || prior[5] != words[5] || prior[6] != words[6] {
-                        let first = prior[if prior.len() > 7 { 7 } else { 1 }]
+                    for k in 3..width {
+                        if prior[k] == words[k] { continue }
+                        let first = prior[if prior.len() > width { width } else { 1 }]
+                        let kind = if op == "constant" { "constant" } else { "property" }
                         let line = p.code[start].line
-                        emit(mut p, line, ["collision", "$first and $origin define the same constant (${words[2]}) in the composition of $owner. However, the definition differs and is considered incompatible. Class was composed"])
+                        emit(mut p, line, ["collision", "$first and $origin define the same $kind (${words[2]}) in the composition of $owner. However, the definition differs and is considered incompatible. Class was composed"])
+                        break
                     }
                     continue
                 }
                 words[1] = owner.clone()
-                words.push(origin.clone())
+                if words.len() == width { words.push(origin.clone()) } else { words[width] = origin.clone() }
                 let line = p.code[j].line
                 emit(mut p, line, move words)
             }
