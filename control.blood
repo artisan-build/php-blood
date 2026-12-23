@@ -529,14 +529,19 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
             if accept(mut p, "(") { expect(mut p, ")")? }
             expect(mut p, "]")?
         }
-        let mods = if constructor { modifiers(mut p, false)? } else { no_modifiers() }
+        let mods = modifiers(mut p, false)?
         let visibility = mods.access.clone()
+        if !visibility.is_empty() && !constructor {
+            emit(mut p, param_line, ["declaration_error", "Cannot declare promoted property outside a constructor"])
+            visibility = ""
+        } else if !visibility.is_empty() && prototype {
+            emit(mut p, param_line, ["declaration_error", "Cannot declare promoted property in an abstract constructor"])
+        }
         let hint = if is_variable(p) || peek(p) == "&" || peek(p) == "..." { "" } else { type_hint(mut p, class_index, param_line)? }
         if hint == "void" || hint == "never" { emit(mut p, param_line, ["declaration_error", "$hint cannot be used as a parameter type"]) }
         let reference = accept(mut p, "&")
-        if reference && !visibility.is_empty() { fail std.Malformed { at: line } }
         let rest = accept(mut p, "...")
-        if rest && !visibility.is_empty() { fail std.Malformed { at: line } }
+        if rest && !visibility.is_empty() { emit(mut p, param_line, ["declaration_error", "Cannot declare variadic promoted property"]) }
         let slot = name_of(mut p)?
         if variable(slot) != (header.len() - 4) / 3 { fail std.Malformed { at: line } }
         let fallback = if rest { "..." } else if !accept(mut p, "=") { "" }
@@ -648,9 +653,12 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         patch_here(mut p, skip)
     }
     p.cursor = body
+    let promotions: Vec<str> = ["promoted"]
     for slot in promoted {
         let param = p.names[variable(slot)].clone()
-        emit(mut p, line, ["copy", "this/.${param[1..]}", slot.clone()])
+        let op = if reference_parameter(p.code[start].words, variable(slot)) { "ref" } else { "copy" }
+        promotions.push(param[1..].clone())
+        emit(mut p, line, [move op, "this/.${param[1..]}", slot.clone()])
     }
     let outer_yield = p.yielding
     let outer_ref = p.returns_ref
@@ -675,6 +683,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     }
     link_labels(mut p, start+1)
     check_returns(mut p, start, access == "fn")
+    if promotions.len() > 1 { emit(mut p, line, move promotions) }
     if sensitive.len() > 1 { emit(mut p, line, move sensitive) }
     // Parameters on the declaration line form a prefix. Store only the
     // remaining locations after the implicit return, outside executable code.

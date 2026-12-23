@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,175 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,190 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,329 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 20 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 846 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, seven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Literal tests](source_tests.py) compare 1,334 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 20 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 856 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, seven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
@@ -232,7 +232,7 @@ Functions, closures and methods can return typed references. PHP can coerce the 
 
 An offset write such as `$a->items[] = 2` can call `__get` instead of `__set`. An array returned by reference receives the change. An array returned by value stays unchanged and PHP emits a notice. Kin covers direct aliases, array writes and offset removal. Nested object chains and compound updates remain partial.
 
-Functions, closures and methods accept variadic parameters, including `int ...$args` and `&...$args`. Calls to user code can mix positional arguments, unpacked arrays or traversables and named arguments in that order. String keys bind by parameter name after numeric key conversion. Extra names retain their keys in variadic arrays. Property references through dynamic calls, promoted reference parameters, named calls to built-ins and implicit callbacks remain incomplete or unsupported. `array_fill` accepts integer start and count, up to 65,536 elements.
+Functions, closures and methods accept variadic parameters, including `int ...$args` and `&...$args`. Calls to user code can mix positional arguments, unpacked arrays or traversables and named arguments in that order. String keys bind by parameter name after numeric key conversion. Extra names retain their keys in variadic arrays. Property references through dynamic calls, named calls to built-ins and implicit callbacks remain incomplete or unsupported. `array_fill` accepts integer start and count, up to 65,536 elements.
 
 `__call` and `__callStatic` preserve named keys in the argument array. Even `name:` and `args:` go into that array when the method is declared as `__call($name, $args)`. Positional keys are renumbered. The same rule applies to a first-class callable for the missing method.
 
@@ -319,6 +319,8 @@ Union declarations like `int|float` and `Text|string|null` prefer exact matches 
 Reading a fresh `public int $x;` throws even if the class defines `__get`. Calling `unset($o->x)` first lets `__get` run. PHP still checks the returned value against `int`. Kin compares both paths in weak and strict code, including after cloning. Direct writes to string properties can call `__toString`; coercion through nested offsets and references remains incomplete.
 
 [Constants](constants.blood) cover top-level `const`, `define`, `defined` and `constant`. [Initializers](defaults.blood) accept nested arrays, unpacking and scalar arithmetic. Multiplication, division and remainder bind before addition and subtraction, which bind before concatenation. A default of `6/0 + MISSING` throws for division by zero before looking up the constant. Supply the argument and PHP skips that calculation entirely.
+
+`public int &$x` in a constructor binds the property to the caller's variable. The property constrains writes through that variable until the last alias to the object goes away. A child can redeclare the property while inheriting the constructor: `isPromoted()` then reports true for the parameter and false for the property. Kin checks 15 of 18 [constructor promotion tests](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/ctor_promotion). Attribute inspection and class reflector text still differ.
 
 An omitted parameter such as `public Item $item = new Item(3)` constructs a fresh object before promotion. Explicit `null` counts as supplied and still has to pass the type check. Kin handles nested constructor calls, named arguments and selected comparisons and concatenations in these defaults. A property or class constant initialized directly with `new` fails at compile time.
 

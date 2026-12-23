@@ -9,6 +9,9 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
+ctor_promotion/ctor_promotion_basic ctor_promotion/ctor_promotion_by_ref
+ctor_promotion/ctor_promotion_defaults ctor_promotion/ctor_promotion_trait
+ctor_promotion/ctor_promotion_untyped_default
 named_params/gh17216 named_params/bug80096
 named_params/internal class_exists_basic interface_exists_basic
 list/list_keyed_ArrayAccess list/list_keyed_non_literals

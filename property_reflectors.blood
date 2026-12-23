@@ -110,6 +110,21 @@ priv fn property_reflectors(mut h: Heap, code: Vec<Instruction>, owner: str, sel
     reflector(mut h, "ReflectionProperty", .Binary(std.bytes.of_str(key)), declaring)
 }
 
+priv fn promoted_member(code: Vec<Instruction>, target: u64, name: str) -> bool {
+    if target >= code.len() { return false }
+    let end = code[target].target
+    while end > target+1 {
+        let w = code[end-1].words
+        if w[0] == "promoted" {
+            for i in 1..w.len() { if w[i] == name { return true } }
+            return false
+        }
+        if w[0] != "sensitive" && w[0] != "parameter_lines" && w[0] != "generator" { break }
+        end -= 1
+    }
+    false
+}
+
 priv fn property_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name: str, method: str, args: Vec<Value>, mut out: Output) -> Value {
     let p = for entry in property_members(h, code, owner) {
         if entry.field.name == name { break entry.clone() }
@@ -129,6 +144,11 @@ priv fn property_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name:
         "isreadonly" => .Bool((flags & 128) != 0), "isvirtual" => .Bool((flags & 512) != 0),
         "isprotectedset" => .Bool((flags & 2048) != 0), "isprivateset" => .Bool((flags & 4096) != 0),
         "isdynamic" => .Bool(p.at == code.len()), "isdefault" => .Bool(p.at != code.len()),
+        "ispromoted" => {
+            let ctor = implementation(code, owner, "__construct")
+            // A child can redeclare the field while inheriting the parameter.
+            .Bool(p.at < code.len() && ctor < code.len() && std.text.eq_ignore_ascii_case(code[ctor].words[1], "$owner::__construct") && promoted_member(code, ctor, name))
+        },
         "hashooks" => .Bool(p.hooked), "hastype" => .Bool(!p.field.hint.is_empty()), "hasdefaultvalue" => .Bool(has_default),
         "gettype" => type_reflector(mut h, code, owner, p.field.hint),
         "getsettabletype" => {

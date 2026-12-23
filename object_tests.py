@@ -335,6 +335,18 @@ def final_properties():
                  'trait T {final public $x;} class A {use T;} class B extends A {public $x;}',
                  'trait T {public $x {final get=>1;}} class A {use T;} class B extends A {public $x {get=>2;}}']:
         diagnostics(body, ('<?php\n'+body).encode(), 255)
+    compare_source('inherited constructor promotes its parameter even after a field redeclaration', b'''<?php
+        class A {function __construct(public int $x=4){}}
+        class B extends A {public int $x;}
+        foreach(['A','B'] as $class){
+            $p=new ReflectionParameter([$class,'__construct'],0);$f=new ReflectionProperty($class,'x');
+            var_dump($p->isPromoted(),$p->getDefaultValue(),$f->isPromoted(),$f->hasDefaultValue());
+        }''')
+    compare_source('a promoted reference enforces its type until the object dies', b'''<?php
+        class A {function __construct(public int &$x){}}
+        $x=1;$a=new A($x);$a->x=9;var_dump($x);
+        try{$x='bad';}catch(TypeError $e){echo $e->getMessage();}
+        unset($a);$x='free';var_dump($x);''')
     compare_source('private final promotion and implicit public promotion', b'''<?php
         class A {function __construct(final private $x, final $y){}}
         $a=new A(3,4);$a->y=7;var_dump($a);''')
