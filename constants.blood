@@ -60,6 +60,24 @@ priv fn freeze_value(mut h: Heap, value: Value, mut path: Vec<u64>, mut out: Out
     .Array(id)
 }
 
+priv fn json_constant(name: str) -> Value {
+    let errors: Vec<str> = ["NONE", "DEPTH", "STATE_MISMATCH", "CTRL_CHAR", "SYNTAX", "UTF8", "RECURSION", "INF_OR_NAN",
+        "UNSUPPORTED_TYPE", "INVALID_PROPERTY_NAME", "UTF16", "NON_BACKED_ENUM"]
+    if name.starts_with("JSON_ERROR_") {
+        for i in 0..errors.len() { if name[11..] == errors[i] { return .Int(i.to_i64()) } }
+        return .Undefined
+    }
+    match name {
+        "JSON_HEX_TAG" | "JSON_OBJECT_AS_ARRAY" => .Int(1), "JSON_HEX_AMP" | "JSON_BIGINT_AS_STRING" => .Int(2),
+        "JSON_HEX_APOS" => .Int(4), "JSON_HEX_QUOT" => .Int(8), "JSON_FORCE_OBJECT" => .Int(16),
+        "JSON_NUMERIC_CHECK" => .Int(32), "JSON_UNESCAPED_SLASHES" => .Int(64), "JSON_PRETTY_PRINT" => .Int(128),
+        "JSON_UNESCAPED_UNICODE" => .Int(256), "JSON_PARTIAL_OUTPUT_ON_ERROR" => .Int(512),
+        "JSON_PRESERVE_ZERO_FRACTION" => .Int(1024), "JSON_UNESCAPED_LINE_TERMINATORS" => .Int(2048),
+        "JSON_INVALID_UTF8_IGNORE" => .Int(1048576), "JSON_INVALID_UTF8_SUBSTITUTE" => .Int(2097152),
+        "JSON_THROW_ON_ERROR" => .Int(4194304), _ => .Undefined,
+    }
+}
+
 priv fn named_constant(h: Heap, name: str) -> Value {
     for item in h.constants { if item.name == name { return h.cells[item.cell].value.clone() } }
     let level = error_constant(name)
@@ -67,6 +85,7 @@ priv fn named_constant(h: Heap, name: str) -> Value {
     if std.text.eq_ignore_ascii_case(name, "true") { return .Bool(true) }
     if std.text.eq_ignore_ascii_case(name, "false") { return .Bool(false) }
     if std.text.eq_ignore_ascii_case(name, "null") { return .Null }
+    if name.starts_with("JSON_") { return json_constant(name) }
     match name {
         // Keep this out of error_constant: the compiler folds those levels.
         "E_STRICT" => .Int(2048),

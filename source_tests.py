@@ -712,7 +712,10 @@ if __name__ == '__main__':
         compare_source('ReflectionFunction '+case, *fixture_parts(reflection / ('ReflectionFunction_'+case+'.phpt')))
     compare_source('reflection traits003', *fixture_parts(reflection / 'traits003.phpt'))
     compare_source('reflection enum case', *fixture_parts(reflection / 'ReflectionClassConstant_isEnumCase.phpt'))
-    for case in ['getAttributes_empty', 'inexistent', 'isDeprecated_userland', 'ns']:
+    for case in ['constructor_basic', 'constructor_error', 'double_construct', 'getClassNames_basic',
+                 'getName_basic', 'isPersistant', 'isTemporary']:
+        compare_source('ReflectionExtension '+case, *fixture_parts(reflection / ('ReflectionExtension_'+case+'.phpt')))
+    for case in ['getAttributes_empty', 'inexistent', 'isDeprecated_userland', 'ns', 'getExtensionName']:
         compare_source('ReflectionConstant '+case, *fixture_parts(reflection / ('ReflectionConstant_'+case+'.phpt')))
     for case in ['static_properties_002', 'static_properties_with_typed_class_constants1',
                  'bug32981', 'bug63614', 'ReflectionMethod_getStaticVariables_basic_extra_bleed']:
@@ -728,7 +731,7 @@ if __name__ == '__main__':
                  'hasMethod_002', 'hasMethod_basic', 'hasProperty_001', 'hasProperty_002', 'hasProperty_basic',
                  'getStaticPropertyValue_001', 'setStaticPropertyValue_001', 'setStaticPropertyValue_003',
                  'hasConstant_001', 'hasConstant_002', 'hasConstant_basic', 'getConstants_basic',
-                 'getConstant_typed', 'getReflectionConstant',
+                 'getConstant_typed', 'getReflectionConstant', 'getExtension_variation', 'getExtensionName_variation',
                  'getInterfaceNames_basic', 'getInterfaces_001', 'getInterfaces_002', 'isSubclassOf_basic',
                  'isInternal_basic', 'isUserDefined_basic', 'isFinal_basic', 'isInterface_basic', 'isAnonymous',
                  'isInstantiable_basic', 'isInstantiable_variation', 'isInstance_basic', 'isCloneable_002']:

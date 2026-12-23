@@ -262,7 +262,7 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-Kin checks 180 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
+Kin checks 195 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
 
 [`ReflectionClass`](reflection.blood) accepts an object or a class name. `ReflectionObject` keeps the instance alive and sees dynamic fields added or removed after construction. Calling its constructor again replaces the inspected instance. `Error` and `Exception` both store the source line, but only `Exception` declares a default for it. Queries cover canonical names, namespaces, parents, modifiers, instantiability, cloning, instance and subclass checks, interfaces and direct trait imports and aliases. `newInstance()` and `newInstanceArgs()` call public user constructors, including inherited ones. The array form preserves named arguments and references. `newInstanceWithoutConstructor()` skips even private constructors on user classes. Promoted parameter defaults stay unapplied, but destructors still run. Autoloading and most internal constructors remain outside this slice.
 
@@ -314,7 +314,9 @@ A `final static` property can still change. A subclass can write the inherited v
 
 [`class_implements`](reflection_interfaces.blood) and `getInterfaceNames()` preserve PHP's ordering. If a parent implements A and B, an empty subclass reports B then A. Explicitly implementing A again restores the parent's order. `class_parents()` walks from the nearest parent outward. `class_uses()` lists only traits used directly.
 
-[`ReflectionConstant`](reflection_constants.blood) keeps the spelling passed to its constructor in `name`. `getName()` returns the declared spelling without the leading backslash. `getValue()` reads deprecated constants quietly. A failed redeclaration leaves both the original value and its attributes intact. Internal extension objects and string formatting remain unsupported.
+[`ReflectionConstant`](reflection_constants.blood) keeps the spelling passed to its constructor in `name`. `getName()` returns the declared spelling without the leading backslash. `getValue()` reads deprecated constants quietly. A failed redeclaration leaves both the original value and its attributes intact. String formatting remains unsupported.
+
+[`ReflectionExtension`](reflection_extension.blood) describes the pinned PHP CLI's module names, versions, dependencies and registered classes. `Error` belongs to Core, but `AssertionError` belongs to standard. A listed class need not be executable in Kin. Module function lists, INI entries and `info()` remain unsupported. Kin recognizes JSON constants independently of the JSON codec.
 
 [`ReflectionClassConstant`](reflection_constants.blood) exposes the declaring class, modifiers, enum case status, deprecation, type and value. `getConstants(0)` selects nothing but can still throw if an initializer fails. `getReflectionConstant('Good')->getValue()` can succeed on the same class because it resolves only the named constant. Doc comments and class constant reflector string formatting remain unsupported.
 
