@@ -131,6 +131,7 @@ if __name__ == '__main__':
                          'strings/ltrim_error', 'strings/rtrim_error', 'strings/trim_error', 'strings/trim1', 'strings/rtrim',
                          'strings/str_split_variation3', 'strings/strrev_variation1',
                          'strings/strrev_variation2', 'strings/strrev_variation3',
+                         'strings/lcfirst', 'strings/ucfirst', 'strings/ucwords_variation5',
                          'strings/sprintf_f_2', 'strings/vprintf_variation15_64bit'],
             'spl': ['ArrayObject/array_001', 'ArrayObject/array_002', 'ArrayObject/array_010',
                     'ArrayObject/array_015', 'ArrayObject/arrayObject_exchangeArray_basic1'],
