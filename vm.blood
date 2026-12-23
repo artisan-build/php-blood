@@ -673,7 +673,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 "restore_error_handler" | "restore_exception_handler" | "register_shutdown_function" | "error_get_last" | "error_clear_last" => true,
                 _ => false,
             }
-            let present = internal || array_callback(key) || array_reader(key) || array_mutator(key) || array_lookup(key) || type_predicate(key) || callback_at(h, code, key) < code.len()
+            let present = internal || array_window(key) || array_callback(key) || array_reader(key) || array_mutator(key) || array_lookup(key) || type_predicate(key) || callback_at(h, code, key) < code.len()
             write_slot(mut h, ins.words[1], .Bool(present), mut out)
         }
         else if op == "skip_null" {
@@ -937,6 +937,9 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             next = start_consumer(mut h, code, pc, mut out)
         } else if op == "collect_item" || op == "spread_item" {
             collect_item(mut h, ins.words, mut out)
+        } else if array_window(op) || (op == "named_lookup" && array_window(ins.words[2])) {
+            let name = if op == "named_lookup" { ins.words[2].clone() } else { op.clone() }
+            window_call(mut h, code, pc, name, if op == "named_lookup" { 3 } else { 2 }, ins.words[1], mut out)
         } else if array_total(op) || (op == "named_lookup" && array_total(ins.words[2])) {
             let name = if op == "named_lookup" { ins.words[2].clone() } else { op.clone() }
             total_call(mut h, code, pc, name, if op == "named_lookup" { 3 } else { 2 }, ins.words[1], mut out)

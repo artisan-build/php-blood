@@ -1,0 +1,114 @@
+namespace php_blood
+
+priv fn array_window(op: str) -> bool {
+    op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
+}
+
+priv fn window_labels(op: str) -> Vec<str> {
+    match op {
+        "array_slice" => ["array", "offset", "length", "preserve_keys"],
+        "array_chunk" => ["array", "length", "preserve_keys"],
+        "array_keys" => ["array", "filter_value", "strict"],
+        "array_reverse" => ["array", "preserve_keys"],
+        _ => ["array"],
+    }
+}
+
+priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) {
+    let w = code[pc].words
+    let inputs: Vec<Value> = []
+    for i in base..w.len() {
+        inputs.push(if w[i].is_empty() { Value.Undefined } else { read_value(h, w[i], mut out) })
+    }
+    let result = window_result(mut h, op, inputs, mut out)
+    if !out.fatal.is_empty() { builtin_error(mut h, code, pc, op, base, mut out) }
+    else { write_slot(mut h, dst, move result, mut out) }
+}
+
+priv fn window_result(mut h: Heap, op: str, inputs: Vec<Value>, mut out: Output) -> Value {
+    let labels = window_labels(op)
+    let slice = op == "array_slice"
+    let chunk = op == "array_chunk"
+    let required: u64 = if slice || chunk { 2 } else { 1 }
+    let argc = inputs.len()
+    if argc < required || argc > labels.len() {
+        let expected = if labels.len() == 1 { "exactly 1 argument" } else if argc > labels.len() { "at most ${labels.len()} arguments" }
+            else if required == 1 { "at least 1 argument" } else { "at least 2 arguments" }
+        out.fatal = "ArgumentCountError: $op() expects $expected, $argc given"
+        return .Null
+    }
+    let args: Vec<Value> = []
+    for i in 0..argc {
+        let label = labels[i]
+        let parameter = "#${i+1} ($$$label)"
+        if inputs[i] == Value.Undefined {
+            if slice && i == 2 { args.push(.Null); continue }
+            let reason = if label == "filter_value" { "must be passed explicitly, because the default value is not known" } else { "not passed" }
+            out.fatal = "ArgumentCountError: $op(): Argument $parameter $reason"
+            return .Null
+        }
+        let raw = inputs[i]
+        let hint = match label {
+            "array" => "array", "filter_value" => "mixed", "offset" => "int",
+            "length" => if slice { "?int" } else { "int" }, _ => "bool",
+        }
+        let value = if raw == Value.Null && !h.strict && (hint == "int" || hint == "bool") {
+            diagnose(mut out, "Deprecated: $op(): Passing null to parameter $parameter of type $hint is deprecated")
+            if hint == "int" { Value.Int(0) } else { Value.Bool(false) }
+        } else { declared_value(mut h, raw, hint, h.strict, mut out) }
+        if value == Value.Undefined {
+            out.fatal = "TypeError: $op(): Argument $parameter must be of type $hint, ${given_type(h, raw)} given"
+            return .Null
+        }
+        args.push(move value)
+    }
+    let .Array(src) = args[0] else { assert false; return .Null }
+    let size = live_count(h.tables[src])
+    let first: i64 = 0
+    let stop = size
+    let width: i64 = 0
+    if chunk && args[1] is .Int(n) {
+        if n <= 0 { out.fatal = "ValueError: array_chunk(): Argument #2 ($$length) must be greater than 0"; return .Null }
+        width = n
+    }
+    if slice && args[1] is .Int(offset) {
+        first = if offset < -size { 0 } else if offset < 0 { size+offset } else { offset }
+        if argc >= 3 && args[2] is .Int(n) {
+            // Clamp before adding: both arguments can be PHP_INT_MAX.
+            if n < 0 { stop = size+n } else if n < size-first { stop = first+n }
+        }
+    }
+    let flag = argc == labels.len() && args[argc-1] == Value.Bool(true)
+    let dst = allocate(mut h)
+    let target = dst
+    let ordinal: i64 = 0
+    let next: i64 = 0
+    let count = h.tables[src].entries.len()
+    for j in 0..count {
+        if ordinal >= stop { break }
+        let i = if op == "array_reverse" { count-1-j } else { j }
+        let c = h.tables[src].entries[i].cell
+        if c == 0 { continue }
+        ordinal += 1
+        if ordinal <= first { continue }
+        let key = h.tables[src].entries[i].key.clone()
+        if op == "array_keys" {
+            if argc >= 2 && compare_values(h, if flag { "===" } else { "==" }, h.cells[c].value, args[1], mut out) != Value.Bool(true) { continue }
+            let item = create(mut h, move key)
+            append_dense(mut h, dst, item)
+            continue
+        }
+        if chunk && (ordinal-1)%width == 0 {
+            target = allocate(mut h)
+            let group = create(mut h, .Array(target))
+            append_dense(mut h, dst, group)
+        }
+        let item = copy_element(mut h, c)
+        if op == "array_values" || (chunk && !flag) { append_dense(mut h, target, item) }
+        else {
+            if !flag && key is .Int(_) { key = .Int(next); next += 1 }
+            insert(mut h, target, move key, item)
+        }
+    }
+    .Array(dst)
+}

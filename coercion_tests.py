@@ -176,6 +176,12 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    diagnostics('nullable and weak array bounds', b'''<?php
+        var_dump(array_slice([1,2],null,null,null),array_chunk([1,2],'1'),array_reverse([1],null));''')
+    for body in ['array_keys([],strict:true);','array_slice([],preserve_keys:true);','array_slice([],0,[]);',
+                 'array_chunk([],0);','array_chunk([],1,[]);','array_values(1);','array_reverse([],true,1);',
+                 'declare(strict_types=1);array_slice([],"1");']:
+        diagnostics(body, ('<?php '+body).encode(), 255)
     diagnostics('array arithmetic with mixed values', ('''<?php
         foreach (['''+','.join(VALUES)+''',new stdClass] as $v) {
             var_dump(array_sum([3,$v]), array_product([3,$v]),array_product([2.5,$v]));

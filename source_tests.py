@@ -518,6 +518,8 @@ if __name__ == '__main__':
         array/array_reduce_return_by_ref array/array_reduce_variation1 array/array_reduce_variation3
         array/array_sum_on_reference array/array_sum_empty_array array/array_product_empty_array
         array/array_product_variation2 array/array_product_variation3 array/array_product_variation4
+        array/array_chunk2 array/array_chunk_variation5 array/array_slice_variation1
+        array/array_keys_basic array/array_keys_variation_003 array/array_keys_variation_004
     '''.split()
     for case in cases:
         path = standard / (case + '.phpt')
@@ -526,6 +528,21 @@ if __name__ == '__main__':
             raise SystemExit(f'{path}: unexpected PHPT sections')
         compare_source(path.name, *parts)
     print(f'{len(cases)} selected standard extension tests passed')
+    compare_source('array windows as callables', b'''<?php declare(strict_types=1);
+        $f=array_slice(...);var_dump($f,$f([1,2,3],-2),array_map('array_chunk',[[1,2],[3,4]],['1','2']));''')
+    compare_source('slice bounds count live elements and clamp before adding', b'''<?php
+        $a=[4=>'a',9=>'b','name'=>'c',-2=>'d',7=>'e'];unset($a[9]);
+        foreach([PHP_INT_MIN,-5,-2,0,1,4,PHP_INT_MAX] as $offset)
+            foreach([PHP_INT_MIN,-3,-1,0,2,null,PHP_INT_MAX] as $length)
+                foreach([false,true] as $keep)var_dump(array_slice($a,$offset,$length,$keep));''')
+    compare_source('chunk drops string keys by default, slice and reverse keep them', b'''<?php
+        $v=1;$a=[4=>'a',9=>'b','name'=>&$v,-2=>'d',7=>'e'];unset($a[9]);
+        $b=array_chunk($a,2);$c=array_slice($a,1,preserve_keys:true);$d=array_reverse($a,true);
+        $b[0][1]=22;var_dump($a,$b,$c,$d,$v,array_reverse($a),array_chunk($a,3,true),
+            array_slice($a,0),array_chunk($a,PHP_INT_MAX),array_chunk([],1));''')
+    compare_source('omitted key filter differs from explicit null', b'''<?php
+        $a=[null,0,false,'0','',[],1];var_dump(array_keys($a),array_keys($a,null),
+            array_keys(array:$a,filter_value:null,strict:true));''')
     compare_source('count shared subarrays once per path', b'''<?php
         $a=[1,2,3];unset($a[1]);$b=[&$a,&$a,[]];$f=sizeof(...);
         var_dump(count($b),sizeof(mode:COUNT_RECURSIVE,value:$b),$f($b,'1'));
