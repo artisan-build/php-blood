@@ -120,13 +120,18 @@ priv fn numbered_trace(h: Heap, code: Vec<Instruction>, first: u64) -> str {
                 (w[0] == "fetch" && w.len() == 5 && w[4] == "array_column")
         } else { false }
         let properties = frame.caller < code.len() && code[frame.caller].words[0] == "get_object_vars"
+        let bound = frame.caller < code.len() && code[frame.caller].words[0] == "invoke" && code[frame.caller].words[1] == "call" && header[0] == "lambda"
         let name = if header[0] == "method" { header[1].replace("::", "->") }
+            else if header[0] == "lambda" && !frame.scope.is_empty() {
+                let receiver = if index+1 == depth { h.vars[26] } else { h.frames[index+1].vars[26] }
+                if receiver != 0 { "${frame.scope}->${header[1]}" } else { function_label(header, frame.scope) }
+            }
             else if (column || properties) && header[0] == "hook" {
                 let parts = header[1].split("::")
                 "${parts[0]}->${parts[1]}::${parts[2]}"
             } else { header[1].clone() }
         let mapping = frame.caller < code.len() && code[frame.caller].words[0] == "callable" && array_callback(code[frame.caller].words[1])
-        if frame.caller == code.len() || mapping || column || properties { text.push_str("#$number [internal function]: $name(") }
+        if frame.caller == code.len() || mapping || column || properties || bound { text.push_str("#$number [internal function]: $name(") }
         else { text.push_str("#$number Standard input code(${frame.line}): $name(") }
         for j in 0..frame.argc {
             if j != 0 { text.push_str(", ") }
@@ -135,6 +140,16 @@ priv fn numbered_trace(h: Heap, code: Vec<Instruction>, first: u64) -> str {
         }
         text.push_str(")\n")
         number += 1
+        if bound {
+            let receiver = frame.vars[variable(code[frame.caller].words[4])]
+            text.push_str("#$number Standard input code(${frame.line}): Closure->call(${trace_value(h, h.cells[receiver].value)}")
+            for j in 0..frame.argc {
+                let c = argument_cell(h, code, index, j)
+                text.push_str(", ${trace_value(h, h.cells[c].value)}")
+            }
+            text.push_str(")\n")
+            number += 1
+        }
         if column || properties {
             let origin = if properties { frame.caller } else { code[frame.caller].target }
             let args = code[origin].words

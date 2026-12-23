@@ -21,6 +21,18 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('resolve types each time a closure is bound', b'''<?php
+        class A{} class B extends A{} class C extends B{}
+        $f=function(parent $x):self {return $this;};
+        var_dump($f->call(new B,new A),$f->call(new C,new B));
+        $g=fn():self|int=>3; var_dump($g());''')
+    for body in ['$f=fn():self=>1; $f();', '$f=fn():self=>new stdClass; $f();',
+                 '$f=fn():static=>new stdClass; $f();', '$f=fn(parent $x)=>1; $f(new stdClass);',
+                 'class A{} $f=function():parent{return $this;}; $f->call(new A);',
+                 'class A{} $f=fn(self $x):self=>$x; $f->call(new A,new stdClass);',
+                 'class A{} $f=fn():self=>1; $f->bindTo(null,A::class)();',
+                 'function f(){function g():self{}}']:
+        diagnostics(body, ('<?php '+body).encode(), 255)
     compare_source('find rereads a referenced value after the predicate', b'''<?php
         $v=1;$a=[&$v,2];$found=array_find($a,function($x)use(&$v){echo $x;$v=9;return $x===1;});
         $v=4;echo $found,$a[0];''', b'194')

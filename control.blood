@@ -204,7 +204,7 @@ priv fn type_atom(mut p: Parser, scope: u64, line: u64, intersecting: bool) -> s
     let kind = std.text.ascii_lower_str(name)
     if kind != "self" && kind != "parent" && kind != "static" { return name }
     if scope == std.u64.MAX {
-        if p.context == "Standard input code" { emit(mut p, line, ["declaration_error", "Cannot use \"$kind\" when no class scope is active"]) }
+        if !p.context.starts_with("{closure:") { emit(mut p, line, ["declaration_error", "Cannot use \"$kind\" when no class scope is active"]) }
     } else if p.code[scope].words[3] == "trait" {
         if intersecting { emit(mut p, line, ["declaration_error", "Type $name cannot be part of an intersection type"]) }
     } else if kind == "parent" && p.code[scope].words[2].is_empty() {
@@ -360,6 +360,9 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         header[1] = move full
         header[2] = access.clone()
     }
+    // A closure can acquire its class scope after the signature is parsed.
+    let context = std.mem.take(mut p.context)
+    p.context = "${header[1]}()"
     let locations: Vec<str> = ["parameter_lines"]
     expect(mut p, "(")?
     while !accept(mut p, ")") {
@@ -437,6 +440,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     if prototype && accept(mut p, ";") {
         p.code[start].words[0] = "abstract_method"
         p.names = move globals
+        p.context = move context
         return
     }
     if prototype {
@@ -448,14 +452,12 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         let param = p.names[variable(slot)].clone()
         emit(mut p, line, ["copy", "this/.${param[1..]}", slot.clone()])
     }
-    let context = std.mem.take(mut p.context)
     let outer_yield = p.yielding
     let outer_ref = p.returns_ref
     p.returns_ref = by_ref
     p.yielding = false
     let outer_statics = std.mem.take(mut p.static_names)
     for i in 0..refs.len() { p.static_names.push(p.names[params+i].clone()) }
-    p.context = "${p.code[start].words[1]}()"
     if access == "fn" {
         expect(mut p, "=>")?
         let result = expression(mut p)?
