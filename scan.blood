@@ -5,10 +5,11 @@ priv fn start_scan(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, count:
     let op = w[5]
     let filter = op == "array_filter"
     let reduce = op == "array_reduce"
-    let expected = if !filter && !reduce && count != 2 { "exactly 2 arguments" }
+    let walk = walking(op)
+    let expected = if !filter && !reduce && !walk && count != 2 { "exactly 2 arguments" }
         else if count > 3 { "at most 3 arguments" }
         else if filter && count == 0 { "at least 1 argument" }
-        else if reduce && count < 2 { "at least 2 arguments" } else { "" }
+        else if (reduce || walk) && count < 2 { "at least 2 arguments" } else { "" }
     if !expected.is_empty() {
         out.fatal = "ArgumentCountError: $op() expects $expected, $count given"
         return pc
@@ -18,7 +19,7 @@ priv fn start_scan(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, count:
         return pc
     }
     let input = detail(h, id, 0)
-    if !(input is .Array(_)) {
+    if !(input is .Array(_)) && !(walk && input is .Object(_)) {
         out.fatal = "TypeError: $op(): Argument #1 ($$array) must be of type array, ${given_type(h, input)} given"
         return pc
     }
@@ -44,17 +45,100 @@ priv fn start_scan(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, count:
         }
         set_detail(mut h, id, 2, move mode)
     }
-    let initial = if filter { Value.Array(allocate(mut h)) } else if reduce && count == 3 { detail(h, id, 2) }
+    let initial = if walk { Value.Bool(true) } else if filter { Value.Array(allocate(mut h)) } else if reduce && count == 3 { detail(h, id, 2) }
         else if op == "array_all" || op == "array_any" { Value.Bool(op == "array_all") } else { Value.Null }
     write_slot(mut h, w[2], move initial, mut out)
     write_slot(mut h, w[3], move callback, mut out)
-    write_slot(mut h, w[4], .Int(0), mut out)
+    if walk {
+        let stack = allocate(mut h)
+        let root = h.tables[id].entries[0].cell
+        push_walk(mut h, stack, root)
+        write_slot(mut h, w[4], .Array(stack), mut out)
+    } else { write_slot(mut h, w[4], .Int(0), mut out) }
+    pc+1
+}
+
+// Frame pairs store the live container and its cursor. Replacing the
+// container in a callback restarts the walk on the new table.
+priv fn push_walk(mut h: Heap, stack: u64, cell: u64) {
+    h.cells[cell].owners += 1
+    h.tables[stack].entries.push(Entry { key: .Int(-1), cell })
+    h.tables[stack].entries.push(Entry { key: .Int(0), cell: 0 })
+}
+
+priv fn walk_row(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let .Array(stack) = h.cells[h.vars[variable(w[2])]].value else { assert false; return pc }
+    let depth = h.tables[stack].entries.len()-2
+    let frame = h.tables[stack].entries[depth].clone()
+    let .Int(n) = h.tables[stack].entries[depth+1].key else { assert false; return pc }
+    let src = match h.cells[frame.cell].value {
+        .Array(a) => if frame.key == Value.Int(a.to_i64()) { a } else { writable(mut h, frame.cell) },
+        .Object(o) => { h.tables[o].materialized = true; o },
+        _ => { out.fatal = "TypeError: Iterated value is no longer an array or object"; return pc }
+    }
+    let pos = if frame.key == Value.Int(src.to_i64()) { n.to_u64() } else { 0 }
+    while pos < h.tables[src].entries.len() {
+        let cell = h.tables[src].entries[pos].cell
+        if cell != 0 && h.cells[cell].value != Value.Undefined { break }
+        pos += 1
+    }
+    if pos >= h.tables[src].entries.len() {
+        for _ in 0..2 {
+            let _ = h.tables[stack].entries.pop() catch { std.NotFound => { assert false; return pc } }
+        }
+        release(mut h, frame.cell)
+        return if depth == 0 { code[pc].target } else { pc }
+    }
+    h.tables[stack].entries[depth].key = .Int(src.to_i64())
+    h.tables[stack].entries[depth+1].key = .Int(pos.to_i64()+1)
+    let c = h.tables[src].entries[pos].cell
+    if w[7] == "array_walk_recursive" && h.cells[c].value is .Array(child) {
+        for parent in h.tables[stack].entries {
+            if parent.cell != 0 && h.cells[parent.cell].value == Value.Array(child) { out.fatal = "Error: Recursion detected"; return pc }
+        }
+        push_walk(mut h, stack, c)
+        return pc
+    }
+    let key = if h.tables[src].handle == 0 { h.tables[src].entries[pos].key.clone() } else {
+        if pos >= h.tables[src].fields.len() { out.unsupported = true; return pc }
+        Value.Binary(property_key(h.tables[src].fields[pos]))
+    }
+    let row = allocate(mut h)
+    let callback = detail(h, id, 1)
+    let binding = resolve_callable(h, code, callback, mut out)
+    // Even a by-value callback can see the active reference via var_dump
+    // on the input. Only a reference parameter may write through it.
+    h.cells[c].reference = true
+    bind(mut h, .Var(variable(w[3])), c)
+    let item = if binding.target < code.len() && reference_parameter(code[binding.target].words, 0) {
+        h.cells[c].owners += 1
+        c
+    } else {
+        let value = h.cells[c].value.clone()
+        create(mut h, move value)
+    }
+    append_dense(mut h, row, item)
+    let k = create(mut h, move key)
+    append_dense(mut h, row, k)
+    if h.tables[id].entries.len() == 3 {
+        let data = detail(h, id, 2)
+        let arg = create(mut h, move data)
+        append_dense(mut h, row, arg)
+    }
+    write_slot(mut h, w[4], .Array(row), mut out)
+    callback_warnings(h, code, binding, row, mut out)
     pc+1
 }
 
 priv fn scan_row(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
+    if walking(w[7]) {
+        let next = walk_row(mut h, code, pc, id, mut out)
+        if !out.fatal.is_empty() { builtin_error(mut h, code, pc-1, w[7], code[pc-1].words.len(), mut out) }
+        return next
+    }
     let .Array(src) = detail(h, id, 0) else { assert false; return pc }
     let cursor = h.vars[variable(w[2])]
     let .Int(n) = h.cells[cursor].value else { assert false; return pc }

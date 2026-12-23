@@ -625,6 +625,17 @@ test "export releases earlier getter results when the next getter throws" {
     }
 }
 
+test "recursive walks release active cursors on exceptions" {
+    let code = compile_php("<?php $$a=[[4,6]];$$copy=$$a;try{array_walk_recursive($$a,function(&$$v){$$v++;throw new Exception;});}catch(Exception $$e){echo $$a[0][0];}")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "multisort moves reference cells once even with duplicate columns" {
     let code = compile_php("<?php $$x=5;$$a=[2,1];$$b=[3,&$$x];array_multisort($$a,$$b,$$a);echo $$b[0];")?
     provide { Allocator, LibMath } {

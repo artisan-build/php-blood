@@ -1,11 +1,14 @@
 namespace php_blood
 
+priv fn walking(op: str) -> bool { op == "array_walk" || op == "array_walk_recursive" }
+
 priv fn array_callback(op: str) -> bool {
-    op == "array_map" || op == "array_filter" || op == "array_reduce" || op == "array_find" ||
+    walking(op) || op == "array_map" || op == "array_filter" || op == "array_reduce" || op == "array_find" ||
         op == "array_find_key" || op == "array_any" || op == "array_all"
 }
 
 priv fn map_header(op: str) -> Vec<str> {
+    if walking(op) { return ["function", op.clone(), "copy", "true", "&$$array", "", "", "$$callback", "", "", "$$arg", "n", ""] }
     if op != "array_map" {
         let words: Vec<str> = ["function", op.clone(), "copy", "", "$$array", "", "array", "$$callback", "", ""]
         if op == "array_filter" || op == "array_reduce" {
@@ -32,12 +35,13 @@ priv fn map_expression(mut p: Parser, line: u64, dst: str) fails { std.Malformed
     emit(mut p, line, ["array", columns.clone()])
     let unpack = false
     let named = false
+    let first = walking(op)
     while !accept(mut p, ")") {
         if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
             named = true
             let label = identifier(mut p)?
             expect(mut p, ":")?
-            let value = expression(mut p)?
+            let value = if walking(op) && label == "array" && peek(p).starts_with("$$") { reference_path(mut p, line)? } else { expression(mut p)? }
             emit(mut p, line, ["spread_args", columns.clone(), move value, "map", op.clone(), move label])
         } else if named { fail std.Malformed { at: line } }
         else if accept(mut p, "...") {
@@ -46,11 +50,17 @@ priv fn map_expression(mut p: Parser, line: u64, dst: str) fails { std.Malformed
             let saved = temporary(mut p)
             emit(mut p, line, ["copy", saved.clone(), move value])
             unpack_arguments(mut p, line, ["spread_args", columns.clone(), move saved, "map", op.clone(), ""], 0)
+        } else if first {
+            let reference = !bare_globals(p) && (peek(p).starts_with("$$") || static_access(p))
+            let value = if reference { reference_path(mut p, line)? } else { expression(mut p)? }
+            if !reference { emit(mut p, line, ["argument_error", "Error: $op(): Argument #1 ($$array) could not be passed by reference"]) }
+            emit(mut p, line, ["ref", "$columns/+", move value])
         } else {
             if unpack { fail std.Malformed { at: line } }
             let value = expression(mut p)?
             emit(mut p, line, ["element", "$columns/+", move value])
         }
+        first = false
         if !accept(mut p, ",") { expect(mut p, ")")?; break }
     }
     let begin = p.code.len()
@@ -60,10 +70,14 @@ priv fn map_expression(mut p: Parser, line: u64, dst: str) fails { std.Malformed
     emit(mut p, line, ["callable", op.clone(), result.clone(), move callback, "...$args"])
     let finish = p.code.len()
     if op == "array_map" { emit(mut p, line, ["element", "$dst/:$key", move result]) }
+    else if walking(op) {
+        emit(mut p, line, ["unset", move result])
+        emit(mut p, line, ["unset", move key])
+    }
     else { emit(mut p, line, ["scan_result", move columns, move cursors, move result, dst.clone(), op.clone()]) }
     emit(mut p, line, ["unset", move args])
     jump(mut p, step)
-    if op != "array_map" { patch_here(mut p, finish) }
+    if op != "array_map" && !walking(op) { patch_here(mut p, finish) }
     patch_here(mut p, step)
     patch_here(mut p, begin)
 }
@@ -208,6 +222,10 @@ priv fn map_row(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -
 priv fn callback_reason(h: Heap, callback: Value) -> str {
     if callback is .Binary(_) { return "function \"${binary_text(callback)}\" not found or invalid function name" }
     if callback is .Array(a) && live_count(h.tables[a]) != 2 { return "array callback must have exactly two members" }
+    if callback is .Array(a) && h.tables[a].entries[0].cell != 0 {
+        let first = detail(h, a, 0)
+        if !(first is .Binary(_)) && !(first is .Object(_)) { return "first array member is not a valid class name or object" }
+    }
     "no array or string given"
 }
 

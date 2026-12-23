@@ -328,6 +328,17 @@ priv fn object_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     pc+1
 }
 
+priv fn property_key(field: Field) -> Vec<u8> {
+    let key: Vec<u8> = []
+    if field.access != "public" {
+        key.push(0)
+        key.push_str(if field.access == "private" { field.owner.clone() } else { "*" })
+        key.push(0)
+    }
+    key.push_str(field.name)
+    key
+}
+
 priv fn property_array(mut h: Heap, id: u64) -> u64 {
     if spl_array(h.tables[id].lineage[0]) { return duplicate(mut h, iterator_storage(h, id)) }
     let dst = allocate(mut h)
@@ -339,14 +350,7 @@ priv fn property_array(mut h: Heap, id: u64) -> u64 {
     for i in 0..h.tables[id].entries.len() {
         let c = h.tables[id].entries[i].cell
         if h.cells[c].value == Value.Undefined { continue }
-        let field = h.tables[id].fields[i].clone()
-        let key: Vec<u8> = []
-        if field.access != "public" {
-            key.push(0)
-            key.push_str(if field.access == "private" { field.owner.clone() } else { "*" })
-            key.push(0)
-        }
-        key.push_str(field.name)
+        let key = property_key(h.tables[id].fields[i])
         copy_property(mut h, dst, move key, c)
     }
     dst

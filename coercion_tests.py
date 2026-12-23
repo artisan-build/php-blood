@@ -189,6 +189,26 @@ if __name__ == '__main__':
     for call in ['settype($x,123)', 'settype($x,null)', 'settype($x,"binary")', 'settype($x,"resource")',
                  'settype(42,"int")', 'strval(new stdClass)', 'strval(value:new stdClass)', 'fdiv(1,[])']:
         diagnostics(call, ('<?php $x=1;'+call+';').encode(), 255)
+    diagnostics('walks keep the active reference but isolate value parameters', b'''<?php
+        $a=[1,2];$original=$a;$copies=[];
+        array_walk($a,function($v)use(&$a){$v++;var_dump($a);});
+        array_walk($a,function(&$v)use(&$copies,&$a){$copies[]=$a;$v++;});
+        var_dump($a,$original,$copies);
+        array_walk($a,function(&$v)use(&$a){if($v==2)$a=[4,5,6];echo $v;});
+        array_walk($a,function(&$v,$k)use(&$a){if(!$k){unset($a[1]);$a[]=9;}$v++;});
+        var_dump($a);''')
+    diagnostics('walks bypass hooks and readonly setters but retain property types', b'''<?php
+        class C { public int $p=42 {get{echo "GET";return $this->p;}set{echo "SET";$this->p=$value;}}
+            private int $q=1; protected int $r=2; public int $uninitialized;
+            public readonly int $x; function __construct(){$this->x=1;} }
+        $c=new C;array_walk($c,function(&$v,$k){var_dump($k);$v++;});var_dump((array)$c);
+        try{array_walk($c,function(&$v){$v="oops";});}catch(TypeError $e){echo $e->getMessage();}''')
+    diagnostics('recursive walks separate nested copies and preserve aliases', b'''<?php
+        $x=5;$a=[[1],['v'=>&$x],[],new stdClass];$b=$a;
+        array_walk_recursive(array:$a,callback:function(&$v,$k,$d){if(is_int($v))$v+=$d;},arg:3);
+        var_dump($a,$b,$x);''')
+    diagnostics('walk invalidated by callback', b'<?php $a=[1];array_walk($a,function($v)use(&$a){$a=null;});', 255)
+    diagnostics('recursive walk cycle', b'<?php $a=[];$a[]=&$a;array_walk_recursive($a,"var_dump");', 255)
     diagnostics('multisort preserves string keys but counts them on append', b'''<?php
         $a=['x'=>2,5=>1,'y'=>3];$b=[10,11,12];$original=$b;
         array_multisort($a,$b);$a[]=4;var_dump($a,$b,$original);
