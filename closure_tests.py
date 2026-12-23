@@ -21,6 +21,27 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('find rereads a referenced value after the predicate', b'''<?php
+        $v=1;$a=[&$v,2];$found=array_find($a,function($x)use(&$v){echo $x;$v=9;return $x===1;});
+        $v=4;echo $found,$a[0];''', b'194')
+    compare_source('filter retains references, holes and string keys', b'''<?php
+        $v=2;$a=['x'=>&$v,5=>1,6=>0,7=>'0',8=>3];unset($a[5]);
+        $b=array_filter($a);$b['x']=7;var_dump($a,$v,$b,array_filter($a,fn($k)=>$k===6,ARRAY_FILTER_USE_KEY),
+            array_filter($a,fn($v,$k)=>$v&&$k!==8,ARRAY_FILTER_USE_BOTH));''')
+    compare_source('named inputs and omitted callback', b'''<?php
+        var_dump(array_map(array:[1,2],callback:fn($v)=>2*$v),array_filter([0,1],mode:2),
+            array_reduce(initial:10,array:[1,2],callback:fn($sum,$v)=>$sum-$v));''')
+    for op in ['array_find','array_find_key','array_all','array_any']:
+        compare_source(op+' stops at the decisive key', ('''<?php
+            function f($v,$k){echo $k;return $v;}
+            foreach([[],['x'=>0,3=>1,'y'=>0],[1,1,0,1],[0,0]] as $a)var_dump('''+op+'''($a,'f'));''').encode())
+    compare_source('reduction carries arrays and skips empty inputs', b'''<?php
+        $f=fn($a,$x)=>[...$a,$x];var_dump(array_reduce([], $f),array_reduce([], $f, 2),
+            array_reduce([1,2],$f,[0]));''')
+    for body in ['array_any([],null);','array_filter(1);','array_reduce(array:[],initial:2);',
+                 'array_filter([],null,[]);','array_all([]);','array_find_key([1],"strlen");',
+                 'function f($x){throw new Exception("stop");}array_filter([1],"f");']:
+        diagnostics(body, ('<?php '+body).encode(), 255)
     compare_source('one input keeps keys, two zip by position and pad with null', b'''<?php
         $a=['x'=>2,5=>3,7=>4];unset($a[5]);$b=[7=>9,'x'=>8,6];
         var_dump(array_map(null,$a),array_map(fn($n)=>2*$n,$a),array_map(null,$a,$b),

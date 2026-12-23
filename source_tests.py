@@ -513,6 +513,9 @@ if __name__ == '__main__':
         array/array_search_variation3 array/in_array_variation1 array/in_array_variation2 array/in_array_variation3
         array/in_array_with_ref array/count_invalid array/count_invalid_mode
         array/array_map_001 array/array_map_variation19
+        array/array_find_basic array/array_find_key_basic array/array_find_types
+        array/array_all_basic array/array_any_basic array/array_filter
+        array/array_reduce_return_by_ref array/array_reduce_variation1 array/array_reduce_variation3
     '''.split()
     for case in cases:
         path = standard / (case + '.phpt')
