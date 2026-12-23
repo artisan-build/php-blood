@@ -79,6 +79,14 @@ priv fn print_value(h: Heap, v: Value, indent: str, mut seen: Vec<u64>, mut out:
     }
 }
 
+priv fn dump_cell(h: Heap, cell: u64, indent: str, mut seen: Vec<u64>, mut out: std.bytes.Bytes) {
+    let v = h.cells[cell].value
+    // PHP prints the recursion marker before it would print a reference prefix.
+    let recursive = match v { .Array(a) => seen.contains(a), .Object(o) => seen.contains(o), _ => false }
+    if !recursive && h.cells[cell].owners > 1 { out.push_str("&") }
+    dump(h, v, indent, mut seen, mut out)
+}
+
 priv fn dump(h: Heap, v: Value, indent: str, mut seen: Vec<u64>, mut out: std.bytes.Bytes) {
     match v {
         .Int(n) => { out.push_str("int($n)\n") },
@@ -105,9 +113,7 @@ priv fn dump(h: Heap, v: Value, indent: str, mut seen: Vec<u64>, mut out: std.by
                 if e.key is .Int(n) { out.push_i64(n) }
                 else if e.key is .Binary(b) { out.push_byte(34); out.push_bytes(b); out.push_byte(34) }
                 out.push_str("]=>\n$pad")
-                let recursive = match h.cells[e.cell].value { .Array(a) => seen.contains(a), _ => false }
-                if !recursive && h.cells[e.cell].owners > 1 { out.push_str("&") }
-                dump(h, h.cells[e.cell].value, pad, mut seen, mut out)
+                dump_cell(h, e.cell, pad, mut seen, mut out)
             }
             out.push_str("$indent}\n")
             let last = seen.pop() ?? std.u64.MAX
@@ -177,8 +183,7 @@ priv fn display_object(h: Heap, id: u64, properties: u64, indent: str, mut seen:
         if verbose {
             out.push_str("]=>\n$pad")
             if v == Value.Undefined { out.push_str("uninitialized(${t.fields[i].hint})\n"); continue }
-            if h.cells[c].owners > 1 { out.push_str("&") }
-            dump(h, v, pad, mut seen, mut out)
+            dump_cell(h, c, pad, mut seen, mut out)
         } else {
             out.push_str("] => ")
             print_value(h, v, "$pad    ", mut seen, mut out)
