@@ -100,68 +100,50 @@ priv fn named_constant(h: Heap, name: str) -> Value {
     }
 }
 
-priv fn constant_op(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) {
-    let op = w[0]
-    if op == "lookup_const" {
-        let value = read_global_constant(mut h, code, w[2].split("|"), mut out)
-        if out.fatal.is_empty() { write_slot(mut h, w[1], move value, mut out) }
-        return
+priv fn register_constant(mut h: Heap, move name: str, arg: Value, insensitive: bool, move warning: Vec<str>, mut out: Output) -> Value {
+    if name.contains("::") {
+        out.fatal = "ValueError: define(): Argument #1 ($$constant_name) cannot be a class constant"
+        return .Null
     }
-    let name = if op == "declare_const" { w[2].clone() } else {
-        let v = read_value(h, w[2], mut out)
-        if !(v is .Binary(_)) { out.unsupported = true; return }
-        binary_text(v)
+    if insensitive {
+        diagnose(mut out, "Warning: define(): Argument #3 ($$case_insensitive) is ignored since declaration of case-insensitive constants is no longer supported")
     }
+    if name == "__COMPILER_HALT_OFFSET__" || named_constant(h, name) != Value.Undefined {
+        diagnose(mut out, "Warning: Constant $name already defined, this will be an error in PHP 9")
+        return .Bool(false)
+    }
+    let path: Vec<u64> = []
+    let frozen = freeze_value(mut h, arg, mut path, mut out)
+    if !out.fatal.is_empty() || out.unsupported { return .Null }
+    let cell = create(mut h, move frozen)
+    h.constants.push(Constant { name: move name, cell, warning: move warning })
+    .Bool(true)
+}
+
+priv fn constant_call(mut h: Heap, code: Vec<Instruction>, op: str, move name: str, direct: bool, mut out: Output) -> Value {
     // PHP's optimized literal defined() checks the global table, bypassing
     // the file-local halt offset that a dynamic lookup can see.
-    if op == "defined" && w.len() == 4 && w[3] == "literal" && name == "__COMPILER_HALT_OFFSET__" {
-        write_slot(mut h, w[1], .Bool(false), mut out)
-        return
-    }
-    if (op == "defined" || op == "read_constant") && name.starts_with("\\") { name = name[1..].clone() }
-    let value = named_constant(h, name)
-    if op == "define" || op == "declare_const" {
-        if name.contains("::") {
-            out.fatal = "ValueError: define(): Argument #1 ($$constant_name) cannot be a class constant"
-            return
-        }
-        let fresh = value == Value.Undefined && name != "__COMPILER_HALT_OFFSET__"
-        if fresh {
-            let arg = read_value(h, w[3], mut out)
-            if !out.fatal.is_empty() { return }
-            let path: Vec<u64> = []
-            let frozen = freeze_value(mut h, arg, mut path, mut out)
-            if !out.fatal.is_empty() || out.unsupported { return }
-            let cell = create(mut h, move frozen)
-            let warning: Vec<str> = if op == "declare_const" && !w[4].is_empty() { ["deprecated", w[4].clone(), w[5].clone()] } else { [] }
-            h.constants.push(Constant { name: move name, cell, warning: move warning })
-        } else { diagnose(mut out, "Warning: Constant $name already defined, this will be an error in PHP 9") }
-        if op == "define" { write_slot(mut h, w[1], .Bool(fresh), mut out) }
-        return
-    }
+    if direct && name == "__COMPILER_HALT_OFFSET__" { return .Bool(false) }
+    if name.starts_with("\\") { name = name[1..].clone() }
     if name.contains("::") {
         let parts = name.split("::")
-        if parts.len() != 2 { out.unsupported = true; return }
+        if parts.len() != 2 { out.unsupported = true; return .Null }
         let owner = class_name(h, code, parts[0])
         let builtin = internal_constant(owner, parts[1])
         if builtin != Value.Undefined {
-            write_slot(mut h, w[1], if op == "defined" { Value.Bool(true) } else { move builtin }, mut out)
-            return
+            return if op == "defined" { Value.Bool(true) } else { move builtin }
         }
         let scope = scope_of(h)
         let active: Vec<str> = []
         let at = constant_at(code, owner, parts[1], scope, true, owner, mut out)
-        if at < code.len() { value = read_class_constant(mut h, code, at, op == "defined", mut active, mut out) }
+        let value = if at < code.len() { read_class_constant(mut h, code, at, op == "defined", mut active, mut out) } else { Value.Null }
         if op == "defined" {
             if at == code.len() { out.fatal = "" }
             if value is .Array(_) { let root = create(mut h, move value); release(mut h, root) }
-            value = .Bool(at < code.len())
+            return .Bool(at < code.len())
         }
-        if !out.fatal.is_empty() { return }
-    } else if op == "defined" { value = .Bool(value != Value.Undefined) }
-    else {
-        value = read_global_constant(mut h, code, [move name], mut out)
-        if !out.fatal.is_empty() { return }
+        return value
     }
-    write_slot(mut h, w[1], move value, mut out)
+    if op == "defined" { return .Bool(named_constant(h, name) != Value.Undefined) }
+    read_global_constant(mut h, code, [move name], mut out)
 }

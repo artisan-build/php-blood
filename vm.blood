@@ -870,11 +870,15 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         let next = pc+1
         if op == "yield" || op == "relay" { next = pause_generator(mut h, code, pc, mut out) }
         else if op == "class" { validate_class(mut h, code, pc, mut out); next = ins.target }
-        else if op == "define" || op == "declare_const" || op == "lookup_const" || op == "read_constant" || op == "defined" {
-            constant_op(mut h, code, ins.words, mut out)
-            if !out.fatal.is_empty() && (op == "read_constant" || op == "defined") {
-                let builtin = if op == "read_constant" { "constant" } else { "defined" }
-                builtin_error(mut h, code, pc, builtin, 2, mut out)
+        else if op == "lookup_const" {
+            let value = read_global_constant(mut h, code, ins.words[2].split("|"), mut out)
+            if out.fatal.is_empty() { write_slot(mut h, ins.words[1], move value, mut out) }
+        }
+        else if op == "declare_const" {
+            let value = read_value(h, ins.words[3], mut out)
+            if out.fatal.is_empty() {
+                let warning: Vec<str> = if ins.words[4].is_empty() { [] } else { ["deprecated", ins.words[4].clone(), ins.words[5].clone()] }
+                let _ = register_constant(mut h, ins.words[2].clone(), value, false, move warning, mut out)
             }
         }
         else if op == "function" || op == "lambda" { next = ins.target }
