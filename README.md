@@ -57,7 +57,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 526 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 578 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -73,6 +73,7 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
 | `--survey-constants` | 25 | 25 | 39 | 6 |
+| `--survey-enums` | 52 | 25 | 69 | 6 |
 | `--survey-switch` | 10 | 0 | 2 | 0 |
 | `--survey-indirect` | 2 | 4 | 8 | 0 |
 | `--survey-variadic` | 9 | 0 | 12 | 0 |
@@ -189,6 +190,8 @@ Reading a fresh `public int $x;` throws even if the class defines `__get`. Calli
 [Constants](constants.blood) cover top-level `const`, `define`, `defined` and `constant`. [Initializers](defaults.blood) accept nested literal arrays. Class declarations also allow selected references like `self::NAME` and concatenation. General constant expressions, forward dependencies and validation remain incomplete.
 
 [Typed class constants](class_constants.blood) check literal types before execution and named values on resolution. Subclasses can narrow a constant's type unless the declaration is `final`. Kin also checks visibility and selected conflicts between trait constants. Trait comparisons still use initializer spelling, so equivalent expressions can disagree.
+
+[Enums](enums.blood) share case objects across direct reads, aliases, defaults, `cases()`, `from()` and `tryFrom()`. The case list is a fresh array each time. The object tests compare 72 weak and strict lookup combinations and check that invalid declarations fail. Reflection, serialization, general backing expressions and indirect calls to built-in enum methods remain incomplete.
 
 The [class parser](classes.blood) accepts named classes, single inheritance, scalar and array constants, instance properties with defaults, promoted constructor parameters and methods. [Method lookup](dispatch.blood) distinguishes public, protected and private access, instance and static calls, `self`, `parent` and `static`. The [object runtime](objects.blood) supports `stdClass`, `instanceof`, class and interface type hints, `clone`, `__clone`, `get_class`, `get_parent_class`, `is_object` and `spl_object_id`.
 

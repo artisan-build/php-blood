@@ -171,6 +171,20 @@ type_declarations/typed_class_constants_type_error12 type_declarations/typed_cla
 type_declarations/typed_class_constants_type_error3 type_declarations/typed_class_constants_type_error7
 type_declarations/typed_class_constants_type_error8 type_declarations/typed_class_constants_type_error9
 type_declarations/typed_class_constants_type_success1
+enum/__call enum/__callStatic enum/__class__ enum/__function__ enum/__invoke enum/__method__
+enum/backed-cases-int enum/backed-cases-string enum/backed-duplicate-int
+enum/backed-duplicate-string enum/backed-from-invalid-int enum/backed-from-invalid-string
+enum/backed-from-invalid-type enum/backed-from enum/backed-implements-multiple
+enum/backed-implements enum/backed-int enum/backed-mismatch enum/backed-negative-int
+enum/backed-string enum/backed-tryFrom enum/basic-methods enum/comparison
+enum/constant-aliases enum/constants enum/default-parameter enum/empty-from
+enum/enum-as-constant enum/enum-in-constant enum/enum-in-static-var enum/gh16954 enum/gh7821
+enum/gh8176 enum/gh8418 enum/implements enum/instanceof enum/keyword-whitespace enum/no-clone
+enum/no-pass-properties-by-ref enum/no-return-properties-by-ref enum/no-unset-propertes
+enum/no-write-properties-cache-slot enum/no-write-properties-through-references
+enum/no-write-properties enum/print_r enum/static-methods enum/traits-constants
+enum/traits-no-cases-method enum/traits enum/unit-cases enum/var_dump-nested
+enum/var_dump-reference
 '''.split()
 
 
@@ -330,6 +344,7 @@ if __name__ == '__main__':
     group.add_argument('--survey-dnf', dest='survey', action='store_const', const='type_declarations/dnf_types')
     group.add_argument('--survey-nullable', dest='survey', action='store_const', const='nullable_types')
     group.add_argument('--survey-constants', dest='survey', action='store_const', const='constants')
+    group.add_argument('--survey-enums', dest='survey', action='store_const', const='enum')
     group.add_argument('--survey-indirect', dest='survey', action='store_const', const='indirect_function_call')
     group.add_argument('--survey-variadic', dest='survey', action='store_const', const='variadic')
     group.add_argument('--survey-unions', dest='survey', action='store_const', const='type_declarations/union_types')

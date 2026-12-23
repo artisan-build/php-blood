@@ -55,6 +55,32 @@ def typed_references():
         try{$r=&$o->y;}catch(Error $e){echo $e->getMessage();}var_dump($o);''')
 
 
+def enums():
+    for strict, (kind, value), method, arg in product(
+            [0, 1], [('int', '1'), ('string', "'1'")], ['from', 'tryFrom'],
+            ['1', '1.5', "'1'", "'01'", "'bad'", 'true', 'false', 'null', '[]']):
+        diagnostics(f'enum {strict} {kind} {method}({arg})', f'''<?php declare(strict_types={strict});
+            enum E:{kind}{{case A={value};}}
+            try{{var_dump(E::{method}({arg}));}}catch(Throwable $e){{echo get_class($e),$e->getMessage();}}'''.encode())
+    compare_source('duplicate backing values survive listing but fail lookup', b'''<?php
+        enum E:int{case A=1; case B=1;}
+        $a=E::cases();var_dump($a[0]->value,$a[1]->value,$a[0] === $a[1]);
+        try{var_dump(E::A);}catch(Error $e){echo $e->getMessage();}
+        try{var_dump(E::tryFrom(1));}catch(Error $e){echo $e->getMessage();}
+        var_dump(E::cases()[1] === $a[1]);''')
+    compare_source('unit handles follow access, backed handles follow declaration', b'''<?php
+        enum U{case A;case B;} enum E:int{case A=1;case B=2;}
+        var_dump(spl_object_id(U::B),spl_object_id(U::A),spl_object_id(E::B),spl_object_id(E::A));
+        var_dump(enum_exists('u'),class_exists('E'),interface_exists('UnitEnum'),E::B===E::FROM(2));
+        $a=E::cases();unset($a[0]);var_dump(E::cases()[0]===constant('E::A'));
+        try{foreach(E::A as &$v){}}catch(Error $e){echo $e->getMessage();}''')
+    for body in ['enum E{case X=1;}', 'enum E:int{case X;}', 'enum E{public $x;}',
+                 'enum E{function __get($name){}}', 'enum E{function cases(){}}',
+                 'enum E implements UnitEnum{}', 'class E implements UnitEnum{}',
+                 'enum E{case X;case X;}', 'enum E{}class C extends E{}']:
+        diagnostics(body, ('<?php ' + body).encode(), 255)
+
+
 def class_constants():
     for hint, value in product(['int', 'float', 'int|string', '?array', 'true', 'mixed'],
                                ['1', '2.5', "'3'", 'false', 'true', 'null', '[1,2]']):
@@ -303,6 +329,7 @@ if __name__ == '__main__':
     magic()
     typed_references()
     class_constants()
+    enums()
     intersections()
     composition()
     dispatch()

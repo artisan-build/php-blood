@@ -195,6 +195,14 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
         if i != at && w[0] != "implements" && w[0] != "use" { continue }
         if w[2].is_empty() || (i == at && (w[2] == "stdClass" || !exception_type(w[2]).is_empty())) { continue }
         if w[0] == "implements" && std.text.eq_ignore_ascii_case(w[2], "Stringable") { continue }
+        if w[0] == "implements" && (std.text.eq_ignore_ascii_case(w[2], "UnitEnum") || std.text.eq_ignore_ascii_case(w[2], "BackedEnum")) {
+            let builtin = if std.text.eq_ignore_ascii_case(w[2], "UnitEnum") { "UnitEnum" } else { "BackedEnum" }
+            if kind == "interface" { continue }
+            if kind != "enum" { out.fatal = "Fatal error: Non-enum class $owner cannot implement interface $builtin" }
+            else if builtin == "BackedEnum" && code[at+1].words[2].is_empty() { out.fatal = "Fatal error: Non-backed enum $owner cannot implement interface BackedEnum" }
+            else { out.fatal = "Fatal error: Enum $owner cannot implement previously implemented interface $builtin" }
+            return
+        }
         if w[0] == "implements" && (kind == "abstract" || kind == "interface") && std.text.eq_ignore_ascii_case(w[2], "Traversable") { continue }
         let base = class_at(code, w[2])
         if base == code.len() {
@@ -204,7 +212,7 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
         }
         let other = code[base].words[3]
         if i == at && other == "final" { out.fatal = "Fatal error: Class $owner cannot extend final class ${w[2]}"; return }
-        if i == at && (other == "trait" || other == "interface") { out.fatal = "Fatal error: Class $owner cannot extend $other ${w[2]}"; return }
+        if i == at && (other == "trait" || other == "interface" || other == "enum") { out.fatal = "Fatal error: Class $owner cannot extend $other ${w[2]}"; return }
         if w[0] == "implements" && other != "interface" { out.fatal = "Fatal error: $owner cannot implement ${w[2]} - it is not an interface"; return }
         if w[0] == "use" && base >= at { out.unsupported = true; return }
     }

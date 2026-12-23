@@ -263,6 +263,14 @@ The [coercion tests](coercion_tests.py) exercise 12 declarations, 49 values, bot
 
 The [bitwise checks](coercion_tests.py) compare 22 values in both positions across five operators, plus 22 complements. They compare the raw output, including bytes that aren't valid UTF-8. A separate loop round-trips every byte through `chr` and `ord` both directly and via first-class callables.
 
+## PHP lists cases it refuses to look up
+
+Declare `enum E:int { case A=1; case B=1; }`. In PHP 8.5.7, `E::cases()` returns two distinct objects. Both report `1` as their value. Reading `E::A` throws a duplicate-value error. Even `E::tryFrom(1)` throws: the lookup table itself is invalid. After catching the error, `E::cases()` still returns the same objects.
+
+Zend [enumerates the constants directly](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_enum.c#L266-L288) and [checks for duplicates when building the lookup table](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_enum.c#L197-L264). Kin keeps the objects alive for the request and checks the backing values again on each lookup. This favors matching behavior over speed.
+
+`--survey-enums` matched 52 of 152 files under `Zend/tests/enum`. Kin failed 25, the harness excluded 69 for unsupported sections and the reference CLI disagreed with six literal expectations.
+
 ## What the selection hides
 
 The selected programs include 25 from the 95 files in `constants`. Another 25 failed, 39 needed unsupported sections and six disagreed with our CLI setup.

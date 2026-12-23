@@ -93,7 +93,11 @@ priv fn variable(s: str) -> u64 {
     (s.byte(0) - 'a').to_u64()
 }
 
-priv fn destination(mut h: Heap, path: str, removing: bool, mut out: Output) -> Option<Place> {
+@derive(Eq, Copy)
+priv enum WriteMode { Assign, Reference, Remove }
+
+priv fn destination(mut h: Heap, path: str, mode: WriteMode, mut out: Output) -> Option<Place> {
+    let removing = mode == WriteMode.Remove
     let parts = path.split("/")
     let slot = variable(parts[0])
     if slot >= h.vars.len() {
@@ -111,7 +115,7 @@ priv fn destination(mut h: Heap, path: str, removing: bool, mut out: Output) -> 
         if parts[i].starts_with(".") {
             let .Object(obj) = h.cells[parent].value else { out.unsupported = true; return .Some(p) }
             let name = property_name(h, parts[i][1..].clone(), mut out)
-            let .Some(field) = property_write(mut h, obj, name, removing, mut out) else { return .None }
+            let .Some(field) = property_write(mut h, obj, name, mode, mut out) else { return .None }
             p = field
             continue
         }
@@ -269,16 +273,16 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         return
     }
     if op == "ref" {
-        let .Some(src) = destination(mut h, words[2], false, mut out) else { assert !out.fatal.is_empty(); return }
+        let .Some(src) = destination(mut h, words[2], .Reference, mut out) else { assert !out.fatal.is_empty(); return }
         let target = lookup(h, src)
         take_reference(mut h, target, mut out)
         if !out.fatal.is_empty() { return }
-        let .Some(p) = destination(mut h, path, false, mut out) else { assert !out.fatal.is_empty(); return }
+        let .Some(p) = destination(mut h, path, .Reference, mut out) else { assert !out.fatal.is_empty(); return }
         bind_reference(mut h, p, target, mut out)
         return
     }
     if op == "unset" {
-        if destination(mut h, path, true, mut out) is .Some(p) {
+        if destination(mut h, path, .Remove, mut out) is .Some(p) {
             if p is .Item { table, index } && h.tables[table].handle != 0 && !h.tables[table].fields[index].owner.is_empty() {
                 let empty = create(mut h, .Undefined)
                 h.cells[empty].was_unset = true
@@ -387,6 +391,10 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         },
         "clone" => {
             let .Object(id) = read_value(h, words[2], mut out) else { out.unsupported = true; return }
+            if inherits(h.tables[id], "UnitEnum") {
+                out.fatal = "Error: Trying to clone an uncloneable object of class ${h.tables[id].lineage[0]}"
+                return
+            }
             clone_object(mut h, id)
         },
         "get_class" | "object_class" => {
@@ -429,7 +437,7 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
     }
     // Keep the RHS alive across writes that may separate its own array.
     retain(mut h, v)
-    let .Some(p) = destination(mut h, path, false, mut out) else {
+    let .Some(p) = destination(mut h, path, .Assign, mut out) else {
         drop_value(mut h, v)
         assert !out.fatal.is_empty()
         return
