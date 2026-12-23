@@ -1,6 +1,12 @@
 """Small reductions and controls kept outside the frozen denominators."""
 
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 from harness import check, parse_fixture
+from source_tests import survey
 
 
 def fixture_controls():
@@ -13,6 +19,21 @@ def fixture_controls():
                     b'--INI--\nzend.assertions=0', b'--SKIPIF--', b'--CLEAN--', b'--CREDITS--\n--CREDITS--']:
         if parse_fixture(title + section + b'\n' + body) is not None:
             raise SystemExit(f'Accepted unsupported PHPT section: {section!r}')
+
+
+def survey_controls():
+    with TemporaryDirectory(dir='.tools') as directory:
+        root = Path(directory)
+        cases = [('EXPECT', '42'), ('EXPECTF', '%d'), ('EXPECTREGEX', '[0-9]+'),
+                 ('EXPECTHEADERS', '42'), ('EXPECT', '43')]
+        for index, (kind, pattern) in enumerate(cases):
+            path = root / f'{index}.phpt'
+            path.write_bytes(f'--TEST--\nnumber\n--FILE--\n<?php echo 42;\n--{kind}--\n{pattern}'.encode())
+        output = StringIO()
+        with redirect_stdout(output):
+            status = survey(root)
+        if status != 1 or not output.getvalue().endswith('3 passed, 0 failed, 1 excluded, 1 disputed\n'):
+            raise SystemExit(output.getvalue())
 
 
 def regressions():
@@ -29,6 +50,7 @@ def regressions():
 
 if __name__ == '__main__':
     fixture_controls()
+    survey_controls()
     for name, ops in regressions():
         for mode in ['stderr', 'inline']:
             if check(name, ops, mode)[0] != 'pass':

@@ -1,10 +1,12 @@
 """Run selected upstream FILE sections unchanged. No vendored PHP fixtures."""
 
 import argparse
+from collections import Counter
 from itertools import product
 from pathlib import Path
 
-from harness import FLAGS, PHP, fixture_parts, run
+from formatted_tests import check_output
+from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
 add_005 div_001 bug73998 gh20714 gc/gc_004 gc/gc_007
@@ -513,29 +515,17 @@ def check_named():
 
 
 def survey(directory, pattern='*.phpt'):
-    passed = failed = excluded = disputed = 0
+    counts = Counter()
     for path in sorted(directory.rglob(pattern)):
-        name = path.relative_to(directory)
-        parts = fixture_parts(path)
-        if parts is None:
-            print('EXCLUDED', name, 'unsupported PHPT sections')
-            excluded += 1
-            continue
-        source, expected = parts
-        reference = run([PHP, *FLAGS, '-d', 'display_errors=stderr'], source)
-        if reference != (0, expected, b''):
-            print('DISPUTED', name, 'PHP CLI disagrees with literal EXPECT')
-            disputed += 1
-            continue
-        actual = run(['./php_blood', '--php'], source)
-        if actual != reference:
-            print('FAIL', name, actual)
-            failed += 1
-        else:
-            print('PASS', name)
-            passed += 1
+        parts = read_fixture(path)
+        result = check_output(*parts) if parts else 'excluded'
+        verdict = {'pass': 'PASS', 'excluded': 'EXCLUDED', 'disputed': 'DISPUTED',
+                   'unstable': 'DISPUTED'}.get(result, 'FAIL')
+        counts[verdict] += 1
+        print(verdict, path.relative_to(directory), parts[0].decode() if parts else 'sections', result)
+    passed, failed, excluded, disputed = (counts[key] for key in ('PASS', 'FAIL', 'EXCLUDED', 'DISPUTED'))
     print(f'{directory.name}: {passed} passed, {failed} failed, {excluded} excluded, {disputed} disputed')
-    return 1 if failed or disputed or not passed else 0
+    return 1 if failed or excluded or disputed or not passed else 0
 
 
 if __name__ == '__main__':
