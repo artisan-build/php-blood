@@ -90,8 +90,8 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
                 if by_ref { out.fatal = "Error: An iterator cannot be used with foreach by reference"; return done }
                 return iterator_call(mut h, code, pc, obj, if n == 0 { "rewind" } else { "next" }, mut out)
             }
-            if dormant(h.tables[obj]) { return start_lazy(mut h, code, pc, obj, mut out) }
             let real = real_instance(h, obj)
+            if dormant(h.tables[real]) { return start_lazy(mut h, code, pc, real, mut out) }
             h.tables[real].materialized = true
             real
         }
@@ -1410,6 +1410,17 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         } else if op == "invoke" && explicit_lazy(h, code, ins.words) {
             let .Object(id) = h.cells[h.vars[variable(ins.words[4])]].value else { return false }
             next = start_lazy(mut h, code, pc, id, mut out)
+        } else if op == "invoke" && reset_destructor(h, code, ins.words) {
+            let .Object(id) = h.cells[h.vars[variable(ins.words[4])]].value else { return false }
+            let root = if h.tables[id].proxy {
+                let instance = h.tables[id].reflected_object
+                h.tables[id].reflected_object = 0
+                h.tables[id].proxy = false
+                instance
+            } else { create(mut h, .Object(id)) }
+            let base = h.pending.len()
+            h.pending.push(root)
+            next = enter_destructor(mut h, code, pc, base, false, mut out)
         } else if op == "invoke" && reflection_invoker(h, ins.words, h.vars) != 0 {
             if h.frames.len() >= 256 { return false }
             next = invoke_reflector(mut h, code, pc, mut out)

@@ -54,60 +54,148 @@ priv fn clear_lazy(mut h: Heap, id: u64) {
 }
 
 priv fn real_instance(h: Heap, id: u64) -> u64 {
-    if h.tables[id].proxy && h.cells[h.tables[id].reflected_object].value is .Object(real) { return real }
-    id
+    let current = id
+    while h.tables[current].proxy && h.cells[h.tables[current].reflected_object].value is .Object(real) { current = real }
+    current
 }
 
 priv fn lazy_method(method: str) -> str {
     match method {
         "newlazyghost" => "newLazyGhost", "newlazyproxy" => "newLazyProxy",
+        "resetaslazyghost" => "resetAsLazyGhost", "resetaslazyproxy" => "resetAsLazyProxy",
         "getlazyinitializer" => "getLazyInitializer", "isuninitializedlazyobject" => "isUninitializedLazyObject",
         "marklazyobjectasinitialized" => "markLazyObjectAsInitialized", "initializelazyobject" => "initializeLazyObject",
         _ => "",
     }
 }
 
+// Run the old destructor before changing storage. Its frame retries the call
+// with finalized set, so a throw leaves the original fields intact.
+priv fn reset_destructor(h: Heap, code: Vec<Instruction>, w: Vec<str>) -> bool {
+    if w.len() != 6 && w.len() != 7 { return false }
+    if !std.text.eq_ignore_ascii_case(w[1], "resetAsLazyGhost") && !std.text.eq_ignore_ascii_case(w[1], "resetAsLazyProxy") { return false }
+    let .Object(r) = h.cells[h.vars[variable(w[3])]].value else { return false }
+    let kind = h.tables[r].lineage[0]
+    if kind != "ReflectionClass" && kind != "ReflectionObject" { return false }
+    let .Object(id) = h.cells[h.vars[variable(w[4])]].value else { return false }
+    let t = h.tables[id]
+    if t.finalized || t.lazy != 0 { return false }
+    if t.proxy {
+        let .Object(real) = h.cells[t.reflected_object].value else { return false }
+        if h.tables[real].owners != 1 || h.tables[real].destructor == 0 || h.tables[real].finalized { return false }
+    } else if t.destructor == 0 { return false }
+    if w.len() == 7 {
+        let flags = h.cells[h.vars[variable(w[6])]].value
+        if flags != Value.Int(0) && flags != Value.Int(8) && !(t.proxy && (flags == Value.Int(16) || flags == Value.Int(24))) { return false }
+    }
+    inherits(t, binary_text(detail(h, r, 0))) && callable_value(h, code, h.cells[h.vars[variable(w[5])]].value)
+}
+
+// PHP can keep the old property count after resetting a fully populated
+// property table. The header counts the slots, but the body omits them.
+priv fn visible_field_count(h: Heap, id: u64) -> u64 {
+    let t = h.tables[id]
+    if dormant(t) && h.tables[lazy_state(h, id)].materialized { return live_count(t).to_u64() }
+    let count: u64 = 0
+    for e in t.entries { if e.cell != 0 && h.cells[e.cell].value != Value.Undefined { count += 1 } }
+    count
+}
+
+priv fn defer_fields(mut h: Heap, code: Vec<Instruction>, id: u64, defaults: u64, owner: str, initializer: Value, proxy: bool, skip: bool) {
+    let state = allocate(mut h)
+    h.tables[state].internal_storage = true
+    let full = id != defaults && h.tables[id].materialized && visible_field_count(h, id) == h.tables[id].entries.len()
+    h.tables[state].materialized = full
+    let callback = create(mut h, initializer.clone())
+    append_dense(mut h, state, callback)
+    let class = h.tables[id].lineage[0].clone()
+    let at = class_at(code, class)
+    let final_class = at < code.len() && code[at].words[3] == "final"
+    let stored = false
+    for i in 0..h.tables[defaults].fields.len() {
+        let field = h.tables[id].fields[i]
+        let keep = field.hooks.virtual
+        if owner != class && reflected_field(h, code, owner, field.name).at == code.len() { keep = true }
+        if field.locked && detail(h, id, i) != Value.Undefined && (final_class || (reflected_field(h, code, class, field.name).flags & 32) != 0) { keep = true }
+        if keep { append_dense(mut h, state, 0); continue }
+        let value = detail(h, defaults, i)
+        let saved = create(mut h, move value)
+        append_dense(mut h, state, saved)
+        let empty = create(mut h, .Undefined)
+        bind(mut h, .Item { table: id, index: i }, empty)
+        release(mut h, empty)
+        stored = true
+    }
+    let cell = create(mut h, .Array(state))
+    if !stored { release(mut h, cell); constructed(mut h, code, id); return }
+    h.tables[id].lazy = cell
+    h.tables[id].proxy = proxy
+    h.tables[id].skip_serialization_init = skip
+}
+
 priv fn lazy_query(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, args: Vec<Value>, mut out: Output) -> Value {
     let call = "ReflectionClass::$label()"
-    if label.starts_with("new") {
-        if args.is_empty() { out.fatal = "ArgumentCountError: $call expects at least 1 argument, 0 given"; return .Null }
-        if args.len() > 2 { out.fatal = "ArgumentCountError: $call expects at most 2 arguments, ${args.len()} given"; return .Null }
-        let proxy = label == "newLazyProxy"
-        if !callable_value(h, code, args[0]) {
+    let reset = label.starts_with("reset")
+    if label.starts_with("new") || reset {
+        let offset: u64 = if reset { 1 } else { 0 }
+        if args.len() <= offset {
+            let need = if reset { "2 arguments" } else { "1 argument" }
+            out.fatal = "ArgumentCountError: $call expects at least $need, ${args.len()} given"
+            return .Null
+        }
+        if args.len() > offset+2 { out.fatal = "ArgumentCountError: $call expects at most ${offset+2} arguments, ${args.len()} given"; return .Null }
+        if reset && !(args[0] is .Object(obj) && inherits(h.tables[obj], owner)) {
+            out.fatal = "TypeError: $call: Argument #1 ($$object) must be of type $owner, ${given_type(h, args[0])} given"
+            return .Null
+        }
+        let proxy = label.ends_with("Proxy")
+        if !callable_value(h, code, args[offset]) {
             let arg = if proxy { "factory" } else { "initializer" }
-            out.fatal = "TypeError: $call: Argument #1 ($$$arg) must be a valid callback, ${callback_reason(h, args[0])}"
+            out.fatal = "TypeError: $call: Argument #${offset+1} ($$$arg) must be a valid callback, ${callback_reason(h, args[offset])}"
             return .Null
         }
-        let skip = args.len() == 2 && args[1] == Value.Int(8)
-        if args.len() == 2 && !skip && args[1] != Value.Int(0) {
-            out.fatal = "ReflectionException: $call: Argument #2 ($$options) contains invalid flags"
+        let flags = if args.len() == offset+2 { declared_value(mut h, args[offset+1], "int", h.strict, mut out) } else { Value.Int(0) }
+        let .Int(options) = flags else {
+            out.fatal = "TypeError: $call: Argument #${offset+2} ($$options) must be of type int, ${given_type(h, args[offset+1])} given"
             return .Null
         }
+        let skip = (options & 8) != 0
+        if (options & 24) != options {
+            out.fatal = "ReflectionException: $call: Argument #${offset+2} ($$options) contains invalid flags"
+            return .Null
+        }
+        if !reset && (options & 16) != 0 { out.fatal = "ReflectionException: $call: Argument #2 ($$options) does not accept ReflectionClass::SKIP_DESTRUCTOR"; return .Null }
         if !internal_type(owner).is_empty() && owner != "stdClass" {
             out.fatal = "Error: Cannot make instance of internal class lazy: $owner is internal"
             return .Null
         }
-        let value = instantiate(mut h, code, owner, mut out)
-        if value is .Object(id) && out.fatal.is_empty() && h.raised == 0 {
-            let stored = for field in h.tables[id].fields { if !field.hooks.virtual { break true } } else { false }
-            if stored {
-                let state = allocate(mut h)
-                h.tables[state].internal_storage = true
-                let callback = create(mut h, args[0].clone())
-                append_dense(mut h, state, callback)
-                for i in 0..h.tables[id].fields.len() {
-                    if h.tables[id].fields[i].hooks.virtual { append_dense(mut h, state, 0); continue }
-                    let value = detail(h, id, i)
-                    let field = create(mut h, move value)
-                    append_dense(mut h, state, field)
-                    set_detail(mut h, id, i, .Undefined)
-                }
-                let cell = create(mut h, .Array(state))
-                h.tables[id].lazy = cell
-                h.tables[id].proxy = proxy
-                h.tables[id].skip_serialization_init = skip
-            } else { constructed(mut h, code, id) }
+        if reset && args[0] is .Object(id) {
+            if h.tables[id].initializing { out.fatal = "Error: Can not reset an object while it is being initialized"; return .Null }
+            if dormant(h.tables[id]) { out.fatal = "ReflectionException: Object is already lazy"; return .Null }
+            if h.tables[id].destructor != 0 && !h.tables[id].finalized && (options & 16) == 0 { out.unsupported = true; return .Null }
+            let class = h.tables[id].lineage[0].clone()
+            if !internal_type(class).is_empty() && class != "stdClass" { out.unsupported = true; return .Null }
+            let old = h.tables[id].reflected_object
+            h.tables[id].reflected_object = 0
+            h.tables[id].proxy = false
+            release(mut h, old)
+            let .Object(defaults) = instantiate(mut h, code, class, mut out) else { return .Null }
+            let root = create(mut h, .Object(defaults))
+            let count = h.tables[defaults].fields.len()
+            h.tables[id].destructor = 0
+            h.tables[id].finalized = false
+            for i in count..h.tables[id].entries.len() {
+                let index = h.tables[id].entries.len()-1-(i-count)
+                bind(mut h, .Item { table: id, index }, 0)
+            }
+            h.tables[id].entries.truncate(count)
+            h.tables[id].fields.truncate(count)
+            defer_fields(mut h, code, id, defaults, owner, args[1], proxy, skip)
+            release(mut h, root)
+            return .Null
         }
+        let value = instantiate(mut h, code, owner, mut out)
+        if value is .Object(id) && out.fatal.is_empty() && h.raised == 0 { defer_fields(mut h, code, id, id, owner, args[0], proxy, skip) }
         return move value
     }
     if args.len() != 1 { out.fatal = "ArgumentCountError: $call expects exactly 1 argument, ${args.len()} given"; return .Null }
