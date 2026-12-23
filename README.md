@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,713 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,720 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,138 Zend programs, 226 standard extension tests (149 array, 62 string, four object, eleven general functions) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 575 [selected Zend programs](formatted_cases.txt), 55 standard extension tests and five SPL tests with `--EXPECTF--`. Only PHP gets to use the placeholders. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
+* [Literal tests](source_tests.py) compare 1,140 Zend programs, 226 standard extension tests (149 array, 62 string, four object, eleven general functions) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 580 [selected Zend programs](formatted_cases.txt), 55 standard extension tests and five SPL tests with `--EXPECTF--`. Only PHP gets to use the placeholders. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. Only three-section files qualify. The formatted runner excludes raw PCRE and multiline wildcards. It does not execute setup, skip or cleanup sections.
 
@@ -325,6 +325,8 @@ Each [array](arrays.blood) has an internal pointer independent of `foreach`. `ke
 [Heredoc and nowdoc](heredoc.blood) use the closing marker to strip indentation. Heredocs interpolate variables and decode escapes. Nowdocs preserve both literally. The tests cover LF and CRLF, ASCII labels, indentation errors and unterminated strings. Nested documents and complex interpolation remain unsupported.
 
 [Numeric literals](numbers.blood) support binary, octal (both `077` and `0o77`), decimal and hexadecimal integers, decimal fractions and exponents, and underscores between digits. The scanner treats `09` as invalid octal but `09e0` as decimal. Diagnostics for malformed prefixes and separators depend on context and remain partial.
+
+When a function takes a reference, passing a [method that returns a reference](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug39944.phpt) lets it edit the original property. A value-returning user function supplies a detached copy with a notice. Calling through `call_user_func` instead passes values and warns, even for variables that already have aliases.
 
 Dynamic calls support user functions and selected forms of `call_user_func`, `strlen`, `count`, `strtolower` and `strtoupper`. A null receiver in a `?->` chain skips argument evaluation. Direct [closure dumps](closure_debug.blood) show parameters, captures, receivers and static locals. `is_callable` accepts `callable_name: $name` for closures and strings. Reflection, nested debug views, most internal callbacks, binding restrictions and invalid argument diagnostics remain incomplete.
 

@@ -153,6 +153,16 @@ if __name__ == '__main__':
     compare_source('reference argument and returned alias', b'''<?php
         function bump(&$n){$n++;} $inc=bump(...); $x=2; $inc($x);
         $f=function &() use (&$x){return $x;}; $alias=&$f(); $alias++; echo $x;''', b'4')
+    compare_source('forward a live return to direct, named and dynamic arguments', b'''<?php
+        class Box{public int $n=1;function &get(){return $this->n;}function bump(&$n){$n++;}}
+        function change(&$arg){$arg+=3;} function value($x){$x=0;}
+        $b=new Box;$get=$b->get(...);$inc=$b->bump(...);$copy=value(...);
+        change($b->get());$inc($get());$b->bump(n:$get());$copy($b->get());echo $b->n;''', b'6')
+    diagnostics('value returns receive a notice and a detached argument', b'''<?php
+        function change(&$n){echo ++$n;} function get(){return 2;}
+        $f=change(...);change(get());$f(get());change(n:get());''')
+    compare_source('dynamic count argument updates its caller', b'''<?php
+        $f=str_replace(...);var_dump($f('a','b','aba',$count),$count);''')
     compare_source('rebind private scope and shared state', b'''<?php
         class A {function __construct(private $n){}}
         $x=1; $f=function($i)use(&$x){$x++;return $this->n+$i+$x;};

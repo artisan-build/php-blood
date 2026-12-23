@@ -625,6 +625,17 @@ test "export releases earlier getter results when the next getter throws" {
     }
 }
 
+test "forward a typed method result into a reference parameter" {
+    let code = compile_php("<?php class A{public int $$n=4;function &get(){return $$this->n;} function inc(&$$i){$$i++;}} $$a=new A; $$a->inc($$a->get()); echo $$a->n;")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "capturing a debug view releases temporary objects" {
     let code = compile_php("<?php class X{function __debugInfo(){return [new stdClass,$$this];}} $$s=print_r(new X,true); if(str_contains($$s,'*RECURSION*')) echo 5;")?
     provide { Allocator, LibMath } {
