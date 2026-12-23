@@ -165,9 +165,17 @@ priv fn lazy_query(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, 
             return .Null
         }
         if !reset && (options & 16) != 0 { out.fatal = "ReflectionException: $call: Argument #2 ($$options) does not accept ReflectionClass::SKIP_DESTRUCTOR"; return .Null }
-        if !internal_type(owner).is_empty() && owner != "stdClass" {
-            out.fatal = "Error: Cannot make instance of internal class lazy: $owner is internal"
-            return .Null
+        let ancestor = owner.clone()
+        for _ in code {
+            if ancestor.is_empty() { break }
+            let internal = internal_type(ancestor)
+            if !internal.is_empty() {
+                if internal == "stdClass" { break }
+                let reason = if ancestor == owner { "is internal" } else { "inherits internal class $internal" }
+                out.fatal = "Error: Cannot make instance of internal class lazy: $owner $reason"
+                return .Null
+            }
+            ancestor = unalias(h, parent_name(code, ancestor))
         }
         if reset && args[0] is .Object(id) {
             if h.tables[id].initializing { out.fatal = "Error: Can not reset an object while it is being initialized"; return .Null }
