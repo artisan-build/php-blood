@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,255 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,259 selected programs in two groups. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 1,358 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 20 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 897 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, seven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 901 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, seven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
@@ -544,7 +544,7 @@ PHP rejects writes through `?->` before execution, even inside `if (false)`. Pas
 
 [`var_export`](export.blood) prints or returns PHP source for scalars, arrays, objects and enum cases. It runs getters on the outer object and warns on recursive references. Nested getters remain unsupported. The export limit is 1 MiB and 256 levels. An export can contain two identical keys when a parent and child each declare a private property with the same name.
 
-[`json_encode`](json.blood) covers scalars, arrays, stored public properties, enum cases, UTF-8 handling, numeric strings and pretty printing. `JSON_THROW_ON_ERROR` leaves `json_last_error()` unchanged even on success. `JSON_PARTIAL_OUTPUT_ON_ERROR` takes priority and updates the error instead. A `JsonSerializable` callback can return `$this` to select public fields, but `[$this]` causes recursion. Property hooks and custom serialization through `array_map` remain outside this slice.
+[`json_encode`](json.blood) covers scalars, arrays, public properties, enum cases, UTF-8 handling, numeric strings and pretty printing. `JSON_THROW_ON_ERROR` leaves `json_last_error()` unchanged even on success. `JSON_PARTIAL_OUTPUT_ON_ERROR` takes priority and updates the error instead. A `JsonSerializable` callback can return `$this` to select public fields, but `[$this]` causes recursion. Direct calls run nested property getters. JSON, `get_object_vars` and `var_export` show an uninitialized backed setter as `null`, while an array cast skips it. Custom serialization and getters through `array_map` remain unsupported.
 
 [`json_decode` and `json_validate`](json_reader.blood) share a parser bounded to 1 MiB and 256 nested containers. Validation skips object construction. A key beginning with `\u0000` passes validation and works in an associative array, but decoding it as a `stdClass` property fails. Kin checks 66 [JSON extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/json/tests).
 

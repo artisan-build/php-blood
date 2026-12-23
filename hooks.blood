@@ -36,9 +36,18 @@ priv fn hook_sites(code: Vec<Instruction>, owner: str, name: str, metadata: bool
     hooks
 }
 
+priv fn active_accessor(frame: Frame) -> Option<u64> {
+    if frame.resume is .Accessor(slot) { return .Some(slot) }
+    if frame.resume is .Json { dst: _, inputs: _, state } {
+        let cursor = state.path[state.path.len()-1]
+        if !cursor.custom { return .Some(cursor.index-1) }
+    }
+    .None
+}
+
 priv fn in_hook(h: Heap, id: u64, index: u64) -> bool {
     if h.frames.is_empty() { return false }
-    let .Accessor(slot) = h.frames[h.frames.len()-1].resume else { return false }
+    let .Some(slot) = active_accessor(h.frames[h.frames.len()-1]) else { return false }
     slot == index && h.cells[h.vars[receiver_slot()]].value == Value.Object(id)
 }
 
@@ -94,7 +103,7 @@ priv fn call_parent_hook(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let call = code[pc]
     let name = call.words[1]
     let .Object(id) = h.cells[h.vars[receiver_slot()]].value else { out.unsupported = true; return pc }
-    let .Accessor(_) = h.frames[h.frames.len()-1].resume else { out.unsupported = true; return pc }
+    let .Some(_) = active_accessor(h.frames[h.frames.len()-1]) else { out.unsupported = true; return pc }
     let op = code[h.frames[h.frames.len()-1].target].words[1].split("::")[2].clone()
     let parent = parent_name(code, scope_of(h))
     if parent.is_empty() { out.fatal = "Error: Cannot use \"parent\" when current class scope has no parent"; return pc+1 }

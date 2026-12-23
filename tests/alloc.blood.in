@@ -25,6 +25,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath, Entropy } {
     audit(h)
 }
 
+test "JSON releases nested property hook results" {
+    let code = compile_php("<?php class C{public $$x=4{get=>$$this->x+1;}}$$json=json_encode([new C]);echo json_decode($$json)[0]->x;")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "JSON callbacks release nested return values and unwind pinned receivers" {
     let code = compile_php("<?php class C implements JsonSerializable{public $$i=0;function jsonSerialize():mixed{if($$this->i++){throw new Exception('stop',5);}return [$$this];}}$$c=new C;try{json_encode([$$c,$$c],512);}catch(Exception $$e){echo $$e->getCode();}")?
     provide { Allocator, LibMath, Entropy } {

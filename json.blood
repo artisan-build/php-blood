@@ -92,7 +92,7 @@ priv fn json_item(h: Heap, value: Value, plain: bool, mut state: JsonWriter, mut
     let object = value is .Object(_)
     let t = h.tables[id]
     if json_active(state, id) { state.error = 6; state.text.push_str("null"); return }
-    if object && !plain && inherits(t, "JsonSerializable") {
+    if object {
         for frame in h.frames {
             if frame.resume is .Json { dst: _, inputs: _, state: outer } && json_active(outer, id) {
                 state.error = 6
@@ -100,6 +100,8 @@ priv fn json_item(h: Heap, value: Value, plain: bool, mut state: JsonWriter, mut
                 return
             }
         }
+    }
+    if object && !plain && inherits(t, "JsonSerializable") {
         state.path.push(JsonCursor { table: id, index: 0, list: false, first: true, custom: true, pinned: false })
         state.hook = .Some(id)
         return
@@ -137,8 +139,11 @@ priv fn json_more(h: Heap, mut state: JsonWriter, mut out: Output) {
         }
         state.path[at].index += 1
         let e = t.entries[i]
-        if e.cell == 0 || h.cells[e.cell].value == Value.Undefined { continue }
+        if e.cell == 0 { continue }
         if t.handle != 0 && (i >= t.fields.len() || t.fields[i].access != "public" || t.fields[i].name.starts_with("\0")) { continue }
+        let getter = t.handle != 0 && t.fields[i].hooks.read != 0 && !in_hook(h, cursor.table, i)
+        let missing = h.cells[e.cell].value == Value.Undefined
+        if missing && !getter && (t.handle == 0 || !backed_setter(t.fields[i])) { continue }
         if !cursor.first { state.text.push_byte(',') }
         state.path[at].first = false
         if pretty { state.text.push_byte(10); state.text.push_str(std.text.repeat("    ", state.level)) }
@@ -147,7 +152,10 @@ priv fn json_more(h: Heap, mut state: JsonWriter, mut out: Output) {
             else if e.key is .Binary(bytes) { json_string(mut state, bytes, true) }
             state.text.push_str(if pretty { ": " } else { ":" })
         }
-        if state.error == 0 || state.error == 7 || partial { json_item(h, h.cells[e.cell].value, false, mut state, mut out) }
+        if state.error != 0 && state.error != 7 && !partial { return }
+        if getter { state.hook = .Some(cursor.table); return }
+        if missing { state.text.push_str("null"); continue }
+        json_item(h, h.cells[e.cell].value, false, mut state, mut out)
     }
 }
 
@@ -191,14 +199,15 @@ priv fn json_call(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, move i
         state.hook = .None
         // Returning this exact object selects its public fields. A reference
         // inside the returned value still counts as recursion.
-        let plain = h.cells[result].value == Value.Object(id)
+        let plain = state.path[state.path.len()-1].custom && h.cells[result].value == Value.Object(id)
         if plain { state.path.truncate(state.path.len()-1) }
         json_item(h, h.cells[result].value, plain, mut state, mut out)
         json_more(h, mut state, mut out)
     }
     if state.hook is .Some(id) {
         let name = h.tables[id].lineage[0].clone()
-        let target = implementation(code, name, "jsonSerialize")
+        let cursor = state.path[state.path.len()-1]
+        let target = if cursor.custom { implementation(code, name, "jsonSerialize") } else { h.tables[id].fields[cursor.index-1].hooks.read }
         if target == code.len() { out.unsupported = true; return pc+1 }
         let roots = if result == 0 {
             let storage = allocate(mut h)
