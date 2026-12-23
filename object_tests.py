@@ -7,6 +7,12 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('class attributes defer constructor and constant resolution', b'''<?php
+        #[Attribute] class Tag {function __construct(){echo 'called';}}
+        #[Tag(MISSING), Tag(value: Unknown::X), MissingTag] class A {}
+        echo (new A) instanceof A;''', b'1')
+    diagnostics('anonymous class checks internal attribute targets', b'''<?php
+        $x = new #[NoDiscard] class {};''', 255)
     for target in ['$o->missing', 'A::missing', '$bound', '$static']:
         diagnostics('magic argument keys '+target, ('''<?php
             class A {
