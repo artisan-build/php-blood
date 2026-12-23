@@ -26,6 +26,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if op == "get_html_translation_table" { return 0 }
     if class_probe(op) { return 1 }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" { return 1 }
     if op == "constant" || op == "defined" { return 1 }
@@ -72,6 +73,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "base64_decode" => ["string", "strict"],
         "htmlspecialchars_decode" => ["string", "flags"],
         "html_entity_decode" => ["string", "flags", "encoding"],
+        "get_html_translation_table" => ["table", "flags", "encoding"],
         "htmlspecialchars" | "htmlentities" => ["string", "flags", "encoding", "double_encode"],
         "base64_encode" | "rawurlencode" | "urlencode" | "rawurldecode" | "urldecode" => ["string"],
         "strrev" | "lcfirst" | "ucfirst" | "str_rot13" => ["string"],
@@ -297,6 +299,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let label = labels[i]
         let parameter = "#${i+1} ($$$label)"
         if args[i] == Value.Undefined {
+            if op == "get_html_translation_table" && i == 0 { args[i] = .Int(0); continue }
             if html_codec(op) && i > 0 {
                 args[i] = if i == 1 { Value.Int(11) } else { Value.Null }
                 continue
@@ -333,7 +336,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let hint = match label {
             "class" | "trait" | "enum" | "interface" => "string",
             "filename" => "string", "context" => "?resource",
-            "encoding" => "?string",
+            "table" => "int", "encoding" => if op == "get_html_translation_table" { "string" } else { "?string" },
             "resource" => "resource",
             "constant_name" | "name" => "string",
             "version1" | "version2" => "string", "operator" => "?string",
@@ -384,7 +387,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         if op == "class_exists" { return .Bool(kind == "class" || kind == "enum" || kind == "abstract" || kind == "final") }
         return .Bool(op == "${kind}_exists")
     }
-    if html_codec(op) { return html_bytes(op, args, mut out) }
+    if html_codec(op) { return html_bytes(mut h, op, args, mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }
     if op == "file_get_contents" { return inline_data(args, mut out) }
     if op == "define" { return register_constant(mut h, binary_text(args[0]), args[1], false, [], mut out) }
