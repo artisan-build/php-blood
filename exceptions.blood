@@ -153,6 +153,8 @@ priv fn exception_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
                 v = declared_value(mut h, v, kind, strict, mut out)
                 if v == Value.Undefined { out.unsupported = true; return true }
             }
+            // Supplying a filename resets the line unless the next argument overrides it.
+            if index == 4 { set_detail(mut h, id, 3, .Int(0)) }
             set_detail(mut h, id, index, move v)
         }
         out.fatal = ""
@@ -352,12 +354,24 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
             return pc
         }
     }
-    if detail(h, id, 3) is .Int(line) && line >= 0 { out.line = line.to_u64() }
-    out.file = binary_text(detail(h, id, 4))
-    out.uncaught = exception_text(h, id)
-    out.fatal = h.tables[id].lineage[0].clone()
     let root = h.raised
     h.raised = 0
+    let owner = h.tables[id].lineage[0].clone()
+    let target = implementation(code, owner, "__toString")
+    let next = if target == code.len() {
+        uncaught_error(h, id, exception_text(h, id), mut out)
+        code.len()
+    } else { hook_frame(mut h, code, code.len(), target, thrown, owner, .Uncaught, [], mut out) }
     release(mut h, root)
-    code.len()
+    next
+}
+
+// The final diagnostic uses a C filename and an unsigned 32-bit line.
+// The exception string above it retains the original property values.
+priv fn uncaught_error(h: Heap, id: u64, description: str, mut out: Output) {
+    if detail(h, id, 3) is .Int(line) { out.line = (line & 4294967295).to_u64() }
+    let file = binary_text(detail(h, id, 4))
+    out.file = if file.is_empty() { "Unknown" } else { display_class(file) }
+    out.uncaught = "Uncaught $description"
+    out.fatal = h.tables[id].lineage[0].clone()
 }

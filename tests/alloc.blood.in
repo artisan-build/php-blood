@@ -20,6 +20,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     audit(h)
 }
 
+test "uncaught exception holds its receiver through a reference return" {
+    let code = compile_php("<?php class E extends Exception {private $$s='done';function &__toString():string{echo 5;return $$this->s;}}throw new E;")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "nested restoration pins payloads and cancels pending hooks on throw" {
     let code = compile_php("<?php class A{public $$n;function __unserialize(array $$d){$$this->n=$$d[0];}} class B{function __wakeup(){throw new Exception;}} $$a=unserialize('O:1:\"A\":1:{i:0;i:5;}');try{unserialize('a:2:{i:0;O:1:\"B\":0:{}i:1;O:1:\"A\":1:{i:0;i:2;}}');}catch(Exception $$e){echo $$a->n;}")?
     provide { Allocator, LibMath } {
