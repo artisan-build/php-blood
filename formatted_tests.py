@@ -101,7 +101,9 @@ if __name__ == '__main__':
         raise SystemExit(1)
     if not directory:
         extensions = {
-            'reflection': ['ReflectionClass_getParentClass'],
+            'reflection': ['ReflectionClass_getParentClass', 'ReflectionClass_getConstant_basic',
+                           'ReflectionClass_getConstant_error', 'ReflectionClass_getConstants_filter',
+                           'ReflectionClass_getReflectionConstants_filter', 'ReflectionClassConstant_isDeprecated_userland'],
             'standard': ['array/array_count_values2', 'array/array_flip', 'array/array_flip_variation2',
                          'array/min_variation1', 'array/min_variation2', 'array/max_variation1', 'array/max_variation2',
                          'array/array_unique_variation8',

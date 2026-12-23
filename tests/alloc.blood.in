@@ -25,6 +25,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     audit(h)
 }
 
+test "failed constant resolution releases partially populated reflection results" {
+    let code = compile_php("<?php class A{const Good=[5];const Bad=UNKNOWN;} $$r=new ReflectionClass('A');try{$$r->getConstants();}catch(Error $$e){} try{$$r->getConstant('Good');}catch(Error $$e){} echo $$r->getReflectionConstant('Good')->getValue()[0];")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "a reflected parent and a missing name release their object graphs" {
     let code = compile_php("<?php class Alpha{} class Child extends Alpha{} try{new ReflectionClass('Unknown');}catch(ReflectionException $$e){} $$r=new ReflectionClass(new Child);echo strlen($$r->getParentClass()->getName());")?
     provide { Allocator, LibMath } {

@@ -1,0 +1,118 @@
+namespace php_blood
+
+priv struct ReflectedConstant { owner: str, name: str, at: u64, flags: i64 }
+
+priv fn constant_members(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<ReflectedConstant> {
+    let members: Vec<ReflectedConstant> = []
+    let names: Vec<str> = []
+    let builtins: Vec<str> = match owner {
+        "ReflectionClass" => ["IS_IMPLICIT_ABSTRACT", "IS_EXPLICIT_ABSTRACT", "IS_FINAL", "IS_READONLY", "SKIP_INITIALIZATION_ON_SERIALIZE", "SKIP_DESTRUCTOR"],
+        "ReflectionClassConstant" => ["IS_PUBLIC", "IS_PROTECTED", "IS_PRIVATE", "IS_FINAL"],
+        _ => if spl_array(owner) { ["STD_PROP_LIST", "ARRAY_AS_PROPS"] } else { [] },
+    }
+    for key in builtins { members.push(ReflectedConstant { owner: owner.clone(), name: key.clone(), at: code.len(), flags: 1 }) }
+    // Trait constants are already flattened. Visit the entire parent chain
+    // before adding interface constants, even for a directly implemented one.
+    let ancestors = bases(code, owner, h.aliases)
+    for interfaces in [false, true] {
+        for base in ancestors {
+            let kind = code[base].words[3]
+            if (kind == "interface") != interfaces || (kind == "trait" && base != ancestors[0]) { continue }
+            for at in class_members(code, base, code[base].target) {
+                let w = code[at].words
+                if w[0] != "constant" || names.contains(w[2]) || (base != ancestors[0] && w[4] == "private") { continue }
+                names.push(w[2].clone())
+                let flags: i64 = match w[4] { "private" => 4, "protected" => 2, _ => 1 }
+                if w[6] == "final" { flags += 32 }
+                members.push(ReflectedConstant { owner: w[1].clone(), name: w[2].clone(), at, flags })
+            }
+        }
+    }
+    members
+}
+
+priv fn reflected_value(mut h: Heap, code: Vec<Instruction>, member: ReflectedConstant, mut out: Output) -> Value {
+    if member.at == code.len() { return internal_constant(member.owner, member.name) }
+    let active: Vec<str> = []
+    read_class_constant(mut h, code, member.at, true, mut active, mut out)
+}
+
+priv fn constant_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name: str, method: str, mut out: Output) -> Value {
+    for member in constant_members(h, code, owner) {
+        if member.name != name { continue }
+        let user = member.at < code.len()
+        return match method {
+            "getname" => .Binary(std.bytes.of_str(name)),
+            "getdeclaringclass" => class_reflector(mut h, .Binary(std.bytes.of_str(owner))),
+            "getvalue" => reflected_value(mut h, code, member, mut out),
+            "getmodifiers" => .Int(member.flags),
+            "ispublic" => .Bool((member.flags & 1) != 0),
+            "isprotected" => .Bool((member.flags & 2) != 0),
+            "isprivate" => .Bool((member.flags & 4) != 0),
+            "isfinal" => .Bool((member.flags & 32) != 0),
+            "isenumcase" => .Bool(user && code[member.at].words[6] == "case"),
+            "isdeprecated" => .Bool(user && !code[member.at].words[8].is_empty()),
+            "hastype" => .Bool(!user || !code[member.at].words[5].is_empty()),
+            _ => { out.unsupported = true; .Null },
+        }
+    }
+    out.unsupported = true
+    .Null
+}
+
+priv fn reflected_constants(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, mut args: Vec<Value>, mut out: Output) -> Value {
+    let many = label.ends_with("s")
+    let metadata = label.starts_with("getReflection")
+    if args.len() > 1 || (!many && args.is_empty()) {
+        let bound = if many { "at most" } else { "exactly" }
+        out.fatal = "ArgumentCountError: ReflectionClass::$label() expects $bound 1 argument, ${args.len()} given"
+        return .Null
+    }
+    let mask: i64 = -1
+    let key = ""
+    if !args.is_empty() && !(many && args[0] == Value.Null) {
+        let hint = if many { "int" } else { "string" }
+        let value = if args[0] == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: ReflectionClass::$label(): Passing null to parameter #1 ($$name) of type string is deprecated")
+            Value.Binary([])
+        } else { declared_value(mut h, args[0], hint, h.strict, mut out) }
+        if value == Value.Undefined {
+            let expected = if many { "($$filter) must be of type ?int" } else { "($$name) must be of type string" }
+            out.fatal = "TypeError: ReflectionClass::$label(): Argument #1 $expected, ${given_type(h, args[0])} given"
+            return .Null
+        }
+        if value is .Int(n) { mask = n } else { key = binary_text(value) }
+        args[0] = move value
+    }
+    let result = if many { allocate(mut h) } else { 0 }
+    let found = Value.Undefined
+    for member in constant_members(h, code, owner) {
+        let selected = if many { (mask & member.flags) != 0 } else { member.name == key }
+        if label == "hasConstant" {
+            if selected { return .Bool(true) }
+            continue
+        }
+        // Value queries resolve even unselected initializers. Metadata queries
+        // leave them untouched until getValue() on the individual reflector.
+        if metadata && !selected { continue }
+        let value = if metadata { reflector(mut h, "ReflectionClassConstant", .Binary(std.bytes.of_str(member.name)), member.owner) }
+            else { reflected_value(mut h, code, member, mut out) }
+        if !out.fatal.is_empty() || out.unsupported || h.raised != 0 {
+            // A later initializer can fail after we already built an array.
+            let partial = if many { Value.Array(result) } else { move found }
+            if partial is .Array(_) { let cell = create(mut h, move partial); release(mut h, cell) }
+            return .Null
+        }
+        if !selected {
+            if value is .Array(_) { let cell = create(mut h, move value); release(mut h, cell) }
+        } else if !many { found = move value }
+        else if metadata { let cell = create(mut h, move value); append_dense(mut h, result, cell) }
+        else { debug_item(mut h, result, member.name, move value) }
+    }
+    if many { return .Array(result) }
+    if found != Value.Undefined { return found }
+    if label == "getConstant" && out.fatal.is_empty() && h.raised == 0 {
+        diagnose(mut out, "Deprecated: ReflectionClass::getConstant() for a non-existent constant is deprecated, use ReflectionClass::hasConstant() to check if the constant exists")
+    }
+    .Bool(false)
+}
