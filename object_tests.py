@@ -1168,6 +1168,11 @@ if __name__ == '__main__':
         namespace { $r=new ReflectionConstant('\\mixedcase\\Key');
             var_dump($r->name,$r->getName(),$r->getValue(),$r->getAttributes()[0]->getTarget());
             $r->__construct('true');var_dump($r->name,$r->getName(),$r->getValue(),$r->getAttributes()); }''')
+    compare_source('E_STRICT keeps named arguments in a different order than its readonly fields', b'''<?php
+        $r=new ReflectionConstant('E_STRICT');$a=$r->getAttributes('Deprecated')[0];
+        var_dump($r->isDeprecated(),$r->getValue(),$a->getTarget(),$a->getArguments(),$a->newInstance());
+        #[NoDiscard(42)] function f(){return 1;}
+        var_dump((new ReflectionFunction('f'))->getAttributes()[0]->newInstance());''')
     compare_source('attribute construction uses the declaration line and named arguments', b'''<?php
         #[Attribute] class Tag{function __construct(public int $x,public $y=4){var_dump(debug_backtrace(2));}}
         #[Tag(y:9,x:'2')] class A{}

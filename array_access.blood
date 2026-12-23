@@ -100,6 +100,12 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
             write_slot(mut h, w[2], .Null, mut out)
         } else {
             execute(mut h, ["copy", w[2].clone(), w[1].clone()], mut out)
+            // A chained call retains the selected receiver, not the temporary
+            // array or its other elements, through argument evaluation.
+            if parts[0].starts_with("@") && w.len() == 3 && pc+1 < code.len() {
+                let next = code[pc+1].words
+                if next[0] == "invoke" && next[3] == w[2] { bind(mut h, .Var(variable(parts[0])), 0) }
+            }
         }
     } else if w[0] == "isset" {
         let valid = is_set(h, w[1], mut out)
