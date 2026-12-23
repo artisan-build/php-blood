@@ -9,7 +9,7 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
-named_params/gh17216
+named_params/gh17216 named_params/bug80096
 named_params/internal class_exists_basic interface_exists_basic
 list/list_keyed_ArrayAccess list/list_keyed_non_literals
 constants/dynamic_class_const_fetch_cache_slot constants/dynamic_class_const_fetch_const_expr
@@ -677,6 +677,9 @@ if __name__ == '__main__':
     standard = root.parents[1] / 'ext/standard/tests'
     cases = '''
         url/base64_encode_basic_002
+        strings/htmlspecialchars strings/htmlspecialchars_basic
+        strings/htmlspecialchars_decode_variation3 strings/htmlspecialchars_decode_variation7
+        strings/html_entity_decode1 strings/html_entity_decode_html4
         math/intdiv math/floorceil math/log math/fdiv math/fpow
         general_functions/is_callable_abstract_method general_functions/is_callable_anon
         general_functions/settype_typed_property general_functions/gettype_settype_error
