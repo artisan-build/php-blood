@@ -1,0 +1,144 @@
+namespace php_blood
+
+priv fn url_codec(op: str) -> bool {
+    op == "urlencode" || op == "urldecode" || op == "rawurlencode" || op == "rawurldecode" || op == "base64_encode" || op == "base64_decode"
+}
+
+priv fn decode_url(text: Vec<u8>, raw: bool) -> Value {
+    let bytes: Vec<u8> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text[i]
+        i += 1
+        if b == '%' && i+1 < text.len() && hex_value(text[i]) < 16 && hex_value(text[i+1]) < 16 {
+            bytes.push((hex_value(text[i])*16+hex_value(text[i+1])).to_u8())
+            i += 2
+        } else { bytes.push(if !raw && b == '+' { 32 } else { b }) }
+    }
+    .Binary(move bytes)
+}
+
+priv fn decode_base64(text: Vec<u8>, strict: bool) -> Value {
+    let bytes: Vec<u8> = []
+    let padding: u64 = 0
+    let bits: u64 = 0
+    let buffer: u64 = 0
+    for b in text {
+        if b == 32 || b == 9 || b == 10 || b == 13 { continue }
+        if b == '=' { padding += 1; continue }
+        let digit = if b >= 'A' && b <= 'Z' { b-'A' }
+            else if b >= 'a' && b <= 'z' { b-'a'+26 }
+            else if b >= '0' && b <= '9' { b-'0'+52 }
+            else if b == '+' { 62 } else if b == '/' { 63 } else { 64 }
+        if strict && (digit == 64 || padding != 0) { return .Bool(false) }
+        if digit == 64 { continue }
+        buffer = (buffer << 6) | digit.to_u64()
+        bits += 6
+        if bits >= 8 {
+            bits -= 8
+            bytes.push((buffer >> bits).to_u8())
+            buffer &= (1 << bits)-1
+        }
+    }
+    // PHP allows omitted padding, but supplied padding must finish a quartet.
+    if strict && (bits == 6 || (padding != 0 && padding*2 != bits)) { return .Bool(false) }
+    .Binary(move bytes)
+}
+
+priv fn encode_base64(text: Vec<u8>) -> Value {
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    let bytes: Vec<u8> = []
+    let buffer: u64 = 0
+    let bits: u64 = 0
+    for b in text {
+        buffer = (buffer << 8) | b.to_u64()
+        bits += 8
+        while bits >= 6 {
+            bits -= 6
+            bytes.push(alphabet.byte(buffer >> bits))
+            buffer &= (1 << bits)-1
+        }
+    }
+    if bits > 0 { bytes.push(alphabet.byte(buffer << (6-bits))) }
+    while bytes.len()%4 != 0 { bytes.push('=') }
+    .Binary(move bytes)
+}
+
+priv fn url_bytes(op: str, args: Vec<Value>, mut out: Output) -> Value {
+    let .Binary(text) = args[0] else { assert false; return .Null }
+    if op == "base64_decode" { return decode_base64(text, args.len() == 2 && args[1] == Value.Bool(true)) }
+    if op == "urldecode" || op == "rawurldecode" { return decode_url(text, op == "rawurldecode") }
+    if op == "base64_encode" {
+        if text.len() > 786432 { out.unsupported = true; return .Null }
+        return encode_base64(text)
+    }
+    let hex = "0123456789ABCDEF"
+    let raw = op == "rawurlencode"
+    let bytes: Vec<u8> = []
+    for b in text {
+        if std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || (raw && b == '~') { bytes.push(b) }
+        else if !raw && b == 32 { bytes.push('+') }
+        else { bytes.push('%'); bytes.push(hex.byte(b.to_u64()/16)); bytes.push(hex.byte(b.to_u64()%16)) }
+        if bytes.len() > 1048576 { out.unsupported = true; return .Null }
+    }
+    .Binary(move bytes)
+}
+
+// Only inline content is readable. No path, network or wrapper fallback.
+priv fn inline_data(args: Vec<Value>, mut out: Output) -> Value {
+    let .Binary(input) = args[0] else { assert false; return .Null }
+    if input.contains(0) {
+        out.fatal = "ValueError: file_get_contents(): Argument #1 ($$filename) must not contain any null bytes"
+        return .Null
+    }
+    let comma = for i in 0..input.len() { if input[i] == ',' { break i } } else { input.len() }
+    let prefix = std.text.from_utf8_slice(input[0..comma]) ?? ""
+    if !prefix.starts_with("data:") { out.unsupported = true; return .Null }
+    if args.len() > 2 && args[2] != Value.Null {
+        out.fatal = "TypeError: file_get_contents(): supplied resource is not a valid Stream-Context resource"
+        return .Null
+    }
+    let limit = if args.len() > 4 && args[4] is .Int(n) { n } else { std.i64.MAX }
+    if limit < 0 {
+        out.fatal = "ValueError: file_get_contents(): Argument #5 ($$length) must be greater than or equal to 0"
+        return .Null
+    }
+    let start: u64 = if prefix.starts_with("data://") { 7 } else { 5 }
+    let error = ""
+    let encoded = false
+    if comma == input.len() { error = "no comma in URL" }
+    else if comma != start {
+        let header = prefix[start..].clone().split(";")
+        if !header[0].contains("/") && !(header[0].is_empty() && header.len() == 2 && header[1] == "base64") { error = "illegal media type" }
+        else {
+            for i in 1..header.len() {
+                if header[i] == "base64" && i+1 == header.len() { encoded = true }
+                else if !header[i].contains("=") { error = "illegal parameter"; break }
+            }
+        }
+    }
+    let decoded = if error.is_empty() {
+        let payload: Vec<u8> = []
+        for i in comma+1..input.len() { payload.push(input[i]) }
+        if encoded { decode_base64(payload, true) } else { decode_url(payload, false) }
+    } else { Value.Bool(false) }
+    let .Binary(bytes) = decoded else {
+        let url = binary_text(args[0])
+        if url.is_empty() { out.unsupported = true; return .Null }
+        if error.is_empty() { error = "unable to decode" }
+        diagnose(mut out, "Warning: file_get_contents($url): Failed to open stream: rfc2397: $error")
+        return .Bool(false)
+    }
+    let offset = if args.len() > 3 && args[3] is .Int(n) { n } else { 0 }
+    let size = bytes.len().to_i64()
+    if offset < -size {
+        diagnose(mut out, "Warning: file_get_contents(): Failed to seek to position $offset in the stream")
+        return .Bool(false)
+    }
+    let first = if offset < 0 { size+offset } else { offset }
+    if first >= size { return .Binary([]) }
+    let end = if limit < size-first { first+limit } else { size }
+    let result: Vec<u8> = []
+    for i in first.to_u64()..end.to_u64() { result.push(bytes[i]) }
+    .Binary(move result)
+}

@@ -1,6 +1,7 @@
 namespace php_blood
 
 priv fn string_window(op: str) -> bool {
+    if url_codec(op) || op == "file_get_contents" { return true }
     byte_search(op) || byte_transform(op) || byte_comparison(op) || base_string(op) || op == "implode" || op == "join" || op == "explode" || op == "substr" || op == "version_compare"
 }
 
@@ -20,6 +21,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if url_codec(op) || op == "file_get_contents" { return 1 }
     if op == "constant" || op == "defined" { return 1 }
     if op == "addcslashes" { return 2 }
     if op == "serialize" || op == "unserialize" { return 1 }
@@ -59,6 +61,9 @@ priv fn window_labels(op: str) -> Vec<str> {
         "strcmp" | "strcasecmp" | "strnatcmp" | "strnatcasecmp" => ["string1", "string2"],
         "strncmp" | "strncasecmp" => ["string1", "string2", "length"],
         "decbin" | "decoct" | "dechex" => ["num"],
+        "file_get_contents" => ["filename", "use_include_path", "context", "offset", "length"],
+        "base64_decode" => ["string", "strict"],
+        "base64_encode" | "rawurlencode" | "urlencode" | "rawurldecode" | "urldecode" => ["string"],
         "strrev" | "lcfirst" | "ucfirst" | "str_rot13" => ["string"],
         "addslashes" | "stripslashes" | "stripcslashes" | "quotemeta" => ["string"],
         "ucwords" => ["string", "separators"],
@@ -280,6 +285,10 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let label = labels[i]
         let parameter = "#${i+1} ($$$label)"
         if args[i] == Value.Undefined {
+            if op == "file_get_contents" && i > 0 {
+                args[i] = if i == 1 { Value.Bool(false) } else if i == 3 { Value.Int(0) } else { Value.Null }
+                continue
+            }
             if op == "chunk_split" && i == 1 { args[i] = .Int(76); continue }
             if op == "str_pad" && i == 2 { args[i] = .Binary([32]); continue }
             if op == "substr_count" && i == 2 { args[i] = .Int(0); continue }
@@ -306,6 +315,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let hint = match label {
+            "filename" => "string", "context" => "?resource",
             "resource" => "resource",
             "constant_name" | "name" => "string",
             "version1" | "version2" => "string", "operator" => "?string",
@@ -328,7 +338,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             if hint == "int" { Value.Int(0) } else if hint == "float" { Value.Double(0) } else if hint == "string" { Value.Binary([]) } else { Value.Bool(false) }
         } else { declared_value(mut h, raw, hint, h.strict, mut out) }
         if value == Value.Undefined {
-            out.fatal = "TypeError: $op(): Argument $parameter must be of type $hint, ${given_type(h, raw)} given"
+            let expected = if hint == "?resource" { "resource or null" } else { hint.clone() }
+            out.fatal = "TypeError: $op(): Argument $parameter must be of type $expected, ${given_type(h, raw)} given"
             return .Null
         }
         // A bool parameter converts into a local. The trace keeps its input.
@@ -348,6 +359,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         return .Null
     }
+    if url_codec(op) { return url_bytes(op, args, mut out) }
+    if op == "file_get_contents" { return inline_data(args, mut out) }
     if op == "define" { return register_constant(mut h, binary_text(args[0]), args[1], false, [], mut out) }
     if op == "constant" || op == "defined" { return constant_call(mut h, code, op, binary_text(args[0]), direct, mut out) }
     if op == "unserialize" { return unserialize_value(mut h, code, args, mut hooks, mut out) }

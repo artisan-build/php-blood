@@ -176,6 +176,16 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    diagnostics('data streams decode bytes before slicing', br'''<?php
+        var_dump(file_get_contents('data:text/plain,a+b%2B%00%FF',offset:-3,length:2),
+            file_get_contents('data://text/plain;base64,YQ=='),file_get_contents("data:,\xff"),
+            file_get_contents('data:;base64,!!'),file_get_contents('data:,a',offset:-2));''')
+    for context in ['STDOUT', '3']:
+        diagnostics('invalid stream context '+context,
+                    f'<?php file_get_contents("data:,abc",context:{context});'.encode(), 255)
+    diagnostics('URL alphabets and strict base64 padding', br'''<?php
+        $s="a b+~%\0\xff"; var_dump(urlencode($s),rawurlencode($s),urldecode('%2B+%xx'),rawurldecode('%2B+%xx'));
+        foreach(['YQ','YQ=','YQ==','YQ===','Y=Q',"Y Q\n=="] as $s) var_dump(base64_decode($s),base64_decode($s,true));''')
     diagnostics('stream identity, explicit casts and numeric prefix comparisons', b'''<?php
         foreach ([STDIN,STDOUT,STDERR] as $v) {
             var_dump($v,is_resource($v),is_scalar($v),gettype($v),get_debug_type($v),
