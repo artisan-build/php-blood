@@ -97,7 +97,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     }
     if accept(mut p, "match") { return match_expr(mut p, line)? }
     if accept(mut p, "print") {
-        let value = expression(mut p)?
+        let value = assignment_expr(mut p)?
         let text = stringify(mut p, line, move value)
         emit(mut p, line, ["echo", move text])
         let result = temporary(mut p)
@@ -111,7 +111,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let name = std.text.from_utf8_slice(bytes) ?? ""
         expect(mut p, "]")?
         if accept(mut p, "=") {
-            let src = expression(mut p)?
+            let src = assignment_expr(mut p)?
             emit(mut p, line, ["global_write", "$$$name", src.clone()])
             return src
         }
@@ -121,7 +121,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
             if accept(mut p, "??=") {
                 let end = p.code.len()
                 emit(mut p, line, ["not_null", dst.clone()])
-                let rhs = expression(mut p)?
+                let rhs = assignment_expr(mut p)?
                 emit(mut p, line, ["copy", dst.clone(), move rhs])
                 emit(mut p, line, ["global_write", "$$$name", dst.clone()])
                 patch_here(mut p, end)
@@ -168,7 +168,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let path = path_of(mut p)?
         if accept(mut p, "=") {
             if path == "this" { fail std.Malformed { at: line } }
-            let rhs = expression(mut p)?
+            let rhs = assignment_expr(mut p)?
             let result = temporary(mut p)
             emit(mut p, line, ["copy", result.clone(), move rhs])
             emit(mut p, line, ["copy", move path, result.clone(), "expression"])
@@ -310,7 +310,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         expect(mut p, ")")?
         emit(mut p, line, ["called_class", dst.clone()])
     } else if peek(p) == "constant" || peek(p) == "defined" || peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
-        peek(p) == "chr" || peek(p) == "ord" || peek(p) == "str_increment" || peek(p) == "str_decrement" ||
+        peek(p) == "chr" || peek(p) == "ord" || peek(p) == "bin2hex" || peek(p) == "str_increment" || peek(p) == "str_decrement" ||
         peek(p) == "trait_exists" || peek(p) == "class_exists" || peek(p) == "enum_exists" || peek(p) == "interface_exists" || peek(p) == "is_callable" || peek(p) == "function_exists" ||
         peek(p) == "count" || type_predicate(peek(p)) || peek(p) == "get_class" || peek(p) == "get_parent_class" || peek(p) == "spl_object_id" {
         let builtin = take_token(mut p)?
@@ -345,6 +345,12 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         call.push(move last)
         expect(mut p, ")")?
         emit(mut p, line, move call)
+    } else if peek(p) == "array_shift" || peek(p) == "array_pop" {
+        let op = take_token(mut p)?
+        expect(mut p, "(")?
+        let arg = path_of(mut p)?
+        expect(mut p, ")")?
+        emit(mut p, line, [move op, dst.clone(), move arg])
     } else if peek(p) == "array_keys" || peek(p) == "array_values" || peek(p) == "array_reverse" {
         let op = take_token(mut p)?
         expect(mut p, "(")?
@@ -396,6 +402,15 @@ priv fn binary_expr(mut p: Parser, minimum: u64) -> str fails { std.Malformed } 
     binary_tail(mut p, move lhs, minimum)?
 }
 
+// PHP fetches an offset before evaluating later operands, but a simple
+// variable stays live until the operation itself reads it.
+priv fn evaluated_operand(mut p: Parser, line: u64, move expr: str) -> str {
+    if !expr.contains("/") { return expr }
+    let tmp = temporary(mut p)
+    emit(mut p, line, ["copy", tmp.clone(), move expr])
+    tmp
+}
+
 priv fn binary_tail(mut p: Parser, move lhs: str, minimum: u64) -> str fails { std.Malformed } {
     while precedence(peek(p)) >= minimum {
         let line = row(p)
@@ -419,6 +434,7 @@ priv fn binary_tail(mut p: Parser, move lhs: str, minimum: u64) -> str fails { s
             emit(mut p, line, ["bool", dst.clone(), move rhs])
             patch_here(mut p, branch)
         } else {
+            lhs = evaluated_operand(mut p, line, move lhs)
             let rhs = binary_expr(mut p, if op == "**" { level } else { level+1 })?
             if op == "." {
                 lhs = stringify(mut p, line, move lhs)
@@ -435,7 +451,45 @@ priv fn binary_tail(mut p: Parser, move lhs: str, minimum: u64) -> str fails { s
     lhs
 }
 
+priv fn logical_level(op: str) -> u64 {
+    if std.text.eq_ignore_ascii_case(op, "or") { return 1 }
+    if std.text.eq_ignore_ascii_case(op, "xor") { return 2 }
+    if std.text.eq_ignore_ascii_case(op, "and") { return 3 }
+    0
+}
+
+// Keyword operators sit below assignment and print. The symbolic operators
+// stay in binary_tail because they bind more tightly than either.
+priv fn logical_tail(mut p: Parser, move lhs: str, minimum: u64) -> str fails { std.Malformed } {
+    while logical_level(peek(p)) >= minimum {
+        let line = row(p)
+        let level = logical_level(peek(p))
+        p.cursor += 1
+        let dst = temporary(mut p)
+        let branch = p.code.len()
+        if level == 2 { lhs = evaluated_operand(mut p, line, move lhs) }
+        else {
+            emit(mut p, line, ["bool", dst.clone(), lhs.clone()])
+            emit(mut p, line, [if level == 3 { "unless" } else { "when" }, dst.clone()])
+        }
+        let first = assignment_expr(mut p)?
+        let rhs = logical_tail(mut p, move first, level+1)?
+        if level == 2 { emit(mut p, line, ["xor", dst.clone(), move lhs, move rhs]) }
+        else {
+            emit(mut p, line, ["bool", dst.clone(), move rhs])
+            patch_here(mut p, branch+1)
+        }
+        lhs = move dst
+    }
+    lhs
+}
+
 priv fn expression(mut p: Parser) -> str fails { std.Malformed } {
+    let value = assignment_expr(mut p)?
+    logical_tail(mut p, move value, 1)?
+}
+
+priv fn assignment_expr(mut p: Parser) -> str fails { std.Malformed } {
     if destructuring(p) { return unpack_expr(mut p)? }
     let line = row(p)
     let value = coalesce_expr(mut p)?

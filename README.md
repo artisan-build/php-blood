@@ -59,7 +59,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 776 chosen Zend regressions and five standard extension string tests and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 783 chosen Zend regressions and seven standard extension string tests and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -81,7 +81,7 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | `--survey-readonly` | 18 | 3 | 18 | 1 |
 | `--survey-readonly-classes` | 6 | 1 | 16 | 0 |
 | `--survey-switch` | 10 | 0 | 2 | 0 |
-| `--survey-indirect` | 2 | 4 | 8 | 0 |
+| `--survey-indirect` | 2 | 5 | 7 | 0 |
 | `--survey-variadic` | 9 | 0 | 12 | 0 |
 | `--survey-args` | 7 | 5 | 2 | 0 |
 | `--survey-named` | 9 | 12 | 12 | 0 |
@@ -103,13 +103,13 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | `--survey-numbers` | 1 | 0 | 10 | 0 |
 | `--survey-statics` | 10 | 2 | 1 | 0 |
 | `--survey-steps` | 21 | 5 | 13 | 0 |
-| `--survey-closures` | 45 | 25 | 62 | 3 |
+| `--survey-closures` | 45 | 25 | 61 | 4 |
 | `--survey-arrows` | 2 | 2 | 5 | 0 |
 | `--survey-callables` | 7 | 6 | 44 | 8 |
 | `--survey-try` | 33 | 12 | 24 | 11 |
 | `--survey-exceptions` | 22 | 11 | 54 | 7 |
 | `--survey-anon` | 8 | 4 | 9 | 1 |
-| `--survey-magic` | 38 | 39 | 73 | 7 |
+| `--survey-magic` | 40 | 39 | 71 | 7 |
 | `--survey-traits` | 45 | 21 | 117 | 33 |
 | `--survey-inheritance` | 18 | 10 | 36 | 6 |
 | `--survey-coercion` | 7 | 21 | 39 | 5 |
@@ -229,6 +229,8 @@ The [expression parser](expressions.blood) accepts simple literals, nested array
 Static locals accept runtime expressions. A failed initializer can retry, and recursive calls keep the first completed value. Trait aliases have independent cells. Closure cloning and debug views of complex initializers remain partial. These locals are distinct from static class properties, which remain unsupported.
 
 [Increment and decrement](strings.blood) distinguish numeric strings from byte strings, preserve postfix values and report PHP 8.5 warnings and deprecations. `str_increment` and `str_decrement` accept ASCII letters and digits. Overloaded properties and writes during error handlers remain incomplete.
+
+Keyword `and`, `xor` and `or` bind below assignment and `print`. Only `xor` always evaluates both operands. `bin2hex` encodes arbitrary bytes. `array_shift` and `array_pop` take variable paths, separate shared arrays and return the removed value. Internal array pointers and mutations during live iteration remain incomplete.
 
 [Quoted strings](quoted.blood) support multiline literals, single- and double-quote escapes, octal and hexadecimal bytes, Unicode code point escapes and `.=`. Double quotes interpolate `$a[key]`, `$o->x` and braced paths like `{$a['nested']['key']}`. Arbitrary expressions and the deprecated `${name}` syntax remain unsupported.
 

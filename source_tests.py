@@ -1,12 +1,15 @@
 """Run selected upstream FILE sections unchanged. No vendored PHP fixtures."""
 
 import argparse
+import re
 from itertools import product
 from pathlib import Path
 
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+bug80184 bug69758 xor_001 xor_002 xor_003
+magic_methods/bug54372 magic_methods/class_toString_concat_non_interned_with_itself
 in-de-crement/decrement_diagnostic_change_type in-de-crement/incdec_bool_exception
 in-de-crement/incdec_ref_property in-de-crement/incdec_strings_exception in-de-crement/incdec_undef
 in-de-crement/increment_diagnostic_change_type in-de-crement/object_cannot_incdec in-de-crement/object_cannot_incdec_use_result_op
@@ -373,7 +376,8 @@ def check_named():
 
 def fixture_parts(path):
     fixture = path.read_bytes()
-    sections = [line for line in fixture.splitlines() if line.startswith(b'--') and line.endswith(b'--')]
+    # Match run-tests.php headers, not output such as '-- Iteration 1 --'.
+    sections = re.findall(rb'^--[_A-Z]+--', fixture, re.MULTILINE)
     if sections != [b'--TEST--', b'--FILE--', b'--EXPECT--']:
         return None
     _, body = fixture.split(b'--FILE--\n')
@@ -461,13 +465,30 @@ if __name__ == '__main__':
         compare_source(name, *parts)
     print(f'{len(ZEND_CASES)} selected Zend tests passed')
     strings = root.parents[1] / 'ext/standard/tests/strings'
-    for case in ['str_increment_basic', 'str_increment_errors', 'str_decrement_basic',
+    for case in ['bin2hex', 'bin2hex_basic', 'str_increment_basic', 'str_increment_errors', 'str_decrement_basic',
                  'str_decrement_errors', 'str_decrement_underflow']:
         path = strings / (case + '.phpt')
         parts = fixture_parts(path)
         if parts is None:
             raise SystemExit(f'{path}: unexpected PHPT sections')
         compare_source(path.name, *parts)
+    compare_source('print binds tighter than or, echo takes the entire expression',
+                   b'<?php print 0 or print 2;echo 0 or print 2;var_dump(0) or print 1;', b'021int(0)\n1')
+    compare_source('only simple variables stay live across the right operand', b'''<?php
+        $x=true;$a=[true];var_dump($x xor ($x=false),$a[0] xor ($a[0]=false));
+        $x=2;$a=[2];var_dump($x + ($x=0),$a[0] + ($a[0]=0));''',
+        b'bool(false)\nbool(true)\nint(0)\nint(2)\n')
+    compare_source('assignment precedes keyword logic and skipped branches leave aliases alone', b'''<?php
+        $a=[1,2];$r=&$a;$x=false and array_pop($a);$y=true OR array_shift($r);
+        $z=false || true;var_dump($x,$y,$z,$a,true xor true and false or false);''')
+    compare_source('shift preserves references, separates copies and renumbers only integers', b'''<?php
+        $a=[-5=>[1],"x"=>2,8=>3];$r=&$a[8];$b=$a;$v=array_shift($a);$r=5;$a[]=6;
+        var_dump($a,$b,$v);''')
+    compare_source('pop rewinds the append cursor only at the frontier', b'''<?php
+        foreach([[-5=>1],[1=>1,9=>2],[2=>1,9=>2,3=>4],[]] as $a){
+            var_dump(array_pop($a));$a[]=5;var_dump($a);
+        }
+        $a=[];var_dump(array_shift($a));try{array_pop($x);}catch(TypeError $e){echo $e->getMessage();}''')
     check_loop_exits()
     check_switches()
     check_arguments()
