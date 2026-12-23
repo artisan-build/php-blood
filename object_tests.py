@@ -7,6 +7,16 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('unserialize references follow overwritten slots and survive detached parents', br'''<?php
+        $a=unserialize('a:3:{i:0;i:1;i:0;i:3;i:1;R:2;}');
+        var_dump($a); $a[1]=7; var_dump($a);
+        var_dump(unserialize('a:3:{i:0;a:1:{i:0;i:2;}i:0;N;i:1;R:3;}'));
+        $x="a\0\xff"; $b=unserialize(data:serialize([&$x, [&$x], INF, -0.0]));
+        $b[1][0].='!'; var_dump($b,unserialize('a:1:{i:0;R:1;}'));''')
+    diagnostics('unserialize counts nonempty levels and reports byte offsets', b'''<?php
+        foreach (['a:1:{i:0;a:0:{}}','a:1:{i:0;a:1:{i:0;N;}}','s:5:"x";','N;tail','a:1:{i:0;R:2;}'] as $s) {
+            var_dump(unserialize($s,['max_depth'=>1]));
+        }''', 0)
     diagnostics('sleep selects the runtime private slot and truncates warning names at NUL', br'''<?php
         class A {private $x=1; function __sleep(){return ['x',"\0B\0x"];}}
         class B extends A {private $x=2;}

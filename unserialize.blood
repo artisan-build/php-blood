@@ -1,0 +1,208 @@
+namespace php_blood
+
+@derive(Copy)
+priv struct DecodeFrame { table: u64, remaining: u64 }
+priv struct Decoder { at: u64, count: u64, limit: u64, stack: Vec<DecodeFrame>, refs: Vec<SourceProperty>, displaced: Vec<u64> }
+
+// A malformed token normally reports its start. Once PHP recognizes a string
+// header it reports the failing byte, or the length field for a short body.
+priv fn decode_string(data: Vec<u8>, mut at: u64, length: u64, start: u64, mut out: Output) -> Value {
+    let escaped = data[start] == 'S'
+    if length > data.len()-at {
+        at = start+2
+        return .Undefined
+    }
+    let bytes: Vec<u8> = []
+    for _ in 0..length {
+        if at == data.len() { at = start; return .Undefined }
+        if escaped && data[at] == '\\' {
+            if data.len()-at < 3 || hex_value(data[at+1]) > 15 || hex_value(data[at+2]) > 15 { at = start; return .Undefined }
+            bytes.push((hex_value(data[at+1])*16+hex_value(data[at+2])).to_u8())
+            at += 3
+        } else { bytes.push(data[at]); at += 1 }
+    }
+    if at == data.len() || data[at] != '"' { return .Undefined }
+    at += 1
+    if at == data.len() || data[at] != ';' { return .Undefined }
+    at += 1
+    if escaped { diagnose(mut out, "Deprecated: unserialize(): Unserializing the 'S' format is deprecated") }
+    .Binary(move bytes)
+}
+
+priv fn decode_token(data: Vec<u8>, mut d: Decoder, mut out: Output) -> Value {
+    let start = d.at
+    if start == data.len() { return .Undefined }
+    let kind = data[start]
+    if kind == '}' { diagnose(mut out, "Warning: unserialize(): Unexpected end of serialized data") }
+    if start+1 >= data.len() { return .Undefined }
+    if kind == 'N' && data[start+1] == ';' { d.at += 2; return .Null }
+    if data[start+1] != ':' { return .Undefined }
+    let first = start+2
+    let end = first
+    if kind == 'i' || kind == 'd' || kind == 'b' {
+        while end < data.len() && data[end] != ';' { end += 1 }
+        if end == data.len() || end == first { return .Undefined }
+        if kind == 'b' {
+            if end != first+1 || (data[first] != '0' && data[first] != '1') { return .Undefined }
+            d.at = end+1
+            return .Bool(data[first] == '1')
+        }
+        let bytes = data[first..end].to_vec()
+        if kind == 'd' {
+            let text = std.text.from_utf8_slice(bytes) ?? ""
+            if text == "NAN" || text == "INF" || text == "-INF" { d.at = end+1; return literal(text) }
+        }
+        if numeric_space(data[first]) || numeric_space(data[end-1]) { return .Undefined }
+        let parsed = numeric(bytes)
+        if !parsed.full { return .Undefined }
+        if kind == 'd' { d.at = end+1; return .Double(parsed.decimal.to_bits()) }
+        if parsed.overflow != 0 {
+            diagnose(mut out, "Warning: unserialize(): Numerical result out of range")
+            d.at = end+1
+            return .Int(if parsed.overflow < 0 { std.i64.MIN } else { std.i64.MAX })
+        }
+        if !(parsed.value is .Int(_)) { return .Undefined }
+        d.at = end+1
+        return parsed.value.clone()
+    }
+    while end < data.len() && std.text.is_ascii_digit(data[end]) { end += 1 }
+    if end == first || end == data.len() { return .Undefined }
+    d.count = (std.num.parse_i64_bytes(data[first..end]) ?? std.i64.MAX).to_u64()
+    if (kind == 'R' || kind == 'r') && data[end] == ';' {
+        d.at = end+1
+        return if kind == 'R' { Value.Null } else { Value.Undefined }
+    }
+    if end+1 >= data.len() || data[end] != ':' { return .Undefined }
+    if (kind == 'O' || kind == 'C' || kind == 'E') && data[end+1] == '"' { out.unsupported = true; return .Undefined }
+    if (kind == 's' || kind == 'S') && data[end+1] == '"' {
+        d.at = end+2
+        return decode_string(data, mut d.at, d.count, start, mut out)
+    }
+    if kind == 'a' && data[end+1] == '{' {
+        d.at = end+2
+        if d.count > (data.len()-d.at)/2 { return .Undefined }
+        if d.count > 0 && d.limit != 0 && d.stack.len() >= d.limit {
+            diagnose(mut out, "Warning: unserialize(): Maximum depth of ${d.limit} exceeded. The depth limit can be changed using the max_depth unserialize() option or the unserialize_max_depth ini setting")
+            return .Undefined
+        }
+        if d.stack.len() >= 256 { out.unsupported = true; return .Undefined }
+        return .Null
+    }
+    .Undefined
+}
+
+priv fn decode_tree(mut h: Heap, data: Vec<u8>, root: u64, mut d: Decoder, mut out: Output) -> bool {
+    let table = root
+    let index: u64 = 0
+    while true {
+        let start = d.at
+        let value = decode_token(data, mut d, mut out)
+        if value == Value.Undefined { return false }
+        let old = h.tables[table].entries[index].cell
+        let cell: u64 = 0
+        if data[start] == 'R' {
+            if d.count == 0 || d.count > d.refs.len() { return false }
+            let slot = d.refs[d.count-1]
+            if slot.table == table && slot.index == index { return false }
+            cell = h.tables[slot.table].entries[slot.index].cell
+            h.cells[cell].reference = true
+            h.cells[cell].owners += 1
+        } else {
+            if data[start] == 'a' {
+                let id = allocate(mut h)
+                value = .Array(id)
+                d.stack.push(DecodeFrame { table: id, remaining: d.count })
+            }
+            cell = create(mut h, move value)
+            d.refs.push(SourceProperty { table, index })
+        }
+        // Reference numbers identify slots, not copies of their old values.
+        // Keep displaced subtrees alive for references into their children.
+        if old != 0 { d.displaced.push(old) }
+        h.tables[table].entries[index].cell = cell
+        while !d.stack.is_empty() && d.stack[d.stack.len()-1].remaining == 0 {
+            if d.at == data.len() || data[d.at] != '}' { return false }
+            d.at += 1
+            let _ = d.stack.pop() catch { std.NotFound => { assert false; return false } }
+        }
+        if d.stack.is_empty() { return true }
+        let top = d.stack.len()-1
+        table = d.stack[top].table
+        d.stack[top].remaining -= 1
+        let key = decode_token(data, mut d, mut out)
+        if key is .Binary(bytes) { key = string_key(bytes) }
+        if !(key is .Binary(_) || key is .Int(_)) { return false }
+        index = position(h.tables[table], key)
+        if index == h.tables[table].entries.len() { insert(mut h, table, move key, 0) }
+    }
+    false
+}
+
+priv fn valid_class_filter(h: Heap, option: Value, mut out: Output) -> bool {
+    if option is .Bool(_) { return true }
+    let .Array(id) = option else {
+        out.fatal = "TypeError: unserialize(): Option \"allowed_classes\" must be of type array|bool, ${given_type(h, option)} given"
+        return false
+    }
+    for entry in h.tables[id].entries {
+        if entry.cell == 0 { continue }
+        let name = h.cells[entry.cell].value
+        let .Binary(bytes) = name else {
+            if name is .Object(obj) {
+                if inherits(h.tables[obj], "Stringable") { out.unsupported = true }
+                else { out.fatal = "Error: Object of class ${given_type(h, name)} could not be converted to string" }
+            } else { out.fatal = "TypeError: unserialize(): Option \"allowed_classes\" must be an array of class names, ${given_type(h, name)} given" }
+            return false
+        }
+        for b in bytes {
+            if b >= 128 || b == '_' || b == '\\' || std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) { continue }
+            out.fatal = "ValueError: unserialize(): Option \"allowed_classes\" must be an array of class names, \"${display_class(binary_text(name))}\" given"
+            return false
+        }
+    }
+    true
+}
+
+priv fn unserialize_value(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
+    let .Binary(data) = args[0] else { assert false; return .Null }
+    if data.is_empty() { return .Bool(false) }
+    if data.len() > 1048576 { out.unsupported = true; return .Null }
+    let limit: u64 = 4096
+    if args.len() == 2 && args[1] is .Array(options) {
+        let filter = position(h.tables[options], .Binary(std.bytes.of_str("allowed_classes")))
+        if filter < h.tables[options].entries.len() && !valid_class_filter(h, h.cells[h.tables[options].entries[filter].cell].value, mut out) { return .Null }
+        for entry in h.tables[options].entries {
+            if entry.cell == 0 { continue }
+            let option = h.cells[entry.cell].value
+            if entry.key == Value.Binary(std.bytes.of_str("max_depth")) {
+                let .Int(n) = option else {
+                    out.fatal = "TypeError: unserialize(): Option \"max_depth\" must be of type int, ${given_type(h, option)} given"
+                    return .Null
+                }
+                if n < 0 { out.fatal = "ValueError: unserialize(): Option \"max_depth\" must be greater than or equal to 0"; return .Null }
+                limit = n.to_u64()
+            }
+        }
+    }
+    let d = Decoder { at: 0, count: 0, limit, stack: [], refs: [], displaced: [] }
+    let root = allocate(mut h)
+    insert(mut h, root, .Int(0), 0)
+    let ok = decode_tree(mut h, data, root, mut d, mut out)
+    for c in d.displaced { release(mut h, c) }
+    let cell = h.tables[root].entries[0].cell
+    h.tables[root].entries = []
+    if !ok {
+        release(mut h, cell)
+        diagnose(mut out, "Warning: unserialize(): Error at offset ${d.at} of ${data.len()} bytes")
+        return .Bool(false)
+    }
+    if d.at < data.len() { diagnose(mut out, "Warning: unserialize(): Extra data starting at offset ${d.at} of ${data.len()} bytes") }
+    // Window results do not acquire an owner until the caller stores them.
+    let result = h.cells[cell].value.clone()
+    if h.cells[cell].owners == 1 && result is .Array(id) {
+        h.cells[cell].value = .Undefined
+        h.tables[id].owners -= 1
+    }
+    release(mut h, cell)
+    move result
+}

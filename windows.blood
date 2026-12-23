@@ -11,13 +11,13 @@ priv fn value_conversion(op: str) -> bool {
 priv fn variadic_window(op: str) -> bool { op == "min" || op == "max" || array_set(op) }
 
 priv fn window_builtin(op: str) -> bool {
-    if op == "serialize" { return true }
+    if op == "serialize" || op == "unserialize" { return true }
     if op == "assert" || op == "fdiv" || op == "intdiv" || op == "var_export" || op == "print_r" || value_conversion(op) || replacement_call(op) || math_builtin(op) { return true }
     variadic_window(op) || rekeys_array(op) || string_window(op) || op == "array_fill" || op == "array_pad" || op == "array_change_key_case" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
 }
 
 priv fn window_required(op: str) -> u64 {
-    if op == "serialize" { return 1 }
+    if op == "serialize" || op == "unserialize" { return 1 }
     if math_builtin(op) { return if op == "log" { 1 } else { window_labels(op).len() } }
     if replacement_call(op) { return 3 }
     if op == "assert" || op == "var_export" || op == "print_r" || value_conversion(op) { return 1 }
@@ -44,6 +44,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "var_export" | "print_r" => ["value", "return"],
         "str_replace" | "str_ireplace" => ["search", "replace", "subject", "count"],
         "intval" => ["value", "base"],
+        "unserialize" => ["data", "options"],
         "serialize" | "get_debug_type" | "boolval" | "floatval" | "doubleval" | "strval" => ["value"],
         "strcmp" | "strcasecmp" | "strnatcmp" | "strnatcasecmp" => ["string1", "string2"],
         "strncmp" | "strncasecmp" => ["string1", "string2", "length"],
@@ -281,6 +282,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let hint = match label {
+            "data" => "string", "options" => "array",
             "num1" | "num2" => if op == "intdiv" { "int" } else { "float" }, "base" => "int",
             "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" | "characters" => "string", "filter_value" | "value" => "mixed", "offset" | "limit" => "int",
             "string1" | "string2" | "pad_string" => "string", "pad_type" | "flags" => "int",
@@ -313,6 +315,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         return .Null
     }
+    if op == "unserialize" { return unserialize_value(mut h, args, mut out) }
     if op == "fdiv" { return .Double((as_float(args[0])/as_float(args[1])).to_bits()) }
     if op == "var_export" || op == "print_r" { return .Bool(args.len() == 2 && args[1] == Value.Bool(true)) }
     if value_conversion(op) { return converted_value(mut h, op, args, mut out) }

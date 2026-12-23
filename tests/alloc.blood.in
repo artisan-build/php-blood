@@ -20,6 +20,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     audit(h)
 }
 
+test "decoded references survive overwritten array entries" {
+    let code = compile_php("<?php $$a=unserialize('a:3:{i:0;a:1:{i:0;i:5;}i:0;N;i:1;R:3;}'); echo $$a[1]; $$b=unserialize('a:1:{i:0;R:1;}'); unset($$b); gc_collect_cycles();")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "serialization releases active tables when nested hooks throw" {
     let code = compile_php("<?php class A{function __serialize(){return [$$this,new B];}} class B{function __serialize(){throw new Exception;}} try{serialize([new A]);}catch(Exception $$e){echo 5;}")?
     provide { Allocator, LibMath } {

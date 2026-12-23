@@ -620,6 +620,7 @@ if __name__ == '__main__':
         general_functions/var_export_basic2 general_functions/var_export_basic4 general_functions/var_export_basic7
         general_functions/var_export_bug66179 general_functions/var_export_bug71314
         serialize/counting_of_references serialize/__serialize_002 serialize/sleep_deref
+        serialize/unserialize_allowed_classes_option_invalid_value
         general_functions/print_r_array_circular general_functions/print_r_object_circular
         general_functions/print_r_bools general_functions/print_r_null
         strings/str_ireplace strings/str_replace_array_refs2
