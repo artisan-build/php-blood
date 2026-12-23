@@ -335,6 +335,18 @@ def final_properties():
                  'trait T {final public $x;} class A {use T;} class B extends A {public $x;}',
                  'trait T {public $x {final get=>1;}} class A {use T;} class B extends A {public $x {get=>2;}}']:
         diagnostics(body, ('<?php\n'+body).encode(), 255)
+    compare_source('promoted attributes have separate targets and resolve arguments on demand', b'''<?php
+        class A {function __construct(#[SensitiveParameter,Tag(LATER),tag(b:2)] public $x){}}
+        $p=new ReflectionParameter(['A','__construct'],0);$f=new ReflectionProperty('A','x');
+        $params=$p->getAttributes();$fields=$f->getAttributes();define('LATER',5);
+        foreach([$params,$fields] as $list){foreach($list as $a){
+            var_dump($a->name,$a->getTarget(),$a->isRepeated(),$a->getArguments());
+        }}''')
+    compare_source('attribute filtering loads types only when requested', b'''<?php
+        interface I{} class Tag implements I{} #[Tag,Missing] class A{}
+        $r=new ReflectionClass('A');var_dump($r->getAttributes('missing'));
+        var_dump($r->getAttributes('I',ReflectionAttribute::IS_INSTANCEOF));
+        try{$r->getAttributes('Missing',2);}catch(Error $e){echo $e->getMessage();}''')
     compare_source('inherited constructor promotes its parameter even after a field redeclaration', b'''<?php
         class A {function __construct(public int $x=4){}}
         class B extends A {public int $x;}
