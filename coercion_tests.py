@@ -176,6 +176,14 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    diagnostics('append dimensions bind reference arguments', b'''<?php
+        function fill(&$v){$v=7;}
+        class C {function put(&$v){$v=8;}function take($v){}}
+        $c=new C; $c->put($a[]); fill($a[][2]); $a[][]=3; $a[][1][]=4;
+        try{$c->take($a[]);}catch(Error $e){echo $e->getMessage();}
+        var_dump($a);''')
+    for expr in ['unset($a[][0])', '$a[] ??= 1', 'empty($a[0][])']:
+        diagnostics(expr, ('<?php echo "before"; if(false){'+expr+';}').encode(), 255)
     diagnostics('base prefixes and overflow', br'''<?php
         foreach ([0, 1, 2, 8, 10, 16, 36, 37, 4294967298] as $base) {
             foreach (["1e3", "0b-11", "0b 11", "-0b11", "0b0b11", "0x-11", "0o77", "077",

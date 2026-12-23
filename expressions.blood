@@ -159,6 +159,7 @@ priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { s
 }
 
 priv fn test_path(mut p: Parser, line: u64, dst: str, empty: bool, move path: str) fails { std.Malformed } {
+    if path.contains("/+") { emit(mut p, line, ["declaration_error", "Cannot use [] for reading"]); return }
     // An undefined offset can throw via an error handler before offsetExists runs.
     if path.contains("/:") {
         let parts = path.split("/")
@@ -348,8 +349,9 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
             let field = identifier(mut p)?
             return quiet_read(mut p, line, "$path/.$field")
         }
-        if name != "$$this" { emit(mut p, line, ["check_var", path.clone(), move name]) }
-        if peek(p) != "++" && peek(p) != "--" { return members(mut p, move path)? }
+        let step = peek(p) == "++" || peek(p) == "--"
+        if name != "$$this" && (step || !path.contains("/+")) { emit(mut p, line, ["check_var", path.clone(), move name]) }
+        if !step { return members(mut p, move path)? }
         let op = take_token(mut p)?
         return increment(mut p, line, path, op, true)
     }
