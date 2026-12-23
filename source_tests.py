@@ -644,6 +644,7 @@ if __name__ == '__main__':
         general_functions/print_r_array_circular general_functions/print_r_object_circular
         general_functions/print_r_bools general_functions/print_r_null
         strings/str_ireplace strings/str_replace_array_refs2
+        versioning/version_compare versioning/version_compare_invalid_operator versioning/version_compare_op_abbrev
         strings/printf_basic1 strings/printf_basic2 strings/printf_basic4 strings/printf_basic5
         strings/printf_basic3 strings/printf_basic6 strings/printf_basic9 strings/printf_error strings/sprintf_star
         strings/vprintf_basic1 strings/vprintf_basic2 strings/vprintf_basic4 strings/vprintf_basic5

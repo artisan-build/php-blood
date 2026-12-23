@@ -196,6 +196,15 @@ if __name__ == '__main__':
         $t=new T;
         try { printf('before%5safter%s!', $t, $t); } catch (Throwable $e) { echo $e->getMessage(); }
         try { printf('%s%q', $t, 2); } catch (ValueError $e) { echo $e->getMessage(), $e->getPrevious()->getMessage(); }''')
+    compare_source('version constants and limits of the target CLI', b'''<?php
+        var_dump(PHP_VERSION, PHP_VERSION_ID, PHP_MAJOR_VERSION, PHP_MINOR_VERSION, PHP_RELEASE_VERSION,
+            PHP_EXTRA_VERSION, PHP_INT_SIZE, PHP_FLOAT_DIG, PHP_FLOAT_MIN, PHP_FLOAT_MAX, PHP_FLOAT_EPSILON);''')
+    compare_source('version labels use prefixes and numeric runs saturate', br'''<?php
+        $versions=['','1','1.0','1.0.0','1.0preview','1.0pl','1.0a b','1.0apple','1.0!b','1.0.!b',
+                   '1.0dev','1.0foo','1.0RC12','1.0rc2',"1.0\0rc",'1.9223372036854775807','1.9223372036854775808'];
+        foreach ($versions as $a) foreach ($versions as $b) echo version_compare($a,$b,null),';';
+        var_dump(version_compare(version2:'1.0pl',version1:'1.0',operator:'lt'));''')
+    diagnostics('version operator names are case sensitive', b'<?php version_compare(1,2,"LT");', 255)
     diagnostics('decimal rounding, signs and numbered stars', br'''<?php
         foreach ([-0.0, -0.04, 0.125, 2.5, 3.5, 9.9999, 0.00009999, 1e-310, 1e308, INF, -INF, NAN] as $x) {
             var_dump(sprintf('%+08f:%.0E:%.2g:%+08H', $x, $x, $x, $x));
