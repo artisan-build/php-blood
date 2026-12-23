@@ -659,8 +659,13 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
             emit(mut p, line, ["declaration_error", "Cannot combine nullsafe operator with Closure creation"])
             continue
         }
-        let receiver = temporary(mut p)
-        emit(mut p, line, ["copy", receiver.clone(), move path])
+        // A computed receiver already has a stable slot. A second copy
+        // would keep it alive after the method releases its receiver.
+        let receiver = if !direct && path.starts_with("@") && !path.contains("/") { path.clone() } else {
+            let saved = temporary(mut p)
+            emit(mut p, line, ["copy", saved.clone(), move path])
+            move saved
+        }
         path = temporary(mut p)
         let invoke = direct || std.text.eq_ignore_ascii_case(name, "__invoke")
         arguments(mut p, line, [if invoke { "callable" } else { "invoke" }, if invoke && !direct { "__invoke" } else { move name }, path.clone(), move receiver])?

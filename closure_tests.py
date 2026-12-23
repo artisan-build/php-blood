@@ -21,6 +21,13 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('bound functions and builtins disagree about the receiver', b'''<?php
+        class A {} function f() {} $a=new A;
+        foreach ([f(...),strlen(...)] as $fn) {
+            $r=new ReflectionFunction($fn->bindTo($a));
+            var_dump($r->getClosureThis(),$r->getClosureScopeClass()?->name,
+                $r->getClosureCalledClass()?->name);
+        }''')
     compare_source('invokeArgs reorders names and forwards explicit references', b'''<?php
         function f(&$x,$y=1,...$extra){$x+=$y;return [$extra,func_get_args()];}
         $r=new ReflectionFunction('f');$a=3;$args=['y'=>4,'x'=>&$a,'z'=>8];
