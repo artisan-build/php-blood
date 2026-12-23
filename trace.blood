@@ -112,13 +112,14 @@ priv fn numbered_trace(h: Heap, code: Vec<Instruction>, first: u64) -> str {
             w[0] == "column_key" || (w[0] == "isset" && w.len() == 4 && w[3] == "array_column") ||
                 (w[0] == "fetch" && w.len() == 5 && w[4] == "array_column")
         } else { false }
+        let properties = frame.caller < code.len() && code[frame.caller].words[0] == "get_object_vars"
         let name = if header[0] == "method" { header[1].replace("::", "->") }
-            else if column && header[0] == "hook" {
+            else if (column || properties) && header[0] == "hook" {
                 let parts = header[1].split("::")
                 "${parts[0]}->${parts[1]}::${parts[2]}"
             } else { header[1].clone() }
         let mapping = frame.caller < code.len() && code[frame.caller].words[0] == "callable" && array_callback(code[frame.caller].words[1])
-        if frame.caller == code.len() || mapping || column { text.push_str("#$number [internal function]: $name(") }
+        if frame.caller == code.len() || mapping || column || properties { text.push_str("#$number [internal function]: $name(") }
         else { text.push_str("#$number Standard input code(${frame.line}): $name(") }
         for j in 0..frame.argc {
             if j != 0 { text.push_str(", ") }
@@ -127,10 +128,12 @@ priv fn numbered_trace(h: Heap, code: Vec<Instruction>, first: u64) -> str {
         }
         text.push_str(")\n")
         number += 1
-        if column {
-            let args = code[code[frame.caller].target].words
-            text.push_str("#$number Standard input code(${frame.line}): array_column(")
-            for j in 2..args.len() {
+        if column || properties {
+            let origin = if properties { frame.caller } else { code[frame.caller].target }
+            let args = code[origin].words
+            let end = if properties { 3 } else { args.len() }
+            text.push_str("#$number Standard input code(${frame.line}): ${args[0]}(")
+            for j in 2..end {
                 if j > 2 { text.push_str(", ") }
                 text.push_str(trace_value(h, h.cells[frame.vars[variable(args[j])]].value))
             }

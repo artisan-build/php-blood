@@ -264,6 +264,56 @@ priv fn object_cast(mut h: Heap, v: Value, mut out: Output) -> Value {
     .Object(id)
 }
 
+priv fn visible_property(h: Heap, id: u64, i: u64, mut out: Output) -> bool {
+    let field = h.tables[id].fields[i]
+    if field.access == "private" && scope_of(h) != field.owner { return false }
+    if field.access == "protected" && !protected_access(h, id, field.name) { return false }
+    h.frames.is_empty() || field_index(h, id, field.name, mut out) == i
+}
+
+priv fn copy_property(mut h: Heap, dst: u64, move key: Vec<u8>, c: u64) {
+    let target = if h.cells[c].owners > 1 { h.cells[c].owners += 1; c } else {
+        let v = h.cells[c].value.clone()
+        create(mut h, move v)
+    }
+    insert(mut h, dst, string_key(key), target)
+}
+
+priv fn object_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let receiver = read_value(h, w[2], mut out)
+    let .Object(id) = receiver else {
+        out.fatal = "TypeError: ${w[0]}(): Argument #1 ($$object) must be of type object, ${given_type(h, receiver)} given"
+        builtin_error(mut h, code, pc, w[0], 2, mut out)
+        return pc+1
+    }
+    let cursor = h.vars[variable(w[3])]
+    let .Int(start) = h.cells[cursor].value else { assert false; return pc+1 }
+    if start == 0 {
+        let opaque = h.tables[id].closure is .Some(_) || h.tables[id].lineage[0] == "ArrayIterator"
+        let raw = w[0] == "get_mangled_object_vars"
+        let dst = if raw && !opaque { property_array(mut h, id) } else { allocate(mut h) }
+        write_slot(mut h, w[1], .Array(dst), mut out)
+        if raw || opaque { return pc+1 }
+        h.tables[id].materialized = true
+    }
+    let .Array(dst) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc+1 }
+    for i in start.to_u64()..h.tables[id].fields.len() {
+        let c = h.tables[id].entries[i].cell
+        if c == 0 || !visible_property(h, id, i, mut out) { continue }
+        let getter = h.tables[id].fields[i].hooks.read
+        if getter != 0 && !in_hook(h, id, i) {
+            let owner = h.tables[id].lineage[0].clone()
+            assign(mut h, cursor, .Int(i.to_i64()+1))
+            return hook_frame(mut h, code, pc, getter, receiver, owner, .Accessor(i), [], mut out)
+        }
+        if h.cells[c].value == Value.Undefined { continue }
+        let key = std.bytes.of_str(h.tables[id].fields[i].name)
+        copy_property(mut h, dst, move key, c)
+    }
+    pc+1
+}
+
 priv fn property_array(mut h: Heap, id: u64) -> u64 {
     if h.tables[id].lineage[0] == "ArrayIterator" { return duplicate(mut h, iterator_storage(h, id)) }
     let dst = allocate(mut h)
@@ -283,11 +333,7 @@ priv fn property_array(mut h: Heap, id: u64) -> u64 {
             key.push(0)
         }
         key.push_str(field.name)
-        let target = if h.cells[c].owners > 1 { h.cells[c].owners += 1; c } else {
-            let v = h.cells[c].value.clone()
-            create(mut h, move v)
-        }
-        insert(mut h, dst, string_key(key), target)
+        copy_property(mut h, dst, move key, c)
     }
     dst
 }

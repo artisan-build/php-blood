@@ -678,9 +678,21 @@ if __name__ == '__main__':
         var_dump($a==$b, $b===$a); $b->n=7; var_dump($a<=>$b,$b<=>$a);
         var_dump([$a]); var_dump($a<=>$b,$b<=>$a);
         unset($a->a); $a->a=5; unset($b); $c=new A; var_dump(spl_object_id($c),$a);''')
+    compare_source('visible getters versus mangled storage', b'''<?php
+        class A {public $a=4; protected $b=3; private $c=1; public int $d;
+            public int $e {get{echo 'get';return $this->a;}}
+            public int $f=2 {get=> $this->f+1;} }
+        $a=new A; $x=&$a->a; $v=get_object_vars($a); $x=8;
+        var_dump($v,get_mangled_object_vars($a),get_object_vars((object)[1,2]),get_mangled_object_vars(fn()=>1));''')
+    compare_source('object view preserves references returned by getters', b'''<?php
+        class A {public int $v {set {}} public int $n=2; public int $p {&get=> $this->n;}}
+        $a=new A; $r=get_object_vars($a); $r['p']=3; var_dump($a->n,$r);''')
     diagnostics('dynamic properties and numeric conversion', b'''<?php
         class A {} $a=new A; $a->x=1; var_dump($a->y, (int)$a, (float)$a, $a==1, $a<=>2);''')
     for name, body in {
+        'object view input': 'get_object_vars(1);',
+        'raw view input': 'get_mangled_object_vars(null);',
+        'object view getter trace': 'class A {public int $x {get{throw new Exception;}}} get_object_vars(new A);',
         'private constructor': 'class A{private function __construct(){}} new A;',
         'protected static call': 'class A{protected function f(){}} A::f();',
         'non-static method': 'class A{public function f(){}} A::f();',

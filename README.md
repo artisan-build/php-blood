@@ -59,7 +59,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 901 chosen Zend regressions, 82 standard extension tests (75 array, seven string) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 907 chosen Zend regressions, 83 standard extension tests (75 array, seven string, one object) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -181,6 +181,8 @@ The first two calls return `8` and `10` because `$a` and `$b` share the same obj
 [compact](compact.blood) reads positional names and nested arrays in the caller's scope. It copies values in first-seen order and rejects recursive input. Kin does not populate PHP's CLI superglobals.
 
 [extract](extract.blood) imports array entries into that scope with all seven collision modes. `EXTR_REFS` can link variables to elements of a named array. References through nested input paths and named arguments remain outside this slice.
+
+[Object views](objects.blood) distinguish `get_object_vars` (visible properties and getters) from `get_mangled_object_vars` (stored values with visibility encoded in keys). These cover single positional calls on user objects. Internal classes and mutations during a getter remain partial.
 
 Nested functions become globally callable when execution reaches their declaration. Alternatives with different signatures remain unsupported. `function_exists` recognizes user functions and a subset of built-ins. [Argument inspection](trace.blood) covers `func_num_args`, `func_get_args` and integer positions for `func_get_arg` on ordinary positional calls. Missing required arguments can throw `ArgumentCountError`.
 
