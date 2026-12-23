@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv struct OutputBuffer {
-    parent: std.bytes.Bytes, chunk: u64, capacity: u64, used: u64, started: bool
+    parent: std.bytes.Bytes, chunk: u64, capacity: u64, used: u64, flags: i64
 }
 
 priv fn buffer_block(n: u64) -> u64 {
@@ -33,7 +33,7 @@ priv fn drain_chunks(mut out: Output, flush: bool) {
         let bytes = if current { std.mem.take(mut out.data) }
             else { std.mem.take(mut out.buffers[depth].parent) }
         out.buffers[i].parent.push_bytes(bytes)
-        out.buffers[i].started = true
+        out.buffers[i].flags |= 20480
         out.buffers[i].used = 0
         used = out.buffers[i].parent.len()
         depth -= 1
@@ -55,7 +55,7 @@ priv fn buffer_info(mut h: Heap, out: Output, handlers: bool, full: bool) -> Val
         let row = if full { allocate(mut h) } else { result }
         debug_item(mut h, row, "name", move label)
         debug_item(mut h, row, "type", .Int(0))
-        debug_item(mut h, row, "flags", .Int(if b.started { 20592 } else { 112 }))
+        debug_item(mut h, row, "flags", .Int(b.flags))
         debug_item(mut h, row, "level", .Int(i.to_i64()))
         debug_item(mut h, row, "chunk_size", .Int(b.chunk.to_i64()))
         debug_item(mut h, row, "buffer_size", .Int(b.capacity.to_i64()))
@@ -97,22 +97,30 @@ priv fn buffer_operation(mut h: Heap, w: Vec<str>, mut out: Output) -> Value {
     }
     if name == "ob_start" {
         let chunk: u64 = 0
-        if w.len() > 4 {
-            let raw = read_value(h, w[4], mut out)
+        let flags: i64 = 112
+        for i in 4..w.len() {
+            let raw = read_value(h, w[i], mut out)
             if !out.fatal.is_empty() { return .Null }
+            let param = if i == 4 { "#2 ($$chunk_size)" } else { "#3 ($$flags)" }
             let value = if raw == Value.Null && !h.strict {
-                diagnose(mut out, "Deprecated: ob_start(): Passing null to parameter #2 ($$chunk_size) of type int is deprecated")
+                diagnose(mut out, "Deprecated: ob_start(): Passing null to parameter $param of type int is deprecated")
                 Value.Int(0)
             } else { declared_value(mut h, raw, "int", h.strict, mut out) }
             let .Int(n) = value else {
-                out.fatal = "TypeError: ob_start(): Argument #2 ($$chunk_size) must be of type int, ${given_type(h, raw)} given"
+                out.fatal = "TypeError: ob_start(): Argument $param must be of type int, ${given_type(h, raw)} given"
                 return .Null
             }
-            if n > 1048576 { out.unsupported = true; return .Null }
-            if n > 0 { chunk = n.to_u64() }
+            if i == 4 {
+                if n > 1048576 { out.unsupported = true; return .Null }
+                if n > 0 { chunk = n.to_u64() }
+            } else {
+                // PHP stores a signed 32-bit mask, clearing type and status bits.
+                flags = n & 0xffff0ff0
+                if flags >= 2147483648 { flags -= 4294967296 }
+            }
         }
         let parent = std.mem.take(mut out.data)
-        out.buffers.push(OutputBuffer { parent: move parent, chunk, capacity: buffer_block(chunk), used: 0, started: false })
+        out.buffers.push(OutputBuffer { parent: move parent, chunk, capacity: buffer_block(chunk), used: 0, flags })
         return .Bool(true)
     }
     let depth = out.buffers.len()
@@ -130,9 +138,22 @@ priv fn buffer_operation(mut h: Heap, w: Vec<str>, mut out: Output) -> Value {
     }
     if name == "ob_get_length" { return .Int(out.data.len().to_i64()) }
     if name == "ob_get_contents" { return .Binary(out.data.view_of().to_vec()) }
+    let permission: i64 = if name == "ob_clean" { 16 } else if name == "ob_flush" { 32 } else { 64 }
+    if (out.buffers[depth-1].flags & permission) == 0 {
+        let action = match name {
+            "ob_clean" => "delete", "ob_flush" => "flush",
+            "ob_get_clean" | "ob_end_clean" => "discard", _ => "send",
+        }
+        let capture = name == "ob_get_clean" || name == "ob_get_flush"
+        let snapshot = if capture { Value.Binary(out.data.view_of().to_vec()) } else { Value.Bool(false) }
+        let handler = "default output handler (${depth-1})"
+        diagnose(mut out, "Notice: $name(): Failed to $action buffer of $handler")
+        if capture { diagnose(mut out, "Notice: $name(): Failed to delete buffer of $handler") }
+        return snapshot
+    }
     if name == "ob_flush" || name == "ob_clean" {
         if name == "ob_flush" { drain_chunks(mut out, true) }
-        else { out.buffers[depth-1].started = true; out.data.clear() }
+        else { out.buffers[depth-1].flags |= 20480; out.data.clear() }
         return .Bool(true)
     }
     let current = std.mem.take(mut out.data)
