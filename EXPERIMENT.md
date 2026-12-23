@@ -567,3 +567,7 @@ Even the attribute's own message gets checked on demand. Declare `#[NoDiscard([]
 ## A trait can lose every method and still warn
 
 Give two deprecated traits the same two methods. Use `insteadof` to pick the first trait for both. PHP 8.5.7 [warns about both traits](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/attributes/deprecated/traits/insteadof_unused_warnings.phpt) when it declares the class, before anyone creates an object. A subclass that inherits those methods gets no fresh warning. Kin checks direct `use` declarations rather than searching the surviving methods.
+
+## A constant can write its own deprecation message
+
+`#[Deprecated(OLD)] const OLD = 'use NEW';` looks circular. Reading `OLD` once produces [one notice](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/attributes/deprecated/constants/deprecated_constant_as_message_001.phpt): PHP reads the value for the message without warning again. But if two constants supply each other's messages, reading `A` warns about `B` first, then `A`. Kin tracks which messages it is resolving rather than turning off all notices during a lookup.

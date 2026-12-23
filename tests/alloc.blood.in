@@ -20,6 +20,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     audit(h)
 }
 
+test "deprecated constants can read their own message without retaining nested arrays" {
+    let code = compile_php("<?php class C { #[Deprecated(self::M)] const M='old'; const A=[5]; const B=self::A; } set_error_handler(function(){}); C::M; $$x=C::B; $$x[0]=6; echo C::B[0];")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "throwing deprecation handlers release arguments and queued warnings" {
     let code = compile_php("<?php #[Deprecated, NoDiscard] function f($$x){echo 3;} set_error_handler(function(){throw new Exception;}); try{f(new stdClass);}catch(Exception $$e){echo 5;}")?
     provide { Allocator, LibMath } {

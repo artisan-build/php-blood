@@ -27,6 +27,17 @@ def transfers():
 
 
 if __name__ == '__main__':
+    diagnostics('constant warning messages can point at each other', b'''<?php
+        #[Deprecated(B)] const A='a'; #[Deprecated(A)] const B='b';
+        echo A,B; var_dump(defined('A'), constant('B'));''')
+    diagnostics('class initializer warns once, inherited reads warn twice', b'''<?php
+        class C { #[Deprecated] const A='a';
+            #[Deprecated] const B=self::A; }
+        class D extends C {} echo D::B,constant('D::B');''')
+    diagnostics('invalid constant message points at the read', b'''<?php
+        class C { #[Deprecated([])] const A=1; }
+        echo C::A;''', 255)
+    diagnostics('attribute on multiple global constants', b'<?php #[Deprecated] const A=1,B=2;', 255)
     diagnostics('deprecation survives void and assignment', b'''<?php
         #[Deprecated(since: '0', message: '0'), NoDiscard] function old(){return 3;}
         $x=old(); (void) old(); old(); echo $x;''')
