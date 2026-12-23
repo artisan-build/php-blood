@@ -673,7 +673,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let internal = match key {
                 "func_get_arg" | "func_get_args" | "func_num_args" | "chr" | "ord" | "bin2hex" | "str_increment" | "str_decrement" => true,
                 "iterator_count" | "iterator_to_array" | "function_exists" | "is_callable" | "strlen" | "strtolower" | "strtoupper" | "count" | "sizeof" | "call_user_func" |
-                "class_exists" | "enum_exists" | "interface_exists" | "trait_exists" | "method_exists" | "property_exists" | "get_class_methods" | "get_class_vars" | "var_dump" | "print_r" | "get_object_vars" | "get_mangled_object_vars" |
+                "is_a" | "is_subclass_of" | "class_exists" | "enum_exists" | "interface_exists" | "trait_exists" | "method_exists" | "property_exists" | "get_class_methods" | "get_class_vars" | "var_dump" | "print_r" | "get_object_vars" | "get_mangled_object_vars" |
                 "gettype" | "pow" | "get_class" | "get_parent_class" | "get_called_class" | "spl_object_id" | "define" | "defined" | "constant" |
                 "compact" | "extract" | "range" | "array_fill" | "array_column" | "str_repeat" | "error_reporting" | "trigger_error" | "set_error_handler" | "set_exception_handler" |
                 "exit" | "die" | "restore_error_handler" | "restore_exception_handler" | "register_shutdown_function" | "error_get_last" | "error_clear_last" => true,
@@ -751,8 +751,9 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         else if op == "symbol" { symbol_op(mut h, ins.words, ins.target, mut out) }
         else if op == "get_object_vars" || op == "get_mangled_object_vars" { next = object_vars(mut h, code, pc, mut out) }
         else if op == "get_class_vars" { next = class_vars(mut h, code, pc, mut out) }
-        else if op == "method_exists" || op == "property_exists" || op == "get_class_methods" {
+        else if op == "method_exists" || op == "property_exists" || op == "get_class_methods" || op == "is_a" || op == "is_subclass_of" {
             let result = if op == "get_class_methods" { class_methods(mut h, code, ins.words, mut out) }
+                else if op == "is_a" || op == "is_subclass_of" { Value.Bool(class_relationship(mut h, code, ins.words, mut out)) }
                 else { Value.Bool(member_exists(mut h, code, ins.words, mut out)) }
             if !out.fatal.is_empty() { builtin_error(mut h, code, pc, op, 2, mut out) }
             else { write_slot(mut h, ins.words[1], move result, mut out) }
@@ -911,14 +912,13 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 else if arg is .Object(id) && op == "get_parent_class" { h.tables[id].lineage[0].clone() }
                 else if arg is .Int(_) && !strict && op != "get_parent_class" { "" }
                 else { out.unsupported = true; break }
-            let at = class_at(code, name)
-            let kind = if at < code.len() { code[at].words[3].clone() } else if !exception_type(name).is_empty() || std.text.eq_ignore_ascii_case(name, "ArrayIterator") || std.text.eq_ignore_ascii_case(name, "Generator") { "class" }
-                else if std.text.eq_ignore_ascii_case(name, "Throwable") || std.text.eq_ignore_ascii_case(name, "UnitEnum") || std.text.eq_ignore_ascii_case(name, "BackedEnum") { "interface" } else { "" }
+            if name.starts_with("\\") { name = name[1..].clone() }
+            let kind = class_kind(code, name)
             let parent = parent_name(code, name)
             let value = if op == "get_parent_class" {
                 if parent.is_empty() { Value.Bool(false) } else { Value.Binary(std.bytes.of_str(parent)) }
-            } else if op == "class_exists" { Value.Bool(kind == "class" || kind == "enum" || kind == "abstract" || kind == "final" || std.text.eq_ignore_ascii_case(name, "stdClass")) }
-            else { Value.Bool(op == "${kind}_exists" || (op == "interface_exists" && (collection_interface(name) || std.text.eq_ignore_ascii_case(name, "Stringable")))) }
+            } else if op == "class_exists" { Value.Bool(kind == "class" || kind == "enum" || kind == "abstract" || kind == "final") }
+            else { Value.Bool(op == "${kind}_exists") }
             write_slot(mut h, ins.words[1], move value, mut out)
         }
         else if op == "unmatched" {

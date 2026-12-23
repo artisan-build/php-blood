@@ -1,0 +1,66 @@
+namespace php_blood
+
+priv fn class_kind(code: Vec<Instruction>, name: str) -> str {
+    let at = class_at(code, name)
+    if at < code.len() { return code[at].words[3].clone() }
+    if !exception_type(name).is_empty() { return "class" }
+    if collection_interface(name) { return "interface" }
+    match std.text.ascii_lower_str(name) {
+        "stdclass" | "generator" | "closure" | "arrayiterator" => "class",
+        "throwable" | "stringable" | "unitenum" | "backedenum" | "seekableiterator" | "arrayaccess" | "serializable" => "interface",
+        _ => "",
+    }
+}
+
+priv fn class_relationship(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
+    let op = w[0]
+    let subclass = op == "is_subclass_of"
+    if w.len() < 4 || w.len() > 5 {
+        let bound = if w.len() < 4 { "at least 2" } else { "at most 3" }
+        out.fatal = "ArgumentCountError: $op() expects $bound arguments, ${w.len()-2} given"
+        return false
+    }
+    let allow = subclass
+    let parent = ""
+    for i in 3..w.len() {
+        let raw = read_value(h, w[i], mut out)
+        let hint = if i == 3 { "string" } else { "bool" }
+        let label = if i == 3 { "$$class" } else { "$$allow_string" }
+        let v = if raw == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: $op(): Passing null to parameter #${i-1} ($label) of type $hint is deprecated")
+            convert(mut h, raw, hint, mut out)
+        } else { declared_value(mut h, raw, hint, h.strict, mut out) }
+        if v == Value.Undefined {
+            out.fatal = "TypeError: $op(): Argument #${i-1} ($label) must be of type $hint, ${given_type(h, raw)} given"
+            return false
+        }
+        if v is .Bool(flag) { allow = flag } else { parent = binary_text(v) }
+    }
+    if parent.starts_with("\\") { parent = parent[1..].clone() }
+    let input = read_value(h, w[2], mut out)
+    if input is .Object(id) {
+        if subclass && std.text.eq_ignore_ascii_case(h.tables[id].lineage[0], parent) { return false }
+        return inherits(h.tables[id], parent)
+    }
+    if !allow || !(input is .Binary(_)) { return false }
+    let child = binary_text(input)
+    if child.starts_with("\\") { child = child[1..].clone() }
+    let kind = class_kind(code, child)
+    if kind.is_empty() || class_kind(code, parent).is_empty() { return false }
+    if std.text.eq_ignore_ascii_case(child, parent) { return !subclass }
+    let target = std.text.ascii_lower_str(parent)
+    let source = std.text.ascii_lower_str(child)
+    if kind == "enum" && (target == "unitenum" || target == "backedenum") {
+        return target == "unitenum" || !code[class_at(code, child)+1].words[2].is_empty()
+    }
+    if source == "backedenum" && target == "unitenum" { return true }
+    if source == "arrayiterator" {
+        for contract in ["seekableiterator", "iterator", "traversable", "arrayaccess", "serializable", "countable"] {
+            if contract == target { return true }
+        }
+    }
+    if (source == "generator" || source == "seekableiterator") && (target == "iterator" || target == "traversable") { return true }
+    if target == "stringable" && (source == "throwable" || implementation(code, child, "__toString") < code.len()) { return true }
+    if (target == "throwable" || target == "stringable") && (derives(code, child, "Exception") || derives(code, child, "Error")) { return true }
+    derives(code, child, parent) || member_subtype(code, child, if target == "traversable" { "Traversable" } else { parent.clone() })
+}

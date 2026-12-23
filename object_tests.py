@@ -678,6 +678,19 @@ if __name__ == '__main__':
         var_dump($a==$b, $b===$a); $b->n=7; var_dump($a<=>$b,$b<=>$a);
         var_dump([$a]); var_dump($a<=>$b,$b<=>$a);
         unset($a->a); $a->a=5; unset($b); $c=new A; var_dump(spl_object_id($c),$a);''')
+    compare_source('objects, class names and allow_string defaults', b'''<?php
+        interface I{} trait T{} class A implements I{use T;} class B extends A{}
+        foreach([new B,'B','A','I','T','Missing'] as $x){
+            foreach(['B','A','I','T','Missing'] as $y){
+                var_dump(is_a($x,$y),is_subclass_of($x,$y),is_a($x,$y,true),is_subclass_of($x,$y,false));
+            }
+        }''')
+    compare_source('internal class and interface ancestry', b'''<?php
+        foreach(['Generator','ArrayIterator','BackedEnum','RuntimeException','Exception','Throwable','Iterator'] as $x){
+            foreach(['Iterator','Traversable','Countable','UnitEnum','Stringable','Throwable','Exception'] as $y){
+                var_dump(is_subclass_of($x,$y));
+            }
+        }''')
     compare_source('class defaults ignore live statics and instance writes', b'''<?php
         class A {public $p=1;public static $s=2;public int $t;public static int $u;public $q=42;}
         class B extends A {public $z=3;public static $a=4;public $p=99;}
@@ -732,6 +745,9 @@ if __name__ == '__main__':
     diagnostics('dynamic properties and numeric conversion', b'''<?php
         class A {} $a=new A; $a->x=1; var_dump($a->y, (int)$a, (float)$a, $a==1, $a<=>2);''')
     for name, body in {
+        'invalid class target': 'is_a(1,[]);',
+        'invalid string flag': 'is_subclass_of(1,"X",[]);',
+        'missing class target': 'is_a(1);',
         'unknown class defaults': 'get_class_vars("unknown");',
         'invalid class defaults subject': 'get_class_vars(new stdClass);',
         'unresolved class default': 'class A{public $x=UNDEF;}get_class_vars(A::class);',
