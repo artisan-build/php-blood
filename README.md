@@ -59,7 +59,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 954 chosen Zend regressions, 85 standard extension tests (75 array, seven string, three object) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 964 chosen Zend regressions, 86 standard extension tests (75 array, seven string, four object) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -235,6 +235,8 @@ The [class parser](classes.blood) accepts named classes, single inheritance, sca
 [Contracts](contracts.blood) cover multiple inherited interfaces, abstract methods, final classes and methods, and selected parameter and return type rules. [Trait composition](traits.blood) supports nested uses, aliases, visibility changes, `as final`, `insteadof`, instance properties and scalar constants. Declare traits before using them. Validation remains incomplete for conflicts, overrides, variance and references to typed properties. Most built-in interfaces and autoloading remain unsupported.
 
 [Override checks](contracts.blood) compare `#[Override]` on methods and properties, including promoted fields, with visible ancestor declarations. An abstract constructor counts, but an ordinary parent constructor doesn't. This is a targeted check, not general attribute or reflection support.
+
+[Class defaults](class_vars.blood) use declaration values even after writes to static properties. `get_class_vars` reports uninitialized typed properties as null and skips virtual properties without invoking getters.
 
 [Member inspection](member_exists.blood) distinguishes class names from objects in `method_exists`, checks declared and dynamic properties without running getters in `property_exists`, and filters `get_class_methods` by caller scope. Internal class metadata is partial. Kin doesn't autoload unknown names.
 

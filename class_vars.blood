@@ -1,0 +1,83 @@
+namespace php_blood
+
+priv fn class_var(mut h: Heap, code: Vec<Instruction>, dst: u64, header: Vec<str>, slot: u64, mut out: Output) {
+    if !out.fatal.is_empty() { return }
+    let owner = header[1]
+    let name = if header[0] == "static_field" { header[slot][1..].clone() } else { header[slot].clone() }
+    let access = header[slot+1]
+    let hint = header[slot+2]
+    let initial = header[slot+3]
+    let scope = scope_of(h)
+    if access == "private" && scope != owner { return }
+    if access == "protected" && !derives(code, scope, owner) && !derives(code, owner, scope) { return }
+    let key = Value.Binary(std.bytes.of_str(name))
+    if position(h.tables[dst], key) < h.tables[dst].entries.len() { return }
+    let active: Vec<str> = []
+    let value = if initial.is_empty() { Value.Null } else { class_default(mut h, code, owner, initial, mut active, mut out) }
+    if !out.fatal.is_empty() { return }
+    if !initial.is_empty() && !hint.is_empty() {
+        let checked = declared_value(mut h, value, hint, true, mut out)
+        if checked == Value.Undefined { out.fatal = "TypeError: Cannot assign ${given_type(h, value)} to property $owner::$$$name of type $hint"; return }
+        value = move checked
+    }
+    let c = create(mut h, move value)
+    insert(mut h, dst, move key, c)
+}
+
+priv fn class_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    if w.len() != 3 {
+        out.fatal = "ArgumentCountError: get_class_vars() expects exactly 1 argument, ${w.len()-2} given"
+        builtin_error(mut h, code, pc, w[0], 2, mut out)
+        return pc+1
+    }
+    let input = read_value(h, w[2], mut out)
+    if input is .Object(id) {
+        let owner = h.tables[id].lineage[0].clone()
+        let target = implementation(code, owner, "__toString")
+        if target < code.len() { return hook_frame(mut h, code, pc, target, input, owner, .Argument(variable(w[2])), [], mut out) }
+    }
+    let text = convert(mut h, input, "string", mut out)
+    let name = binary_text(text)
+    let owner = if name.starts_with("\\") { name[1..].clone() } else { name.clone() }
+    let chain: Vec<u64> = []
+    let at = class_at(code, owner)
+    while at < code.len() {
+        if chain.contains(at) { out.unsupported = true; return pc }
+        chain.push(at)
+        at = class_at(code, code[at].words[2])
+    }
+    if out.fatal.is_empty() {
+        write_slot(mut h, w[2], move text, mut out)
+        if chain.is_empty() && internal_methods(owner).is_empty() && !std.text.eq_ignore_ascii_case(owner, "stdClass") && !std.text.eq_ignore_ascii_case(owner, "Traversable") {
+            out.fatal = "TypeError: get_class_vars(): Argument #1 ($$class) must be a valid class name, $name given"
+        }
+    }
+    if !out.fatal.is_empty() { builtin_error(mut h, code, pc, w[0], 2, mut out); return pc+1 }
+    initialize_constants(mut h, code, chain, mut out)
+    let dst = allocate(mut h)
+    write_slot(mut h, w[1], .Array(dst), mut out)
+    // Walk child declarations first, with all statics after instance fields.
+    for base in chain {
+        let header = code[base].words
+        if header[3] == "enum" {
+            for field in ["name", "value"] {
+                if field == "value" && code[base+1].words[2].is_empty() { break }
+                let c = create(mut h, .Null)
+                insert(mut h, dst, .Binary(std.bytes.of_str(field)), c)
+            }
+        }
+        for i in field_slots(header) {
+            if header[i+3] == "virtual" { continue }
+            class_var(mut h, code, dst, header, i, mut out)
+        }
+    }
+    for base in chain {
+        for i in class_members(code, base, code[base].target) {
+            let field = code[i].words
+            if field[0] == "static_field" { class_var(mut h, code, dst, field, 2, mut out) }
+        }
+    }
+    if !out.fatal.is_empty() { builtin_error(mut h, code, pc, w[0], 2, mut out) }
+    pc+1
+}

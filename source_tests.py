@@ -8,6 +8,9 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+constants/bug41640 property_hooks/gh15456 get_class_vars/bug29505 get_class_vars/get_class_vars_001
+get_class_vars/get_class_vars_003 get_class_vars/get_class_vars_004 get_class_vars/get_class_vars_005
+get_class_vars/get_class_vars_006 get_class_vars/get_class_vars_007 get_class_vars/get_class_vars_typed_props
 exit_finally_1 exit_finally_2 exit_finally_3 magic_methods/bug32429
 exit/die_string_cast_exception exit/define_class_members_exit_die exit/exit_as_function
 attributes/override/gh12189_6
@@ -544,7 +547,7 @@ if __name__ == '__main__':
         array/extract_error array/extract_typed_ref array/extract_variation6
         array/extract_variation10 array/extract_variation11
         class_object/get_object_vars_variation_001 class_object/get_object_vars_variation_002
-        class_object/property_exists_error
+        class_object/property_exists_error class_object/get_class_vars_variation2
     '''.split()
     for case in cases:
         path = standard / (case + '.phpt')
