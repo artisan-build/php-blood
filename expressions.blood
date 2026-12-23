@@ -446,11 +446,12 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
             p.temps = temps
             p.loops = move loops
         }
+    } else if peek(p) == "clone" && p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" {
+        lookup_arguments(mut p, line, dst)?
     } else if accept(mut p, "clone") {
         let src = primary(mut p)?
-        emit(mut p, line, ["clone", dst.clone(), move src])
-        let ignored = temporary(mut p)
-        emit(mut p, line, ["construct", "__clone", move ignored, dst.clone()])
+        let operand = evaluated_operand(mut p, line, move src)
+        compile_clone(mut p, line, ["clone", dst.clone(), move operand])
     } else if (p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "::") ||
         (peek(p) == "\\" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "::") {
         let scope = class_reference(mut p)?
@@ -669,11 +670,12 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
     let named = named_lookup(p, mut count, mut unpacked)
     let fields = if op == "sprintf" && !named && !unpacked { simple_fields(p, count) } else { [] }
     let direct = !named && (op == "array_key_exists" || op == "in_array" || !fields.is_empty())
-    let tagged = named && op != "array_column" && op != "range" && op != "settype" && op != "var_export" && op != "call_user_func_array"
+    let tagged = named && op != "clone" && op != "array_column" && op != "range" && op != "settype" && op != "var_export" && op != "call_user_func_array"
     let call: Vec<str> = [if tagged { "named_lookup" } else { op.clone() }, dst.clone()]
     if tagged { call.push(op.clone()) }
     let base = call.len()
     let labels: Vec<str> = if counting(op) { ["value", "mode"] }
+        else if op == "clone" { ["object", "withProperties"] }
         else if op == "call_user_func_array" { ["callback", "args"] }
         else if op == "settype" { ["var", "type"] }
         else if op == "range" { ["start", "end", "step"] }
@@ -725,7 +727,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             if output && !reference && op != "array_multisort" { emit(mut p, line, ["argument_error", "Error: $op(): Argument #${index-base+1} ($$${labels[index-base]}) could not be passed by reference"]) }
             emit(mut p, line, [if reference { "ref" } else { "copy" }, saved.clone(), move arg])
             call[index] = if spread { "...$saved" } else { move saved }
-        } else if op == "array_column" || op == "range" || op == "var_export" || op == "call_user_func_array" || string_window(op) || rekeys_array(op) || (!direct && peek(p) == ",") {
+        } else if op == "clone" || op == "array_column" || op == "range" || op == "var_export" || op == "call_user_func_array" || string_window(op) || rekeys_array(op) || (!direct && peek(p) == ",") {
             let saved = temporary(mut p)
             emit(mut p, line, ["copy", saved.clone(), move arg])
             call[index] = move saved
@@ -770,6 +772,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             return
         }
     }
+    if op == "clone" { compile_clone(mut p, line, move call); return }
     if op == "call_user_func_array" {
         if call.len() != 4 {
             emit(mut p, line, ["argument_error", "ArgumentCountError: $op() expects exactly 2 arguments, ${call.len()-2} given"])

@@ -892,11 +892,16 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 next = ins.target
             }
         }
+        else if op == "clone_next" { next = clone_next(mut h, code, pc, mut out) }
         else if op == "clone" {
             execute(mut h, ins.words, mut out)
-            let result = h.cells[h.vars[variable(ins.words[1])]].value
-            if result is .Object(id) && h.tables[id].closure is .Some(_) {
-                reset_null_initializers(mut h, code, id)
+            if !out.fatal.is_empty() {
+                if ins.words.len() != 3 { builtin_error(mut h, code, pc, op, 2, mut out) }
+            } else {
+                let result = h.cells[h.vars[variable(ins.words[1])]].value
+                if result is .Object(id) && h.tables[id].closure is .Some(_) {
+                    reset_null_initializers(mut h, code, id)
+                }
             }
         }
         else if op == "static_guard" {
