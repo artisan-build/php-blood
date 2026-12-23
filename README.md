@@ -55,7 +55,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 ## How to read a result
 
-`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 320 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop and 192 switch programs. This is not a general PHPT runner.
+`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 353 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop and 192 switch programs. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 typed calls, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
 
@@ -65,25 +65,26 @@ Run `python3 exception_tests.py` for 60 combinations of control flow, catch type
 
 Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones and rebinding. Separate cases cover recursion, static locals, method scope, callback identity, errors and cleanup. The allocation suite runs 100 requests with a recursive closure and a shutdown callback that captures it.
 
-To see the gaps, run `python3 source_tests.py` with one of the flags below. All 17 surveys exit nonzero. The matches are already in the 320 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
+To see the gaps, run `python3 source_tests.py` with one of the flags below. All 18 surveys exit nonzero. The matches are already in the 353 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
-| `--survey-switch` | 8 | 2 | 2 | 0 |
+| `--survey-constants` | 22 | 28 | 39 | 6 |
+| `--survey-switch` | 9 | 1 | 2 | 0 |
 | `--survey-offsets` | 1 | 1 | 10 | 8 |
 | `--survey-class-name` | 2 | 3 | 10 | 0 |
-| `--survey-match` | 17 | 3 | 13 | 2 |
+| `--survey-match` | 18 | 2 | 13 | 2 |
 | `--survey-coalesce` | 2 | 5 | 6 | 0 |
 | `--survey-list` | 18 | 8 | 30 | 2 |
 | `--survey-nullsafe` | 11 | 10 | 26 | 0 |
 | `--survey-closures` | 44 | 26 | 62 | 3 |
 | `--survey-arrows` | 2 | 2 | 5 | 0 |
 | `--survey-callables` | 7 | 6 | 44 | 8 |
-| `--survey-try` | 31 | 14 | 24 | 11 |
-| `--survey-exceptions` | 19 | 14 | 54 | 7 |
-| `--survey-magic` | 28 | 49 | 73 | 7 |
-| `--survey-traits` | 39 | 27 | 117 | 33 |
-| `--survey-inheritance` | 15 | 13 | 36 | 6 |
+| `--survey-try` | 32 | 13 | 24 | 11 |
+| `--survey-exceptions` | 20 | 13 | 54 | 7 |
+| `--survey-magic` | 32 | 45 | 73 | 7 |
+| `--survey-traits` | 41 | 25 | 117 | 33 |
+| `--survey-inheritance` | 17 | 11 | 36 | 6 |
 | `--survey-coercion` | 1 | 27 | 39 | 5 |
 | `--survey-unpack` | 3 | 4 | 6 | 0 |
 
@@ -143,7 +144,7 @@ The first two calls return `8` and `10` because `$a` and `$b` share the same obj
 
 ## Where this stops
 
-`--php` accepts trusted UTF-8 snippets on stdin, up to 1 MiB. The [compiler](control.blood) supports top-level named functions, forward calls, recursion, positional parameters, scalar defaults, references and early returns. Each call has its own locals. The prototype allows 26 named variables per scope, 256 active calls and 100,000 instructions per program. These are prototype limits, not PHP rules.
+`--php` accepts trusted UTF-8 snippets on stdin, up to 1 MiB. The [compiler](control.blood) supports top-level named functions, forward calls, recursion, positional parameters, scalar and array defaults, references and early returns. Each call has its own locals. The prototype allows 26 named variables per scope, 256 active calls and 100,000 instructions per program. These are prototype limits, not PHP rules.
 
 Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while`, `for` with one statement per clause, and array `foreach` with optional keys and by-reference values. `break` and `continue` accept a positive literal depth. Integer counters support `++`, `--`, `+=` and `-=`. `count` accepts an array.
 
@@ -151,7 +152,9 @@ Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while
 
 [Coercion](coercion.blood) covers casts to `int`, `float`, `bool`, `string` and `array`, `is_numeric`, arithmetic (`+`, `-`, `*`, `/`, `%`) and concatenation (`.`). [Comparisons](comparison.blood) include loose equality, identity, ordering and `<=>` for scalars, null and arrays. Functions accept those five declared types, nullable forms and `mixed` for parameters and by-value returns. A leading `declare(strict_types=1);` switches the snippet to strict checking.
 
-The [class parser](classes.blood) accepts named classes, single inheritance, scalar constants, instance properties with scalar or empty-array defaults, promoted constructor parameters and methods. [Method lookup](dispatch.blood) distinguishes public, protected and private access, instance and static calls, `self`, `parent` and `static`. The [object runtime](objects.blood) supports `stdClass`, `instanceof`, class and interface type hints, `clone`, `__clone`, `get_class`, `get_parent_class`, `is_object` and `spl_object_id`.
+[Constants](constants.blood) cover top-level `const`, `define`, `defined` and `constant`. [Initializers](defaults.blood) accept nested literal arrays. Class declarations also allow selected references like `self::NAME` and concatenation. General constant expressions, forward dependencies and validation remain incomplete.
+
+The [class parser](classes.blood) accepts named classes, single inheritance, scalar and array constants, instance properties with defaults, promoted constructor parameters and methods. [Method lookup](dispatch.blood) distinguishes public, protected and private access, instance and static calls, `self`, `parent` and `static`. The [object runtime](objects.blood) supports `stdClass`, `instanceof`, class and interface type hints, `clone`, `__clone`, `get_class`, `get_parent_class`, `is_object` and `spl_object_id`.
 
 [Contracts](contracts.blood) cover multiple inherited interfaces, abstract methods, final classes and selected parameter and return type rules. [Trait composition](traits.blood) supports nested uses, aliases, visibility changes, `insteadof`, instance properties and scalar constants. Declare traits before using them. Validation remains incomplete for conflicts, overrides, variance and references to typed properties. Most built-in interfaces, autoloading, static properties, reference parameters on methods and final methods remain unsupported.
 
@@ -163,7 +166,7 @@ The [expression parser](expressions.blood) accepts simple literals, nested array
 
 [Error handling](errors.blood) covers selected engine diagnostics, `trigger_error`, `error_reporting`, `@`, `error_get_last`, `error_clear_last`, and setting, getting and restoring error and exception handlers. Handlers can retain captured variables and object-method pairs. Shutdown callbacks take no arguments here. Some diagnostic ordering still differs from PHP.
 
-[Closures](closures.blood) support `use`, `use (&$x)`, arrow functions, scalar static locals, `Closure::getCurrent()`, selected forms of `bind`, `bindTo` and `call`, and first-class callables such as `$object->method(...)` and `$class::$method(...)`. Try `$x = 1; $f = fn() => [$x, $GLOBALS['x']]; $x = 9; var_dump($f());`. The arrow captures `1` but reads `9` from the global table. Only literal string keys work for globals. Double-quoted strings support simple `$name` interpolation.
+[Closures](closures.blood) support `use`, `use (&$x)`, arrow functions, scalar and array static locals, `Closure::getCurrent()`, selected forms of `bind`, `bindTo` and `call`, and first-class callables such as `$object->method(...)` and `$class::$method(...)`. Try `$x = 1; $f = fn() => [$x, $GLOBALS['x']]; $x = 9; var_dump($f());`. The arrow captures `1` but reads `9` from the global table. Only literal string keys work for globals. Double-quoted strings support simple `$name` interpolation.
 
 Dynamic calls support user functions and selected forms of `call_user_func`, `strlen`, `count`, `strtolower` and `strtoupper`. A null receiver in a `?->` chain skips argument evaluation. Direct [closure dumps](closure_debug.blood) show parameters, captures, receivers and static locals. `is_callable` accepts `callable_name: $name` for closures and strings. Reflection, nested debug views, most internal callbacks, binding restrictions and invalid argument diagnostics remain incomplete.
 

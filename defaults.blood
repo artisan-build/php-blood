@@ -1,0 +1,109 @@
+namespace php_blood
+
+priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
+    let text = ""
+    loop {
+        if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "::" {
+            let owner = identifier(mut p)?
+            expect(mut p, "::")?
+            let name = identifier(mut p)?
+            text.push("$owner::$name")
+        } else {
+            let item = initializer(mut p)?
+            text.push(item)
+        }
+        if !accept(mut p, ".") { break }
+        text.push(" ")
+    }
+    text
+}
+
+// self and parent resolve in the declaring class, even when a child reads
+// an inherited constant or overrides the name it refers to.
+priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str, mut active: Vec<str>, mut out: Output) -> Value {
+    let pieces = text.split(" ")
+    let result = std.bytes.Bytes.new()
+    for item in pieces {
+        let value = if item.contains("::") {
+            if active.len() >= 128 { out.unsupported = true; return .Null }
+            let parts = item.split("::")
+            let scope = lexical_class(code, owner, parts[0])
+            if parts[1] == "class" { Value.Binary(std.bytes.of_str(scope)) } else {
+                let identity = "$scope::${parts[1]}"
+                if active.contains(identity) { out.fatal = "Error: Cannot declare self-referencing constant $item"; return .Null }
+                active.push(move identity)
+                let v = constant_value(mut h, code, scope, parts[1], owner, mut active, mut out)
+                let _ = active.pop() ?? ""
+                move v
+            }
+        } else { default_value(mut h, item, mut out) }
+        if pieces.len() == 1 || !out.fatal.is_empty() || out.unsupported { return value }
+        let .Binary(bytes) = convert(mut h, value, "string", mut out) else { assert false; return .Null }
+        if value is .Array(_) { let root = create(mut h, move value); release(mut h, root) }
+        result.push_bytes(bytes)
+    }
+    .Binary(result.into_vec())
+}
+
+// Declaration headers hold one string per default. Scalar tokens use hex for
+// binary data, so commas and brackets can delimit nested arrays unambiguously.
+priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
+    if !peek(p).is_empty() && (std.text.is_ascii_alpha(peek(p).byte(0)) || peek(p).byte(0) == '_') &&
+        peek(p) != "array" && peek(p) != "hex2bin" && peek(p) != "__LINE__" && peek(p) != "__FILE__" &&
+        peek(p) != "true" && peek(p) != "false" && peek(p) != "null" {
+        let name = identifier(mut p)?
+        return "#$name"
+    }
+    if peek(p) != "[" && peek(p) != "array" { return scalar(mut p)? }
+    let close = if accept(mut p, "[") { "]" } else { p.cursor += 1; expect(mut p, "(")?; ")" }
+    let text = "["
+    while !accept(mut p, close) {
+        let first = initializer(mut p)?
+        if accept(mut p, "=>") {
+            if first.starts_with("[") || first.starts_with("#") { fail std.Malformed { at: row(p) } }
+            let value = initializer(mut p)?
+            text.push(",$first,$value")
+        } else { text.push(",+,$first") }
+        if !accept(mut p, ",") { expect(mut p, close)?; break }
+    }
+    text.push(",]")
+    text
+}
+
+priv struct DefaultTokens { items: Vec<str>, cursor: u64 }
+
+priv fn default_item(mut h: Heap, mut tokens: DefaultTokens, mut out: Output) -> Value {
+    let i = tokens.cursor
+    tokens.cursor += 1
+    if tokens.items[i] != "[" { return default_value(mut h, tokens.items[i], mut out) }
+    let id = allocate(mut h)
+    while tokens.items[tokens.cursor] != "]" {
+        let name = tokens.items[tokens.cursor]
+        let next = h.tables[id].next
+        let key = if name == "+" { Value.Int(if next == std.i64.MIN { 0 } else { next }) }
+            else { key_of(h, name, mut out) }
+        tokens.cursor += 1
+        let value = default_item(mut h, mut tokens, mut out)
+        let pos = position(h.tables[id], key)
+        if pos < h.tables[id].entries.len() {
+            let cell = h.tables[id].entries[pos].cell
+            assign(mut h, cell, move value)
+        } else {
+            let cell = create(mut h, move value)
+            insert(mut h, id, move key, cell)
+        }
+    }
+    tokens.cursor += 1
+    .Array(id)
+}
+
+priv fn default_value(mut h: Heap, text: str, mut out: Output) -> Value {
+    if text.starts_with("#") {
+        let value = named_constant(h, text[1..])
+        if value == Value.Undefined { out.fatal = "Error: Undefined constant \"${text[1..]}\""; return .Null }
+        return value
+    }
+    if !text.starts_with("[") { return literal(text) }
+    let tokens = DefaultTokens { items: text.split(","), cursor: 0 }
+    default_item(mut h, mut tokens, mut out)
+}

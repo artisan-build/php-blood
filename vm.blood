@@ -85,7 +85,8 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
     for i in 0..(header.len()-4)/3 {
         if i+offset >= call.words.len() {
             if header[5+3*i].is_empty() { out.unsupported = true; break }
-            locals[i] = create(mut h, literal(header[5+3*i]))
+            let value = default_value(mut h, header[5+3*i], mut out)
+            locals[i] = create(mut h, move value)
         } else {
             let slot = variable(call.words[i+offset])
             locals[i] = h.vars[slot]
@@ -269,6 +270,9 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         if steps > 100000 { return false }
         let next = pc+1
         if op == "class" { validate_class(code, pc, mut out); next = ins.target }
+        else if op == "define" || op == "declare_const" || op == "lookup_const" || op == "read_constant" || op == "defined" {
+            constant_op(mut h, code, ins.words, mut out)
+        }
         else if op == "function" || op == "lambda" { next = ins.target }
         else if op == "skip_null" {
             if read_value(h, ins.words[1], mut out) == Value.Null {
@@ -276,7 +280,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 next = ins.target
             }
         }
-        else if op == "static_local" { static_local(mut h, pc, ins.words) }
+        else if op == "static_local" { static_local(mut h, pc, ins.words, mut out) }
         else if op == "invoke" && ins.words[1] == "Closure::getCurrent" && ins.words.len() == 4 {
             if h.vars[27] == 0 { out.fatal = "Error: Current function is not a closure" }
             else {
@@ -411,7 +415,11 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let name = class_name(h, code, ins.words[2])
             if name.is_empty() { out.unsupported = true; break }
             let v = if op == "new" { instantiate(mut h, code, name, mut out) }
-                else if op == "class_const" { constant_value(h, code, name, ins.words[3], mut out) }
+                else if op == "class_const" {
+                    let scope = scope_of(h)
+                    let active: Vec<str> = []
+                    constant_value(mut h, code, name, ins.words[3], scope, mut active, mut out)
+                }
                 else { Value.Binary(std.bytes.of_str(name)) }
             write_slot(mut h, ins.words[1], move v, mut out)
         }

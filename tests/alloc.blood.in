@@ -86,6 +86,17 @@ test "escaping recursive closures and captured handlers release their roots" {
     }
 }
 
+test "constants drop recursive failures and release nested defaults" {
+    let code = compile_php("<?php class C { const A=[[5]]; public $$x=self::A; } $$a=[new C]; $$a[]=&$$a; try{define('BAD',$$a);}catch(ValueError $$e){} define('GOOD',[(new C)->x]); echo GOOD[0][0][0];")?
+    provide { Allocator } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {
