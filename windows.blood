@@ -1,11 +1,12 @@
 namespace php_blood
 
-priv fn array_window(op: str) -> bool {
-    op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
+priv fn window_builtin(op: str) -> bool {
+    op == "substr" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
     match op {
+        "substr" => ["string", "offset", "length"],
         "array_slice" => ["array", "offset", "length", "preserve_keys"],
         "array_chunk" => ["array", "length", "preserve_keys"],
         "array_keys" => ["array", "filter_value", "strict"],
@@ -27,7 +28,7 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
 
 priv fn window_result(mut h: Heap, op: str, inputs: Vec<Value>, mut out: Output) -> Value {
     let labels = window_labels(op)
-    let slice = op == "array_slice"
+    let slice = op == "array_slice" || op == "substr"
     let chunk = op == "array_chunk"
     let required: u64 = if slice || chunk { 2 } else { 1 }
     let argc = inputs.len()
@@ -49,12 +50,12 @@ priv fn window_result(mut h: Heap, op: str, inputs: Vec<Value>, mut out: Output)
         }
         let raw = inputs[i]
         let hint = match label {
-            "array" => "array", "filter_value" => "mixed", "offset" => "int",
+            "array" => "array", "string" => "string", "filter_value" => "mixed", "offset" => "int",
             "length" => if slice { "?int" } else { "int" }, _ => "bool",
         }
-        let value = if raw == Value.Null && !h.strict && (hint == "int" || hint == "bool") {
+        let value = if raw == Value.Null && !h.strict && (hint == "int" || hint == "bool" || hint == "string") {
             diagnose(mut out, "Deprecated: $op(): Passing null to parameter $parameter of type $hint is deprecated")
-            if hint == "int" { Value.Int(0) } else { Value.Bool(false) }
+            if hint == "int" { Value.Int(0) } else if hint == "string" { Value.Binary([]) } else { Value.Bool(false) }
         } else { declared_value(mut h, raw, hint, h.strict, mut out) }
         if value == Value.Undefined {
             out.fatal = "TypeError: $op(): Argument $parameter must be of type $hint, ${given_type(h, raw)} given"
@@ -62,8 +63,11 @@ priv fn window_result(mut h: Heap, op: str, inputs: Vec<Value>, mut out: Output)
         }
         args.push(move value)
     }
-    let .Array(src) = args[0] else { assert false; return .Null }
-    let size = live_count(h.tables[src])
+    let size = match args[0] {
+        .Array(id) => live_count(h.tables[id]),
+        .Binary(bytes) => bytes.len().to_i64(),
+        _ => { assert false; return .Null },
+    }
     let first: i64 = 0
     let stop = size
     let width: i64 = 0
@@ -78,6 +82,14 @@ priv fn window_result(mut h: Heap, op: str, inputs: Vec<Value>, mut out: Output)
             if n < 0 { stop = size+n } else if n < size-first { stop = first+n }
         }
     }
+    if args[0] is .Binary(bytes) {
+        if first >= stop { return .Binary([]) }
+        let result: Vec<u8> = []
+        result.reserve((stop-first).to_u64())
+        for i in first.to_u64()..stop.to_u64() { result.push(bytes[i]) }
+        return .Binary(move result)
+    }
+    let .Array(src) = args[0] else { assert false; return .Null }
     let flag = argc == labels.len() && args[argc-1] == Value.Bool(true)
     let dst = allocate(mut h)
     let target = dst

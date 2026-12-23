@@ -372,7 +372,9 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         emit(mut p, line, ["leave", move src])
     } else if accept(mut p, "unset") {
         expect(mut p, "(")?
+        let start = p.cursor
         loop {
+            if missing_argument(mut p, start) { break }
             if static_access(p) {
                 let scope = static_scope(mut p, line)?
                 expect(mut p, "::")?
@@ -390,7 +392,7 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
                 let dst = path_of(mut p)?
                 emit(mut p, line, ["unset", move dst])
             }
-            if !accept(mut p, ",") { break }
+            if !accept(mut p, ",") || peek(p) == ")" { break }
         }
         expect(mut p, ")")?
     } else if accept(mut p, "echo") {
@@ -414,11 +416,31 @@ priv fn dump_header() -> Vec<str> {
     ["function", "var_dump", "copy", "void", "$$value", "", "mixed", "$$values", "...", "mixed"]
 }
 
+priv fn missing_argument(mut p: Parser, start: u64) -> bool {
+    if peek(p) != "," && peek(p) != ")" { return false }
+    let suffix = if p.cursor == start { "" } else { ", expecting \")\"" }
+    let at = row(p)
+    let message = "syntax error, unexpected token \"${peek(p)}\"$suffix"
+    emit(mut p, at, ["parse_error", move message])
+    let depth: u64 = 0
+    while !peek(p).is_empty() {
+        if peek(p) == ")" {
+            if depth == 0 { break }
+            depth -= 1
+        }
+        if peek(p) == "(" { depth += 1 }
+        p.cursor += 1
+    }
+    true
+}
+
 priv fn dump_arguments(mut p: Parser, line: u64) fails { std.Malformed } {
     expect(mut p, "(")?
+    let start = p.cursor
     let args: Vec<str> = []
     let spread = ""
     loop {
+        if peek(p) == "," && missing_argument(mut p, start) { break }
         if accept(mut p, "...") {
             if spread.is_empty() {
                 spread = temporary(mut p)
@@ -499,6 +521,9 @@ priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
         } else if peek(p) == "function" && p.tokens[p.cursor+1].text != "(" { p.cursor += 1; declaration(mut p, std.u64.MAX, "", false)? }
         else if peek(p) == "#[" || std.text.eq_ignore_ascii_case(peek(p), "class") || peek(p) == "abstract" || peek(p) == "final" || peek(p) == "trait" || peek(p) == "interface" || peek(p) == "enum" || peek(p) == "readonly" { class_decl(mut p)? }
         else { statement(mut p)? }
+    }
+    for ins in p.code {
+        if ins.words[0] == "parse_error" { return [ins.clone()] }
     }
     link_calls(mut p)?
     for i in 0..p.code.len() {

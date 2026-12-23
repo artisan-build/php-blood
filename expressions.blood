@@ -96,6 +96,53 @@ priv fn stringify(mut p: Parser, line: u64, move path: str) -> str {
     dst
 }
 
+priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { std.Malformed } {
+    let action = if empty { "empty" } else { "isset" }
+    if static_access(p) {
+        let scope = static_scope(mut p, line)?
+        expect(mut p, "::")?
+        let field = take_token(mut p)?
+        emit(mut p, line, ["static_access", move scope, move field, move action, dst.clone()])
+        return
+    }
+    if accept(mut p, "$$GLOBALS") {
+        expect(mut p, "[")?
+        let key = expression(mut p)?
+        expect(mut p, "]")?
+        emit_symbol(mut p, line, move action, move key, dst.clone(), true)
+        return
+    }
+    if peek(p) == "$$" {
+        let key = symbol_key(mut p, line, true)?
+        emit_symbol(mut p, line, move action, move key, dst.clone(), false)
+        return
+    }
+    let path = path_of(mut p)?
+    // __isset can replace both the receiver and the property name before __get.
+    if empty && path.contains("/.") {
+        let parts = path.split("/.")
+        if parts.len() != 2 { fail std.Malformed { at: line } }
+        let receiver = temporary(mut p)
+        emit(mut p, line, ["copy", receiver.clone(), parts[0].clone()])
+        if parts[1].starts_with(":") {
+            let key = temporary(mut p)
+            emit(mut p, line, ["copy", key.clone(), parts[1][1..].clone()])
+            path = "$receiver/.:$key"
+        } else { path = "$receiver/.${parts[1]}" }
+    }
+    let check = p.code.len()
+    emit(mut p, line, ["isset", path.clone(), dst.clone()])
+    if empty {
+        let branch = p.code.len()
+        emit(mut p, line, ["unless", dst.clone()])
+        let value = fetch_fields(mut p, line, move path, false)
+        emit(mut p, line, ["bool", dst.clone(), move value])
+        patch_here(mut p, branch)
+        patch_here(mut p, check)
+        emit(mut p, line, ["not", dst.clone(), dst.clone()])
+    }
+}
+
 priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
     if peek(p) == "\\" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "(" { p.cursor += 1 }
@@ -259,53 +306,19 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     if peek(p) == "isset" || peek(p) == "empty" {
         let empty = take_token(mut p)? == "empty"
         expect(mut p, "(")?
-        if static_access(p) {
-            let scope = static_scope(mut p, line)?
-            expect(mut p, "::")?
-            let field = take_token(mut p)?
-            expect(mut p, ")")?
-            emit(mut p, line, ["static_access", move scope, move field, if empty { "empty" } else { "isset" }, dst.clone()])
-            return dst
-        }
-        if accept(mut p, "$$GLOBALS") {
-            expect(mut p, "[")?
-            let key = expression(mut p)?
-            expect(mut p, "]")?
-            expect(mut p, ")")?
-            emit_symbol(mut p, line, if empty { "empty" } else { "isset" }, move key, dst.clone(), true)
-            return dst
-        }
-        if peek(p) == "$$" {
-            let key = symbol_key(mut p, line, true)?
-            expect(mut p, ")")?
-            emit_symbol(mut p, line, if empty { "empty" } else { "isset" }, move key, dst.clone(), false)
-            return dst
-        }
-        let path = path_of(mut p)?
-        expect(mut p, ")")?
-        // __isset can replace both the receiver and the property name before __get.
-        if empty && path.contains("/.") {
-            let parts = path.split("/.")
-            if parts.len() != 2 { fail std.Malformed { at: line } }
-            let receiver = temporary(mut p)
-            emit(mut p, line, ["copy", receiver.clone(), parts[0].clone()])
-            if parts[1].starts_with(":") {
-                let key = temporary(mut p)
-                emit(mut p, line, ["copy", key.clone(), parts[1][1..].clone()])
-                path = "$receiver/.:$key"
-            } else { path = "$receiver/.${parts[1]}" }
-        }
-        let check = p.code.len()
-        emit(mut p, line, ["isset", path.clone(), dst.clone()])
-        if empty {
-            let branch = p.code.len()
+        let missing: Vec<u64> = []
+        let start = p.cursor
+        loop {
+            if missing_argument(mut p, start) { break }
+            let at = row(p)
+            test_variable(mut p, at, dst, empty)?
+            if empty && peek(p) == "," { let comma = p.cursor; missing_argument(mut p, comma); break }
+            if empty || !accept(mut p, ",") || peek(p) == ")" { break }
+            missing.push(p.code.len())
             emit(mut p, line, ["unless", dst.clone()])
-            let value = fetch_fields(mut p, line, move path, false)
-            emit(mut p, line, ["bool", dst.clone(), move value])
-            patch_here(mut p, branch)
-            patch_here(mut p, check)
-            emit(mut p, line, ["not", dst.clone(), dst.clone()])
         }
+        expect(mut p, ")")?
+        for branch in missing { patch_here(mut p, branch) }
         return dst
     }
     if peek(p) == "__CLASS__" || peek(p) == "__METHOD__" || peek(p) == "__FUNCTION__" || peek(p) == "__TRAIT__" || peek(p) == "__PROPERTY__" {
@@ -405,7 +418,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         expect(mut p, "(")?
         expect(mut p, ")")?
         emit(mut p, line, ["called_class", dst.clone()])
-    } else if array_total(peek(p)) || array_window(peek(p)) || peek(p) == "array_column" || peek(p) == "range" {
+    } else if array_total(peek(p)) || window_builtin(peek(p)) || peek(p) == "array_column" || peek(p) == "range" {
         lookup_arguments(mut p, line, dst)?
     } else if peek(p) == "gettype" || peek(p) == "constant" || peek(p) == "defined" || peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
         peek(p) == "chr" || peek(p) == "ord" || peek(p) == "bin2hex" || peek(p) == "str_increment" || peek(p) == "str_decrement" ||
@@ -514,11 +527,13 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
     let labels: Vec<str> = if counting(op) { ["value", "mode"] }
         else if op == "range" { ["start", "end", "step"] }
         else if op == "array_column" { ["array", "column_key", "index_key"] }
-        else if array_window(op) { window_labels(op) }
+        else if window_builtin(op) { window_labels(op) }
         else if array_total(op) { ["array"] }
         else if op == "array_key_exists" || op == "key_exists" { ["key", "array"] } else { ["needle", "haystack", "strict"] }
     let labeled = false
+    let start = p.cursor
     while !accept(mut p, ")") {
+        if missing_argument(mut p, start) { expect(mut p, ")")?; return }
         let index = call.len()
         let error = ""
         if named && p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
@@ -548,7 +563,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
         return
     }
     for i in base..call.len() {
-        if call[i].is_empty() && !counting(op) && !array_window(op) && op != "range" {
+        if call[i].is_empty() && !counting(op) && !window_builtin(op) && op != "range" {
             emit(mut p, line, ["argument_error", "ArgumentCountError: $op(): Argument #${i-base+1} ($$${labels[i-base]}) not passed"])
             return
         }
