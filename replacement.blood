@@ -1,0 +1,101 @@
+namespace php_blood
+
+priv fn replacement_call(op: str) -> bool { op == "str_replace" || op == "str_ireplace" }
+
+@derive(Copy)
+priv enum ReplacePart { Subject, Search, Substitute }
+priv struct Replacement {
+    active: bool, part: ReplacePart, subject: u64, search: u64, substitute: u64,
+    bytes: Vec<u8>, needle: Vec<u8>, results: Vec<Value>, count: i64, size: u64
+}
+
+priv fn empty_replacement() -> Replacement {
+    Replacement { active: false, part: .Subject, subject: 0, search: 0, substitute: 0,
+        bytes: [], needle: [], results: [], count: 0, size: 0 }
+}
+
+// One pass never searches the bytes it just inserted. A later needle does.
+priv fn replace_bytes(text: Vec<u8>, pattern: Vec<u8>, replacement: Vec<u8>, fold: bool, mut count: i64, mut out: Output) -> Vec<u8> {
+    if pattern.is_empty() || pattern.len() > text.len() { return text.clone() }
+    let prefix = byte_prefix(pattern, fold)
+    let result: Vec<u8> = []
+    let matched: u64 = 0
+    let start: u64 = 0
+    for i in 0..text.len() {
+        let b = search_byte(text[i], fold)
+        while matched > 0 && b != search_byte(pattern[matched], fold) { matched = prefix[matched-1] }
+        if b == search_byte(pattern[matched], fold) { matched += 1 }
+        if matched != pattern.len() { continue }
+        let stop = i+1-matched
+        if result.len()+stop-start+replacement.len() > 1048576 { out.unsupported = true; return [] }
+        for j in start..stop { result.push(text[j]) }
+        for byte in replacement { result.push(byte) }
+        count += 1
+        start = i+1
+        matched = 0
+    }
+    if result.len()+text.len()-start > 1048576 { out.unsupported = true; return [] }
+    for j in start..text.len() { result.push(text[j]) }
+    result
+}
+
+priv fn replacement_item(h: Heap, v: Value, mut cursor: u64) -> Value {
+    if v is .Array(id) {
+        let pos = forward_entry(h.tables[id], cursor)
+        if pos == h.tables[id].entries.len() { return .Undefined }
+        cursor = pos+1
+        return h.cells[h.tables[id].entries[pos].cell].value.clone()
+    }
+    if cursor != 0 { return .Undefined }
+    cursor = 1
+    v.clone()
+}
+
+// Read elements just before conversion: a __toString can mutate the next
+// referenced value. Keep only completed strings while PHP code is running.
+priv fn replace_next(mut h: Heap, args: Vec<Value>, fold: bool, mut state: Replacement, mut item: Value, mut out: Output) -> Value {
+    loop {
+        if item == Value.Undefined {
+            if state.part is .Subject {
+                item = replacement_item(h, args[2], mut state.subject)
+                if item == Value.Undefined { break }
+                state.search = 0
+                state.substitute = 0
+            } else if state.part is .Search {
+                if !state.bytes.is_empty() { item = replacement_item(h, args[0], mut state.search) }
+                if item == Value.Undefined {
+                    state.size += state.bytes.len()
+                    if state.size > 1048576 { out.unsupported = true; return .Null }
+                    state.results.push(.Binary(std.mem.take(mut state.bytes)))
+                    state.part = .Subject
+                    continue
+                }
+            } else {
+                item = if args[1] is .Array(_) { replacement_item(h, args[1], mut state.substitute) } else { args[1].clone() }
+                if item == Value.Undefined { item = .Binary([]) }
+            }
+            if item is .Object(id) && inherits(h.tables[id], "Stringable") { return .Null }
+        }
+        let .Binary(bytes) = convert(mut h, item, "string", mut out) else { out.unsupported = true; return .Null }
+        if !out.fatal.is_empty() { return .Null }
+        item = .Undefined
+        if state.part is .Subject { state.bytes = move bytes; state.part = .Search }
+        else if state.part is .Search { state.needle = move bytes; state.part = .Substitute }
+        else {
+            state.bytes = replace_bytes(state.bytes, state.needle, bytes, fold, mut state.count, mut out)
+            if out.unsupported { return .Null }
+            state.part = .Search
+        }
+    }
+    let .Array(id) = args[2] else { return state.results[0].clone() }
+    let dst = allocate(mut h)
+    let pos: u64 = 0
+    for i in 0..h.tables[id].entries.len() {
+        if h.tables[id].entries[i].cell == 0 { continue }
+        let key = h.tables[id].entries[i].key.clone()
+        let c = create(mut h, state.results[pos].clone())
+        insert(mut h, dst, move key, c)
+        pos += 1
+    }
+    .Array(dst)
+}

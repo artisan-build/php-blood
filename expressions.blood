@@ -633,7 +633,8 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             } else if index-base == labels.len() { error = "Error: Unknown named parameter $$$label" }
             else if index < call.len() && !call[index].is_empty() { error = "Error: Named parameter $$$label overwrites previous argument" }
         } else if labeled { fail std.Malformed { at: line } }
-        let reference = (array_edit(op) || op == "settype") && index == base && !bare_globals(p) && (peek(p).starts_with("$$") || static_access(p))
+        let output = ((array_edit(op) || op == "settype") && index == base) || (replacement_call(op) && index == base+3)
+        let reference = output && !bare_globals(p) && (peek(p).starts_with("$$") || static_access(p))
         let spread = array_edit(op) && index > base && accept(mut p, "...")
         let arg = if reference { reference_path(mut p, line)? } else { expression(mut p)? }
         if !error.is_empty() { emit(mut p, line, ["argument_error", move error]) }
@@ -641,9 +642,9 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             call.reserve(index+1-call.len())
             while call.len() <= index { call.push("") }
         }
-        if array_edit(op) || op == "settype" {
+        if array_edit(op) || op == "settype" || replacement_call(op) {
             let saved = temporary(mut p)
-            if index == base && !reference { emit(mut p, line, ["argument_error", "Error: $op(): Argument #1 ($$${labels[0]}) could not be passed by reference"]) }
+            if output && !reference { emit(mut p, line, ["argument_error", "Error: $op(): Argument #${index-base+1} ($$${labels[index-base]}) could not be passed by reference"]) }
             emit(mut p, line, [if reference { "ref" } else { "copy" }, saved.clone(), move arg])
             call[index] = if spread { "...$saved" } else { move saved }
         } else if op == "array_column" || op == "range" || op == "var_export" || string_window(op) || rekeys_array(op) || (!direct && peek(p) == ",") {
