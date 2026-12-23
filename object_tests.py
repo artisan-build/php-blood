@@ -540,7 +540,13 @@ def magic():
         var_dump(trim($y,$x),strpos($y,$x),explode($x,$y),implode($x,[1,2]),$f($y));
         var_dump(trim(null,$x),$x,$y);
         try {trim([], $x);} catch(TypeError $e){echo $e->getMessage();}''')
-    for expr in ['trim(123,$x)', 'trim(123,characters:$x)', 'rtrim(123,$x)', 'strpos(123,$x)', 'explode(1,$x)']:
+    diagnostics('join observes references at conversion time', b'''<?php declare(strict_types=1);
+        class X {function __toString(){global $n; ++$n; echo 'C'; return implode('', ['X',$n]);}}
+        $n=1; $x=new X; $a=[&$n,$x,&$n,$x,&$n];
+        var_dump(implode('-', $a), $n, join([$x,[],false,$x]), $a[1]===$x);
+        var_dump(implode(':',[new Exception('E'),$x]));''')
+    for expr in ['trim(123,$x)', 'trim(123,characters:$x)', 'rtrim(123,$x)', 'strpos(123,$x)', 'explode(1,$x)',
+                 'implode("-",[1,$x,2])', 'join([$x])']:
         diagnostics(expr, b'''<?php
             class X {function __toString(){throw new Exception('stop');}}
             function f($x){''' + expr.encode() + b''';} f(new X);''', 255)

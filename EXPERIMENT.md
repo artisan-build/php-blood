@@ -545,3 +545,15 @@ var_dump(implode([1, 2], null));        // TypeError
 ## Naming the second argument changes the first in a trace
 
 Give `trim` an integer and an object whose `__toString()` throws. The trace for `trim(123, $x)` shows `trim(123, Object(X))`. Name the second argument `characters: $x` and the trace shows `trim('123', Object(X))`. The [two-argument shortcut](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/string.c#L660-L678) converts into temporary storage, while the ordinary call replaces its own argument. Kin keeps the caller's values separate from the converted inputs and resumes after each method returns. A diagnostic from an earlier conversion must appear only once.
+
+## One variable contributes two numbers to one string
+
+```php
+class Tick {
+    function __toString() { global $n; ++$n; return 'X'; }
+}
+$n = 1;
+echo implode('-', [&$n, new Tick, &$n]);
+```
+
+PHP 8.5.7 prints `1-X-2`. The first field has already become text when `Tick` increments the variable. The last field still refers to it. Kin holds the partial output across the method call, then reads the next cell. Converting all objects first would give `2-X-2`, while copying all values first would give `1-X-1`.

@@ -34,7 +34,15 @@ priv fn explode_bytes(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
     .Array(dst)
 }
 
-priv fn implode_bytes(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, mut out: Output) -> Value {
+priv struct JoinState {
+    src: u64, cursor: u64, glue: Vec<u8>, bytes: Vec<u8>, separate: bool, item: Value
+}
+
+priv fn empty_join() -> JoinState {
+    JoinState { src: 0, cursor: 0, glue: [], bytes: [], separate: false, item: .Undefined }
+}
+
+priv fn implode_bytes(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, mut join: JoinState, mut out: Output) -> Value {
     let first = args[0].clone()
     if first == Value.Undefined {
         out.fatal = "ArgumentCountError: $op(): Argument #1 ($$separator) not passed"
@@ -73,22 +81,29 @@ priv fn implode_bytes(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
         return .Null
     }
     let .Binary(glue) = sep else { assert false; return .Null }
-    let result = std.bytes.Bytes.new()
-    let used: u64 = 0
-    let separate = false
-    for i in 0..h.tables[src].entries.len() {
-        let cell = h.tables[src].entries[i].cell
-        if cell == 0 { continue }
-        let item = h.cells[cell].value.clone()
-        if item is .Object(id) && inherits(h.tables[id], "Stringable") { out.unsupported = true; return .Null }
-        let .Binary(bytes) = convert(mut h, item, "string", mut out) else { assert false; return .Null }
+    join.src = src
+    join.glue = glue.clone()
+    join_next(mut h, mut join, mut out)
+}
+
+// A conversion may change a later reference. Read each cell only at its turn.
+priv fn join_next(mut h: Heap, mut join: JoinState, mut out: Output) -> Value {
+    while join.item != Value.Undefined || join.cursor < h.tables[join.src].entries.len() {
+        if join.item == Value.Undefined {
+            let cell = h.tables[join.src].entries[join.cursor].cell
+            join.cursor += 1
+            if cell == 0 { continue }
+            join.item = h.cells[cell].value.clone()
+            if join.item is .Object(id) && inherits(h.tables[id], "Stringable") { return .Null }
+        }
+        let .Binary(bytes) = convert(mut h, join.item, "string", mut out) else { assert false; return .Null }
         if !out.fatal.is_empty() { return .Null }
-        used += bytes.len()
-        if separate { used += glue.len() }
-        if used > 1048576 { out.unsupported = true; return .Null }
-        if separate { result.push_bytes(glue) }
-        result.push_bytes(bytes)
-        separate = true
+        let extra = bytes.len() + if join.separate { join.glue.len() } else { 0 }
+        if join.bytes.len()+extra > 1048576 { out.unsupported = true; return .Null }
+        if join.separate { for b in join.glue { join.bytes.push(b) } }
+        for b in bytes { join.bytes.push(b) }
+        join.item = .Undefined
+        join.separate = true
     }
-    .Binary(result.into_vec())
+    .Binary(std.mem.take(mut join.bytes))
 }
