@@ -7,6 +7,20 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+in-de-crement/decrement_diagnostic_change_type in-de-crement/incdec_bool_exception
+in-de-crement/incdec_ref_property in-de-crement/incdec_strings_exception in-de-crement/incdec_undef
+in-de-crement/increment_diagnostic_change_type in-de-crement/object_cannot_incdec in-de-crement/object_cannot_incdec_use_result_op
+in-de-crement/oss-fuzz-60709_globals_unset_after_undef_warning
+in-de-crement/oss-fuzz-61469_postdec_dynamic_property_unset_error_handler
+in-de-crement/oss-fuzz-61469_postinc_dynamic_property_unset_error_handler
+in-de-crement/oss-fuzz-61469_predec_dynamic_property_unset_error_handler
+in-de-crement/oss-fuzz-61865_binop_declared_property_unset_error_handler
+in-de-crement/oss-fuzz-61865_postdec_declared_property_unset_error_handler
+in-de-crement/oss-fuzz-61865_postinc_declared_property_unset_error_handler
+in-de-crement/oss-fuzz-61865_predec_declared_property_unset_error_handler
+in-de-crement/oss-fuzz-61865_preinc_declared_property_unset_error_handler
+in-de-crement/oss-fuzz-62294_globals_unset_after_string_warning in-de-crement/post_inc_without_use
+in-de-crement/unset_globals_in_error_handler in-de-crement/unset_object_property_in_error_handler
 pow_array_leak pow_ref
 static_variables/static_variable static_variables/static_variable_func_call static_variables/static_variable_in_private_method
 static_variables/static_variable_in_private_trait_method static_variables/static_variables_destructor
@@ -403,6 +417,7 @@ if __name__ == '__main__':
     group.add_argument('--survey-heredoc', dest='survey', action='store_const', const='heredoc_nowdoc')
     group.add_argument('--survey-numbers', dest='survey', action='store_const', const='numeric_literal_separator')
     group.add_argument('--survey-statics', dest='survey', action='store_const', const='static_variables')
+    group.add_argument('--survey-steps', dest='survey', action='store_const', const='in-de-crement')
     group.add_argument('--survey-args', dest='survey', action='store_const', const='arg_unpack')
     group.add_argument('--survey-named', dest='survey', action='store_const', const='named_params')
     group.add_argument('--survey-anon', dest='survey', action='store_const', const='anon')
@@ -445,6 +460,14 @@ if __name__ == '__main__':
             raise SystemExit(f'{name}: unexpected PHPT sections')
         compare_source(name, *parts)
     print(f'{len(ZEND_CASES)} selected Zend tests passed')
+    strings = root.parents[1] / 'ext/standard/tests/strings'
+    for case in ['str_increment_basic', 'str_increment_errors', 'str_decrement_basic',
+                 'str_decrement_errors', 'str_decrement_underflow']:
+        path = strings / (case + '.phpt')
+        parts = fixture_parts(path)
+        if parts is None:
+            raise SystemExit(f'{path}: unexpected PHPT sections')
+        compare_source(path.name, *parts)
     check_loop_exits()
     check_switches()
     check_arguments()
