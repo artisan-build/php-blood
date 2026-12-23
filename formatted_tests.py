@@ -113,6 +113,7 @@ if __name__ == '__main__':
                          'general_functions/intval_variation1', 'strings/strval',
                          'general_functions/var_export_error2', 'general_functions/var_export_error3',
                          'serialize/sleep_mangled_name_clash', 'serialize/sleep_undefined_declared_properties',
+                         'serialize/__serialize_006', 'serialize/unserialize_extra_data_002',
                          'serialize/invalid_signs_in_lengths', 'serialize/unserialize_uppercase_s',
                          'serialize/typed_property_ref_assignment_failure',
                          'serialize/incomplete_class', 'serialize/unserialize_classes', 'serialize/unserialize_subclasses',

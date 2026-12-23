@@ -83,7 +83,7 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let bound = caller < code.len() && code[caller].words[0] == "invoke" && code[caller].words[1] == "call" && header[0] == "lambda"
         let at = h.frames[index].line
         let line = if h.frames[index].resume is .Warning(notice) { notice.line }
-            else if mapping || caller >= code.len() || column || properties || bound || h.frames[index].resume is .BuiltinArgument(_) || h.frames[index].resume is .Serialize { dst: _, input: _, state: _ } { 0 } else { at }
+            else if mapping || caller >= code.len() || column || properties || bound || h.frames[index].resume is .BuiltinArgument(_) || h.frames[index].resume is .Serialize { dst: _, input: _, state: _ } || h.frames[index].resume is .Restore { dst: _, inputs: _, cursor: _ } { 0 } else { at }
         let scope = h.frames[index].scope.clone()
         let name = if header[0] == "method" || header[0] == "static_method" || header[0] == "hook" {
             let parts = header[1].split("::")
@@ -119,6 +119,9 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         } else if h.frames[index].resume is .Serialize { dst: _, input, state: _ } {
             values.push(input.clone())
             trace_row(mut h, dst, at, "serialize", "", 0, options)
+        } else if h.frames[index].resume is .Restore { dst: _, inputs, cursor: _ } {
+            values = inputs.clone()
+            trace_row(mut h, dst, at, "unserialize", "", 0, options)
         } else if h.frames[index].resume is .BuiltinArgument(call) {
             values = call.trace.clone()
             let op = call.op.clone()

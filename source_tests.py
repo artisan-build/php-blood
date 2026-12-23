@@ -622,6 +622,7 @@ if __name__ == '__main__':
         general_functions/var_export_basic2 general_functions/var_export_basic4 general_functions/var_export_basic7
         general_functions/var_export_bug66179 general_functions/var_export_bug71314
         serialize/counting_of_references serialize/__serialize_002 serialize/sleep_deref
+        serialize/__serialize_001 serialize/__serialize_004 serialize/__serialize_005
         serialize/unserialize_allowed_classes_option_invalid_value
         serialize/overwrite_untyped_ref serialize/typed_property_ref_overwrite serialize/typed_property_refs
         serialize/serialization_objects_incomplete serialize/unserialize_allowed_classes_option_invalid_class_names

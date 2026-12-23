@@ -608,6 +608,12 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         out.line = frame.line
         return serialize_call(mut h, code, caller, dst, input, move state, result, mut out)
     }
+    if frame.resume is .Restore { dst: _, inputs: _, cursor: _ } {
+        let .Restore { dst, inputs, cursor } = move frame.resume else { assert false; return caller }
+        release(mut h, result)
+        out.line = frame.line
+        return restore_next(mut h, code, caller, dst, move inputs, cursor, mut out)
+    }
     if frame.resume is .BuiltinArgument(_) {
         let .BuiltinArgument(call) = move frame.resume else { assert false; return caller }
         if call.join.cursor > 0 || call.replace.active { call.join.item = h.cells[result].value.clone() }

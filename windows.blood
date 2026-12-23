@@ -152,9 +152,18 @@ priv fn resume_elements(mut h: Heap, mut call: WindowCall, mut out: Output) -> V
 priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, mut out: Output) -> u64 {
     let w = code[pc].words
     let pending = call.inputs.len()
+    let hooks: Vec<u64> = []
     let direct = w[0] == "implode" || ((w[0] == "min" || w[0] == "max") && w.len() == 4 && !w[2].starts_with("...") && !w[3].starts_with("..."))
     let result = if call.join.cursor > 0 || call.replace.active { resume_elements(mut h, mut call, mut out) }
-        else { window_result(mut h, code, call.op, mut call.inputs, direct, mut pending, mut call.join, mut out) }
+        else { window_result(mut h, code, call.op, mut call.inputs, direct, mut pending, mut call.join, mut hooks, mut out) }
+    if !hooks.is_empty() {
+        let roots = allocate(mut h)
+        let saved = create(mut h, move result)
+        append_dense(mut h, roots, saved)
+        for c in hooks { append_dense(mut h, roots, c) }
+        write_slot(mut h, call.dst, .Array(roots), mut out)
+        return restore_next(mut h, code, pc, call.dst, move call.inputs, 1, mut out)
+    }
     if replacement_call(call.op) && !call.replace.active && pending == call.inputs.len() && out.fatal.is_empty() {
         call.replace.active = true
         result = resume_elements(mut h, mut call, mut out)
@@ -234,7 +243,7 @@ priv fn window_arity(op: str, labels: Vec<str>, argc: u64, mut out: Output) -> b
     true
 }
 
-priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut join: JoinState, mut out: Output) -> Value {
+priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut join: JoinState, mut hooks: Vec<u64>, mut out: Output) -> Value {
     if array_set(op) { return array_set_result(mut h, op, args, mut out) }
     if op == "min" || op == "max" { return extremum(h, op, args, direct, mut out) }
     let labels = window_labels(op)
@@ -315,7 +324,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         return .Null
     }
-    if op == "unserialize" { return unserialize_value(mut h, code, args, mut out) }
+    if op == "unserialize" { return unserialize_value(mut h, code, args, mut hooks, mut out) }
     if op == "fdiv" { return .Double((as_float(args[0])/as_float(args[1])).to_bits()) }
     if op == "var_export" || op == "print_r" { return .Bool(args.len() == 2 && args[1] == Value.Bool(true)) }
     if value_conversion(op) { return converted_value(mut h, op, args, mut out) }
