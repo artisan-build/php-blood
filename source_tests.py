@@ -675,7 +675,8 @@ if __name__ == '__main__':
         compare_source('ReflectionFunction '+case, *fixture_parts(reflection / ('ReflectionFunction_'+case+'.phpt')))
     compare_source('reflection traits003', *fixture_parts(reflection / 'traits003.phpt'))
     compare_source('reflection enum case', *fixture_parts(reflection / 'ReflectionClassConstant_isEnumCase.phpt'))
-    for case in ['static_properties_002', 'static_properties_with_typed_class_constants1']:
+    for case in ['static_properties_002', 'static_properties_with_typed_class_constants1',
+                 'bug32981', 'bug63614', 'ReflectionMethod_getStaticVariables_basic_extra_bleed']:
         compare_source('reflection '+case, *fixture_parts(reflection / (case+'.phpt')))
     for case in ['constructor_basic', 'constructor_error2', 'getPrototype_basic', 'hasPrototype_basic',
                  'returnsReference_basic']:
