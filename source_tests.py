@@ -600,6 +600,9 @@ if __name__ == '__main__':
         array/array_intersect_key_basic array/array_intersect_key_variation4
         array/array_intersect_key_variation6 array/array_intersect_key_variation8
         strings/str_contains strings/str_ends_with strings/str_starts_with strings/stripos
+        strings/strnatcmp_basic strings/strncasecmp_error strings/strncasecmp_variation1
+        strings/strncasecmp_variation3 strings/strncasecmp_variation6 strings/strncasecmp_variation7
+        strings/strncasecmp_variation9 strings/strncmp_error strings/strncmp_variation7 strings/strncmp_variation9
         strings/strpos_number strings/strpos_variation1 strings/strripos strings/strripos_basic1
         strings/strripos_basic2 strings/strripos_offset strings/strripos_variation1 strings/strripos_variation2
         strings/strripos_variation3 strings/strripos_variation4 strings/strripos_variation5 strings/strripos_variation6
@@ -645,6 +648,17 @@ if __name__ == '__main__':
             raise SystemExit(f'{path}: unexpected PHPT sections')
         compare_source(path.name, *parts)
     print(f'{len(cases)} selected standard extension tests passed')
+    words = [b'', b' ', b'0', b'02', b'2', b' 02', b'a02', b'a2', b'a12', b'a a', b'aa',
+             b'2 a', b'2a', b'[', b'A', b'\0', b'\xff']
+    values = ','.join(f"hex2bin('{word.hex()}')" for word in words)
+    for word in words:
+        compare_source(f'byte and natural comparisons for {word!r}', rf'''<?php
+            $a=hex2bin('{word.hex()}');foreach([{values}] as $b)echo strnatcmp($a,$b),',',strnatcasecmp($a,$b),',',
+                strcmp($a,$b),',',strcasecmp($a,$b),',',strncmp($a,$b,2),',',strncasecmp($a,$b,2),"\n";'''.encode())
+    compare_source('unsigned digits and comparator callbacks', b'''<?php
+        $hex=dechex(...);foreach([PHP_INT_MIN,-1,0,1,7,64,PHP_INT_MAX] as $n)
+            var_dump(decbin($n),decoct(num:$n),$hex($n));
+        var_dump(array_map('strnatcmp',['02','a02'],['2','a2']));''')
     compare_source('empty insertion still renumbers and rewinds on unshift', b'''<?php
         $a=[4=>3,8=>5];end($a);var_dump(array_push($a),key($a),$a);
         var_dump(array_unshift($a,...[]),key($a),$a);''')

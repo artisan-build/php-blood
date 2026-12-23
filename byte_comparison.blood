@@ -1,0 +1,76 @@
+namespace php_blood
+
+priv fn byte_comparison(op: str) -> bool {
+    match op {
+        "strcmp" | "strcasecmp" | "strncmp" | "strncasecmp" | "strnatcmp" | "strnatcasecmp" => true,
+        _ => false,
+    }
+}
+
+priv fn compare_bytes(op: str, args: Vec<Value>, mut out: Output) -> Value {
+    let .Binary(a) = args[0] else { assert false; return .Null }
+    let .Binary(b) = args[1] else { assert false; return .Null }
+    let fold = op.contains("case")
+    if op.starts_with("strnat") { return .Int(natural_order(a, b, fold)) }
+    let limit = std.u64.MAX
+    if args.len() == 3 && args[2] is .Int(n) {
+        if n < 0 {
+            out.fatal = "ValueError: $op(): Argument #3 ($$length) must be greater than or equal to 0"
+            return .Null
+        }
+        limit = n.to_u64()
+    }
+    let i: u64 = 0
+    while i < limit && i < a.len() && i < b.len() {
+        let x = search_byte(a[i], fold)
+        let y = search_byte(b[i], fold)
+        if x != y { return .Int(x.to_i64()-y.to_i64()) }
+        i += 1
+    }
+    .Int(if i == limit || a.len() == b.len() { 0 } else if a.len() < b.len() { -1 } else { 1 })
+}
+
+priv fn initial_digit(bytes: Vec<u8>) -> u64 {
+    let i: u64 = 0
+    while i+1 < bytes.len() && bytes[i] == '0' && std.text.is_ascii_digit(bytes[i+1]) { i += 1 }
+    i
+}
+
+priv fn natural_byte(bytes: Vec<u8>, i: u64, fold: bool) -> u8 {
+    if i >= bytes.len() { return 0 }
+    let c = bytes[i]
+    if fold && c >= 'a' && c <= 'z' { c-32 } else { c }
+}
+
+priv fn natural_order(a: Vec<u8>, b: Vec<u8>, fold: bool) -> i64 {
+    // Only a digit run at byte zero loses its padding, before skipping spaces.
+    let i = initial_digit(a)
+    let j = initial_digit(b)
+    while i < a.len() && j < b.len() {
+        while i < a.len() && numeric_space(a[i]) { i += 1 }
+        while j < b.len() && numeric_space(b[j]) { j += 1 }
+        if i < a.len() && j < b.len() && std.text.is_ascii_digit(a[i]) && std.text.is_ascii_digit(b[j]) {
+            let padded = a[i] == '0' || b[j] == '0'
+            let bias: i64 = 0
+            while i < a.len() && j < b.len() && std.text.is_ascii_digit(a[i]) && std.text.is_ascii_digit(b[j]) {
+                if bias == 0 && a[i] != b[j] {
+                    bias = if a[i] < b[j] { -1 } else { 1 }
+                    if padded { return bias }
+                }
+                i += 1
+                j += 1
+            }
+            if i < a.len() && std.text.is_ascii_digit(a[i]) { return 1 }
+            if j < b.len() && std.text.is_ascii_digit(b[j]) { return -1 }
+            if bias != 0 { return bias }
+            if i == a.len() || j == b.len() { break }
+        }
+        // The first byte after matching digit runs participates even if it is a space.
+        let x = natural_byte(a, i, fold)
+        let y = natural_byte(b, j, fold)
+        if x != y { return if x < y { -1 } else { 1 } }
+        i += 1
+        j += 1
+    }
+    if i < a.len() { 1 } else if j < b.len() { -1 } else { 0 }
+}

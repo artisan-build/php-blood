@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv fn string_window(op: str) -> bool {
-    byte_search(op) || byte_transform(op) || op == "implode" || op == "join" || op == "explode" || op == "substr"
+    byte_search(op) || byte_transform(op) || byte_comparison(op) || base_string(op) || op == "implode" || op == "join" || op == "explode" || op == "substr"
 }
 
 priv fn window_builtin(op: str) -> bool {
@@ -10,9 +10,9 @@ priv fn window_builtin(op: str) -> bool {
 
 priv fn window_required(op: str) -> u64 {
     if op == "array_merge" { return 0 }
-    if op == "array_fill" || op == "array_pad" { return 3 }
+    if op == "array_fill" || op == "array_pad" || op == "strncmp" || op == "strncasecmp" { return 3 }
     if op == "array_flip" || op == "array_count_values" || op == "array_change_key_case" { return 1 }
-    if byte_transform(op) && op != "str_repeat" { return 1 }
+    if base_string(op) || (byte_transform(op) && op != "str_repeat") { return 1 }
     if array_set(op) || op == "implode" || op == "join" || op == "array_keys" || op == "array_values" || op == "array_reverse" { 1 } else { 2 }
 }
 
@@ -20,6 +20,9 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "array_merge" { return ["arrays"] }
     if array_set(op) { return ["array", "arrays"] }
     match op {
+        "strcmp" | "strcasecmp" | "strnatcmp" | "strnatcasecmp" => ["string1", "string2"],
+        "strncmp" | "strncasecmp" => ["string1", "string2", "length"],
+        "decbin" | "decoct" | "dechex" => ["num"],
         "strrev" => ["string"],
         "trim" | "ltrim" | "rtrim" | "chop" => ["string", "characters"],
         "str_repeat" => ["string", "times"],
@@ -162,7 +165,8 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
         let raw = args[i]
         let hint = match label {
             "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" | "characters" => "string", "filter_value" | "value" => "mixed", "offset" | "limit" => "int",
-            "times" | "start_index" | "case" | "count" => "int", "length" => if chunk || op == "array_pad" || byte_transform(op) { "int" } else { "?int" }, _ => "bool",
+            "string1" | "string2" => "string",
+            "num" | "times" | "start_index" | "case" | "count" => "int", "length" => if chunk || op == "array_pad" || byte_transform(op) || byte_comparison(op) { "int" } else { "?int" }, _ => "bool",
         }
         if hint == "string" && !h.strict && raw is .Object(id) && inherits(h.tables[id], "Stringable") {
             pending = i
@@ -179,6 +183,8 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
         args[i] = move value
     }
     if byte_search(op) { return search_bytes(op, args, mut out) }
+    if byte_comparison(op) { return compare_bytes(op, args, mut out) }
+    if base_string(op) && args[0] is .Int(n) { return render_bits(op, n) }
     if op == "explode" { return explode_bytes(mut h, args, mut out) }
     if byte_transform(op) { return transform_bytes(mut h, op, args, mut out) }
     if rekeys_array(op) { return rekey_array(mut h, op, args, mut join, mut out) }
