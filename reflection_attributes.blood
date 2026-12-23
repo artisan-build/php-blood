@@ -61,6 +61,21 @@ priv fn internal_attribute_flags(name: str) -> i64 {
     }
 }
 
+priv fn validate_markers(records: Vec<Instruction>, start: u64, target: i64, promoted: bool) -> str {
+    for i in start..records.len() {
+        let name = records[i].words[1]
+        let flags = internal_attribute_flags(internal_type(name))
+        if flags == 0 { continue }
+        if (flags & target) == 0 && !(promoted && (flags & 8) != 0) {
+            return "Attribute \"$name\" cannot target ${target_list(target)} (allowed targets: ${target_list(flags)})"
+        }
+        for j in i+1..records.len() {
+            if std.text.eq_ignore_ascii_case(name, records[j].words[1]) { return "Attribute \"$name\" must not be repeated" }
+        }
+    }
+    ""
+}
+
 priv fn internal_marker(mut h: Heap, name: str, flags: i64) -> Value {
     let id = allocate(mut h)
     let number = handle(mut h)
@@ -145,6 +160,11 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
             if site < code.len() && concrete(code[site].words[0]) { "4" } else { "2" }
         },
         "ReflectionParameter" => "32",
+        "ReflectionConstant" => {
+            if site == 0 { return .Array(allocate(mut h)) }
+            site -= 1
+            "64"
+        },
         "ReflectionProperty" | "ReflectionClassConstant" => {
             let owner = binary_text(detail(h, id, 1))
             if owner == "stdClass" { return .Array(allocate(mut h)) }

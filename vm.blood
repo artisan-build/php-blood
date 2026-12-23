@@ -847,7 +847,7 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
         let ins = code[index]
         if ins.words[0] == "halt_offset" {
             let cell = create(mut h, .Int(ins.target.to_i64()))
-            h.constants.push(Constant { name: "__COMPILER_HALT_OFFSET__", cell, warning: [] })
+            h.constants.push(Constant { name: "__COMPILER_HALT_OFFSET__", cell, warning: [], declaration: 0 })
         }
         if ins.words[0] == "function" { h.functions.push(index) }
         if ins.words[0] == "conditional_class" { guards.push(index); hidden_until = ins.target }
@@ -956,8 +956,12 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let value = read_value(h, ins.words[3], mut out)
             if out.fatal.is_empty() {
                 let warning: Vec<str> = if ins.words[4].is_empty() { [] } else { ["deprecated", ins.words[4].clone(), ins.words[5].clone()] }
-                let _ = register_constant(mut h, ins.words[2].clone(), value, false, move warning, mut out)
+                if register_constant(mut h, ins.words[2].clone(), value, false, move warning, mut out) == Value.Bool(true) {
+                    let index = h.constants.len()-1
+                    h.constants[index].declaration = pc+1
+                }
             }
+            next = ins.target
         }
         else if op == "function" || op == "lambda" { next = ins.target }
         else if op == "conditional" {

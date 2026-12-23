@@ -1163,6 +1163,11 @@ if __name__ == '__main__':
         foreach(['Tag','stdClass','Override','Deprecated','SensitiveParameter'] as $name){
             $a=(new ReflectionClass($name))->getAttributes()[0];
             var_dump($a->name,$a->getTarget(),$a->getArguments(),$a->newInstance());}''')
+    compare_source('constant reflectors preserve lookup spelling and read deprecated values quietly', br'''<?php
+        namespace MixedCase { #[\Deprecated] const Key = [42]; }
+        namespace { $r=new ReflectionConstant('\\mixedcase\\Key');
+            var_dump($r->name,$r->getName(),$r->getValue(),$r->getAttributes()[0]->getTarget());
+            $r->__construct('true');var_dump($r->name,$r->getName(),$r->getValue(),$r->getAttributes()); }''')
     compare_source('attribute construction uses the declaration line and named arguments', b'''<?php
         #[Attribute] class Tag{function __construct(public int $x,public $y=4){var_dump(debug_backtrace(2));}}
         #[Tag(y:9,x:'2')] class A{}
