@@ -9,6 +9,7 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
+foreach/foreach_016 foreach/foreach_018
 add_005 div_001 bug73998 gh20714 gc/gc_004 gc/gc_007
 try/try_catch_finally_004 try/try_catch_finally_005 try/try_catch_finally_006 try/try_catch_finally_007
 gh19839
@@ -579,6 +580,13 @@ if __name__ == '__main__':
         if directory == 'array_map':
             raise SystemExit(survey(root.parents[1] / 'ext/standard/tests/array', 'array_map*.phpt'))
         raise SystemExit(survey(root / directory))
+    compare_source('prepend through an alias moves both active reference loops', b'''<?php
+        function prepend(&$a){array_unshift($a,8,9);}
+        $a=[1,2,3];$once=true;
+        foreach($a as &$v){echo $v;foreach($a as &$w){echo $w;if($once){prepend($a);$once=false;}}}
+        var_dump($a);''')
+    compare_source('cast keys keep visibility bytes outside foreach', br'''<?php
+        $o=(object)["\0A\0b"=>42,"\0*\0c"=>24];var_dump($o,(array)$o,get_object_vars($o));''')
     compare_source('short tags and newline swallowing', b'A<? echo 1;?>\r\n\r\n<?= __LINE__ ?>', b'A1\r\n3')
     compare_source('line comments stop at close tags', b'<?PHP // ?>yes<?php # ?>!<?= "?>" ?>', b'yes!?>')
     compare_source('nested template blocks', b'''<?php foreach([0,1,2] as $i): ?><?php if(!$i): ?>a<?php elseif($i==1): ?>b<?php else: ?><?= $i ?><?php endif; endforeach; ?>''', b'ab2')
