@@ -504,6 +504,17 @@ test "builtin argument conversion releases captured objects on throw" {
     }
 }
 
+test "join resumes across nested conversions and releases its buffer on throw" {
+    let code = compile_php("<?php class X { function __toString(){return implode('',[1,2]);} } class Y { function __toString(){throw new Exception;} } $$x=new X; try { join('-', [$$x,new Y]); } catch (Exception $$e) {echo strlen(implode('-', [$$x,$$x]));}")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {

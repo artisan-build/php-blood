@@ -38,7 +38,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     }
 }
 
-priv struct WindowCall { op: str, dst: str, inputs: Vec<Value>, pending: u64, trace: str }
+priv struct WindowCall { op: str, dst: str, inputs: Vec<Value>, pending: u64, trace: str, join: JoinState }
 
 priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 {
     let w = code[pc].words
@@ -52,7 +52,7 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
     for i in base..w.len() {
         inputs.push(if w[i].is_empty() { Value.Undefined } else { read_value(h, w[i], mut out) })
     }
-    let call = WindowCall { op: op.clone(), dst: dst.clone(), inputs: move inputs, pending: 0, trace: "" }
+    let call = WindowCall { op: op.clone(), dst: dst.clone(), inputs: move inputs, pending: 0, trace: "", join: empty_join() }
     continue_window(mut h, code, pc, move call, mut out)
 }
 
@@ -68,8 +68,16 @@ priv fn shortcut_trace(op: str) -> bool {
 priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, mut out: Output) -> u64 {
     let w = code[pc].words
     let pending = call.inputs.len()
-    let result = window_result(mut h, call.op, mut call.inputs, w[0] == "implode", mut pending, mut out)
-    if pending == call.inputs.len() && out.fatal.is_empty() {
+    let result = if call.join.cursor > 0 { join_next(mut h, mut call.join, mut out) }
+        else { window_result(mut h, call.op, mut call.inputs, w[0] == "implode", mut pending, mut call.join, mut out) }
+    // Native Throwable conversions need no PHP frame, even for a long list.
+    while out.fatal.is_empty() && call.join.item is .Object(id) && inherits(h.tables[id], "Throwable") {
+        if implementation(code, h.tables[id].lineage[0], "__toString") < code.len() { break }
+        call.join.item = .Binary(std.bytes.of_str(exception_text(h, id)))
+        result = join_next(mut h, mut call.join, mut out)
+    }
+    let element = call.join.item is .Object(_) && out.fatal.is_empty()
+    if !element && pending == call.inputs.len() && out.fatal.is_empty() {
         write_slot(mut h, call.dst, move result, mut out)
         return pc+1
     }
@@ -78,16 +86,16 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         for i in 2..w.len() { original.push(h.cells[h.vars[variable(w[i])]].value.clone()) }
         call.trace = window_trace(h, original)
     } else { call.trace = window_trace(h, call.inputs) }
-    if pending < call.inputs.len() {
-        let .Object(id) = call.inputs[pending] else { assert false; return pc }
+    if element || pending < call.inputs.len() {
+        let receiver = if element { call.join.item.clone() } else { call.inputs[pending].clone() }
+        let .Object(id) = receiver else { assert false; return pc }
         let owner = h.tables[id].lineage[0].clone()
         let target = implementation(code, owner, "__toString")
         if target < code.len() {
             call.pending = pending
-            let receiver = call.inputs[pending].clone()
             return hook_frame(mut h, code, pc, target, receiver, owner, .BuiltinArgument(move call), [], mut out)
         }
-        if inherits(h.tables[id], "Throwable") {
+        if !element && inherits(h.tables[id], "Throwable") {
             call.inputs[pending] = .Binary(std.bytes.of_str(exception_text(h, id)))
             return continue_window(mut h, code, pc, move call, mut out)
         }
@@ -108,7 +116,7 @@ priv fn window_trace(h: Heap, inputs: Vec<Value>) -> str {
     trace.to_str() ?? ""
 }
 
-priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut out: Output) -> Value {
+priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut join: JoinState, mut out: Output) -> Value {
     if array_set(op) { return array_set_result(mut h, op, args, mut out) }
     let labels = window_labels(op)
     let slice = op == "array_slice" || op == "substr"
@@ -126,7 +134,7 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
             pending = 0
             return .Null
         }
-        return implode_bytes(mut h, op, mut args, direct, mut out)
+        return implode_bytes(mut h, op, mut args, direct, mut join, mut out)
     }
     for i in 0..argc {
         let label = labels[i]
