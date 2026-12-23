@@ -168,6 +168,19 @@ def magic():
 
 
 if __name__ == '__main__':
+    compare_source('object foreach is live even by value', b'''<?php
+        $a=[1,2]; $o=(object)$a;
+        foreach($a as $v){echo $v;if($v===1)$a[]=3;} echo ':';
+        foreach($o as $v){echo $v;if($v===1)$o->extra=3;}''', b'12:123')
+    compare_source('numeric keys become string properties and back', b'''<?php
+        $o=(object)[1,2,'01'=>3,-4=>5];
+        foreach($o as $k=>&$v){var_dump($k);$v++;} unset($v); var_dump((array)$o);''')
+    compare_source('casts share references but separate nested array writes', b'''<?php
+        $x=1;$a=['x'=>&$x,'y'=>[3]];$o=(object)$a;$o->x=2;$o->y[0]=5;
+        $b=(array)$o;$b['x']=8;var_dump($x,$a,$o,$b);''')
+    compare_source('null, scalar and object identity', b'''<?php
+        $o=(object)false;var_dump((object)null,$o,$o===(object)$o,(object)'abc',(object)3.5);''')
+    diagnostics('NaN object conversion', b'<?php var_dump((object)NAN);')
     lifetime()
     magic()
     composition()

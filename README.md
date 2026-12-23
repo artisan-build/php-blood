@@ -55,7 +55,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 ## How to read a result
 
-`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 399 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections and 48 variadic comparisons. This is not a general PHPT runner.
+`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 421 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections and 48 variadic comparisons. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
 
@@ -65,7 +65,7 @@ Run `python3 exception_tests.py` for 60 combinations of control flow, catch type
 
 Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones and rebinding. Separate cases cover recursion, static locals, method scope, callback identity, errors and cleanup. The allocation suite runs 100 requests with a recursive closure and a shutdown callback that captures it.
 
-To see the gaps, run `python3 source_tests.py` with one of the flags below. Only `--survey-switch` exits zero, with two files excluded. The matches are already in the 399 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
+To see the gaps, run `python3 source_tests.py` with one of the flags below. Only `--survey-switch` exits zero, with two files excluded. The matches are already in the 421 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
@@ -80,11 +80,12 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | `--survey-match` | 18 | 2 | 13 | 2 |
 | `--survey-coalesce` | 2 | 5 | 6 | 0 |
 | `--survey-list` | 18 | 8 | 30 | 2 |
-| `--survey-nullsafe` | 11 | 10 | 26 | 0 |
+| `--survey-nullsafe` | 12 | 9 | 26 | 0 |
+| `--survey-foreach` | 17 | 21 | 17 | 3 |
 | `--survey-closures` | 44 | 26 | 62 | 3 |
 | `--survey-arrows` | 2 | 2 | 5 | 0 |
 | `--survey-callables` | 7 | 6 | 44 | 8 |
-| `--survey-try` | 32 | 13 | 24 | 11 |
+| `--survey-try` | 33 | 12 | 24 | 11 |
 | `--survey-exceptions` | 21 | 12 | 54 | 7 |
 | `--survey-magic` | 33 | 44 | 73 | 7 |
 | `--survey-traits` | 42 | 24 | 117 | 33 |
@@ -157,6 +158,8 @@ Functions, closures and methods accept variadic parameters, including `int ...$a
 
 Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while`, `for` with one statement per clause, and array `foreach` with optional keys and by-reference values. `break` and `continue` accept a positive literal depth. Integer counters support `++`, `--`, `+=` and `-=`. `count` accepts an array.
 
+`foreach` also visits visible, initialized object properties, including new properties added during iteration. User-defined iterators and references to typed properties in loops are unsupported. Casting an array to `object` turns integer keys into string property names. Casting back to `array` restores canonical integer keys. Property names starting with NUL or containing invalid UTF-8 aren't supported in this conversion.
+
 `switch` uses loose comparison and supports fallthrough, `default` anywhere and `endswitch`. A `continue` targeting the switch warns even in unreachable code. [String offsets](strings.blood) support negative reads, repeated indexing and single-level writes below 1 MiB. Writes take one byte and pad gaps with spaces. Nested writes, quiet reads with unusual keys and mutations inside error handlers remain incomplete.
 
 [Coercion](coercion.blood) covers casts to `int`, `float`, `bool`, `string` and `array`, `is_numeric`, arithmetic (`+`, `-`, `*`, `/`, `%`) and concatenation (`.`). [Comparisons](comparison.blood) include loose equality, identity, ordering and `<=>` for scalars, null and arrays. Functions accept those five declared types, nullable forms and `mixed` for parameters and by-value returns. A leading `declare(strict_types=1);` switches the snippet to strict checking.
@@ -181,7 +184,7 @@ The [expression parser](expressions.blood) accepts simple literals, nested array
 
 [Error handling](errors.blood) covers selected engine diagnostics, `trigger_error`, `error_reporting`, `@`, `error_get_last`, `error_clear_last`, and setting, getting and restoring error and exception handlers. Handlers can retain captured variables and object-method pairs. Shutdown callbacks take no arguments here. Some diagnostic ordering still differs from PHP.
 
-[Closures](closures.blood) support `use`, `use (&$x)`, arrow functions, scalar and array static locals, `Closure::getCurrent()`, selected forms of `bind`, `bindTo` and `call`, and first-class callables such as `$object->method(...)` and `$class::$method(...)`. Try `$x = 1; $f = fn() => [$x, $GLOBALS['x']]; $x = 9; var_dump($f());`. The arrow captures `1` but reads `9` from the global table. Only literal string keys work for globals. Double-quoted strings support simple `$name` interpolation.
+[Closures](closures.blood) support `use`, `use (&$x)`, arrow functions, scalar and array static locals, `Closure::getCurrent()`, selected forms of `bind`, `bindTo` and `call`, and first-class callables such as `$object->method(...)` and `$class::$method(...)`. Try `$x = 1; $f = fn() => [$x, $GLOBALS['x']]; $x = 9; var_dump($f());`. The arrow captures `1` but reads `9` from the global table. Reads and writes require literal global keys. `unset($GLOBALS[$key])` also accepts computed strings. Double-quoted strings support simple `$name` interpolation.
 
 Dynamic calls support user functions and selected forms of `call_user_func`, `strlen`, `count`, `strtolower` and `strtoupper`. A null receiver in a `?->` chain skips argument evaluation. Direct [closure dumps](closure_debug.blood) show parameters, captures, receivers and static locals. `is_callable` accepts `callable_name: $name` for closures and strings. Reflection, nested debug views, most internal callbacks, binding restrictions and invalid argument diagnostics remain incomplete.
 

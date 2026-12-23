@@ -123,6 +123,11 @@ pipe_operator/mixed_callable_call pipe_operator/optional_parameters pipe_operato
 pipe_operator/precedence_addition pipe_operator/precedence_coalesce pipe_operator/precedence_ternary
 pipe_operator/simple_builtin_call pipe_operator/simple_userland_call pipe_operator/void_return
 pipe_operator/wrapped_chains
+bug68163 bug71539_1 bug80194 object_array_cast gc/gc_044 zend_operators nullsafe_operator/038
+try/try_finally_012 foreach/bug33171 foreach/bug37046 foreach/bug39825 foreach/bug39990
+foreach/bug41929 foreach/foreach_005 foreach/foreach_006 foreach/foreach_007 foreach/foreach_008
+foreach/foreach_009 foreach/foreach_010 foreach/foreach_list_001 foreach/foreach_list_keyed
+foreach/foreach_unset_globals
 '''.split()
 
 
@@ -257,6 +262,7 @@ if __name__ == '__main__':
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--survey-unpack', dest='survey', action='store_const', const='array_unpack')
     group.add_argument('--survey-pipe', dest='survey', action='store_const', const='pipe_operator')
+    group.add_argument('--survey-foreach', dest='survey', action='store_const', const='foreach')
     group.add_argument('--survey-constants', dest='survey', action='store_const', const='constants')
     group.add_argument('--survey-indirect', dest='survey', action='store_const', const='indirect_function_call')
     group.add_argument('--survey-variadic', dest='survey', action='store_const', const='variadic')
@@ -291,6 +297,9 @@ if __name__ == '__main__':
     check_switches()
     check_arguments()
     check_variadics()
+    compare_source('foreach unsets a global without unsetting its alias or local', b'''<?php
+        function remove(){ $x=3; foreach(['x','missing'] as $key) unset($GLOBALS[$key]); echo $x; }
+        $x=7; $alias=&$x; remove(); var_dump(isset($x),$alias);''', b'3bool(false)\nint(7)\n')
     compare_source('constructor and instance method receive caller cells', b'''<?php
         class A {
             function __construct(&$n) { $n = 3; }

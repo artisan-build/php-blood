@@ -54,14 +54,17 @@ priv fn raw_key(h: Heap, s: str, mut out: Output) -> Value {
     h.cells[cell].value.clone()
 }
 
+priv fn string_key(bytes: Vec<u8>) -> Value {
+    let text = std.text.from_utf8_slice(bytes) ?? ""
+    let n = std.num.parse_i64(text) ?? 0
+    if text == "$n" { return .Int(n) }
+    .Binary(bytes.clone())
+}
+
 priv fn key_of(h: Heap, s: str, mut out: Output) -> Value {
     let v = raw_key(h, s, mut out)
     match v {
-        .Binary(bytes) => {
-            let text = std.text.from_utf8_slice(bytes) ?? ""
-            let n = std.num.parse_i64(text) ?? 0
-            if text == "$n" { return .Int(n) }
-        },
+        .Binary(bytes) => { return string_key(bytes) },
         .Null => {
             diagnose(mut out, "Deprecated: Using null as an array offset is deprecated, use an empty string instead")
             return .Binary([])

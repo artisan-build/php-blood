@@ -311,8 +311,15 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
     } else if accept(mut p, "unset") {
         expect(mut p, "(")?
         loop {
-            let dst = path_of(mut p)?
-            emit(mut p, line, ["unset", move dst])
+            if accept(mut p, "$$GLOBALS") {
+                expect(mut p, "[")?
+                let key = expression(mut p)?
+                expect(mut p, "]")?
+                emit(mut p, line, ["global_unset", move key])
+            } else {
+                let dst = path_of(mut p)?
+                emit(mut p, line, ["unset", move dst])
+            }
             if !accept(mut p, ",") { break }
         }
         expect(mut p, ")")?
@@ -393,6 +400,11 @@ priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
         if !p.names.contains(name) { p.names.push(name.clone()) }
         if p.names.len() > 26 { fail std.Malformed { at: p.code[i].line } }
         for j in 0..p.names.len() { if p.names[j] == name { p.code[i].target = j; break } }
+    }
+    for i in 0..p.code.len() {
+        if p.code[i].words[0] == "global_unset" {
+            for name in p.names { p.code[i].words.push(name.clone()) }
+        }
     }
     move p.code
 }
