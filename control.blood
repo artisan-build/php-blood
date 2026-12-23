@@ -175,12 +175,36 @@ priv fn switch_statement(mut p: Parser, line: u64) fails { std.Malformed } {
 
 priv fn type_hint(mut p: Parser) -> str fails { std.Malformed } {
     let nullable = accept(mut p, "?")
-    let name = identifier(mut p)?
-    let kind = std.text.ascii_lower_str(name)
-    if kind == "mixed" && !nullable { return kind }
-    if !cast_type(kind) && kind != "object" { return if nullable { "?$name" } else { name.clone() } }
-    if nullable { return "?$kind" }
-    kind
+    let line = row(p)
+    // Zend prints class names in source order, then built-ins in mask order.
+    let order: Vec<str> = ["callable", "object", "array", "string", "int", "float", "bool", "true", "false", "null"]
+    let types: Vec<str> = []
+    let classes: Vec<str> = []
+    if nullable { types.push("null") }
+    loop {
+        let name = identifier(mut p)?
+        let kind = std.text.ascii_lower_str(name)
+        if types.contains(kind) { fail std.Malformed { at: line } }
+        if kind == "mixed" || kind == "never" || kind == "void" {
+            if !types.is_empty() || peek(p) == "|" { fail std.Malformed { at: line } }
+            return kind
+        }
+        if !order.contains(kind) { classes.push(move name) }
+        types.push(move kind)
+        if !accept(mut p, "|") { break }
+        if nullable { fail std.Malformed { at: line } }
+    }
+    if (!classes.is_empty() && types.contains("object")) || (types.contains("bool") && (types.contains("true") || types.contains("false"))) ||
+        (types.contains("true") && types.contains("false")) { fail std.Malformed { at: line } }
+    let text = ""
+    for name in classes { if !text.is_empty() { text.push("|") }; text.push(name) }
+    for kind in order {
+        if !types.contains(kind) { continue }
+        if kind == "null" && types.len() == 2 { return "?$text" }
+        if !text.is_empty() { text.push("|") }
+        text.push(kind)
+    }
+    text
 }
 
 priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: bool) fails { std.Malformed } {

@@ -23,9 +23,18 @@ priv fn bases(code: Vec<Instruction>, name: str) -> Vec<u64> {
 
 priv fn subtype(code: Vec<Instruction>, narrow: str, broad: str) -> bool {
     if broad.is_empty() || broad == "mixed" || std.text.eq_ignore_ascii_case(narrow, broad) { return true }
-    if narrow.is_empty() || (narrow.starts_with("?") && !broad.starts_with("?")) { return false }
-    let child = narrow.replace("?", "")
-    let parent = broad.replace("?", "")
+    if narrow.is_empty() { return false }
+    let parents = type_members(broad)
+    for child in type_members(narrow) {
+        let found = for parent in parents { if member_subtype(code, child, parent) { break true } } else { false }
+        if !found { return false }
+    }
+    true
+}
+
+priv fn member_subtype(code: Vec<Instruction>, child: str, parent: str) -> bool {
+    if parent == "bool" && (child == "true" || child == "false") { return true }
+    if parent == "iterable" && (child == "array" || child == "Traversable") { return true }
     if std.text.eq_ignore_ascii_case(child, parent) { return true }
     for base in bases(code, child) {
         if code[base].words[3] == "trait" { continue }

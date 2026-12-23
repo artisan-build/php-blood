@@ -55,9 +55,9 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 ## How to read a result
 
-`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 370 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections and 48 variadic comparisons. This is not a general PHPT runner.
+`make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case. [Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 380 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections and 48 variadic comparisons. This is not a general PHPT runner.
 
-Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 typed calls, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
+Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
 
 Run `python3 object_tests.py` for 108 dispatch combinations, 72 method contracts and 48 destructor order comparisons. Targeted cases cover resurrection, magic properties, callable objects, debug views and string conversion. The allocation suite includes 100 requests where a destructor reads a missing property through a cycle and invokes `__get`.
 
@@ -65,14 +65,15 @@ Run `python3 exception_tests.py` for 60 combinations of control flow, catch type
 
 Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones and rebinding. Separate cases cover recursion, static locals, method scope, callback identity, errors and cleanup. The allocation suite runs 100 requests with a recursive closure and a shutdown callback that captures it.
 
-To see the gaps, run `python3 source_tests.py` with one of the flags below. Only `--survey-switch` exits zero, with two files excluded. The matches are already in the 370 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
+To see the gaps, run `python3 source_tests.py` with one of the flags below. Only `--survey-switch` exits zero, with two files excluded. The matches are already in the 380 above. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
 | `--survey-constants` | 22 | 28 | 39 | 6 |
 | `--survey-switch` | 10 | 0 | 2 | 0 |
 | `--survey-indirect` | 2 | 4 | 8 | 0 |
-| `--survey-variadic` | 7 | 2 | 12 | 0 |
+| `--survey-variadic` | 8 | 1 | 12 | 0 |
+| `--survey-unions` | 6 | 3 | 38 | 0 |
 | `--survey-callbacks` | 2 | 6 | 11 | 0 |
 | `--survey-offsets` | 1 | 1 | 10 | 8 |
 | `--survey-class-name` | 2 | 3 | 10 | 0 |
@@ -85,10 +86,10 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 | `--survey-callables` | 7 | 6 | 44 | 8 |
 | `--survey-try` | 32 | 13 | 24 | 11 |
 | `--survey-exceptions` | 21 | 12 | 54 | 7 |
-| `--survey-magic` | 32 | 45 | 73 | 7 |
+| `--survey-magic` | 33 | 44 | 73 | 7 |
 | `--survey-traits` | 42 | 24 | 117 | 33 |
-| `--survey-inheritance` | 17 | 11 | 36 | 6 |
-| `--survey-coercion` | 1 | 27 | 39 | 5 |
+| `--survey-inheritance` | 18 | 10 | 36 | 6 |
+| `--survey-coercion` | 2 | 26 | 39 | 5 |
 | `--survey-unpack` | 3 | 4 | 6 | 0 |
 
 [The harness](harness.py) runs PHP twice with `-n`, all diagnostics, a fixed locale and timezone, then checks the Blood result against PHP. It compares raw stdout, stderr and exit status. Cases that produce diagnostics also run with errors displayed inline to check ordering. A PHP failure, unstable reference, crash, timeout or single differing byte fails the run. No skipped cases count as passes.
@@ -158,6 +159,8 @@ Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while
 `switch` uses loose comparison and supports fallthrough, `default` anywhere and `endswitch`. A `continue` targeting the switch warns even in unreachable code. [String offsets](strings.blood) support negative reads, repeated indexing and single-level writes below 1 MiB. Writes take one byte and pad gaps with spaces. Nested writes, quiet reads with unusual keys and mutations inside error handlers remain incomplete.
 
 [Coercion](coercion.blood) covers casts to `int`, `float`, `bool`, `string` and `array`, `is_numeric`, arithmetic (`+`, `-`, `*`, `/`, `%`) and concatenation (`.`). [Comparisons](comparison.blood) include loose equality, identity, ordering and `<=>` for scalars, null and arrays. Functions accept those five declared types, nullable forms and `mixed` for parameters and by-value returns. A leading `declare(strict_types=1);` switches the snippet to strict checking.
+
+Union declarations like `int|float` and `Text|string|null` prefer exact matches before weak conversions. Kin supports `true`, `false` and `null` as literal types. Intersection types, validation of invalid declarations, relative class names inside unions and enforcing multiple property types on one reference remain incomplete or unsupported.
 
 [Constants](constants.blood) cover top-level `const`, `define`, `defined` and `constant`. [Initializers](defaults.blood) accept nested literal arrays. Class declarations also allow selected references like `self::NAME` and concatenation. General constant expressions, forward dependencies and validation remain incomplete.
 

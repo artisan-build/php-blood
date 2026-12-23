@@ -189,19 +189,40 @@ priv fn boolean(h: Heap, v: Value, mut out: Output) -> bool {
     truth(h, v)
 }
 
+priv fn type_members(hint: str) -> Vec<str> {
+    if hint.starts_with("?") { return [hint[1..].clone(), "null"] }
+    hint.split("|")
+}
+
+priv fn exact_type(h: Heap, v: Value, kind: str) -> bool {
+    if kind == type_name(v) || (kind == "true" && v == Value.Bool(true)) || (kind == "false" && v == Value.Bool(false)) { return true }
+    if v is .Object(id) { return inherits(h.tables[id], kind) }
+    false
+}
+
 priv fn declared_value(mut h: Heap, v: Value, hint: str, strict: bool, mut out: Output) -> Value {
     if hint.is_empty() || hint == "mixed" { return v.clone() }
-    let nullable = hint.starts_with("?")
-    let kind = if nullable { hint[1..].clone() } else { hint.clone() }
-    if v == Value.Null {
-        if !nullable { return .Undefined }
-        return .Null
+    let members = type_members(hint)
+    for kind in members { if exact_type(h, v, kind) { return v.clone() } }
+    if v == Value.Null || v is .Object(_) || v is .Array(_) { return .Undefined }
+    // A decimal or exponent in a numeric string selects float even if the
+    // resulting number is integral. A string arm would already have won above.
+    if !strict && members.contains("int") && members.contains("float") && v is .Binary(bytes) {
+        let parsed = numeric(bytes)
+        if parsed.full && parsed.value is .Double(_) { return parsed.value.clone() }
     }
-    if kind == type_name(v) { return v.clone() }
-    if v is .Object(id) { return if inherits(h.tables[id], kind) { v.clone() } else { Value.Undefined } }
-    if !cast_type(kind) { return .Undefined }
+    let priority: Vec<str> = ["int", "float", "string", "bool"]
+    for kind in priority {
+        if !members.contains(kind) { continue }
+        let result = scalar_argument(mut h, v, kind, strict, mut out)
+        if result != Value.Undefined { return result }
+    }
+    .Undefined
+}
+
+priv fn scalar_argument(mut h: Heap, v: Value, kind: str, strict: bool, mut out: Output) -> Value {
     if kind == "float" && v is .Int(n) { return .Double(n.to_f64().to_bits()) }
-    if strict || kind == "array" || v is .Array(_) { return .Undefined }
+    if strict { return .Undefined }
     if kind == "int" || kind == "float" {
         if v is .Binary(_) && !is_numeric(v) { return .Undefined }
         let n = operand(v, false, mut out)
