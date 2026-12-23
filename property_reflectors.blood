@@ -212,7 +212,7 @@ priv fn raw_property(mut h: Heap, code: Vec<Instruction>, owner: str, name: str,
     let p = reflected_field(h, code, owner, name)
     if p.field.owner.is_empty() { p = reflected_field(h, code, actual, name) }
     let slot = reflected_slot(h, id, p, owner)
-    if label == "isLazy" { return .Bool(slot < h.tables[id].fields.len() && lazy_slot(h.tables[id], slot)) }
+    if label == "isLazy" { return .Bool(lazy_slot(h, id, slot)) }
     if lazy && p.field.owner.is_empty() {
         out.fatal = "ReflectionException: Can not use $label on dynamic property $owner::$$$name"
         return .Null
@@ -224,7 +224,7 @@ priv fn raw_property(mut h: Heap, code: Vec<Instruction>, owner: str, name: str,
     }
     if label == "skipLazyInitialization" {
         if (p.flags & 512) != 0 { out.fatal = "ReflectionException: Can not use $label on virtual property ${p.field.owner}::$$$name" }
-        else if slot < h.tables[id].fields.len() { skip_slot(mut h, code, id, slot) }
+        else if slot < h.tables[id].fields.len() { skip_slot(mut h, code, id, slot, true) }
         return .Null
     }
     // PHP puts a hook in the error trace even though raw access never runs its body.
@@ -234,7 +234,7 @@ priv fn raw_property(mut h: Heap, code: Vec<Instruction>, owner: str, name: str,
     }
     if read { return inspect_property(mut h, code, p, owner, args, false, true, mut out) }
     let result = set_reflected_value(mut h, code, p, owner, args, label, mut out)
-    if lazy && out.fatal.is_empty() && h.raised == 0 && !out.unsupported { skip_slot(mut h, code, id, slot) }
+    if lazy && out.fatal.is_empty() && h.raised == 0 && !out.unsupported { skip_slot(mut h, code, id, slot, false) }
     move result
 }
 

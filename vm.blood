@@ -90,8 +90,10 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
                 if by_ref { out.fatal = "Error: An iterator cannot be used with foreach by reference"; return done }
                 return iterator_call(mut h, code, pc, obj, if n == 0 { "rewind" } else { "next" }, mut out)
             }
-            h.tables[obj].materialized = true
-            obj
+            if dormant(h.tables[obj]) { return start_lazy(mut h, code, pc, obj, mut out) }
+            let real = real_instance(h, obj)
+            h.tables[real].materialized = true
+            real
         }
     } else if h.cells[root].value is .Array(src) {
         if by_ref { writable(mut h, root) } else { src }
@@ -743,7 +745,8 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     if op == "copy" || op == "unset" { release(mut h, result); return caller+1 }
     if (op == "get_object_vars" || op == "export_fields") && frame.resume is .Accessor(index) {
         let w = code[caller].words
-        let .Object(id) = h.cells[h.vars[variable(w[2])]].value else { assert false; return caller }
+        let .Object(wrapper) = h.cells[h.vars[variable(w[2])]].value else { assert false; return caller }
+        let id = real_instance(h, wrapper)
         let .Array(dst) = h.cells[h.vars[variable(w[1])]].value else { assert false; return caller }
         let key = if op == "export_fields" { Value.Int(index.to_i64()) } else { string_key(std.bytes.of_str(h.tables[id].fields[index].name)) }
         insert(mut h, dst, move key, result)
@@ -1200,7 +1203,12 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let b = read_value(h, ins.words[3], mut out)
             let obj = if a is .Object(_) { a.clone() } else { b.clone() }
             let other = if a is .Object(_) { b.clone() } else { a.clone() }
-            if obj is .Object(id) && other is .Binary(bytes) && inherits(h.tables[id], "Stringable") {
+            if a is .Object(x) && b is .Object(y) && x != y && h.tables[x].lineage[0] == h.tables[y].lineage[0] && (dormant(h.tables[x]) || dormant(h.tables[y])) {
+                // Zend fetches the right property table first, after reversing > and >=.
+                let first = if op == ">" || op == ">=" { x } else { y }
+                let id = if dormant(h.tables[first]) { first } else if first == x { y } else { x }
+                next = start_lazy(mut h, code, pc, id, mut out)
+            } else if obj is .Object(id) && other is .Binary(bytes) && inherits(h.tables[id], "Stringable") {
                 let owner = h.tables[id].lineage[0].clone()
                 let target = implementation(code, owner, "__toString")
                 if target == code.len() {
