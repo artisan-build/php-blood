@@ -1173,11 +1173,17 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                     let active: Vec<str> = []
                     let key = ins.words[3]
                     if key.starts_with(":") {
+                        let at = class_at(code, name)
+                        let owner = if at < code.len() { code[at].words[1].clone() } else { internal_type(name) }
                         let field = read_value(h, key[1..].clone(), mut out)
-                        if !(field is .Binary(_)) {
+                        if !out.fatal.is_empty() { Value.Null }
+                        else if owner.is_empty() { out.fatal = "Error: Class \"$name\" not found"; Value.Null }
+                        else if !(field is .Binary(_)) {
                             out.fatal = "TypeError: Cannot use value of type ${type_name(field)} as class constant name"
                             Value.Null
-                        } else { constant_value(mut h, code, name, binary_text(field), scope, mut active, mut out) }
+                        } else if ins.words[4] == "dynamic" && std.text.eq_ignore_ascii_case(binary_text(field), "class") {
+                            Value.Binary(std.bytes.of_str(owner))
+                        } else { constant_value(mut h, code, owner, binary_text(field), scope, mut active, mut out) }
                     } else { constant_value(mut h, code, name, key, scope, mut active, mut out) }
                 }
                 else { Value.Binary(std.bytes.of_str(name)) }

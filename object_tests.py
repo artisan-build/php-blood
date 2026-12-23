@@ -7,6 +7,14 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    diagnostics('only runtime class keys resolve the canonical name', b'''<?php
+        class Example {} class_alias('Example','Other'); $c='other'; $k='CLASS'; $prefix='cl';
+        var_dump(Other::{$k}, $c::{$prefix.'ass'}, example::{strtolower($k)});
+        try {var_dump(Other::{'cl'.'ass'});} catch(Error $e){echo $e->getMessage();}''')
+    diagnostics('class lookup precedes computed key type checks', b'''<?php
+        class Example { const X=self::{[]}; }
+        try {var_dump(Missing::{42});} catch(Error $e){echo $e->getMessage();}
+        try {var_dump(Example::X);} catch(TypeError $e){echo $e->getMessage();}''')
     diagnostics('ignored define flag still warns and keeps case significant', b'''<?php
         var_dump(define("T",4,true),defined("t"),constant("T"));''', 0)
     diagnostics('define trace retains the original third argument', b'''<?php

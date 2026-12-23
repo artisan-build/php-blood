@@ -109,7 +109,13 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
             (peek(p) == "\\" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "::") {
             let owner = class_reference(mut p)?
             expect(mut p, "::")?
-            let name = identifier(mut p)?
+            let name = if accept(mut p, "{") {
+                let key = class_initializer(mut p)?
+                expect(mut p, "}")?
+                // Keep nested separators out of the outer initializer.
+                if key.len() > 65536 { fail std.Malformed { at: row(p) } }
+                "@${std.enc.hex_str(key)}"
+            } else { identifier(mut p)? }
             "$owner::$name"
         } else { initializer(mut p)? }
         let more = peek(p) == "+" || peek(p) == "-"
@@ -214,10 +220,21 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
             let parts = item.split("::")
             let scope = lexical_class(code, owner, parts[0])
             if parts[1] == "class" { Value.Binary(std.bytes.of_str(scope)) } else {
-                let identity = "$scope::${parts[1]}"
-                if active.contains(identity) { out.fatal = "Error: Cannot declare self-referencing constant $item"; return .Null }
+                let key = if parts[1].starts_with("@") {
+                    let nested = binary_text(literal("s${parts[1][1..]}"))
+                    let field = class_default(mut h, code, owner, nested, mut active, mut out)
+                    if !out.fatal.is_empty() || out.unsupported { return .Null }
+                    if !(field is .Binary(_)) {
+                        out.fatal = "TypeError: Cannot use value of type ${type_name(field)} as class constant name"
+                        if field is .Array(_) { let root = create(mut h, move field); release(mut h, root) }
+                        return .Null
+                    }
+                    binary_text(field)
+                } else { parts[1].clone() }
+                let identity = "$scope::$key"
+                if active.contains(identity) { out.fatal = "Error: Cannot declare self-referencing constant ${parts[0]}::$key"; return .Null }
                 active.push(move identity)
-                let v = constant_value(mut h, code, parts[0], parts[1], owner, mut active, mut out)
+                let v = constant_value(mut h, code, parts[0], key, owner, mut active, mut out)
                 let _ = active.pop() ?? ""
                 move v
             }
