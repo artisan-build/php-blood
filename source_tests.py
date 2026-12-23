@@ -8,6 +8,8 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+assign_obj_to_ref_inference unset/bug81377 restrict_globals/globals_in_globals
+restrict_globals/invalid_pass_by_ref restrict_globals/key_canonicalization
 type_declarations/typed_properties_068 type_declarations/typed_properties_079
 type_declarations/typed_properties_082 type_declarations/typed_properties_083
 type_declarations/typed_properties_087 type_declarations/typed_properties_102
@@ -883,6 +885,17 @@ if __name__ == '__main__':
     compare_source('match skips default, grouped alternatives and throwing arms', b'''<?php
         $x = 1; echo match ($x) { default => throw new Error(), '1' => 0, 1, ++$x => 42 };
         var_dump($x, false ? ++$x : 7, $x ?: ++$x, $x);''')
+    compare_source('a globals snapshot keeps existing aliases but separates ordinary values', b'''<?php
+        $a=1;$r=&$a;$b=3;$g=$GLOBALS;$a++;$b++;var_dump($g['a'],$g['b']);$g['r']=9;var_dump($a);
+        function view(){ $a=22;$copy=$GLOBALS;var_dump($copy['a']); } view();''')
+    compare_source('global references cross frames without replacing same-named locals', b'''<?php
+        function f(){ $x=10;$y=4;$GLOBALS['x']=&$y;$y++;$GLOBALS['a'][]=3;
+            $r=&$GLOBALS['a'][1];$r++;unset($GLOBALS['missing']->x);var_dump($x);}
+        $a=[1];$b=$a;f();var_dump($x,$a,$b);''')
+    compare_source('reference parameters reach computed variables and static offsets', b'''<?php
+        class C{static $a=[4];}function plus(&$r){$r++;}
+        $x=2;$name='x';plus($$name);plus(r:$GLOBALS['x']);plus(C::$a[0]);var_dump($x,C::$a);
+        try{plus(1);}catch(Error $e){echo $e->getMessage();}''')
     compare_source('quiet missing paths, false and zero', b'''<?php
         $a = [0, false, null]; $i = 0;
         $a[0] ??= ++$i; $a[1] ??= ++$i; $a[2] ??= ++$i;

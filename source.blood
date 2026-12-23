@@ -256,13 +256,24 @@ priv fn discard_result(mut p: Parser, start: u64, result: str) {
 
 priv fn reference_assignment(mut p: Parser, line: u64, move dst: str, expression: bool) -> str fails { std.Malformed } {
     let start = p.code.len()
-    let src = if static_access(p) {
+    let src = if bare_globals(p) {
+        p.cursor += 1
+        emit(mut p, line, ["declaration_error", "Cannot acquire reference to $$GLOBALS"])
+        temporary(mut p)
+    } else if static_access(p) {
         let scope = static_scope(mut p, line)?
         expect(mut p, "::")?
         let field = take_token(mut p)?
         let root = temporary(mut p)
         let path = path_tail(mut p, root.clone())?
         emit(mut p, line, ["static_access", move scope, move field, if path == root { "reference" } else { "nested" }, move root])
+        move path
+    } else if peek(p) == "$$" || peek(p) == "$$GLOBALS" {
+        let global = peek(p) == "$$GLOBALS"
+        let key = symbol_key(mut p, line, false)?
+        let root = temporary(mut p)
+        let path = path_tail(mut p, root.clone())?
+        emit_symbol(mut p, line, "nested", move key, move root, global)
         move path
     } else if is_variable(p) && p.tokens[p.cursor+1].text != "(" {
         let path = path_of(mut p)?
@@ -337,7 +348,7 @@ priv fn compound_operator(op: str) -> bool {
 priv fn compound_assignment(mut p: Parser, line: u64, move dst: str, op: str) -> str fails { std.Malformed } {
     if dst == "this" { fail std.Malformed { at: line } }
     let rhs = assignment_expr(mut p)?
-    if !dst.contains("/") {
+    if !dst.starts_with("@") && !dst.contains("/") {
         let name = p.names[variable(dst)].clone()
         emit(mut p, line, ["check_var", dst.clone(), move name])
     }
@@ -358,6 +369,14 @@ priv fn compound_assignment(mut p: Parser, line: u64, move dst: str, op: str) ->
     }
     emit(mut p, line, ["copy", move dst, result.clone(), "expression"])
     result
+}
+
+priv fn unset_nested(mut p: Parser, line: u64, move root: str, move path: str) {
+    let guard = p.code.len()
+    let unused = temporary(mut p)
+    emit(mut p, line, ["skip_null", move root, move unused])
+    emit(mut p, line, ["unset", move path])
+    patch_here(mut p, guard)
 }
 
 priv fn void_cast(mut p: Parser) -> bool {
@@ -463,20 +482,24 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
                 if root == path { emit(mut p, line, ["static_access", move scope, move field, "unset", ""]) }
                 else {
                     emit(mut p, line, ["static_access", move scope, move field, "remove", root.clone()])
-                    let guard = p.code.len()
-                    let unused = temporary(mut p)
-                    emit(mut p, line, ["skip_null", move root, move unused])
-                    emit(mut p, line, ["unset", move path])
-                    patch_here(mut p, guard)
+                    unset_nested(mut p, line, move root, move path)
                 }
-            } else if accept(mut p, "$$GLOBALS") {
-                expect(mut p, "[")?
-                let key = expression(mut p)?
-                expect(mut p, "]")?
-                emit_symbol(mut p, line, "unset", move key, "", true)
-            } else if peek(p) == "$$" {
+            } else if bare_globals(p) {
+                p.cursor += 1
+                reject_globals_write(mut p, line)
+            } else if peek(p) == "$$GLOBALS" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "]" {
+                p.cursor += 3
+                emit(mut p, line, ["declaration_error", "Cannot use [] for unsetting"])
+            } else if peek(p) == "$$" || peek(p) == "$$GLOBALS" {
+                let global = peek(p) == "$$GLOBALS"
                 let key = symbol_key(mut p, line, false)?
-                emit_symbol(mut p, line, "unset", move key, "", false)
+                let root = temporary(mut p)
+                let path = path_tail(mut p, root.clone())?
+                if path == root { emit_symbol(mut p, line, "unset", move key, "", global) }
+                else {
+                    emit_symbol(mut p, line, "remove", move key, root.clone(), global)
+                    unset_nested(mut p, line, move root, move path)
+                }
             } else {
                 let dst = path_of(mut p)?
                 emit(mut p, line, ["unset", move dst])
