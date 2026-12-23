@@ -72,6 +72,16 @@ priv fn function_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: 
     if cell != 0 && h.cells[cell].value is .Object(obj) {
         if h.tables[obj].closure is .Some(saved) { b = saved.clone() }
     } else if target == code.len() { b.builtin = name.clone() }
+    if !b.magic.is_empty() {
+        match method {
+            "getparameters" => return reflected_parameters(mut h, trampoline_signature(b.opaque_magic), target, cell),
+            "getnumberofparameters" => return .Int(if b.opaque_magic { 0 } else { 1 }), "getnumberofrequiredparameters" => return .Int(0),
+            "isinternal" => return .Bool(true), "isvariadic" => return .Bool(!b.opaque_magic),
+            "isuserdefined" | "getfilename" | "getstartline" | "getendline" | "hasreturntype" | "isgenerator" | "returnsreference" => return .Bool(false),
+            "getreturntype" => return .Null,
+            _ => {},
+        }
+    }
     // A closure's name can contain a qualified enclosing method. Those
     // separators belong to its display name, not to its namespace.
     let parts = name.split("\\")

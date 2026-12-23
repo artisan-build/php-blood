@@ -4,11 +4,11 @@ namespace php_blood
 // so closures participate in the same lifetime checks as arrays and objects.
 priv struct Binding {
     target: u64, receiver: Value, scope: str, called: str, builtin: str, magic: str,
-    literal: bool, unbound: bool, uses_this: bool, refs: Vec<bool>
+    literal: bool, unbound: bool, uses_this: bool, opaque_magic: bool, refs: Vec<bool>
 }
 
 priv fn binding(target: u64) -> Binding {
-    Binding { target, receiver: .Null, scope: "", called: "", builtin: "", magic: "", literal: false, unbound: false, uses_this: false, refs: [] }
+    Binding { target, receiver: .Null, scope: "", called: "", builtin: "", magic: "", literal: false, unbound: false, uses_this: false, opaque_magic: false, refs: [] }
 }
 
 priv fn closure_object(mut h: Heap, move b: Binding) -> Value {
@@ -343,6 +343,7 @@ priv fn first_class(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
         let method = read_value(h, w[1][1..].clone(), mut out)
         dynamic_method(h, code, v, binary_text(method), mut out)
     } else { resolve_method(h, code, v, w[1], mut out) }
+    b.opaque_magic = w[1] == "Closure::fromCallable" && !b.magic.is_empty()
     if w[1] == "Closure::fromCallable" && out.fatal.starts_with("Error: Non-static method ") {
         out.fatal = out.fatal.replace("Error: Non-static method ", "TypeError: Failed to create closure from callable: non-static method ")
     }
