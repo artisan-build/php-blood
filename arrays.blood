@@ -1,5 +1,40 @@
 namespace php_blood
 
+priv fn take_endpoint(mut h: Heap, op: str, dst: str, path: str, mut out: Output) {
+    let .Some(place) = destination(mut h, path, .Reference, mut out) else { return }
+    let cell = lookup(h, place)
+    if !(h.cells[cell].value is .Array(_)) {
+        out.fatal = "TypeError: $op(): Argument #1 ($$array) must be of type array, ${given_type(h, h.cells[cell].value)} given"
+        return
+    }
+    let id = writable(mut h, cell)
+    let count = h.tables[id].entries.len()
+    let shift = op == "array_shift"
+    for j in 0..count {
+        let i = if shift { j } else { count-1-j }
+        let c = h.tables[id].entries[i].cell
+        if c == 0 { continue }
+        // Root the return value before the removed cell loses its last owner.
+        let value = h.cells[c].value.clone()
+        write_slot(mut h, dst, move value, mut out)
+        bind(mut h, .Item { table: id, index: i }, 0)
+        if shift {
+            let next: i64 = 0
+            for k in i+1..count {
+                if h.tables[id].entries[k].cell != 0 && h.tables[id].entries[k].key is .Int(_) {
+                    h.tables[id].entries[k].key = .Int(next)
+                    next += 1
+                }
+            }
+            h.tables[id].next = next
+        } else if h.tables[id].entries[i].key is .Int(n) && n != std.i64.MAX && h.tables[id].next == n+1 {
+            h.tables[id].next = n
+        }
+        return
+    }
+    write_slot(mut h, dst, .Null, mut out)
+}
+
 priv fn combine(mut h: Heap, dst: u64, a: u64, op: str) {
     let b = writable(mut h, dst)
     let count = h.tables[a].entries.len()

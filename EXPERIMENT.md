@@ -329,6 +329,14 @@ Write `$x = '1e2';` and `++$x` returns `float(101)`. `str_increment('1e2')` retu
 
 The first implementation treated `++` as addition by one. That lost PHP's warnings on booleans and its deprecation for nonnumeric strings. The [Zend directory](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/in-de-crement) went from eight matches to 21. Five still fail and 13 need other PHPT sections. Five separate string function tests match; the polyfill fixture's literal expectation disagrees with our CLI over a trailing newline.
 
+## Changing a variable into an array offset changes xor
+
+With `$x = true`, PHP 8.5.7 prints `bool(false)` for `var_dump($x xor ($x = false))`. Start with `$a = [true]` and `var_dump($a[0] xor ($a[0] = false))` prints `bool(true)`. The first expression reads the variable after the assignment. The second fetches the offset first. We saw the same difference with addition, so the [parser](expressions.blood) now shares that fetch rule with `match` and `switch`. These are observations about this PHP build, not a promise of evaluation order across versions.
+
+[Zend bug 80184](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug80184.phpt) removes one closure per loop and calls it on the right of `and`. Assignment has to save the closure itself, not the boolean result. The runtime also has to keep the closure alive when the array drops its last reference.
+
+The fixture reader now recognizes section names like [PHP's runner](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php) instead of treating `-- Iteration 1 --` as a new section. That exposed three more failures across the indirect call and magic method surveys and one more CLI disagreement in closures. We still compare literal bytes, including trailing newlines.
+
 ## The innermost call initializes the static
 
 In [Zend's recursive test](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/static_variables/static_variables_recursive.phpt), twelve calls start initializing the same static variable. Only the deepest one finishes its initializer without calling the function again. It stores `Done 11`. Each outer initializer returns a different integer, but every call prints `Done 11`.

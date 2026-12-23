@@ -240,6 +240,17 @@ test "global aliases and lazy static objects release their roots" {
     }
 }
 
+test "removed callbacks and nested arrays survive losing their source cells" {
+    let code = compile_php("<?php $$a = [fn() => 2, [3]]; $$f = array_shift($$a); $$b = array_pop($$a); echo $$f() + $$b[0];")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {

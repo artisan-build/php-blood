@@ -1,16 +1,10 @@
 namespace php_blood
 
-// A simple variable stays live while PHP evaluates the conditions. A computed
-// subject, including an array offset, is evaluated once before the first arm.
 priv fn branch_subject(mut p: Parser, line: u64) -> str fails { std.Malformed } {
     expect(mut p, "(")?
     let expr = expression(mut p)?
     expect(mut p, ")")?
-    if expr.contains("/") {
-        let tmp = temporary(mut p)
-        emit(mut p, line, ["copy", tmp.clone(), move expr])
-        tmp
-    } else { move expr }
+    evaluated_operand(mut p, line, move expr)
 }
 
 priv fn match_expr(mut p: Parser, line: u64) -> str fails { std.Malformed } {
@@ -71,7 +65,7 @@ priv fn coalesce_assign(mut p: Parser, line: u64, move path: str) -> str fails {
     let dst = quiet_read(mut p, line, path.clone())
     let end = p.code.len()
     emit(mut p, line, ["not_null", dst.clone()])
-    let rhs = expression(mut p)?
+    let rhs = assignment_expr(mut p)?
     emit(mut p, line, ["copy", dst.clone(), move rhs])
     emit(mut p, line, ["copy", move path, dst.clone()])
     patch_here(mut p, end)

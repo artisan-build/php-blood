@@ -203,22 +203,28 @@ priv fn emit(mut p: Parser, line: u64, move words: Vec<str>) {
 }
 
 priv fn assignment(mut p: Parser) fails { std.Malformed } {
+    let value = statement_operand(mut p)?
+    let _ = logical_tail(mut p, move value, 1)?
+}
+
+priv fn statement_operand(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
     if !is_variable(p) || peek(p) == "$$GLOBALS" || p.tokens[p.cursor+1].text == "?->" {
-        let _ = expression(mut p)?
-        return
+        return assignment_expr(mut p)?
     }
     let dst = path_of(mut p)?
-    if peek(p) == ";" && !dst.contains("/") { return }
-    if peek(p) == "|>" || peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" || (peek(p) == ";" && dst.contains("/.")) {
+    if peek(p) == ";" && !dst.contains("/") { return dst }
+    if precedence(peek(p)) != 0 || logical_level(peek(p)) != 0 || peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" || (peek(p) == ";" && dst.contains("/.")) {
+        if dst != "this" && !dst.contains("/") {
+            let name = p.names[variable(dst)].clone()
+            emit(mut p, line, ["check_var", dst.clone(), move name])
+        }
         let value = members(mut p, move dst)?
-        if peek(p) == "|>" { let _ = binary_tail(mut p, move value, 1)? }
-        return
+        return binary_tail(mut p, move value, 1)?
     }
     if dst == "this" { fail std.Malformed { at: line } }
     if accept(mut p, "??=") {
-        let _ = coalesce_assign(mut p, line, move dst)?
-        return
+        return coalesce_assign(mut p, line, move dst)?
     }
     if accept(mut p, "=") {
         if accept(mut p, "&") {
@@ -232,20 +238,25 @@ priv fn assignment(mut p: Parser) fails { std.Malformed } {
                 else { fail std.Malformed { at: line } }
                 move value
             }
-            emit(mut p, line, ["ref", move dst, move src])
+            emit(mut p, line, ["ref", dst.clone(), move src])
         } else {
-            let src = expression(mut p)?
-            emit(mut p, line, ["copy", move dst, move src])
+            let src = assignment_expr(mut p)?
+            if logical_level(peek(p)) != 0 {
+                let value = temporary(mut p)
+                emit(mut p, line, ["copy", value.clone(), move src])
+                emit(mut p, line, ["copy", move dst, value.clone(), "expression"])
+                return value
+            }
+            emit(mut p, line, ["copy", dst.clone(), move src])
         }
-        return
+        return dst
     }
     let op = take_token(mut p)?
     if op == "++" || op == "--" {
-        let _ = increment(mut p, line, dst, op, false)
-        return
+        return increment(mut p, line, dst, op, logical_level(peek(p)) != 0)
     }
     if !compound_operator(op) { fail std.Malformed { at: line } }
-    let _ = compound_assignment(mut p, line, move dst, op)?
+    compound_assignment(mut p, line, move dst, op)?
 }
 
 priv fn compound_operator(op: str) -> bool {
@@ -257,7 +268,7 @@ priv fn compound_operator(op: str) -> bool {
 
 priv fn compound_assignment(mut p: Parser, line: u64, move dst: str, op: str) -> str fails { std.Malformed } {
     if dst == "this" { fail std.Malformed { at: line } }
-    let rhs = expression(mut p)?
+    let rhs = assignment_expr(mut p)?
     if !dst.contains("/") {
         let name = p.names[variable(dst)].clone()
         emit(mut p, line, ["check_var", dst.clone(), move name])
@@ -365,7 +376,7 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
             if !accept(mut p, ",") { break }
         }
         expect(mut p, ")")?
-    } else if accept(mut p, "echo") || accept(mut p, "print") {
+    } else if accept(mut p, "echo") {
         loop {
             let path = expression(mut p)?
             let value = stringify(mut p, line, move path)
@@ -377,8 +388,6 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         let path = expression(mut p)?
         expect(mut p, ")")?
         emit(mut p, line, ["print_r", move path])
-    } else if accept(mut p, "var_dump") {
-        dump_arguments(mut p, line)?
     } else { assignment(mut p)? }
     expect(mut p, ";")?
     cleanup(mut p, base, line)
