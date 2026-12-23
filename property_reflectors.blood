@@ -83,7 +83,7 @@ priv fn property_declaration(h: Heap, code: Vec<Instruction>, owner: str, key: s
     ""
 }
 
-priv fn property_reflectors(mut h: Heap, code: Vec<Instruction>, owner: str, selector: Value, mut out: Output) -> Value {
+priv fn property_reflectors(mut h: Heap, code: Vec<Instruction>, owner: str, selector: Value, inspected: Value, mut out: Output) -> Value {
     if class_at(code, owner) == code.len() && owner != "stdClass" { out.unsupported = true; return .Null }
     if selector is .Int(mask) {
         let result = allocate(mut h)
@@ -92,6 +92,15 @@ priv fn property_reflectors(mut h: Heap, code: Vec<Instruction>, owner: str, sel
             let value = reflector(mut h, "ReflectionProperty", .Binary(std.bytes.of_str(entry.field.name)), entry.field.owner)
             let cell = create(mut h, move value)
             append_dense(mut h, result, cell)
+        }
+        if (mask & 1) != 0 && inspected is .Object(obj) {
+            for i in 0..h.tables[obj].fields.len() {
+                if !h.tables[obj].fields[i].owner.is_empty() || h.tables[obj].entries[i].cell == 0 { continue }
+                let name = std.bytes.of_str(h.tables[obj].fields[i].name)
+                let value = reflector(mut h, "ReflectionProperty", .Binary(move name), owner)
+                let cell = create(mut h, move value)
+                append_dense(mut h, result, cell)
+            }
         }
         return .Array(result)
     }
@@ -105,7 +114,7 @@ priv fn property_reflectors(mut h: Heap, code: Vec<Instruction>, owner: str, sel
         key = key[raw.len()+2..].clone()
         if !derives(code, owner, scope) { out.fatal = "ReflectionException: Fully qualified property name $scope::$$$key does not specify a base class of $owner"; return .Null }
     }
-    let declaring = property_declaration(h, code, scope, key, .Null)
+    let declaring = property_declaration(h, code, scope, key, if parts.len() > 1 { .Null } else { inspected.clone() })
     if declaring.is_empty() { out.fatal = "ReflectionException: Property $scope::$$$key does not exist"; return .Null }
     reflector(mut h, "ReflectionProperty", .Binary(std.bytes.of_str(key)), declaring)
 }

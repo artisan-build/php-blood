@@ -14,7 +14,7 @@ priv struct Table {
     owners: u64, next: i64, cursor: u64, packed_capacity: i64, entries: Vec<Entry>,
     handle: u64, lineage: Vec<str>, interfaces: Vec<str>, fields: Vec<Field>, materialized: bool,
     readonly_class: bool, allow_dynamic: bool, cloned_with: bool, clone_writes: Vec<u64>,
-    destructor: u64, finalized: bool, closure: Option<Binding>, debug_view: u64, reflected_scope: u64, type_text: str, reflected_closure: u64, invoke_snapshot: bool, attribute_scope: str
+    destructor: u64, finalized: bool, closure: Option<Binding>, debug_view: u64, reflected_scope: u64, type_text: str, reflected_object: u64, invoke_snapshot: bool, attribute_scope: str
 }
 priv enum Resume {
     Generator(u64),
@@ -67,7 +67,7 @@ priv fn fresh() -> Heap {
 
 priv fn allocate(mut h: Heap) -> u64 {
     let id = h.tables.len()
-    h.tables.push(Table { generator: 0, weak_target: .None, weak_maps: [], internal_storage: false, owners: 0, next: std.i64.MIN, cursor: 0, packed_capacity: 8, entries: [], handle: 0, lineage: [], interfaces: [], fields: [], materialized: false, readonly_class: false, allow_dynamic: false, cloned_with: false, clone_writes: [], destructor: 0, finalized: false, closure: .None, debug_view: 0, reflected_scope: 0, type_text: "", reflected_closure: 0, invoke_snapshot: false, attribute_scope: "" })
+    h.tables.push(Table { generator: 0, weak_target: .None, weak_maps: [], internal_storage: false, owners: 0, next: std.i64.MIN, cursor: 0, packed_capacity: 8, entries: [], handle: 0, lineage: [], interfaces: [], fields: [], materialized: false, readonly_class: false, allow_dynamic: false, cloned_with: false, clone_writes: [], destructor: 0, finalized: false, closure: .None, debug_view: 0, reflected_scope: 0, type_text: "", reflected_object: 0, invoke_snapshot: false, attribute_scope: "" })
     id
 }
 
@@ -93,8 +93,8 @@ priv fn release_table(mut h: Heap, id: u64) {
         return
     }
     let pending = h.pending.len()
-    let reflected = h.tables[id].reflected_closure
-    h.tables[id].reflected_closure = 0
+    let reflected = h.tables[id].reflected_object
+    h.tables[id].reflected_object = 0
     release(mut h, reflected)
     if !h.tables[id].weak_maps.is_empty() { expire_key(mut h, id) }
     if h.tables[id].generator != 0 { release_generator(mut h, h.tables[id].generator-1) }

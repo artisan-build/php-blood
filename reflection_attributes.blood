@@ -94,13 +94,17 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
     let name = binary_text(detail(h, id, 0))
     let site = h.tables[id].reflected_scope
     let bound = ""
-    let cell = h.tables[id].reflected_closure
+    let cell = if kind == "ReflectionClass" { 0 } else { h.tables[id].reflected_object }
     if cell != 0 && h.cells[cell].value is .Object(obj) && h.tables[obj].closure is .Some(b) {
         site = b.target
         bound = b.scope.clone()
     }
     let target = match kind {
-        "ReflectionClass" => { site = class_at(code, name); "1" },
+        "ReflectionClass" => {
+            if name == "stdClass" { return .Array(allocate(mut h)) }
+            site = class_at(code, name)
+            "1"
+        },
         "ReflectionFunction" | "ReflectionMethod" => {
             if h.tables[id].invoke_snapshot { return .Array(allocate(mut h)) }
             if kind == "ReflectionMethod" && cell == 0 {
@@ -111,6 +115,7 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
         "ReflectionParameter" => "32",
         "ReflectionProperty" | "ReflectionClassConstant" => {
             let owner = binary_text(detail(h, id, 1))
+            if owner == "stdClass" { return .Array(allocate(mut h)) }
             site = class_at(code, owner)
             if kind == "ReflectionClassConstant" { "16" } else {
                 let ctor = implementation(code, owner, "__construct")

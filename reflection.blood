@@ -13,6 +13,7 @@ priv fn reflector(mut h: Heap, kind: str, move name: Value, owner: str) -> Value
     let number = handle(mut h)
     h.tables[id].handle = number
     h.tables[id].lineage.push(kind.clone())
+    if kind == "ReflectionObject" { h.tables[id].lineage.push("ReflectionClass") }
     if kind == "ReflectionMethod" || kind == "ReflectionFunction" { h.tables[id].lineage.push("ReflectionFunctionAbstract") }
     h.tables[id].interfaces.push("Reflector")
     h.tables[id].interfaces.push("Stringable")
@@ -173,6 +174,11 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
     }
     if !reflector_kind(kind) { return false }
     let method = std.text.ascii_lower_str(w[1])
+    let inspected = Value.Null
+    if kind == "ReflectionObject" && method != "__construct" {
+        kind = "ReflectionClass"
+        inspected = h.cells[h.tables[id].reflected_object].value.clone()
+    }
     let actual: Vec<Value> = []
     for i in 4..w.len() { actual.push(read_value(h, w[i], mut out)) }
     let result = Value.Null
@@ -260,11 +266,14 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
         label = if method == "getproperty" { "getProperty" } else { "getProperties" }
         let owner = binary_text(detail(h, id, 0))
         let selector = reflection_selector(mut h, label, method == "getproperties", mut actual, mut out)
-        if out.fatal.is_empty() { result = property_reflectors(mut h, code, owner, selector, mut out) }
+        if out.fatal.is_empty() { result = property_reflectors(mut h, code, owner, selector, inspected, mut out) }
     } else if !property.is_empty() {
         label = property.clone()
         let owner = binary_text(detail(h, id, 0))
         result = reflected_property(mut h, code, owner, label, mut actual, mut out)
+        if method == "hasproperty" && result == Value.Bool(false) && inspected is .Object(obj) {
+            result = .Bool(!property_declaration(h, code, owner, binary_text(actual[0]), inspected).is_empty())
+        }
     } else if method == "implementsinterface" || method == "issubclassof" {
         label = if method == "implementsinterface" { "implementsInterface" } else { "isSubclassOf" }
         let owner = binary_text(detail(h, id, 0))
@@ -276,7 +285,16 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
     } else if method == "__construct" || method == "isinstance" {
         if member && w.len() != 6 { out.fatal = "ArgumentCountError: $kind::$label() expects exactly 2 arguments, ${w.len()-4} given" }
         if !member && w.len() != 5 { out.fatal = "ArgumentCountError: $kind::$label() expects exactly 1 argument, ${w.len()-4} given" }
-        if out.fatal.is_empty() && method == "isinstance" {
+        if out.fatal.is_empty() && kind == "ReflectionObject" {
+            if actual[0] is .Object(obj) {
+                let name = h.tables[obj].lineage[0].clone()
+                let prior = h.tables[id].reflected_object
+                let cell = create(mut h, actual[0].clone())
+                h.tables[id].reflected_object = cell
+                set_detail(mut h, id, 0, .Binary(std.bytes.of_str(name)))
+                release(mut h, prior)
+            } else { out.fatal = "TypeError: ReflectionObject::__construct(): Argument #1 ($$object) must be of type object, ${given_type(h, actual[0])} given" }
+        } else if out.fatal.is_empty() && method == "isinstance" {
             if actual[0] is .Object(obj) { result = .Bool(inherits(h.tables[obj], binary_text(detail(h, id, 0)))) }
             else { out.fatal = "TypeError: ReflectionClass::isInstance(): Argument #1 ($$object) must be of type object, ${given_type(h, actual[0])} given" }
         } else if out.fatal.is_empty() {

@@ -1158,6 +1158,12 @@ if __name__ == '__main__':
             $p->setValue($a,'3');try{$p->setValue($a,[]);}catch(Error $e){echo $e->getMessage();}}
         var_dump($x,$s,$a->r);
         try{(new ReflectionClass('A'))->setStaticPropertyValue('s',[]);}catch(Error $e){echo $e->getMessage();}''')
+    compare_source('object reflection follows dynamic fields until the receiver changes', b'''<?php
+        $o=new stdClass; $w=WeakReference::create($o); $r=new ReflectionObject($o);
+        $o->x=null; var_dump($r->hasProperty('x'),$r->getProperty('x')->isDynamic());
+        unset($o->x); $o->y=5; unset($o);
+        var_dump($r->hasProperty('x'),$r->getProperties(1),$w->get());
+        $r->__construct(new stdClass); var_dump($w->get(),$r->getProperties());''')
     compare_source('property filters preserve interleaved declarations and trait imports', b'''<?php
         trait T{public $same; protected static $t; public $last;}
         class A{use T;public static $a;public $same;private static $b;public readonly int $r;}
