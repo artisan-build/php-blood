@@ -240,7 +240,7 @@ priv fn argument_target(h: Heap, code: Vec<Instruction>, ins: Instruction) -> u6
     let probe = output(false)
     if w.len() == 4 {
         let b = resolve_callable(h, code, v, mut probe)
-        if array_mutator(b.builtin) && ins.target == 0 { return std.u64.MAX }
+        if (array_mutator(b.builtin) && ins.target == 0) || (replacement_call(b.builtin) && ins.target == 3) { return std.u64.MAX }
         b.target
     } else { lookup_method(h, code, v, w[4], w[5], mut probe) }
 }
@@ -250,14 +250,18 @@ priv fn dynamic_reference(h: Heap, code: Vec<Instruction>, ins: Instruction) -> 
     target == std.u64.MAX || (target < code.len() && reference_parameter(code[target].words, ins.target))
 }
 
-priv fn dynamic_argument(mut h: Heap, code: Vec<Instruction>, ins: Instruction, mut out: Output) {
-    let w = ins.words
-    let reference = dynamic_reference(h, code, ins)
-    if reference && w[0] == "dynamic_value" {
-        let target = argument_target(h, code, ins)
-        if target < code.len() { out.fatal = reference_error(code[target].words, ins.target); return }
+priv fn dynamic_argument(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) {
+    let w = code[pc].words
+    let reference = w[0] == "send_result" || dynamic_reference(h, code, code[pc])
+    if reference && w[2].starts_with("@") && w[0] != "dynamic_value" && call_result(code, pc, w[2]) {
+        let cell = h.vars[variable(w[2])]
+        if !h.cells[cell].reference { diagnose(mut out, "Notice: Only variables should be passed by reference") }
+    } else if reference && (w[0] == "dynamic_value" || w[2].starts_with("@")) {
+        let target = argument_target(h, code, code[pc])
+        if target < code.len() { out.fatal = reference_error(code[target].words, code[pc].target); return }
+        out.unsupported = true
+        return
     }
-    if reference && w[2].starts_with("@") { out.unsupported = true; return }
     execute(mut h, [if reference { "ref" } else { "copy" }, w[1].clone(), w[2].clone()], mut out)
     // The captured argument owns the value now. Keeping an extra temporary
     // alive until statement cleanup delays destructors and object ID reuse.
@@ -433,6 +437,15 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         return pc+1
     }
     if b.target >= code.len() { out.unsupported = true; return pc }
+    if w[1] == "call_user_func" || call.words[0] == "bound_call" {
+        let header = code[b.target].words
+        let name = if input is .Array(_) && source is .Object(_) { "Closure::__invoke" } else { header[1].clone() }
+        for i in 0..w.len()-offset {
+            if !reference_parameter(header, i) { continue }
+            let label = if i >= (header.len()-4)/3 { "" } else { " (${header[4+3*i][1..]})" }
+            diagnose(mut out, "Warning: $name(): Argument #${i+1}$label must be passed by reference, value given")
+        }
+    }
     if w[1] == "|>" && reference_parameter(code[b.target].words, 0) {
         let header = code[b.target].words
         let label = if header[5] == "..." { "" } else { " (${header[4][1..]})" }

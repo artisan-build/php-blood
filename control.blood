@@ -627,6 +627,15 @@ priv fn reference_error(header: Vec<str>, index: u64) -> str {
     "Error: ${header[1]}(): Argument #${index+1}$label could not be passed by reference"
 }
 
+// PHP permits a call result in a reference position, even when the call
+// returns by value. In that case it issues a notice and passes a local copy.
+priv fn call_result(code: Vec<Instruction>, i: u64, path: str) -> bool {
+    if i == 0 || !path.starts_with("@") { return false }
+    let w = code[i-1].words
+    if w[0] == "call" || w[0] == "invoke" || w[0] == "callable" { return w[2] == path }
+    (w[0] == "function_exists" || window_builtin(w[0]) || array_reader(w[0])) && w[1] == path
+}
+
 // Resolve forward calls before any output, including calls in untaken branches.
 priv fn link_calls(mut p: Parser) fails { std.Malformed } {
     for i in 0..p.code.len() {
@@ -660,9 +669,9 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
                 p.code[i].words = ["argument_error", move error]
                 continue
             }
-            if by_ref && i > 0 && p.code[i-1].words[0] == "call" && p.code[i-1].words[2] == p.code[i].words[2] {
-                let producer = p.code[i-1].target
-                if p.code[producer].words[2] == "ref" { p.code[i-1].words[0] = "call_ref" }
+            if by_ref && !named && call_result(p.code, i, p.code[i].words[2]) {
+                p.code[i].words[0] = "send_result"
+                continue
             }
             // Taking a reference needs the original property cell, not the
             // temporary produced by reading the property for a value argument.
@@ -696,7 +705,7 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
                 }
             }
             if named { continue }
-            if by_ref && p.code[i].words[2].starts_with("@") && (i == 0 || p.code[i-1].words[0] != "call_ref") {
+            if by_ref && p.code[i].words[2].starts_with("@") {
                 if i == 0 { fail std.Malformed { at } }
                 let producer = p.code[i-1].words
                 if producer[0] != "set" && !(producer[0] == "global_symbol" && producer[1] == "view") { fail std.Malformed { at } }
