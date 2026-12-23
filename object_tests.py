@@ -634,6 +634,21 @@ def iterators():
 
 
 if __name__ == '__main__':
+    compare_source('a child can add a reference return through a trait alias', b'''<?php
+        class A {function get():int {return 0;}}
+        trait T {private int $n=1; public function &slot():int{return $this->n;}}
+        class B extends A {use T {slot as get;}}
+        $b=new B; $r=&$b->get(); $r=8; $copy=$b->slot(); $copy=9; echo $b->get();''', b'8')
+    compare_source('return a live array element and static local', b'''<?php
+        class A {private $x=[1]; function &slot(){return $this->x[0];}
+            static function &counter(){static $n=2; return $n;}}
+        $a=new A; $r=&$a->slot(); $s=&A::counter(); $r=4; $s=7; echo $a->slot(),A::counter();''', b'47')
+    diagnostics('binding a value result issues a notice', b'''<?php
+        class A {function get(){return 1;}} $a=new A; $r=&$a->get();var_dump($r);''')
+    for body in ['interface I{function &f();}class A implements I{function f(){}}',
+                 'class A{final function &f(){}}class B extends A{function &f(){}}',
+                 'class A{function &f():int{}}class B extends A{function &f():string{}}']:
+        diagnostics(body, ('<?php '+body).encode(), 255)
     iterators()
     compare_source('anonymous classes use source location, not allocation order', b'''<?php
         function make(){return new class {private $n=1;function who(){var_dump(__CLASS__,__METHOD__);}};}

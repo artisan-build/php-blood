@@ -229,17 +229,20 @@ priv fn statement_operand(mut p: Parser) -> str fails { std.Malformed } {
     }
     if accept(mut p, "=") {
         if accept(mut p, "&") {
-            let src = if is_variable(p) && p.tokens[p.cursor+1].text != "(" { path_of(mut p)? } else {
+            let src = if is_variable(p) && p.tokens[p.cursor+1].text != "(" {
+                let path = path_of(mut p)?
+                if peek(p) == "->" || peek(p) == "::" { members(mut p, move path)? } else { move path }
+            } else {
                 let start = p.code.len()
                 let value = primary(mut p)?
                 if p.code.len() == start { fail std.Malformed { at: line } }
                 let last = p.code.len()-1
                 if p.code[last].words[0] == "callable" { p.code[last].words[0] = "callable_ref" }
                 else if p.code[last].words[0] == "call" { p.code[last].words[0] = "call_ref" }
-                else { fail std.Malformed { at: line } }
+                else if p.code[last].words[0] != "invoke" { fail std.Malformed { at: line } }
                 move value
             }
-            emit(mut p, line, ["ref", dst.clone(), move src])
+            emit(mut p, line, ["ref", dst.clone(), move src, "assignment"])
         } else {
             let src = assignment_expr(mut p)?
             if logical_level(peek(p)) != 0 {

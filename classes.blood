@@ -223,8 +223,9 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         if accept(mut p, "function") {
             if !mods.setter.is_empty() { fail std.Malformed { at: member_line } }
             if locked { emit(mut p, member_line, ["modifier_error", "Cannot use the readonly modifier on a method"]) }
+            let by_ref = peek(p) == "&"
             if check_override {
-                let name = peek(p).to_owned()
+                let name = if by_ref { p.tokens[p.cursor+1].text.clone() } else { peek(p).to_owned() }
                 let method_line = row(p)
                 emit(mut p, method_line, ["method_override", move name])
             }
@@ -237,6 +238,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             }
             if static_method { p.code[method].words[0] = if prototype { "abstract_static" } else { "static_method" } }
             if kind == "trait" { trait_magic(mut p, method) }
+            if by_ref { emit(mut p, member_line, ["reference_method"]) }
             if is_final {
                 let full = p.code[method].words[1].clone()
                 if abstract_member { emit(mut p, member_line, ["modifier_error", "Cannot use the final modifier on an abstract method"]) }
