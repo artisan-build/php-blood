@@ -7,9 +7,24 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 
 import cases
+
+
+def fixture_parts(path, expectation=b'EXPECT'):
+    data = path.read_bytes()
+    # Match section headers, not output such as '-- Iteration 1 --'. Strip
+    # only header terminators: both executables must see the original bytes.
+    sections = list(re.finditer(rb'^--([_A-Z]+)--(\r?\n)?', data, re.M))
+    if [m[1] for m in sections] != [b'TEST', b'FILE', expectation]:
+        return None
+    _, source, expected = sections
+    if not source[2] or not expected[2]:
+        return None
+    return data[source.end():expected.start()], data[expected.end():]
+
 
 PHP = os.getenv('PHP', '.tools/php-8.5.7/sapi/cli/php')
 ENV = {'LC_ALL': 'C', 'TZ': 'UTC'}

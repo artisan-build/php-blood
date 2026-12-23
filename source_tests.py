@@ -1,11 +1,10 @@
 """Run selected upstream FILE sections unchanged. No vendored PHP fixtures."""
 
 import argparse
-import re
 from itertools import product
 from pathlib import Path
 
-from harness import FLAGS, PHP, run
+from harness import FLAGS, PHP, fixture_parts, run
 
 ZEND_CASES = '''
 gh19839
@@ -507,16 +506,6 @@ def check_named():
         source = f'''<?php function probe{body} class A {{static function probe{body}}}
             $o=new A; $f=function{body}; {call}({args});'''.encode()
         compare_source(f'named arguments {number}', source)
-
-
-def fixture_parts(path):
-    fixture = path.read_bytes()
-    # Match run-tests.php headers, not output such as '-- Iteration 1 --'.
-    sections = re.findall(rb'^--[_A-Z]+--', fixture, re.MULTILINE)
-    if sections != [b'--TEST--', b'--FILE--', b'--EXPECT--']:
-        return None
-    _, body = fixture.split(b'--FILE--\n')
-    return body.split(b'--EXPECT--\n')
 
 
 def survey(directory, pattern='*.phpt'):
