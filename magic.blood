@@ -215,6 +215,14 @@ priv fn indirect_write(mut h: Heap, w: Vec<str>, result: u64, owner: str, name: 
     // Use the same offset machinery for both the live cell and a detached copy.
     let words = w.clone()
     let parts = w[1].split("/")
+    if parts.len() == 3 && parts[2].starts_with(".") && !(h.cells[result].value is .Object(_)) {
+        if w[0] == "copy" {
+            let field = property_name(h, parts[2][1..].clone(), mut out)
+            out.fatal = "Error: Attempt to assign property \"$field\" on ${given_type(h, h.cells[result].value)}"
+        }
+        release(mut h, result)
+        return
+    }
     let suffix = w[1][parts[0].len()+parts[1].len()+1..].clone()
     words[1] = "@${h.vars.len()-29}$suffix"
     h.vars.push(result)
@@ -234,9 +242,16 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         return pc+1
     }
     if op == "ref" || (op != "fetch" && !direct) {
-        if parts.len() == 2 && !parts[0].contains("/") && h.cells[h.vars[variable(parts[0])]].value is .Object(id) {
+        if parts.len() >= 2 && !parts[0].contains("/") && h.cells[h.vars[variable(parts[0])]].value is .Object(id) {
             let name = property_name(h, parts[1].split("/")[0], mut out)
             let index = field_index(h, id, name, mut out)
+            if op != "ref" && out.fatal.is_empty() && index < h.tables[id].fields.len() && !in_hook(h, id, index) {
+                let getter = h.tables[id].fields[index].hooks.read
+                if getter != 0 {
+                    let owner = h.tables[id].lineage[0].clone()
+                    return hook_frame(mut h, code, pc, getter, .Object(id), owner, .Accessor(index), [], mut out)
+                }
+            }
             let next = indirect_get(mut h, code, pc, id, index, name, mut out)
             if next != pc || !out.fatal.is_empty() || out.unsupported { return next }
         }
@@ -251,7 +266,8 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         else if op == "fetch" {
             diagnose(mut out, "Warning: Attempt to read property \"$name\" on ${given_type(h, obj)}")
             write_slot(mut h, w[2], .Null, mut out)
-        } else { out.unsupported = true }
+        } else if op == "copy" { out.fatal = "Error: Attempt to assign property \"$name\" on ${given_type(h, obj)}" }
+        else { out.unsupported = true }
         return pc+1
     }
     let owner = h.tables[id].lineage[0].clone()

@@ -5,6 +5,11 @@ priv fn dimension_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
     let path = if w[0] == "ref" { w[2].clone() } else { w[1].clone() }
     let parts = path.split("/")
     let root = h.vars[variable(parts[0])]
+    dimension_at(mut h, code, pc, root, parts, mut out)
+}
+
+priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, parts: Vec<str>, mut out: Output) -> u64 {
+    let w = code[pc].words
     let argument = w[0] == "dimension" && pc+1 < code.len() && code[pc+1].words[0] == "dynamic_arg" &&
         code[pc+1].words[2] == w[2] && dynamic_reference(h, code, code[pc+1])
     if !argument && w[0] == "dimension" && w.len() == 4 && w[3] == "append_read" {
@@ -75,15 +80,15 @@ priv fn dimension_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
     }
     if w[0] == "dimension" {
         if argument {
-            execute(mut h, ["ref", code[pc+1].words[1].clone(), move path], mut out)
+            execute(mut h, ["ref", code[pc+1].words[1].clone(), w[1].clone()], mut out)
             return pc+2
         } else if parts[1] == "+" {
             write_slot(mut h, w[2], .Null, mut out)
         } else {
-            execute(mut h, ["copy", w[2].clone(), path.clone()], mut out)
+            execute(mut h, ["copy", w[2].clone(), w[1].clone()], mut out)
         }
     } else if w[0] == "isset" {
-        let valid = is_set(h, path, mut out)
+        let valid = is_set(h, w[1], mut out)
         write_slot(mut h, w[2], .Bool(valid), mut out)
     } else { execute(mut h, w, mut out) }
     pc+1

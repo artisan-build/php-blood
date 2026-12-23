@@ -884,6 +884,17 @@ if __name__ == '__main__':
             function offsetUnset($k): void {{echo 'unset';var_dump($k);}}
         }} $a=new Box;
         '''
+        diagnostics('offset after getter or method '+ref, (access+'''
+            class Holder {
+                public $box;
+                public $view {get {echo 'view';return $this->box;}}
+                function __get($name){echo $name;return $this->box;}
+                function read(){echo 'read';return $this->box;}
+            }
+            $h=new Holder; $h->box=$a;
+            var_dump($h->box['07'], $h->missing[false], $h->read()[null]);
+            $h->view[]=5; unset($h->missing['07']); var_dump($a->n);
+        ''').encode())
         for action in ["var_dump($a[1]++, ++$a[1]); $a[1]+=1;", "$r=&$a[1]; $r=7;",
                        "$f=function(&$v){$v=9;}; $f($a[1]);", "$a[]=3; unset($a['5']); $a[]+=2;",
                        "var_dump(isset($a['3']), empty($a[false]), $a['3']??8, $a[false]??8);",
