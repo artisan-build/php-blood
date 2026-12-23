@@ -102,6 +102,9 @@ constants/bug41633_4 constants/bug44827 constants/bug49472 constants/bug51791 co
 constants/bug69676_2 constants/bug69676_3 constants/bug76754 constants/constants_005 constants/constants_007
 constants/final_constants/final_const10 constants/final_constants/final_const4 constants/final_constants/final_const7
 constants/final_constants/final_const9 constants/selfParent_001 constants/selfParent_002
+switch/bug29944 function_exists_basic func_get_arg_invalid func_get_args
+indirect_function_call/indirect_method_call_001 indirect_function_call/indirect_method_call_003
+call_user_functions/bug43426 call_user_functions/call_user_func_closure_from_static_method
 '''.split()
 
 
@@ -157,6 +160,25 @@ def check_switches():
     print(f'{number} switch comparisons passed')
 
 
+def check_arguments():
+    calls = ['probe', '$f', '$s', 'A::probe', '$a->probe']
+    changes = ['', '$x = 9;', 'unset($x);', '$x = [1, 2];']
+    for number, (call, change, args) in enumerate(product(calls, changes, ['', '3', '3,4', '3,4,5']), 1):
+        body = f'''($x=1, $y=2) {{
+            $before = func_get_args(); {change}
+            var_dump($before, func_num_args(), func_get_args());
+            for ($i=0; $i<func_num_args(); ++$i) var_dump(func_get_arg($i));
+        }}'''
+        source = f'''<?php
+            function probe{body}
+            class A {{ static function probe{body} }}
+            $a = new A; $f = function {body}; $s = 'probe';
+            {call}({args});'''.encode()
+        if error := mismatch(f'arguments-{number}', source):
+            raise SystemExit(f'{error}\n{source}')
+    print(f'{number} argument inspections passed')
+
+
 def fixture_parts(path):
     fixture = path.read_bytes()
     sections = [line for line in fixture.splitlines() if line.startswith(b'--') and line.endswith(b'--')]
@@ -198,6 +220,8 @@ if __name__ == '__main__':
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--survey-unpack', dest='survey', action='store_const', const='array_unpack')
     group.add_argument('--survey-constants', dest='survey', action='store_const', const='constants')
+    group.add_argument('--survey-indirect', dest='survey', action='store_const', const='indirect_function_call')
+    group.add_argument('--survey-callbacks', dest='survey', action='store_const', const='call_user_functions')
     group.add_argument('--survey-coercion', dest='survey', action='store_const', const='type_coercion')
     group.add_argument('--survey-inheritance', dest='survey', action='store_const', const='inheritance')
     group.add_argument('--survey-traits', dest='survey', action='store_const', const='traits')
@@ -225,6 +249,27 @@ if __name__ == '__main__':
     print(f'{len(ZEND_CASES)} selected Zend tests passed')
     check_loop_exits()
     check_switches()
+    check_arguments()
+
+    compare_source('conditional calls resolve before evaluating arguments', b'''<?php
+        $n = 0;
+        try { Late(++$n); } catch (Error $e) { echo $e->getMessage(); }
+        var_dump($n, function_exists('late'), is_callable('late'));
+        if (false) { function late($x) { return 0; } }
+        else { function late($x) { return $x+1; } }
+        var_dump(LATE(++$n), function_exists('Late'), is_callable('late'));''')
+    compare_source('nested declaration escapes its frame and preserves references', b'''<?php
+        function install() { function bump(&$n) { return ++$n; } }
+        var_dump(function_exists('install'), function_exists('bump'));
+        install(); $f = bump(...); $x = 3;
+        var_dump($f($x), bump($x), $x);''')
+    compare_source('argument snapshots dereference the live parameter', b'''<?php
+        function modify(&$n) { $before = func_get_args(); $n = 7; var_dump($before, func_get_args()); }
+        $x = 1; modify($x); var_dump($x);''')
+    compare_source('missing arguments throw at the call site', b'''<?php
+        function needs($x, $y, $z=3) { echo 'never'; }
+        try { needs(1); } catch (ArgumentCountError $e) { echo $e->getMessage(); }
+        try { call_user_func('needs'); } catch (TypeError $e) { echo $e->getMessage(); }''')
 
     compare_source('a constant drops references but retains object identity', b'''<?php
         $n = 1; $o = new stdClass; $o->n =& $n;
@@ -372,7 +417,7 @@ if __name__ == '__main__':
         $a = array(); $a['key'][2] = hex2bin('6100ff');
         print_r($a); var_dump($a);''')
     for suffix in [b'unsupported();', b'$a = [', b"$a = 'unterminated", b'break;',
-                   b'if (false) { unknown(); }', b'function f($x) {} f();',
+                   b'if (false) { unknown(); }', b'if (true) { function f($x) {} } else { function f(&$x) {} } $v=3; f($v);',
                    b'function f(&$x) {} f(3);', b'function f() {} function F() {}']:
         source = b'<?php $a = [1]; var_dump($a);\n' + suffix
         status, output, error = run(['./php_blood', '--php'], source)

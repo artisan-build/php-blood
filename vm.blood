@@ -84,7 +84,15 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
     }
     for i in 0..(header.len()-4)/3 {
         if i+offset >= call.words.len() {
-            if header[5+3*i].is_empty() { out.unsupported = true; break }
+            if header[5+3*i].is_empty() {
+                if !out.fatal.is_empty() { break }
+                let count = (header.len()-4)/3
+                let required = i+1
+                while required < count && header[5+3*required].is_empty() { required += 1 }
+                let qualifier = if required == count { "exactly" } else { "at least" }
+                out.fatal = "ArgumentCountError: Too few arguments to function ${header[1]}(), $i passed in Standard input code on line ${call.line} and $qualifier $required expected"
+                break
+            }
             let value = default_value(mut h, header[5+3*i], mut out)
             locals[i] = create(mut h, move value)
         } else {
@@ -200,7 +208,9 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
 
 priv fn interpret(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> bool {
     // PHP emits compile-time diagnostics even in branches that never run.
-    for ins in code {
+    for index in 0..code.len() {
+        let ins = code[index]
+        if ins.words[0] == "function" { h.functions.push(index) }
         if ins.words[0] == "switch" {
             for i in 1..ins.words.len() {
                 out.line = std.num.parse_u64(ins.words[i]) ?? ins.line
@@ -216,7 +226,7 @@ priv fn interpret(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> bool 
             let error = magic_signature(ins.words, mut out)
             if !error.is_empty() { out.fatal = "Fatal error: $error"; return true }
         }
-        if ins.words[0] == "function" {
+        if ins.words[0] == "function" || ins.words[0] == "conditional" {
             for i in 0..(ins.words.len()-4)/3 {
                 let hint = ins.words[6+3*i]
                 if ins.words[5+3*i] == "n" && cast_type(hint) {
@@ -274,6 +284,39 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             constant_op(mut h, code, ins.words, mut out)
         }
         else if op == "function" || op == "lambda" { next = ins.target }
+        else if op == "conditional" {
+            let prev = callback_at(h, code, ins.words[1])
+            if prev < code.len() {
+                out.fatal = "Fatal error: Cannot redeclare function ${ins.words[1]}() (previously declared in Standard input code:${code[prev].line})"
+            } else { h.functions.push(pc) }
+            next = ins.target
+        }
+        else if op == "resolve" {
+            if code[ins.target].words[0] == "conditional" && callback_at(h, code, ins.words[1]) == code.len() {
+                out.fatal = "Error: Call to undefined function ${ins.words[1]}()"
+            }
+        }
+        else if op == "func_get_args" || op == "func_get_arg" || op == "func_num_args" {
+            let result = inspect_arguments(mut h, code, ins.words, mut out)
+            write_slot(mut h, ins.words[1], move result, mut out)
+        }
+        else if op == "function_exists" {
+            let v = read_value(h, ins.words[2], mut out)
+            if !(v is .Binary(_)) { out.unsupported = true; break }
+            let name = std.text.ascii_lower_str(binary_text(v))
+            let key = if name.starts_with("\\") { name[1..].clone() } else { name.clone() }
+            let internal = match key {
+                "func_get_arg" | "func_get_args" | "func_num_args" => true,
+                "function_exists" | "is_callable" | "strlen" | "strtolower" | "strtoupper" | "count" | "call_user_func" |
+                "class_exists" | "interface_exists" | "trait_exists" | "var_dump" | "print_r" | "is_numeric" | "is_object" |
+                "get_class" | "get_parent_class" | "get_called_class" | "spl_object_id" | "define" | "defined" | "constant" |
+                "range" | "str_repeat" | "error_reporting" | "trigger_error" | "set_error_handler" | "set_exception_handler" |
+                "restore_error_handler" | "restore_exception_handler" | "register_shutdown_function" | "error_get_last" | "error_clear_last" => true,
+                _ => false,
+            }
+            let present = internal || callback_at(h, code, key) < code.len()
+            write_slot(mut h, ins.words[1], .Bool(present), mut out)
+        }
         else if op == "skip_null" {
             if read_value(h, ins.words[1], mut out) == Value.Null {
                 write_slot(mut h, ins.words[2], .Null, mut out)
@@ -465,6 +508,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         } else if op == "call" || op == "call_ref" || op == "construct" || op == "invoke" {
             if h.frames.len() >= 256 { return false }
             let target = if op == "call" || op == "call_ref" { ins.target } else { method_target(h, code, ins, mut out) }
+            if target < code.len() && code[target].words[0] == "conditional" { target = callback_at(h, code, ins.words[1]) }
             if target < code.len() {
                 let conversion = if strict { pc } else { string_argument(mut h, code, pc, target, argument_offset(ins.words), mut out) }
                 if conversion != pc { next = conversion }

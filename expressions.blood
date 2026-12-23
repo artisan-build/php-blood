@@ -255,12 +255,18 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     } else if p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" && p.tokens[p.cursor+2].text == "..." {
         let name = identifier(mut p)?
         arguments(mut p, line, ["call", move name, dst.clone()])?
+    } else if peek(p) == "func_get_args" || peek(p) == "func_num_args" || peek(p) == "func_get_arg" {
+        let op = take_token(mut p)?
+        expect(mut p, "(")?
+        let index = if op == "func_get_arg" { expression(mut p)? } else { "" }
+        expect(mut p, ")")?
+        emit(mut p, line, [move op, dst.clone(), move index])
     } else if accept(mut p, "get_called_class") {
         expect(mut p, "(")?
         expect(mut p, ")")?
         emit(mut p, line, ["called_class", dst.clone()])
     } else if peek(p) == "constant" || peek(p) == "defined" || peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
-        peek(p) == "trait_exists" || peek(p) == "class_exists" || peek(p) == "interface_exists" || peek(p) == "is_callable" ||
+        peek(p) == "trait_exists" || peek(p) == "class_exists" || peek(p) == "interface_exists" || peek(p) == "is_callable" || peek(p) == "function_exists" ||
         peek(p) == "count" || peek(p) == "is_numeric" || peek(p) == "get_class" || peek(p) == "is_object" || peek(p) == "get_parent_class" || peek(p) == "spl_object_id" {
         let builtin = take_token(mut p)?
         if builtin == "constant" { builtin = "read_constant" }
@@ -295,7 +301,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let name = take_token(mut p)?
         let op = if error_builtin(name) { "error_api" } else if name == "call_user_func" { "callable" } else { "call" }
         arguments(mut p, line, [op, move name, dst.clone()])?
-    } else if !peek(p).is_empty() && (std.text.is_ascii_alpha(peek(p).byte(0)) || peek(p).byte(0) == '_') &&
+    } else if !peek(p).is_empty() && (peek(p) == "\\" || std.text.is_ascii_alpha(peek(p).byte(0)) || peek(p).byte(0) == '_') &&
         peek(p) != "hex2bin" && peek(p) != "__LINE__" && peek(p) != "__FILE__" {
         let name = identifier(mut p)?
         emit(mut p, line, ["lookup_const", dst.clone(), move name])

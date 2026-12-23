@@ -195,6 +195,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     let globals = std.mem.take(mut p.names)
     let header: Vec<str> = ["function", move name, if by_ref { "ref" } else { "copy" }, ""]
     if lambda { header[0] = "lambda" }
+    if access == "conditional" { header[0] = "conditional" }
     if !owner.is_empty() {
         header[0] = "method"
         let full = "$owner::${header[1]}"
@@ -283,17 +284,25 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
 priv fn link_calls(mut p: Parser) fails { std.Malformed } {
     for i in 0..p.code.len() {
         let op = p.code[i].words[0].clone()
-        if op != "call" && op != "call_ref" && op != "send" && op != "function" { continue }
+        if op != "call" && op != "call_ref" && op != "send" && op != "function" && op != "resolve" { continue }
         let name = p.code[i].words[if op == "send" { 3 } else { 1 }].clone()
         let at = p.code[i].line
         let target = std.u64.MAX
         for j in 0..p.code.len() {
-            if p.code[j].words[0] != "function" || !std.text.eq_ignore_ascii_case(p.code[j].words[1], name) { continue }
-            if target != std.u64.MAX { fail std.Malformed { at } }
+            let kind = p.code[j].words[0]
+            if kind != "function" && kind != "conditional" { continue }
+            if !std.text.eq_ignore_ascii_case(p.code[j].words[1], name) { continue }
+            if target != std.u64.MAX {
+                if kind == "function" && p.code[target].words[0] == "function" { fail std.Malformed { at } }
+                // Argument capture is linked statically. Reject ambiguous signatures.
+                if p.code[j].words[2..] != p.code[target].words[2..] { fail std.Malformed { at } }
+                if kind == "conditional" { continue }
+            }
             target = j
         }
         if target == std.u64.MAX { fail std.Malformed { at } }
         if op == "function" { continue }
+        if op == "resolve" { p.code[i].target = target; continue }
         let count = (p.code[target].words.len() - 4) / 3
         if op == "send" {
             // Capture each argument before evaluating later calls that can mutate it.
@@ -317,10 +326,6 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
             continue
         }
         if op == "call_ref" && p.code[target].words[2] != "ref" { fail std.Malformed { at } }
-        let given = p.code[i].words.len() - 3
-        for j in 0..count {
-            if j >= given && p.code[target].words[5+3*j].is_empty() { fail std.Malformed { at } }
-        }
         p.code[i].target = target
     }
 }

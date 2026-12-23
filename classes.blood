@@ -17,6 +17,7 @@ priv fn declare_field(mut p: Parser, start: u64, move field: Field, move initial
 priv fn class_decl(mut p: Parser) fails { std.Malformed } {
     let line = row(p)
     let kind = take_token(mut p)?
+    if std.text.eq_ignore_ascii_case(kind, "class") { kind = "class" }
     if kind == "abstract" || kind == "final" { expect(mut p, "class")? }
     let owner = identifier(mut p)?
     let parent = if kind != "interface" && kind != "trait" && accept(mut p, "extends") { identifier(mut p)? } else { "" }
@@ -86,6 +87,8 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
         emit(mut p, line, move call)
         return
     }
+    // PHP resolves the function before evaluating any argument expressions.
+    if call[0] == "call" { emit(mut p, line, ["resolve", call[1].clone()]) }
     while !accept(mut p, ")") {
         let arg = expression(mut p)?
         let captured = temporary(mut p)
