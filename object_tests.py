@@ -1158,6 +1158,10 @@ if __name__ == '__main__':
             $p->setValue($a,'3');try{$p->setValue($a,[]);}catch(Error $e){echo $e->getMessage();}}
         var_dump($x,$s,$a->r);
         try{(new ReflectionClass('A'))->setStaticPropertyValue('s',[]);}catch(Error $e){echo $e->getMessage();}''')
+    compare_source('skipping a private constructor still schedules its destructor', b'''<?php
+        class A{private function __construct(public int $x=17){echo 'ctor';}
+            function __destruct(){var_dump(isset($this->x));}}
+        $o=(new ReflectionClass(A::class))->newInstanceWithoutConstructor();unset($o);echo 'done';''')
     compare_source('object reflection follows dynamic fields until the receiver changes', b'''<?php
         $o=new stdClass; $w=WeakReference::create($o); $r=new ReflectionObject($o);
         $o->x=null; var_dump($r->hasProperty('x'),$r->getProperty('x')->isDynamic());

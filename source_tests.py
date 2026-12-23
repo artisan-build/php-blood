@@ -9,6 +9,7 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
+enum/no-new-through-reflection asymmetric_visibility/readonly
 ctor_promotion/bug79897 ctor_promotion/ctor_promotion_attributes
 attributes/004_name_resolution attributes/006_filter attributes/017_closure_scope
 attributes/011_inheritance attributes/014_class_const_group attributes/015_property_group

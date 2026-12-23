@@ -145,13 +145,24 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
             let parent = reflected_name(h, code, parent_name(code, owner))
             if parent.is_empty() { .Bool(false) } else { class_reflector(mut h, .Binary(std.bytes.of_str(parent))) }
         },
-        "newinstance" | "isinstantiable" => {
-            let ctor = implementation(code, owner, "__construct")
-            let hidden = owner == "Closure" || (ctor < code.len() && code[ctor].words[2] != "public")
-            if method == "isinstantiable" { return .Bool(!hidden && (kind == "class" || kind == "final")) }
-            if hidden { out.fatal = "ReflectionException: Access to non-public constructor of class $owner"; return .Null }
-            if ctor < code.len() || (internal && owner != "stdClass") { out.unsupported = true; return .Null }
-            instantiate(mut h, code, owner, mut out)
+        "newinstancewithoutconstructor" | "newinstance" | "isinstantiable" => {
+            if method != "newinstancewithoutconstructor" {
+                let ctor = implementation(code, owner, "__construct")
+                let hidden = owner == "Closure" || (ctor < code.len() && code[ctor].words[2] != "public")
+                if method == "isinstantiable" { return .Bool(!hidden && (kind == "class" || kind == "final")) }
+                if hidden { out.fatal = "ReflectionException: Access to non-public constructor of class $owner"; return .Null }
+                if ctor < code.len() || (internal && owner != "stdClass") { out.unsupported = true; return .Null }
+            } else if internal {
+                if owner == "Closure" || owner == "Generator" || owner == "WeakReference" || owner == "WeakMap" || owner == "__PHP_Incomplete_Class" {
+                    out.fatal = "ReflectionException: Class $owner is an internal class marked as final that cannot be instantiated without invoking its constructor"
+                    return .Null
+                }
+                if kind == "interface" { out.fatal = "Error: Cannot instantiate interface $owner"; return .Null }
+                if owner != "stdClass" && !spl_array(owner) && exception_type(owner).is_empty() { out.unsupported = true; return .Null }
+            }
+            let value = instantiate(mut h, code, owner, mut out)
+            if value is .Object(id) && out.fatal.is_empty() && h.raised == 0 { constructed(mut h, code, id) }
+            move value
         },
         _ => { out.unsupported = true; .Null },
     }
@@ -182,7 +193,10 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
     let actual: Vec<Value> = []
     for i in 4..w.len() { actual.push(read_value(h, w[i], mut out)) }
     let result = Value.Null
-    let label = if method == "newinstance" { "newInstance" } else if method == "isinstance" { "isInstance" } else { "__construct" }
+    let label = match method {
+        "newinstance" => "newInstance", "newinstancewithoutconstructor" => "newInstanceWithoutConstructor",
+        "isinstance" => "isInstance", _ => "__construct",
+    }
     let constant = match method {
         "getconstants" => "getConstants", "getconstant" => "getConstant", "hasconstant" => "hasConstant",
         "getreflectionconstants" => "getReflectionConstants", "getreflectionconstant" => "getReflectionConstant", _ => "",
@@ -343,6 +357,8 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
                 }
             } else if out.fatal.is_empty() { set_detail(mut h, id, 0, .Binary(std.bytes.of_str(canonical))) }
         }
+    } else if method == "newinstancewithoutconstructor" && !actual.is_empty() {
+        out.fatal = "ArgumentCountError: ReflectionClass::$label() expects exactly 0 arguments, ${actual.len()} given"
     } else if w.len() == 4 {
         let owner = binary_text(detail(h, id, 0))
         result = reflection_query(mut h, code, owner, method, mut out)

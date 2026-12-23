@@ -72,6 +72,13 @@ priv fn sensitive_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
     true
 }
 
+// A failed constructor must not arm the destructor. Reflection and restoration
+// skip the constructor entirely, so successful allocation is enough there.
+priv fn constructed(mut h: Heap, code: Vec<Instruction>, id: u64) {
+    let target = implementation(code, h.tables[id].lineage[0], "__destruct")
+    if target < code.len() { h.tables[id].destructor = target }
+}
+
 priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Output) -> Value {
     if std.text.eq_ignore_ascii_case(name, "ReflectionClass") { return class_reflector(mut h, .Undefined) }
     if std.text.eq_ignore_ascii_case(name, "ReflectionObject") { return reflector(mut h, "ReflectionObject", .Undefined, "") }
