@@ -255,6 +255,17 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         return pc+1
     }
     let owner = h.tables[id].lineage[0].clone()
+    if owner == "__PHP_Incomplete_Class" {
+        if op == "fetch" || op == "isset" {
+            let caller = if h.frames.is_empty() { "main" } else { code[h.frames[h.frames.len()-1].target].words[1].clone() }
+            incomplete_read(h, id, caller, mut out)
+            write_slot(mut h, w[2], if op == "fetch" { Value.Null } else { Value.Bool(false) }, mut out)
+        } else {
+            let message = incomplete_error(h, id, "modify a property")
+            out.fatal = "Error: $message"
+        }
+        return pc+1
+    }
     let index = field_index(h, id, name, mut out)
     let inaccessible = !out.fatal.is_empty()
     let missing = index == h.tables[id].fields.len()

@@ -45,6 +45,7 @@ priv fn serialize_item(h: Heap, code: Vec<Instruction>, v: Value, cell: u64, mut
     }
     let t = h.tables[id]
     let object = v is .Object(_)
+    let first: u64 = 0
     if object {
         let name = t.lineage[0]
         if inherits(t, "UnitEnum") {
@@ -66,10 +67,13 @@ priv fn serialize_item(h: Heap, code: Vec<Instruction>, v: Value, cell: u64, mut
         }
         let count: u64 = 0
         for e in t.entries { if e.cell != 0 && h.cells[e.cell].value != Value.Undefined { count += 1 } }
-        state.text.push_str("O:${name.len()}:\"$name\":$count:{")
+        let original = if name == "__PHP_Incomplete_Class" { incomplete_name(h, id) } else { "" }
+        if !original.is_empty() { first = 1; count -= 1 }
+        let label = if first == 1 { original.clone() } else { name.clone() }
+        state.text.push_str("O:${label.len()}:\"$label\":$count:{")
     } else { state.text.push_str("a:${live_count(t)}:{") }
     let root = state.stack.is_empty()
-    state.stack.push(SerialCursor { table: id, index: 0, pinned: root })
+    state.stack.push(SerialCursor { table: id, index: first, pinned: root })
 }
 
 priv fn serialize_more(h: Heap, code: Vec<Instruction>, mut state: Serialization, mut out: Output) {
