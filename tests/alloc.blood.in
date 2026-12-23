@@ -25,6 +25,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     audit(h)
 }
 
+test "reflected calls release their receiver and trace snapshots" {
+    let code = compile_php("<?php class A{private function f(int $$x){return $$x+count(debug_backtrace());}} $$r=new ReflectionMethod('A','f'); echo $$r->invoke(new A,'3');")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "a reflected closure can capture its own reflector" {
     let code = compile_php("<?php $$x=5; $$f=function()use(&$$r,&$$x){return $$x;}; $$r=new ReflectionFunction($$f); unset($$x); $$a=$$r->getClosureUsedVariables(); echo $$a['x']; unset($$a,$$r,$$f); gc_collect_cycles();")?
     provide { Allocator, LibMath } {

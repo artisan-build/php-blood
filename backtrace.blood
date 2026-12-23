@@ -83,9 +83,10 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         } else { false }
         let properties = caller < code.len() && code[caller].words[0] == "get_object_vars"
         let bound = caller < code.len() && code[caller].words[0] == "invoke" && code[caller].words[1] == "call" && header[0] == "lambda"
+        let reflector = if caller < code.len() { reflection_invoker(h, code[caller].words, h.frames[index].vars) } else { 0 }
         let at = h.frames[index].line
         let line = if h.frames[index].resume is .Warning(notice) { notice.line }
-            else if mapping || caller >= code.len() || column || properties || bound || h.frames[index].resume is .BuiltinArgument(_) || h.frames[index].resume is .Serialize { dst: _, input: _, state: _ } || h.frames[index].resume is .Restore { dst: _, inputs: _, cursor: _ } { 0 } else { at }
+            else if mapping || caller >= code.len() || column || properties || bound || reflector != 0 || h.frames[index].resume is .BuiltinArgument(_) || h.frames[index].resume is .Serialize { dst: _, input: _, state: _ } || h.frames[index].resume is .Restore { dst: _, inputs: _, cursor: _ } { 0 } else { at }
         let scope = h.frames[index].scope.clone()
         let name = if header[0] == "method" || header[0] == "static_method" || header[0] == "hook" {
             let parts = header[1].split("::")
@@ -123,6 +124,11 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             let end = if properties { 3 } else { words.len() }
             for j in 2..end { values.push(h.cells[h.frames[index].vars[variable(words[j])]].value.clone()) }
             trace_row(mut h, dst, at, words[0], "", 0, options)
+        } else if reflector != 0 && h.cells[reflector].value is .Object(id) {
+            let words = code[caller].words
+            for j in 4..words.len() { values.push(h.cells[h.frames[index].vars[variable(words[j])]].value.clone()) }
+            let kind = h.tables[id].lineage[0].clone()
+            trace_row(mut h, dst, at, "invoke", kind, reflector, options)
         } else if bound {
             let words = code[caller].words
             let closure = h.frames[index].vars[variable(words[3])]

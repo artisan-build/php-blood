@@ -21,6 +21,18 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('inherited static method binds different classes on invoke and getClosure', b'''<?php
+        class A {static function f(){return static::class;}} class B extends A {}
+        $r=new ReflectionMethod(B::class,'f');$f=$r->getClosure();var_dump($r->invoke(null),$f());''',
+        b'string(1) "B"\nstring(1) "A"\n')
+    compare_source('reflection preserves the outer argument and weakly converts the inner one', b'''<?php
+        declare(strict_types=1);$x=2;
+        $r=new ReflectionFunction(function(int $i)use(&$x){$x+=$i;return debug_backtrace();});
+        var_dump($r->invoke('3'),$x);''')
+    compare_source('missing receiver fails before evaluating a property assignment', b'''<?php
+        function rhs(){echo 'rhs';return 1;}
+        try{$this->x=rhs();}catch(Error $e){echo $e->getMessage();}
+        var_dump(isset($this),empty($this));''')
     compare_source('multiline arrow return errors point at the expression end', b'''<?php
         $f=fn():int=>
             [];

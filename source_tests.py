@@ -33,6 +33,7 @@ backtrace/bug70547 backtrace/bug28377 backtrace/bug69180-backtrace
 property_hooks/gh18268 foreach/foreach_012
 bug52939 bug69532 pipe_operator/call_prefer_by_ref call_user_functions/call_user_func_array_prefer_ref
 dynamic_call/bug52940 named_params/call_user_func_array unexpected_ref_bug
+dynamic_call/bug77877 assign_to_obj_002
 magic_methods/bug19859 magic_methods/bug50394
 magic_methods/interface_with_tostring magic_methods/stringable_trait magic_methods/stringable_automatic_implementation
 call_user_functions/call_user_func_array_invalid_type
@@ -680,7 +681,8 @@ if __name__ == '__main__':
                  'bug32981', 'bug63614', 'ReflectionMethod_getStaticVariables_basic_extra_bleed']:
         compare_source('reflection '+case, *fixture_parts(reflection / (case+'.phpt')))
     for case in ['constructor_basic', 'constructor_error2', 'getPrototype_basic', 'hasPrototype_basic',
-                 'returnsReference_basic']:
+                 'returnsReference_basic', 'getClosure_basic', 'getClosure_error', 'invoke_error1',
+                 'invoke_on_abstract_method_after_setAccessible']:
         compare_source('ReflectionMethod '+case, *fixture_parts(reflection / ('ReflectionMethod_'+case+'.phpt')))
     for case in ['getModifiers.001', 'hasDefaultValue', 'isDefault_basic', 'isDynamic_basic', 'isFinal', 'isInitialized',
                  'setValue_readonly', 'typed_static', 'getModifiers_basic', 'getSettableType']:
