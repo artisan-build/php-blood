@@ -61,6 +61,10 @@ def dispatch():
         function gen(&$g){try{yield 1;}finally{echo 'closed';}}
         $g=gen($g); $w=WeakReference::create($g); $g->valid(); var_dump(gc_collect_cycles());
         unset($g); var_dump(gc_collect_cycles(),$w->get(),gc_collect_cycles());''')
+    compare_source('recursion markers hide references only on the active path', b'''<?php
+        $a=new stdClass; $b=[]; $c=new stdClass;
+        $a->self=&$a; $a->child=&$b; $b[]=&$a; $a->other=&$c;
+        var_dump($a,$b);''')
     compare_source('a resurrected cycle counts only on its second collection', b'''<?php
         class A {public $x; function __destruct(){global $saved; $saved=$this;}}
         $o=new A; $o->x=$o; unset($o); var_dump(gc_collect_cycles(),$saved);
