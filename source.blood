@@ -797,6 +797,11 @@ priv fn compile_in(source: str, move directory: str) -> Vec<Instruction> fails {
                 class_decl(mut p, attrs, false)?
                 continue
             }
+            let marker_error = validate_markers(attrs.records, 0, 64, false)
+            if !marker_error.is_empty() {
+                let at = row(p)
+                emit(mut p, at, ["declaration_error", move marker_error])
+            }
             p.cursor += 1
             loop {
                 let line = row(p)
@@ -820,10 +825,13 @@ priv fn compile_in(source: str, move directory: str) -> Vec<Instruction> fails {
                     }
                     move result
                 }
+                let site = p.code.len()
                 emit(mut p, line, ["declare_const", "", move name, move value, attrs.deprecated.clone(), attrs.since.clone()])
+                member_attributes(mut p.code, attrs.records, "", "64", "")
+                patch_here(mut p, site)
                 cleanup(mut p, 0, line)
                 if !accept(mut p, ",") { break }
-                if !attrs.deprecated.is_empty() || !attrs.discard.is_empty() {
+                if !attrs.records.is_empty() {
                     emit(mut p, line, ["declaration_error", "Cannot apply attributes to multiple constants at once"])
                 }
             }

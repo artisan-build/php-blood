@@ -1,5 +1,70 @@
 namespace php_blood
 
+priv fn global_constant_metadata(mut h: Heap, id: u64, method: str, mut args: Vec<Value>, mut out: Output) -> Value {
+    if method == "__construct" {
+        if args.len() != 1 {
+            out.fatal = "ArgumentCountError: ReflectionConstant::__construct() expects exactly 1 argument, ${args.len()} given"
+            return .Null
+        }
+        let text = if args[0] == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: ReflectionConstant::__construct(): Passing null to parameter #1 ($$name) of type string is deprecated")
+            Value.Binary([])
+        } else { declared_value(mut h, args[0], "string", h.strict, mut out) }
+        if text == Value.Undefined {
+            out.fatal = "TypeError: ReflectionConstant::__construct(): Argument #1 ($$name) must be of type string, ${given_type(h, args[0])} given"
+            return .Null
+        }
+        args[0] = text.clone()
+        let raw = binary_text(text)
+        let key = if raw.starts_with("\\") { raw[1..].clone() } else { raw.clone() }
+        let name = match std.text.ascii_lower_str(key) {
+            "true" | "false" | "null" => std.text.ascii_upper_str(key),
+            _ => key.clone(),
+        }
+        let site: u64 = 0
+        let parts = key.split("\\")
+        for item in h.constants {
+            if !std.text.eq_ignore_ascii_case(item.name, key) || !item.name.ends_with(parts[parts.len()-1]) { continue }
+            name = item.name.clone()
+            site = item.declaration
+            break
+        }
+        if name.contains("::") || named_constant(h, name) == Value.Undefined {
+            out.fatal = "ReflectionException: Constant \"$raw\" does not exist"
+            return .Null
+        }
+        // The visible property keeps the caller's spelling, unlike getName().
+        set_detail(mut h, id, 0, move text)
+        h.tables[id].attribute_scope = move name
+        h.tables[id].reflected_scope = site
+        return .Null
+    }
+    if !args.is_empty() { out.unsupported = true; return .Null }
+    let name = h.tables[id].attribute_scope.clone()
+    let parts = name.split("\\")
+    let short = parts[parts.len()-1]
+    let user = false
+    let deprecated = false
+    for item in h.constants {
+        if item.name == name { user = true; deprecated = !item.warning.is_empty(); break }
+    }
+    match method {
+        "getname" => .Binary(std.bytes.of_str(name)),
+        "getshortname" => .Binary(std.bytes.of_str(short)),
+        "getnamespacename" => if parts.len() == 1 { .Binary([]) } else { .Binary(std.bytes.of_str(name[..name.len()-short.len()-1])) },
+        "getvalue" => named_constant(h, name),
+        "isdeprecated" => .Bool(deprecated),
+        "getfilename" => if user { .Binary(std.bytes.of_str("Standard input code")) } else { .Bool(false) },
+        "getextensionname" => {
+            if user { return .Bool(false) }
+            let core = name.starts_with("PHP_") || name.starts_with("E_") || name.starts_with("DEBUG_BACKTRACE_") || name == "TRUE" || name == "FALSE" || name == "NULL" || name == "STDIN" || name == "STDOUT" || name == "STDERR"
+            .Binary(std.bytes.of_str(if core { "Core" } else { "standard" }))
+        },
+        "getextension" => if user { .Null } else { out.unsupported = true; .Null },
+        _ => { out.unsupported = true; .Null },
+    }
+}
+
 priv struct ReflectedConstant { owner: str, name: str, at: u64, flags: i64 }
 
 priv fn constant_members(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<ReflectedConstant> {
