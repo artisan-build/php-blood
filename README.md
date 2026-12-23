@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,416 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,429 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 971 Zend programs, 86 standard extension tests (75 array, seven string, four object) and three SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 445 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--`. Only PHP gets to use the placeholders. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
+* [Literal tests](source_tests.py) compare 982 Zend programs, 86 standard extension tests (75 array, seven string, four object) and three SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 447 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--`. Only PHP gets to use the placeholders. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. Only three-section files qualify. The formatted runner excludes raw PCRE and multiline wildcards. It does not execute setup, skip or cleanup sections.
 
@@ -189,6 +189,8 @@ The first two calls return `8` and `10` because `$a` and `$b` share the same obj
 [Object views](objects.blood) distinguish `get_object_vars` (visible properties and getters) from `get_mangled_object_vars` (stored values with visibility encoded in keys). These cover single positional calls on user objects. Internal classes and mutations during a getter remain partial.
 
 Nested functions become globally callable when execution reaches their declaration. Alternatives with different signatures remain unsupported. `function_exists` recognizes user functions and a subset of built-ins. [Argument inspection](trace.blood) covers `func_num_args`, `func_get_args` and integer positions for `func_get_arg` on ordinary positional calls. Missing required arguments can throw `ArgumentCountError`.
+
+Functions and closures can return typed references. PHP can coerce the original variable even when the caller takes a copy. Kin checks the return before `finally` and checks the reference again if cleanup changes it. Methods declared to return references remain unsupported.
 
 Functions, closures and methods accept variadic parameters, including `int ...$args` and `&...$args`. Calls to user code can mix positional arguments, unpacked arrays or traversables and named arguments in that order. String keys bind by parameter name after numeric key conversion. Extra names retain their keys in variadic arrays. Property references through dynamic calls, promoted reference parameters, named calls to built-ins and implicit callbacks remain incomplete or unsupported. `array_fill` accepts integer start and count, up to 65,536 elements.
 

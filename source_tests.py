@@ -8,6 +8,9 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+gh18736 bug70117 pipe_operator_reference_context return_types/return_reference_separation
+return_types/022 return_types/032 return_types/bug70557 return_types/never_allowed
+return_types/never_disallowed5 return_types/rfc002 return_types/void_allowed
 type_declarations/intersection_types/relative_types/relative_self_type_is_allow_when_compile_time_resolve
 type_declarations/intersection_types/relative_types/relative_parent_type_is_allow_when_compile_time_resolve
 bug79477 bug55305 type_declarations/typed_properties_086 foreach/foreach_shadowed_dyn_property

@@ -174,8 +174,14 @@ priv fn transfer(mut h: Heap, code: Vec<Instruction>, exit: Exit, src: str, mut 
         if h.regions[i].running { let _ = pop_region(mut h); continue }
         let saved = code[start].words[1]
         if exit is .Returning(has) && has {
-            if !h.frames.is_empty() && code[h.frames[h.frames.len()-1].target].words[2] == "ref" {
-                execute(mut h, ["ref", saved.clone(), path.clone()], mut out)
+            if !h.frames.is_empty() {
+                // The local catch can intercept a return type error. A finally
+                // block can then mutate a reference, requiring a second check.
+                let cell = returned_cell(mut h, code, path, true, mut out)
+                if cell == 0 { return start }
+                let .Some(place) = destination(mut h, saved, .Bind, mut out) else { release(mut h, cell); return start }
+                bind(mut h, place, cell)
+                release(mut h, cell)
             } else {
                 let value = read_value(h, path, mut out)
                 write_slot(mut h, saved, move value, mut out)

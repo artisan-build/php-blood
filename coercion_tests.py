@@ -286,6 +286,20 @@ if __name__ == '__main__':
     diagnostics('weak reference and return', b'''<?php
         function f(int &$i, float $j, bool $b): string {var_dump($i,$j,$b); return $i+$j;}
         $x='2.5'; var_dump(f($x,'3','0'),$x);''')
+    diagnostics('reference checked before and after finally', b'''<?php
+        function &f(&$x):int {try{return $x;}catch(TypeError $e){echo 'caught';$x=3;return $x;}
+            finally{var_dump($x);$x='2';}}
+        $x='1'; $y=&f($x); var_dump($x,$y); $y=7; var_dump($x);
+        $z=[]; var_dump(f($z),$z);''')
+    diagnostics('temporary survives cleanup without becoming an alias', b'''<?php
+        function &f():int {try{return 1;}finally{echo 'finally';}} var_dump(f());''')
+    diagnostics('failed return still creates an offset', b'''<?php
+        function &f(&$a):int{return $a[1];} $a=[];
+        try {f($a);}catch(Throwable $e){echo $e->getMessage();}var_dump($a);''')
+    diagnostics('typed property prevents return coercion', b'''<?php
+        class A {public string $x='1';} function &f($o):int{return $o->x;}
+        $o=new A; try {$r=&f($o);} catch(TypeError $e){echo $e->getMessage();}var_dump($o->x);''')
+    diagnostics('undefined typed reference', b'<?php function &f():int{return $x;} $y=&f();', 255)
     diagnostics('compile time deprecations', b'''<?php
         echo 'first'; if(false) var_dump((integer)2, (binary)2, (double)2, (boolean)2);
         function f(int $x=null): ?int {return $x;} var_dump(f(), f(null), f('2'));''')
