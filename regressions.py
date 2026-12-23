@@ -17,9 +17,15 @@ def fixture_controls():
         raise SystemExit('PHPT metadata changed source or expectation bytes')
     guard = b'--SKIPIF--\r\n<?php if (PHP_INT_SIZE != 8) die("skip 64-bit only"); ?>\r\n'
     braced = b"--SKIPIF--\n<?php\nif (PHP_INT_SIZE === 4) { die('SKIP: 64 bit test'); }\n?>\n"
-    for section in [guard, braced]:
+    extensions = b'--EXTENSIONS--\r\nstandard\r\nspl\r\n'
+    for section in [guard, braced, extensions, extensions + guard]:
         if parse_fixture(title + section + metadata + body) != parse_fixture(title + body):
-            raise SystemExit('Platform guard changed the fixture')
+            raise SystemExit('Prerequisite changed the fixture')
+    for invalid in [extensions * 2, b'--EXTENSIONS--\n', extensions + b'not_loaded\n',
+                    extensions + b'core\n', extensions + b'opcache\n', extensions + b'SPL\n',
+                    extensions + b'../standard\n', extensions + b'<?php exit; ?>\n']:
+        if parse_fixture(title + invalid + body) is not None:
+            raise SystemExit(f'Accepted invalid extension requirements: {invalid!r}')
     for invalid in [guard + guard, guard.replace(b'8', b'4'), guard.replace(b'!=', b'=='),
                     guard.replace(b'?>', b'echo 1; ?>'), guard + b'<?php exit; ?>\n',
                     braced.replace(b'}', b''), braced.replace(b'=== 4', b'=== 4 || true')]:

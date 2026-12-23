@@ -39,6 +39,17 @@ def fixture_defaults():
     return dict(zip(map(str.encode, names), values.splitlines()))
 
 
+@cache
+def fixture_extensions():
+    # Query the oracle once. Fixture text never becomes a PHP option or path.
+    query = 'echo implode("\\n", get_loaded_extensions());'
+    status, values, errors = run([PHP, *FLAGS, '-r', query], b'')
+    if status or errors or not values:
+        raise SystemExit('Cannot verify PHP extensions')
+    # run-tests.php excludes Core. Also exclude OPcache, disabled by FLAGS.
+    return set(values.lower().splitlines()) - {b'core', b'zend opcache'}
+
+
 def read_fixture(path):
     return parse_fixture(path.read_bytes())
 
@@ -52,9 +63,14 @@ def parse_fixture(data):
     seen = set()
     for index, header in enumerate(sections[1:-2], 1):
         kind = header[1]
-        if not header[2] or kind not in (b'CREDITS', b'DESCRIPTION', b'INI', b'SKIPIF') or kind in seen:
+        if not header[2] or kind not in (b'CREDITS', b'DESCRIPTION', b'INI', b'SKIPIF', b'EXTENSIONS') or kind in seen:
             return None
         seen.add(kind)
+        if kind == b'EXTENSIONS':
+            required = data[header.end():sections[index+1].start()].strip().splitlines()
+            if not required or any(not re.fullmatch(rb'[a-z0-9_]+', name) or name not in fixture_extensions()
+                                   for name in required):
+                return None
         if kind == b'SKIPIF':
             guard = data[header.end():sections[index+1].start()].strip()
             if not PLATFORM_GUARD.fullmatch(guard) or not pinned_cli():
