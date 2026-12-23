@@ -13,6 +13,7 @@ priv fn call_attribute(p: Parser) -> bool {
 
 priv fn call_attributes(mut p: Parser) -> CallAttributes fails { std.Malformed } {
     let attrs = CallAttributes { discard: "", deprecated: "", since: "n" }
+    let placeholder = false
     while call_attribute(p) {
         expect(mut p, "#[")?
         loop {
@@ -24,7 +25,8 @@ priv fn call_attributes(mut p: Parser) -> CallAttributes fails { std.Malformed }
             let message = ""
             let since = ""
             let named = false
-            if accept(mut p, "(") {
+            if callable_placeholder(mut p) { placeholder = true }
+            else if accept(mut p, "(") {
                 while !accept(mut p, ")") {
                     let version = !message.is_empty()
                     if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
@@ -48,6 +50,10 @@ priv fn call_attributes(mut p: Parser) -> CallAttributes fails { std.Malformed }
             if !accept(mut p, ",") || peek(p) == "]" { break }
         }
         expect(mut p, "]")?
+    }
+    if placeholder {
+        let at = row(p)
+        emit(mut p, at, ["declaration_error", "Cannot create Closure as attribute argument"])
     }
     attrs
 }

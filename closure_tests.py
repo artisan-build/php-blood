@@ -187,6 +187,10 @@ if __name__ == '__main__':
     compare_source('dynamic class and method are resolved at acquisition', b'''<?php
         class A {static function f(){echo 'A';}} class B {static function g(){echo 'B';}}
         $class='A';$method='f';$f=$class::$method(...);$class='B';$method='g';$f();$class::$method();''', b'AB')
+    diagnostics('parentheses preserve the nullsafe receiver of a method callable',
+                b'<?php echo 1; if(false){($x?->foo)->bar(...);}', 255)
+    diagnostics('attribute placeholder is not argument unpacking',
+                b'<?php #[NoDiscard(...)]\nfunction x(){}', 255)
     compare_source('nullsafe chain skips acquisition and argument side effects', b'''<?php
         class A {public $v=4; function take($x){return $this;}}
         $n=1;foreach([null,new A,null] as $x){var_dump($x?->take($n++)->v,$n);}''')
