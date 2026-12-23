@@ -346,9 +346,9 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         expect(mut p, "(")?
         expect(mut p, ")")?
         emit(mut p, line, ["called_class", dst.clone()])
-    } else if array_total(peek(p)) || array_window(peek(p)) || peek(p) == "array_column" {
+    } else if array_total(peek(p)) || array_window(peek(p)) || peek(p) == "array_column" || peek(p) == "range" {
         lookup_arguments(mut p, line, dst)?
-    } else if peek(p) == "constant" || peek(p) == "defined" || peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
+    } else if peek(p) == "gettype" || peek(p) == "constant" || peek(p) == "defined" || peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
         peek(p) == "chr" || peek(p) == "ord" || peek(p) == "bin2hex" || peek(p) == "str_increment" || peek(p) == "str_decrement" ||
         peek(p) == "trait_exists" || peek(p) == "class_exists" || peek(p) == "enum_exists" || peek(p) == "interface_exists" || peek(p) == "is_callable" || peek(p) == "function_exists" ||
         array_reader(peek(p)) || type_predicate(peek(p)) || peek(p) == "get_class" || peek(p) == "get_parent_class" || peek(p) == "spl_object_id" {
@@ -369,7 +369,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         consume_iterator(mut p, line, dst)?
     } else if array_lookup(peek(p)) || counting(peek(p)) {
         lookup_arguments(mut p, line, dst)?
-    } else if peek(p) == "define" || peek(p) == "range" || peek(p) == "str_repeat" || peek(p) == "array_fill" {
+    } else if peek(p) == "pow" || peek(p) == "define" || peek(p) == "str_repeat" || peek(p) == "array_fill" {
         let op = take_token(mut p)?
         expect(mut p, "(")?
         let first = expression(mut p)?
@@ -448,11 +448,12 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
     expect(mut p, "(")?
     let named = named_lookup(p)
     let direct = !named && (op == "array_key_exists" || op == "in_array")
-    let tagged = named && op != "array_column"
+    let tagged = named && op != "array_column" && op != "range"
     let call: Vec<str> = [if tagged { "named_lookup" } else { op.clone() }, dst.clone()]
     if tagged { call.push(op.clone()) }
     let base = call.len()
     let labels: Vec<str> = if counting(op) { ["value", "mode"] }
+        else if op == "range" { ["start", "end", "step"] }
         else if op == "array_column" { ["array", "column_key", "index_key"] }
         else if array_window(op) { window_labels(op) }
         else if array_total(op) { ["array"] }
@@ -476,7 +477,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             call.reserve(index+1-call.len())
             while call.len() <= index { call.push("") }
         }
-        if op == "array_column" || (!direct && peek(p) == ",") {
+        if op == "array_column" || op == "range" || (!direct && peek(p) == ",") {
             let saved = temporary(mut p)
             emit(mut p, line, ["copy", saved.clone(), move arg])
             call[index] = move saved
@@ -488,7 +489,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
         return
     }
     for i in base..call.len() {
-        if call[i].is_empty() && !counting(op) && !array_window(op) {
+        if call[i].is_empty() && !counting(op) && !array_window(op) && op != "range" {
             emit(mut p, line, ["argument_error", "ArgumentCountError: $op(): Argument #${i-base+1} ($$${labels[i-base]}) not passed"])
             return
         }

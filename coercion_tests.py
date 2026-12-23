@@ -176,6 +176,17 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    compare_source('byte ranges, numeric endpoints and rounding', b'''<?php
+        var_dump(range('1','3'),range('1','03'),range('1','3',0.5),range('a','f',2.0),
+            range(end:1,start:5,step:-2),range(0,0.3,.1),range(4.5,4.2,.1),range(1,0,.1),
+            range(PHP_INT_MAX-3,PHP_INT_MAX,2),range(PHP_INT_MIN+3,PHP_INT_MIN,2));
+        foreach([null,false,1,2.5,'x',[],new stdClass] as $v) echo gettype($v),';';''')
+    diagnostics('range warnings leave caller inputs unchanged', b'''<?php
+        $a='ab';$b=true;$c='1';var_dump(range($a,$b,$c),$a,$b,$c,range('a','3',.5),range('',2));''')
+    for body in ['range(0,2,PHP_INT_MIN);','range(1,2,"0");','range(start:1,step:3);','range(-INF,0);',
+                 'range(1,NAN);','range(1,2,INF);','range(1,null,-2);','range(true,3.0,-2);',
+                 'range(1,2,[]);','declare(strict_types=1);range(false,1);','pow([],1);']:
+        diagnostics(body, ('<?php '+body).encode(), 255)
     diagnostics('column index casts and exhausted integer keys', b'''<?php
         foreach([null,false,true,3.1,'01','2',-3,PHP_INT_MAX] as $k)
             var_dump(array_column([['v'=>7,'id'=>$k],['v'=>8]],'v','id'));''')
