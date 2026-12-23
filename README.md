@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,986 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,026 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,267 Zend programs, 312 standard extension tests (184 array, 91 string, four object, thirteen general functions, five math, three versioning and twelve serialization tests), nine SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 719 [selected Zend programs](formatted_cases.txt), 90 standard extension tests, five SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`. Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
+* [Literal tests](source_tests.py) compare 1,278 Zend programs, 312 standard extension tests (184 array, 91 string, four object, thirteen general functions, five math, three versioning and twelve serialization tests), nine SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 748 [selected Zend programs](formatted_cases.txt), 90 standard extension tests, five SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`. Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
 
@@ -96,7 +96,7 @@ Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones 
 
 To reproduce a tracker row, run `python3 source_tests.py` with its flag. Each file gets one verdict across `EXPECT`, `EXPECTF` and `EXPECTREGEX`. A match requires exact stdout, stderr and status in both diagnostic modes. A Blood failure includes unsupported PHP, a mismatch, a timeout or a crash. Excluded files need unsupported PHPT sections or settings. CLI disagreements include unstable PHP output and expectations PHP cannot reproduce on stdin.
 
-These nine directories contain 1,182 distinct files. Their survey matches overlap the selected tests above, so do not add the two totals.
+Across these nine directories, 810 of 1,182 files matched, 208 failed in Kin, 18 had unsupported sections and 146 had CLI disagreements. Of the 810 matches, 629 also run in the selected regression suite. These directories cover specific features, so their results do not predict compatibility across PHP.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
@@ -105,10 +105,10 @@ These nine directories contain 1,182 distinct files. Their survey matches overla
 | `--survey-closures` | 100 | 20 | 1 | 14 |
 | `--survey-named` | 25 | 7 | 0 | 1 |
 | `--survey-callables` | 28 | 28 | 0 | 9 |
-| `--survey-traits` | 136 | 29 | 3 | 48 |
-| `--survey-types` (includes unions, intersections and DNF) | 369 | 103 | 7 | 17 |
+| `--survey-traits` | 137 | 28 | 3 | 48 |
+| `--survey-types` (includes unions, intersections and DNF) | 370 | 102 | 7 | 17 |
 | `--survey-coercion` | 41 | 8 | 3 | 20 |
-| `--survey-exceptions` | 48 | 16 | 4 | 26 |
+| `--survey-exceptions` | 49 | 15 | 4 | 26 |
 
 The remaining rows are historical literal-only results. The same flags now survey all three formats. Some directories overlap, including the type subsets.
 
