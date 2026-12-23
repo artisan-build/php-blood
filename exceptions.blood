@@ -42,6 +42,9 @@ priv fn try_statement(mut p: Parser, line: u64) fails { std.Malformed } {
         if peek(p) != "{" { fail std.Malformed { at: line } }
         statement(mut p)?
     } else if link == start { fail std.Malformed { at: line } }
+    label_region(mut p, start+1, end, "try:$start")
+    let finish = p.code.len()
+    label_region(mut p, end+1, finish, "finally:$start")
     patch_here(mut p, end)
     emit(mut p, line, ["resume"])
     cleanup(mut p, base, line)
@@ -173,6 +176,9 @@ priv fn transfer(mut h: Heap, code: Vec<Instruction>, exit: Exit, src: str, mut 
         if exit is .Jump(dest) && dest > start && dest <= code[end].target { return dest }
         if h.regions[i].running { let _ = pop_region(mut h); continue }
         let saved = code[start].words[1]
+        if exit is .Jump(dest) && dest < code.len() && code[dest].words[0] == "destination" {
+            release_temporaries(mut h, variable(saved)+1)
+        }
         if exit is .Returning(has) && has {
             if !h.frames.is_empty() {
                 // The local catch can intercept a return type error. A finally

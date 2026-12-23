@@ -1,0 +1,80 @@
+namespace php_blood
+
+// The parser finishes inner blocks first. A destination's loop markers
+// must all be present at the source, even for sibling loops at equal depth.
+priv fn label_region(mut p: Parser, start: u64, end: u64, marker: str) {
+    for i in start..end {
+        let op = p.code[i].words[0]
+        if op == "label" || op == "goto" { p.code[i].words.push(marker.clone()) }
+    }
+}
+
+priv fn jump_error(source: Vec<str>, dest: Vec<str>) -> str {
+    for marker in dest {
+        if marker.starts_with("loop:") && !source.contains(marker) { return "'goto' into loop or switch statement is disallowed" }
+        if marker.starts_with("finally:") && !source.contains(marker) { return "jump into a finally block is disallowed" }
+    }
+    for marker in source {
+        if marker.starts_with("finally:") && !dest.contains(marker) { return "jump out of a finally block is disallowed" }
+    }
+    ""
+}
+
+// Resolve one function at a time. Nested declarations have already turned
+// their own labels and gotos into executable instructions.
+priv fn link_labels(mut p: Parser, begin: u64) {
+    let labels: Vec<u64> = []
+    for i in begin..p.code.len() {
+        if p.code[i].words[0] != "label" { continue }
+        let name = p.code[i].words[1].clone()
+        for other in labels {
+            if p.code[other].words[1] == name {
+                p.code[i].words = ["declaration_error", "Label '$name' already defined"]
+                break
+            }
+        }
+        if p.code[i].words[0] == "label" { labels.push(i) }
+    }
+    for i in begin..p.code.len() {
+        if p.code[i].words[0] != "goto" { continue }
+        let name = p.code[i].words[1].clone()
+        let error = "'goto' to undefined label '$name'"
+        for target in labels {
+            if p.code[target].words[1] != name { continue }
+            error = jump_error(p.code[i].words, p.code[target].words)
+            p.code[i].target = target
+            break
+        }
+        if error.is_empty() { p.code[i].words = ["jump"] }
+        else { p.code[i].words = ["declaration_error", move error] }
+    }
+    for i in labels { p.code[i].words[0] = "destination" }
+}
+
+priv fn release_temporaries(mut h: Heap, first: u64) {
+    let end = h.vars.len()
+    while end > first { end -= 1; bind(mut h, .Var(end), 0) }
+}
+
+// PHP permits entry into try and catch without executing their prologues.
+// A catch reached by goto must not bind the exception variable.
+priv fn enter_label(mut h: Heap, code: Vec<Instruction>, pc: u64, suppression: u64) {
+    let words = code[pc].words
+    release_temporaries(mut h, variable(words[2]))
+    let j = words.len()
+    while j > 3 {
+        j -= 1
+        if !words[j].starts_with("try:") { continue }
+        let start = std.num.parse_u64(words[j][4..]) ?? 0
+        let index = h.regions.len()
+        for i in 0..h.regions.len() {
+            if h.regions[i].depth == h.frames.len() && h.regions[i].start == start { index = i; break }
+        }
+        if index == h.regions.len() {
+            // An exited foreach may own the slot reserved by this new try.
+            release_temporaries(mut h, variable(code[start].words[1]))
+            push_region(mut h, code, start, suppression)
+        }
+        h.regions[index].handler = if pc < code[start].target { code[start].target } else { h.regions[index].cleanup }
+    }
+}

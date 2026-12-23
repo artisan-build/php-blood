@@ -8,6 +8,8 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+jump/jump01 jump/jump02 jump/jump03 jump/jump04 jump/jump05 jump/jump11
+jump/jump14 jump/jump15 jump/jump16 jump/jump17 try/try_finally_018 try/try_finally_019
 ArrayAccess/bug30346 ArrayAccess/bug33710 ArrayAccess/bug39297 ArrayAccess/bug64417 ArrayAccess/bug68896
 namespaces/ns_035 namespaces/ns_036
 namespaces/bug47593 namespaces/bug48912 namespaces/gh11152

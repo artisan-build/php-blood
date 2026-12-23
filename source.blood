@@ -314,6 +314,19 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
     let line = row(p)
     let base = p.temps
     if accept(mut p, ";") { return }
+    if std.text.eq_ignore_ascii_case(peek(p), "goto") {
+        p.cursor += 1
+        let label = identifier(mut p)?
+        expect(mut p, ";")?
+        emit(mut p, line, ["goto", move label])
+        return
+    }
+    if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" && !is_variable(p) {
+        let label = identifier(mut p)?
+        expect(mut p, ":")?
+        emit(mut p, line, ["label", move label, "@$base"])
+        return
+    }
     if call_attribute(p) || (peek(p) == "function" && p.tokens[p.cursor+1].text != "(") {
         let attrs = call_attributes(mut p)?
         expect(mut p, "function")?
@@ -591,6 +604,7 @@ priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
     for ins in p.code {
         if ins.words[0] == "parse_error" { return [ins.clone()] }
     }
+    link_labels(mut p, 0)
     link_calls(mut p)?
     for i in 0..p.code.len() {
         if p.code[i].words[0] != "global_bind" { continue }

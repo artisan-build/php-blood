@@ -27,6 +27,16 @@ def transfers():
 
 
 if __name__ == '__main__':
+    for body in ['goto M; m:', 'goto a; function f(){a:}', 'function f(){goto a;} a:',
+                 'while(false){goto a;} while(false){a:}', 'goto a; switch(1){case 1:a:break;}',
+                 'try{}finally{goto a;} a:', 'goto a; try{}finally{a:}', 'a: a:']:
+        diagnostics(body, ('<?php echo "before";\n'+body).encode(), 255)
+    compare_source('jump into catch skips binding but still runs finally', b'''<?php
+        GOTO c; try {echo 1;} catch(Exception $e){c:var_dump(isset($e));} finally {echo 2;}''',
+        b'bool(false)\n2')
+    compare_source('jump frees iterator before entering another try', b'''<?php
+        class A {function __destruct(){echo 1;}}
+        foreach([new A] as $a){$a=null; goto x;} try{x:echo 2;}finally{echo 3;}''', b'123')
     diagnostics('constant warning messages can point at each other', b'''<?php
         #[Deprecated(B)] const A='a'; #[Deprecated(A)] const B='b';
         echo A,B; var_dump(defined('A'), constant('B'));''')
