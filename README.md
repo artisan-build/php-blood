@@ -262,7 +262,7 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-Kin checks 159 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
+Kin checks 164 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
 
 [`ReflectionClass`](reflection.blood) accepts an object or a class name. `ReflectionObject` keeps the instance alive and sees dynamic fields added or removed after construction. Calling its constructor again replaces the inspected instance. `Error` and `Exception` both store the source line, but only `Exception` declares a default for it. Queries cover canonical names, namespaces, parents, modifiers, instantiability, cloning, instance and subclass checks, interfaces and direct trait imports and aliases. `newInstance()` and `newInstanceArgs()` call public user constructors, including inherited ones. The array form preserves named arguments and references. `newInstanceWithoutConstructor()` skips even private constructors on user classes. Promoted parameter defaults stay unapplied, but destructors still run. Autoloading and most internal constructors remain outside this slice.
 
@@ -300,7 +300,9 @@ A `final static` property can still change. A subclass can write the inherited v
 
 [`ReflectionProperty`](property_reflectors.blood) reports modifiers, mangled names, defaults and initialization state. It reads and writes ordinary instance and static fields. On a child class, `getProperty('ParentName::x')` can select a parent's private slot even if the child also declares `x`. The two slots can hold different values on the same object.
 
-`getHooks()` returns `ReflectionMethod` objects that `ReflectionClass::getMethods()` leaves out. A protected property's getter reports public visibility, while a private property's getter reports private visibility. `getHook(PropertyHookType::Get)` selects a specific implementation, so invoking a parent's getter on a child bypasses the child's override. Direct `getValue()` and `setValue()` on hooked properties and most internal property metadata remain unsupported.
+`getHooks()` returns `ReflectionMethod` objects that `ReflectionClass::getMethods()` leaves out. A protected property's getter reports public visibility, while a private property's getter reports private visibility. `getHook(PropertyHookType::Get)` selects a specific implementation, so invoking a parent's getter on a child bypasses the child's override.
+
+`getValue()` and `setValue()` call the object's hooks. `getRawValue()` and `setRawValue()` bypass them. A virtual property reports initialized even though it has no backing storage. Raw access can put a hook in the error trace without executing its body. Kin supports `setRawValueWithoutLazyInitialization()` on ordinary objects. Lazy objects and most internal property metadata remain unsupported.
 
 `setValue()` can write a field on an unrelated object even though `getValue()` refuses to read it. PHP uses the destination's type, with weak conversion even under `strict_types=1`. Calling `setAccessible(false)` emits a deprecation in PHP 8.5 and leaves access unchanged.
 

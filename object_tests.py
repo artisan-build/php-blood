@@ -1147,6 +1147,11 @@ if __name__ == '__main__':
         foreach((new ReflectionClass('A'))->getProperties() as $p){$t=$p->getType();
             var_dump((string)$t,$t->allowsNull());
             if($t instanceof ReflectionUnionType)foreach($t->getTypes() as $arm)var_dump($arm,(string)$arm);}''')
+    compare_source('raw property errors trace the skipped hook with the original argument', b'''<?php
+        declare(strict_types=1);class A{public int $x{get=>throw new Exception();set{echo 'called';}}}
+        class B extends A{} $o=new B;$r=new ReflectionProperty(A::class,'x');
+        try{$r->getRawValue($o);}catch(Error $e){echo $e;}
+        try{$r->setRawValue($o,'42');}catch(Error $e){echo $e;}''')
     compare_source('reflected hook visibility and backing storage survive conversion to a closure', b'''<?php
         class C {protected int $x=2 {get=>$this->x+1;} private int $y=5 {get=>$this->y+1;}}
         $o=new C;
