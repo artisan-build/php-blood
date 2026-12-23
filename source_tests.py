@@ -8,6 +8,7 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+inheritance/bug53727
 constants/bug41640 property_hooks/gh15456 get_class_vars/bug29505 get_class_vars/get_class_vars_001
 get_class_vars/get_class_vars_003 get_class_vars/get_class_vars_004 get_class_vars/get_class_vars_005
 get_class_vars/get_class_vars_006 get_class_vars/get_class_vars_007 get_class_vars/get_class_vars_typed_props
@@ -515,7 +516,8 @@ if __name__ == '__main__':
         if parts is None:
             raise SystemExit(f'{name}: unexpected PHPT sections')
         compare_source(name, *parts)
-    print(f'{len(ZEND_CASES)} selected Zend tests passed')
+    total = sum(1 for _ in root.rglob('*.phpt'))
+    print(f'{len(set(ZEND_CASES))} selected Zend tests passed out of {total} files in Zend/tests')
     spl = root.parents[1] / 'ext/spl/tests'
     for case in ['ArrayObject/array_014', 'iterator_count_array', 'iterator_to_array_array']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
