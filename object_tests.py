@@ -1158,6 +1158,11 @@ if __name__ == '__main__':
             $p->setValue($a,'3');try{$p->setValue($a,[]);}catch(Error $e){echo $e->getMessage();}}
         var_dump($x,$s,$a->r);
         try{(new ReflectionClass('A'))->setStaticPropertyValue('s',[]);}catch(Error $e){echo $e->getMessage();}''')
+    compare_source('built-in markers expose their targets and stdClass allows dynamic fields', b'''<?php
+        #[Attribute(flags:1|128)]class Tag{}
+        foreach(['Tag','stdClass','Override','Deprecated','SensitiveParameter'] as $name){
+            $a=(new ReflectionClass($name))->getAttributes()[0];
+            var_dump($a->name,$a->getTarget(),$a->getArguments(),$a->newInstance());}''')
     compare_source('attribute construction uses the declaration line and named arguments', b'''<?php
         #[Attribute] class Tag{function __construct(public int $x,public $y=4){var_dump(debug_backtrace(2));}}
         #[Tag(y:9,x:'2')] class A{}
