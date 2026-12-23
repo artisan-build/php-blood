@@ -550,6 +550,13 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     if result == 0 { return caller }
     let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
     let debug_text = std.bytes.Bytes.new()
+    if caller < code.len() && frame.resume is .Store && reflection_invoker(h, code[caller].words, frame.vars) != 0 && std.text.ascii_lower_str(code[caller].words[1]).starts_with("newinstance") {
+        let receiver = h.cells[h.vars[receiver_slot()]].value.clone()
+        let .Object(id) = receiver else { out.unsupported = true; return caller }
+        constructed(mut h, code, id)
+        release(mut h, result)
+        result = create(mut h, move receiver)
+    }
     if frame.resume is .Uncaught {
         let .Object(id) = h.cells[h.vars[receiver_slot()]].value else { assert false; return caller }
         uncaught_error(h, id, binary_text(h.cells[result].value), mut out)

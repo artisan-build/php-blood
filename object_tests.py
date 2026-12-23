@@ -1158,6 +1158,15 @@ if __name__ == '__main__':
             $p->setValue($a,'3');try{$p->setValue($a,[]);}catch(Error $e){echo $e->getMessage();}}
         var_dump($x,$s,$a->r);
         try{(new ReflectionClass('A'))->setStaticPropertyValue('s',[]);}catch(Error $e){echo $e->getMessage();}''')
+    compare_source('reflection destroys a rejected instance but not one whose constructor threw', b'''<?php
+        class A{private function __construct(){} function __destruct(){echo 'A';}}
+        class B{function __construct(){throw new Exception;} function __destruct(){echo 'B';}}
+        foreach(['A','B'] as $c){try{(new ReflectionClass($c))->newInstance();}
+            catch(Throwable $e){echo get_class($e);}}''')
+    compare_source('reflected constructors bind named references in the inherited scope', b'''<?php
+        class A{function __construct(public int $x,&$n){$n+=$x;echo static::class;}}
+        class B extends A{} $n=2; $r=new ReflectionClass('B');
+        var_dump($r->newInstanceArgs(['n'=>&$n,'x'=>'3']),$n);''')
     compare_source('skipping a private constructor still schedules its destructor', b'''<?php
         class A{private function __construct(public int $x=17){echo 'ctor';}
             function __destruct(){var_dump(isset($this->x));}}
