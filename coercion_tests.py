@@ -378,6 +378,13 @@ if __name__ == '__main__':
         var_dump($s[-7] = 'z', $s);
         try { $s[0] = ''; } catch (Error $e) { echo $e->getMessage(); }
         try { $s[] = 'x'; } catch (Error $e) { echo $e->getMessage(); }''')
+    for expr in ['false && (unset) 1', '1 || (UnSeT) $v', 'null and [...42]', 'true or (unset) 1']:
+        diagnostics('compiler skips '+expr, f'<?php echo 9; {expr};'.encode())
+    for expr in ['false && ( ReAL ) 1', 'if(false){echo (unset) 1;}', '$v=false;$v && (unset) 1',
+                 'echo (unset)\n1', 'class A {const X=(unset) 1;}', 'echo (unset)', 'echo (unset) (real) 1']:
+        diagnostics('removed cast '+expr, f'<?php echo 9; {expr};'.encode(), 255)
+    diagnostics('cast spelling inside strings and comments', b'''<?php
+        const real=42;echo (real /* comment */);echo '(unset)'; /* (real) */''')
     for value in VALUES + ["'2.5px'", "'  -.5e2abc'", "'+'", "'0x20'", "'000123'", "'-0'",
                            '1e-5', '1e16', '1e17', '1.2345678901234567', '1e20']:
         diagnostics(f'casts of {value}', f'''<?php $x={value};
