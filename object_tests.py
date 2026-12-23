@@ -1104,6 +1104,17 @@ if __name__ == '__main__':
         class B extends A{use Nested;} class C{use Foo,Foo;}
         foreach(['A','B','C'] as $name){$r=new ReflectionClass($name);
             var_dump($r->getTraitNames(),$r->getTraits(),$r->getTraitAliases());}''')
+    compare_source('a property reflector can write an unrelated object but cannot read it', b'''<?php
+        declare(strict_types=1);class A{private int $x;}class B{public string $x;}
+        $b=new B;$p=new ReflectionProperty('A','x');$p->setValue($b,42);var_dump($b->x);
+        try{$p->getValue($b);}catch(ReflectionException $e){echo $e->getMessage();}''')
+    compare_source('reflection checks a named property before its aliases', b'''<?php
+        declare(strict_types=1);class A{public int $x=1;public static int $s=2;public readonly int $r;}
+        $a=new A;$x=&$a->x;$s=&A::$s;
+        foreach(['x','s','r'] as $name){$p=new ReflectionProperty(A::class,$name);
+            $p->setValue($a,'3');try{$p->setValue($a,[]);}catch(Error $e){echo $e->getMessage();}}
+        var_dump($x,$s,$a->r);
+        try{(new ReflectionClass('A'))->setStaticPropertyValue('s',[]);}catch(Error $e){echo $e->getMessage();}''')
     compare_source('property filters preserve interleaved declarations and trait imports', b'''<?php
         trait T{public $same; protected static $t; public $last;}
         class A{use T;public static $a;public $same;private static $b;public readonly int $r;}
