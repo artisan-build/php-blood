@@ -170,6 +170,32 @@ priv fn property_write(mut h: Heap, id: u64, name: str, removing: bool, mut out:
     .Some(.Item { table: id, index: i })
 }
 
+priv fn object_cast(mut h: Heap, v: Value, mut out: Output) -> Value {
+    if v is .Object(_) { return v.clone() }
+    warn_nan(v, "object", mut out)
+    let id = if v is .Array(src) { duplicate(mut h, src) } else { allocate(mut h) }
+    let number = handle(mut h)
+    h.tables[id].handle = number
+    h.tables[id].lineage.push("stdClass")
+    h.tables[id].materialized = true
+    if v is .Array(_) {
+        for i in 0..h.tables[id].entries.len() {
+            let key = h.tables[id].entries[i].key
+            let name = if key is .Int(n) { "$n" } else if key is .Binary(bytes) {
+                if !bytes.is_empty() && bytes[0] == 0 { out.unsupported = true; return .Null }
+                std.text.from_utf8_slice(bytes) catch {
+                    std.Malformed { .. } => { out.unsupported = true; return .Null },
+                }
+            } else { assert false; "" }
+            h.tables[id].entries[i].key = .Binary(std.bytes.of_str(name))
+            h.tables[id].fields.push(Field { name: move name, owner: "", access: "public", hint: "" })
+        }
+    } else if v != Value.Null {
+        add_field(mut h, id, Field { name: "scalar", owner: "", access: "public", hint: "" }, v.clone())
+    }
+    .Object(id)
+}
+
 priv fn property_array(mut h: Heap, id: u64) -> u64 {
     let dst = allocate(mut h)
     if h.tables[id].closure is .Some(_) {
@@ -192,7 +218,7 @@ priv fn property_array(mut h: Heap, id: u64) -> u64 {
             let v = h.cells[c].value.clone()
             create(mut h, move v)
         }
-        insert(mut h, dst, .Binary(move key), target)
+        insert(mut h, dst, string_key(key), target)
     }
     dst
 }

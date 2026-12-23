@@ -119,6 +119,17 @@ test "constants drop recursive failures and release nested defaults" {
     }
 }
 
+test "object casts preserve shared cells across live iteration" {
+    let code = compile_php("<?php $$n=3; $$o=(object)['n'=>&$$n]; foreach($$o as &$$v){ ++$$v; } unset($$v); $$a=(array)$$o; ++$$a['n']; echo $$n;")?
+    provide { Allocator } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {
