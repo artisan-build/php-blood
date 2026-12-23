@@ -266,6 +266,8 @@ match/017 match/023 match/024 match/039 match/040 match/041 match/043 match/044
 coalesce/bug69889 coalesce/bug81684 coalesce/coalesce_assign_optimization
 coalesce/assign_coalesce_001 coalesce/assign_coalesce_002 coalesce/assign_coalesce_003 coalesce/assign_coalesce_008
 list/bug27598 list/bug40899 list/bug65969 list/bug72395 list/destruct_null
+list/bug71030 list/bug73663 list/list_destructuring_to_special_variables
+list/list_keyed_evaluation_order_3 list/list_reference_007 list/list_reference_009
 list/gh11320_1 list/gh11320_2 list/list_001 list/list_002 list/list_004 list/list_keyed
 list/list_keyed_evaluation_order_2 list/list_keyed_trailing_comma list/list_mixed_nested_keyed_unkeyed
 list/list_reference_001 list/list_reference_004 list/list_reference_008 list/list_self_assign

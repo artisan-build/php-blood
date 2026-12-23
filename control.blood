@@ -116,7 +116,7 @@ priv fn iterator_start(mut p: Parser, line: u64) -> u64 fails { std.Malformed } 
     let start = p.code.len()
     emit(mut p, line, [if by_ref { "next_ref" } else { "next" }, move array, move index, key.clone(), value.clone()])
     let keep = p.temps
-    if unpack { unpack_into(mut p, line, items, value) }
+    if unpack { unpack_into(mut p, line, items, value)? }
     else if complex { foreach_write(mut p, line, value, by_ref)? }
     if arrow != first {
         let end = p.cursor
@@ -767,6 +767,13 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
             // Capture each argument before evaluating later calls that can mutate it.
             let index = if named { named_index(p.code[target].words, .Binary(std.bytes.of_str(p.code[i].words[5]))) } else { p.code[i].target }
             let by_ref = reference_parameter(p.code[target].words, index)
+            if !named && p.code[i].words.len() == 5 && p.code[i].words[4] == "list" {
+                let dst = p.code[i].words[1].clone()
+                let src = p.code[i].words[2].clone()
+                p.code[i].words = if by_ref { ["list_arg", move dst, move src, reference_error(p.code[target].words, index)] }
+                    else { ["copy", move dst, move src] }
+                continue
+            }
             if by_ref && nullsafe_result(p.code, i, p.code[i].words[2]) {
                 let error = reference_error(p.code[target].words, index)
                 p.code[i].words = ["argument_error", move error]
