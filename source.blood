@@ -14,7 +14,7 @@ priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
         fail std.Malformed { at: 1 }
     }
     let tokens: Vec<Token> = []
-    let pairs: Vec<str> = ["=>", "->", "::", "++", "--", "<=", ">=", "==", "!=", "<>", "&&", "||", "|>", "+=", "-=", "??", "<<", ">>", "&=", "|=", "^=", "%=", "*=", "/="]
+    let pairs: Vec<str> = ["=>", "->", "::", "++", "--", "<=", ">=", "==", "!=", "<>", "&&", "||", "|>", "+=", "-=", ".=", "??", "<<", ">>", "&=", "|=", "^=", "%=", "*=", "/="]
     let line: u64 = 1
     let i: u64 = 5
     while i < source.len() {
@@ -61,30 +61,23 @@ priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
             i += 1
         } else if ch == 39 || ch == 34 {
             let segment = i
+            let first_line = line
             while i < source.len() && source.byte(i) != ch {
                 let b = source.byte(i)
-                if ch == 34 && b == 36 {
-                    if i == start+1 || source.byte(i-1) != '{' {
-                        if segment == start+1 { tokens.push(Token { text: "(", line }) }
-                        tokens.push(Token { text: "\"${source[segment..i]}\"", line })
-                        tokens.push(Token { text: ".", line })
-                        let name = i
-                        i += 1
-                        if i == source.len() || (!std.text.is_ascii_alpha(source.byte(i)) && source.byte(i) != '_') { fail std.Malformed { at: line } }
-                        while i < source.len() && (std.text.is_ascii_alnum(source.byte(i)) || source.byte(i) == '_') { i += 1 }
-                        if i < source.len() && (source.byte(i) == '[' || (source.byte(i) == '-' && i+1 < source.len() && source.byte(i+1) == '>')) { fail std.Malformed { at: line } }
-                        tokens.push(Token { text: source[name..i].clone(), line })
-                        tokens.push(Token { text: ".", line })
-                        segment = i
-                        continue
-                    }
-                    fail std.Malformed { at: line }
-                }
-                if b == '\\' && ch == 34 && i+1 < source.len() && (source.byte(i+1) == 'n' || source.byte(i+1) == 'r') {
-                    i += 2
+                if b == '\\' && i+1 < source.len() { i += 1 }
+                else if ch == 34 && (b == 36 || (b == '{' && i+1 < source.len() && source.byte(i+1) == 36)) {
+                    let name = if b == '{' { i+1 } else { i }
+                    if name+1 >= source.len() || source.byte(name+1) == '{' || source.byte(name+1) >= 128 { fail std.Malformed { at: line } }
+                    if !std.text.is_ascii_alpha(source.byte(name+1)) && source.byte(name+1) != '_' { i += 1; continue }
+                    if segment == start+1 { tokens.push(Token { text: "(", line: first_line }) }
+                    tokens.push(Token { text: "\"${source[segment..i]}\"", line })
+                    tokens.push(Token { text: ".", line })
+                    i = interpolated_path(source, name, b == '{', line, mut tokens)?
+                    tokens.push(Token { text: ".", line })
+                    segment = i
                     continue
                 }
-                if b == '\\' || b == '\n' { fail std.Malformed { at: line } }
+                if source.byte(i) == '\n' { line += 1 }
                 i += 1
             }
             if i == source.len() { fail std.Malformed { at: line } }
@@ -95,6 +88,8 @@ priv fn lex(source: str) -> Vec<Token> fails { std.Malformed } {
                 continue
             }
             i += 1
+            tokens.push(Token { text: source[start..i].clone(), line: first_line })
+            continue
         } else if std.text.is_ascii_alpha(ch) || ch == '_' || ch == 36 {
             while i < source.len() && (std.text.is_ascii_alnum(source.byte(i)) || source.byte(i) == '_') { i += 1 }
         } else if std.text.is_ascii_digit(ch) || (ch == '.' && i < source.len() && std.text.is_ascii_digit(source.byte(i))) {
@@ -158,7 +153,7 @@ priv fn scalar(mut p: Parser) -> str fails { std.Malformed } {
         return "s${std.enc.hex_str(bytes)}"
     }
     if token.byte(0) == 39 || token.byte(0) == 34 {
-        let text = token[1..token.len()-1].clone().replace("\\n", "\n").replace("\\r", "\r")
+        let text = quoted_bytes(mut p, token, line)?
         return "s${std.enc.hex_str(text)}"
     }
     if token.contains(".") || token.contains("e") || token.contains("E") {
@@ -284,7 +279,7 @@ priv fn assignment(mut p: Parser) fails { std.Malformed } {
 
 priv fn compound_operator(op: str) -> bool {
     match op {
-        "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" => true,
+        "+=" | "-=" | ".=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" => true,
         _ => false,
     }
 }
@@ -298,9 +293,19 @@ priv fn compound_assignment(mut p: Parser, line: u64, move dst: str, op: str) ->
     }
     let result = temporary(mut p)
     let src = fetch_fields(mut p, line, dst.clone())
-    emit(mut p, line, ["copy", result.clone(), move src])
-    let symbol = op[..op.len()-1].clone()
-    emit(mut p, line, [arithmetic_name(symbol), result.clone(), move rhs])
+    if op == ".=" {
+        let left = if dst.ends_with("/+") {
+            let empty = temporary(mut p)
+            emit(mut p, line, ["set", empty.clone(), "s"])
+            move empty
+        } else { stringify(mut p, line, move src) }
+        let right = stringify(mut p, line, move rhs)
+        emit(mut p, line, [".", result.clone(), move left, move right])
+    } else {
+        emit(mut p, line, ["copy", result.clone(), move src])
+        let symbol = op[..op.len()-1].clone()
+        emit(mut p, line, [arithmetic_name(symbol), result.clone(), move rhs])
+    }
     emit(mut p, line, ["copy", move dst, result.clone(), "expression"])
     result
 }

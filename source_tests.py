@@ -236,6 +236,8 @@ property_hooks/gh19044-5 property_hooks/gh19044-6 property_hooks/gh19044-8 asymm
 property_hooks/final_prop_final_hook property_hooks/final_prop_promoted_5
 property_hooks/foreach_002 property_hooks/foreach_val_to_ref property_hooks/get_by_ref_virtual
 property_hooks/interface_get_by_ref_virtual property_hooks/interface_get_value_as_ref
+property_hooks/plain_to_hook foreach/bug76800 concat/bug32833 concat/bug68118 concat/bug79836_3 concat/concat_002
+foreach/foreach_temp_array_expr_with_refs magic_methods/class_toString_concat_with_itself
 '''.split()
 
 
@@ -387,6 +389,7 @@ if __name__ == '__main__':
     group.add_argument('--survey-unpack', dest='survey', action='store_const', const='array_unpack')
     group.add_argument('--survey-pipe', dest='survey', action='store_const', const='pipe_operator')
     group.add_argument('--survey-foreach', dest='survey', action='store_const', const='foreach')
+    group.add_argument('--survey-concat', dest='survey', action='store_const', const='concat')
     group.add_argument('--survey-args', dest='survey', action='store_const', const='arg_unpack')
     group.add_argument('--survey-named', dest='survey', action='store_const', const='named_params')
     group.add_argument('--survey-anon', dest='survey', action='store_const', const='anon')

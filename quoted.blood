@@ -1,0 +1,125 @@
+namespace php_blood
+
+// Simple interpolation consumes one member. Braces allow a chain and
+// require a quoted string key where the simple form expects a bare name.
+priv fn interpolated_path(s: str, start: u64, braced: bool, line: u64, mut tokens: Vec<Token>) -> u64 fails { std.Malformed } {
+    let i = start+1
+    while i < s.len() && (std.text.is_ascii_alnum(s.byte(i)) || s.byte(i) == '_') { i += 1 }
+    tokens.push(Token { text: s[start..i].clone(), line })
+    while i < s.len() {
+        if s.byte(i) == '-' && i+2 < s.len() && s.byte(i+1) == '>' && (std.text.is_ascii_alpha(s.byte(i+2)) || s.byte(i+2) == '_') {
+            tokens.push(Token { text: "->", line })
+            i += 2
+            let field = i
+            while i < s.len() && (std.text.is_ascii_alnum(s.byte(i)) || s.byte(i) == '_') { i += 1 }
+            tokens.push(Token { text: s[field..i].clone(), line })
+        } else if s.byte(i) == '[' {
+            tokens.push(Token { text: "[", line })
+            i += 1
+            if i >= s.len() { fail std.Malformed { at: line } }
+            let key = i
+            let first = s.byte(i)
+            if braced && (first == 39 || first == 34) {
+                i += 1
+                while i < s.len() && s.byte(i) != first {
+                    if s.byte(i) == '\\' || s.byte(i) == '\n' || s.byte(i) == 36 { fail std.Malformed { at: line } }
+                    i += 1
+                }
+                if i == s.len() { fail std.Malformed { at: line } }
+                i += 1
+            } else {
+                if first == 36 { i += 1 }
+                if first == '-' { tokens.push(Token { text: "-", line }); i += 1 }
+                let begin = i
+                while i < s.len() && (std.text.is_ascii_alnum(s.byte(i)) || s.byte(i) == '_') { i += 1 }
+                if i == begin { fail std.Malformed { at: line } }
+            }
+            if i == s.len() || s.byte(i) != ']' { fail std.Malformed { at: line } }
+            let text = if first == '-' { s[key+1..i].clone() }
+                else if !braced && first != 36 { "'${s[key..i]}'" }
+                else { s[key..i].clone() }
+            tokens.push(Token { text: move text, line })
+            tokens.push(Token { text: "]", line })
+            i += 1
+        } else { break }
+        if !braced { break }
+    }
+    if braced {
+        if i >= s.len() || s.byte(i) != '}' { fail std.Malformed { at: line } }
+        i += 1
+    }
+    i
+}
+
+priv fn hex_value(b: u8) -> u64 {
+    if b >= '0' && b <= '9' { return (b-'0').to_u64() }
+    if b >= 'a' && b <= 'f' { return (b-'a').to_u64()+10 }
+    if b >= 'A' && b <= 'F' { return (b-'A').to_u64()+10 }
+    16
+}
+
+// PHP strings contain bytes. Even a surrogate escape produces three bytes,
+// so building an intermediate Unicode string would lose valid PHP output.
+priv fn codepoint_bytes(mut bytes: Vec<u8>, n: u64) {
+    if n < 128 { bytes.push(n.to_u8()); return }
+    if n < 2048 { bytes.push((192 | (n >> 6)).to_u8()) }
+    else {
+        if n < 65536 { bytes.push((224 | (n >> 12)).to_u8()) }
+        else {
+            bytes.push((240 | (n >> 18)).to_u8())
+            bytes.push((128 | ((n >> 12) & 63)).to_u8())
+        }
+        bytes.push((128 | ((n >> 6) & 63)).to_u8())
+    }
+    bytes.push((128 | (n & 63)).to_u8())
+}
+
+priv fn quoted_bytes(mut p: Parser, s: str, line: u64) -> Vec<u8> fails { std.Malformed } {
+    let bytes: Vec<u8> = []
+    let end = s.len()-1
+    let i: u64 = 1
+    while i < end {
+        let b = s.byte(i)
+        i += 1
+        if b != '\\' { bytes.push(b); continue }
+        if i == end { fail std.Malformed { at: line } }
+        let c = s.byte(i)
+        i += 1
+        if c == '\\' || c == s.byte(0) { bytes.push(c); continue }
+        if s.byte(0) == 39 { bytes.push(b); bytes.push(c); continue }
+        if c == 'u' && i < end && s.byte(i) == '{' {
+            i += 1
+            let begin = i
+            let n: u64 = 0
+            while i < end && hex_value(s.byte(i)) < 16 {
+                if n <= 1114111 { n = n*16+hex_value(s.byte(i)) }
+                i += 1
+            }
+            if i == begin || i == end || s.byte(i) != '}' || n > 1114111 {
+                let detail = if n > 1114111 { ": Codepoint too large" } else { "" }
+                emit(mut p, line, ["parse_error", "Invalid UTF-8 codepoint escape sequence$detail"])
+                return []
+            }
+            codepoint_bytes(mut bytes, n)
+            i += 1
+        } else if (c == 'x' || c == 'X') && i < end && hex_value(s.byte(i)) < 16 {
+            let n = hex_value(s.byte(i))
+            i += 1
+            if i < end && hex_value(s.byte(i)) < 16 { n = n*16+hex_value(s.byte(i)); i += 1 }
+            bytes.push(n.to_u8())
+        } else if c >= '0' && c <= '7' {
+            let begin = i-1
+            let n = hex_value(c)
+            while i < end && i-begin < 3 && hex_value(s.byte(i)) < 8 { n = n*8+hex_value(s.byte(i)); i += 1 }
+            if n > 255 { emit(mut p, line, ["compile_warning", "Warning: Octal escape sequence overflow \\${s[begin..i]} is greater than \\377"]) }
+            bytes.push((n & 255).to_u8())
+        } else {
+            let value: u8 = match c {
+                'n' => 10, 'r' => 13, 't' => 9, 'v' => 11, 'e' => 27, 'f' => 12, 36 => 36,
+                _ => { bytes.push(b); c },
+            }
+            bytes.push(value)
+        }
+    }
+    bytes
+}
