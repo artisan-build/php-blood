@@ -9,6 +9,7 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
+list/list_keyed_ArrayAccess
 constants/dynamic_class_const_fetch_cache_slot constants/dynamic_class_const_fetch_const_expr
 constants/dynamic_class_const_fetch_order
 constexpr/new_static constexpr/new_anon_class constexpr/new_arg_unpack
@@ -664,7 +665,14 @@ if __name__ == '__main__':
     for case in ['ArrayObject/array_014', 'iterator_count_array', 'iterator_to_array_array',
                  'ArrayObject/array_004', 'ArrayObject/array_008', 'ArrayObject/ArrayObject_illegal_offset',
                  'ArrayObject/arrayObject_clone_basic1', 'ArrayObject/arrayObject_offsetExists_nullcheck',
-                 'SplObjectStorage/observer_001']:
+                 'SplObjectStorage/observer_001', 'SplObjectStorage/bug53144', 'SplObjectStorage/bug61453',
+                 'SplObjectStorage/SplObjectStorage_current_empty_storage',
+                 'SplObjectStorage/SplObjectStorage_getInfo_empty_storage',
+                 'SplObjectStorage/SplObjectStorage_setInfo_empty_storage',
+                 'SplObjectStorage/SplObjectStorage_offsetGet',
+                 'SplObjectStorage/SplObjectStorage_offsetGet_missing_object',
+                 'SplObjectStorage/SplObjectStorage_removeAllExcept_basic',
+                 'SplObjectStorage/SplObjectStorage_seek', 'SplObjectStorage/SplObjectStorage_unset']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
     cases = '''

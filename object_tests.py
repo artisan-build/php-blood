@@ -7,6 +7,16 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    diagnostics('storage clones keep keys alive but separate their info', b'''<?php
+        $s=new SplObjectStorage; $a=new stdClass; $w=WeakReference::create($a);
+        $s[$a]=1; $copy=clone $s; $copy->setInfo(8); var_dump($s[$a],$copy[$a]);
+        unset($a,$s); var_dump($w->get()); unset($copy); var_dump($w->get());''')
+    diagnostics('storage bulk operations reset the key independently of current', b'''<?php
+        $s=new SplObjectStorage; $t=new SplObjectStorage; $a=new stdClass; $b=new stdClass;
+        $s[$a]=1; $s[$b]=2; $t[$b]=3; $s->next(); var_dump($s->addAll($t),$s->key(),$s->getInfo());
+        foreach($s as $k=>$o){var_dump($k,$o,$s->getInfo());}''')
+    diagnostics('internal storage pairs do not inflate cycle counts', b'''<?php
+        $s=new SplObjectStorage; $s[$s]=1; unset($s); var_dump(gc_collect_cycles());''')
     diagnostics('only runtime class keys resolve the canonical name', b'''<?php
         class Example {} class_alias('Example','Other'); $c='other'; $k='CLASS'; $prefix='cl';
         var_dump(Other::{$k}, $c::{$prefix.'ass'}, example::{strtolower($k)});

@@ -36,7 +36,7 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
     }
     if parts.len() == 2 && h.cells[root].value is .Object(id) {
         let owner = h.tables[id].lineage[0].clone()
-        if spl_array(owner) || owner == "WeakMap" {
+        if spl_array(owner) || owner == "WeakMap" || owner == "SplObjectStorage" {
             if owner == "WeakMap" && parts[1] == "+" { out.fatal = "Error: Cannot append to WeakMap"; return pc }
             let op = if argument { "ref" } else if w[0] == "list_item" { "dimension" } else { w[0].clone() }
             let key = if parts[1] == "+" { Value.Null } else { raw_key(h, parts[1], mut out) }
@@ -45,11 +45,17 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
             if !out.fatal.is_empty() || out.unsupported { return pc }
             if op == "ref" {
                 let dst = code[if argument { pc+1 } else { pc }].words[1]
+                if owner == "SplObjectStorage" {
+                    diagnose(mut out, "Notice: Indirect modification of overloaded element of SplObjectStorage has no effect")
+                    let copy = h.cells[cell].value.clone()
+                    write_slot(mut h, dst, move copy, mut out)
+                    return if argument { pc+2 } else { pc+1 }
+                }
                 if destination(mut h, dst, .Bind, mut out) is .Some(place) {
                     finish_reference(mut h, w, place, cell, mut out)
                 }
             } else if op == "isset" {
-                let yes = cell != 0 && h.cells[cell].value != Value.Null
+                let yes = cell != 0 && (owner == "SplObjectStorage" || h.cells[cell].value != Value.Null)
                 write_slot(mut h, w[2], .Bool(yes), mut out)
             } else if op == "dimension" {
                 let result = if cell == 0 { Value.Null } else { h.cells[cell].value.clone() }

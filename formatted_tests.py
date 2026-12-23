@@ -136,6 +136,7 @@ if __name__ == '__main__':
                          'strings/addslashes_variation2', 'strings/stripslashes_basic', 'strings/stripslashes_variation2',
                          'strings/sprintf_f_2', 'strings/vprintf_variation15_64bit'],
             'spl': ['ArrayObject/array_001', 'ArrayObject/array_002', 'ArrayObject/array_010',
+                    'SplObjectStorage/SplObjectStorage_coalesce', 'SplObjectStorage/SplObjectStorage_var_dump',
                     'ArrayObject/array_015', 'ArrayObject/arrayObject_exchangeArray_basic1'],
         }
         sorts = '''
