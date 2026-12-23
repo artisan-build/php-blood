@@ -1,0 +1,60 @@
+namespace php_blood
+
+// Entry keys are non-owning. A value may itself own a map later in the list.
+priv fn expire_key(mut h: Heap, key: u64) {
+    let maps = std.mem.take(mut h.tables[key].weak_maps)
+    for src in maps {
+        if h.tables[src].owners == 0 { continue }
+        let pos = position(h.tables[src], .Object(key))
+        if pos < h.tables[src].entries.len() { bind(mut h, .Item { table: src, index: pos }, 0) }
+    }
+}
+
+priv fn weak_offset(mut h: Heap, src: u64, op: str, key: Value, move value: Value, mut out: Output) -> u64 {
+    let .Object(id) = key else { out.fatal = "TypeError: WeakMap key must be an object"; return 0 }
+    let pos = position(h.tables[src], key)
+    let found = pos < h.tables[src].entries.len()
+    if op == "copy" || op == "offsetset" {
+        let cell = create(mut h, move value)
+        if found {
+            let old = h.tables[src].entries[pos].cell
+            h.tables[src].entries[pos].cell = cell
+            release(mut h, old)
+        } else {
+            insert(mut h, src, .Object(id), cell)
+            if !h.tables[id].weak_maps.contains(src) { h.tables[id].weak_maps.push(src) }
+        }
+        return cell
+    }
+    if op == "unset" || op == "offsetunset" {
+        if found { bind(mut h, .Item { table: src, index: pos }, 0) }
+        return 0
+    }
+    if found { return h.tables[src].entries[pos].cell }
+    if op != "isset" && op != "offsetexists" {
+        out.fatal = "Error: Object ${display_class(h.tables[id].lineage[0])}#${h.tables[id].handle} not contained in WeakMap"
+    }
+    0
+}
+
+priv fn weak_map_view(mut h: Heap, id: u64) -> u64 {
+    let src = iterator_storage(h, id)
+    let view = allocate(mut h)
+    for i in 0..h.tables[src].entries.len() {
+        let c = h.tables[src].entries[i].cell
+        if c == 0 { continue }
+        let key = h.tables[src].entries[i].key.clone()
+        let pair = allocate(mut h)
+        debug_item(mut h, pair, "key", move key)
+        if h.cells[c].reference || h.cells[c].owners > 1 {
+            h.cells[c].owners += 1
+            insert(mut h, pair, .Binary(std.bytes.of_str("value")), c)
+        } else {
+            let value = h.cells[c].value.clone()
+            debug_item(mut h, pair, "value", move value)
+        }
+        let item = create(mut h, .Array(pair))
+        append_dense(mut h, view, item)
+    }
+    view
+}

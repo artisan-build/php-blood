@@ -20,6 +20,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     audit(h)
 }
 
+test "expired keys release nested maps and cloned entries" {
+    let code = compile_php("<?php $$k=new stdClass; $$w=WeakReference::create($$k); $$m=new WeakMap; $$n=new WeakMap; $$m[$$k]=$$n; $$n[$$k]=1; $$a=clone $$m; unset($$n,$$k); if($$w->get()===null) echo 5+count($$a)+count($$m);")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "recursive overlays release partial copies on nested append failure" {
     let code = compile_php("<?php $$a=['x'=>[PHP_INT_MAX=>5]]; try{array_merge_recursive($$a,['x'=>[2]]);}catch(Error $$e){echo $$a['x'][PHP_INT_MAX];}")?
     provide { Allocator, LibMath } {

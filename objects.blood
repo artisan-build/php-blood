@@ -75,7 +75,9 @@ priv fn sensitive_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
 priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Output) -> Value {
     if std.text.eq_ignore_ascii_case(name, "WeakReference") { return weak_wrapper(mut h, .None) }
     if std.text.eq_ignore_ascii_case(name, "SensitiveParameterValue") { return sensitive_value(mut h, .Undefined) }
-    if spl_array(name) { return array_iterator(mut h, std.text.eq_ignore_ascii_case(name, "ArrayObject")) }
+    if std.text.eq_ignore_ascii_case(name, "WeakMap") { return array_iterator(mut h, "WeakMap") }
+    if std.text.eq_ignore_ascii_case(name, "ArrayObject") { return array_iterator(mut h, "ArrayObject") }
+    if std.text.eq_ignore_ascii_case(name, "ArrayIterator") { return array_iterator(mut h, "ArrayIterator") }
     if std.text.eq_ignore_ascii_case(name, "Generator") {
         out.fatal = "Error: The \"Generator\" class is reserved for internal use and cannot be manually instantiated"
         return .Null
@@ -164,8 +166,13 @@ priv fn clone_object(mut h: Heap, src: u64) -> Value {
     if h.tables[src].lineage[0] == "ArrayIterator" {
         assign(mut h, h.tables[id].entries[0].cell, .Object(src))
         h.tables[id].cursor = 0
-    } else if h.tables[src].lineage[0] == "ArrayObject" {
+    } else if h.tables[src].lineage[0] == "ArrayObject" || h.tables[src].lineage[0] == "WeakMap" {
         let copy = duplicate(mut h, iterator_storage(h, src))
+        if h.tables[src].lineage[0] == "WeakMap" {
+            for i in 0..h.tables[copy].entries.len() {
+                if h.tables[copy].entries[i].key is .Object(key) { h.tables[key].weak_maps.push(copy) }
+            }
+        }
         assign(mut h, h.tables[id].entries[0].cell, .Array(copy))
     }
     let number = handle(mut h)
@@ -270,7 +277,7 @@ priv fn property_write(mut h: Heap, id: u64, name: str, mode: WriteMode, mut out
     if i == h.tables[id].fields.len() {
         if removing { return .None }
         let owner = h.tables[id].lineage[0].clone()
-        if owner == "WeakReference" || owner == "SensitiveParameterValue" || h.tables[id].closure is .Some(_) || h.tables[id].readonly_class || h.tables[id].generator != 0 {
+        if owner == "WeakMap" || owner == "WeakReference" || owner == "SensitiveParameterValue" || h.tables[id].closure is .Some(_) || h.tables[id].readonly_class || h.tables[id].generator != 0 {
             out.fatal = "Error: Cannot create dynamic property ${display_class(owner)}::$$$name"
             return .None
         }
@@ -378,6 +385,7 @@ priv fn property_key(field: Field) -> Vec<u8> {
 }
 
 priv fn property_array(mut h: Heap, id: u64) -> u64 {
+    if h.tables[id].lineage[0] == "WeakMap" { return allocate(mut h) }
     if spl_array(h.tables[id].lineage[0]) { return duplicate(mut h, iterator_storage(h, id)) }
     let dst = allocate(mut h)
     if h.tables[id].closure is .Some(_) {

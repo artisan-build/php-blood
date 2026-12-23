@@ -6,13 +6,13 @@ priv fn spl_array(name: str) -> bool {
     std.text.eq_ignore_ascii_case(name, "ArrayIterator") || std.text.eq_ignore_ascii_case(name, "ArrayObject")
 }
 
-priv fn array_iterator(mut h: Heap, aggregate: bool) -> Value {
+priv fn array_iterator(mut h: Heap, move name: str) -> Value {
     let id = allocate(mut h)
     let number = handle(mut h)
     h.tables[id].handle = number
-    let name = if aggregate { "ArrayObject" } else { "ArrayIterator" }
     h.tables[id].lineage.push(name.clone())
-    if aggregate { h.tables[id].interfaces = ["IteratorAggregate", "Traversable", "ArrayAccess", "Serializable", "Countable"] }
+    if name == "WeakMap" { h.tables[id].interfaces = ["ArrayAccess", "Countable", "IteratorAggregate", "Traversable"] }
+    else if name == "ArrayObject" { h.tables[id].interfaces = ["IteratorAggregate", "Traversable", "ArrayAccess", "Serializable", "Countable"] }
     else { h.tables[id].interfaces = ["SeekableIterator", "Traversable", "Iterator", "ArrayAccess", "Serializable", "Countable"] }
     let field = dynamic_field("storage")
     field.owner = move name
@@ -35,14 +35,16 @@ priv fn iterator_storage(h: Heap, id: u64) -> u64 {
 
 priv fn array_iterator_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
-    if !spl_array(h.tables[id].lineage[0]) { return false }
+    let weak = h.tables[id].lineage[0] == "WeakMap"
+    if !weak && !spl_array(h.tables[id].lineage[0]) { return false }
     let aggregate = h.tables[id].lineage[0] == "ArrayObject"
     let method = std.text.ascii_lower_str(w[1])
     let src = iterator_storage(h, id)
     let size = h.tables[src].entries.len()
     let i = forward_entry(h.tables[src], h.tables[id].cursor)
     let result = Value.Null
-    if method == "__construct" || (method == "exchangearray" && aggregate && w.len() == 5) {
+    if weak && w[0] == "construct" { return true }
+    if !weak && (method == "__construct" || (method == "exchangearray" && aggregate && w.len() == 5)) {
         if w.len() > 5 { out.unsupported = true; return true }
         if w.len() == 5 {
             let arg = read_value(h, w[4], mut out)
@@ -58,7 +60,7 @@ priv fn array_iterator_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
         }
         h.tables[id].cursor = 0
     } else if method == "getiterator" && aggregate && w.len() == 4 {
-        result = array_iterator(mut h, false)
+        result = array_iterator(mut h, "ArrayIterator")
         if result is .Object(view) { assign(mut h, h.tables[view].entries[0].cell, .Object(id)) }
     } else if method == "getiteratorclass" && aggregate && w.len() == 4 {
         result = .Binary(std.bytes.of_str("ArrayIterator"))
@@ -66,9 +68,10 @@ priv fn array_iterator_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
         let key = read_value(h, w[4], mut out)
         let value = if method == "offsetset" { read_value(h, w[5], mut out) } else { Value.Null }
         let cell = storage_offset(mut h, id, method, move key, move value, mut out)
-        if method == "offsetexists" { result = .Bool(cell != 0) }
+        if method == "offsetexists" { result = .Bool(cell != 0 && (!weak || h.cells[cell].value != Value.Null)) }
         if method == "offsetget" && cell != 0 { result = h.cells[cell].value.clone() }
-    } else if method == "seek" && !aggregate && w.len() == 5 {
+    } else if weak && method != "count" { return false }
+    else if method == "seek" && !aggregate && w.len() == 5 {
         let .Int(n) = read_value(h, w[4], mut out) else { out.unsupported = true; return true }
         if n >= 0 { h.tables[id].cursor = if n.to_u64() < size { n.to_u64() } else { size } }
         if n < 0 || n.to_u64() >= size { out.fatal = "OutOfBoundsException: Seek position $n is out of range" }

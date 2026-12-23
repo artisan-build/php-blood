@@ -7,6 +7,11 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('a WeakMap replacement detaches an existing reference', b'''<?php
+        $m=new WeakMap; $a=new stdClass; $b=new stdClass; $m[$a]=10; $m[$b]=20;
+        foreach($m as $k=>&$v){$v++;} var_dump($m);
+        $m[$b]=30; var_dump($v,$m[$b]); unset($a,$b); var_dump(count($m));
+        unset($k); var_dump(count($m),$v);''')
     compare_source('weak target survives resurrection but not handle reuse', b'''<?php
         class A {function __destruct(){global $w,$saved; $saved=$w->get(); var_dump($saved===$this);}}
         $a=new A; $w=WeakReference::create(object:$a);
