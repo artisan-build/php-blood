@@ -141,11 +141,15 @@ priv fn builtin_exception(mut h: Heap, code: Vec<Instruction>, op: str, args: u6
         release(mut h, root)
         return
     }
+    internal_exception(mut h, code, op, "", 0, args, mut out)
+}
+
+priv fn internal_exception(mut h: Heap, code: Vec<Instruction>, op: str, scope: str, receiver: u64, args: u64, mut out: Output) {
     engine_error(mut h, code, mut out)
     let .Object(id) = h.cells[h.raised].value else { assert false; return }
     let .Array(frames) = detail(h, id, 5) else { assert false; return }
     let last = h.tables[frames].entries.len()
-    let row = trace_row(mut h, frames, out.line, op, "", 0, 0)
+    let row = trace_row(mut h, frames, out.line, op, scope, receiver, 0)
     debug_item(mut h, row, "args", .Array(args))
     // Keep the packed keys and move the internal call ahead of its callers.
     let cell = h.tables[frames].entries[last].cell

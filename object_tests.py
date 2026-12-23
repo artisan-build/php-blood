@@ -7,6 +7,12 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('weak target survives resurrection but not handle reuse', b'''<?php
+        class A {function __destruct(){global $w,$saved; $saved=$w->get(); var_dump($saved===$this);}}
+        $a=new A; $w=WeakReference::create(object:$a);
+        var_dump($w===WeakReference::create($a)); unset($a); var_dump($w->get());
+        unset($saved); $b=new stdClass; var_dump($w->get(), $b);
+        var_dump(WeakReference::create(new stdClass)->get());''')
     cases = product(['A', 'B', 'C'], ['public', 'protected', 'private'],
                     [False, True], [False, True], ['1', "'7'", '-2'])
     for count, (child, access, override, ctor, value) in enumerate(cases, 1):

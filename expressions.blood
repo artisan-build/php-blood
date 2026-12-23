@@ -442,7 +442,11 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let name = identifier(mut p)?
         if name == "class" { emit(mut p, line, ["class_name", dst.clone(), move scope]) }
         else if peek(p) != "(" { emit(mut p, line, ["class_const", dst.clone(), move scope, move name]) }
-        else { arguments(mut p, line, ["invoke", "$scope::$name", dst.clone(), "this"])? }
+        else {
+            let first_arg = p.temps
+            arguments(mut p, line, ["invoke", "$scope::$name", dst.clone(), "this"])?
+            if std.text.eq_ignore_ascii_case(scope, "WeakReference") { cleanup(mut p, first_arg, line) }
+        }
     } else if accept(mut p, "!") {
         let arg = binary_expr(mut p, precedence("instanceof"))?
         emit(mut p, line, ["not", dst.clone(), move arg])
