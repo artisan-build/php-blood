@@ -426,7 +426,7 @@ property_hooks/parent_get_plain_untyped_uninitialized property_hooks/parent_get_
 property_hooks/parent_get_undefined_property property_hooks/parent_set property_hooks/parent_set_plain
 property_hooks/parent_set_plain_zpp property_hooks/parent_superfluous_args property_hooks/parent_wrong_property_info
 property_hooks/override_attribute_backed property_hooks/override_attribute_plain property_hooks/override_attribute_virtual
-property_hooks/bug002 property_hooks/direct_hook_call property_hooks/gh15240 property_hooks/hooked_with_magic_method
+property_hooks/bug001 property_hooks/bug002 property_hooks/direct_hook_call property_hooks/gh15240 property_hooks/hooked_with_magic_method
 property_hooks/property_promotion property_hooks/trait_scope property_hooks/traits magic_methods/bug80037
 property_hooks/abstract_hook property_hooks/abstract_prop_hooks property_hooks/abstract_prop_plain property_hooks/bug006
 property_hooks/get_by_ref_implemented_by_plain property_hooks/gh19548 property_hooks/gh19548_002
@@ -677,7 +677,8 @@ if __name__ == '__main__':
     for case in ['constructor_basic', 'constructor_error2', 'getPrototype_basic', 'hasPrototype_basic',
                  'returnsReference_basic']:
         compare_source('ReflectionMethod '+case, *fixture_parts(reflection / ('ReflectionMethod_'+case+'.phpt')))
-    for case in ['getModifiers.001', 'hasDefaultValue', 'isDefault_basic', 'isDynamic_basic', 'isFinal', 'isInitialized']:
+    for case in ['getModifiers.001', 'hasDefaultValue', 'isDefault_basic', 'isDynamic_basic', 'isFinal', 'isInitialized',
+                 'setValue_readonly', 'typed_static']:
         compare_source('ReflectionProperty '+case, *fixture_parts(reflection / ('ReflectionProperty_'+case+'.phpt')))
     for case in ['getName_basic', 'getNamespaceName', 'getModifiers_basic', 'isEnum', 'isAbstract_basic',
                  'hasMethod_002', 'hasMethod_basic', 'hasProperty_001', 'hasProperty_002', 'hasProperty_basic',

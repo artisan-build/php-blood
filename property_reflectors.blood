@@ -36,6 +36,15 @@ priv fn property_members(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<Pro
     while base < code.len() && !chain.contains(base) {
         chain.push(base)
         let header = code[base].words
+        if header[3] == "enum" {
+            for name in ["name", "value"] {
+                let hint = if name == "name" { "string" } else { code[base+1].words[2].clone() }
+                if hint.is_empty() { continue }
+                let field = Field { name: name.clone(), owner: owner.clone(), access: "public", hint: move hint, locked: true, setter: "protected", hooks: no_hooks() }
+                result.push(PropertyInfo { field: move field, flags: 1 | 128 | 2048, initial: "", at: base, hooked: false })
+            }
+            break
+        }
         let slot: u64 = 5
         let members = class_members(code, base, code[base].target)
         members.push(base)
@@ -107,6 +116,16 @@ priv fn property_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name:
     } else { PropertyInfo { field: dynamic_field(name.clone()), flags: 1, initial: "", at: code.len(), hooked: false } }
     let flags = p.flags
     let has_default = !p.initial.is_empty() && p.initial != "virtual"
+    if method == "setaccessible" {
+        diagnose(mut out, "Deprecated: Method ReflectionProperty::setAccessible() is deprecated since 8.5, as it has no effect since PHP 8.1")
+        if args.len() != 1 { out.fatal = "ArgumentCountError: ReflectionProperty::setAccessible() expects exactly 1 argument, ${args.len()} given" }
+        else if args[0] == Value.Null && !h.strict { diagnose(mut out, "Deprecated: ReflectionProperty::setAccessible(): Passing null to parameter #1 ($$accessible) of type bool is deprecated") }
+        else if declared_value(mut h, args[0], "bool", h.strict, mut out) == Value.Undefined {
+            out.fatal = "TypeError: ReflectionProperty::setAccessible(): Argument #1 ($$accessible) must be of type bool, ${given_type(h, args[0])} given"
+        }
+        return .Null
+    }
+    if method == "setvalue" { return set_reflected_value(mut h, code, p, owner, args, mut out) }
     if method == "getvalue" || method == "isinitialized" { return inspect_property(mut h, code, p, owner, args, method == "isinitialized", mut out) }
     if !args.is_empty() { out.unsupported = true; return .Null }
     match method {
@@ -134,6 +153,66 @@ priv fn property_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name:
     }
 }
 
+priv fn reflected_slot(h: Heap, id: u64, p: PropertyInfo, owner: str) -> u64 {
+    for i in 0..h.tables[id].fields.len() {
+        let field = h.tables[id].fields[i]
+        if field.name != p.field.name || h.tables[id].entries[i].cell == 0 { continue }
+        if (p.field.access == "private" || field.access == "private") && field.owner != owner { continue }
+        return i
+    }
+    h.tables[id].fields.len()
+}
+
+priv fn set_reflected_value(mut h: Heap, code: Vec<Instruction>, p: PropertyInfo, owner: str, args: Vec<Value>, mut out: Output) -> Value {
+    let shared = (p.flags & 16) != 0
+    if args.len() != 2 && !(shared && args.len() == 1) {
+        out.fatal = "ArgumentCountError: ReflectionProperty::setValue() expects exactly 2 arguments, ${args.len()} given"
+        return .Null
+    }
+    if shared {
+        if args.len() == 1 { diagnose(mut out, "Deprecated: Calling ReflectionProperty::setValue() with a single argument is deprecated") }
+        else if args[0] != Value.Null && !(args[0] is .Object(_)) {
+            diagnose(mut out, "Deprecated: Calling ReflectionProperty::setValue() with a 1st argument which is not null or an object is deprecated")
+        }
+        let root = static_storage(mut h, code, p.at, mut out)
+        if root == 0 { return .Null }
+        let .Array(table) = h.cells[root].value else { assert false; return .Null }
+        let cell = h.tables[table].entries[0].cell
+        write_reflected_cell(mut h, cell, p.field, args[args.len()-1], mut out)
+        return .Null
+    }
+    let .Object(id) = args[0] else {
+        out.fatal = "TypeError: ReflectionProperty::setValue(): Argument #1 ($$objectOrValue) must be of type object, ${given_type(h, args[0])} given"
+        return .Null
+    }
+    // Unlike getValue, setValue can create a property on an unrelated object.
+    let slot = if inherits(h.tables[id], owner) { reflected_slot(h, id, p, owner) } else { h.tables[id].fields.len() }
+    if slot == h.tables[id].fields.len() {
+        let .Some(place) = property_write(mut h, id, p.field.name, .Assign, mut out) else { return .Null }
+        let .Item { table, index } = place else { return .Null }
+        assert table == id
+        slot = index
+    }
+    let field = h.tables[id].fields[slot].clone()
+    if field.hooks.write != 0 || field.hooks.read != 0 { out.unsupported = true; return .Null }
+    let cell = h.tables[id].entries[slot].cell
+    if field.locked && h.cells[cell].value != Value.Undefined && (!cloning(h, id) || h.tables[id].clone_writes.contains(slot)) {
+        out.fatal = "Error: Cannot modify readonly property ${field.owner}::$$${field.name}"
+        return .Null
+    }
+    write_reflected_cell(mut h, cell, field, args[1], mut out)
+    if field.locked && cloning(h, id) && out.fatal.is_empty() { h.tables[id].clone_writes.push(slot) }
+    .Null
+}
+
+// ReflectionProperty checks the named field before its aliases. In contrast,
+// ReflectionClass::setStaticPropertyValue checks the reference directly.
+priv fn write_reflected_cell(mut h: Heap, cell: u64, field: Field, value: Value, mut out: Output) {
+    let checked = declared_value(mut h, value, field.hint, false, mut out)
+    if checked == Value.Undefined { out.fatal = "TypeError: Cannot assign ${given_type(h, value)} to ${property_label(field)}" }
+    else { store_checked(mut h, cell, move checked, false, mut out) }
+}
+
 priv fn inspect_property(mut h: Heap, code: Vec<Instruction>, p: PropertyInfo, owner: str, args: Vec<Value>, check: bool, mut out: Output) -> Value {
     let label = if check { "isInitialized" } else { "getValue" }
     let name = p.field.name
@@ -153,13 +232,8 @@ priv fn inspect_property(mut h: Heap, code: Vec<Instruction>, p: PropertyInfo, o
         let .Object(id) = args[0] else { return .Null }
         if !inherits(h.tables[id], owner) { out.fatal = "ReflectionException: Given object is not an instance of the class this property was declared in"; return .Null }
         if p.hooked { out.unsupported = true; return .Null }
-        for i in 0..h.tables[id].fields.len() {
-            let field = h.tables[id].fields[i]
-            if field.name != name { continue }
-            if p.field.access == "private" && field.owner != owner { continue }
-            if field.access == "private" && field.owner != owner { continue }
-            cell = h.tables[id].entries[i].cell
-        }
+        let i = reflected_slot(h, id, p, owner)
+        if i < h.tables[id].fields.len() { cell = h.tables[id].entries[i].cell }
     }
     if check { return .Bool(cell != 0 && h.cells[cell].value != Value.Undefined) }
     if cell != 0 && h.cells[cell].value != Value.Undefined { return h.cells[cell].value.clone() }

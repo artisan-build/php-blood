@@ -108,6 +108,7 @@ if __name__ == '__main__':
                            'ReflectionClass_getProperty_001', 'ReflectionClass_getProperty_002',
                            'ReflectionClass_getProperty_003', 'ReflectionClass_getProperty_004',
                            'ReflectionProperty_getDeclaringClass_variation1', 'ReflectionProperty_getDefaultValue',
+                           'ReflectionProperty_setAccessible',
                            'ReflectionProperty_getMangledName_basic', 'ReflectionProperty_getMangledName_dynamic',
                            'ReflectionProperty_getMangledName_hooks', 'ReflectionProperty_getMangledName_inheritance',
                            'ReflectionProperty_getMangledName_instance', 'ReflectionProperty_getMangledName_override',
