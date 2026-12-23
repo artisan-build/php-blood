@@ -112,7 +112,7 @@ generators/auto_incrementing_keys generators/bug68775 generators/bug69989_1 gene
 generators/bug74157 generators/bug74840 generators/bug76946 generators/clone generators/dynamic_call generators/dynamic_properties
 generators/errors/count_error generators/errors/resume_running_generator_error_002 generators/fibonacci
 generators/finally/finally_ran_on_close generators/finally/return_return generators/finally/return_yield generators/finally/yield_return
-weakrefs/weakrefs_debug_dump
+weakrefs/weakrefs_002 weakrefs/weakrefs_debug_dump
 gc/bug78999 gc/gc_042 weakrefs/weakmap_weakness
 weakrefs/gh10043-006 weakrefs/gh10043-009 weakrefs/gh10043-010 weakrefs/gh10043-011
 weakrefs/gh10043-012 weakrefs/gh10043-014 weakrefs/gh10043-015 weakrefs/gh10043-016
@@ -350,6 +350,7 @@ readonly_props/array_append_initialization readonly_props/by_ref_foreach readonl
 readonly_props/magic_get_set readonly_props/promotion readonly_props/readonly_assign_no_sideeffect
 readonly_props/readonly_clone_error2 readonly_props/readonly_clone_error3 readonly_props/readonly_clone_error4
 readonly_props/readonly_clone_error5 readonly_props/readonly_clone_error7 readonly_props/readonly_modification
+readonly_props/serialization readonly_classes/readonly_class_unserialize_error
 readonly_props/readonly_trait_match readonly_props/unset readonly_props/variation readonly_props/variation_nested
 readonly_props/visibility_change readonly_classes/gh10377 readonly_classes/gh9285_success
 readonly_classes/readonly_class_dynamic_property readonly_classes/readonly_class_inheritance_success
@@ -621,6 +622,7 @@ if __name__ == '__main__':
         general_functions/var_export_bug66179 general_functions/var_export_bug71314
         serialize/counting_of_references serialize/__serialize_002 serialize/sleep_deref
         serialize/unserialize_allowed_classes_option_invalid_value
+        serialize/overwrite_untyped_ref serialize/typed_property_ref_overwrite serialize/typed_property_refs
         general_functions/print_r_array_circular general_functions/print_r_object_circular
         general_functions/print_r_bools general_functions/print_r_null
         strings/str_ireplace strings/str_replace_array_refs2

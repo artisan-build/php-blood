@@ -20,6 +20,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     audit(h)
 }
 
+test "restored object references retain types and release cycles" {
+    let code = compile_php("<?php class A{public int $$n=1;public $$alias;public $$self;} $$a=new A;$$a->alias=&$$a->n;$$a->self=$$a;$$b=unserialize(serialize($$a));$$b->alias=5;echo $$b->self->n;unset($$a,$$b);gc_collect_cycles();")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "decoded references survive overwritten array entries" {
     let code = compile_php("<?php $$a=unserialize('a:3:{i:0;a:1:{i:0;i:5;}i:0;N;i:1;R:3;}'); echo $$a[1]; $$b=unserialize('a:1:{i:0;R:1;}'); unset($$b); gc_collect_cycles();")?
     provide { Allocator, LibMath } {
