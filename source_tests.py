@@ -234,6 +234,8 @@ property_hooks/interface_get_only_readonly property_hooks/invalid_abstract
 property_hooks/gh19044-1 property_hooks/gh19044-2 property_hooks/gh19044-3 property_hooks/gh19044-4
 property_hooks/gh19044-5 property_hooks/gh19044-6 property_hooks/gh19044-8 asymmetric_visibility/gh19044
 property_hooks/final_prop_final_hook property_hooks/final_prop_promoted_5
+property_hooks/foreach_002 property_hooks/foreach_val_to_ref property_hooks/get_by_ref_virtual
+property_hooks/interface_get_by_ref_virtual property_hooks/interface_get_value_as_ref
 '''.split()
 
 

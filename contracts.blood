@@ -277,6 +277,14 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
     let missing: Vec<str> = []
     let names = ""
     let ancestors = bases(code, owner)
+    for slot in field_slots(code[at].words) {
+        let name = code[at].words[slot]
+        let hooks = resolve_hooks(code, owner, name)
+        if !hooks.virtual && hooks.read != 0 && hooks.write != 0 && code[hooks.read].words[2].ends_with("ref") {
+            out.fatal = "Fatal error: Get hook of backed property $owner::$name with set hook may not return by reference"
+            return
+        }
+    }
     for i in own {
         let w = code[i].words
         if w[0] != "hook_override" { continue }
@@ -298,7 +306,7 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
         }
         for i in class_members(code, base, code[base].target) {
             let w = code[i].words
-            if base != at && !from_trait && w[0] == "hook" && w[2] == "final" {
+            if base != at && !from_trait && w[0] == "hook" && w[2].starts_with("final") {
                 let full = "$owner${w[1][origin.len()..]}"
                 for j in own {
                     let child = code[j].words
@@ -344,7 +352,7 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
                     }
                     let hooks = resolve_hooks(code, owner, name)
                     let target = if w[2] == "get" { hooks.read } else { hooks.write }
-                    if target != 0 && w[4] == "ref" {
+                    if target != 0 && w[4] == "ref" && !code[target].words[2].ends_with("ref") {
                         out.fatal = "Fatal error: Declaration of ${signature(code[target].words)} must be compatible with & ${signature(w)}"
                         return
                     }

@@ -100,6 +100,34 @@ def parent_hooks():
         diagnostics(body, ('<?php '+body).encode(), 255)
 
 
+def reference_getters():
+    declarations = ['public $x {get {echo "G";return $this->y;}}',
+                    'public $x {&get {echo "G";return $this->y;}}',
+                    'public $x=3 {final &get {echo "G";return $this->x;}}',
+                    'public int $x {&get=> $this->y;}', 'public $x {&get=>42;}']
+    operations = ['$r=&$a->x;$r=7;', 'foreach($a as $k=>&$v){echo $k;$v=8;}',
+                  'foreach($a as $k=>$v){echo $k;$v=8;}', '$f=function(&$v){$v=9;};$f($a->x);',
+                  'var_dump(isset($a->x),empty($a->x));',
+                  'var_dump($a->x);$r=&$a->x;$r="oops";var_dump($a->x);']
+    for declaration, operation in product(declarations, operations):
+        diagnostics(f'{declaration} {operation}', f'''<?php
+            class A {{private $y="2"; {declaration} }} class B extends A {{}}
+            $a=new B;try {{{operation}}} catch(Throwable $e){{echo $e->getMessage();}}
+            var_dump($a);'''.encode())
+    compare_source('iterator resumes after getter adds a dynamic field', b'''<?php
+        class A extends stdClass { public $x=1 {&get {echo 'get';$this->y=4;return $this->x;}} }
+        $a=new A;foreach($a as $k=>&$v){echo $k;$v+=2;}unset($v);var_dump($a);''')
+    compare_source('virtual getter bypasses setter on alias writes', b'''<?php
+        class A {private $y; public $x {&get=>$this->y;set{$this->y=$value*2;}}}
+        $a=new A;$a->x=4;var_dump($a->x);$r=&$a->x;$r=5;var_dump($a->x);''')
+    for parent, source in [('', '$this->x'), ('public $x;', '$this->y')]:
+        diagnostics('backed reference getter with setter', f'''<?php
+            class P {{{parent}}}
+            class A extends P {{
+                public $x {{&get=>{source};set{{}}}}
+            }}'''.encode(), 255)
+
+
 def final_properties():
     for parent in ['final public $x;', 'public final $x {get=>1;}',
                    'function __construct(final $x){}', 'function __construct(private final $x){}',
@@ -542,6 +570,7 @@ if __name__ == '__main__':
     hook_contracts()
     protected_prototypes()
     final_properties()
+    reference_getters()
     intersections()
     composition()
     dispatch()

@@ -39,34 +39,46 @@ priv fn write_slot(mut h: Heap, name: str, move v: Value, mut out: Output) {
     store_cell(mut h, c, move v, mut out)
 }
 
-priv fn advance_iterator(mut h: Heap, words: Vec<str>, mut out: Output) -> bool {
+priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let words = code[pc].words
+    let done = code[pc].target
     let root = h.vars[variable(words[1])]
     let cursor = h.vars[variable(words[2])]
-    let .Int(n) = h.cells[cursor].value else { assert false; return false }
+    let .Int(n) = h.cells[cursor].value else { assert false; return done }
     let by_ref = words[0] == "next_ref"
     let id = if h.cells[root].value is .Object(obj) {
-        if h.tables[obj].closure is .Some(_) { return false }
+        if h.tables[obj].closure is .Some(_) { return done }
         if inherits(h.tables[obj], "Traversable") || inherits(h.tables[obj], "Iterator") || inherits(h.tables[obj], "IteratorAggregate") {
             out.unsupported = true
-            return false
+            return done
         }
         h.tables[obj].materialized = true
         obj
     } else if h.cells[root].value is .Array(src) {
         if by_ref { writable(mut h, root) } else { src }
-    } else { out.unsupported = true; return false }
+    } else { out.unsupported = true; return done }
     for i in n.to_u64()..h.tables[id].entries.len() {
         let c = h.tables[id].entries[i].cell
         if c == 0 { continue }
         let key = if h.tables[id].handle != 0 {
-            if h.cells[c].value == Value.Undefined { continue }
             let field = h.tables[id].fields[i]
+            let getter = field.hooks.read
+            if getter == 0 && h.cells[c].value == Value.Undefined { continue }
             if field.access == "private" && scope_of(h) != field.owner { continue }
             if field.access == "protected" && !protected_access(h, id, field.name) { continue }
             if !h.frames.is_empty() && field_index(h, id, field.name, mut out) != i { continue }
+            if by_ref && (getter != 0 || field.hooks.write != 0) && (getter == 0 || !code[getter].words[2].ends_with("ref")) {
+                out.fatal = "Error: Cannot create reference to property ${h.tables[id].lineage[0]}::$$${field.name}"
+                return done
+            }
+            if getter != 0 {
+                let owner = h.tables[id].lineage[0].clone()
+                assign(mut h, cursor, .Int(i.to_i64()+1))
+                return hook_frame(mut h, code, pc, getter, .Object(id), owner, .Accessor(i), [], mut out)
+            }
             if by_ref && field.locked {
                 out.fatal = "Error: Cannot acquire reference to readonly property ${display_class(field.owner)}::$$${field.name}"
-                return false
+                return done
             }
             Value.Binary(std.bytes.of_str(field.name))
         } else { h.tables[id].entries[i].key.clone() }
@@ -76,9 +88,9 @@ priv fn advance_iterator(mut h: Heap, words: Vec<str>, mut out: Output) -> bool 
             write_slot(mut h, words[4], move v, mut out)
         }
         if !words[3].is_empty() { write_slot(mut h, words[3], move key, mut out) }
-        return true
+        return pc+1
     }
-    false
+    done
 }
 
 priv fn named_index(header: Vec<str>, key: Value) -> u64 {
@@ -327,7 +339,21 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
             out.fatal = "TypeError: ${header[1]}(): Return value must be of type $hint, $got returned"
             return caller
         }
-        create(mut h, move result_value)
+        if header[0] == "hook" && header[2].ends_with("ref") && !src.is_empty() {
+            if src.starts_with("@") && !src.contains("/") && !h.cells[h.vars[variable(src)]].reference {
+                diagnose(mut out, "Notice: Only variable references should be returned by reference")
+            }
+            let cell = reference_cell(mut h, src, mut out)
+            if cell == 0 { return caller }
+            if result_value != value { store_cell(mut h, cell, result_value.clone(), mut out) }
+            if !out.fatal.is_empty() { release(mut h, cell); return caller }
+            if caller < code.len() && (code[caller].words[0] == "ref" || code[caller].words[0] == "dynamic_arg" || code[caller].words[0] == "next_ref") {
+                cell
+            } else {
+                release(mut h, cell)
+                create(mut h, move result_value)
+            }
+        } else { create(mut h, move result_value) }
     }
     let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
     if frame.resume is .Debug {
@@ -403,6 +429,32 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     }
     let op = code[caller].words[0]
     if op == "copy" || op == "unset" || frame.resume is .Debug { release(mut h, result); return caller+1 }
+    if op == "next" || op == "next_ref" {
+        let w = code[caller].words
+        if op == "next_ref" { bind(mut h, .Var(variable(w[4])), result) }
+        else {
+            let value = h.cells[result].value.clone()
+            write_slot(mut h, w[4], move value, mut out)
+        }
+        if !w[3].is_empty() {
+            let name = code[frame.target].words[1].split("::")[1][1..].clone()
+            write_slot(mut h, w[3], .Binary(std.bytes.of_str(name)), mut out)
+        }
+        release(mut h, result)
+        return caller+1
+    }
+    if (op == "ref" || op == "dynamic_arg") && frame.resume is .Accessor(_) {
+        out.line = frame.line
+        if !h.cells[result].reference && !(h.cells[result].value is .Object(_)) {
+            let field = code[frame.target].words[1].split("::")[1].clone()
+            out.fatal = "Error: Indirect modification of ${frame.called}::$field is not allowed"
+        } else if destination(mut h, code[caller].words[1], .Bind, mut out) is .Some(dst) {
+            h.cells[result].reference = true
+            bind_reference(mut h, dst, result, mut out)
+        }
+        release(mut h, result)
+        return caller+1
+    }
     if op == "isset" {
         // empty() consumes the getter result directly, without a second fetch.
         let getter = code[frame.target].words[0] == "hook"
@@ -685,12 +737,14 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 write_slot(mut h, ins.words[1], move v, mut out)
             }
         }
-        else if op == "fetch" && next < code.len() && code[next].words[0] == "leave" && code[next].words[1] == ins.words[2] && !h.frames.is_empty() && code[h.frames[h.frames.len()-1].target].words[2] == "ref" {
+        else if op == "ref" && ins.words[2].contains("/.") {
+            next = property_reference(mut h, code, pc, ins.words[1], ins.words[2], mut out)
+        }
+        else if op == "fetch" && next < code.len() && code[next].words[0] == "leave" && code[next].words[1] == ins.words[2] && !h.frames.is_empty() && code[h.frames[h.frames.len()-1].target].words[2].ends_with("ref") {
             execute(mut h, ["ref", ins.words[2].clone(), "${ins.words[1]}/.${ins.words[3]}"], mut out)
         }
         else if op == "fetch" && next < code.len() && code[next].words[0] == "dynamic_arg" && code[next].words[2] == ins.words[2] && dynamic_reference(h, code, code[next]) {
-            execute(mut h, ["ref", code[next].words[1].clone(), "${ins.words[1]}/.${ins.words[3]}"], mut out)
-            next += 1
+            next = property_reference(mut h, code, next, code[next].words[1], "${ins.words[1]}/.${ins.words[3]}", mut out)
         }
         else if op == "parent_hook" { next = call_parent_hook(mut h, code, pc, mut out) }
         else if op == "fetch" || op == "isset" || ((op == "copy" || op == "unset") && ins.words[1].contains("/.")) {
@@ -762,7 +816,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let v = read_value(h, ins.words[1], mut out)
             if boolean(h, v, mut out) == (op == "when") { next = ins.target }
         } else if op == "next" || op == "next_ref" {
-            if !advance_iterator(mut h, ins.words, mut out) { next = ins.target }
+            next = advance_iterator(mut h, code, pc, mut out)
         } else if op == "count" {
             let .Array(id) = read_value(h, ins.words[2], mut out) else { out.unsupported = true; break }
             let count = live_count(h.tables[id])
