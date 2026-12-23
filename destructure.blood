@@ -44,6 +44,7 @@ priv fn targets(mut p: Parser, prefix: str, mut items: Vec<Target>) -> bool fail
                 else { reject_globals_write(mut p, line) }
             }
             let path = path_of(mut p)?
+            reject_nullsafe(mut p, line, path, "Assignments can only happen to writable values")?
             if path == "this" { fail std.Malformed { at: line } }
             if reference { references = true }
             items.push(Target { path: move path, suffix: move suffix, reference })
@@ -73,6 +74,9 @@ priv fn unpack_expr(mut p: Parser) -> str fails { std.Malformed } {
     let refs = targets(mut p, "", mut items)?
     expect(mut p, "=")?
     let rhs = assignment_expr(mut p)?
+    if refs && nullsafe_result(p.code, p.code.len(), rhs) {
+        emit(mut p, line, ["declaration_error", "Cannot take reference of a nullsafe chain"])
+    }
     let src = temporary(mut p)
     // Snapshot before writing any target, even when the first target aliases
     // the entire RHS. Reference targets instead need the original storage.

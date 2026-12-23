@@ -374,7 +374,8 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
         let captured = temporary(mut p)
         if (call[0] == "callable" && call[1] != "call_user_func") || call[0] == "invoke" || call[0] == "construct" {
             let target = call.len()-4
-            let words: Vec<str> = ["dynamic_arg", captured.clone(), move arg, call[3].clone()]
+            let op = if nullsafe_result(p.code, p.code.len(), arg) { "dynamic_value" } else { "dynamic_arg" }
+            let words: Vec<str> = [move op, captured.clone(), move arg, call[3].clone()]
             if call[0] != "callable" { words.push(call[1].clone()); words.push(call[0].clone()) }
             p.code.push(Instruction { words: move words, line, target })
         } else if call[0] == "call" {
@@ -411,6 +412,25 @@ priv fn fetch_fields(mut p: Parser, line: u64, move path: str, update: bool) -> 
         src = move dst
     }
     src
+}
+
+// Only the result of the chain is non-referenceable. An argument inside a
+// call or a computed index may have a nullsafe chain of its own.
+priv fn nullsafe_result(code: Vec<Instruction>, end: u64, path: str) -> bool {
+    if !path.starts_with("@") { return false }
+    let i = end
+    while i > 0 {
+        i -= 1
+        if code[i].words[0] == "skip_null" && code[i].target == end && code[i].words[2] == path { return true }
+        if code[i].words[0] == "function" || code[i].words[0] == "cleanup" { break }
+    }
+    false
+}
+
+priv fn reject_nullsafe(mut p: Parser, line: u64, path: str, message: str) fails { std.Malformed } {
+    if peek(p) != "?->" { return }
+    emit(mut p, line, ["declaration_error", message.clone()])
+    let _ = members(mut p, path.clone())?
 }
 
 priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
@@ -454,6 +474,10 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
                 tmp
             }
             path = temporary(mut p)
+            if !qualified && peek(p) != "(" {
+                emit(mut p, line, ["fetch", move receiver, path.clone(), ":$slot"])
+                continue
+            }
             emit(mut p, line, ["first", if qualified { "::$slot" } else { ":$slot" }, path.clone(), move receiver])
             if peek(p) != "(" { fail std.Malformed { at: line } }
             continue
@@ -466,6 +490,14 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
         path = temporary(mut p)
         let invoke = direct || std.text.eq_ignore_ascii_case(name, "__invoke")
         arguments(mut p, line, [if invoke { "callable" } else { "invoke" }, if invoke { "__invoke" } else { move name }, path.clone(), move receiver])?
+    }
+    if !skips.is_empty() && (peek(p) == "=" || peek(p) == "??=" || compound_operator(peek(p)) || peek(p) == "++" || peek(p) == "--") {
+        emit(mut p, first, ["declaration_error", "Can't use nullsafe operator in write context"])
+        let op = take_token(mut p)?
+        if op != "++" && op != "--" {
+            let _ = accept(mut p, "&")
+            let _ = assignment_expr(mut p)?
+        }
     }
     for index in skips {
         p.code[index].words[2] = path.clone()

@@ -144,6 +144,17 @@ priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { s
         return
     }
     let path = path_of(mut p)?
+    while peek(p) == "?->" || peek(p) == "->" {
+        if p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "(" {
+            if !empty { fail std.Malformed { at: line } }
+            path = members(mut p, move path)?
+            break
+        }
+        p.cursor += 1
+        let field = identifier(mut p)?
+        let receiver = quiet_read(mut p, line, move path)
+        path = "$receiver/.$field"
+    }
     test_path(mut p, line, dst, empty, move path)?
 }
 
@@ -238,6 +249,9 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
                 value = assignment_expr(mut p)?
             }
         }
+        if p.returns_ref && nullsafe_result(p.code, p.code.len(), value) {
+            emit(mut p, line, ["declaration_error", "Cannot take reference of a nullsafe chain"])
+        }
         emit(mut p, line, ["yield", dst.clone(), move key, move value])
         return dst
     }
@@ -297,6 +311,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
             return symbol_expr(mut p, line, move key, global, move op)?
         }
         let path = path_of(mut p)?
+        reject_nullsafe(mut p, line, path, "Can't use nullsafe operator in write context")?
         return increment(mut p, line, path, op, false)
     }
     if static_access(p) { return static_expression(mut p, line, "")? }
