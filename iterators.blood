@@ -1,5 +1,33 @@
 namespace php_blood
 
+// Arrays may pass their original cells by reference. Traversables instead
+// send each item by value, checking its key before calling next() again.
+priv fn unpack_arguments(mut p: Parser, line: u64, move words: Vec<str>, fixed: u64) {
+    let root = temporary(mut p)
+    let cursor = temporary(mut p)
+    let key = temporary(mut p)
+    let item = temporary(mut p)
+    let start = p.code.len()
+    let source = words[2].clone()
+    emit(mut p, line, ["arg_source", root.clone(), source.clone()])
+    emit(mut p, line, ["set", cursor.clone(), "i0"])
+    let step = p.code.len()
+    emit(mut p, line, ["next", root.clone(), move cursor, key.clone(), item.clone()])
+    let send = words.clone()
+    send[0] = "iterator_arg"
+    send[2] = item.clone()
+    send[5] = key.clone()
+    p.code.push(Instruction { words: move send, line, target: fixed })
+    emit(mut p, line, ["unset", move item])
+    emit(mut p, line, ["unset", move key])
+    jump(mut p, step)
+    patch_here(mut p, start)
+    p.code.push(Instruction { words: move words, line, target: fixed })
+    patch_here(mut p, step)
+    emit(mut p, line, ["unset", move root])
+    if source.starts_with("@") { emit(mut p, line, ["unset", move source]) }
+}
+
 priv fn consume_iterator(mut p: Parser, line: u64, dst: str) fails { std.Malformed } {
     let op = take_token(mut p)?
     let count = op == "iterator_count"

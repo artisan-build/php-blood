@@ -394,10 +394,28 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
     cleanup(mut p, base, line)
 }
 
+priv fn dump_header() -> Vec<str> {
+    ["function", "var_dump", "copy", "void", "$$value", "", "mixed", "$$values", "...", "mixed"]
+}
+
 priv fn dump_arguments(mut p: Parser, line: u64) fails { std.Malformed } {
     expect(mut p, "(")?
     let args: Vec<str> = []
+    let spread = ""
     loop {
+        if accept(mut p, "...") {
+            if spread.is_empty() {
+                spread = temporary(mut p)
+                emit(mut p, line, ["array", spread.clone()])
+            }
+            let input = expression(mut p)?
+            let saved = temporary(mut p)
+            emit(mut p, line, ["copy", saved.clone(), move input])
+            unpack_arguments(mut p, line, ["spread_args", spread.clone(), move saved, "dump", "var_dump", ""], args.len())
+            if !accept(mut p, ",") || peek(p) == ")" { break }
+            continue
+        }
+        if !spread.is_empty() { fail std.Malformed { at: line } }
         let path = expression(mut p)?
         let more = accept(mut p, ",")
         if !more && !path.contains("/") { args.push(move path); break }
@@ -407,7 +425,22 @@ priv fn dump_arguments(mut p: Parser, line: u64) fails { std.Malformed } {
         if !more || peek(p) == ")" { break }
     }
     expect(mut p, ")")?
+    if !spread.is_empty() {
+        let check: Vec<str> = ["check_dump", spread.clone()]
+        for arg in args { check.push(arg.clone()) }
+        p.code.push(Instruction { words: move check, line, target: args.len() })
+    }
     for arg in args { emit(mut p, line, ["dump", arg.clone()]) }
+    if !spread.is_empty() {
+        let cursor = temporary(mut p)
+        let item = temporary(mut p)
+        emit(mut p, line, ["set", cursor.clone(), "i0"])
+        let step = p.code.len()
+        emit(mut p, line, ["next", move spread, move cursor, "", item.clone()])
+        emit(mut p, line, ["dump", move item])
+        jump(mut p, step)
+        patch_here(mut p, step)
+    }
 }
 
 priv fn cleanup(mut p: Parser, base: u64, line: u64) {

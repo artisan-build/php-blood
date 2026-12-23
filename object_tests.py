@@ -558,6 +558,16 @@ def iterators():
     compare_source('iterator_count skips both key and current', iterator + b'''
         $i=new I;echo iterator_count($i);echo count(iterator_to_array($i,preserve_keys:false));''',
         b'RVNVNV2RVCNVCNV2')
+    compare_source('unpacking reads the value before the argument name', iterator + b'''
+        class A {function run($k1,$k0){echo $k1,$k0;}}(new A)->run(...new I);''', b'RVCKNVCKNV43')
+    diagnostics('traversable reference warnings use parameter positions', b'''<?php
+        function g(){yield 'b'=>2;yield 'a'=>1;yield 'x'=>3;yield 'y'=>4;}
+        function f(&$a,&$b,&...$tail){var_dump($a,$b,$tail);}f(...g());''')
+    diagnostics('reference variadic with positional and named items', b'''<?php
+        function g(){yield 1;yield 2;yield 'x'=>3;yield 'y'=>4;}
+        function f(&...$args){var_dump($args);}f(...g());''')
+    for body in ['var_dump(...[]);', 'var_dump(3,...[1,"a"=>2]);']:
+        diagnostics(body, ('<?php '+body).encode(), 255)
     compare_source('numeric string keys collide when collected but append when spread', iterator + b'''
         class N extends I{function key():mixed{return "3";}}
         $i=new N;var_dump(iterator_to_array($i),[8,...$i]);

@@ -40,6 +40,13 @@ priv fn builtin_error(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, sta
         if i > start { args.push_str(", ") }
         args.push_str(trace_value(h, value))
     }
+    if w[0] == "check_dump" && h.cells[h.vars[variable(w[1])]].value is .Array(spread) {
+        for entry in h.tables[spread].entries {
+            if args.len() != 0 { args.push_str(", ") }
+            if entry.key is .Binary(_) { args.push_str("${binary_text(entry.key)}: ") }
+            args.push_str(trace_value(h, h.cells[entry.cell].value))
+        }
+    }
     let trace = "#0 Standard input code(${out.line}): $op(${args.to_str() ?? ""})\n${numbered_trace(h, code, 1)}"
     engine_error(mut h, code, mut out)
     if h.cells[h.raised].value is .Object(id) { set_detail(mut h, id, 5, .Binary(std.bytes.of_str(trace))) }
