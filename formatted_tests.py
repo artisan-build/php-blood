@@ -5,7 +5,7 @@ from collections import Counter
 from pathlib import Path
 import re
 
-from harness import FLAGS, PHP, run
+from harness import FLAGS, PHP, fixture_parts, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 TOKENS = {
@@ -16,10 +16,10 @@ TOKENS = {
 
 
 def formatted_parts(path):
-    data = path.read_bytes()
-    if re.findall(rb'^--[_A-Z]+--', data, re.M) != [b'--TEST--', b'--FILE--', b'--EXPECTF--']:
+    parts = fixture_parts(path, b'EXPECTF')
+    if parts is None:
         return None
-    source, expected = data.split(b'--FILE--\n', 1)[1].split(b'--EXPECTF--\n', 1)
+    source, expected = parts
     if re.search(rb'%[raA]', expected):
         return None  # Raw PCRE and arbitrary multiline matches are outside this subset.
     return source, expected
