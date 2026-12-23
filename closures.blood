@@ -4,11 +4,11 @@ namespace php_blood
 // so closures participate in the same lifetime checks as arrays and objects.
 priv struct Binding {
     target: u64, receiver: Value, scope: str, called: str, builtin: str, magic: str,
-    literal: bool, unbound: bool, refs: Vec<bool>
+    literal: bool, unbound: bool, uses_this: bool, refs: Vec<bool>
 }
 
 priv fn binding(target: u64) -> Binding {
-    Binding { target, receiver: .Null, scope: "", called: "", builtin: "", magic: "", literal: false, unbound: false, refs: [] }
+    Binding { target, receiver: .Null, scope: "", called: "", builtin: "", magic: "", literal: false, unbound: false, uses_this: false, refs: [] }
 }
 
 priv fn closure_object(mut h: Heap, move b: Binding) -> Value {
@@ -28,19 +28,24 @@ priv fn capture(mut h: Heap, ins: Instruction, mut out: Output) -> Value {
     let b = binding(ins.target)
     b.literal = true
     b.unbound = w[2] == "static"
+    b.uses_this = w[2] == "this"
     if !h.frames.is_empty() {
         b.scope = scope_of(h)
         b.called = h.frames[h.frames.len()-1].called.clone()
         if !b.unbound && h.vars[26] != 0 { b.receiver = h.cells[h.vars[26]].value.clone() }
     }
-    for j in 0..(w.len()-3)/3 { b.refs.push(w[4+j*3] == "ref") }
+    for j in 0..(w.len()-3)/4 { b.refs.push(w[4+j*4] == "ref") }
     let .Object(id) = closure_object(mut h, move b) else { assert false; return .Null }
-    for j in 0..(w.len()-3)/3 {
-        let i = 3+j*3
+    for j in 0..(w.len()-3)/4 {
+        let i = 3+j*4
         let slot = variable(w[i])
         let c = h.vars[slot]
         let name = w[i+2]
-        if c == 0 && w[i+1] == "copy" { diagnose(mut out, "Warning: Undefined variable $name") }
+        if c == 0 && w[i+1] == "copy" {
+            out.line = std.num.parse_u64(w[i+3]) ?? ins.line
+            diagnose(mut out, "Warning: Undefined variable $name")
+            out.line = ins.line
+        }
         let field = Field { name: name.clone(), access: "private", owner: "Closure", hint: "", locked: false, setter: "", hooks: no_hooks() }
         if w[i+1] == "ref" {
             if c == 0 { c = create(mut h, .Null); h.vars[slot] = c }
@@ -309,11 +314,21 @@ priv fn rebind(h: Heap, code: Vec<Instruction>, mut b: Binding, receiver: Value,
         b.called = move owner
     } else if receiver != Value.Null { out.unsupported = true; return false }
     else if !b.literal && b.receiver != Value.Null { warning = "Cannot unbind $$this of method" }
+    else if b.uses_this && b.receiver != Value.Null { warning = "Cannot unbind $$this of closure using $$this" }
     let original = b.scope.clone()
     if scope is .Object(id) { b.scope = h.tables[id].lineage[0].clone() }
     else if scope == Value.Null { b.scope = "" }
-    else if scope is .Binary(_) && binary_text(scope) != "static" { b.scope = binary_text(scope) }
-    if warning.is_empty() && std.text.eq_ignore_ascii_case(b.scope, "stdClass") { warning = "Cannot bind closure to scope of internal class stdClass" }
+    else if scope is .Binary(_) && binary_text(scope) != "static" {
+        let raw = binary_text(scope)
+        let name = unalias(h, if raw.starts_with("\\") { raw[1..].clone() } else { raw.clone() })
+        let at = class_at(code, name)
+        b.scope = if at < code.len() { code[at].words[1].clone() } else { internal_type(name) }
+        if b.scope.is_empty() {
+            diagnose(mut out, "Warning: Class \"$raw\" not found")
+            return false
+        }
+    }
+    if warning.is_empty() && b.scope != original && !internal_type(b.scope).is_empty() { warning = "Cannot bind closure to scope of internal class ${b.scope}" }
     if warning.is_empty() && !b.literal && b.scope != original {
         let kind = if original.is_empty() { "function" } else { "method" }
         warning = "Cannot rebind scope of closure created from $kind"
@@ -323,6 +338,7 @@ priv fn rebind(h: Heap, code: Vec<Instruction>, mut b: Binding, receiver: Value,
         return false
     }
     if receiver == Value.Null { b.called = b.scope.clone() }
+    else if b.scope.is_empty() { b.scope = "Closure" }
     b.receiver = receiver.clone()
     true
 }
@@ -346,6 +362,22 @@ priv fn bind_closure(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: 
     let start: u64 = if b.receiver == Value.Null { 0 } else { 1 }
     let receiver = read_value(h, w[i+1], mut out)
     let scope = if w.len() == i+3 { read_value(h, w[i+2], mut out) } else { Value.Undefined }
+    let method = if i == 4 { "bind" } else { "bindTo" }
+    if receiver != Value.Null && !(receiver is .Object(_)) {
+        out.fatal = "TypeError: Closure::$method(): Argument #${i-2} ($$newThis) must be of type ?object, ${type_name(receiver)} given"
+    } else if scope is .Array(_) || (h.strict && scope != Value.Undefined && scope != Value.Null && !(scope is .Binary(_)) && !(scope is .Object(_))) {
+        out.fatal = "TypeError: Closure::$method(): Argument #${i-1} ($$newScope) must be of type object|string|null, ${type_name(scope)} given"
+    }
+    if !out.fatal.is_empty() {
+        let args = allocate(mut h)
+        for j in 4..w.len() {
+            let cell = create(mut h, h.cells[h.vars[variable(w[j])]].value.clone())
+            append_dense(mut h, args, cell)
+        }
+        internal_exception(mut h, code, method, "Closure", if i == 4 { 0 } else { h.vars[variable(w[3])] }, args, mut out)
+        return .Null
+    }
+    if scope is .Int(_) || scope is .Bool(_) || scope is .Double(_) { scope = convert(mut h, scope, "string", mut out) }
     if !rebind(h, code, mut b, receiver, scope, mut out) { return .Null }
     let end = h.tables[src].entries.len()
     let captures = start+b.refs.len()

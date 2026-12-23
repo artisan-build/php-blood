@@ -6,7 +6,7 @@ priv struct Token { text: str, line: u64 }
 priv struct Instruction { words: Vec<str>, line: u64, target: u64 }
 priv struct Parser {
     scope: NameScope,
-    yielding: bool, returns_ref: bool,
+    yielding: bool, returns_ref: bool, uses_this: bool,
     tokens: Vec<Token>, cursor: u64, names: Vec<str>, code: Vec<Instruction>,
     temps: u64, loops: Vec<u64>, context: str, anonymous: u64, static_names: Vec<str>
 }
@@ -195,7 +195,7 @@ priv fn name_of(mut p: Parser) -> str fails { std.Malformed } {
 }
 
 priv fn slot_for(mut p: Parser, move token: str) -> str fails { std.Malformed } {
-    if token == "$$this" { return "this" }
+    if token == "$$this" { p.uses_this = true; return "this" }
     if token.len() < 2 || token.byte(0) != 36 || std.text.is_ascii_digit(token.byte(1)) {
         fail std.Malformed { at: row(p) }
     }
@@ -663,7 +663,7 @@ priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
     let errors: Vec<Instruction> = []
     let tokens = lex(source, mut errors)?
     if !errors.is_empty() { return errors }
-    let p = Parser { scope: name_scope(""), yielding: false, returns_ref: false, tokens: move tokens, cursor: 0, names: [], code: [], temps: 0, loops: [], context: "Standard input code", anonymous: 0, static_names: [] }
+    let p = Parser { scope: name_scope(""), yielding: false, returns_ref: false, uses_this: false, tokens: move tokens, cursor: 0, names: [], code: [], temps: 0, loops: [], context: "Standard input code", anonymous: 0, static_names: [] }
     let bracketed = false
     let inside = false
     let plain = false

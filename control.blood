@@ -574,14 +574,37 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     }
     let params = p.names.len()
     let refs: Vec<bool> = []
+    let capture_lines: Vec<u64> = []
     if access == "function" && accept(mut p, "use") {
         expect(mut p, "(")?
+        let names: Vec<str> = []
+        let auto_globals: Vec<str> = ["$$GLOBALS", "$$_SERVER", "$$_GET", "$$_POST", "$$_FILES", "$$_COOKIE", "$$_REQUEST", "$$_ENV"]
+        let previous = line
+        let conflict = ""
+        let conflict_line = if locations.len() == 1 { line } else { std.num.parse_u64(locations[locations.len()-1]) ?? line }
         while !accept(mut p, ")") {
-            refs.push(accept(mut p, "&"))
+            let reference = accept(mut p, "&")
+            let at = row(p)
+            let name = peek(p).to_owned()
             let slot = name_of(mut p)?
-            if variable(slot)+1 != params+refs.len() || slot == "this" { fail std.Malformed { at: line } }
+            if slot == "this" { emit(mut p, previous, ["declaration_error", "Cannot use $$this as lexical variable"]) }
+            else if auto_globals.contains(name) { emit(mut p, previous, ["declaration_error", "Cannot use auto-global as lexical variable"]) }
+            else if names.contains(name) { emit(mut p, previous, ["declaration_error", "Cannot use variable $name twice"]) }
+            else if variable(slot) < params {
+                if conflict.is_empty() {
+                    conflict = name.clone()
+                    if !names.is_empty() { conflict_line = previous }
+                }
+            } else {
+                refs.push(reference)
+                capture_lines.push(at)
+            }
+            names.push(move name)
+            previous = at
             if !accept(mut p, ",") { expect(mut p, ")")?; break }
         }
+        // PHP checks the whole use list before looking for parameter collisions.
+        if !conflict.is_empty() { emit(mut p, conflict_line, ["declaration_error", "Cannot use lexical variable $conflict as a parameter name"]) }
     }
     if accept(mut p, ":") {
         header[3] = type_hint(mut p, class_index, line)?
@@ -610,6 +633,8 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     }
     let outer_yield = p.yielding
     let outer_ref = p.returns_ref
+    let outer_this = p.uses_this
+    p.uses_this = false
     p.returns_ref = by_ref
     p.yielding = false
     let outer_statics = std.mem.take(mut p.static_names)
@@ -648,16 +673,18 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     let inner = std.mem.take(mut p.names)
     p.names = move globals
     if lambda {
-        let words: Vec<str> = ["capture", "", ""]
+        let words: Vec<str> = ["capture", "", if p.uses_this { "this" } else { "" }]
         for i in 0..refs.len() {
             let name = inner[params+i].clone()
             let outer = slot_for(mut p, name.clone())?
             words.push(move outer)
             words.push(if refs[i] { "ref" } else if access == "fn" { "implicit" } else { "copy" })
             words.push(move name)
+            words.push(if access == "fn" { "" } else { "${capture_lines[i]}" })
         }
         p.code.push(Instruction { words: move words, line, target: start })
     }
+    p.uses_this = outer_this
 }
 
 priv fn variadic(header: Vec<str>) -> bool {

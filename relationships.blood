@@ -62,15 +62,24 @@ priv fn class_alias(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
     true
 }
 
+priv fn internal_type(name: str) -> str {
+    let types: Vec<str> = ["__PHP_Incomplete_Class", "stdClass", "Generator", "Closure", "WeakReference", "WeakMap",
+        "ArrayIterator", "ArrayObject", "SensitiveParameterValue", "SensitiveParameter", "Throwable", "Stringable",
+        "UnitEnum", "BackedEnum", "SeekableIterator", "Serializable", "Iterator", "IteratorAggregate", "Countable",
+        "Traversable", "SplObserver", "SplSubject", "ArrayAccess"]
+    for t in types { if std.text.eq_ignore_ascii_case(t, name) { return t.clone() } }
+    exception_type(name)
+}
+
 priv fn class_kind(code: Vec<Instruction>, name: str) -> str {
     let at = class_at(code, name)
     if at < code.len() { return code[at].words[3].clone() }
-    if !exception_type(name).is_empty() { return "class" }
-    if collection_interface(name) { return "interface" }
-    match std.text.ascii_lower_str(name) {
-        "__php_incomplete_class" | "stdclass" | "generator" | "closure" | "weakreference" | "weakmap" | "arrayiterator" | "arrayobject" | "sensitiveparametervalue" | "sensitiveparameter" => "class",
-        "throwable" | "stringable" | "unitenum" | "backedenum" | "seekableiterator" | "arrayaccess" | "serializable" => "interface",
-        _ => "",
+    let canonical = internal_type(name)
+    if canonical.is_empty() { return "" }
+    if collection_interface(canonical) { return "interface" }
+    match canonical {
+        "Throwable" | "Stringable" | "UnitEnum" | "BackedEnum" | "SeekableIterator" | "Serializable" => "interface",
+        _ => "class",
     }
 }
 
