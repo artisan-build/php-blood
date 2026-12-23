@@ -19,7 +19,7 @@ priv fn signature_metadata(mut h: Heap, code: Vec<Instruction>, target: u64, own
         "getreturntype" => type_reflector(mut h, code, owner, w[3]),
         "getnumberofparameters" => .Int(((w.len()-4)/3).to_i64()),
         "getnumberofrequiredparameters" => .Int(required_parameters(w).to_i64()),
-        "getparameters" => reflected_parameters(mut h, w, target, 0),
+        "getparameters" => reflected_parameters(mut h, w, target, 0, false),
         _ => { out.unsupported = true; .Null },
     }
 }
@@ -78,7 +78,7 @@ priv fn function_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: 
     let target = b.target
     if !b.magic.is_empty() {
         match method {
-            "getparameters" => return reflected_parameters(mut h, trampoline_signature(b.opaque_magic), target, cell),
+            "getparameters" => return reflected_parameters(mut h, trampoline_signature(b.opaque_magic), target, cell, false),
             "getnumberofparameters" => return .Int(if b.opaque_magic { 0 } else { 1 }), "getnumberofrequiredparameters" => return .Int(0),
             "isinternal" => return .Bool(true), "isvariadic" => return .Bool(!b.opaque_magic),
             "isuserdefined" | "getfilename" | "getstartline" | "getendline" | "hasreturntype" | "isgenerator" | "returnsreference" => return .Bool(false),
@@ -98,7 +98,7 @@ priv fn function_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: 
         "isclosure" => .Bool(cell != 0), "isanonymous" => .Bool(b.literal),
         "getparameters" => {
             if target == code.len() { out.unsupported = true; return .Null }
-            reflected_parameters(mut h, code[target].words, target, cell)
+            reflected_parameters(mut h, code[target].words, target, cell, false)
         },
         "isstatic" => .Bool(b.unbound || (target < code.len() && code[target].words[0] == "static_method")),
         "getclosure" => {
