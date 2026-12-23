@@ -31,6 +31,17 @@ test "early returns release suspended frames and live iterators" {
     }
 }
 
+test "variadic aliases and argument snapshots release their roots" {
+    let code = compile_php("<?php class A { static function bump(int &...$$v) { ++$$v[1]; return func_get_args(); } } $$n = '4'; $$args = A::bump($$n, $$n); echo $$args[0];")?
+    provide { Allocator } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "conditional declarations and extra arguments stay request local" {
     let code = compile_php("<?php function install() { function f($$x) { $$args = func_get_args(); return $$args[1][0]; } } if (!function_exists('f')) install(); echo f(1, [5]);")?
     provide { Allocator } {

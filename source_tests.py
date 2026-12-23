@@ -105,6 +105,9 @@ constants/final_constants/final_const9 constants/selfParent_001 constants/selfPa
 switch/bug29944 function_exists_basic func_get_arg_invalid func_get_args
 indirect_function_call/indirect_method_call_001 indirect_function_call/indirect_method_call_003
 call_user_functions/bug43426 call_user_functions/call_user_func_closure_from_static_method
+variadic/basic variadic/bug67938 variadic/by_ref variadic/closure_invoke variadic/optional_params
+variadic/removing_parameter_error variadic/variadic_implements_non_variadic
+exceptions/exception_getters_with_ref_props traits/no_static_arg_binding
 '''.split()
 
 
@@ -179,6 +182,25 @@ def check_arguments():
     print(f'{number} argument inspections passed')
 
 
+def check_variadics():
+    calls = ['probe', '$f', '$s', 'A::probe', '$a->probe', '$method']
+    for number, (call, ref, args) in enumerate(product(calls, ['', '&'], ['', ',$x', ',$x,$y', ',$x,$x']), 1):
+        body = f'''($first, int {ref}...$rest) {{
+            ++$first;
+            if (count($rest)) ++$rest[0];
+            $rest[] = 99;
+            var_dump($rest, func_get_args(), func_num_args());
+        }}'''
+        source = f'''<?php
+            function probe{body}
+            class A {{ static function probe{body} }}
+            $a = new A; $f = function {body}; $s = 'probe'; $method = A::probe(...);
+            $x='3'; $y='8'; {call}(1{args}); var_dump($x, $y);'''.encode()
+        if error := mismatch(f'variadic-{number}', source):
+            raise SystemExit(f'{error}\n{source}')
+    print(f'{number} variadic comparisons passed')
+
+
 def fixture_parts(path):
     fixture = path.read_bytes()
     sections = [line for line in fixture.splitlines() if line.startswith(b'--') and line.endswith(b'--')]
@@ -221,6 +243,7 @@ if __name__ == '__main__':
     group.add_argument('--survey-unpack', dest='survey', action='store_const', const='array_unpack')
     group.add_argument('--survey-constants', dest='survey', action='store_const', const='constants')
     group.add_argument('--survey-indirect', dest='survey', action='store_const', const='indirect_function_call')
+    group.add_argument('--survey-variadic', dest='survey', action='store_const', const='variadic')
     group.add_argument('--survey-callbacks', dest='survey', action='store_const', const='call_user_functions')
     group.add_argument('--survey-coercion', dest='survey', action='store_const', const='type_coercion')
     group.add_argument('--survey-inheritance', dest='survey', action='store_const', const='inheritance')
@@ -250,6 +273,13 @@ if __name__ == '__main__':
     check_loop_exits()
     check_switches()
     check_arguments()
+    check_variadics()
+    compare_source('constructor and instance method receive caller cells', b'''<?php
+        class A {
+            function __construct(&$n) { $n = 3; }
+            function bump(&$x, &...$ys) { ++$x; foreach ($ys as &$y) ++$y; }
+        }
+        $o = new A($a); $b = [2, 7]; $o->bump($a, $b[0], $b[1]); var_dump($a, $b);''')
 
     compare_source('conditional calls resolve before evaluating arguments', b'''<?php
         $n = 0;

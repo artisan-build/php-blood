@@ -235,9 +235,27 @@ The first call fails before PHP increments `$n`. After `install()` returns, `bum
 
 The [argument matrix](source_tests.py) compares five call forms, four parameter mutations and four argument counts. `func_get_args()` sees the current parameter values, including `null` after `unset`, but it omits defaults the caller never passed. An earlier snapshot keeps its own values even for a reference parameter.
 
+## Changing two parameters changes only one reported argument
+
+```php
+function probe($first, ...$rest) {
+    ++$first;
+    ++$rest[0];
+    $rest[] = 99;
+    var_dump($rest, func_get_args(), func_num_args());
+}
+probe(1, 3);
+```
+
+`$rest` contains `[4, 99]`, but `func_get_args()` returns `[2, 3]`. PHP reads the current `$first` and the original extra argument. The count stays at two. With `&...$rest` and a variable holding `3`, the second argument changes to `4` too. The [48 comparisons](source_tests.py) also pass the same variable twice to catch accidental copies.
+
+The caller sometimes needs the receiver's class to decide whether to pass a reference. In [Zend's trait example](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/traits/no_static_arg_binding.phpt), the trait declares a method that takes a value. The class replaces it with a method that takes a reference. Even `self::method($i)` inside the trait changes `$i`.
+
 ## What the selection hides
 
-The 361 selected programs include 22 from the 95 files in `constants`. Another 28 failed, 39 needed unsupported sections and six disagreed with our CLI setup.
+The 370 selected programs include 22 from the 95 files in `constants`. Another 28 failed, 39 needed unsupported sections and six disagreed with our CLI setup.
+
+In `variadic`, seven matched, two failed and 12 required other PHPT sections. The failures involve [argument unpacking](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/variadic/bug80049.phpt) and [a union type in an override](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/variadic/legal_variadic_override.phpt).
 
 Kin matched 13 programs from the `switch`, `offsets` and `class_name` directories. Another four failed, 22 needed unsupported sections and eight disagreed with our CLI setup. All ten literal `switch` cases matched, including [a function declared inside a case](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/switch/bug29944.phpt). The two remaining switch files require formatted expectations.
 
@@ -247,11 +265,11 @@ The `match`, `coalesce`, `list` and `nullsafe_operator` surveys cover 153 files.
 
 The three surveys `--survey-closures`, `--survey-arrows` and `--survey-callables` cover 209 files. Kin matched 53 and failed 34. The harness excluded 111 files with unsupported sections. PHP disagreed with 11 literal expectations under our stdin setup. For example, [first_class_callable_002](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/first_class_callable/first_class_callable_002.phpt) expects a trailing newline the program doesn't print. We don't count it. [An arrow containing `yield`](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/arrow_functions/008.phpt) is a real failure: Kin has no generators.
 
-Run `python3 source_tests.py --survey-try` and `--survey-exceptions` separately for all 174 files in [try](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/try) and [exceptions](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/exceptions). Kin matched 52 and failed 26. The harness excluded 78 files with other PHPT sections. PHP disagreed with 18 literal expectations under our CLI setup. Kin now handles [two throwing destructors in one operation](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/try/bug73337.phpt) and [an object-method pair as an exception handler](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/exceptions/exception_handler/exception_handler_003.phpt).
+Run `python3 source_tests.py --survey-try` and `--survey-exceptions` separately for all 174 files in [try](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/try) and [exceptions](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/exceptions). Kin matched 53 and failed 25. The harness excluded 78 files with other PHPT sections. PHP disagreed with 18 literal expectations under our CLI setup. Kin now handles [two throwing destructors in one operation](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/try/bug73337.phpt) and [an object-method pair as an exception handler](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/exceptions/exception_handler/exception_handler_003.phpt).
 
 `python3 source_tests.py --survey-magic` checks all 157 files in [Zend/tests/magic_methods](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/magic_methods). Kin matched 32 and failed 45. Of those failures, 26 hit unsupported syntax. [bug47353](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/magic_methods/bug47353.phpt) exceeded the two-second limit. That destructor creates 3,000 objects. Another 73 files needed other PHPT sections and seven disagreed with our PHP CLI setup.
 
-`python3 source_tests.py --survey-traits` checks all 216 files in [Zend/tests/traits](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/traits). Kin matched 41 and failed 25. One failure, [GH-17728](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/traits/gh_17728.phpt), calls a static method directly on a trait. Kin reaches `__callStatic` instead of raising the deprecation that the handler converts to an exception. Another 117 files needed other PHPT sections and 33 disagreed with PHP under our CLI setup.
+`python3 source_tests.py --survey-traits` checks all 216 files in [Zend/tests/traits](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/traits). Kin matched 42 and failed 24. One failure, [GH-17728](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/traits/gh_17728.phpt), calls a static method directly on a trait. Kin reaches `__callStatic` instead of raising the deprecation that the handler converts to an exception. Another 117 files needed other PHPT sections and 33 disagreed with PHP under our CLI setup.
 
 `python3 source_tests.py --survey-inheritance` checks all 70 files in [Zend/tests/inheritance](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/inheritance). Seventeen matched, 10 hit unsupported syntax, one needed `Traversable`, 36 needed other PHPT sections and six disagreed with the literal expectation on our PHP CLI setup. [Bug 63468](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/inheritance/bug63468.phpt) exposed a lookup mistake. Inside the parent, `[$this, 'f']` can select the parent's private static method while `[Child::class, 'f']` selects the child's public one. Kin originally called the parent both times.
 

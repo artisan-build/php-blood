@@ -39,6 +39,11 @@ if __name__ == '__main__':
         f(7);''', 255)
     diagnostics('missing required argument preserves earlier output',
                 b'<?php $a = [1]; var_dump($a);\nfunction f($x) {} f();', 255)
+    diagnostics('variadic type error uses the actual argument number', b'''<?php
+        function f(int ...$items) {}
+        f('1', 2, []);''', 255)
+    diagnostics('variadic tail does not count as an optional fixed parameter',
+                b'<?php function f($n, ...$rest) {} f();', 255)
     compare_source('cross-frame rethrow preserves identity and creation site', b'''<?php
         class Problem extends RuntimeException {}
         function make($x){return new Problem($x,42);}

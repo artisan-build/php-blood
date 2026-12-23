@@ -202,13 +202,18 @@ priv fn first_class(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
     closure_object(mut h, move b)
 }
 
-priv fn dynamic_argument(mut h: Heap, code: Vec<Instruction>, ins: Instruction, mut out: Output) {
+priv fn dynamic_reference(h: Heap, code: Vec<Instruction>, ins: Instruction) -> bool {
     let w = ins.words
     let v = h.cells[h.vars[variable(w[3])]].value
     let probe = output(false)
-    let b = resolve_callable(h, code, v, mut probe)
-    let i = 4+ins.target*3
-    let reference = b.target < code.len() && i < code[b.target].words.len() && code[b.target].words[i].starts_with("&")
+    let target = if w.len() == 4 { resolve_callable(h, code, v, mut probe).target }
+        else { lookup_method(h, code, v, w[4], w[5], mut probe) }
+    target < code.len() && reference_parameter(code[target].words, ins.target)
+}
+
+priv fn dynamic_argument(mut h: Heap, code: Vec<Instruction>, ins: Instruction, mut out: Output) {
+    let w = ins.words
+    let reference = dynamic_reference(h, code, ins)
     if reference && w[2].starts_with("@") { out.unsupported = true; return }
     execute(mut h, [if reference { "ref" } else { "copy" }, w[1].clone(), w[2].clone()], mut out)
 }
