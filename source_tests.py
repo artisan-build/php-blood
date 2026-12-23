@@ -8,6 +8,7 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+generators/yield_precedence type_coercion/type_casts/cast_to_void_destructor
 type_declarations/scalar_strict_declaration_placement_004 type_declarations/scalar_strict_declaration_placement_005
 jump/jump01 jump/jump02 jump/jump03 jump/jump04 jump/jump05 jump/jump11
 jump/jump14 jump/jump15 jump/jump16 jump/jump17 try/try_finally_018 try/try_finally_019
@@ -982,7 +983,7 @@ if __name__ == '__main__':
         actual = run(['./php_blood', '--php'], source)
         if reference[:2] != (255, b'') or actual != reference:
             raise SystemExit(f'{hint} must fail before execution: {reference!r} vs {actual!r}')
-    for suffix in [b'unsupported();', b'$a = [', b"$a = 'unterminated", b'break;',
+    for suffix in [b'unsupported();', b'$a = [', b"$a = 'unterminated",
                    b'function g() { yield from ; }',
                    b'if (false) { unknown(); }', b'if (true) { function f($x) {} } else { function f(&$x) {} } $v=3; f($v);',
                    b'function f(&$x) {} f(3);', b'function f() {} function F() {}']:

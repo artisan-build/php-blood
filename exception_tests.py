@@ -27,6 +27,16 @@ def transfers():
 
 
 if __name__ == '__main__':
+    diagnostics('bare break stops the script before var_dump', b'<?php $a = [1]; var_dump($a);\nbreak;', 255)
+    for op, level in product(['break', 'continue'], ['0', '2', '-1', '1.5', '"2"', '$x', '1+1']):
+        body = f'while(false){{{op} {level};}}'
+        diagnostics(body, ('<?php echo 1;\n'+body).encode(), 255)
+    for body in ['function f(){break;}', 'while(false){try{}finally{continue;}}',
+                 'while(false){try{}finally{while(false){break 2;}}}']:
+        diagnostics(body, ('<?php echo 1;\n'+body).encode(), 255)
+    compare_source('for lists keep references and skip unused reads', b'''<?php
+        for($x,$i=&$a,$i=1;false,$i<4;$i++,$y){if($a==2)continue (0x1);echo $a;}''', b'13')
+    compare_source('break stays inside finally', b'<?php try{echo 1;}finally{while(true){break;}echo 2;}', b'12')
     for body in ['goto M; m:', 'goto a; function f(){a:}', 'function f(){goto a;} a:',
                  'while(false){goto a;} while(false){a:}', 'goto a; switch(1){case 1:a:break;}',
                  'try{}finally{goto a;} a:', 'goto a; try{}finally{a:}', 'a: a:']:
