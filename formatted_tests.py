@@ -141,6 +141,11 @@ if __name__ == '__main__':
             rsort_object1 rsort_object2 rsort_variation11 sort_object1 sort_object2 sort_variation3 sort_variation11
         '''.split()
         extensions['standard'].extend('array/sort/'+name for name in sorts)
+        for name in ['ob_clean', 'ob_end_clean', 'ob_end_flush', 'ob_flush', 'ob_get_level']:
+            result = check(ROOT.parents[1] / 'tests/output' / (name + '_basic_001.phpt'))
+            print(result, 'output', name)
+            if result != 'pass':
+                raise SystemExit(1)
         for extension, names in extensions.items():
             for name in names:
                 result = check(ROOT.parents[1] / 'ext' / extension / 'tests' / (name + '.phpt'))

@@ -2,13 +2,14 @@ namespace php_blood
 
 priv struct Output {
     status: u8,
+    parents: Vec<std.bytes.Bytes>,
     data: std.bytes.Bytes, errors: std.bytes.Bytes, inline_errors: bool, line: u64, unsupported: bool, fatal: str,
     uncaught: str, file: str, reporting: i64, suppression: u64, handling: bool, handlers: Vec<Callback>, exceptions: Vec<Callback>,
     notices: Vec<Notice>, last: Option<Notice>, shutdown: Vec<u64>, shutdown_index: u64, parser_error: bool
 }
 
 priv fn output(inline_errors: bool) -> Output {
-    Output { data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1, unsupported: false, fatal: "",
+    Output { parents: [], data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1, unsupported: false, fatal: "",
         uncaught: "", file: "Standard input code", reporting: -1, suppression: 0, handling: false, handlers: [], exceptions: [], notices: [], last: .None,
         shutdown: [], shutdown_index: 0, parser_error: false, status: 0 }
 }
@@ -573,6 +574,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         if lines.is_empty() { return 0 }
         run(lines)
     }
+    for parent in out.parents { std.sys.Stdio.write_out(parent)? }
     std.sys.Stdio.write_out(out.data)?
     std.sys.Stdio.write_err_bytes(out.errors)?
     if out.fatal.is_empty() { out.status } else { 255 }
