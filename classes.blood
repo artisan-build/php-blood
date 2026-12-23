@@ -535,8 +535,24 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
             }
         }
         if accept(mut p, "[") {
+            let before = p.code.len()
             let key = computed_key(mut p)?
             expect(mut p, "]")?
+            if skips.is_empty() && before > 0 && peek(p) == "??=" {
+                let op = p.code[before-1].words[0].clone()
+                if !call_result(p.code, before, path) && op != "strlen" && !counting(op) && op != "type_test" { fail std.Malformed { at: line } }
+                if op == "invoke" {
+                    // Method dispatch is dynamic, so target can point to the
+                    // consuming expression instead of a function declaration.
+                    p.code[before-1].target = p.code.len()
+                } else if op == "call" || op == "callable" {
+                    p.code[before-1].words[0] = if op == "call" { "call_ref" } else { "callable_ref" }
+                } else if op == "strlen" || counting(op) || op == "type_test" {
+                    emit(mut p, line, ["declaration_error", "Cannot use result of built-in function in write context"])
+                }
+                p.cursor += 1
+                return coalesce_assign(mut p, line, "$path/$key")?
+            }
             let dst = temporary(mut p)
             emit(mut p, line, ["dimension", "$path/$key", dst.clone()])
             path = move dst
@@ -594,6 +610,15 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
         path = temporary(mut p)
         let invoke = direct || std.text.eq_ignore_ascii_case(name, "__invoke")
         arguments(mut p, line, [if invoke { "callable" } else { "invoke" }, if invoke && !direct { "__invoke" } else { move name }, path.clone(), move receiver])?
+    }
+    if skips.is_empty() && peek(p) == "??=" && !p.code.is_empty() {
+        let last = p.code[p.code.len()-1]
+        if call_result(p.code, p.code.len(), path) || last.words[0] == "strlen" || counting(last.words[0]) || last.words[0] == "type_test" {
+            let kind = if last.words[0] == "invoke" { "method" } else { "function" }
+            emit(mut p, last.line, ["declaration_error", "Can't use $kind return value in write context"])
+            p.cursor += 1
+            let _ = assignment_expr(mut p)?
+        }
     }
     if !skips.is_empty() && (peek(p) == "=" || peek(p) == "??=" || compound_operator(peek(p)) || peek(p) == "++" || peek(p) == "--") {
         emit(mut p, first, ["declaration_error", "Can't use nullsafe operator in write context"])

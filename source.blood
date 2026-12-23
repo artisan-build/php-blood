@@ -283,7 +283,7 @@ priv fn reference_path(mut p: Parser, line: u64) -> str fails { std.Malformed } 
     if static_access(p) {
         let scope = static_scope(mut p, line)?
         expect(mut p, "::")?
-        let field = take_token(mut p)?
+        let field = static_field_name(mut p)?
         let root = temporary(mut p)
         let path = path_tail(mut p, root.clone())?
         emit(mut p, line, ["static_access", move scope, move field, if path == root { "reference" } else { "nested" }, move root])
@@ -343,10 +343,10 @@ priv fn statement_operand(mut p: Parser) -> str fails { std.Malformed } {
         let value = members(mut p, move dst)?
         return binary_tail(mut p, move value, 1)?
     }
-    if dst == "this" { fail std.Malformed { at: line } }
     if accept(mut p, "??=") {
         return coalesce_assign(mut p, line, move dst)?
     }
+    if dst == "this" { fail std.Malformed { at: line } }
     if accept(mut p, "=") {
         if accept(mut p, "&") {
             return reference_assignment(mut p, line, move dst, false)?
@@ -515,7 +515,7 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
             } else if static_access(p) {
                 let scope = static_scope(mut p, line)?
                 expect(mut p, "::")?
-                let field = take_token(mut p)?
+                let field = static_field_name(mut p)?
                 let root = temporary(mut p)
                 let path = path_tail(mut p, root.clone())?
                 if root == path { emit(mut p, line, ["static_access", move scope, move field, "unset", ""]) }

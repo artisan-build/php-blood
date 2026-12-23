@@ -49,6 +49,18 @@ priv fn match_expr(mut p: Parser, line: u64) -> str fails { std.Malformed } {
 }
 
 priv fn quiet_read(mut p: Parser, line: u64, move path: str) -> str {
+    if path.contains("/") && !path.contains("/.") && !path.contains("/+") {
+        let parts = path.split("/")
+        if parts.len() > 2 {
+            let root = parts[0].clone()
+            for i in 1..parts.len() { root = quiet_offset(mut p, line, "$root/${parts[i]}") }
+            return root
+        }
+    }
+    quiet_offset(mut p, line, move path)
+}
+
+priv fn quiet_offset(mut p: Parser, line: u64, move path: str) -> str {
     let dst = temporary(mut p)
     let valid = temporary(mut p)
     emit(mut p, line, ["set", dst.clone(), "n"])
@@ -66,12 +78,35 @@ priv fn quiet_read(mut p: Parser, line: u64, move path: str) -> str {
 }
 
 priv fn coalesce_assign(mut p: Parser, line: u64, move path: str) -> str fails { std.Malformed } {
+    if path == "this" { emit(mut p, line, ["declaration_error", "Cannot re-assign $$this"]) }
+    if path.contains("/+") { emit(mut p, line, ["declaration_error", "Cannot use [] for reading"]) }
     let dst = quiet_read(mut p, line, path.clone())
     let end = p.code.len()
     emit(mut p, line, ["not_null", dst.clone()])
     let rhs = assignment_expr(mut p)?
     emit(mut p, line, ["copy", dst.clone(), move rhs])
+    // ArrayAccess must fetch intermediate receivers again for the write.
+    // Ordinary arrays keep their original path for copy-on-write separation.
+    let parts = path.split("/")
+    let exits: Vec<u64> = []
+    if parts.len() > 2 && !path.contains("/.") {
+        if parts.len() > 65 { fail std.Malformed { at: line } }
+        for i in 1..parts.len()-1 {
+            let branch = p.code.len()
+            emit(mut p, line, ["overloaded", parts[0].clone()])
+            emit(mut p, line, ["copy", path.clone(), dst.clone()])
+            exits.push(p.code.len())
+            jump(mut p, 0)
+            patch_here(mut p, branch)
+            let root = temporary(mut p)
+            emit(mut p, line, ["dimension", "${parts[0]}/${parts[i]}", root.clone(), "nested"])
+            parts[0] = root.clone()
+            path = move root
+            for j in i+1..parts.len() { path.push("/${parts[j]}") }
+        }
+    }
     emit(mut p, line, ["copy", move path, dst.clone()])
+    for exit in exits { patch_here(mut p, exit) }
     patch_here(mut p, end)
     dst
 }

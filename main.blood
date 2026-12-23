@@ -163,9 +163,12 @@ priv fn destination(mut h: Heap, path: str, mode: WriteMode, mut out: Output) ->
             let append = append_key(h.tables[id], mut out)
             if !out.fatal.is_empty() { return .None }
             move append
-        } else if removing && parts[i] == "n" {
-            Value.Binary([])
-        } else { key_of(h, parts[i], mut out) }
+        } else {
+            let raw = raw_key(h, parts[i], mut out)
+            // Only the final unset skips the null-offset deprecation.
+            if removing && i+1 == parts.len() && raw == Value.Null { Value.Binary([]) }
+            else { offset_key(move raw, mut out) }
+        }
         if key is .Array(_) || key is .Object(_) {
             let action = if removing { "unset" } else { "access" }
             out.fatal = "TypeError: Cannot $action offset of type ${given_type(h, key)} on array"
