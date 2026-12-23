@@ -414,12 +414,14 @@ priv fn object_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let w = code[pc].words
     let exporting = w[0] == "export_fields"
     let receiver = read_value(h, w[2], mut out)
-    let .Object(id) = receiver else {
+    let .Object(wrapper) = receiver else {
         if exporting { return pc+1 }
         out.fatal = "TypeError: ${w[0]}(): Argument #1 ($$object) must be of type object, ${given_type(h, receiver)} given"
         builtin_error(mut h, code, pc, w[0], 2, mut out)
         return pc+1
     }
+    let id = real_instance(h, wrapper)
+    if w[0] != "get_mangled_object_vars" && dormant(h.tables[id]) { return start_lazy(mut h, code, pc, id, mut out) }
     let cursor = h.vars[variable(w[3])]
     let .Int(start) = h.cells[cursor].value else { assert false; return pc+1 }
     if start == 0 {
@@ -442,7 +444,7 @@ priv fn object_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         if getter != 0 && !in_hook(h, id, i) {
             let owner = h.tables[id].lineage[0].clone()
             assign(mut h, cursor, .Int(i.to_i64()+1))
-            return hook_frame(mut h, code, pc, getter, receiver, owner, .Accessor(i), [], mut out)
+            return hook_frame(mut h, code, pc, getter, .Object(id), owner, .Accessor(i), [], mut out)
         }
         // Private fields with the same spelling occupy different slots.
         let key = std.bytes.of_str(if exporting { "$i" } else { h.tables[id].fields[i].name.clone() })
@@ -466,7 +468,8 @@ priv fn property_key(field: Field) -> Vec<u8> {
     key
 }
 
-priv fn property_array(mut h: Heap, id: u64) -> u64 {
+priv fn property_array(mut h: Heap, wrapper: u64) -> u64 {
+    let id = real_instance(h, wrapper)
     if h.tables[id].lineage[0] == "WeakMap" || h.tables[id].lineage[0] == "SplObjectStorage" { return allocate(mut h) }
     if spl_array(h.tables[id].lineage[0]) { return duplicate(mut h, iterator_storage(h, id)) }
     let dst = allocate(mut h)

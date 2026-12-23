@@ -7,6 +7,19 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('failed factories leave visible values in still-lazy slots', b'''<?php
+        class C{public int $x=2;public $y;}
+        $r=new ReflectionClass(C::class);$p=$r->getProperty('x');$n=0;
+        $o=$r->newLazyProxy(function($o)use(&$n){var_dump($o);if(!$n++){$o->x=9;throw new Exception;}return new C;});
+        try{echo $o->y;}catch(Exception $e){}
+        var_dump($o,$p->isLazy($o),$o->x,$r->isUninitializedLazyObject($o));
+        var_dump($o->y,$o->x,$n);''')
+    for op in ('==', '>', '==='):
+        compare_source(f'lazy comparison order {op}', b'''<?php
+            class C{public $x=1;}$r=new ReflectionClass(C::class);
+            $a=$r->newLazyGhost(function($o){echo 'A';$o->x=3;});
+            $b=$r->newLazyProxy(function(){echo 'B';return new C;});
+            var_dump($a ''' + op.encode() + b''' $b);''')
     compare_source('a cached property offset bypasses the lazy initialization handler', b'''<?php
         class C{public $x=2;public $y;}
         $r=new ReflectionClass(C::class);$p=$r->getProperty('x');

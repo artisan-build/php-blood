@@ -287,7 +287,9 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let parts = w[1].split("/.")
     let direct = parts.len() == 2 && !parts[1].contains("/")
     if op != "fetch" && (!direct || op == "ref") && parts.len() > 1 && !parts[0].contains("/") && h.cells[h.vars[variable(parts[0])]].value is .Object(obj) && dormant(h.tables[obj]) {
-        return start_lazy(mut h, code, pc, obj, mut out)
+        let name = property_name(h, parts[1].split("/")[0], mut out)
+        let index = field_index(h, obj, name, mut out)
+        if needs_initializer(h, obj, index) { return start_lazy(mut h, code, pc, obj, mut out) }
     }
     if op == "isset" && !direct {
         let valid = is_set(h, w[1], mut out)
@@ -378,7 +380,7 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         }
     }
     // Magic methods and virtual hooks can answer without touching storage.
-    if !inaccessible && lazy_slot(h.tables[id], index) { return start_lazy(mut h, code, pc, id, mut out) }
+    if !inaccessible && needs_initializer(h, id, index) { return start_lazy(mut h, code, pc, id, mut out) }
     if op == "copy" && !missing && !inaccessible && !h.strict && !w[2].contains("/") && h.tables[id].fields[index].hint.contains("string") {
         let members = type_members(h.tables[id].fields[index].hint)
         let v = read_value(h, w[2], mut out)
