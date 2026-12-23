@@ -392,9 +392,14 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
             out.fatal = "Fatal error: Class $owner cannot extend final class ${internal_type(dependency)}"
             return
         }
-        if i == at && (std.text.eq_ignore_ascii_case(dependency, "stdClass") || !exception_type(dependency).is_empty()) { continue }
+        if i == at && (std.text.eq_ignore_ascii_case(dependency, "stdClass") || date_class(dependency) || !exception_type(dependency).is_empty()) { continue }
         if w[0] == "implements" {
             let key = std.text.ascii_lower_str(dependency)
+            if key == "datetimeinterface" {
+                if kind == "interface" { continue }
+                out.fatal = "Fatal error: DateTimeInterface can't be implemented by user classes"
+                return
+            }
             if kind == "enum" && key == "throwable" { out.fatal = "Fatal error: Enum $owner cannot implement interface Throwable"; return }
             if interfaces.contains(key) {
                 let label = if kind == "enum" { "Enum" } else if kind == "interface" { "Interface" } else { "Class" }

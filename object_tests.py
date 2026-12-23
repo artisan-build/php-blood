@@ -7,6 +7,13 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('date exception ancestry and indirect internal lazy restrictions', b'''<?php
+        class A extends DateMalformedStringException{}class B extends A{}
+        $r=new ReflectionClass(B::class);
+        try{$r->newLazyGhost(fn()=>null);}catch(Error $e){echo $e->getMessage();}
+        try{throw new B('bad');}catch(DateException $e){var_dump($e->getMessage(),class_parents($e));}
+        foreach(['datetimeimmutable','DatePeriod','DateTimeInterface'] as $name){
+            $r=new ReflectionClass($name);var_dump($r->getName(),$r->getInterfaceNames(),$r->getExtensionName());}''')
     compare_source('an observed property table keeps its count after a lazy reset', b'''<?php
         class C{public int $x=3;}$r=new ReflectionClass(C::class);
         foreach([false,true] as $observe){$o=new C;if($observe)get_object_vars($o);
