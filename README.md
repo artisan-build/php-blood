@@ -93,7 +93,7 @@ These seven directories contain 1,084 distinct files. Their survey matches overl
 | `--survey-closures` | 76 | 41 | 5 | 13 |
 | `--survey-traits` | 136 | 29 | 3 | 48 |
 | `--survey-types` (includes unions, intersections and DNF) | 362 | 105 | 13 | 16 |
-| `--survey-coercion` | 37 | 10 | 6 | 19 |
+| `--survey-coercion` | 37 | 9 | 6 | 20 |
 | `--survey-exceptions` | 45 | 19 | 4 | 26 |
 
 The remaining rows are historical literal-only results. The same flags now survey all three formats. Some directories overlap, including the type subsets.
