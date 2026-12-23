@@ -1,5 +1,45 @@
 namespace php_blood
 
+priv fn debug_result(capture: bool, move text: std.bytes.Bytes, mut out: Output) -> Value {
+    if capture { return .Binary(text.into_vec()) }
+    out.data.push_bytes(text.into_vec())
+    .Bool(true)
+}
+
+priv fn print_result(mut h: Heap, v: Value, capture: bool, mut out: Output) -> Value {
+    let seen: Vec<u64> = []
+    materialize(mut h, v, mut seen)
+    seen = []
+    let text = std.bytes.Bytes.new()
+    print_value(h, v, "", mut seen, mut text)
+    debug_result(capture, move text, mut out)
+}
+
+priv fn debug_value(mut h: Heap, code: Vec<Instruction>, pc: u64, v: Value, dst: str, capture: bool, mut out: Output) -> u64 {
+    if !out.fatal.is_empty() { return pc+1 }
+    if v is .Object(id) {
+        let owner = h.tables[id].lineage[0].clone()
+        let target = implementation(code, owner, "__debugInfo")
+        if h.tables[id].closure is .Some(b) {
+            let info = b.clone()
+            let text = std.bytes.Bytes.new()
+            display_closure(mut h, code, id, info, dst.is_empty(), mut text, mut out)
+            let value = debug_result(capture, move text, mut out)
+            if !dst.is_empty() { write_slot(mut h, dst, move value, mut out) }
+            return pc+1
+        }
+        if target < code.len() {
+            return hook_frame(mut h, code, pc, target, v, owner, .Debug { dst: dst.clone(), capture }, [], mut out)
+        }
+    }
+    if dst.is_empty() { execute(mut h, code[pc].words, mut out) }
+    else {
+        let value = print_result(mut h, v, capture, mut out)
+        write_slot(mut h, dst, move value, mut out)
+    }
+    pc+1
+}
+
 priv fn print_value(h: Heap, v: Value, indent: str, mut seen: Vec<u64>, mut out: std.bytes.Bytes) {
     match v {
         .Int(n) => { out.push_i64(n) },

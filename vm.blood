@@ -470,7 +470,8 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     let result = returned_cell(mut h, code, src, false, mut out)
     if result == 0 { return caller }
     let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
-    if frame.resume is .Debug {
+    let debug_text = std.bytes.Bytes.new()
+    if frame.resume is .Debug { dst, capture: _ } {
         let .Object(id) = h.cells[h.vars[26]].value else { assert false; return caller }
         out.line = frame.line
         if h.cells[result].value == Value.Null {
@@ -480,7 +481,7 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         }
         if h.cells[result].value is .Array(properties) {
             let seen: Vec<u64> = []
-            display_object(h, id, properties, "", mut seen, mut out.data, code[caller].words[0] == "dump")
+            display_object(h, id, properties, "", mut seen, mut debug_text, dst.is_empty())
         } else { out.unsupported = true }
     }
     for i in 0..h.vars.len() {
@@ -488,6 +489,12 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         release(mut h, local)
     }
     h.vars = move frame.vars
+    if frame.resume is .Debug { dst, capture } {
+        let value = debug_result(capture, move debug_text, mut out)
+        if !dst.is_empty() { write_slot(mut h, dst, move value, mut out) }
+        release(mut h, result)
+        return caller+1
+    }
     if frame.resume is .Generator(root) {
         let g = generator_index(h, root)
         close_generator(mut h, g, result)
@@ -586,7 +593,7 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
             return caller+1
         }
     }
-    if op == "copy" || op == "unset" || frame.resume is .Debug { release(mut h, result); return caller+1 }
+    if op == "copy" || op == "unset" { release(mut h, result); return caller+1 }
     if (op == "get_object_vars" || op == "export_fields") && frame.resume is .Accessor(index) {
         let w = code[caller].words
         let .Object(id) = h.cells[h.vars[variable(w[2])]].value else { assert false; return caller }
@@ -917,17 +924,9 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             h.cells[cell].reference = true
             bind(mut h, .Var(variable(ins.words[2])), cell)
         }
-        else if (op == "dump" || op == "print_r") && !ins.words[1].contains("/") {
+        else if op == "dump" && !ins.words[1].contains("/") {
             let v = read_value(h, ins.words[1], mut out)
-            if v is .Object(id) {
-                let owner = h.tables[id].lineage[0].clone()
-                let target = implementation(code, owner, "__debugInfo")
-                if h.tables[id].closure is .Some(b) {
-                    let info = b.clone()
-                    display_closure(mut h, code, id, info, op == "dump", mut out)
-                } else if target < code.len() { next = hook_frame(mut h, code, pc, target, v, owner, .Debug, [], mut out) }
-                else { execute(mut h, ins.words, mut out) }
-            } else { execute(mut h, ins.words, mut out) }
+            next = debug_value(mut h, code, pc, v, "", false, mut out)
         }
         else if op == "pow" {
             let a = read_value(h, ins.words[2], mut out)

@@ -661,6 +661,15 @@ def iterators():
 
 
 if __name__ == '__main__':
+    compare_source('discarding print_r can change object ordering', b'''<?php
+        class C{public int $x;} $a=new C;$b=new C;$b->x=1;
+        var_dump($a<=>$b,$a<$b);print_r($a,true);var_dump($a<=>$b,$a<$b);''')
+    compare_source('capture excludes debug callback output', br'''<?php
+        class X{function __debugInfo(){echo 'side';return ['fake'=>"a\0b"];}}
+        $x=new X;var_dump(print_r(return:true,value:$x),print_r($x));
+        $p=print_r(...);var_dump($p(fn($a)=>$a,true));
+        var_dump(array_map('print_r',[1,2],[true,false]));''')
+    diagnostics('invalid print_r return flag', b'<?php print_r(1,[]);', 255)
     compare_source('replacement order, sparse keys and live references', br'''<?php
         class X{function __toString(){global $y;$y='z';return 'a';}}
         $y='b';var_dump(str_replace([new X,&$y],['b','!'],'abz',$n),$n);

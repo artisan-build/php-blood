@@ -9,13 +9,13 @@ priv fn value_conversion(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
-    if op == "fdiv" || op == "var_export" || value_conversion(op) || replacement_call(op) { return true }
+    if op == "fdiv" || op == "var_export" || op == "print_r" || value_conversion(op) || replacement_call(op) { return true }
     array_set(op) || rekeys_array(op) || string_window(op) || op == "array_fill" || op == "array_pad" || op == "array_change_key_case" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
 }
 
 priv fn window_required(op: str) -> u64 {
     if replacement_call(op) { return 3 }
-    if op == "var_export" || value_conversion(op) { return 1 }
+    if op == "var_export" || op == "print_r" || value_conversion(op) { return 1 }
     if op == "array_merge" { return 0 }
     if op == "array_fill" || op == "array_pad" || op == "strncmp" || op == "strncasecmp" { return 3 }
     if op == "array_flip" || op == "array_count_values" || op == "array_change_key_case" { return 1 }
@@ -28,7 +28,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if array_set(op) { return ["array", "arrays"] }
     match op {
         "fdiv" => ["num1", "num2"],
-        "var_export" => ["value", "return"],
+        "var_export" | "print_r" => ["value", "return"],
         "str_replace" | "str_ireplace" => ["search", "replace", "subject", "count"],
         "intval" => ["value", "base"],
         "get_debug_type" | "boolval" | "floatval" | "doubleval" | "strval" => ["value"],
@@ -110,6 +110,9 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
     }
     let element = call.join.item is .Object(_) && out.fatal.is_empty()
     if !element && pending == call.inputs.len() && out.fatal.is_empty() {
+        if call.op == "print_r" {
+            return debug_value(mut h, code, pc, call.inputs[0], call.dst, result == Value.Bool(true), mut out)
+        }
         write_slot(mut h, call.dst, move result, mut out)
         if replacement_call(call.op) && call.inputs.len() == 4 && !out.unsupported {
             write_slot(mut h, w[w.len()-1], .Int(call.replace.count), mut out)
@@ -227,7 +230,7 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
         return .Null
     }
     if op == "fdiv" { return .Double((as_float(args[0])/as_float(args[1])).to_bits()) }
-    if op == "var_export" { return .Bool(args.len() == 2 && args[1] == Value.Bool(true)) }
+    if op == "var_export" || op == "print_r" { return .Bool(args.len() == 2 && args[1] == Value.Bool(true)) }
     if value_conversion(op) { return converted_value(mut h, op, args, mut out) }
     if byte_search(op) { return search_bytes(op, args, mut out) }
     if byte_comparison(op) { return compare_bytes(op, args, mut out) }
