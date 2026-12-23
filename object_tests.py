@@ -7,6 +7,16 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('magic arity excludes a trailing variadic parameter', b'''<?php
+        class C {
+            public function __get(string $name,...$rest){var_dump($rest);return $name;}
+            public function __set($name,$value,...$rest){var_dump($name,$value,$rest);}
+            public function __isset($name):false{return false;}
+            public function __call($name,iterable $args){var_dump($args);}
+        }
+        $o=new C;echo $o->x;$o->y=3;var_dump(isset($o->z));$o->foo(4);''')
+    diagnostics('a variadic parameter cannot replace a fixed magic parameter',
+                b'<?php class C{function __get(...$args){}}', 255)
     compare_source('JSON projects an uninitialized backed setter as null without storing it', b'''<?php
         class C{public int $plain;public int $backed{set=>$value;}public int $virtual{set{}}}
         $o=new C;var_dump(json_encode($o),get_object_vars($o),var_export($o,true),$o,(array)$o);

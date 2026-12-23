@@ -1,5 +1,9 @@
 namespace php_blood
 
+priv fn fixed_parameters(header: Vec<str>) -> u64 {
+    (header.len()-4)/3 - if variadic(header) { 1 } else { 0 }
+}
+
 priv fn magic_signature(w: Vec<str>, mut out: Output) -> str {
     let name = std.text.ascii_lower_str(w[1].split("::")[1])
     let arity: u64 = match name {
@@ -9,24 +13,35 @@ priv fn magic_signature(w: Vec<str>, mut out: Output) -> str {
         "__construct" | "__invoke" => std.u64.MAX,
         _ => return "",
     }
-    if name != "__construct" && name != "__destruct" && name != "__clone" && w[2] != "public" {
-        diagnose(mut out, "Warning: The magic method ${w[1]}() must have public visibility")
-    }
-    if arity != std.u64.MAX && (w.len()-4)/3 != arity {
+    // PHP counts only the fixed parameters, including optional ones.
+    let fixed = fixed_parameters(w)
+    if arity != std.u64.MAX && fixed != arity {
         if arity == 0 { return "Method ${w[1]}() cannot take arguments" }
         let noun = if arity == 1 { "argument" } else { "arguments" }
         return "Method ${w[1]}() must take exactly $arity $noun"
     }
-    let is_static = name == "__callstatic" || name == "__set_state"
-    if w[0] == "static_method" && !is_static { return "Method ${w[1]}() cannot be static" }
-    if w[0] != "static_method" && is_static { return "Method ${w[1]}() must be static" }
-    if arity == 1 || arity == 2 {
-        let first = if name == "__unserialize" || name == "__set_state" { "array" } else { "string" }
-        if w[6] != "" && w[6] != "mixed" && !type_members(w[6]).contains(first) {
-            return "${w[1]}(): Parameter #1 (${w[4]}) must be of type $first when declared"
+    if arity != std.u64.MAX {
+        for i in 0..fixed {
+            if reference_parameter(w, i) { return "Method ${w[1]}() cannot take arguments by reference" }
         }
-        if arity == 2 && name != "__set" && w[9] != "" && w[9] != "mixed" && w[9] != "array" && w[9] != "?array" {
-            return "${w[1]}(): Parameter #2 (${w[7]}) must be of type array when declared"
+    }
+    let is_static = w[0] == "static_method" || w[0] == "abstract_static"
+    let requires_static = name == "__callstatic" || name == "__set_state"
+    if is_static && !requires_static { return "Method ${w[1]}() cannot be static" }
+    if !is_static && requires_static { return "Method ${w[1]}() must be static" }
+    if name != "__construct" && name != "__destruct" && name != "__clone" && w[2] != "public" {
+        diagnose(mut out, "Warning: The magic method ${w[1]}() must have public visibility")
+    }
+    if arity == 1 || arity == 2 {
+        for i in 0..fixed {
+            if i == 1 && name == "__set" { continue }
+            let pos = 4+3*i
+            let hint = w[pos+2]
+            if hint.is_empty() || hint == "mixed" { continue }
+            let required = if i == 1 || name == "__unserialize" || name == "__set_state" { "array" } else { "string" }
+            let members = type_members(hint)
+            if members.contains(required) || (required == "array" && members.contains("iterable")) { continue }
+            return "${w[1]}(): Parameter #${i+1} (${w[pos]}) must be of type $required when declared"
         }
     }
     if w[3].is_empty() { return "" }
@@ -40,7 +55,14 @@ priv fn magic_signature(w: Vec<str>, mut out: Output) -> str {
         "__debuginfo" => "?array",
         _ => return "",
     }
-    if w[3] == expected || (expected == "?array" && w[3] == "array") || w[3] == "never" { return "" }
+    if w[3] == expected || w[3] == "never" { return "" }
+    if expected == "bool" && (w[3] == "true" || w[3] == "false") { return "" }
+    if expected == "?array" {
+        for member in type_members(w[3]) {
+            if member != "array" && member != "null" { return "${w[1]}(): Return type must be ?array when declared" }
+        }
+        return ""
+    }
     if expected == "object" {
         let invalid: Vec<str> = ["int", "float", "string", "bool", "null", "false", "true", "mixed", "void", "callable", "array", "iterable"]
         for part in type_members(w[3]) {
@@ -56,8 +78,8 @@ priv fn magic_signature(w: Vec<str>, mut out: Output) -> str {
 priv fn hook_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, target: u64, receiver: Value, called: str,
     move resume: Resume, move args: Vec<Value>, mut out: Output) -> u64 {
     let header = code[target].words
-    let params = (header.len()-4)/3
-    if params < args.len() || h.frames.len() >= 256 || variadic(header) { out.unsupported = true; return pc }
+    let params = fixed_parameters(header)
+    if params < args.len() || h.frames.len() >= 256 { out.unsupported = true; return pc }
     if header[0] == "hook" {
         warn_call(mut h, code, pc, target, code[pc].line, mut out)
         if h.raised != 0 || !out.fatal.is_empty() { return pc+1 }
@@ -66,6 +88,10 @@ priv fn hook_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, target: u64, re
         if header[5+3*i].is_empty() { out.unsupported = true; return pc }
     }
     let locals = slots()
+    if variadic(header) {
+        let rest = allocate(mut h)
+        locals[params] = create(mut h, .Array(rest))
+    }
     if header[0] == "method" || header[0] == "hook" { locals[receiver_slot()] = create(mut h, receiver.clone()) }
     for i in 0..args.len() {
         let c = create(mut h, args[i].clone())
