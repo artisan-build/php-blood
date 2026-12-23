@@ -1147,6 +1147,12 @@ if __name__ == '__main__':
         foreach((new ReflectionClass('A'))->getProperties() as $p){$t=$p->getType();
             var_dump((string)$t,$t->allowsNull());
             if($t instanceof ReflectionUnionType)foreach($t->getTypes() as $arm)var_dump($arm,(string)$arm);}''')
+    compare_source('reference wrappers retain the alias but their opaque IDs do not', b'''<?php
+        $x=7;$a=[&$x];$r=ReflectionReference::fromArrayElement(key:0,array:$a);
+        $id=$r->getId();unset($x);var_dump(strlen($id),$a['0']);
+        try{ReflectionReference::fromArrayElement($a,'0');}catch(ReflectionException $e){echo $e;}
+        var_dump($id===ReflectionReference::fromArrayElement($a,0)->getId());
+        unset($r);var_dump(ReflectionReference::fromArrayElement($a,0));''')
     compare_source('enum reflection coerces a named value but its closure uses caller strictness', b'''<?php
         declare(strict_types=1);enum E:int{case A=3;}
         $m=new ReflectionMethod(E::class,'from');$f=$m->getClosure();

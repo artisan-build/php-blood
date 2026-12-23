@@ -1,0 +1,82 @@
+namespace php_blood
+
+priv struct ReferenceId { cell: u64, bytes: Vec<u8> }
+
+priv extern service Entropy {
+    fn fill(mut bytes: [u8]) -> i32 = "getentropy"
+}
+
+// Cell indices are request-local and never recycled. The ID must survive
+// every wrapper being dropped without itself keeping the reference alive.
+priv fn reference_id(mut h: Heap, cell: u64, mut out: Output) -> Value needs { Entropy } {
+    for item in h.reference_ids { if item.cell == cell { return .Binary(item.bytes.clone()) } }
+    let bytes = std.bytes.of_str(std.text.repeat(" ", 20))
+    if Entropy.fill(mut bytes) != 0 { out.unsupported = true; return .Null }
+    h.reference_ids.push(ReferenceId { cell, bytes: bytes.clone() })
+    .Binary(move bytes)
+}
+
+priv fn reference_header() -> Vec<str> {
+    ["function", "ReflectionReference::fromArrayElement", "copy", "?ReflectionReference", "$$array", "", "array", "$$key", "", "string|int"]
+}
+
+priv fn reflect_element(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
+    let label = "ReflectionReference::fromArrayElement()"
+    if args.len() != 2 { out.fatal = "ArgumentCountError: $label expects exactly 2 arguments, ${args.len()} given"; return .Null }
+    let .Array(src) = args[0] else {
+        out.fatal = "TypeError: $label: Argument #1 ($$array) must be of type array, ${given_type(h, args[0])} given"
+        return .Null
+    }
+    let strict = h.strict
+    let key = if !strict && args[1] == Value.Null {
+        diagnose(mut out, "Deprecated: $label: Passing null to parameter #2 ($$key) of type string|int is deprecated")
+        Value.Int(0)
+    } else { declared_value(mut h, args[1], "string|int", strict, mut out) }
+    if key == Value.Undefined {
+        out.fatal = "TypeError: $label: Argument #2 ($$key) must be of type string|int, ${given_type(h, args[1])} given"
+        return .Null
+    }
+    // Unlike a subscript, reflection looks up numeric strings verbatim.
+    let index = position(h.tables[src], key)
+    if index == h.tables[src].entries.len() { out.fatal = "ReflectionException: Array key not found"; return .Null }
+    let c = h.tables[src].entries[index].cell
+    if !h.cells[c].reference || (h.cells[c].owners == 1 && h.cells[c].value != Value.Array(src)) { return .Null }
+    let id = marker_object(mut h, "ReflectionReference")
+    h.cells[c].owners += 1
+    h.tables[id].reflected_object = c
+    .Object(id)
+}
+
+priv fn reference_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool needs { Entropy } {
+    let factory = std.text.eq_ignore_ascii_case(w[1], "ReflectionReference::fromArrayElement")
+    let receiver = if factory { 0 } else { h.vars[variable(w[3])] }
+    let cell = if factory { 0 } else {
+        if !std.text.eq_ignore_ascii_case(w[1], "getId") { return false }
+        let .Object(id) = h.cells[receiver].value else { return false }
+        if h.tables[id].lineage[0] != "ReflectionReference" { return false }
+        h.tables[id].reflected_object
+    }
+    let args: Vec<Value> = []
+    for i in 4..w.len() {
+        if w[i].starts_with("...") {
+            let .Array(src) = read_value(h, w[i][3..].clone(), mut out) else { out.unsupported = true; return true }
+            if factory { order_arguments(mut h.tables[src], reference_header(), args.len()) }
+            for entry in h.tables[src].entries {
+                if entry.cell == 0 {
+                    out.fatal = "ArgumentCountError: ReflectionReference::fromArrayElement(): Argument #1 ($$array) not passed"
+                    args.push(.Null)
+                } else { args.push(h.cells[entry.cell].value.clone()) }
+            }
+        } else { args.push(read_value(h, w[i], mut out)) }
+    }
+    let result = if !out.fatal.is_empty() { Value.Null } else if factory { reflect_element(mut h, args, mut out) } else if !args.is_empty() {
+        out.fatal = "ArgumentCountError: ReflectionReference::getId() expects exactly 0 arguments, ${args.len()} given"
+        Value.Null
+    } else { reference_id(mut h, cell, mut out) }
+    if out.fatal.is_empty() { write_slot(mut h, w[2], move result, mut out) }
+    else {
+        let list = trace_inputs(mut h, args)
+        internal_exception(mut h, code, if factory { "fromArrayElement" } else { "getId" }, "ReflectionReference", receiver, list, mut out)
+    }
+    true
+}

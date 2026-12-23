@@ -701,7 +701,7 @@ if __name__ == '__main__':
                  'isInternal_basic', 'isUserDefined_basic']:
         compare_source('ReflectionObject '+case, *fixture_parts(reflection / ('ReflectionObject_'+case+'.phpt')))
     compare_source('ReflectionProperty double construct', *fixture_parts(reflection / 'ReflectionProperty_double_construct.phpt'))
-    for case in ['closures_002', 'closures_003', 'closures_004', 'parameters_001']:
+    for case in ['closures_002', 'closures_003', 'closures_004', 'parameters_001', 'ReflectionReference', 'ReflectionReference_bug78263']:
         compare_source('reflection '+case, *fixture_parts(reflection / (case+'.phpt')))
     for case in ['getPosition_basic', 'isVariadic_basic', 'invalidMethodInConstructor',
                  'DefaultValueConstant_basic1', 'DefaultValueConstant_basic2', 'DefaultValueConstant_error']:
