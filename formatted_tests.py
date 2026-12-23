@@ -96,6 +96,7 @@ if __name__ == '__main__':
                          'serialize/sleep_mangled_name_clash', 'serialize/sleep_undefined_declared_properties',
                          'serialize/invalid_signs_in_lengths', 'serialize/unserialize_uppercase_s',
                          'serialize/typed_property_ref_assignment_failure',
+                         'serialize/incomplete_class', 'serialize/unserialize_classes', 'serialize/unserialize_subclasses',
                          'math/decbin_basic', 'math/decoct_basic', 'math/dechex_basic',
                          'math/is_finite_basic', 'math/is_infinite_basic', 'math/is_nan_basic',
                          'strings/substr', 'strings/strrchr_variation1', 'strings/strrchr_variation12',
