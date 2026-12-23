@@ -1,0 +1,137 @@
+namespace php_blood
+
+priv fn generator_function(mut h: Heap, code: Vec<Instruction>, g: u64) -> Value {
+    let target = h.generators[g].target
+    let header = code[target].words
+    if header[0] == "method" || header[0] == "static_method" {
+        return method_reflector(mut h, code, target, h.generators[g].scope)
+    }
+    let value = reflector(mut h, "ReflectionFunction", .Binary(std.bytes.of_str(header[1])), "")
+    if value is .Object(id) {
+        h.tables[id].reflected_scope = target
+        let factory = h.generators[g].factory
+        if factory != 0 && header[0] == "lambda" {
+            h.cells[factory].owners += 1
+            h.tables[id].reflected_object = factory
+        }
+    }
+    value
+}
+
+priv fn generator_frame(h: Heap, g: u64) -> u64 {
+    if h.generators[g].running {
+        for i in 0..h.frames.len() {
+            if h.frames[i].resume is .Generator(root) && generator_index(h, root) == g { return i }
+        }
+    }
+    h.frames.len()
+}
+
+priv fn generator_receiver(h: Heap, g: u64) -> u64 {
+    let frame = generator_frame(h, g)
+    if frame == h.frames.len() { return h.generators[g].vars[receiver_slot()] }
+    if frame+1 == h.frames.len() { h.vars[receiver_slot()] } else { h.frames[frame+1].vars[receiver_slot()] }
+}
+
+priv fn generator_line(h: Heap, code: Vec<Instruction>, g: u64, current: u64) -> u64 {
+    let frame = generator_frame(h, g)
+    if frame < h.frames.len() { return if frame+1 == h.frames.len() { current } else { h.frames[frame+1].line } }
+    let state = h.generators[g]
+    code[if state.yields == 0 { state.target } else { state.pc-1 }].line
+}
+
+priv fn generator_trace(mut h: Heap, code: Vec<Instruction>, chain: Vec<u64>, options: i64) -> Value {
+    let dst = allocate(mut h)
+    for i in 0..chain.len() {
+        let index = chain.len()-i-1
+        let g = chain[index]
+        let target = h.generators[g].target
+        let header = code[target].words
+        let line = if index == 0 { 0 } else { generator_line(h, code, chain[index-1], 0) }
+        let receiver = generator_receiver(h, g)
+        let scope = h.generators[g].scope.clone()
+        let name = if header[0] == "method" || header[0] == "static_method" {
+            let parts = header[1].split("::")
+            scope = parts[0].clone()
+            parts[1].clone()
+        } else { header[1].clone() }
+        let row = trace_row(mut h, dst, line, name, scope, receiver, options)
+        if (options & 2) != 0 { continue }
+        if h.generators[g].running {
+            let frame = generator_frame(h, g)
+            let live = trace_args_array(mut h, code, frame, false)
+            debug_item(mut h, row, "args", .Array(live))
+            continue
+        }
+        let args = allocate(mut h)
+        let fixed = (header.len()-4)/3 - (if variadic(header) { 1 } else { 0 })
+        for j in 0..h.generators[g].argc {
+            let cell = if j < fixed { h.generators[g].vars[j] } else { h.generators[g].extra[j-fixed] }
+            let hidden = sensitive_slot(code, target, if j < fixed { j } else { fixed })
+            let item = trace_argument(mut h, cell, hidden)
+            append_dense(mut h, args, item)
+        }
+        debug_item(mut h, row, "args", .Array(args))
+    }
+    .Array(dst)
+}
+
+priv fn generator_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, label: str, args: Vec<Value>, mut out: Output) -> Value {
+    if label.is_empty() { out.unsupported = true; return .Null }
+    let argc = args.len()
+    if label == "__construct" {
+        if argc != 1 { out.fatal = "ArgumentCountError: ReflectionGenerator::__construct() expects exactly 1 argument, $argc given"; return .Null }
+        if args[0] is .Object(obj) && h.tables[obj].generator != 0 {
+            let old = h.tables[id].reflected_object
+            let cell = create(mut h, .Object(obj))
+            h.tables[id].reflected_object = cell
+            release(mut h, old)
+        } else { out.fatal = "TypeError: ReflectionGenerator::__construct(): Argument #1 ($$generator) must be of type Generator, ${given_type(h, args[0])} given" }
+        return .Null
+    }
+    let options: i64 = 1
+    if label == "getTrace" {
+        if argc > 1 { out.fatal = "ArgumentCountError: ReflectionGenerator::getTrace() expects at most 1 argument, $argc given"; return .Null }
+        if argc == 1 {
+            let .Int(flags) = declared_value(mut h, args[0], "int", h.strict, mut out) else {
+                out.fatal = "TypeError: ReflectionGenerator::getTrace(): Argument #1 ($$options) must be of type int, ${given_type(h, args[0])} given"
+                return .Null
+            }
+            options = flags
+        }
+    } else if argc != 0 { out.fatal = "ArgumentCountError: ReflectionGenerator::$label() expects exactly 0 arguments, $argc given"; return .Null }
+    let root = h.tables[id].reflected_object
+    let g = generator_index(h, root)
+    if label == "isClosed" { return .Bool(h.generators[g].closed) }
+    if label == "getFunction" { return generator_function(mut h, code, g) }
+    if h.generators[g].closed { out.fatal = "ReflectionException: Cannot fetch information from a closed Generator"; return .Null }
+    if label == "getExecutingFile" { return .Binary(std.bytes.of_str("Standard input code")) }
+    if label == "getExecutingLine" { return .Int(generator_line(h, code, g, out.line).to_i64()) }
+    if label == "getThis" {
+        let cell = generator_receiver(h, g)
+        return if cell == 0 { .Null } else { h.cells[cell].value.clone() }
+    }
+    // Source location belongs to the inspected generator. The executing
+    // object and trace follow yield-from links to the innermost suspension.
+    let chain: Vec<u64> = [g]
+    let leaf = g
+    for _ in 0..h.generators.len() {
+        if h.generators[leaf].running {
+            let next = generator_frame(h, leaf)+1
+            if next >= h.frames.len() { break }
+            let .Generator(child) = h.frames[next].resume else { break }
+            if h.frames[next].caller >= code.len() || code[h.frames[next].caller].words[0] != "delegate" { break }
+            leaf = generator_index(h, child)
+            chain.push(leaf)
+            continue
+        }
+        let tag = h.generators[leaf].child
+        if tag == 0 || h.generators[tag-1].closed { break }
+        leaf = tag-1
+        chain.push(leaf)
+    }
+    if label == "getTrace" { return generator_trace(mut h, code, chain, options) }
+    for i in 0..h.tables.len() { if h.tables[i].generator == leaf+1 { return .Object(i) } }
+    out.unsupported = true
+    .Null
+}

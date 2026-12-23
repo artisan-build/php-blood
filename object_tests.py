@@ -1147,6 +1147,20 @@ if __name__ == '__main__':
         foreach((new ReflectionClass('A'))->getProperties() as $p){$t=$p->getType();
             var_dump((string)$t,$t->allowsNull());
             if($t instanceof ReflectionUnionType)foreach($t->getTypes() as $arm)var_dump($arm,(string)$arm);}''')
+    compare_source('generator reflection distinguishes the suspended caller from the executing child', b'''<?php
+        class A{function stream($x){yield from child($x);}}
+        function child($x){$x++;yield $x;}
+        $g=(new A)->stream(4);$r=new ReflectionGenerator($g);
+        var_dump($r->isClosed(),$r->getThis(),$r->getExecutingGenerator()===$g);
+        foreach($g as $v){var_dump($r->getTrace(),$r->getTrace(2),$r->getExecutingGenerator());}
+        var_dump($r->isClosed(),$r->getFunction());
+        try{$r->getExecutingLine();}catch(ReflectionException $e){echo $e;}''')
+    compare_source('a nested closure can inspect its running generator chain', b'''<?php
+        $g=(function()use(&$g){$r=new ReflectionGenerator($g);
+            yield from (function()use($r){
+                var_dump($r->getTrace(),$r->getExecutingLine(),$r->getExecutingFile());yield;
+            })();
+        })();$g->valid();''')
     compare_source('reference wrappers retain the alias but their opaque IDs do not', b'''<?php
         $x=7;$a=[&$x];$r=ReflectionReference::fromArrayElement(key:0,array:$a);
         $id=$r->getId();unset($x);var_dump(strlen($id),$a['0']);

@@ -103,6 +103,8 @@ if __name__ == '__main__':
         extensions = {
             'reflection': ['ReflectionClass_getParentClass', 'ReflectionClass_getConstant_basic',
                            'ReflectionReference_errors',
+                           'ReflectionGenerator_after_termination', 'ReflectionGenerator_getFunction',
+                           'ReflectionGenerator_getTrace',
                            'property_hooks/bug_001',
                            'ReflectionConstant_getAttributes', 'ReflectionConstant_getAttributes_internal',
                            'ReflectionAttribute_newInstance_deprecated',
