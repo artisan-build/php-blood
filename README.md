@@ -278,7 +278,7 @@ The [expression parser](expressions.blood) accepts simple literals, nested array
 
 Masking belongs to one call frame. If a function passes a sensitive array to `array_chunk($data, 0)`, the `ValueError` trace contains the original array in the `array_chunk` frame and a wrapper in the caller. Even the presence of a frame can depend on syntax: `count(9)` throws without a `count` frame, while `count(value: 9)` includes one.
 
-[Assertions](assertions.blood) run with the pinned CLI's enabled assertions. A direct `assert(false)` generates a description. Calling `$check = assert(...); $check(false);` leaves the message empty. Kin formats common expressions from tokens, so redundant parentheses, escaped strings and complex declarations can differ from PHP's syntax tree printer. Passing a throwable as the description preserves its identity and original trace.
+[Assertions](assertions.blood) run with the pinned CLI's enabled assertions. A direct `assert(false)` generates a description. Calling `$check = assert(...); $check(false);` leaves the message empty. Kin follows operator precedence and folds literal concatenation even in skipped branches: `assert(false && (1 . 2))` reports `assert(false && '12')`. It formats tokens, so interpolated strings and complex declarations can differ from PHP's syntax tree printer. Passing a throwable as the description preserves its identity and original trace.
 
 `intdiv` divides signed integers directly. On the pinned 64-bit CLI, `intdiv(PHP_INT_MAX, 3)` is 170 larger than `(int)(PHP_INT_MAX / 3)` because `/` rounds the quotient to a float before the cast.
 
