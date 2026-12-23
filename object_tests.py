@@ -100,6 +100,30 @@ def parent_hooks():
         diagnostics(body, ('<?php '+body).encode(), 255)
 
 
+def composed_hooks():
+    compare_source('promoted hooks see prior writes but leave parameters alone', b'''<?php
+        class A{function __construct(public int $x=1{set{$this->x=$value+10;}},
+            public int $y=2{set=> $value+$this->x;}){var_dump($x,$y,$this->x,$this->y);}}new A;''',
+        b'int(1)\nint(2)\nint(11)\nint(13)\n')
+    compare_source('later promoted parameter default is not yet stored', b'''<?php
+        class A{function __construct(public int $y=2{set=> $value+$this->x;},
+            public int $x=1{set=> $value+10;}){}}try{new A;}catch(Error $e){echo $e->getMessage();}''',
+        b'Typed property A::$x must not be accessed before initialization')
+    compare_source('nested trait hook keeps lexical name and adopts private scope', b'''<?php
+        trait T{public $x{get{var_dump(__CLASS__,__METHOD__,__FUNCTION__,__TRAIT__,__PROPERTY__);return $this->y;}}}
+        trait U{use T;}class A{use U;private $y=3;}class B{use U;private $y=4;}
+        var_dump((new A)->x,(new B)->x);''')
+    compare_source('dynamic method names reach __call literally', b'''<?php
+        class A{public $x{get=>2;} function __call($m,$args){var_dump($m,$args);}}
+        $a=new A;$a->{'$x::get'}(1);var_dump($a->{'x'});''')
+    for body in ['trait T{public $x{get=>1;}}class A{use T;public $x;}',
+                 'trait T{public $x;}class A{use T;public $x{get=>1;}}',
+                 'trait T{public $x{get=>1;}}trait U{public $x{get=>1;}}class A{use T,U;}',
+                 'class A{public readonly int $x {get=>1;}}',
+                 'class A{function __construct(public readonly int $x {get=>1;}){}}']:
+        diagnostics(body, ('<?php '+body).encode(), 255)
+
+
 def setters():
     for visibility, locked, scope, operation in product(
             ['private', 'protected', 'public'], ['', 'readonly'], ['outside', 'child', 'owner'],
@@ -428,6 +452,7 @@ if __name__ == '__main__':
     setters()
     property_hooks()
     parent_hooks()
+    composed_hooks()
     intersections()
     composition()
     dispatch()

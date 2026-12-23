@@ -115,6 +115,8 @@ priv fn call_parent_hook(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
 // even when the expression is unreachable. A short setter implies that write.
 priv fn property_hooks(mut p: Parser, owner: str, field: str, hint: str) -> bool fails { std.Malformed } {
     let seen: Vec<str> = []
+    let class_index = class_at(p.code, owner)
+    let from_trait = p.code[class_index].words[3] == "trait"
     let backed = false
     while !accept(mut p, "}") {
         let check_override = accept(mut p, "#[")
@@ -176,6 +178,7 @@ priv fn property_hooks(mut p: Parser, owner: str, field: str, hint: str) -> bool
             if i+3 < p.cursor && p.tokens[i].text == "$$this" && p.tokens[i+1].text == "->" && p.tokens[i+2].text == field[1..] && p.tokens[i+3].text != "(" { backed = true }
         }
         patch_here(mut p, start)
+        if from_trait { trait_magic(mut p, start) }
         p.temps = base
         p.names = move globals
         p.context = move context

@@ -101,6 +101,23 @@ priv fn adaptation_error(code: Vec<Instruction>, start: u64, rule: Vec<str>) -> 
     ""
 }
 
+priv fn trait_magic(mut p: Parser, start: u64) {
+    for i in start+1..p.code.len() {
+        if p.code[i].words[0] == "magic" {
+            let full = p.code[start].words[1].clone()
+            p.code[i].words.push(move full)
+        }
+    }
+}
+
+priv fn declares_hook(code: Vec<Instruction>, start: u64, end: u64, name: str) -> bool {
+    let prefix = "${code[start].words[1]}::$$$name::"
+    for i in class_members(code, start, end) {
+        if code[i].words[0] == "hook" && code[i].words[1].starts_with(prefix) { return true }
+    }
+    false
+}
+
 priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
     let end = p.code.len()
     let owner = p.code[start].words[1].clone()
@@ -114,6 +131,8 @@ priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
             return
         }
     }
+    let origins: Vec<str> = []
+    for _ in field_slots(p.code[start].words) { origins.push(owner.clone()) }
     for i in members {
         if p.code[i].words[0] != "use" { continue }
         let src = class_at(p.code, p.code[i].words[2])
@@ -130,6 +149,12 @@ priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
             for k in field_slots(p.code[start].words) {
                 if p.code[start].words[k] != name { continue }
                 duplicate = true
+                if declares_hook(p.code, start, p.code.len(), name) || declares_hook(p.code, src, p.code[src].target, name) {
+                    let first = origins[(k-5)/6]
+                    let line = p.code[start].line
+                    emit(mut p, line, ["collision", "$first and $origin define the same hooked property ($$$name) in the composition of $owner. Conflict resolution between hooked properties is currently not supported. Class was composed"])
+                    break
+                }
                 for offset in 1..6 {
                     if p.code[start].words[k+offset] == p.code[src].words[j+offset] { continue }
                     let line = p.code[start].line
@@ -138,6 +163,7 @@ priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
                 }
             }
             if duplicate { continue }
+            origins.push(origin.clone())
             for offset in 0..6 {
                 let word = p.code[src].words[j+offset].clone()
                 p.code[start].words.push(move word)
@@ -145,6 +171,18 @@ priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
         }
         for j in class_members(p.code, src, p.code[src].target) {
             let op = p.code[j].words[0].clone()
+            if op == "hook" {
+                let header = p.code[j].words.clone()
+                let parts = header[1].split("::")
+                let full = "$owner::${parts[1]}::${parts[2]}"
+                header[1] = move full
+                let line = p.code[j].line
+                let hook = p.code.len()
+                emit(mut p, line, move header)
+                jump(mut p, j+1)
+                patch_here(mut p, hook)
+                continue
+            }
             if op == "constant" {
                 let words = p.code[j].words.clone()
                 let previous = for k in class_members(p.code, start, p.code.len()) {

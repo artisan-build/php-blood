@@ -108,6 +108,23 @@ priv fn static_local(mut h: Heap, code: Vec<Instruction>, pc: u64, w: Vec<str>, 
     bind(mut h, .Var(variable(w[1])), c)
 }
 
+priv fn dynamic_method(h: Heap, code: Vec<Instruction>, receiver: Value, method: str, mut out: Output) -> Binding {
+    // A dynamic instance name is literal, even when it looks like a hook.
+    if receiver is .Object(id) && method.contains("::") {
+        let owner = h.tables[id].lineage[0]
+        let b = binding(implementation(code, owner, "__call"))
+        if b.target == code.len() { out.fatal = "Error: Call to undefined method $owner::$method()" }
+        else {
+            b.magic = method.clone()
+            b.receiver = receiver.clone()
+            b.scope = code[b.target].words[1].split("::")[0].clone()
+            b.called = owner.clone()
+        }
+        return b
+    }
+    resolve_method(h, code, receiver, method, mut out)
+}
+
 priv fn resolve_method(h: Heap, code: Vec<Instruction>, receiver: Value, method: str, mut out: Output) -> Binding {
     let parts = method.split("::")
     let owner = if parts.len() == 2 { class_name(h, code, parts[0]) }
@@ -193,7 +210,7 @@ priv fn first_class(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
         resolve_method(h, code, .Null, "$owner::${binary_text(method)}", mut out)
     } else if w[1].starts_with(":") {
         let method = read_value(h, w[1][1..].clone(), mut out)
-        resolve_method(h, code, v, binary_text(method), mut out)
+        dynamic_method(h, code, v, binary_text(method), mut out)
     } else { resolve_method(h, code, v, w[1], mut out) }
     if w[1] == "Closure::fromCallable" && out.fatal.starts_with("Error: Non-static method ") {
         out.fatal = out.fatal.replace("Error: Non-static method ", "TypeError: Failed to create closure from callable: non-static method ")

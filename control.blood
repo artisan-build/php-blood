@@ -263,7 +263,14 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         let param = p.names[variable(slot)].clone()
         if !visibility.is_empty() {
             let field = Field { name: param[1..].clone(), owner: owner.clone(), access: move visibility, hint: hint.clone(), setter: move mods.setter, locked: mods.locked, hooks: no_hooks() }
-            declare_field(mut p, class_index, move field, if hint.is_empty() { "n" } else { "" }, param_line)
+            let initial = if hint.is_empty() { "n" } else { "" }
+            if accept(mut p, "{") {
+                if mods.locked || p.code[class_index].words[4] == "readonly" {
+                    emit(mut p, param_line, ["declaration_error", "Hooked properties cannot be readonly"])
+                }
+                if !property_hooks(mut p, owner, param, hint)? && resolve_hooks(p.code, owner, param[1..]).virtual { initial = "virtual" }
+            }
+            declare_field(mut p, class_index, move field, move initial, param_line)
             promoted.push(move slot)
         }
         header.push(if reference { "&$param" } else { param.clone() })
