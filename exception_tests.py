@@ -27,6 +27,17 @@ def transfers():
 
 
 if __name__ == '__main__':
+    diagnostics('naming the argument adds a count frame', b'''<?php
+        try{count(9);}catch(Throwable $e){var_dump($e->getTrace());}
+        try{count(value:9);}catch(Throwable $e){var_dump($e->getTrace());}
+        try{count(9,0);}catch(Throwable $e){var_dump($e->getTrace());}''')
+    diagnostics('sensitivity is local to the declaring frame', b'''<?php
+        function checkIt(#[SensitiveParameter] $p){
+            try{array_chunk($p,0);}catch(Throwable $e){return $e;}
+        }
+        $e=checkIt(['sample']);var_dump($e->getTrace(),$e->getTraceAsString());''')
+    diagnostics('converted builtin argument survives a later failure', b'''<?php
+        try{explode(123,[]);}catch(Throwable $e){var_dump($e->getTrace());}''')
     diagnostics('sensitive slots mask only their own arguments', b'''<?php
         function f(#[SensitiveParameter] $a,$b,#[SensitiveParameter] ...$rest){
             $a++;debug_print_backtrace();$trace=(new Exception)->getTrace();

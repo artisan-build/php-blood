@@ -171,19 +171,18 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         out.unsupported = true
         return pc
     }
-    let trace = window_trace(h, call.trace)
-    builtin_frame(mut h, code, call.op, trace, mut out)
+    window_error(mut h, code, call.op, call.trace, mut out)
     pc+1
 }
 
-priv fn window_trace(h: Heap, inputs: Vec<Value>) -> str {
+priv fn window_error(mut h: Heap, code: Vec<Instruction>, op: str, inputs: Vec<Value>, mut out: Output) {
     // Ordinary internal calls expose the already converted arguments in traces.
-    let trace = std.bytes.Bytes.new()
-    for i in 0..inputs.len() {
-        if i > 0 { trace.push_str(", ") }
-        trace.push_str(trace_value(h, if inputs[i] == Value.Undefined { Value.Null } else { inputs[i].clone() }))
+    let args = allocate(mut h)
+    for input in inputs {
+        let cell = create(mut h, if input == Value.Undefined { Value.Null } else { input.clone() })
+        append_dense(mut h, args, cell)
     }
-    trace.to_str() ?? ""
+    builtin_exception(mut h, code, op, args, mut out)
 }
 
 priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut join: JoinState, mut out: Output) -> Value {
