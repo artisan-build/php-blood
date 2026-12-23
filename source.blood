@@ -210,8 +210,16 @@ priv fn emit(mut p: Parser, line: u64, move words: Vec<str>) {
 }
 
 priv fn assignment(mut p: Parser) fails { std.Malformed } {
+    let start = p.code.len()
     let value = statement_operand(mut p)?
-    let _ = logical_tail(mut p, move value, 1)?
+    let result = logical_tail(mut p, move value, 1)?
+    if p.code.len() > start {
+        let last = p.code[p.code.len()-1]
+        let op = last.words[0]
+        if (op == "call" || op == "invoke" || op == "callable") && last.words[2] == result {
+            emit(mut p, last.line, ["discard"])
+        }
+    }
 }
 
 priv fn statement_operand(mut p: Parser) -> str fails { std.Malformed } {
@@ -306,10 +314,11 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
     let line = row(p)
     let base = p.temps
     if accept(mut p, ";") { return }
-    if peek(p) == "function" && p.tokens[p.cursor+1].text != "(" {
-        p.cursor += 1
+    if discard_attribute(p) || (peek(p) == "function" && p.tokens[p.cursor+1].text != "(") {
+        let message = if discard_attribute(p) { discard_message(mut p)? } else { "" }
+        expect(mut p, "function")?
         let loops = std.mem.take(mut p.loops)
-        declaration(mut p, std.u64.MAX, "conditional", false)?
+        declaration(mut p, std.u64.MAX, "conditional", false, message)?
         p.loops = move loops
         return
     }
@@ -413,6 +422,9 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         let path = expression(mut p)?
         expect(mut p, ")")?
         emit(mut p, line, ["print_r", move path])
+    } else if peek(p) == "(" && p.cursor+2 < p.tokens.len() && std.text.eq_ignore_ascii_case(p.tokens[p.cursor+1].text, "void") && p.tokens[p.cursor+2].text == ")" {
+        p.cursor += 3
+        let _ = expression(mut p)?
     } else { assignment(mut p)? }
     expect(mut p, ";")?
     cleanup(mut p, base, line)
@@ -556,7 +568,11 @@ priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
                 if !accept(mut p, ",") { break }
             }
             expect(mut p, ";")?
-        } else if peek(p) == "function" && p.tokens[p.cursor+1].text != "(" { p.cursor += 1; declaration(mut p, std.u64.MAX, "", false)? }
+        } else if discard_attribute(p) || (peek(p) == "function" && p.tokens[p.cursor+1].text != "(") {
+            let message = if discard_attribute(p) { discard_message(mut p)? } else { "" }
+            expect(mut p, "function")?
+            declaration(mut p, std.u64.MAX, "", false, message)?
+        }
         else if peek(p) == "#[" || std.text.eq_ignore_ascii_case(peek(p), "class") || peek(p) == "abstract" || peek(p) == "final" || peek(p) == "trait" || peek(p) == "interface" || peek(p) == "enum" || peek(p) == "readonly" { class_decl(mut p)? }
         else { statement(mut p)? }
     }

@@ -445,7 +445,11 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         if conversion != pc { return conversion }
     }
     out.line = code[b.target].line
+    let depth = h.frames.len()
     enter_frame(mut h, code, pc, call, b.target, b.scope, b.called, mut out)
+    // A parameter error still needs the bound receiver in its trace. Only
+    // errors raised before frame creation leave us in the caller's scope.
+    if h.frames.len() == depth { return pc+1 }
     install_binding(mut h, b, source, (code[b.target].words.len()-4)/3)
     b.target+1
 }

@@ -557,3 +557,9 @@ echo implode('-', [&$n, new Tick, &$n]);
 ```
 
 PHP 8.5.7 prints `1-X-2`. The first field has already become text when `Tick` increments the variable. The last field still refers to it. Kin holds the partial output across the method call, then reads the next cell. Converting all objects first would give `2-X-2`, while copying all values first would give `1-X-1`.
+
+## PHP warns about a return value before the function runs
+
+`#[NoDiscard] function f(int $n) { return $n; }` followed by `f([]);` produces a warning about the ignored result **before** the argument type error. The body never runs. A [throwing warning handler](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/attributes/nodiscard/throwing_error_handler_001.phpt) can stop a valid call too.
+
+Even the attribute's own message gets checked on demand. Declare `#[NoDiscard([])] function g() { return 1; }`. Both `$x = g();` and `(void) g();` work. Only `g();` asks for the warning and throws a `TypeError` because the message is an array.

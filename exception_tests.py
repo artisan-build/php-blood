@@ -27,6 +27,19 @@ def transfers():
 
 
 if __name__ == '__main__':
+    diagnostics('discard warns before execution', b'''<?php
+        #[NoDiscard(message: 'important')] function f(){echo 'body';throw new Exception;}
+        try { f(); } catch (Exception $e) {echo 'caught';}
+        try { (void) f(); } catch (Exception $e) {echo 'caught';}
+        #[NoDiscard] function gen(){yield 1;}
+        gen();''')
+    diagnostics('discard before type checking', b'''<?php
+        #[NoDiscard] function f(int $n){}
+        f([]);''', 255)
+    diagnostics('discard validates the message only on demand', b'''<?php
+        #[NoDiscard([])] function f(){echo 'body'; return 1;}
+        $x=f(); (void) f();
+        try {f();} catch (TypeError $e) {echo $e->getMessage();}''')
     for body in ['function f():?int {return;}', 'function f():mixed {return;}',
                  'function f():void {return (NULL);}', 'function f():never {if(false){return 1;}}',
                  'function f():void {yield 1;return 3;}', 'class A{function f():never{}} (new A)->f();',

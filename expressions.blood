@@ -234,7 +234,8 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         expect(mut p, "]")?
         return symbol_expr(mut p, line, move key, true)?
     }
-    if peek(p) == "fn" || peek(p) == "function" || (peek(p) == "static" && p.tokens[p.cursor+1].text != "::") {
+    if discard_attribute(p) || peek(p) == "fn" || peek(p) == "function" || (peek(p) == "static" && p.tokens[p.cursor+1].text != "::") {
+        let message = if discard_attribute(p) { discard_message(mut p)? } else { "" }
         let unbound = accept(mut p, "static")
         let kind = take_token(mut p)?
         if kind != "fn" && kind != "function" { fail std.Malformed { at: line } }
@@ -242,7 +243,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let temps = p.temps
         let loops = std.mem.take(mut p.loops)
         p.temps = 0
-        declaration(mut p, std.u64.MAX, kind, false)?
+        declaration(mut p, std.u64.MAX, kind, false, message)?
         p.temps = temps
         p.loops = move loops
         let end = p.code.len()-1
