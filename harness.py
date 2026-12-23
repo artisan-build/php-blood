@@ -13,17 +13,23 @@ import subprocess
 import cases
 
 
-def fixture_parts(path, expectation=b'EXPECT'):
+def read_fixture(path):
     data = path.read_bytes()
     # Match section headers, not output such as '-- Iteration 1 --'. Strip
     # only header terminators: both executables must see the original bytes.
     sections = list(re.finditer(rb'^--([_A-Z]+)--(\r?\n)?', data, re.M))
-    if [m[1] for m in sections] != [b'TEST', b'FILE', expectation]:
+    if len(sections) != 3 or sections[0][1] != b'TEST' or sections[1][1] != b'FILE':
         return None
     _, source, expected = sections
     if not source[2] or not expected[2]:
         return None
-    return data[source.end():expected.start()], data[expected.end():]
+    return expected[1], data[source.end():expected.start()], data[expected.end():]
+
+
+def fixture_parts(path, expectation=b'EXPECT'):
+    fixture = read_fixture(path)
+    if fixture and fixture[0] == expectation:
+        return fixture[1:]
 
 
 PHP = os.getenv('PHP', '.tools/php-8.5.7/sapi/cli/php')
