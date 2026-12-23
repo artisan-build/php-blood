@@ -8,6 +8,7 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+type_declarations/scalar_strict_declaration_placement_004 type_declarations/scalar_strict_declaration_placement_005
 jump/jump01 jump/jump02 jump/jump03 jump/jump04 jump/jump05 jump/jump11
 jump/jump14 jump/jump15 jump/jump16 jump/jump17 try/try_finally_018 try/try_finally_019
 ArrayAccess/bug30346 ArrayAccess/bug33710 ArrayAccess/bug39297 ArrayAccess/bug64417 ArrayAccess/bug68896
@@ -547,6 +548,10 @@ if __name__ == '__main__':
         if directory == 'array_map':
             raise SystemExit(survey(root.parents[1] / 'ext/standard/tests/array', 'array_map*.phpt'))
         raise SystemExit(survey(root / directory))
+    compare_source('short tags and newline swallowing', b'A<? echo 1;?>\r\n\r\n<?= __LINE__ ?>', b'A1\r\n3')
+    compare_source('line comments stop at close tags', b'<?PHP // ?>yes<?php # ?>!<?= "?>" ?>', b'yes!?>')
+    compare_source('nested template blocks', b'''<?php foreach([0,1,2] as $i): ?><?php if(!$i): ?>a<?php elseif($i==1): ?>b<?php else: ?><?= $i ?><?php endif; endforeach; ?>''', b'ab2')
+    compare_source('loop control across tags', b'<?php for($i=0;$i<3;$i++): if($i==1) continue; ?>[<?=$i?>]<?php endfor; while($i>1): echo --$i; endwhile;', b'[0][2]21')
     compare_source('a later namespace block shadows a builtin only in direct calls', br'''<?php
         namespace A { $f='strlen'; var_dump(strlen('abc'), $f('abc'), \strlen('abc')); }
         namespace B { var_dump(strlen('abc')); }

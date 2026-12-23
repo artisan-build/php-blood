@@ -176,6 +176,10 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    for source in [b'<?php ?>\n\n<?php declare(strict_types=1);', b'<?php declare(strict_types=true);',
+                   b'<?php declare(strict_types="1");', b'<?php if(true): ?>unfinished',
+                   b'<?php while(false):', b'<?php declare(strict_types=1);declare(strict_types=0);function f(int $a){}f("1");']:
+        diagnostics(source.decode(), source, 255)
     for body in [r'use B\Foo; class Foo {}', r'class Foo {} use B\Foo;',
                  r'use function B\x; function x() {}', r'function x() {} use function B\x;',
                  r'use const B\C; const C=1;']:

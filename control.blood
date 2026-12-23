@@ -18,7 +18,20 @@ priv fn condition(mut p: Parser) -> u64 fails { std.Malformed } {
     index
 }
 
-priv fn conditional(mut p: Parser) fails { std.Malformed } {
+priv fn alternative_body(mut p: Parser, end: str, branches: bool) fails { std.Malformed } {
+    while peek(p) != end {
+        if branches && (peek(p) == "elseif" || peek(p) == "else") { return }
+        if peek(p).is_empty() {
+            let at = row(p)
+            let suffix = if branches { ", expecting \"elseif\" or \"else\" or \"endif\"" } else { "" }
+            emit(mut p, at, ["parse_error", "syntax error, unexpected end of file$suffix"])
+            return
+        }
+        statement(mut p)?
+    }
+}
+
+priv fn conditional(mut p: Parser, continuation: bool) fails { std.Malformed } {
     let base = p.temps
     let line = row(p)
     expect(mut p, "(")?
@@ -26,14 +39,25 @@ priv fn conditional(mut p: Parser) fails { std.Malformed } {
     expect(mut p, ")")?
     let high = p.temps
     cleanup(mut p, base, line)
-    statement(mut p)?
+    let alternative = accept(mut p, ":")
+    if continuation && !alternative { fail std.Malformed { at: line } }
+    if alternative { alternative_body(mut p, "endif", true)? }
+    else { statement(mut p)? }
     let end = p.code.len()
     jump(mut p, 0)
     patch_here(mut p, branch)
     p.temps = high
     cleanup(mut p, base, line)
-    if accept(mut p, "elseif") { conditional(mut p)? }
-    else if accept(mut p, "else") { statement(mut p)? }
+    if accept(mut p, "elseif") { conditional(mut p, alternative)? }
+    else if alternative {
+        if accept(mut p, "else") {
+            expect(mut p, ":")?
+            alternative_body(mut p, "endif", false)?
+        }
+        if peek(p).is_empty() { return }
+        expect(mut p, "endif")?
+        expect(mut p, ";")?
+    } else if accept(mut p, "else") { statement(mut p)? }
     patch_here(mut p, end)
 }
 
@@ -97,7 +121,13 @@ priv fn repetition(mut p: Parser) fails { std.Malformed } {
     }
     let body = p.code.len()
     p.loops.push(p.temps)
-    statement(mut p)?
+    if kind != "do" && accept(mut p, ":") {
+        let end = "end$kind"
+        alternative_body(mut p, end, false)?
+        if peek(p).is_empty() { return }
+        expect(mut p, end)?
+        expect(mut p, ";")?
+    } else { statement(mut p)? }
     let high = p.loops.pop() ?? std.u64.MAX
     assert high == p.temps
     if kind == "do" {
