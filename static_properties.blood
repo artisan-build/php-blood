@@ -62,8 +62,8 @@ priv fn static_expression(mut p: Parser, line: u64, move prefix: str) -> str fai
             let symbol = op[..op.len()-1].clone()
             emit(mut p, line, [arithmetic_name(symbol), dst.clone(), move rhs])
         }
-    } else { emit(mut p, line, [move prefix, dst.clone()]) }
-    emit(mut p, line, ["static_access", move scope, move field, "write", dst.clone()])
+    } else { emit(mut p, line, [prefix.clone(), dst.clone()]) }
+    emit(mut p, line, ["static_access", move scope, move field, "write", dst.clone(), move prefix])
     if coalesce { patch_here(mut p, end) }
     if old.is_empty() { dst } else { old }
 }
@@ -164,6 +164,10 @@ priv fn static_property(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
             }
             if action == "write" || action == "bind" {
                 let raw = read_value(h, w[4], mut out)
+                if action == "write" && raw is .Double(_) {
+                    check_overflow(h, c, w[5], mut out)
+                    if !out.fatal.is_empty() { return }
+                }
                 let checked = declared_value(mut h, raw, field[4], h.strict, mut out)
                 if checked == Value.Undefined {
                     out.fatal = "TypeError: Cannot assign ${given_type(h, raw)} to property ${field[1]}::${field[2]} of type ${field[4]}"
