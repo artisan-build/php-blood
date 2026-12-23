@@ -61,7 +61,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,109 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,302 Zend programs, 322 standard extension tests (184 array, 101 string, four object, thirteen general functions, five math, three versioning and twelve serialization tests), 19 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Literal tests](source_tests.py) compare 1,302 Zend programs, 322 standard extension tests (184 array, 101 string, four object, thirteen general functions, five math, three versioning and twelve serialization tests), 16 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * [Formatted tests](formatted_tests.py) run 807 [selected Zend programs](formatted_cases.txt), 99 standard extension tests, seven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 

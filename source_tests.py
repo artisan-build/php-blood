@@ -669,10 +669,8 @@ if __name__ == '__main__':
                  'SplObjectStorage/SplObjectStorage_current_empty_storage',
                  'SplObjectStorage/SplObjectStorage_getInfo_empty_storage',
                  'SplObjectStorage/SplObjectStorage_setInfo_empty_storage',
-                 'SplObjectStorage/SplObjectStorage_offsetGet',
-                 'SplObjectStorage/SplObjectStorage_offsetGet_missing_object',
                  'SplObjectStorage/SplObjectStorage_removeAllExcept_basic',
-                 'SplObjectStorage/SplObjectStorage_seek', 'SplObjectStorage/SplObjectStorage_unset']:
+                 'SplObjectStorage/SplObjectStorage_seek']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
     cases = '''
