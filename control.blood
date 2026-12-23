@@ -87,6 +87,65 @@ priv fn iterator_start(mut p: Parser, line: u64) -> u64 fails { std.Malformed } 
     start
 }
 
+priv fn loop_exit(mut p: Parser, line: u64) fails { std.Malformed } {
+    let op = take_token(mut p)?
+    let depth: u64 = 1
+    if peek(p) != ";" {
+        let first = p.cursor
+        let _ = expression(mut p)?
+        let end = p.cursor
+        while first+2 < end && p.tokens[first].text == "(" && p.tokens[end-1].text == ")" { first += 1; end -= 1 }
+        let token = p.tokens[first].text
+        let numeric = std.text.is_ascii_digit(token.byte(0)) || token.starts_with(".")
+        if end != first+1 || (!numeric && token.byte(0) != 39 && token.byte(0) != 34) {
+            emit(mut p, line, ["declaration_error", "'$op' operator with non-integer operand is no longer supported"])
+            return
+        }
+        let literal = if numeric { number_literal(token, line)? } else { "" }
+        depth = if literal.starts_with("i") { std.num.parse_u64(literal[1..]) ?? 0 } else { 0 }
+    }
+    if depth == 0 { emit(mut p, line, ["declaration_error", "'$op' operator accepts only positive integers"]) }
+    else if p.loops.is_empty() { emit(mut p, line, ["declaration_error", "'$op' not in the 'loop' or 'switch' context"]) }
+    else if depth > p.loops.len() { emit(mut p, line, ["declaration_error", "Cannot '$op' $depth levels"]) }
+    else {
+        let keep = p.loops[p.loops.len()-depth]
+        let high = p.temps
+        cleanup(mut p, keep, line)
+        p.temps = high
+        p.code.push(Instruction { words: [move op, "$depth"], line, target: depth })
+    }
+}
+
+// Only the last expression in the middle list controls the loop. Earlier
+// results are discarded immediately, including their NoDiscard checks.
+priv fn for_list(mut p: Parser, predicate: bool) -> u64 fails { std.Malformed } {
+    let base = p.temps
+    loop {
+        let line = row(p)
+        let first = p.code.len()
+        let ignored = void_cast(mut p)
+        let next = if is_variable(p) { p.tokens[p.cursor+1].text.clone() } else { "" }
+        let result = if next == "=" && p.tokens[p.cursor+2].text == "&" {
+            statement_operand(mut p)?
+        } else if !ignored && (next == "," || (!predicate && (next == ";" || next == ")"))) {
+            // An unused simple variable does not trigger an undefined read.
+            name_of(mut p)?
+        } else { expression(mut p)? }
+        let more = accept(mut p, ",")
+        if predicate && !more {
+            let index = p.code.len()
+            if ignored {
+                let at = row(p)
+                emit(mut p, at, ["parse_error", "syntax error, unexpected token \";\", expecting \",\""])
+            } else { emit(mut p, line, ["unless", move result]) }
+            return index
+        }
+        if !ignored { discard_result(mut p, first, result) }
+        cleanup(mut p, base, line)
+        if !more { return std.u64.MAX }
+    }
+}
+
 priv fn repetition(mut p: Parser) fails { std.Malformed } {
     let line = row(p)
     let base = p.temps
@@ -100,19 +159,19 @@ priv fn repetition(mut p: Parser) fails { std.Malformed } {
             advance = exit
         } else {
             if kind == "for" {
-                if peek(p) != ";" { assignment(mut p)?; cleanup(mut p, base, line) }
+                if peek(p) != ";" { let _ = for_list(mut p, false)? }
                 expect(mut p, ";")?
             }
             let check_at = p.code.len()
-            if kind != "for" || peek(p) != ";" { exit = condition(mut p)? }
+            if kind != "for" { exit = condition(mut p)? }
+            else if peek(p) != ";" { exit = for_list(mut p, true)? }
             advance = check_at
             if kind == "for" {
                 expect(mut p, ";")?
                 let first = p.code.len()
                 jump(mut p, 0)
                 advance = p.code.len()
-                let step = p.temps
-                if peek(p) != ")" { assignment(mut p)?; cleanup(mut p, step, line) }
+                if peek(p) != ")" { let _ = for_list(mut p, false)? }
                 jump(mut p, check_at)
                 patch_here(mut p, first)
             }

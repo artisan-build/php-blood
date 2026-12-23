@@ -236,6 +236,10 @@ priv fn assignment(mut p: Parser) fails { std.Malformed } {
     let start = p.code.len()
     let value = statement_operand(mut p)?
     let result = logical_tail(mut p, move value, 1)?
+    discard_result(mut p, start, result)
+}
+
+priv fn discard_result(mut p: Parser, start: u64, result: str) {
     if p.code.len() > start {
         let last = p.code[p.code.len()-1]
         let op = last.words[0]
@@ -333,6 +337,12 @@ priv fn compound_assignment(mut p: Parser, line: u64, move dst: str, op: str) ->
     result
 }
 
+priv fn void_cast(mut p: Parser) -> bool {
+    if peek(p) != "(" || p.cursor+2 >= p.tokens.len() || !std.text.eq_ignore_ascii_case(p.tokens[p.cursor+1].text, "void") || p.tokens[p.cursor+2].text != ")" { return false }
+    p.cursor += 3
+    true
+}
+
 priv fn statement(mut p: Parser) fails { std.Malformed } {
     let line = row(p)
     let base = p.temps
@@ -372,17 +382,7 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
     if accept(mut p, "switch") { switch_statement(mut p, line)?; return }
     if peek(p) == "foreach" || peek(p) == "while" || peek(p) == "for" || peek(p) == "do" { repetition(mut p)?; return }
     if peek(p) == "break" || peek(p) == "continue" {
-        let op = take_token(mut p)?
-        let depth = if peek(p) == ";" { 1 } else {
-            let token = take_token(mut p)?
-            std.num.parse_u64(token) ?? 0
-        }
-        if depth == 0 || depth > p.loops.len() { fail std.Malformed { at: line } }
-        let keep = p.loops[p.loops.len()-depth]
-        let high = p.temps
-        cleanup(mut p, keep, line)
-        p.temps = high
-        p.code.push(Instruction { words: [move op, "$depth"], line, target: depth })
+        loop_exit(mut p, line)?
     } else if accept(mut p, "global") {
         loop {
             if peek(p) == "$$" {
@@ -463,8 +463,7 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         let path = expression(mut p)?
         expect(mut p, ")")?
         emit(mut p, line, ["print_r", move path])
-    } else if peek(p) == "(" && p.cursor+2 < p.tokens.len() && std.text.eq_ignore_ascii_case(p.tokens[p.cursor+1].text, "void") && p.tokens[p.cursor+2].text == ")" {
-        p.cursor += 3
+    } else if void_cast(mut p) {
         let _ = expression(mut p)?
     } else { assignment(mut p)? }
     expect(mut p, ";")?

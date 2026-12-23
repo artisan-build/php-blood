@@ -45,6 +45,12 @@ priv fn try_statement(mut p: Parser, line: u64) fails { std.Malformed } {
     label_region(mut p, start+1, end, "try:$start")
     let finish = p.code.len()
     label_region(mut p, end+1, finish, "finally:$start")
+    // Loops entirely inside finally have already resolved their own exits.
+    for i in end+1..finish {
+        if p.code[i].words[0] == "break" || p.code[i].words[0] == "continue" {
+            p.code[i].words = ["declaration_error", "jump out of a finally block is disallowed"]
+        }
+    }
     patch_here(mut p, end)
     emit(mut p, line, ["resume"])
     cleanup(mut p, base, line)
