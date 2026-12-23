@@ -4,8 +4,9 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
     let text = ""
     loop {
         if accept(mut p, "__CLASS__") { text.push("self::class") }
-        else if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "::" {
-            let owner = identifier(mut p)?
+        else if (p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "::") ||
+            (peek(p) == "\\" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "::") {
+            let owner = class_reference(mut p)?
             expect(mut p, "::")?
             let name = identifier(mut p)?
             text.push("$owner::$name")
@@ -49,12 +50,13 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
 // Declaration headers hold one string per default. Scalar tokens use hex for
 // binary data, so commas and brackets can delimit nested arrays unambiguously.
 priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
+    if accept(mut p, "\\") { return "#${identifier(mut p)?}" }
     if std.text.eq_ignore_ascii_case(peek(p), "null") { p.cursor += 1; return "n" }
     if !peek(p).is_empty() && (std.text.is_ascii_alpha(peek(p).byte(0)) || peek(p).byte(0) == '_') &&
-        peek(p) != "array" && peek(p) != "hex2bin" && peek(p) != "__LINE__" && peek(p) != "__FILE__" &&
+        peek(p) != "array" && peek(p) != "hex2bin" && peek(p) != "__LINE__" && peek(p) != "__FILE__" && peek(p) != "__NAMESPACE__" &&
         peek(p) != "true" && peek(p) != "false" {
         let name = identifier(mut p)?
-        return "#$name"
+        return "#${resolve_name(p.scope, name, "const")}"
     }
     if peek(p) != "[" && peek(p) != "array" { return scalar(mut p)? }
     let close = if accept(mut p, "[") { "]" } else { p.cursor += 1; expect(mut p, "(")?; ")" }
@@ -62,7 +64,7 @@ priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
     while !accept(mut p, close) {
         let first = initializer(mut p)?
         if accept(mut p, "=>") {
-            if first.starts_with("[") || first.starts_with("#") { fail std.Malformed { at: row(p) } }
+            if first.starts_with("[") { fail std.Malformed { at: row(p) } }
             let value = initializer(mut p)?
             text.push(",$first,$value")
         } else { text.push(",+,$first") }
@@ -83,6 +85,11 @@ priv fn default_item(mut h: Heap, mut tokens: DefaultTokens, mut out: Output) ->
         let name = tokens.items[tokens.cursor]
         let next = h.tables[id].next
         let key = if name == "+" { Value.Int(if next == std.i64.MIN { 0 } else { next }) }
+            else if name.starts_with("#") {
+                let constant = constant_reference(h, name[1..].clone(), mut out)
+                if !out.fatal.is_empty() { return .Array(id) }
+                offset_key(move constant, mut out)
+            }
             else { key_of(h, name, mut out) }
         tokens.cursor += 1
         let value = default_item(mut h, mut tokens, mut out)
@@ -100,11 +107,7 @@ priv fn default_item(mut h: Heap, mut tokens: DefaultTokens, mut out: Output) ->
 }
 
 priv fn default_value(mut h: Heap, text: str, mut out: Output) -> Value {
-    if text.starts_with("#") {
-        let value = named_constant(h, text[1..])
-        if value == Value.Undefined { out.fatal = "Error: Undefined constant \"${text[1..]}\""; return .Null }
-        return value
-    }
+    if text.starts_with("#") { return constant_reference(h, text[1..].clone(), mut out) }
     if !text.starts_with("[") { return literal(text) }
     let tokens = DefaultTokens { items: text.split(","), cursor: 0 }
     default_item(mut h, mut tokens, mut out)

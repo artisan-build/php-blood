@@ -487,3 +487,21 @@ In [bug75420.1](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/magic_m
 `yield 3 => 'a'; yield from [10 => 'b', 3 => 'c']; yield 'd';` produces keys **3, 10, 3, 4**. The last automatic key follows the outer generator's own 3. A loop sees all four values. `iterator_to_array` keeps keys by default, so the second 3 overwrites the first value. Pass `false` to keep all four values instead.
 
 [Two parents can share one generator](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/generators/bug70965.phpt). Advancing the child changes what each parent sees through `current()` even while the parents are suspended. Copying the value into each parent produced 1, 2, 1, 2, 1, 2. Sharing the output cell gives PHP's 1, 2, 3, 4, 5, 5. The last 5 remains visible after the child finishes.
+
+## Putting a function name in a string changes the call
+
+```php
+namespace A {
+    $f = 'strlen';
+    var_dump(strlen('abc'), $f('abc'), \strlen('abc'));
+}
+namespace A {
+    function strlen($s) { return 99; }
+}
+```
+
+PHP 8.5.7 prints **99, 3, 3**. The direct call finds `A\strlen` in a later block. The string names the global function, just like the explicit leading backslash. Imports belong to one block, but functions belong to the whole namespace. Kin initially compiled the first call as a built-in and printed 3 three times.
+
+Kin checks 61 literal and 13 formatted [namespace programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/namespaces). The [resolver](namespaces.blood) handles declarations in one source file, including grouped imports. It does not load files or autoload classes. Conditional function declarations can still change the right answer at runtime.
+
+Two of those tests need `SplObserver` and `SplSubject`. PHP calls `SplObserver::update(SplSubject $subject): void` a tentative return type. An implementation can widen the parameter to `object`, declare `int` as its return type and return 42. PHP prints a deprecation and the caller gets 42. Narrowing the parameter to `int` stops compilation, even with `#[ReturnTypeWillChange]`.

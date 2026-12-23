@@ -176,6 +176,10 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    for body in [r'use B\Foo; class Foo {}', r'class Foo {} use B\Foo;',
+                 r'use function B\x; function x() {}', r'function x() {} use function B\x;',
+                 r'use const B\C; const C=1;']:
+        diagnostics(body, ('<?php namespace A; '+body).encode(), 255)
     compare_source('byte ranges, numeric endpoints and rounding', b'''<?php
         var_dump(range('1','3'),range('1','03'),range('1','3',0.5),range('a','f',2.0),
             range(end:1,start:5,step:-2),range(0,0.3,.1),range(4.5,4.2,.1),range(1,0,.1),

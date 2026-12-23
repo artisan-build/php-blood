@@ -10,7 +10,7 @@ priv fn check_trait_name(mut p: Parser, line: u64, name: str) {
 priv fn trait_use(mut p: Parser, owner: str) fails { std.Malformed } {
     let line = row(p)
     loop {
-        let name = identifier(mut p)?
+        let name = class_reference(mut p)?
         check_trait_name(mut p, line, name)
         emit(mut p, line, ["use", owner.clone(), move name])
         if !accept(mut p, ",") { break }
@@ -19,13 +19,13 @@ priv fn trait_use(mut p: Parser, owner: str) fails { std.Malformed } {
     expect(mut p, "{")?
     while !accept(mut p, "}") {
         let first = identifier(mut p)?
-        let origin = if accept(mut p, "::") { first.clone() } else { "" }
+        let origin = if accept(mut p, "::") { resolve_name(p.scope, first, "class") } else { "" }
         if !origin.is_empty() { check_trait_name(mut p, line, origin) }
         let name = if origin.is_empty() { first.clone() } else { identifier(mut p)? }
         if accept(mut p, "insteadof") {
             if origin.is_empty() { fail std.Malformed { at: line } }
             loop {
-                let other = identifier(mut p)?
+                let other = class_reference(mut p)?
                 check_trait_name(mut p, line, other)
                 emit(mut p, line, ["exclude", move other, name.clone(), origin.clone()])
                 if !accept(mut p, ",") { break }

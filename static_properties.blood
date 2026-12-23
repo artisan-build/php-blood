@@ -1,12 +1,13 @@
 namespace php_blood
 
 priv fn static_access(p: Parser) -> bool {
-    p.cursor+3 < p.tokens.len() && p.tokens[p.cursor+1].text == "::" &&
-        p.tokens[p.cursor+2].text.starts_with("$$") && p.tokens[p.cursor+3].text != "::" && p.tokens[p.cursor+3].text != "("
+    let i = if peek(p) == "\\" { p.cursor+1 } else { p.cursor }
+    i+3 < p.tokens.len() && p.tokens[i+1].text == "::" &&
+        p.tokens[i+2].text.starts_with("$$") && p.tokens[i+3].text != "::" && p.tokens[i+3].text != "("
 }
 
 priv fn static_scope(mut p: Parser, line: u64) -> str fails { std.Malformed } {
-    if !is_variable(p) { return identifier(mut p)? }
+    if !is_variable(p) { return class_reference(mut p)? }
     let name = peek(p).to_owned()
     let slot = name_of(mut p)?
     if slot != "this" { emit(mut p, line, ["check_var", slot.clone(), move name]) }
@@ -54,13 +55,22 @@ priv fn static_expression(mut p: Parser, line: u64, move prefix: str) -> str fai
     if old.is_empty() { dst } else { old }
 }
 
+priv fn runtime_class(h: Heap, code: Vec<Instruction>, operand: str, mut out: Output) -> str {
+    if !operand.starts_with(":") { return class_name(h, code, operand) }
+    let receiver = read_value(h, operand[1..].clone(), mut out)
+    if receiver is .Object(id) { return h.tables[id].lineage[0].clone() }
+    if receiver is .Binary(_) {
+        let name = binary_text(receiver)
+        if name.starts_with("\\") { return name[1..].clone() }
+        return name
+    }
+    out.fatal = "Error: Class name must be a valid object or a string"
+    ""
+}
+
 priv fn static_property(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) {
-    let name = if w[1].starts_with(":") {
-        let receiver = read_value(h, w[1][1..].clone(), mut out)
-        if receiver is .Object(id) { h.tables[id].lineage[0].clone() }
-        else if receiver is .Binary(_) { binary_text(receiver) }
-        else { out.fatal = "Error: Class name must be a valid object or a string"; return }
-    } else { class_name(h, code, w[1]) }
+    let name = runtime_class(h, code, w[1], mut out)
+    if !out.fatal.is_empty() { return }
     if w[3] == "unset" { out.fatal = "Error: Attempt to unset static property $name::${w[2]}"; return }
     let scope = scope_of(h)
     let quiet = w[3] == "quiet" || w[3] == "isset" || w[3] == "empty"

@@ -1,0 +1,132 @@
+namespace php_blood
+
+priv struct ImportName { kind: str, alias: str, target: str }
+priv struct NameScope { name: str, imports: Vec<ImportName>, functions: Vec<str>, declared: Vec<str> }
+
+priv fn name_scope(move name: str) -> NameScope {
+    NameScope { name: move name, imports: [], functions: [], declared: [] }
+}
+
+priv fn qualified(scope: NameScope, name: str) -> str {
+    if scope.name.is_empty() { name.clone() } else { "${scope.name}\\$name" }
+}
+
+// A local function declared later can shadow even a specialized builtin opcode.
+priv fn collect_local_names(mut p: Parser) {
+    if p.scope.name.is_empty() { return }
+    let depth: u64 = 0
+    let active = false
+    for i in 0..p.tokens.len()-1 {
+        let token = p.tokens[i].text
+        if depth == 0 && std.text.eq_ignore_ascii_case(token, "namespace") {
+            active = std.text.eq_ignore_ascii_case(p.tokens[i+1].text, p.scope.name)
+            continue
+        }
+        if i >= 2 && token == "{" && depth == 0 && std.text.eq_ignore_ascii_case(p.tokens[i-2].text, "namespace") { continue }
+        if token == "{" { depth += 1; continue }
+        if token == "}" { if depth == 0 { active = false } else { depth -= 1 }; continue }
+        if depth != 0 || !active { continue }
+        if i > 0 && p.tokens[i-1].text == "use" { continue }
+        if token != "function" { continue }
+        let j = if p.tokens[i+1].text == "&" { i+2 } else { i+1 }
+        if j+1 < p.tokens.len() && p.tokens[j+1].text == "(" {
+            p.scope.functions.push(std.text.ascii_lower_str(p.tokens[j].text))
+        }
+    }
+}
+
+priv fn declaration_name(mut p: Parser, line: u64, kind: str, local: str) -> str {
+    let full = qualified(p.scope, local)
+    for item in p.scope.imports {
+        if item.kind != kind { continue }
+        if kind == "const" {
+            if item.alias == local && item.target != full {
+                emit(mut p, line, ["declaration_error", "Cannot declare const $full because the name is already in use"])
+                break
+            }
+        } else if std.text.eq_ignore_ascii_case(item.alias, local) && !std.text.eq_ignore_ascii_case(item.target, full) {
+            let suffix = if kind == "function" { "()" } else { "" }
+            emit(mut p, line, ["declaration_error", "Cannot redeclare $kind $full$suffix (previously declared as local import)"])
+            break
+        }
+    }
+    if kind != "const" { p.scope.declared.push("$kind:${std.text.ascii_lower_str(local)}") }
+    full
+}
+
+priv fn import_names(mut p: Parser) fails { std.Malformed } {
+    let outer = if peek(p) == "function" || peek(p) == "const" { take_token(mut p)? } else { "class" }
+    let prefix = ""
+    let first = if peek(p) == "\\" { p.cursor+1 } else { p.cursor }
+    if first+2 < p.tokens.len() && p.tokens[first+1].text == "\\" && p.tokens[first+2].text == "{" {
+        prefix = "${p.tokens[first].text}\\"
+        p.cursor = first+3
+    }
+    loop {
+        let line = row(p)
+        let kind = outer.clone()
+        if !prefix.is_empty() && (peek(p) == "function" || peek(p) == "const") {
+            kind = take_token(mut p)?
+            if outer != "class" { emit(mut p, line, ["parse_error", "syntax error, unexpected token \"$kind\", expecting \"}\""]) }
+        }
+        let absolute = peek(p) == "\\"
+        let local = identifier(mut p)?
+        if absolute && !prefix.is_empty() {
+            emit(mut p, line, ["parse_error", "syntax error, unexpected fully qualified name \"\\$local\", expecting identifier or namespaced name or \"function\" or \"const\""])
+        }
+        let target = "$prefix$local"
+        let parts = target.split("\\")
+        let renamed = std.text.eq_ignore_ascii_case(peek(p), "as")
+        let alias = if renamed { p.cursor += 1; identifier(mut p)? } else { parts[parts.len()-1].clone() }
+        if !renamed && parts.len() == 1 && p.scope.name.is_empty() {
+            emit(mut p, line, ["compile_warning", "Warning: The use statement with non-compound name '$target' has no effect"])
+        }
+        let conflict = p.scope.declared.contains("$kind:${std.text.ascii_lower_str(alias)}") && !std.text.eq_ignore_ascii_case(target, qualified(p.scope, alias))
+        for item in p.scope.imports {
+            if item.kind == kind && (if kind == "const" { item.alias == alias } else { std.text.eq_ignore_ascii_case(item.alias, alias) }) {
+                conflict = true
+                break
+            }
+        }
+        if conflict {
+            let category = if kind == "class" { "" } else { "$kind " }
+            emit(mut p, line, ["declaration_error", "Cannot use $category$target as $alias because the name is already in use"])
+        }
+        p.scope.imports.push(ImportName { kind: kind.clone(), alias: move alias, target: move target })
+        if !prefix.is_empty() && peek(p) == "{" {
+            let at = row(p)
+            emit(mut p, at, ["parse_error", "syntax error, unexpected token \"{\", expecting \"}\""])
+            while !peek(p).is_empty() && !accept(mut p, "}") { p.cursor += 1 }
+            break
+        }
+        if !accept(mut p, ",") || (!prefix.is_empty() && peek(p) == "}") { break }
+    }
+    if !prefix.is_empty() { expect(mut p, "}")? }
+    expect(mut p, ";")?
+}
+
+priv fn resolve_name(scope: NameScope, name: str, kind: str) -> str {
+    let parts = name.split("\\")
+    let head = parts[0]
+    if parts.len() > 1 && std.text.eq_ignore_ascii_case(head, "namespace") { return qualified(scope, name[head.len()+1..].clone()) }
+    let category = if parts.len() > 1 { "class" } else { kind.clone() }
+    for item in scope.imports {
+        if item.kind != category { continue }
+        if (if category == "const" { item.alias == head } else { std.text.eq_ignore_ascii_case(item.alias, head) }) {
+            return "${item.target}${name[head.len()..]}"
+        }
+    }
+    if parts.len() == 1 {
+        if kind == "function" && !scope.functions.contains(std.text.ascii_lower_str(name)) { return name.clone() }
+        // Only unqualified constants fall back to a global of the same spelling.
+        if kind == "const" && !scope.name.is_empty() { return "${qualified(scope, name)}|$name" }
+        if kind == "class" && (name == "self" || name == "parent" || name == "static") { return name.clone() }
+    }
+    qualified(scope, name)
+}
+
+priv fn class_reference(mut p: Parser) -> str fails { std.Malformed } {
+    let absolute = peek(p) == "\\"
+    let name = identifier(mut p)?
+    if absolute { name } else { resolve_name(p.scope, name, "class") }
+}

@@ -83,7 +83,7 @@ priv fn member_subtype(code: Vec<Instruction>, child: str, parent: str) -> bool 
     if parent == "Stringable" && implementation(code, child, "__toString") < code.len() { return true }
     if parent == "iterable" && (child == "array" || child == "Traversable") { return true }
     if iterator_interface(child) && (parent == "iterable" || parent == "Traversable" || parent == "object") { return true }
-    if parent == "object" && (child == "Countable" || child == "Stringable" || child == "Traversable" || child == "stdClass" || child == "Closure" || !exception_type(child).is_empty()) { return true }
+    if parent == "object" && (collection_interface(child) || child == "Stringable" || child == "stdClass" || child == "Closure" || !exception_type(child).is_empty()) { return true }
     if std.text.eq_ignore_ascii_case(child, parent) { return true }
     for base in bases(code, child) {
         if code[base].words[3] == "trait" { continue }
@@ -360,7 +360,7 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
         let w = code[i].words
         if w[0] == "collision" { out.fatal = "Fatal error: ${w[1]}"; return }
         if i != at && w[0] != "implements" && w[0] != "use" { continue }
-        if w[2].is_empty() || (i == at && (w[2] == "stdClass" || !exception_type(w[2]).is_empty())) { continue }
+        if w[2].is_empty() || (i == at && (std.text.eq_ignore_ascii_case(w[2], "stdClass") || !exception_type(w[2]).is_empty())) { continue }
         if w[0] == "implements" {
             let key = std.text.ascii_lower_str(w[2])
             if kind == "enum" && key == "throwable" { out.fatal = "Fatal error: Enum $owner cannot implement interface Throwable"; return }

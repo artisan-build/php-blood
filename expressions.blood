@@ -146,6 +146,11 @@ priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { s
 priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
     if peek(p) == "\\" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "(" { p.cursor += 1 }
+    else if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" && !peek(p).is_empty() &&
+        (std.text.is_ascii_alpha(peek(p).byte(0)) || peek(p).byte(0) == '_') {
+        let resolved = resolve_name(p.scope, peek(p).to_owned(), "function")
+        p.tokens[p.cursor].text = move resolved
+    }
     if std.text.eq_ignore_ascii_case(peek(p), "exit") || std.text.eq_ignore_ascii_case(peek(p), "die") {
         p.cursor += 1
         let dst = temporary(mut p)
@@ -331,7 +336,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let readonly = class_modifiers(mut p, true)?.locked
         let anonymous = accept(mut p, "class")
         if (readonly || dynamic) && !anonymous { fail std.Malformed { at: class_line } }
-        let name = if anonymous { p.anonymous += 1; "" } else { identifier(mut p)? }
+        let name = if anonymous { p.anonymous += 1; "" } else { static_scope(mut p, line)? }
         let allocation = p.code.len()
         emit(mut p, line, ["new", dst.clone(), move name])
         let ignored = temporary(mut p)
@@ -358,8 +363,9 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         emit(mut p, line, ["clone", dst.clone(), move src])
         let ignored = temporary(mut p)
         emit(mut p, line, ["construct", "__clone", move ignored, dst.clone()])
-    } else if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "::" {
-        let scope = identifier(mut p)?
+    } else if (p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "::") ||
+        (peek(p) == "\\" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "::") {
+        let scope = class_reference(mut p)?
         expect(mut p, "::")?
         if scope == "parent" && is_variable(p) {
             parent_access(mut p, line, dst)?
@@ -471,8 +477,10 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let op = if error_builtin(name) { "error_api" } else if name == "call_user_func" { "callable" } else { "call" }
         arguments(mut p, line, [op, move name, dst.clone()])?
     } else if !peek(p).is_empty() && (peek(p) == "\\" || std.text.is_ascii_alpha(peek(p).byte(0)) || peek(p).byte(0) == '_') &&
-        peek(p) != "hex2bin" && peek(p) != "__LINE__" && peek(p) != "__FILE__" {
+        peek(p) != "hex2bin" && peek(p) != "__LINE__" && peek(p) != "__FILE__" && peek(p) != "__NAMESPACE__" {
+        let absolute = peek(p) == "\\"
         let name = identifier(mut p)?
+        if !absolute { name = resolve_name(p.scope, name, "const") }
         emit(mut p, line, ["lookup_const", dst.clone(), move name])
     } else {
         let item = scalar(mut p)?
@@ -616,7 +624,7 @@ priv fn binary_tail(mut p: Parser, move lhs: str, minimum: u64) -> str fails { s
         let level = precedence(op)
         let dst = temporary(mut p)
         if op == "instanceof" {
-            let name = identifier(mut p)?
+            let name = class_reference(mut p)?
             emit(mut p, line, ["instanceof", dst.clone(), move lhs, move name])
         } else if op == "|>" {
             // The callable expression can mutate the variable on the left.
