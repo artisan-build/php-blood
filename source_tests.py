@@ -346,7 +346,7 @@ type_declarations/dnf_types/variance/valid7 type_declarations/dnf_types/variance
 assign_typed_ref_result write_property_ref_overwrite_return type_declarations/intersection_types/typed_reference
 type_declarations/union_types/prop_ref_assign type_declarations/union_types/incdec_prop
 type_declarations/typed_properties_010 type_declarations/typed_properties_012
-type_declarations/typed_properties_019 type_declarations/typed_properties_020
+type_declarations/typed_properties_018 type_declarations/typed_properties_019 type_declarations/typed_properties_020
 type_declarations/typed_properties_036 type_declarations/typed_properties_045
 type_declarations/typed_properties_047 type_declarations/typed_properties_048
 type_declarations/typed_properties_050 type_declarations/typed_properties_056
@@ -374,7 +374,7 @@ enum/backed-cases-int enum/backed-cases-string enum/backed-duplicate-int
 enum/backed-duplicate-string enum/backed-from-invalid-int enum/backed-from-invalid-string
 enum/backed-from-invalid-type enum/backed-from enum/backed-implements-multiple
 enum/backed-implements enum/backed-int enum/backed-mismatch enum/backed-negative-int
-enum/backed-string enum/backed-tryFrom enum/basic-methods enum/comparison
+enum/backed-string enum/backed-tryFrom enum/basic-methods enum/comparison enum/value-property-type
 enum/constant-aliases enum/constants enum/default-parameter enum/empty-from
 enum/enum-as-constant enum/enum-in-constant enum/enum-in-static-var enum/gh16954 enum/gh7821
 enum/gh8176 enum/gh8418 enum/implements enum/instanceof enum/keyword-whitespace enum/no-clone
@@ -678,7 +678,7 @@ if __name__ == '__main__':
                  'returnsReference_basic']:
         compare_source('ReflectionMethod '+case, *fixture_parts(reflection / ('ReflectionMethod_'+case+'.phpt')))
     for case in ['getModifiers.001', 'hasDefaultValue', 'isDefault_basic', 'isDynamic_basic', 'isFinal', 'isInitialized',
-                 'setValue_readonly', 'typed_static', 'getModifiers_basic']:
+                 'setValue_readonly', 'typed_static', 'getModifiers_basic', 'getSettableType']:
         compare_source('ReflectionProperty '+case, *fixture_parts(reflection / ('ReflectionProperty_'+case+'.phpt')))
     for case in ['getName_basic', 'getNamespaceName', 'getModifiers_basic', 'isEnum', 'isAbstract_basic',
                  'hasMethod_002', 'hasMethod_basic', 'hasProperty_001', 'hasProperty_002', 'hasProperty_basic',

@@ -139,6 +139,13 @@ priv fn property_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name:
         "isprotectedset" => .Bool((flags & 2048) != 0), "isprivateset" => .Bool((flags & 4096) != 0),
         "isdynamic" => .Bool(p.at == code.len()), "isdefault" => .Bool(p.at != code.len()),
         "hashooks" => .Bool(p.hooked), "hastype" => .Bool(!p.field.hint.is_empty()), "hasdefaultvalue" => .Bool(has_default),
+        "gettype" => type_reflector(mut h, code, owner, p.field.hint),
+        "getsettabletype" => {
+            let hooks = resolve_hooks(code, owner, name)
+            let hint = if hooks.write != 0 { code[hooks.write].words[6].clone() }
+                else if (flags & 512) != 0 { "never" } else { p.field.hint.clone() }
+            type_reflector(mut h, code, owner, hint)
+        },
         "getdefaultvalue" => {
             if !has_default {
                 diagnose(mut out, "Deprecated: ReflectionProperty::getDefaultValue() for a property without a default value is deprecated, use ReflectionProperty::hasDefaultValue() to check if the default value exists")
