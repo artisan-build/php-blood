@@ -5,6 +5,8 @@ namespace php_blood
 priv fn audit(h: Heap) {
     let refs: Vec<u64> = []
     let arrays: Vec<u64> = []
+    refs.reserve(h.cells.len())
+    arrays.reserve(h.tables.len())
     for _ in h.cells { refs.push(0) }
     for _ in h.tables { arrays.push(0) }
     for c in h.vars { if c != 0 { refs[c] += 1 } }
@@ -32,11 +34,15 @@ priv fn audit(h: Heap) {
     }
     for i in 0..h.cells.len() {
         assert refs[i] == h.cells[i].owners
+        if refs[i] == 0 {
+            assert h.cells[i].value is .Undefined
+            assert h.cells[i].sources.is_empty()
+            continue
+        }
         for src in h.cells[i].sources {
             assert h.tables[src.table].entries[src.index].cell == i
             assert !h.tables[src.table].fields[src.index].hint.is_empty()
         }
-        if refs[i] == 0 { assert h.cells[i].value == Value.Undefined }
         if h.cells[i].value is .Array(id) { arrays[id] += 1 }
         if h.cells[i].value is .Object(id) { arrays[id] += 1 }
     }
