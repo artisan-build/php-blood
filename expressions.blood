@@ -497,7 +497,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         expect(mut p, "(")?
         expect(mut p, ")")?
         emit(mut p, line, ["called_class", dst.clone()])
-    } else if array_edit(peek(p)) || array_total(peek(p)) || window_builtin(peek(p)) || peek(p) == "array_column" || peek(p) == "range" {
+    } else if array_edit(peek(p)) || array_total(peek(p)) || window_builtin(peek(p)) || peek(p) == "array_column" || peek(p) == "range" || peek(p) == "settype" {
         lookup_arguments(mut p, line, dst)?
     } else if peek(p) == "gettype" || peek(p) == "constant" || peek(p) == "defined" || peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
         peek(p) == "chr" || peek(p) == "ord" || peek(p) == "bin2hex" || peek(p) == "str_increment" || peek(p) == "str_decrement" ||
@@ -592,11 +592,12 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
     expect(mut p, "(")?
     let named = named_lookup(p)
     let direct = !named && (op == "array_key_exists" || op == "in_array")
-    let tagged = named && op != "array_column" && op != "range"
+    let tagged = named && op != "array_column" && op != "range" && op != "settype"
     let call: Vec<str> = [if tagged { "named_lookup" } else { op.clone() }, dst.clone()]
     if tagged { call.push(op.clone()) }
     let base = call.len()
     let labels: Vec<str> = if counting(op) { ["value", "mode"] }
+        else if op == "settype" { ["var", "type"] }
         else if op == "range" { ["start", "end", "step"] }
         else if op == "array_column" { ["array", "column_key", "index_key"] }
         else if op == "array_splice" { ["array", "offset", "length", "replacement"] }
@@ -632,7 +633,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             } else if index-base == labels.len() { error = "Error: Unknown named parameter $$$label" }
             else if index < call.len() && !call[index].is_empty() { error = "Error: Named parameter $$$label overwrites previous argument" }
         } else if labeled { fail std.Malformed { at: line } }
-        let reference = array_edit(op) && index == base && !bare_globals(p) && (peek(p).starts_with("$$") || static_access(p))
+        let reference = (array_edit(op) || op == "settype") && index == base && !bare_globals(p) && (peek(p).starts_with("$$") || static_access(p))
         let spread = array_edit(op) && index > base && accept(mut p, "...")
         let arg = if reference { reference_path(mut p, line)? } else { expression(mut p)? }
         if !error.is_empty() { emit(mut p, line, ["argument_error", move error]) }
@@ -640,9 +641,9 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             call.reserve(index+1-call.len())
             while call.len() <= index { call.push("") }
         }
-        if array_edit(op) {
+        if array_edit(op) || op == "settype" {
             let saved = temporary(mut p)
-            if index == base && !reference { emit(mut p, line, ["argument_error", "Error: $op(): Argument #1 ($$array) could not be passed by reference"]) }
+            if index == base && !reference { emit(mut p, line, ["argument_error", "Error: $op(): Argument #1 ($$${labels[0]}) could not be passed by reference"]) }
             emit(mut p, line, [if reference { "ref" } else { "copy" }, saved.clone(), move arg])
             call[index] = if spread { "...$saved" } else { move saved }
         } else if op == "array_column" || op == "range" || string_window(op) || rekeys_array(op) || (!direct && peek(p) == ",") {
@@ -668,6 +669,15 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             emit(mut p, line, ["argument_error", "ArgumentCountError: $op(): Argument #${i-base+1} ($$${labels[i-base]}) not passed"])
             return
         }
+    }
+    if op == "strval" && !named && call.len() == 3 {
+        let text = stringify(mut p, line, call[2].clone())
+        emit(mut p, line, ["cast", dst.clone(), move text, "string", "string"])
+        return
+    }
+    if op == "settype" && call.len() == 4 {
+        // Run any warning handler or __toString before writing through the alias.
+        emit(mut p, line, ["prepare_type", call[2].clone(), dst.clone(), call[3].clone()])
     }
     emit(mut p, line, move call)
 }

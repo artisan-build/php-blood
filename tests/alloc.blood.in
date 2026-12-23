@@ -603,6 +603,17 @@ test "join resumes across nested conversions and releases its buffer on throw" {
     }
 }
 
+test "settype wraps the value installed by a warning handler" {
+    let code = compile_php("<?php $$v=NAN; set_error_handler(function()use(&$$v){$$v=[5];}); settype($$v,'object'); restore_error_handler(); echo $$v->scalar[0];")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {

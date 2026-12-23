@@ -1,0 +1,124 @@
+namespace php_blood
+
+// Base ten uses PHP's numeric string parser (including exponents). Other
+// bases consume integer digits and saturate at the signed machine limits.
+priv fn based_integer(bytes: Vec<u8>, radix: i64) -> i64 {
+    let base = radix & 4294967295
+    if base == 1 || base > 36 { return 0 }
+    let i: u64 = 0
+    while i < bytes.len() && numeric_space(bytes[i]) { i += 1 }
+    let negative = i < bytes.len() && bytes[i] == '-'
+    let signed = negative || (i < bytes.len() && bytes[i] == '+')
+    if signed { i += 1 }
+    // PHP strips 0b before narrowing the base to the system parser's int.
+    // On this platform the parser accepts its own sign and 0b prefix.
+    if (radix == 0 || radix == 2) && i+1 < bytes.len() && bytes[i] == '0' && (bytes[i+1] == 'b' || bytes[i+1] == 'B') {
+        base = 2
+        i += 2
+        if !signed {
+            while i < bytes.len() && numeric_space(bytes[i]) { i += 1 }
+            negative = i < bytes.len() && bytes[i] == '-'
+            if negative || (i < bytes.len() && bytes[i] == '+') { i += 1 }
+        }
+    }
+    if i < bytes.len() && bytes[i] == '0' {
+        let prefix = if i+1 < bytes.len() { bytes[i+1] } else { 0 }
+        if (base == 0 || base == 2) && (prefix == 'b' || prefix == 'B') { base = 2; i += 2 }
+        else if (base == 0 || base == 16) && (prefix == 'x' || prefix == 'X') { base = 16; i += 2 }
+        else if base == 0 { base = 8 }
+    }
+    if base == 0 { base = 10 }
+    let result: i64 = 0
+    while i < bytes.len() {
+        let b = bytes[i]
+        let digit = if std.text.is_ascii_digit(b) { (b-'0').to_i64() }
+            else if b >= 'a' && b <= 'z' { (b-'a').to_i64()+10 }
+            else if b >= 'A' && b <= 'Z' { (b-'A').to_i64()+10 } else { break }
+        if digit >= base { break }
+        if result > (std.i64.MAX-digit)/base { return if negative { std.i64.MIN } else { std.i64.MAX } }
+        result = result*base+digit
+        i += 1
+    }
+    if negative { -result } else { result }
+}
+
+priv fn converted_value(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    let v = args[0]
+    if op == "get_debug_type" {
+        let name = if v is .Object(id) { h.tables[id].lineage[0].clone() } else { type_name(v) }
+        if name.contains("@anonymous") { name = "${name.split("@anonymous")[0]}@anonymous" }
+        return .Binary(std.bytes.of_str(name))
+    }
+    if op == "intval" && args.len() == 2 && args[1] is .Int(base) && base != 10 && v is .Binary(bytes) {
+        return .Int(based_integer(bytes, base))
+    }
+    let kind = match op { "intval" => "int", "boolval" => "bool", "strval" => "string", _ => "float" }
+    convert(mut h, v, kind, mut out)
+}
+
+priv fn prepare_type(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let raw = read_value(h, w[3], mut out)
+    if !h.strict && raw is .Object(id) {
+        let owner = h.tables[id].lineage[0].clone()
+        let target = implementation(code, owner, "__toString")
+        if target < code.len() { return hook_frame(mut h, code, pc, target, raw, owner, .Argument(variable(w[3])), [], mut out) }
+    }
+    let type = if raw == Value.Null && !h.strict {
+        diagnose(mut out, "Deprecated: settype(): Passing null to parameter #2 ($$type) of type string is deprecated")
+        Value.Binary([])
+    } else { declared_value(mut h, raw, "string", h.strict, mut out) }
+    if type != Value.Undefined && type != raw { write_slot(mut h, w[3], type.clone(), mut out) }
+    let name = std.text.ascii_lower_str(binary_text(type))
+    let kind = canonical_cast(name)
+    if type == Value.Undefined { out.fatal = "TypeError: settype(): Argument #2 ($$type) must be of type string, ${given_type(h, raw)} given" }
+    else if name == "resource" { out.fatal = "ValueError: Cannot convert to resource type" }
+    else if name == "binary" || (!cast_type(kind) && kind != "null") { out.fatal = "ValueError: settype(): Argument #2 ($$type) must be a valid type" }
+    if !out.fatal.is_empty() {
+        builtin_error(mut h, code, pc+1, "settype", 2, mut out)
+        return pc+1
+    }
+    let v = read_value(h, w[1], mut out)
+    if kind == "string" && v is .Object(id) {
+        let owner = h.tables[id].lineage[0].clone()
+        let method = implementation(code, owner, "__toString")
+        if method < code.len() { return hook_frame(mut h, code, pc, method, v, owner, .Store, [], mut out) }
+    }
+    // Container casts wrap whatever the handler leaves in the reference.
+    // Scalar casts instead finish converting the original number.
+    let result = if kind == "null" { warn_nan(v, kind, mut out); Value.Null }
+        else if (kind == "array" || kind == "object") && v is .Double(bits) && std.f64.from_bits(bits).is_nan() {
+            warn_nan(v, kind, mut out)
+            v.clone()
+        } else { convert(mut h, v, kind, mut out) }
+    if !out.fatal.is_empty() { builtin_error(mut h, code, pc+1, "settype", 2, mut out) }
+    else { write_slot(mut h, w[2], move result, mut out) }
+    pc+1
+}
+
+priv fn finish_type(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) {
+    let w = code[pc].words
+    if w.len() != 4 { out.fatal = "ArgumentCountError: settype() expects exactly 2 arguments, ${w.len()-2} given" }
+    else {
+        let value = read_value(h, w[1], mut out)
+        if value is .Double(bits) && std.f64.from_bits(bits).is_nan() {
+            let kind = std.text.ascii_lower_str(binary_text(read_value(h, w[3], mut out)))
+            if kind == "array" || kind == "object" {
+                let item = read_value(h, w[2], mut out)
+                if kind == "array" {
+                    let id = allocate(mut h)
+                    let c = create(mut h, move item)
+                    insert(mut h, id, .Int(0), c)
+                    value = .Array(id)
+                } else {
+                    value = object_cast(mut h, .Null, mut out)
+                    if value is .Object(id) { add_field(mut h, id, dynamic_field("scalar"), move item) }
+                }
+                write_slot(mut h, w[1], value.clone(), mut out)
+            }
+        }
+        write_slot(mut h, w[2], move value, mut out)
+    }
+    if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "settype", 2, mut out) }
+    else { write_slot(mut h, w[1], .Bool(true), mut out) }
+}

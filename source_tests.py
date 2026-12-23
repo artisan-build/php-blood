@@ -141,6 +141,12 @@ array_append_by_reference assign_dim_op_same_var bug30407 bug38469 bug44913 bug8
 foreach/bug35106 foreach/foreach gh11171 gh13178_1 gh13178_2 gh13178_5
 bug69891 bug80404 numeric_strings/explicit_cast_leading_numeric_must_work
 type_coercion/float_to_int/negative_zero_check
+type_coercion/settype/settype_array_nan_with_error_handler type_coercion/settype/settype_array_nan_with_error_handler2
+type_coercion/settype/settype_bool_nan_with_error_handler type_coercion/settype/settype_bool_nan_with_error_handler2
+type_coercion/settype/settype_int_nan_with_error_handler type_coercion/settype/settype_int_nan_with_error_handler2
+type_coercion/settype/settype_null_nan_with_error_handler type_coercion/settype/settype_null_nan_with_error_handler2
+type_coercion/settype/settype_object_nan_with_error_handler type_coercion/settype/settype_object_nan_with_error_handler2
+type_coercion/settype/settype_string_nan_with_error_handler
 bug78271 nullable_types/array nullable_types/float nullable_types/int nullable_types/string
 type_declarations/default_boolean_hint_values type_declarations/scalar_float_with_integer_default_weak
 type_declarations/scalar_float_with_integer_default_strict type_declarations/scalar_weak_reference
@@ -593,6 +599,8 @@ if __name__ == '__main__':
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
     cases = '''
+        general_functions/settype_typed_property general_functions/gettype_settype_error
+        strings/strval_error strings/strval_variation2
         array/array_combine
         array/array_fill array/array_fill_error array/array_fill_variation6
         array/array_pad array/array_pad_too_large_padding
