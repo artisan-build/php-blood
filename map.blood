@@ -156,7 +156,7 @@ priv fn map_builtin(mut h: Heap, code: Vec<Instruction>, pc: u64, name: str, mut
         let join = empty_join()
         result = window_result(mut h, name, mut inputs, false, mut pending, mut join, mut out)
         if name == "print_r" && out.fatal.is_empty() {
-            result = print_result(mut h, inputs[0], result == Value.Bool(true), mut out)
+            result = inspect_value(mut h, code, inputs[0], false, result == Value.Bool(true), mut out)
         }
         if pending < count || join.item is .Object(_) { out.unsupported = true }
         h.strict = strict
@@ -173,7 +173,7 @@ priv fn map_builtin(mut h: Heap, code: Vec<Instruction>, pc: u64, name: str, mut
     }
     if !out.fatal.is_empty() {
         let .Array(inputs) = h.cells[h.vars[variable(code[pc-1].words[1])]].value else { assert false; return .Null }
-        let trace = "#0 [internal function]: $name(${trace_arguments(h, row)})\n#1 Standard input code(${out.line}): ${code[pc].words[1]}(${trace_arguments(h, inputs)})\n${numbered_trace(h, code, 2)}"
+        let trace = "#0 [internal function]: $name(${trace_arguments(h, row)})\n#1 Standard input code(${out.line}): ${code[pc].words[1]}(${trace_arguments(h, inputs)})\n${numbered_trace(mut h, code, 2)}"
         engine_error(mut h, code, mut out)
         if h.cells[h.raised].value is .Object(id) { set_detail(mut h, id, 5, .Binary(std.bytes.of_str(trace))) }
     }

@@ -625,6 +625,17 @@ test "export releases earlier getter results when the next getter throws" {
     }
 }
 
+test "trace snapshots release closure views and captured arguments" {
+    let code = compile_php("<?php function f($$cb,$$o){$$e=new Exception;$$s=print_r($$e->getTrace(),true);return $$e;} $$e=f(fn()=>42,new stdClass);echo count($$e->getTrace())+4;")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "recursive walks release active cursors on exceptions" {
     let code = compile_php("<?php $$a=[[4,6]];$$copy=$$a;try{array_walk_recursive($$a,function(&$$v){$$v++;throw new Exception;});}catch(Exception $$e){echo $$a[0][0];}")?
     provide { Allocator, LibMath } {

@@ -60,7 +60,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     }
 }
 
-priv struct WindowCall { op: str, dst: str, inputs: Vec<Value>, pending: u64, trace: str, join: JoinState, replace: Replacement }
+priv struct WindowCall { op: str, dst: str, inputs: Vec<Value>, pending: u64, trace: Vec<Value>, join: JoinState, replace: Replacement }
 
 priv fn window_header(op: str) -> Vec<str> {
     let header: Vec<str> = ["function", op.clone(), "copy", ""]
@@ -100,7 +100,7 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
             } else { inputs.push(if w[i].is_empty() { Value.Undefined } else { read_value(h, w[i], mut out) }) }
         }
     }
-    let call = WindowCall { op: op.clone(), dst: dst.clone(), inputs: move inputs, pending: 0, trace: "", join: empty_join(), replace: empty_replacement() }
+    let call = WindowCall { op: op.clone(), dst: dst.clone(), inputs: move inputs, pending: 0, trace: [], join: empty_join(), replace: empty_replacement() }
     continue_window(mut h, code, pc, move call, mut out)
 }
 
@@ -153,8 +153,8 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         let original: Vec<Value> = []
         let start: u64 = if w[0] == "named_lookup" { 3 } else { 2 }
         for i in start..w.len() { original.push(if w[i].is_empty() { Value.Null } else { h.cells[h.vars[variable(w[i])]].value.clone() }) }
-        call.trace = window_trace(h, original)
-    } else { call.trace = window_trace(h, call.inputs) }
+        call.trace = move original
+    } else { call.trace = call.inputs.clone() }
     if element || pending < call.inputs.len() {
         let receiver = if element { call.join.item.clone() } else { call.inputs[pending].clone() }
         let .Object(id) = receiver else { assert false; return pc }
@@ -171,7 +171,8 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         out.unsupported = true
         return pc
     }
-    builtin_frame(mut h, code, call.op, call.trace, mut out)
+    let trace = window_trace(h, call.trace)
+    builtin_frame(mut h, code, call.op, trace, mut out)
     pc+1
 }
 

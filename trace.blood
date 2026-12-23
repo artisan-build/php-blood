@@ -106,79 +106,10 @@ priv fn trace_arguments(h: Heap, id: u64) -> str {
     text.to_str() ?? ""
 }
 
-priv fn numbered_trace(h: Heap, code: Vec<Instruction>, first: u64) -> str {
-    let text = std.bytes.Bytes.new()
-    let depth = h.frames.len()
-    let number = first
-    for i in 0..depth {
-        let index = depth-1-i
-        let frame = h.frames[index]
-        let header = code[h.frames[index].target].words
-        let column = if frame.caller < code.len() {
-            let w = code[frame.caller].words
-            w[0] == "export_fields" || w[0] == "column_key" || (w[0] == "isset" && w.len() == 4 && w[3] == "array_column") ||
-                (w[0] == "fetch" && w.len() == 5 && w[4] == "array_column")
-        } else { false }
-        let properties = frame.caller < code.len() && code[frame.caller].words[0] == "get_object_vars"
-        let bound = frame.caller < code.len() && code[frame.caller].words[0] == "invoke" && code[frame.caller].words[1] == "call" && header[0] == "lambda"
-        let name = if header[0] == "method" { header[1].replace("::", "->") }
-            else if header[0] == "lambda" && !frame.scope.is_empty() {
-                let receiver = if index+1 == depth { h.vars[26] } else { h.frames[index+1].vars[26] }
-                if receiver != 0 { "${frame.scope}->${header[1]}" } else { function_label(header, frame.scope) }
-            }
-            else if (column || properties) && header[0] == "hook" {
-                let parts = header[1].split("::")
-                "${parts[0]}->${parts[1]}::${parts[2]}"
-            } else { header[1].clone() }
-        let mapping = frame.caller < code.len() && code[frame.caller].words[0] == "callable" && array_callback(code[frame.caller].words[1])
-        if frame.resume is .Warning(notice) && notice.line != 0 { text.push_str("#$number Standard input code(${notice.line}): $name(") }
-        else if frame.caller == code.len() || mapping || column || properties || bound || frame.resume is .BuiltinArgument(_) { text.push_str("#$number [internal function]: $name(") }
-        else { text.push_str("#$number Standard input code(${frame.line}): $name(") }
-        for j in 0..frame.argc {
-            if j != 0 { text.push_str(", ") }
-            let c = argument_cell(h, code, index, j)
-            text.push_str(trace_value(h, h.cells[c].value))
-        }
-        text.push_str(")\n")
-        number += 1
-        if frame.resume is .BuiltinArgument(call) {
-            text.push_str("#$number Standard input code(${frame.line}): ${call.op}(${call.trace})\n")
-            number += 1
-        }
-        if bound {
-            let receiver = frame.vars[variable(code[frame.caller].words[4])]
-            text.push_str("#$number Standard input code(${frame.line}): Closure->call(${trace_value(h, h.cells[receiver].value)}")
-            for j in 0..frame.argc {
-                let c = argument_cell(h, code, index, j)
-                text.push_str(", ${trace_value(h, h.cells[c].value)}")
-            }
-            text.push_str(")\n")
-            number += 1
-        }
-        if column || properties {
-            let origin = if properties { frame.caller } else { code[frame.caller].target }
-            let args = code[origin].words
-            let end = if properties { 3 } else { args.len() }
-            text.push_str("#$number Standard input code(${frame.line}): ${args[0]}(")
-            for j in 2..end {
-                if j > 2 { text.push_str(", ") }
-                text.push_str(trace_value(h, h.cells[frame.vars[variable(args[j])]].value))
-            }
-            text.push_str(")\n")
-            number += 1
-        }
-        if mapping {
-            let slot = variable(code[frame.caller-1].words[1])
-            if h.cells[frame.vars[slot]].value is .Array(id) {
-                text.push_str("#$number Standard input code(${frame.line}): ${code[frame.caller].words[1]}(${trace_arguments(h, id)})\n")
-                number += 1
-            }
-        }
-    }
-    text.push_str("#$number {main}")
-    text.to_str() ?? ""
-}
-
-priv fn stack_trace(h: Heap, code: Vec<Instruction>) -> str {
-    numbered_trace(h, code, 0)
+priv fn numbered_trace(mut h: Heap, code: Vec<Instruction>, first: u64) -> str {
+    let frames = trace_array(mut h, code, 0, 0)
+    let root = create(mut h, .Array(frames))
+    let text = "${render_trace(h, frames, first)}#${first+h.tables[frames].entries.len()} {main}"
+    release(mut h, root)
+    text
 }
