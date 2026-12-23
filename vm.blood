@@ -249,14 +249,32 @@ priv fn order_arguments(mut args: Table, header: Vec<str>, fixed: u64) -> u64 {
     argc
 }
 
-priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Instruction, target: u64, mut out: Output) {
+priv fn function_label(header: Vec<str>, scope: str) -> str {
+    if header[0] == "lambda" && !scope.is_empty() { "$scope::${header[1]}" } else { header[1].clone() }
+}
+
+// A scalar mismatch can name an unresolved type. Only checking an object
+// requires PHP to actually look up the class behind self or parent.
+priv fn missing_scope(h: Heap, scope: str, kind: str, value: Value) -> str {
+    if !(value is .Object(_)) { return "" }
+    for part in type_members(kind) {
+        if part == "self" || part == "parent" {
+            if scope.is_empty() { return "Fatal error: Cannot access \"$part\" when no class scope is active" }
+            return "Fatal error: Cannot access \"$part\" when current class scope has no parent"
+        }
+        if exact_type(h, value, part) { break }
+    }
+    ""
+}
+
+priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Instruction, target: u64, bound_scope: str, bound_class: str, mut out: Output) {
     let header = code[target].words
     let locals = slots()
-    let mapping = call.words[0] == "callable" && array_callback(call.words[1])
+    let mapping = (call.words[0] == "callable" && array_callback(call.words[1])) || (call.words[0] == "bound_call" && call.words[1] == "call")
     let strict = h.strict && !mapping
     let offset = argument_offset(call.words)
-    let scope = ""
-    let called = ""
+    let scope = bound_scope.clone()
+    let called = bound_class.clone()
     if call.words[0] == "invoke" || call.words[0] == "construct" || call.words[0] == "parent_hook" {
         let receiver = h.cells[h.vars[variable(call.words[3])]].value.clone()
         let qualifier = call.words[1].split("::")
@@ -323,6 +341,10 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
         if !hint.is_empty() && out.fatal.is_empty() {
             let v = h.cells[c].value.clone()
             let kind = resolved_hint(code, scope, called, hint)
+            if header[0] == "lambda" {
+                out.fatal = missing_scope(h, scope, kind, v)
+                if !out.fatal.is_empty() { continue }
+            }
             let coerced = if type_members(kind).contains("callable") && callable_value(h, code, v) { v.clone() }
                 else { declared_value(mut h, v, kind, strict, mut out) }
             if coerced == Value.Undefined || (coerced != v && !h.cells[c].sources.is_empty()) {
@@ -338,7 +360,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
                 let param = header[pos].replace("&", "")
                 let label = if tail { "" } else { " ($param)" }
                 let site = if mapping { "" } else { ", called in Standard input code on line ${call.line}" }
-                out.fatal = "TypeError: ${header[1]}(): Argument #${i+1}$label must be of type $kind, ${given_type(h, v)} given$site"
+                out.fatal = "TypeError: ${function_label(header, scope)}(): Argument #${i+1}$label must be of type $kind, ${given_type(h, v)} given$site"
                 continue
             }
             assign(mut h, c, move coerced)
@@ -394,13 +416,17 @@ priv fn returned_cell(mut h: Heap, code: Vec<Instruction>, src: str, pending: bo
             else if src.is_empty() { Value.Null } else { read_value(h, src, mut out) }
         if !out.fatal.is_empty() { release(mut h, cell); return 0 }
         let kind = resolved_hint(code, scope_of(h), h.frames[h.frames.len()-1].called, hint)
+        if header[0] == "lambda" {
+            out.fatal = missing_scope(h, scope_of(h), kind, value)
+            if !out.fatal.is_empty() { release(mut h, cell); return 0 }
+        }
         let result_value = if hint == "void" && src.is_empty() { Value.Null }
             else if type_members(kind).contains("callable") && callable_value(h, code, value) { value.clone() }
             else { declared_value(mut h, value, kind, strict, mut out) }
         let constrained = cell != 0 && !h.cells[cell].sources.is_empty() && result_value != value
         if constrained || result_value == Value.Undefined || (src.is_empty() && !hint.is_empty() && hint != "void") {
             let got = if src.is_empty() { "none" } else { given_type(h, value) }
-            out.fatal = "TypeError: ${header[1]}(): Return value must be of type $kind, $got returned"
+            out.fatal = "TypeError: ${function_label(header, scope_of(h))}(): Return value must be of type $kind, $got returned"
             release(mut h, cell)
             return 0
         }
@@ -1003,7 +1029,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 if conversion != pc { next = conversion }
                 else {
                     out.line = code[target].line
-                    enter_frame(mut h, code, pc, ins, target, mut out)
+                    enter_frame(mut h, code, pc, ins, target, "", "", mut out)
                     next = target+1
                 }
             } else if !exception_call(mut h, ins.words, mut out) && op == "invoke" && out.fatal.starts_with("Error: Call to ") { next = missing_call(mut h, code, pc, mut out) }

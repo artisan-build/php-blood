@@ -250,6 +250,11 @@ priv fn dynamic_argument(mut h: Heap, code: Vec<Instruction>, ins: Instruction, 
     let reference = dynamic_reference(h, code, ins)
     if reference && w[2].starts_with("@") { out.unsupported = true; return }
     execute(mut h, [if reference { "ref" } else { "copy" }, w[1].clone(), w[2].clone()], mut out)
+    // The captured argument owns the value now. Keeping an extra temporary
+    // alive until statement cleanup delays destructors and object ID reuse.
+    if w[2].starts_with("@") && !w[2].contains("/") && w[2] != w[3] {
+        bind(mut h, .Var(variable(w[2])), 0)
+    }
 }
 
 priv fn internal_call(mut h: Heap, name: str, arg: Value, mut out: Output) -> Value {
@@ -440,7 +445,7 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         if conversion != pc { return conversion }
     }
     out.line = code[b.target].line
-    enter_frame(mut h, code, pc, call, b.target, mut out)
+    enter_frame(mut h, code, pc, call, b.target, b.scope, b.called, mut out)
     install_binding(mut h, b, source, (code[b.target].words.len()-4)/3)
     b.target+1
 }
