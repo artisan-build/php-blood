@@ -68,6 +68,8 @@ Run `python3 formatted_tests.py --survey attributes/override` to see a directory
 
 Both readers accept `CREDITS` and `DESCRIPTION` before `FILE`. An `INI` section qualifies only when every setting matches the PHP CLI defaults for `precision`, `zend.assertions`, `assert.exception` or `zend.enable_gc`. The runner never applies fixture settings or executes setup, skip or cleanup sections.
 
+`EXTENSIONS` requires one lowercase module name per line, already loaded in the PHP CLI. The runner excludes Core and disabled OPcache and never loads modules from the fixture. This admits 204 more files for review, including 189 URI tests and nine Zend tests. It says nothing about Kin's extension support.
+
 A `SKIPIF` section qualifies only if it contains a single recognized `PHP_INT_SIZE` guard that cannot trigger on the verified 64-bit PHP 8.5.7 CLI. This admits 153 additional files for review, including 23 Zend tests. Only selected and verified programs count toward the total.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -94,13 +96,15 @@ Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones 
 
 To reproduce a tracker row, run `python3 source_tests.py` with its flag. Each file gets one verdict across `EXPECT`, `EXPECTF` and `EXPECTREGEX`. A match requires exact stdout, stderr and status in both diagnostic modes. A Blood failure includes unsupported PHP, a mismatch, a timeout or a crash. Excluded files need unsupported PHPT sections or settings. CLI disagreements include unstable PHP output and expectations PHP cannot reproduce on stdin.
 
-These seven directories contain 1,084 distinct files. Their survey matches overlap the selected tests above, so do not add the two totals.
+These nine directories contain 1,182 distinct files. Their survey matches overlap the selected tests above, so do not add the two totals.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
 | `--survey-unpack` | 12 | 0 | 0 | 1 |
 | `--survey-foreach` | 48 | 0 | 0 | 10 |
-| `--survey-closures` | 100 | 17 | 5 | 13 |
+| `--survey-closures` | 100 | 20 | 1 | 14 |
+| `--survey-named` | 25 | 7 | 0 | 1 |
+| `--survey-callables` | 23 | 33 | 0 | 9 |
 | `--survey-traits` | 136 | 29 | 3 | 48 |
 | `--survey-types` (includes unions, intersections and DNF) | 369 | 103 | 7 | 17 |
 | `--survey-coercion` | 41 | 8 | 3 | 20 |
@@ -121,7 +125,6 @@ The remaining rows are historical literal-only results. The same flags now surve
 | `--survey-variadic` | 9 | 0 | 12 | 0 |
 | `--survey-args` | 12 | 0 | 2 | 0 |
 | `--survey-map` (standard extension) | 2 | 1 | 4 | 17 |
-| `--survey-named` | 10 | 11 | 12 | 0 |
 | `--survey-unions` | 9 | 0 | 38 | 0 |
 | `--survey-intersections` | 11 | 3 | 44 | 0 |
 | `--survey-dnf` | 7 | 2 | 23 | 0 |
@@ -139,7 +142,6 @@ The remaining rows are historical literal-only results. The same flags now surve
 | `--survey-statics` | 10 | 2 | 1 | 0 |
 | `--survey-steps` | 21 | 5 | 13 | 0 |
 | `--survey-arrows` | 3 | 1 | 5 | 0 |
-| `--survey-callables` | 7 | 6 | 44 | 8 |
 | `--survey-try` | 34 | 11 | 24 | 11 |
 | `--survey-anon` | 8 | 4 | 9 | 1 |
 | `--survey-magic` | 40 | 39 | 71 | 7 |
