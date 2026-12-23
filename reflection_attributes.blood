@@ -76,41 +76,90 @@ priv fn validate_markers(records: Vec<Instruction>, start: u64, target: i64, pro
     ""
 }
 
-priv fn internal_marker(mut h: Heap, name: str, src: u64, mut out: Output) -> Value {
-    let flags: i64 = 127
-    let message = Value.Null
-    let since = Value.Null
-    for i in 0..h.tables[src].entries.len() {
-        let key = h.tables[src].entries[i].key.clone()
-        let arg = detail(h, src, i).clone()
-        if name == "Attribute" && (key == Value.Int(0) || binary_text(key) == "flags") && h.tables[src].entries.len() == 1 {
-            if declared_value(mut h, arg, "int", h.strict, mut out) is .Int(n) { flags = n; continue }
-        } else if name == "Deprecated" || name == "NoDiscard" {
-            let text = declared_value(mut h, arg, "?string", h.strict, mut out)
-            if text != Value.Undefined {
-                if key == Value.Int(0) || binary_text(key) == "message" { message = move text; continue }
-                if name == "Deprecated" && (key == Value.Int(1) || binary_text(key) == "since") { since = move text; continue }
-            }
-        }
-        out.unsupported = true
-        return .Null
-    }
+priv fn marker_header(name: str) -> Vec<str> {
+    let header: Vec<str> = ["method", "__construct", "public", ""]
+    if name == "Attribute" { header.push("$$flags"); header.push("i127"); header.push("int") }
+    if name == "Deprecated" || name == "NoDiscard" { header.push("$$message"); header.push("n"); header.push("?string") }
+    if name == "Deprecated" { header.push("$$since"); header.push("n"); header.push("?string") }
+    header
+}
+
+priv fn marker_object(mut h: Heap, name: str) -> u64 {
     let id = allocate(mut h)
     let number = handle(mut h)
     h.tables[id].handle = number
     h.tables[id].lineage.push(name.clone())
-    if name == "Attribute" {
-        let field = Field { name: "flags", owner: "Attribute", access: "public", hint: "int", setter: "", locked: false, hooks: no_hooks() }
-        add_field(mut h, id, move field, .Int(flags))
-    } else if name == "Deprecated" || name == "NoDiscard" {
-        let field = Field { name: "message", owner: name.clone(), access: "public", hint: "?string", setter: "protected", locked: true, hooks: no_hooks() }
-        add_field(mut h, id, field.clone(), move message)
-        if name == "Deprecated" {
-            field.name = "since"
-            add_field(mut h, id, move field, move since)
+    id
+}
+
+priv fn init_marker(mut h: Heap, id: u64, name: str, mut args: Vec<Value>, mut out: Output) {
+    let header = marker_header(name)
+    let count = (header.len()-4)/3
+    if args.len() > count {
+        let limit = match count { 0 => "exactly 0 arguments", 1 => "at most 1 argument", _ => "at most 2 arguments" }
+        out.fatal = "ArgumentCountError: $name::__construct() expects $limit, ${args.len()} given"
+        return
+    }
+    for i in 0..args.len() {
+        let hint = header[6+3*i]
+        let value = if hint == "int" && args[i] == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: Attribute::__construct(): Passing null to parameter #1 ($$flags) of type int is deprecated")
+            Value.Int(0)
+        } else { declared_value(mut h, args[i], hint, h.strict, mut out) }
+        if value == Value.Undefined {
+            out.fatal = "TypeError: $name::__construct(): Argument #${i+1} (${header[4+3*i]}) must be of type $hint, ${given_type(h, args[i])} given"
+            return
+        }
+        args[i] = move value
+    }
+    let locked = name != "Attribute"
+    if locked && !h.tables[id].fields.is_empty() { out.fatal = "Error: Cannot modify readonly property $name::$$message"; return }
+    for i in 0..count {
+        let field = Field { name: header[4+3*i][1..].clone(), owner: name.clone(), access: "public", hint: header[6+3*i].clone(), setter: if locked { "protected" } else { "" }, locked, hooks: no_hooks() }
+        let value = if i < args.len() { args[i].clone() } else { literal(header[5+3*i]) }
+        add_field(mut h, id, move field, move value)
+    }
+}
+
+priv fn marker_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
+    if !std.text.eq_ignore_ascii_case(w[1], "__construct") { return false }
+    let receiver = h.vars[variable(w[3])]
+    let .Object(id) = h.cells[receiver].value else { return false }
+    let name = h.tables[id].lineage[0].clone()
+    if internal_attribute_flags(name) == 0 { return false }
+    let args: Vec<Value> = []
+    for i in 4..w.len() {
+        if w[i].starts_with("...") {
+            let .Array(src) = h.cells[h.vars[variable(w[i][3..])]].value else { out.unsupported = true; return true }
+            marker_args(mut h, src, name, mut args, mut out)
+        } else { args.push(read_value(h, w[i], mut out)) }
+    }
+    init_marker(mut h, id, name, mut args, mut out)
+    if !out.fatal.is_empty() {
+        let list = allocate(mut h)
+        for arg in args { let cell = create(mut h, arg.clone()); append_dense(mut h, list, cell) }
+        internal_exception(mut h, code, "__construct", name, receiver, list, mut out)
+    } else { write_slot(mut h, w[2], .Null, mut out) }
+    true
+}
+
+priv fn marker_args(mut h: Heap, src: u64, name: str, mut args: Vec<Value>, mut out: Output) {
+    let header = marker_header(name)
+    let fixed = args.len()
+    for entry in h.tables[src].entries {
+        if !(entry.key is .Binary(_)) { continue }
+        let slot = named_index(header, entry.key)
+        if slot == (header.len()-4)/3 { out.fatal = "Error: Unknown named parameter $$${binary_text(entry.key)}"; return }
+        if slot < fixed || (slot-fixed < h.tables[src].entries.len() && h.tables[src].entries[slot-fixed].key is .Int(_)) {
+            out.fatal = "Error: Named parameter $$${binary_text(entry.key)} overwrites previous argument"
+            return
         }
     }
-    .Object(id)
+    let count = order_arguments(mut h.tables[src], header, fixed)
+    for i in fixed..count {
+        let cell = h.tables[src].entries[i-fixed].cell
+        args.push(if cell == 0 { literal(header[5+3*i]) } else { h.cells[cell].value.clone() })
+    }
 }
 
 priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind: str, args: Vec<Value>, mut out: Output) -> Value {

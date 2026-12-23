@@ -25,6 +25,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     audit(h)
 }
 
+test "attribute constructor traces retain rejected arguments until the exception dies" {
+    let code = compile_php("<?php #[Deprecated(since:[5])] function f(){} try{(new ReflectionFunction('f'))->getAttributes()[0]->newInstance();}catch(TypeError $$e){$$d=new Deprecated(message:$$e->getTrace()[0]['args'][1][0]);echo $$d->message;}")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "attribute validation releases arguments and constructor receivers" {
     let code = compile_php("<?php #[Attribute(1|2)] class Tag{function __construct(public array $$x){}} #[Tag(x:[5])]class A{} $$a=(new ReflectionClass('A'))->getAttributes()[0]; $$o=$$a->newInstance(); echo $$o->x[0];")?
     provide { Allocator, LibMath } {

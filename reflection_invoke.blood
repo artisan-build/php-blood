@@ -97,9 +97,26 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
                 input = create(mut h, values.clone())
                 let ctor = implementation(code, owner, "__construct")
                 if internal_attribute_flags(owner) != 0 {
-                    let value = internal_marker(mut h, owner, src, mut out)
+                    let obj = marker_object(mut h, owner)
+                    marker_args(mut h, src, owner, mut args, mut out)
+                    let bound = out.fatal.is_empty()
+                    if bound { init_marker(mut h, obj, owner, mut args, mut out) }
+                    if out.fatal.is_empty() { write_slot(mut h, w[2], .Object(obj), mut out) }
+                    else {
+                        let failed = create(mut h, .Object(obj))
+                        let line = out.line
+                        if at < code.len() { out.line = code[at].line }
+                        engine_error(mut h, code, mut out)
+                        let empty = allocate(mut h)
+                        prepend_internal_frame(mut h, line, label, kind, receiver, empty)
+                        if bound {
+                            let list = allocate(mut h)
+                            for arg in args { let c = create(mut h, arg.clone()); append_dense(mut h, list, c) }
+                            prepend_internal_frame(mut h, out.line, "__construct", owner, failed, list)
+                        }
+                        release(mut h, failed)
+                    }
                     release(mut h, input)
-                    if !out.unsupported { write_slot(mut h, w[2], move value, mut out) }
                     if w[3].starts_with("@") { bind(mut h, .Var(variable(w[3])), 0) }
                     return pc+1
                 } else if ctor == code.len() {
