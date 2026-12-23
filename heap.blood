@@ -82,6 +82,7 @@ priv fn release_table(mut h: Heap, id: u64) {
         h.pending.push(root)
         return
     }
+    let pending = h.pending.len()
     if !h.tables[id].weak_maps.is_empty() { expire_key(mut h, id) }
     if h.tables[id].generator != 0 { release_generator(mut h, h.tables[id].generator-1) }
     let count = h.tables[id].entries.len()
@@ -93,7 +94,12 @@ priv fn release_table(mut h: Heap, id: u64) {
     h.tables[id].entries = []
     let handle = h.tables[id].handle
     if handle != 0 {
-        h.handles.push(handle)
+        // A child destructor runs before Zend recycles its parent's handle.
+        if h.pending.len() == pending { h.handles.push(handle) }
+        else {
+            let deferred = create(mut h, .Int(handle.to_i64()))
+            h.pending.push(deferred)
+        }
         h.tables[id].lineage = []
         h.tables[id].interfaces = []
         h.tables[id].fields = []

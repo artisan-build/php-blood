@@ -811,6 +811,10 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             if !out.fatal.is_empty() { builtin_error(mut h, code, pc, op, 2, mut out) }
             write_slot(mut h, ins.words[1], move result, mut out)
         }
+        else if op == "gc_collect_cycles" {
+            if collect_cycles(mut h) is .Some(count) { write_slot(mut h, ins.words[1], .Int(count), mut out) }
+            else { next = pc }
+        }
         else if op == "func_get_args" || op == "func_get_arg" || op == "func_num_args" {
             let result = inspect_arguments(mut h, code, ins.words, mut out)
             write_slot(mut h, ins.words[1], move result, mut out)
@@ -822,7 +826,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let key = if name.starts_with("\\") { name[1..].clone() } else { name.clone() }
             let internal = match key {
                 "debug_backtrace" | "debug_print_backtrace" => true,
-                "func_get_arg" | "func_get_args" | "func_num_args" | "chr" | "ord" | "bin2hex" | "str_increment" | "str_decrement" => true,
+                "gc_collect_cycles" | "func_get_arg" | "func_get_args" | "func_num_args" | "chr" | "ord" | "bin2hex" | "str_increment" | "str_decrement" => true,
                 "iterator_count" | "iterator_to_array" | "function_exists" | "is_callable" | "strlen" | "strtolower" | "strtoupper" | "count" | "sizeof" | "call_user_func" | "call_user_func_array" |
                 "is_a" | "is_subclass_of" | "class_exists" | "enum_exists" | "interface_exists" | "trait_exists" | "method_exists" | "property_exists" | "get_class_methods" | "get_class_vars" | "var_dump" | "print_r" | "get_object_vars" | "get_mangled_object_vars" |
                 "gettype" | "settype" | "pow" | "get_class" | "get_parent_class" | "get_called_class" | "class_alias" | "spl_object_id" | "define" | "defined" | "constant" |

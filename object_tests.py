@@ -7,6 +7,14 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('a resurrected cycle counts only on its second collection', b'''<?php
+        class A {public $x; function __destruct(){global $saved; $saved=$this;}}
+        $o=new A; $o->x=$o; unset($o); var_dump(gc_collect_cycles(),$saved);
+        unset($saved); var_dump(gc_collect_cycles(),gc_collect_cycles());''')
+    compare_source('a throwing destructor cannot reuse the expiring key handle', b'''<?php
+        $m=new WeakMap; $k=new stdClass;
+        $m[$k]=new class{function __destruct(){var_dump(new stdClass); throw new Exception('failed');}};
+        try{unset($k);}catch(Exception $e){echo $e->getMessage();} var_dump(new stdClass);''')
     compare_source('a WeakMap replacement detaches an existing reference', b'''<?php
         $m=new WeakMap; $a=new stdClass; $b=new stdClass; $m[$a]=10; $m[$b]=20;
         foreach($m as $k=>&$v){$v++;} var_dump($m);
