@@ -303,6 +303,44 @@ priv fn type_hint(mut p: Parser, scope: u64, line: u64) -> str fails { std.Malfo
     text
 }
 
+// Validate after parsing the body: even an unreachable yield turns the
+// function into a generator, whose return value has a separate contract.
+priv fn check_returns(mut p: Parser, start: u64, arrow: bool) {
+    let hint = p.code[start].words[3].clone()
+    if hint.is_empty() || p.yielding { return }
+    let label = if p.code[start].words[0] == "method" { "method" } else { "function" }
+    let i = start+1
+    let end = p.code.len()-1
+    while i < end || (arrow && i == end) {
+        let op = p.code[i].words[0].clone()
+        if op == "lambda" || op == "conditional" || op == "class" {
+            i = p.code[i].target
+            continue
+        }
+        if op == "leave" {
+            let line = p.code[i].line
+            let bare = p.code[i].words[1].is_empty()
+            if hint == "never" && !arrow {
+                emit(mut p, line, ["declaration_error", "A never-returning $label must not return"])
+                return
+            }
+            if hint == "void" && !bare {
+                let prev = p.code[i-1].words
+                let literal = prev[0] == "lookup_const" && prev[1] == p.code[i].words[1] && std.text.eq_ignore_ascii_case(prev[2], "null")
+                let help = if literal { " (did you mean \"return;\" instead of \"return null;\"?)" } else { "" }
+                emit(mut p, line, ["declaration_error", "A void $label must not return a value$help"])
+                return
+            }
+            if bare && hint != "void" {
+                let help = if hint == "mixed" || type_members(hint).contains("null") { " (did you mean \"return null;\" instead of \"return;\"?)" } else { "" }
+                emit(mut p, line, ["declaration_error", "A $label with return type must return a value$help"])
+                return
+            }
+        }
+        i += 1
+    }
+}
+
 priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: bool) fails { std.Malformed } {
     let owner = if class_index == std.u64.MAX { "" } else { p.code[class_index].words[1].clone() }
     let line = row(p)
@@ -335,6 +373,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         let mods = if constructor { modifiers(mut p, false)? } else { no_modifiers() }
         let visibility = mods.access.clone()
         let hint = if is_variable(p) || peek(p) == "&" || peek(p) == "..." { "" } else { type_hint(mut p, class_index, param_line)? }
+        if hint == "void" || hint == "never" { emit(mut p, param_line, ["declaration_error", "$hint cannot be used as a parameter type"]) }
         let reference = accept(mut p, "&")
         if reference && !visibility.is_empty() { fail std.Malformed { at: line } }
         let rest = accept(mut p, "...")
@@ -427,6 +466,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         expect(mut p, "}")?
         emit(mut p, end, ["leave", ""])
     }
+    check_returns(mut p, start, access == "fn")
     // Parameters on the declaration line form a prefix. Store only the
     // remaining locations after the implicit return, outside executable code.
     if locations.len() > 1 { emit(mut p, line, move locations) }

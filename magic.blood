@@ -3,9 +3,9 @@ namespace php_blood
 priv fn magic_signature(w: Vec<str>, mut out: Output) -> str {
     let name = std.text.ascii_lower_str(w[1].split("::")[1])
     let arity: u64 = match name {
-        "__get" | "__isset" | "__unset" => 1,
+        "__get" | "__isset" | "__unset" | "__unserialize" | "__set_state" => 1,
         "__set" | "__call" | "__callstatic" => 2,
-        "__clone" | "__destruct" | "__tostring" | "__debuginfo" => 0,
+        "__clone" | "__destruct" | "__tostring" | "__debuginfo" | "__serialize" | "__sleep" | "__wakeup" => 0,
         "__construct" | "__invoke" => std.u64.MAX,
         _ => return "",
     }
@@ -17,11 +17,13 @@ priv fn magic_signature(w: Vec<str>, mut out: Output) -> str {
         let noun = if arity == 1 { "argument" } else { "arguments" }
         return "Method ${w[1]}() must take exactly $arity $noun"
     }
-    if w[0] == "static_method" && name != "__callstatic" { return "Method ${w[1]}() cannot be static" }
-    if w[0] != "static_method" && name == "__callstatic" { return "Method ${w[1]}() must be static" }
+    let is_static = name == "__callstatic" || name == "__set_state"
+    if w[0] == "static_method" && !is_static { return "Method ${w[1]}() cannot be static" }
+    if w[0] != "static_method" && is_static { return "Method ${w[1]}() must be static" }
     if arity == 1 || arity == 2 {
-        if w[6] != "" && w[6] != "mixed" && w[6] != "string" && w[6] != "?string" {
-            return "${w[1]}(): Parameter #1 (${w[4]}) must be of type string when declared"
+        let first = if name == "__unserialize" || name == "__set_state" { "array" } else { "string" }
+        if w[6] != "" && w[6] != "mixed" && !type_members(w[6]).contains(first) {
+            return "${w[1]}(): Parameter #1 (${w[4]}) must be of type $first when declared"
         }
         if arity == 2 && name != "__set" && w[9] != "" && w[9] != "mixed" && w[9] != "array" && w[9] != "?array" {
             return "${w[1]}(): Parameter #2 (${w[7]}) must be of type array when declared"
@@ -30,13 +32,22 @@ priv fn magic_signature(w: Vec<str>, mut out: Output) -> str {
     if w[3].is_empty() { return "" }
     let expected = match name {
         "__construct" | "__destruct" => return "Method ${w[1]}() cannot declare a return type",
-        "__clone" | "__set" | "__unset" => "void",
+        "__clone" | "__set" | "__unset" | "__unserialize" | "__wakeup" => "void",
+        "__serialize" | "__sleep" => "array",
+        "__set_state" => "object",
         "__isset" => "bool",
         "__tostring" => "string",
         "__debuginfo" => "?array",
         _ => return "",
     }
     if w[3] == expected || (expected == "?array" && w[3] == "array") || w[3] == "never" { return "" }
+    if expected == "object" {
+        let invalid: Vec<str> = ["int", "float", "string", "bool", "null", "false", "true", "mixed", "void", "callable", "array", "iterable"]
+        for part in type_members(w[3]) {
+            if invalid.contains(part) { return "${w[1]}(): Return type must be object when declared" }
+        }
+        return ""
+    }
     "${w[1]}(): Return type must be $expected when declared"
 }
 

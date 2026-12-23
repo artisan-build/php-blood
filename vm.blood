@@ -380,6 +380,11 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         let header = code[h.frames[h.frames.len()-1].target].words
         let hint = if h.frames[h.frames.len()-1].resume is .Generator(_) { "" }
             else if header[3].is_empty() && std.text.ascii_lower_str(header[1]).ends_with("::__tostring") { "string" } else { header[3].clone() }
+        if hint == "never" {
+            let label = if concrete(header[0]) { "method" } else { "function" }
+            out.fatal = "TypeError: ${header[1]}(): never-returning $label must not implicitly return"
+            return caller
+        }
         let kind = resolved_hint(code, scope_of(h), h.frames[h.frames.len()-1].called, hint)
         let result_value = if hint == "void" && src.is_empty() { Value.Null }
             else if type_members(kind).contains("callable") && callable_value(h, code, value) { value.clone() }
