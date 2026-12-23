@@ -61,8 +61,8 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,676 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,114 Zend programs, 145 standard extension tests (93 array, 48 string, four object) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 562 [selected Zend programs](formatted_cases.txt), 28 standard extension tests and five SPL tests with `--EXPECTF--`. Only PHP gets to use the placeholders. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
+* [Literal tests](source_tests.py) compare 1,114 Zend programs, 149 standard extension tests (97 array, 48 string, four object) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 562 [selected Zend programs](formatted_cases.txt), 30 standard extension tests and five SPL tests with `--EXPECTF--`. Only PHP gets to use the placeholders. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. Only three-section files qualify. The formatted runner excludes raw PCRE and multiline wildcards. It does not execute setup, skip or cleanup sections.
 
@@ -287,6 +287,8 @@ Static locals accept runtime expressions. A failed initializer can retry, and re
 Keyword `and`, `xor` and `or` bind below assignment and `print`. Only `xor` always evaluates both operands. `bin2hex` encodes arbitrary bytes.
 
 Each [array](arrays.blood) has an internal pointer independent of `foreach`. `key`, `current` and `pos` read it. `reset`, `end`, `prev` and `next` move it. `array_shift` and `array_pop` remove a value and reset the pointer. `array_first`, `array_last`, `array_key_first` and `array_key_last` read endpoints without moving it. Deprecated object arguments, complex by-reference expressions and some mutations during iteration remain unsupported.
+
+[Array insertion](insertion.blood) distinguishes appending from rebuilding. `array_push` keeps earlier appends if a later one hits an occupied key. `array_unshift` renumbers integer keys and rewinds even with no values to insert. `array_splice` keeps string keys on both sides of the cut but discards replacement keys. Direct calls can unpack positional arrays after the destination. Traversable and named unpacking remain unsupported here.
 
 `array_is_list` checks the order of live keys. `array_key_exists` and `key_exists` distinguish absent entries from stored nulls. `array_search` and `in_array` use the runtime's strict and loose comparisons. The four lookup functions accept named arguments in direct calls. Unpacking, named callback arguments and objects that run user code during comparison remain incomplete.
 

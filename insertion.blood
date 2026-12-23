@@ -1,0 +1,126 @@
+namespace php_blood
+
+priv fn array_insertion(op: str) -> bool {
+    op == "array_push" || op == "array_unshift" || op == "array_splice"
+}
+
+priv fn insertion_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) {
+    let w = code[pc].words
+    let extras = w[0] == "named_lookup" && code[pc].target != 0
+    let end = if extras { code[pc].target } else { w.len() }
+    let args: Vec<Value> = []
+    for i in base..end {
+        if w[i].starts_with("...") {
+            if i == base || extras { out.unsupported = true; return }
+            let input = read_value(h, w[i][3..].clone(), mut out)
+            let .Array(id) = input else { out.unsupported = true; return }
+            for entry in h.tables[id].entries {
+                if entry.cell == 0 { continue }
+                if !(entry.key is .Int(_)) { out.unsupported = true; return }
+                args.push(h.cells[entry.cell].value.clone())
+            }
+        } else { args.push(if w[i].is_empty() { Value.Null } else { read_value(h, w[i], mut out) }) }
+    }
+    let splice = op == "array_splice"
+    let argc = args.len()
+    if splice && (argc < 2 || argc > 4) {
+        let expected = if argc < 2 { "at least 2" } else { "at most 4" }
+        out.fatal = "ArgumentCountError: $op() expects $expected arguments, $argc given"
+    } else if argc == 0 { out.fatal = "ArgumentCountError: $op() expects at least 1 argument, 0 given" }
+    else if !(args[0] is .Array(_)) {
+        out.fatal = "TypeError: $op(): Argument #1 ($$array) must be of type array, ${given_type(h, args[0])} given"
+    } else if extras { out.fatal = "ArgumentCountError: $op() does not accept unknown named parameters" }
+    else {
+        let cell = h.vars[variable(w[base])]
+        let result = insert_values(mut h, op, cell, args, mut out)
+        if out.fatal.is_empty() { write_slot(mut h, dst, move result, mut out); return }
+    }
+    if extras { builtin_error(mut h, code, pc, op, base, mut out) }
+    else {
+        let trace = window_trace(h, args)
+        builtin_frame(mut h, code, op, trace, mut out)
+    }
+}
+
+// Both splice outputs start dense and can acquire string keys, never holes.
+priv fn splice_item(mut h: Heap, target: u64, move key: Value, c: u64) {
+    let item = copy_element(mut h, c)
+    if key is .Int(_) {
+        if h.tables[target].packed_capacity != 0 { append_dense(mut h, target, item); return }
+        let next = h.tables[target].next
+        key = .Int(if next == std.i64.MIN { 0 } else { next })
+    }
+    insert(mut h, target, move key, item)
+}
+
+priv fn insert_values(mut h: Heap, op: str, cell: u64, args: Vec<Value>, mut out: Output) -> Value {
+    if op == "array_push" {
+        let id = writable(mut h, cell)
+        // A failed second append leaves the first one in the array.
+        for i in 1..args.len() {
+            let key = append_key(h.tables[id], mut out)
+            if !out.fatal.is_empty() { return .Null }
+            let c = create(mut h, args[i].clone())
+            insert(mut h, id, move key, c)
+        }
+        return .Int(live_count(h.tables[id]))
+    }
+    let .Array(src) = args[0] else { assert false; return .Null }
+    let size = live_count(h.tables[src])
+    let first: i64 = 0
+    let stop: i64 = 0
+    let splice = op == "array_splice"
+    if splice {
+        stop = size
+        for i in 1..args.len() {
+            if i == 3 || (i == 2 && args[i] == Value.Null) { continue }
+            let name = if i == 1 { "#2 ($$offset)" } else { "#3 ($$length)" }
+            let value = args[i].clone()
+            let number = if value == Value.Null && !h.strict {
+                diagnose(mut out, "Deprecated: array_splice(): Passing null to parameter $name of type int is deprecated")
+                Value.Int(0)
+            } else { declared_value(mut h, value, "int", h.strict, mut out) }
+            let .Int(n) = number else {
+                let hint = if i == 1 { "int" } else { "?int" }
+                out.fatal = "TypeError: array_splice(): Argument $name must be of type $hint, ${given_type(h, value)} given"
+                return .Null
+            }
+            if i == 1 {
+                first = if n < -size { 0 } else if n < 0 { size+n } else if n > size { size } else { n }
+            } else if n < 0 { stop = size+n } else if n < size-first { stop = first+n }
+        }
+    }
+    let dst = allocate(mut h)
+    let removed = if splice { allocate(mut h) } else { dst }
+    let ordinal: i64 = 0
+    let count = h.tables[src].entries.len()
+    for i in 0..count+1 {
+        if i < count && h.tables[src].entries[i].cell == 0 { continue }
+        if ordinal == first {
+            if !splice {
+                for j in 1..args.len() {
+                    let c = create(mut h, args[j].clone())
+                    append_dense(mut h, dst, c)
+                }
+            } else if args.len() == 4 {
+                let list = convert(mut h, args[3], "array", mut out)
+                let .Array(id) = list else { assert false; return .Null }
+                retain(mut h, list)
+                for j in 0..h.tables[id].entries.len() {
+                    let c = h.tables[id].entries[j].cell
+                    if c == 0 { continue }
+                    splice_item(mut h, dst, .Int(0), c)
+                }
+                drop_value(mut h, list)
+            }
+        }
+        if i == count { break }
+        let target = if ordinal >= first && ordinal < stop { removed } else { dst }
+        let key = h.tables[src].entries[i].key.clone()
+        let c = h.tables[src].entries[i].cell
+        splice_item(mut h, target, move key, c)
+        ordinal += 1
+    }
+    assign(mut h, cell, .Array(dst))
+    if splice { .Array(removed) } else { .Int(live_count(h.tables[dst])) }
+}

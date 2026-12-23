@@ -593,6 +593,7 @@ if __name__ == '__main__':
         array/array_combine
         array/array_fill array/array_fill_error array/array_fill_variation6
         array/array_pad array/array_pad_too_large_padding
+        array/array_unshift array/array_splice_basic array/array_splice_variation1 array/array_splice_variation3
         array/array_change_key_case array/array_change_key_case_variation
         array/array_diff_assoc array/array_diff_key2 array/array_diff_key_basic
         array/array_diff_key_variation4 array/array_diff_key_variation6 array/array_diff_key_variation8
@@ -644,6 +645,20 @@ if __name__ == '__main__':
             raise SystemExit(f'{path}: unexpected PHPT sections')
         compare_source(path.name, *parts)
     print(f'{len(cases)} selected standard extension tests passed')
+    compare_source('empty insertion still renumbers and rewinds on unshift', b'''<?php
+        $a=[4=>3,8=>5];end($a);var_dump(array_push($a),key($a),$a);
+        var_dump(array_unshift($a,...[]),key($a),$a);''')
+    compare_source('a failed push leaves earlier appends in place', b'''<?php
+        $a=[PHP_INT_MAX-1=>1];$copy=$a;
+        try{array_push($a,2,3);}catch(Error $e){echo $e->getMessage();}var_dump($a,$copy);''')
+    compare_source('splice separates the input but keeps replacement and removal references', b'''<?php
+        $x=1;$a=['a'=>&$x,8=>2,11=>3];unset($a[8]);$copy=$a;
+        $s=array_splice(...);$taken=$s($a,0,1,['ignore'=>&$x]);$x=7;var_dump($a,$copy,$taken);
+        var_dump(array_splice(replacement:$a,array:$a,offset:PHP_INT_MAX),$a);''')
+    compare_source('array insertion captures arguments and writes indirect targets', b'''<?php
+        class C {public static array $a=[];} $a=[[]];$name='a';
+        array_push($GLOBALS['a'][0],...[1,2]);array_unshift($$name,$a);
+        array_push(C::$a,$a);$f=array_push(...);$f($a,3,4);var_dump(C::$a,$a);''')
     compare_source('combine pairs live entries and preserves reference values', b'''<?php
         $x=3;$k=['a','b',1,'1','01'];$v=[1,2,3,4,&$x];unset($k[1],$v[2]);
         $r=array_combine(values:$v,keys:$k);$x=5;var_dump($r,$v);''')

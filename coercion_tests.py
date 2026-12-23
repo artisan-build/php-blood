@@ -176,6 +176,9 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    for call in ['array_push()', 'array_push([],2)', 'array_push($GLOBALS,1)', 'array_push($a,x:3)',
+                 'array_unshift($missing,1)', 'array_splice($a)', 'array_splice($a,"1",[])']:
+        diagnostics(call, ('<?php $a=[];'+call+';').encode(), 255)
     for call in ['array_pad([],PHP_INT_MIN,0)', 'array_pad([1],3)', 'array_fill(1,-1,0)',
                  'array_fill(PHP_INT_MAX,2,0)', 'array_fill("a",4,2)', 'array_change_key_case([],[])']:
         diagnostics(call, ('<?php '+call+';').encode(), 255)

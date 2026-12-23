@@ -254,13 +254,8 @@ priv fn discard_result(mut p: Parser, start: u64, result: str) {
     }
 }
 
-priv fn reference_assignment(mut p: Parser, line: u64, move dst: str, expression: bool) -> str fails { std.Malformed } {
-    let start = p.code.len()
-    let src = if bare_globals(p) {
-        p.cursor += 1
-        emit(mut p, line, ["declaration_error", "Cannot acquire reference to $$GLOBALS"])
-        temporary(mut p)
-    } else if static_access(p) {
+priv fn reference_path(mut p: Parser, line: u64) -> str fails { std.Malformed } {
+    if static_access(p) {
         let scope = static_scope(mut p, line)?
         expect(mut p, "::")?
         let field = take_token(mut p)?
@@ -275,6 +270,17 @@ priv fn reference_assignment(mut p: Parser, line: u64, move dst: str, expression
         let path = path_tail(mut p, root.clone())?
         emit_symbol(mut p, line, "nested", move key, move root, global)
         move path
+    } else { path_of(mut p)? }
+}
+
+priv fn reference_assignment(mut p: Parser, line: u64, move dst: str, expression: bool) -> str fails { std.Malformed } {
+    let start = p.code.len()
+    let src = if bare_globals(p) {
+        p.cursor += 1
+        emit(mut p, line, ["declaration_error", "Cannot acquire reference to $$GLOBALS"])
+        temporary(mut p)
+    } else if static_access(p) || peek(p) == "$$" || peek(p) == "$$GLOBALS" {
+        reference_path(mut p, line)?
     } else if is_variable(p) && p.tokens[p.cursor+1].text != "(" {
         let path = path_of(mut p)?
         if peek(p) == "->" || peek(p) == "::" { members(mut p, move path)? } else { move path }

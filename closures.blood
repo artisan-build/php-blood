@@ -406,7 +406,7 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         return pc+1
     }
     if !b.builtin.is_empty() {
-        if w.len() != offset+1 { out.unsupported = true; return pc }
+        if !array_insertion(b.builtin) && w.len() != offset+1 { out.unsupported = true; return pc }
         if array_mutator(b.builtin) {
             if w[1] == "|>" {
                 out.fatal = "Error: ${b.builtin}(): Argument #1 ($$array) could not be passed by reference"
@@ -415,7 +415,8 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
             if w[1] == "call_user_func" || offset == 5 {
                 diagnose(mut out, "Warning: ${b.builtin}(): Argument #1 ($$array) must be passed by reference, value given")
             }
-            mutate_array(mut h, b.builtin, w[2], w[offset], mut out)
+            if array_insertion(b.builtin) { insertion_call(mut h, code, pc, b.builtin, offset, w[2], mut out) }
+            else { mutate_array(mut h, b.builtin, w[2], w[offset], mut out) }
             return pc+1
         }
         let arg = read_value(h, w[offset], mut out)
