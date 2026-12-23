@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,145 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,147 selected programs in two groups. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 1,310 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 16 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 835 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, seven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 837 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, seven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
@@ -99,7 +99,7 @@ Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones 
 
 To reproduce a tracker row, run `python3 source_tests.py` with its flag. Each file gets one verdict across `EXPECT`, `EXPECTF` and `EXPECTREGEX`. A match requires exact stdout, stderr and status in both diagnostic modes. A Blood failure includes unsupported PHP, a mismatch, a timeout or a crash. Excluded files need unsupported PHPT sections or settings. CLI disagreements include unstable PHP output and expectations PHP cannot reproduce on stdin.
 
-Across these eleven directories, 907 of 1,253 files matched, 177 failed in Kin, 18 had unsupported sections and 151 had CLI disagreements. Of the 907 matches, 726 also run in the selected regression suite. These directories cover specific features, so their results do not predict compatibility across PHP.
+Across these eleven directories, 909 of 1,253 files matched, 175 failed in Kin, 18 had unsupported sections and 151 had CLI disagreements. Of the 909 matches, 728 also run in the selected regression suite. These directories cover specific features, so their results do not predict compatibility across PHP.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
@@ -110,7 +110,7 @@ Across these eleven directories, 907 of 1,253 files matched, 177 failed in Kin, 
 | `--survey-callables` | 46 | 10 | 0 | 9 |
 | `--survey-coalesce` | 11 | 0 | 0 | 2 |
 | `--survey-list` | 55 | 0 | 0 | 3 |
-| `--survey-traits` | 147 | 18 | 3 | 48 |
+| `--survey-traits` | 149 | 16 | 3 | 48 |
 | `--survey-types` (includes unions, intersections and DNF) | 370 | 102 | 7 | 17 |
 | `--survey-coercion` | 41 | 8 | 3 | 20 |
 | `--survey-exceptions` | 49 | 15 | 4 | 26 |

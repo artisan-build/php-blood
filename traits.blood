@@ -224,6 +224,11 @@ priv fn declares_hook(code: Vec<Instruction>, start: u64, end: u64, name: str) -
     false
 }
 
+priv fn conflicting_property(target: Instruction, first: str, origin: str, field: str) -> str {
+    let owner = target.words[1]
+    "$first and $origin define the same property ($field) in the composition of $owner. However, the definition differs and is considered incompatible. Class was composed"
+}
+
 priv fn compose(mut p: Parser, start: u64) {
     let end = p.code.len()
     let owner = p.code[start].words[1].clone()
@@ -247,6 +252,14 @@ priv fn compose(mut p: Parser, start: u64) {
         let origin = p.code[src].words[1].clone()
         for j in field_slots(p.code[src].words) {
             let name = p.code[src].words[j].clone()
+            for k in class_members(p.code, start, p.code.len()) {
+                let w = p.code[k].words
+                if w[0] != "static_field" || w[2] != "$$$name" { continue }
+                let error = conflicting_property(p.code[start], w[if w.len() > 7 { 7 } else { 1 }], origin, w[2])
+                let line = p.code[start].line
+                emit(mut p, line, ["collision", move error])
+                return
+            }
             if p.code[start].words[4] == "readonly" && p.code[src].words[j+4].is_empty() {
                 let line = p.code[start].line
                 emit(mut p, line, ["collision", "Readonly class $owner cannot use trait with a non-readonly property $origin::$$$name"])
@@ -266,7 +279,8 @@ priv fn compose(mut p: Parser, start: u64) {
                     if p.code[start].words[k+offset] == p.code[src].words[j+offset] { continue }
                     let line = p.code[start].line
                     let first = origins[(k-5)/7]
-                    emit(mut p, line, ["collision", "$first and $origin define the same property ($$$name) in the composition of $owner. However, the definition differs and is considered incompatible. Class was composed"])
+                    let error = conflicting_property(p.code[start], first, origin, "$$$name")
+                    emit(mut p, line, ["collision", move error])
                     break
                 }
             }
@@ -298,6 +312,16 @@ priv fn compose(mut p: Parser, start: u64) {
             }
             if op == "constant" || op == "static_field" {
                 let words = p.code[j].words.clone()
+                if op == "static_field" {
+                    for k in field_slots(p.code[start].words) {
+                        if p.code[start].words[k] != words[2][1..] { continue }
+                        let line = p.code[start].line
+                        let first = origins[(k-5)/7]
+                        let error = conflicting_property(p.code[start], first, origin, words[2])
+                        emit(mut p, line, ["collision", move error])
+                        return
+                    }
+                }
                 let previous = for k in class_members(p.code, start, p.code.len()) {
                     if p.code[k].words[0] == op && p.code[k].words[2] == words[2] { break k }
                 } else { p.code.len() }

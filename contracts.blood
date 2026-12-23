@@ -423,6 +423,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     if kind == "trait" { return }
     let own = class_members(code, at, code[at].target)
     let missing: Vec<str> = []
+    let private_missing: Vec<str> = []
     let names = ""
     let ancestors = bases(code, owner, h.aliases)
     let iterator = false
@@ -570,8 +571,21 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                 return
             }
             let found = implementation(code, owner, name)
+            if found == code.len() && kind == "abstract" && from_trait {
+                // An explicit abstract redeclaration can expose a private
+                // requirement to subclasses, but must keep its signature.
+                for candidate in own {
+                    let declaration = code[candidate].words
+                    if declaration[0] != "abstract_method" && declaration[0] != "abstract_static" { continue }
+                    if std.text.eq_ignore_ascii_case(declaration[1], "$owner::$name") { found = candidate; break }
+                }
+            }
             if found == code.len() {
                 let key = std.text.ascii_lower_str(name)
+                if kind == "abstract" && from_trait && w[2] == "private" {
+                    let full = "$owner::$name"
+                    if !private_missing.contains(full) { private_missing.push(move full) }
+                }
                 if missing.contains(key) { continue }
                 if !missing.is_empty() { names.push(", ") }
                 names.push(if from_trait { "$owner::$name" } else { w[1].clone() })
@@ -589,6 +603,16 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     if kind != "abstract" && traversable && !iterator && !aggregate {
         out.line = 0
         out.fatal = "Fatal error: Class $owner must implement interface Traversable as part of either Iterator or IteratorAggregate"
+        return
+    }
+    if !private_missing.is_empty() {
+        let noun = if private_missing.len() == 1 { "method" } else { "methods" }
+        let required = ""
+        for method in private_missing {
+            if !required.is_empty() { required.push(", ") }
+            required.push(method)
+        }
+        out.fatal = "Fatal error: Class $owner must implement ${private_missing.len()} abstract $noun ($required)"
         return
     }
     if kind != "abstract" && !missing.is_empty() {
