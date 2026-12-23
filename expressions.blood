@@ -642,11 +642,15 @@ priv fn precedence(op: str) -> u64 {
 
 // A named argument anywhere in the call disables PHP's direct lookup path,
 // even for positional arguments evaluated before it.
-priv fn named_lookup(p: Parser) -> bool {
+priv fn named_lookup(p: Parser, mut count: u64, mut unpacked: bool) -> bool {
     let depth: u64 = 0
     for i in p.cursor..p.tokens.len()-1 {
         let s = p.tokens[i].text
-        if depth == 0 && (i == p.cursor || p.tokens[i-1].text == ",") && p.tokens[i+1].text == ":" { return true }
+        if depth == 0 && s != ")" && (i == p.cursor || p.tokens[i-1].text == ",") {
+            if p.tokens[i+1].text == ":" { return true }
+            if s == "..." { unpacked = true }
+            count += 1
+        }
         if s == "(" || s == "[" || s == "{" { depth += 1 }
         if s == ")" || s == "]" || s == "}" {
             if depth == 0 { return false }
@@ -660,8 +664,11 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
     let op = take_token(mut p)?
     let first_arg = p.temps
     expect(mut p, "(")?
-    let named = named_lookup(p)
-    let direct = !named && (op == "array_key_exists" || op == "in_array")
+    let count: u64 = 0
+    let unpacked = false
+    let named = named_lookup(p, mut count, mut unpacked)
+    let fields = if op == "sprintf" && !named && !unpacked { simple_fields(p, count) } else { [] }
+    let direct = !named && (op == "array_key_exists" || op == "in_array" || !fields.is_empty())
     let tagged = named && op != "array_column" && op != "range" && op != "settype" && op != "var_export" && op != "call_user_func_array"
     let call: Vec<str> = [if tagged { "named_lookup" } else { op.clone() }, dst.clone()]
     if tagged { call.push(op.clone()) }
@@ -724,6 +731,18 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             call[index] = move saved
         } else { call[index] = evaluated_operand(mut p, line, move arg) }
         if !accept(mut p, ",") { expect(mut p, ")")?; break }
+    }
+    // Simple literal sprintf reads variables at conversion time, after all
+    // argument expressions have run. An earlier cast can change a later one.
+    if !fields.is_empty() && call.len() == base+1+fields.len() {
+        for j in 0..fields.len() {
+            let slot = base+1+j
+            let kind = if fields[j] == 's' { "string" } else { "int" }
+            let src = if fields[j] == 's' { stringify(mut p, line, call[slot].clone()) } else { call[slot].clone() }
+            let saved = temporary(mut p)
+            emit(mut p, line, ["cast", saved.clone(), move src, kind.clone(), move kind])
+            call[slot] = move saved
+        }
     }
     if op == "assert" && call.len() == base+1 {
         let description = assertion_text(p.tokens, start, p.cursor-1)

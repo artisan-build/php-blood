@@ -340,6 +340,23 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
             release(mut h, c)
         }
         h.vars = move frame.vars
+        if frame.resume is .BuiltinArgument(call) && call.join.field is .Some(_) {
+            // PHP finishes the format with empty conversions while the exception
+            // is pending. A later invalid field can replace it with a ValueError.
+            let .BuiltinArgument(saved) = move frame.resume else { assert false; return 0 }
+            out.line = frame.line
+            saved.join.item = .Binary([])
+            let _ = format_values(mut h, saved.op, saved.inputs, mut saved.join, mut out)
+            if !out.fatal.is_empty() {
+                let prior = h.raised
+                window_error(mut h, code, saved.op, saved.trace, mut out)
+                if h.raised != prior {
+                    if h.cells[h.raised].value is .Object(error) { chain_previous(mut h, error, thrown) }
+                    release(mut h, prior)
+                    return frame.caller
+                }
+            }
+        }
     }
     out.suppression = 0
     if !out.exceptions.is_empty() {

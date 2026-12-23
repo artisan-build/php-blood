@@ -4,6 +4,26 @@ priv fn formatting(op: str) -> bool {
     op == "printf" || op == "sprintf" || op == "vprintf" || op == "vsprintf"
 }
 
+priv fn simple_fields(p: Parser, count: u64) -> Vec<u8> {
+    if count < 2 || p.tokens[p.cursor+1].text != "," { return [] }
+    let token = peek(p)
+    if !token.starts_with("'") && !token.starts_with("\"") { return [] }
+    let ignored: Vec<Instruction> = []
+    let bytes = quoted_bytes(mut ignored, token, row(p)) ?? []
+    let fields: Vec<u8> = []
+    let i: u64 = 0
+    while i < bytes.len() {
+        if bytes[i] == '%' {
+            i += 1
+            if i == bytes.len() { return [] }
+            if bytes[i] == 's' || bytes[i] == 'd' { fields.push(bytes[i]) }
+            else if bytes[i] != '%' { return [] }
+        }
+        i += 1
+    }
+    if fields.len()+1 == count { move fields } else { [] }
+}
+
 priv fn format_number(bytes: Vec<u8>, mut i: u64) -> u64 {
     let n: u64 = 0
     while i < bytes.len() && std.text.is_ascii_digit(bytes[i]) {
@@ -61,11 +81,32 @@ priv fn format_integer(n: i64, kind: u8, plus: bool, precise: bool) -> Vec<u8> {
     bytes
 }
 
-priv fn format_bytes(mut h: Heap, op: str, bytes: Vec<u8>, args: Vec<Value>, vector: bool, mut out: Output) -> Vec<u8> {
-    let result = std.bytes.Bytes.new()
-    let i: u64 = 0
+@derive(Copy)
+priv struct StringField { next: u64, required: u64, width: i64, precision: i64, left: bool, pad: u8 }
+
+priv fn append_string_field(mut result: std.bytes.Bytes, data: Vec<u8>, field: StringField, mut out: Output) {
+    let size = if field.precision >= 0 && field.precision.to_u64() < data.len() { field.precision.to_u64() } else { data.len() }
+    let width = field.width.to_u64()
+    if result.len()+size > 1048576 || result.len()+width > 1048576 { out.unsupported = true; return }
+    if !field.left { for _ in size..width { result.push_byte(field.pad) } }
+    result.push_bytes(data[0..size])
+    if field.left { for _ in size..width { result.push_byte(field.pad) } }
+}
+
+priv fn format_bytes(mut h: Heap, op: str, bytes: Vec<u8>, args: Vec<Value>, vector: bool, mut join: JoinState, mut out: Output) -> Vec<u8> {
+    let result = std.bytes.Bytes.from_vec(std.mem.take(mut join.bytes))
+    let i = join.cursor
     let next: u64 = 0
     let required: u64 = 0
+    if join.field is .Some(field) {
+        let .Binary(data) = join.item else { out.unsupported = true; return [] }
+        append_string_field(mut result, data, field, mut out)
+        if out.unsupported { return [] }
+        next = field.next
+        required = field.required
+        join.item = .Undefined
+        join.field = .None
+    }
     while i < bytes.len() {
         if result.len() >= 1048576 { out.unsupported = true; return [] }
         let ch = bytes[i]
@@ -111,6 +152,23 @@ priv fn format_bytes(mut h: Heap, op: str, bytes: Vec<u8>, args: Vec<Value>, vec
         let floating = general || kind == 'e' || kind == 'E' || kind == 'f' || kind == 'F'
         if precision == -1 && !general { out.fatal = "ValueError: Precision -1 is only supported for %g, %G, %h and %H"; return [] }
         let value = args[slot]
+        if kind == 's' {
+            let field = StringField { next, required, width, precision, left, pad }
+            if value is .Object(id) && inherits(h.tables[id], "Stringable") {
+                if h.raised != 0 { append_string_field(mut result, [], field, mut out); continue }
+                // Freeze this field's stars before __toString can change later arguments.
+                join.cursor = i
+                join.bytes = result.into_vec()
+                join.field = .Some(field)
+                join.item = value.clone()
+                return []
+            }
+            let .Binary(raw) = convert(mut h, value, "string", mut out) else { return [] }
+            if !out.fatal.is_empty() { return [] }
+            append_string_field(mut result, raw, field, mut out)
+            if out.unsupported { return [] }
+            continue
+        }
         let data = if floating {
             if point && precision == -2 { precision = 0 }
             let .Double(bits) = convert(mut h, value, "float", mut out) else { return [] }
@@ -127,10 +185,6 @@ priv fn format_bytes(mut h: Heap, op: str, bytes: Vec<u8>, args: Vec<Value>, vec
                 continue
             }
             float_field(x, kind, plus, precision)
-        } else if kind == 's' {
-            if value is .Object(id) && inherits(h.tables[id], "Stringable") { out.unsupported = true; return [] }
-            let .Binary(raw) = convert(mut h, value, "string", mut out) else { return [] }
-            move raw
         } else if kind == 'd' || kind == 'u' || kind == 'x' || kind == 'X' || kind == 'b' || kind == 'o' || kind == 'c' {
             let .Int(n) = convert(mut h, value, "int", mut out) else { return [] }
             format_integer(n, kind, plus, precision >= 0)
@@ -140,7 +194,7 @@ priv fn format_bytes(mut h: Heap, op: str, bytes: Vec<u8>, args: Vec<Value>, vec
             return []
         }
         if !out.fatal.is_empty() { return [] }
-        let size = if kind == 's' && precision >= 0 && precision.to_u64() < data.len() { precision.to_u64() } else { data.len() }
+        let size = data.len()
         let padding = if kind != 'c' && width.to_u64() > size { width.to_u64()-size } else { 0 }
         if result.len()+size+padding > 1048576 { out.unsupported = true; return [] }
         let sign = !left && pad == '0' && (kind == 'd' || floating) && (data[0] == '-' || data[0] == '+')
@@ -156,7 +210,7 @@ priv fn format_bytes(mut h: Heap, op: str, bytes: Vec<u8>, args: Vec<Value>, vec
     result.into_vec()
 }
 
-priv fn format_call(mut h: Heap, op: str, mut args: Vec<Value>, mut pending: u64, mut out: Output) -> Value {
+priv fn format_call(mut h: Heap, op: str, mut args: Vec<Value>, mut pending: u64, mut join: JoinState, mut out: Output) -> Value {
     let vector = op == "vsprintf" || op == "vprintf"
     if (vector || args.is_empty()) && !window_arity(op, window_labels(op), args.len(), mut out) { return .Null }
     let raw = args[0].clone()
@@ -169,14 +223,19 @@ priv fn format_call(mut h: Heap, op: str, mut args: Vec<Value>, mut pending: u64
         if format == Value.Undefined { out.fatal = "TypeError: $op(): Argument #1 ($$format) must be of type string, ${given_type(h, raw)} given"; return .Null }
         args[0] = move format
     }
+    format_values(mut h, op, args, mut join, mut out)
+}
+
+priv fn format_values(mut h: Heap, op: str, args: Vec<Value>, mut join: JoinState, mut out: Output) -> Value {
+    let vector = op == "vsprintf" || op == "vprintf"
     let values: Vec<Value> = []
     if vector {
         let .Array(id) = args[1] else { out.fatal = "TypeError: $op(): Argument #2 ($$values) must be of type array, ${given_type(h, args[1])} given"; return .Null }
         for entry in h.tables[id].entries { if entry.cell != 0 { values.push(h.cells[entry.cell].value.clone()) } }
     } else { for i in 1..args.len() { values.push(args[i].clone()) } }
     let .Binary(bytes) = args[0] else { assert false; return .Null }
-    let result = format_bytes(mut h, op, bytes, values, vector, mut out)
-    if !out.fatal.is_empty() || out.unsupported { return .Null }
+    let result = format_bytes(mut h, op, bytes, values, vector, mut join, mut out)
+    if !out.fatal.is_empty() || out.unsupported || join.field is .Some(_) { return .Null }
     if op == "sprintf" || op == "vsprintf" { return .Binary(move result) }
     out.data.push_bytes(result)
     .Int(result.len().to_i64())
