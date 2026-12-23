@@ -15,6 +15,16 @@ def fixture_controls():
     metadata = b'--DESCRIPTION--\ntext\n--CREDITS--\nname\n--INI--\nprecision = 14\nzend.assertions=1\n'
     if parse_fixture(title + metadata + body) != (b'EXPECT', b'<?php echo "x";\r\n', b'x\x00\r\n'):
         raise SystemExit('PHPT metadata changed source or expectation bytes')
+    guard = b'--SKIPIF--\r\n<?php if (PHP_INT_SIZE != 8) die("skip 64-bit only"); ?>\r\n'
+    braced = b"--SKIPIF--\n<?php\nif (PHP_INT_SIZE === 4) { die('SKIP: 64 bit test'); }\n?>\n"
+    for section in [guard, braced]:
+        if parse_fixture(title + section + metadata + body) != parse_fixture(title + body):
+            raise SystemExit('Platform guard changed the fixture')
+    for invalid in [guard + guard, guard.replace(b'8', b'4'), guard.replace(b'!=', b'=='),
+                    guard.replace(b'?>', b'echo 1; ?>'), guard + b'<?php exit; ?>\n',
+                    braced.replace(b'}', b''), braced.replace(b'=== 4', b'=== 4 || true')]:
+        if parse_fixture(title + invalid + body) is not None:
+            raise SystemExit(f'Accepted unsafe or inapplicable guard: {invalid!r}')
     for section in [b'--INI--\nprecision=12', b'--INI--\nprecision=14\nauto_prepend_file=x',
                     b'--INI--\nzend.assertions=0', b'--SKIPIF--', b'--CLEAN--', b'--CREDITS--\n--CREDITS--']:
         if parse_fixture(title + section + b'\n' + body) is not None:

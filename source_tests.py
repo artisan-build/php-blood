@@ -111,6 +111,8 @@ generators/yield_from_array generators/yield_from_chain_dtor_order generators/yi
 generators/yield_from_iterator_agregate generators/yield_from_non_iterable generators/yield_from_valid_exception
 try/bug71604 closures/bug70397 closures/closure_call_leak_with_exception
 type_declarations/union_types/generator_return_multiple_classes
+bug69892 double_to_string_64bit int_underflow_64bit type_declarations/typed_properties_061
+in-de-crement/decrement_001_64bit in-de-crement/increment_001_64bit
 array_unpack/basic array_unpack/classes array_unpack/non_integer_keys array_unpack/string_keys
 generators/bug71980 generators/bug74606 generators/get_return_errors
 generators/aborted_yield_during_nested_fcalls generators/aborted_yield_during_new generators/aborted_yield_during_switch
@@ -639,6 +641,9 @@ if __name__ == '__main__':
         strings/printf_basic9 strings/printf_error
         strings/vprintf_basic1 strings/vprintf_basic2 strings/vprintf_basic4 strings/vprintf_basic5
         strings/vprintf_basic8 strings/vprintf_basic9
+        strings/vprintf_basic7_64bit strings/vprintf_variation4_64bit strings/vprintf_variation11_64bit
+        strings/vprintf_variation12_64bit strings/vprintf_variation13_64bit strings/vprintf_variation14_64bit
+        strings/vprintf_variation16_64bit
         strings/strval_error strings/strval_variation2
         array/array_combine
         array/array_replace array/array_merge_replace_recursive_refs array/array_replace_merge_recursive_ref

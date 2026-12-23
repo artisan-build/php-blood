@@ -59,14 +59,16 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,899 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 1,908 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,226 Zend programs, 292 standard extension tests (184 array, 74 string, four object, thirteen general functions, five math and twelve serialization tests) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 673 [selected Zend programs](formatted_cases.txt), 88 standard extension tests and five SPL tests with `--EXPECTF--` or `--EXPECTREGEX--`. Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
+* [Literal tests](source_tests.py) compare 1,232 Zend programs, 299 standard extension tests (184 array, 81 string, four object, thirteen general functions, five math and twelve serialization tests) and nine SPL tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 676 [selected Zend programs](formatted_cases.txt), 89 standard extension tests and five SPL tests with `--EXPECTF--` or `--EXPECTREGEX--`. Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
 
-Both readers accept `CREDITS` and `DESCRIPTION` before `FILE`. An `INI` section qualifies only when every setting matches the PHP CLI defaults for `precision`, `zend.assertions`, `assert.exception` or `zend.enable_gc`. The runner never applies fixture settings or executes setup, skip or cleanup sections. This admits 134 more Zend files for review. Only selected and verified programs count toward the total.
+Both readers accept `CREDITS` and `DESCRIPTION` before `FILE`. An `INI` section qualifies only when every setting matches the PHP CLI defaults for `precision`, `zend.assertions`, `assert.exception` or `zend.enable_gc`. The runner never applies fixture settings or executes setup, skip or cleanup sections.
+
+A `SKIPIF` section qualifies only if it contains a single recognized `PHP_INT_SIZE` guard that cannot trigger on the verified 64-bit PHP 8.5.7 CLI. This admits 153 additional files for review, including 23 Zend tests. Only selected and verified programs count toward the total.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
 
@@ -88,12 +90,12 @@ These seven directories contain 1,084 distinct files. Their survey matches overl
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
-| `--survey-unpack` | 11 | 0 | 1 | 1 |
+| `--survey-unpack` | 11 | 1 | 0 | 1 |
 | `--survey-foreach` | 48 | 0 | 0 | 10 |
 | `--survey-closures` | 100 | 17 | 5 | 13 |
 | `--survey-traits` | 136 | 29 | 3 | 48 |
-| `--survey-types` (includes unions, intersections and DNF) | 362 | 105 | 13 | 16 |
-| `--survey-coercion` | 38 | 8 | 6 | 20 |
+| `--survey-types` (includes unions, intersections and DNF) | 364 | 108 | 7 | 17 |
+| `--survey-coercion` | 40 | 9 | 3 | 20 |
 | `--survey-exceptions` | 48 | 16 | 4 | 26 |
 
 The remaining rows are historical literal-only results. The same flags now survey all three formats. Some directories overlap, including the type subsets.
