@@ -167,9 +167,24 @@ priv fn display_object(h: Heap, id: u64, properties: u64, indent: str, mut seen:
     if seen.contains(id) { out.push_str(if verbose { "*RECURSION*\n" } else { " *RECURSION*" }); return }
     seen.push(id)
     let pad = if verbose { "$indent  " } else { "$indent    " }
+    let pending = id == view && dormant(obj)
+    if id == view && obj.proxy && obj.reflected_object != 0 {
+        if verbose {
+            out.push_str("lazy proxy object($label)#${obj.handle} (1) {\n$pad[\"instance\"]=>\n$pad")
+            dump(h, h.cells[obj.reflected_object].value, pad, mut seen, mut out)
+            out.push_str("$indent}\n")
+        } else {
+            out.push_str("$indent(\n$pad[instance] => ")
+            print_value(h, h.cells[obj.reflected_object].value, "$pad    ", mut seen, mut out)
+            out.push_str("\n$indent)\n")
+        }
+        let _ = seen.pop() ?? std.u64.MAX
+        return
+    }
     if verbose {
         let count: u64 = if obj.weak_target is .Some(_) { 1 } else { 0 }
-        for e in t.entries { if h.cells[e.cell].value != Value.Undefined { count += 1 } }
+        if dormant(obj) || obj.proxy { out.push_str(if obj.proxy { "lazy proxy " } else { "lazy ghost " }) }
+        if !pending { for e in t.entries { if h.cells[e.cell].value != Value.Undefined { count += 1 } } }
         out.push_str("object($label)#${obj.handle} ($count) {\n")
     } else { out.push_str("$indent(\n") }
     if obj.weak_target is .Some(target) {
@@ -190,10 +205,11 @@ priv fn display_object(h: Heap, id: u64, properties: u64, indent: str, mut seen:
         let c = t.entries[i].cell
         if c == 0 { continue }
         let v = h.cells[c].value
+        let undefined = pending || v == Value.Undefined
         let quote = if verbose { "\"" } else { "" }
         if id == view {
             let f = displayed_field(t.fields[i])
-            if v == Value.Undefined && (!verbose || f.hint.is_empty()) { continue }
+            if undefined && (!verbose || f.hint.is_empty()) { continue }
             out.push_str("$pad[$quote${f.name}$quote")
             if f.access == "private" { out.push_str(":$quote${display_class(f.owner)}$quote:private") }
             if f.access == "protected" { out.push_str(":protected") }
@@ -204,7 +220,7 @@ priv fn display_object(h: Heap, id: u64, properties: u64, indent: str, mut seen:
         }
         if verbose {
             out.push_str("]=>\n$pad")
-            if v == Value.Undefined { out.push_str("uninitialized(${t.fields[i].hint})\n"); continue }
+            if undefined { out.push_str("uninitialized(${t.fields[i].hint})\n"); continue }
             dump_cell(h, c, pad, mut seen, mut out)
         } else {
             out.push_str("] => ")

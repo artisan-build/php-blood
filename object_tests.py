@@ -7,6 +7,22 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('a failed ghost rolls back its properties but keeps captured state', b'''<?php
+        class C{public int $x=4;}
+        $r=new ReflectionClass(C::class);$n=0;
+        $o=$r->newLazyGhost(function($o)use(&$n){echo $o->x;$o->x=5;if(!$n++)throw new Exception;});
+        try{echo $o->x;}catch(Exception $e){var_dump($o);}
+        var_dump($o->x,$n,$r->getLazyInitializer($o));
+        $v=&$o->x;try{$v=[];}catch(TypeError $e){echo $e->getMessage();}var_dump($o);''')
+    compare_source('the proxy and real instance share writes but not identity', b'''<?php
+        class C{public int $x=1;}
+        $r=new ReflectionClass(C::class);$o=$r->newLazyProxy(fn()=>new C);
+        $o->x=3;$real=$r->initializeLazyObject($o);var_dump($real===$o,$real->x);
+        $real->x=9;var_dump($o->x,$r->markLazyObjectAsInitialized($o)===$real);''')
+    compare_source('a class without stored fields never becomes lazy', b'''<?php
+        class C{function __destruct(){echo "released";}}
+        $r=new ReflectionClass(C::class);$o=$r->newLazyGhost(fn()=>print "initialized");
+        var_dump($r->isUninitializedLazyObject($o),$r->getLazyInitializer($o));unset($o);''')
     compare_source('magic arity excludes a trailing variadic parameter', b'''<?php
         class C {
             public function __get(string $name,...$rest){var_dump($rest);return $name;}

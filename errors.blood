@@ -54,8 +54,8 @@ priv fn callback_at(h: Heap, code: Vec<Instruction>, name: str) -> u64 {
     code.len()
 }
 
-priv fn callback_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, move resume: Resume, move args: Vec<Value>, mut out: Output) -> u64 {
-    let source = closure_source(h, h.cells[h.callbacks[root-1]].value)
+priv fn callback_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, cell: u64, move resume: Resume, move args: Vec<Value>, mut out: Output) -> u64 {
+    let source = closure_source(h, h.cells[cell].value)
     let b = resolve_callable(h, code, source, mut out)
     let target = b.target
     if target == code.len() || !b.magic.is_empty() || h.frames.len() >= 256 { out.unsupported = true; return pc }
@@ -81,7 +81,8 @@ priv fn dispatch_notice(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     out.handling = true
     let file = if notice.line == 0 { "Unknown" } else { "Standard input code" }
     let args: Vec<Value> = [.Int(notice.level), .Binary(std.bytes.of_str(notice.text)), .Binary(std.bytes.of_str(file)), .Int(notice.line.to_i64())]
-    callback_frame(mut h, code, pc, root, .Warning(move notice), move args, mut out)
+    let cell = h.callbacks[root-1]
+    callback_frame(mut h, code, pc, cell, .Warning(move notice), move args, mut out)
 }
 
 priv fn callback_stack(mut h: Heap, mut stack: Vec<Callback>, op: str, move item: Callback) -> Value {

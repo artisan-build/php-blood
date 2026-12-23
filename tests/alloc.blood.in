@@ -25,6 +25,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath, Entropy } {
     audit(h)
 }
 
+test "lazy initialization releases snapshots on throw and proxy targets on destruction" {
+    let code = compile_php("<?php class C{public $$x=5;}$$r=new ReflectionClass(C::class);$$g=$$r->newLazyGhost(function($$o){$$o->x=[1];throw new Exception;});try{echo $$g->x;}catch(Exception $$e){}$$p=$$r->newLazyProxy(fn()=>new C);echo $$p->x;")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "JSON releases nested property hook results" {
     let code = compile_php("<?php class C{public $$x=4{get=>$$this->x+1;}}$$json=json_encode([new C]);echo json_decode($$json)[0]->x;")?
     provide { Allocator, LibMath, Entropy } {

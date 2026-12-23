@@ -369,6 +369,9 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
     let called = bound_class.clone()
     if call.words[0] == "invoke" || call.words[0] == "construct" || call.words[0] == "parent_hook" {
         let receiver = h.cells[h.vars[variable(call.words[3])]].value.clone()
+        if call.words[0] == "construct" && call.words[1] == "__clone" && receiver is .Object(wrapper) {
+            receiver = .Object(real_instance(h, wrapper))
+        }
         let qualifier = call.words[1].split("::")
         if header[0] == "static_method" && qualifier.len() == 2 {
             called = unalias(h, qualifier[0])
@@ -592,6 +595,12 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         release(mut h, local)
     }
     h.vars = move frame.vars
+    if frame.resume is .Lazy { root, backup } {
+        out.line = frame.line
+        finish_lazy(mut h, code, root, backup, result, mut out)
+        release(mut h, result)
+        return caller
+    }
     if frame.resume is .Debug { dst, capture } {
         let value = debug_result(capture, move debug_text, mut out)
         if !dst.is_empty() { write_slot(mut h, dst, move value, mut out) }
@@ -941,7 +950,8 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         if shutdown && out.shutdown_index < out.shutdown.len() {
             let target = out.shutdown[out.shutdown_index]
             out.shutdown_index += 1
-            pc = callback_frame(mut h, code, pc, target, .Shutdown, [], mut out)
+            let cell = h.callbacks[target-1]
+            pc = callback_frame(mut h, code, pc, cell, .Shutdown, [], mut out)
             continue
         }
         if shutdown && !shutdown_object(mut h) { break }
@@ -1025,6 +1035,10 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             }
         }
         else if op == "clone_next" { next = clone_next(mut h, code, pc, mut out) }
+        else if op == "clone" && (ins.words.len() == 3 || ins.words.len() == 4) &&
+            h.cells[h.vars[variable(ins.words[2])]].value is .Object(id) && dormant(h.tables[id]) {
+            next = start_lazy(mut h, code, pc, id, mut out)
+        }
         else if op == "clone" {
             execute(mut h, ins.words, mut out)
             if !out.fatal.is_empty() {
@@ -1210,7 +1224,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         else if op == "ref" && ins.words[2].contains("/") { next = dimension_op(mut h, code, pc, mut out) }
         else if op == "fetch" && next < code.len() && code[next].words[0] == "leave" && (code[next].words[1] == ins.words[2] || code[next].words[1].starts_with("${ins.words[2]}/")) && !h.frames.is_empty() && returns_reference(code, h.frames[h.frames.len()-1].target) {
-            execute(mut h, ["ref", ins.words[2].clone(), "${ins.words[1]}/.${ins.words[3]}"], mut out)
+            if h.cells[h.vars[variable(ins.words[1])]].value is .Object(id) && dormant(h.tables[id]) {
+                next = start_lazy(mut h, code, pc, id, mut out)
+            } else { execute(mut h, ["ref", ins.words[2].clone(), "${ins.words[1]}/.${ins.words[3]}"], mut out) }
         }
         else if op == "fetch" && next < code.len() && (code[next].words[0] == "ref" || (code[next].words[0] == "dynamic_arg" && dynamic_reference(h, code, code[next]))) && code[next].words[2] == ins.words[2] {
             next = property_reference(mut h, code, next, code[next].words[1], "${ins.words[1]}/.${ins.words[3]}", mut out)
@@ -1359,6 +1375,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             next = invoke_callable(mut h, code, pc, mut out)
         } else if op == "invoke" && h.cells[h.vars[variable(ins.words[3])]].value is .Object(id) && h.tables[id].generator != 0 {
             next = drive_generator(mut h, code, pc, id, mut out)
+        } else if op == "invoke" && explicit_lazy(h, ins.words) {
+            let .Object(id) = h.cells[h.vars[variable(ins.words[4])]].value else { return false }
+            next = start_lazy(mut h, code, pc, id, mut out)
         } else if op == "invoke" && reflection_invoker(h, ins.words, h.vars) != 0 {
             if h.frames.len() >= 256 { return false }
             next = invoke_reflector(mut h, code, pc, mut out)
