@@ -1,11 +1,12 @@
 namespace php_blood
 
 priv fn window_builtin(op: str) -> bool {
-    array_set(op) || byte_search(op) || op == "implode" || op == "join" || op == "explode" || op == "substr" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
+    array_set(op) || byte_search(op) || byte_transform(op) || op == "implode" || op == "join" || op == "explode" || op == "substr" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
 }
 
 priv fn window_required(op: str) -> u64 {
     if op == "array_merge" { return 0 }
+    if byte_transform(op) && op != "str_repeat" { return 1 }
     if array_set(op) || op == "implode" || op == "join" || op == "array_keys" || op == "array_values" || op == "array_reverse" { 1 } else { 2 }
 }
 
@@ -13,6 +14,11 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "array_merge" { return ["arrays"] }
     if array_set(op) { return ["array", "arrays"] }
     match op {
+        "strrev" => ["string"],
+        "trim" | "ltrim" | "rtrim" | "chop" => ["string", "characters"],
+        "str_repeat" => ["string", "times"],
+        "str_split" => ["string", "length"],
+        "chunk_split" => ["string", "length", "separator"],
         "implode" | "join" => ["separator", "array"],
         "explode" => ["separator", "string", "limit"],
         "str_contains" | "str_starts_with" | "str_ends_with" => ["haystack", "needle"],
@@ -69,6 +75,7 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
         let label = labels[i]
         let parameter = "#${i+1} ($$$label)"
         if args[i] == Value.Undefined {
+            if op == "chunk_split" && i == 1 { args[i] = .Int(76); continue }
             if op == "substr_count" && i == 2 { args[i] = .Int(0); continue }
             if slice && i == 2 { args[i] = .Null; continue }
             let reason = if label == "filter_value" { "must be passed explicitly, because the default value is not known" } else { "not passed" }
@@ -77,8 +84,8 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
         }
         let raw = args[i]
         let hint = match label {
-            "array" => "array", "string" | "separator" | "haystack" | "needle" => "string", "filter_value" => "mixed", "offset" | "limit" => "int",
-            "length" => if chunk { "int" } else { "?int" }, _ => "bool",
+            "array" => "array", "string" | "separator" | "haystack" | "needle" | "characters" => "string", "filter_value" => "mixed", "offset" | "limit" => "int",
+            "times" => "int", "length" => if chunk || byte_transform(op) { "int" } else { "?int" }, _ => "bool",
         }
         let value = if raw == Value.Null && !h.strict && (hint == "int" || hint == "bool" || hint == "string") {
             diagnose(mut out, "Deprecated: $op(): Passing null to parameter $parameter of type $hint is deprecated")
@@ -92,6 +99,7 @@ priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, 
     }
     if byte_search(op) { return search_bytes(op, args, mut out) }
     if op == "explode" { return explode_bytes(mut h, args, mut out) }
+    if byte_transform(op) { return transform_bytes(mut h, op, args, mut out) }
     let size = match args[0] {
         .Array(id) => live_count(h.tables[id]),
         .Binary(bytes) => bytes.len().to_i64(),
