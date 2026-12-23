@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv fn reflector_kind(name: str) -> bool {
-    if name == "ReflectionEnum" || name == "ReflectionGenerator" || case_reflector(name) { return true }
+    if name == "ReflectionEnum" || name == "ReflectionGenerator" || name == "ReflectionExtension" || case_reflector(name) { return true }
     name == "ReflectionClass" || name == "ReflectionObject" || name == "ReflectionClassConstant" || name == "ReflectionConstant" || name == "ReflectionMethod" || name == "ReflectionProperty" || name == "ReflectionFunction" || name == "ReflectionParameter" || name == "ReflectionAttribute"
 }
 
@@ -214,7 +214,7 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
             "isuserdefined" | "getfilename" | "getstartline" | "getendline" | "isgenerator" | "isdeprecated" | "isvariadic" | "returnsreference" => return .Bool(false),
             "getnumberofparameters" | "getnumberofrequiredparameters" => return .Int(if name == "cases" { 0 } else { 1 }),
             "getreturntype" => return type_reflector(mut h, code, owner, match name { "cases" => "array", "from" => "static", _ => "?static" }),
-            "getextensionname" => return if contract { .Binary(std.bytes.of_str("Core")) } else if owner == "PropertyHookType" { .Binary(std.bytes.of_str("Reflection")) } else { .Bool(false) },
+            "getextensionname" | "getextension" => return extension_result(mut h, method, if contract { "Core" } else if owner == "PropertyHookType" { "Reflection" } else { "" }),
             "getstaticvariables" => return .Array(allocate(mut h)),
             "hasprototype" => return .Bool(!contract),
             "getprototype" => if !contract { return reflector(mut h, "ReflectionMethod", .Binary(std.bytes.of_str(name)), if name == "cases" { "UnitEnum" } else { "BackedEnum" }) },

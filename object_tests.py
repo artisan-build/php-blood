@@ -1147,6 +1147,13 @@ if __name__ == '__main__':
         foreach((new ReflectionClass('A'))->getProperties() as $p){$t=$p->getType();
             var_dump((string)$t,$t->allowsNull());
             if($t instanceof ReflectionUnionType)foreach($t->getTypes() as $arm)var_dump($arm,(string)$arm);}''')
+    compare_source('extension ownership follows registration rather than the exception hierarchy', b'''<?php
+        $r=new ReflectionExtension('STANDARD');
+        try{$r->__construct('missing');}catch(ReflectionException $e){echo $e->getMessage();}
+        var_dump($r->getClasses()['AssertionError']->getExtensionName());
+        foreach(['Error','ReflectionException','InvalidArgumentException'] as $name)
+            var_dump((new ReflectionClass($name))->getExtension());
+        enum E{case A;}var_dump((new ReflectionFunction(E::cases(...)))->getExtensionName());''')
     compare_source('generator reflection distinguishes the suspended caller from the executing child', b'''<?php
         class A{function stream($x){yield from child($x);}}
         function child($x){$x++;yield $x;}

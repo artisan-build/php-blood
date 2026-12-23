@@ -127,6 +127,7 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
             else { .Binary(std.bytes.of_str(owner[0..owner.len()-short.len()-1])) }
         },
         "isinternal" => .Bool(internal),
+        "getextension" | "getextensionname" => extension_result(mut h, method, if internal { class_extension(owner) } else { "" }),
         "iscloneable" => {
             if kind != "class" && kind != "final" { return .Bool(false) }
             if internal && (owner == "WeakReference" || owner == "Generator" || owner.starts_with("Reflection")) { return .Bool(false) }
@@ -223,6 +224,8 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
     if factory {
         label = "createFromMethodName"
         result = method_from_name(mut h, code, mut actual, mut out)
+    } else if kind == "ReflectionExtension" {
+        result = extension_metadata(mut h, id, method, mut actual, mut out)
     } else if kind == "ReflectionGenerator" {
         label = ""
         for name in internal_methods(kind) { if std.text.eq_ignore_ascii_case(name, method) { label = name.clone(); break } }
