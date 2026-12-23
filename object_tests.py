@@ -528,7 +528,44 @@ def magic():
         diagnostics(body, ('<?php\n'+body).encode(), 255)
 
 
+def iterators():
+    iterator = b'''<?php
+        class I implements Iterator {
+            public $n=0;
+            function rewind():void{echo 'R';$this->n=0;}
+            function valid():bool{echo 'V';return $this->n<2;}
+            function current():mixed{echo 'C';return 3+$this->n;}
+            function key():mixed{echo 'K';return 'k'.$this->n;}
+            function next():void{echo 'N';$this->n++;}
+        }'''
+    compare_source('iterator skips key without a key destination', iterator + b'''
+        $i=new I;foreach($i as $v)echo $v;foreach($i as $k=>$v){echo $k,$v;break;}''',
+        b'RVC3NVC4NVRVCKk03')
+    compare_source('key exceptions preserve both loop variables', iterator + b'''
+        class F extends I {function key():mixed{echo 'K';throw new Exception;}}
+        $k=7;$v=8;try{foreach(new F as $k=>$v){}}catch(Exception $e){echo $k,$v;}''', b'RVCK78')
+    compare_source('aggregate hands traversal to a separate iterator', iterator + b'''
+        interface Items extends IteratorAggregate {}
+        class A implements Items, Countable {
+            function getIterator():Traversable{echo 'G';return new I;}
+            function count($size=2):int{return $size;}
+        }
+        function walk(iterable $a){foreach($a as $k=>$v)echo $k,$v;}
+        $a=new A;walk($a);$c=count(...);var_dump($a instanceof Traversable,is_iterable($a),is_countable($a),count($a),$c($a));
+        try{foreach($a as &$v){}}catch(Error $e){echo $e->getMessage();}''')
+    compare_source('aggregate cannot return itself', b'''<?php
+        class A implements IteratorAggregate{function getIterator():Traversable{return $this;}}
+        try{foreach(new A as $x){}}catch(Exception $e){echo $e->getMessage();}''')
+    diagnostics('count return type notice', b'<?php class A implements Countable {function count(){return 2;}}echo count(new A);')
+    for body in ['Iterator{}', 'Iterator,IteratorAggregate{}', 'Traversable{}', 'Countable{}',
+                 'Countable{private function count():int{return 1;}}',
+                 'Countable{static function count():int{return 1;}}',
+                 'Countable{function count($n):int{return 1;}}']:
+        diagnostics(body, ('<?php class A implements '+body).encode(), 255)
+
+
 if __name__ == '__main__':
+    iterators()
     compare_source('anonymous classes use source location, not allocation order', b'''<?php
         function make(){return new class {private $n=1;function who(){var_dump(__CLASS__,__METHOD__);}};}
         $other=new class{}; $a=make(); $b=make(); $a->who();

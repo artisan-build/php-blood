@@ -8,6 +8,7 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+bug26229 bug32674 bug32993 bug49269 exceptions/bug30725 foreach/foreach_003
 bug23104 bug37715 bug38808 bug40509 bug41372 bug73753 gh13178_4
 foreach/bug40705 foreach/foreach_014 foreach/foreach_015
 bug80184 bug69758 xor_001 xor_002 xor_003

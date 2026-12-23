@@ -45,7 +45,11 @@ priv fn magic_signature(w: Vec<str>, mut out: Output) -> str {
 priv fn hook_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, target: u64, receiver: Value, called: str,
     move resume: Resume, move args: Vec<Value>, mut out: Output) -> u64 {
     let header = code[target].words
-    if (header.len()-4)/3 != args.len() || h.frames.len() >= 256 || variadic(header) { out.unsupported = true; return pc }
+    let params = (header.len()-4)/3
+    if params < args.len() || h.frames.len() >= 256 || variadic(header) { out.unsupported = true; return pc }
+    for i in args.len()..params {
+        if header[5+3*i].is_empty() { out.unsupported = true; return pc }
+    }
     let locals = slots()
     if header[0] == "method" || header[0] == "hook" { locals[26] = create(mut h, receiver.clone()) }
     for i in 0..args.len() {
@@ -53,11 +57,16 @@ priv fn hook_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, target: u64, re
         locals[i] = c
     }
     let scope = header[1].split("::")[0].clone()
+    for i in args.len()..params {
+        let active: Vec<str> = []
+        let value = class_default(mut h, code, scope, header[5+3*i], mut active, mut out)
+        locals[i] = create(mut h, move value)
+    }
     let frame = Frame { vars: std.mem.take(mut h.vars), caller: pc, target, scope: move scope,
         called: called.clone(), resume: move resume, argc: args.len(), line: out.line, pending_base: h.pending.len() }
     h.frames.push(move frame)
     h.vars = move locals
-    if code[pc].words[0] == "copy" && !args.is_empty() && !header[header.len()-1].is_empty() {
+    if code[pc].words[0] == "copy" && !args.is_empty() && !header[3+3*args.len()].is_empty() {
         let i = args.len()-1
         let hint = header[6+3*i]
         let strict = h.strict

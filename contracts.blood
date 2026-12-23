@@ -49,14 +49,18 @@ priv fn member_subtype(code: Vec<Instruction>, child: str, parent: str) -> bool 
     if parent == "callable" && child == "Closure" { return true }
     if parent == "Stringable" && implementation(code, child, "__toString") < code.len() { return true }
     if parent == "iterable" && (child == "array" || child == "Traversable") { return true }
+    if iterator_interface(child) && (parent == "iterable" || parent == "Traversable" || parent == "object") { return true }
     if parent == "object" && (child == "Countable" || child == "Stringable" || child == "Traversable" || child == "stdClass" || child == "Closure" || !exception_type(child).is_empty()) { return true }
     if std.text.eq_ignore_ascii_case(child, parent) { return true }
     for base in bases(code, child) {
         if code[base].words[3] == "trait" { continue }
         if parent == "object" || std.text.eq_ignore_ascii_case(code[base].words[1], parent) { return true }
-        if parent == "iterable" || parent == "Traversable" {
+        if parent == "iterable" || collection_interface(parent) {
             for i in class_members(code, base, code[base].target) {
-                if code[i].words[0] == "implements" && std.text.eq_ignore_ascii_case(code[i].words[2], "Traversable") { return true }
+                if code[i].words[0] != "implements" { continue }
+                let name = code[i].words[2]
+                if std.text.eq_ignore_ascii_case(name, parent) { return true }
+                if (parent == "iterable" || parent == "Traversable") && (iterator_interface(name) || std.text.eq_ignore_ascii_case(name, "Traversable")) { return true }
             }
         }
     }
@@ -254,7 +258,7 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
             else { out.fatal = "Fatal error: Enum $owner cannot implement previously implemented interface $builtin" }
             return
         }
-        if w[0] == "implements" && (kind == "abstract" || kind == "interface") && std.text.eq_ignore_ascii_case(w[2], "Traversable") { continue }
+        if w[0] == "implements" && collection_interface(w[2]) { continue }
         let base = class_at(code, w[2])
         if base == code.len() {
             let label = if i == at { "Class" } else if w[0] == "use" { "Trait" } else { "Interface" }
@@ -277,6 +281,9 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
     let missing: Vec<str> = []
     let names = ""
     let ancestors = bases(code, owner)
+    let iterator = false
+    let aggregate = false
+    let traversable = false
     for slot in field_slots(code[at].words) {
         let name = code[at].words[slot]
         let hooks = resolve_hooks(code, owner, name)
@@ -340,6 +347,30 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
                 }
             }
             if kind == "interface" { continue }
+            if w[0] == "implements" && collection_interface(w[2]) {
+                iterator = iterator || std.text.eq_ignore_ascii_case(w[2], "Iterator")
+                aggregate = aggregate || std.text.eq_ignore_ascii_case(w[2], "IteratorAggregate")
+                traversable = traversable || std.text.eq_ignore_ascii_case(w[2], "Traversable")
+                for method in collection_methods(w[2]) {
+                    let key = std.text.ascii_lower_str(method)
+                    let target = implementation(code, owner, method)
+                    if target != code.len() {
+                        if own.contains(target) {
+                            collection_signature(code, target, owner, w[2], method, mut out)
+                            if !out.fatal.is_empty() { return }
+                        }
+                        continue
+                    }
+                    if missing.contains(key) { continue }
+                    if missing.len() == 3 { names.push(", ...") }
+                    if missing.len() < 3 {
+                        if !missing.is_empty() { names.push(", ") }
+                        names.push("${w[2]}::$method")
+                    }
+                    missing.push(move key)
+                }
+                continue
+            }
             if w[0] == "abstract_hook" {
                 let name = w[1].split("::")[1][1..].clone()
                 let key = "$$$name::${w[2]}"
@@ -390,6 +421,15 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
             let error = contract_error(code, w, code[found].words, origin, from_trait)
             if !error.is_empty() { out.line = code[found].line; out.fatal = "Fatal error: $error"; return }
         }
+    }
+    if iterator && aggregate {
+        out.fatal = "Fatal error: Class $owner cannot implement both Iterator and IteratorAggregate at the same time"
+        return
+    }
+    if kind != "abstract" && traversable && !iterator && !aggregate {
+        out.line = 0
+        out.fatal = "Fatal error: Class $owner must implement interface Traversable as part of either Iterator or IteratorAggregate"
+        return
     }
     if kind != "abstract" && !missing.is_empty() {
         let noun = if missing.len() == 1 { "method" } else { "methods" }

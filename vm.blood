@@ -48,9 +48,10 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let by_ref = words[0] == "next_ref"
     let id = if h.cells[root].value is .Object(obj) {
         if h.tables[obj].closure is .Some(_) { return done }
-        if inherits(h.tables[obj], "Traversable") || inherits(h.tables[obj], "Iterator") || inherits(h.tables[obj], "IteratorAggregate") {
-            out.unsupported = true
-            return done
+        if inherits(h.tables[obj], "IteratorAggregate") { return iterator_call(mut h, code, pc, obj, "getIterator", mut out) }
+        if inherits(h.tables[obj], "Iterator") {
+            if by_ref { out.fatal = "Error: An iterator cannot be used with foreach by reference"; return done }
+            return iterator_call(mut h, code, pc, obj, if n == 0 { "rewind" } else { "next" }, mut out)
         }
         h.tables[obj].materialized = true
         obj
@@ -384,6 +385,11 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
             return caller
         }
         assign(mut h, result, move checked)
+    }
+    if frame.resume is .Iteration(method) {
+        let next = resume_iteration(mut h, code, caller, method, result, mut out)
+        release(mut h, result)
+        return next
     }
     if frame.resume is .Warning(notice) {
         out.handling = false
@@ -834,7 +840,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let value = if op == "get_parent_class" {
                 if parent.is_empty() { Value.Bool(false) } else { Value.Binary(std.bytes.of_str(parent)) }
             } else if op == "class_exists" { Value.Bool(kind == "class" || kind == "enum" || kind == "abstract" || kind == "final" || std.text.eq_ignore_ascii_case(name, "stdClass")) }
-            else { Value.Bool(op == "${kind}_exists" || (op == "interface_exists" && std.text.eq_ignore_ascii_case(name, "Stringable"))) }
+            else { Value.Bool(op == "${kind}_exists" || (op == "interface_exists" && (collection_interface(name) || std.text.eq_ignore_ascii_case(name, "Stringable")))) }
             write_slot(mut h, ins.words[1], move value, mut out)
         }
         else if op == "unmatched" {
@@ -851,9 +857,13 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         } else if op == "next" || op == "next_ref" {
             next = advance_iterator(mut h, code, pc, mut out)
         } else if op == "count" {
-            let .Array(id) = read_value(h, ins.words[2], mut out) else { out.unsupported = true; break }
-            let count = live_count(h.tables[id])
-            write_slot(mut h, ins.words[1], .Int(count), mut out)
+            let arg = read_value(h, ins.words[2], mut out)
+            if arg is .Array(id) {
+                let count = live_count(h.tables[id])
+                write_slot(mut h, ins.words[1], .Int(count), mut out)
+            } else if arg is .Object(obj) && inherits(h.tables[obj], "Countable") {
+                next = iterator_call(mut h, code, pc, obj, "count", mut out)
+            } else { out.fatal = "TypeError: count(): Argument #1 ($$value) must be of type Countable|array, ${given_type(h, arg)} given" }
         } else if op == "invoke" && (ins.words[1] == "Closure::bind" || (ins.words[1] == "bindTo" && h.cells[h.vars[variable(ins.words[3])]].value is .Object(id) && h.tables[id].closure is .Some(_))) {
             let result = bind_closure(mut h, code, ins.words, mut out)
             write_slot(mut h, ins.words[2], move result, mut out)

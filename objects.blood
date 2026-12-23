@@ -76,6 +76,12 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     if implementation(code, name, "__toString") < code.len() { h.tables[id].interfaces.push("Stringable") }
     for base in bases(code, name) {
         if code[base].words[3] == "interface" { h.tables[id].interfaces.push(code[base].words[1].clone()) }
+        for i in class_members(code, base, code[base].target) {
+            let w = code[i].words
+            if w[0] != "implements" || !collection_interface(w[2]) { continue }
+            h.tables[id].interfaces.push(w[2].clone())
+            if iterator_interface(w[2]) { h.tables[id].interfaces.push("Traversable") }
+        }
     }
     // Inherited slots precede child slots. Only private names get a separate
     // key when a subclass declares another property with the same spelling.

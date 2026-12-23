@@ -329,6 +329,12 @@ Write `$x = '1e2';` and `++$x` returns `float(101)`. `str_increment('1e2')` retu
 
 The first implementation treated `++` as addition by one. That lost PHP's warnings on booleans and its deprecation for nonnumeric strings. The [Zend directory](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/in-de-crement) went from eight matches to 21. Five still fail and 13 need other PHPT sections. Five separate string function tests match; the polyfill fixture's literal expectation disagrees with our CLI over a trailing newline.
 
+## An iterator can return a value that never reaches the loop
+
+`foreach ($it as $v)` skips `key()` entirely. Add `$k =>` and PHP calls `current()` before `key()`, then assigns the loop variables. Throw from `key()` and the old `$k` and `$v` both survive. The [iterator tests](object_tests.py) distinguish this from assigning `$v` immediately after `current()` returns.
+
+One [empty loop fixture](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/foreach/foreach_empty_loop_leak.phpt) printed the right answer for the wrong reason. A destructor throws while Kin is handling a missing `ArrayIterator` class. Replace the throw with a print and the hidden error appears. The survey records the byte match, but we left that program out of the selected set. A separate allocation test exercises a throwing `key()` with a freshly allocated value.
+
 ## Naming the third argument changes the first
 
 Set `$x = 1`. In PHP 8.5.7, `in_array($x, [$x = 2], true)` returns true. Reset `$x` to 1 and write `strict: true` instead of `true`. The answer becomes false. Both searches are strict. The direct positional call reads `$x` after the array is built. A named argument switches the call to a path that saves the first argument before the assignment.
