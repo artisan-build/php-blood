@@ -207,6 +207,14 @@ if __name__ == '__main__':
         $x=5;$a=[[1],['v'=>&$x],[],new stdClass];$b=$a;
         array_walk_recursive(array:$a,callback:function(&$v,$k,$d){if(is_int($v))$v+=$d;},arg:3);
         var_dump($a,$b,$x);''')
+    diagnostics('walk distinguishes returned references, temporaries and unpacked cells', b'''<?php
+        function &items(){global $a;return $a;}
+        $a=[1];$inc=function(&$v){$v++;};array_walk(items(),$inc);
+        $args=[$a,$inc];$copy=$args;array_walk(...$args);var_dump($a,$args[0],$copy[0]);
+        array_walk(
+            range(1,2),
+            'var_dump');''')
+    diagnostics('walk rejects literals', b'<?php array_walk([1],"var_dump");', 255)
     diagnostics('walk invalidated by callback', b'<?php $a=[1];array_walk($a,function($v)use(&$a){$a=null;});', 255)
     diagnostics('recursive walk cycle', b'<?php $a=[];$a[]=&$a;array_walk_recursive($a,"var_dump");', 255)
     diagnostics('multisort preserves string keys but counts them on append', b'''<?php
