@@ -7,6 +7,13 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('serialized identities, private names and recursive aliases', b'''<?php
+        class A {private $x=1; protected $y=2; public int $uninitialized; public $self;}
+        enum E {case One;}
+        $a=new A; $a->self=$a; $x=7; $list=[]; $list[]=&$list;
+        echo serialize(value:[$a,$a,&$x,&$x,E::One,E::One,$list,"a\\0\\xff"]);
+        var_dump(array_map('serialize',[null,false,1,-0.0,1e20,NAN,INF]));''')
+    diagnostics('anonymous serialization trace', b'<?php serialize(new class{});', 255)
     compare_source('an exhausted generator retains its last key and value', b'''<?php
         function gen($a,$b){yield $a=>$b; return 17;}
         $a=new stdClass; $b=new stdClass; $x=WeakReference::create($a); $y=WeakReference::create($b);
