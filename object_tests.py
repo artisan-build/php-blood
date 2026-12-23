@@ -7,6 +7,16 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    diagnostics('static integer overflow follows the active type source', b'''<?php
+        class A {public static int $i=PHP_INT_MIN; public static int|float $n=PHP_INT_MAX;}
+        $ref=&A::$i;
+        try {--A::$i;} catch(TypeError $e){echo $e->getMessage();}
+        try {A::$i-=1;} catch(TypeError $e){echo $e->getMessage();}
+        var_dump($ref,A::$n++,A::$n);''')
+    diagnostics('anonymous reference diagnostics hide the internal suffix', b'''<?php
+        $o=new class {public int $x=1;}; $r=&$o->x;
+        try {$r=[];} catch(TypeError $e){echo $e->getMessage();}
+        var_dump($o->x,get_class($o));''')
     for target in ['$this', '$this=>$v', '&$this', 'list($this)', 'list()', '[$k]=>$v', '&$k=>$v']:
         diagnostics('invalid foreach target '+target, f'<?php echo 1;foreach([] as {target}){{}}'.encode(), 255)
     diagnostics('cannot unset this even in an uncalled method', b'<?php class A {function f(){unset($this);}}', 255)
