@@ -7,6 +7,13 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('object restoration bypasses constructors and keeps private slots distinct', b'''<?php
+        class A {private $x=1; function __construct(){echo "once";}}
+        class B extends A {private $x=2; public int $n=3; public $alias;}
+        $o=new B; $o->alias=&$o->n;
+        $b=unserialize(serialize([$o,$o]), ['allowed_classes'=>['b']]);
+        $b[0]->alias=9; var_dump($b[1],$b[0]===$b[1]);
+        try{$b[1]->alias=[];}catch(TypeError $e){echo $e->getMessage();}''')
     compare_source('class filters allow enum cases and only R shares a writable slot', b'''<?php
         enum E:string {case A='a';case B='b';}
         $a=unserialize('a:4:{i:0;E:3:"E:A";i:1;r:2;i:2;R:3;i:3;r:3;}', ['allowed_classes'=>false]);

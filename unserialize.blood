@@ -1,8 +1,8 @@
 namespace php_blood
 
 @derive(Copy)
-priv struct DecodeFrame { table: u64, remaining: u64 }
-priv struct Decoder { at: u64, count: u64, limit: u64, stack: Vec<DecodeFrame>, refs: Vec<SourceProperty>, displaced: Vec<u64> }
+priv struct DecodeFrame { table: u64, remaining: u64, parent: SourceProperty }
+priv struct Decoder { at: u64, count: u64, limit: u64, filter: Value, stack: Vec<DecodeFrame>, refs: Vec<SourceProperty>, displaced: Vec<u64> }
 
 // A malformed token normally reports its start. Once PHP recognizes a string
 // header it reports the failing byte, or the length field for a short body.
@@ -73,7 +73,30 @@ priv fn decode_token(data: Vec<u8>, mut d: Decoder, mut out: Output) -> Value {
         return .Null
     }
     if end+1 >= data.len() || data[end] != ':' { return .Undefined }
-    if (kind == 'O' || kind == 'C') && data[end+1] == '"' { out.unsupported = true; return .Undefined }
+    if (kind == 'O' || kind == 'C') && data[end+1] == '"' {
+        let begin = end+2
+        d.at = first
+        if d.count == 0 || d.count > data.len()-begin { return .Undefined }
+        let finish = begin+d.count
+        d.at = finish
+        if finish == data.len() || data[finish] != '"' { return .Undefined }
+        if finish+1 == data.len() || data[finish+1] != ':' { d.at += 1; return .Undefined }
+        let bytes = data[begin..finish].to_vec()
+        if !class_bytes(bytes) || bytes[0] == '\\' { d.at = start; return .Undefined }
+        let n = finish+2
+        if n == data.len() { diagnose(mut out, "Warning: Bad unserialize data"); return .Undefined }
+        let digits = if data[n] == '+' || data[n] == '-' { n+1 } else { n }
+        end = digits
+        while end < data.len() && std.text.is_ascii_digit(data[end]) { end += 1 }
+        d.at = end
+        if end == digits || end == data.len() || data[end] != ':' { return .Undefined }
+        d.count = (std.num.parse_i64_bytes(data[digits..end]) ?? std.i64.MAX).to_u64()
+        if data[n] == '-' && d.count != 0 { return .Undefined }
+        if end+1 == data.len() || data[end+1] != '{' { d.at += 1; return .Undefined }
+        d.at = end+2
+        if !decode_depth(d, mut out) { return .Undefined }
+        return .Binary(move bytes)
+    }
     if (kind == 's' || kind == 'S' || kind == 'E') && data[end+1] == '"' {
         if kind == 'E' && d.count == 0 { d.at = first; return .Undefined }
         d.at = end+2
@@ -82,14 +105,19 @@ priv fn decode_token(data: Vec<u8>, mut d: Decoder, mut out: Output) -> Value {
     if kind == 'a' && data[end+1] == '{' {
         d.at = end+2
         if d.count > (data.len()-d.at)/2 { return .Undefined }
-        if d.count > 0 && d.limit != 0 && d.stack.len() >= d.limit {
-            diagnose(mut out, "Warning: unserialize(): Maximum depth of ${d.limit} exceeded. The depth limit can be changed using the max_depth unserialize() option or the unserialize_max_depth ini setting")
-            return .Undefined
-        }
-        if d.stack.len() >= 256 { out.unsupported = true; return .Undefined }
+        if !decode_depth(d, mut out) { return .Undefined }
         return .Null
     }
     .Undefined
+}
+
+priv fn decode_depth(d: Decoder, mut out: Output) -> bool {
+    if d.count > 0 && d.limit != 0 && d.stack.len() >= d.limit {
+        diagnose(mut out, "Warning: unserialize(): Maximum depth of ${d.limit} exceeded. The depth limit can be changed using the max_depth unserialize() option or the unserialize_max_depth ini setting")
+        return false
+    }
+    if d.stack.len() >= 256 { out.unsupported = true; return false }
+    true
 }
 
 priv fn class_bytes(bytes: Vec<u8>) -> bool {
@@ -134,6 +162,56 @@ priv fn decode_enum(mut h: Heap, code: Vec<Instruction>, text: str, start: u64, 
     .Undefined
 }
 
+priv fn allowed_class(h: Heap, filter: Value, name: str) -> bool {
+    if filter is .Bool(allowed) { return allowed }
+    let .Array(id) = filter else { return false }
+    for entry in h.tables[id].entries {
+        if entry.cell != 0 && std.text.eq_ignore_ascii_case(binary_text(h.cells[entry.cell].value), name) { return true }
+    }
+    false
+}
+
+priv fn decode_object(mut h: Heap, code: Vec<Instruction>, name: str, filter: Value, custom: bool, mut out: Output) -> Value {
+    let owner = unalias(h, name)
+    if name.is_empty() || !allowed_class(h, filter, name) || class_kind(code, owner).is_empty() { out.unsupported = true; return .Null }
+    for denied in ["Closure", "Generator", "WeakMap", "WeakReference", "SensitiveParameterValue"] {
+        if std.text.eq_ignore_ascii_case(owner, denied) {
+            out.fatal = "Exception: Unserialization of '$denied' is not allowed"
+            return .Null
+        }
+    }
+    if custom || spl_array(owner) || implementation(code, owner, "__unserialize") < code.len() || implementation(code, owner, "__wakeup") < code.len() { out.unsupported = true; return .Null }
+    let result = instantiate(mut h, code, owner, mut out)
+    if result is .Object(id) {
+        let target = implementation(code, owner, "__destruct")
+        if target < code.len() { h.tables[id].destructor = target }
+        h.tables[id].materialized = true
+    }
+    move result
+}
+
+priv fn decoded_property(mut h: Heap, id: u64, key: Value, mut out: Output) -> u64 {
+    let name = if key is .Int(n) { "$n" } else { binary_text(key) }
+    let size = h.tables[id].fields.len()
+    let found = size
+    for i in 0..size {
+        let field = h.tables[id].fields[i]
+        if key == Value.Binary(property_key(field)) { found = i; break }
+        if field.name == name { found = i }
+    }
+    if found < size {
+        let field = h.tables[id].fields[found]
+        if field.hooks.virtual {
+            diagnose(mut out, "Warning: unserialize(): Cannot unserialize value for virtual property ${field.owner}::$$${field.name}")
+            return size
+        }
+        return found
+    }
+    if key is .Binary(bytes) && (bytes.len() != name.len() || (!bytes.is_empty() && bytes[0] == 0)) { out.unsupported = true; return size }
+    let _ = property_write(mut h, id, name, .Assign, mut out)
+    size
+}
+
 priv fn decode_tree(mut h: Heap, code: Vec<Instruction>, data: Vec<u8>, root: u64, mut d: Decoder, mut out: Output) -> bool {
     let table = root
     let index: u64 = 0
@@ -162,31 +240,61 @@ priv fn decode_tree(mut h: Heap, code: Vec<Instruction>, data: Vec<u8>, root: u6
                 value = decode_enum(mut h, code, binary_text(value), start, mut d.at, mut out)
                 if value == Value.Undefined || !out.fatal.is_empty() { return false }
             }
-            if data[start] == 'a' {
-                let id = allocate(mut h)
-                value = .Array(id)
-                d.stack.push(DecodeFrame { table: id, remaining: d.count })
+            if data[start] == 'O' || data[start] == 'C' || data[start] == 'a' {
+                let id = if data[start] == 'a' {
+                    let array = allocate(mut h)
+                    value = .Array(array)
+                    array
+                } else {
+                    value = decode_object(mut h, code, binary_text(value), d.filter, data[start] == 'C', mut out)
+                    let .Object(obj) = value else { return false }
+                    obj
+                }
+                d.stack.push(DecodeFrame { table: id, remaining: d.count, parent: SourceProperty { table, index } })
             }
             cell = create(mut h, move value)
             d.refs.push(SourceProperty { table, index })
         }
         // Reference numbers identify slots, not copies of their old values.
         // Keep displaced subtrees alive for references into their children.
-        if old != 0 { d.displaced.push(old) }
-        h.tables[table].entries[index].cell = cell
+        if h.tables[table].handle != 0 {
+            h.cells[old].owners += 1
+            d.displaced.push(old)
+            // Nested values must be addressable before they are complete.
+            // A broken closing brace takes precedence over a type error.
+            if data[start] == 'a' || data[start] == 'O' { bind(mut h, .Item { table, index }, cell) }
+            else { bind_checked(mut h, .Item { table, index }, cell, true, mut out) }
+            release(mut h, cell)
+            if !out.fatal.is_empty() { return false }
+        } else {
+            if old != 0 { d.displaced.push(old) }
+            h.tables[table].entries[index].cell = cell
+        }
         while !d.stack.is_empty() && d.stack[d.stack.len()-1].remaining == 0 {
             if d.at == data.len() || data[d.at] != '}' { return false }
             d.at += 1
-            let _ = d.stack.pop() catch { std.NotFound => { assert false; return false } }
+            let finished = d.stack.pop() catch { std.NotFound => { assert false; return false } }
+            let parent = finished.parent
+            if h.tables[parent.table].handle != 0 {
+                let dst = Place.Item { table: parent.table, index: parent.index }
+                let child = lookup(h, dst)
+                bind_checked(mut h, dst, child, true, mut out)
+                if !out.fatal.is_empty() { return false }
+            }
         }
         if d.stack.is_empty() { return true }
         let top = d.stack.len()-1
         table = d.stack[top].table
         d.stack[top].remaining -= 1
-        if d.at < data.len() && data[d.at] == 'E' { return false }
+        if d.at < data.len() && (data[d.at] == 'E' || data[d.at] == 'O' || data[d.at] == 'C') { return false }
         let key = decode_token(data, mut d, mut out)
-        if key is .Binary(bytes) { key = string_key(bytes) }
         if !(key is .Binary(_) || key is .Int(_)) { return false }
+        if h.tables[table].handle != 0 {
+            index = decoded_property(mut h, table, key, mut out)
+            if index >= h.tables[table].entries.len() || !out.fatal.is_empty() { return false }
+            continue
+        }
+        if key is .Binary(bytes) { key = string_key(bytes) }
         index = position(h.tables[table], key)
         if index == h.tables[table].entries.len() { insert(mut h, table, move key, 0) }
     }
@@ -222,9 +330,13 @@ priv fn unserialize_value(mut h: Heap, code: Vec<Instruction>, args: Vec<Value>,
     if data.is_empty() { return .Bool(false) }
     if data.len() > 1048576 { out.unsupported = true; return .Null }
     let limit: u64 = 4096
+    let allowed = Value.Bool(true)
     if args.len() == 2 && args[1] is .Array(options) {
         let filter = position(h.tables[options], .Binary(std.bytes.of_str("allowed_classes")))
-        if filter < h.tables[options].entries.len() && !valid_class_filter(h, h.cells[h.tables[options].entries[filter].cell].value, mut out) { return .Null }
+        if filter < h.tables[options].entries.len() {
+            allowed = h.cells[h.tables[options].entries[filter].cell].value.clone()
+            if !valid_class_filter(h, allowed, mut out) { return .Null }
+        }
         for entry in h.tables[options].entries {
             if entry.cell == 0 { continue }
             let option = h.cells[entry.cell].value
@@ -238,7 +350,7 @@ priv fn unserialize_value(mut h: Heap, code: Vec<Instruction>, args: Vec<Value>,
             }
         }
     }
-    let d = Decoder { at: 0, count: 0, limit, stack: [], refs: [], displaced: [] }
+    let d = Decoder { at: 0, count: 0, limit, filter: move allowed, stack: [], refs: [], displaced: [] }
     let root = allocate(mut h)
     insert(mut h, root, .Int(0), 0)
     let ok = decode_tree(mut h, code, data, root, mut d, mut out)
@@ -254,9 +366,10 @@ priv fn unserialize_value(mut h: Heap, code: Vec<Instruction>, args: Vec<Value>,
     if d.at < data.len() { diagnose(mut out, "Warning: unserialize(): Extra data starting at offset ${d.at} of ${data.len()} bytes") }
     // Window results do not acquire an owner until the caller stores them.
     let result = h.cells[cell].value.clone()
-    if h.cells[cell].owners == 1 && result is .Array(id) {
+    if h.cells[cell].owners == 1 {
         h.cells[cell].value = .Undefined
-        h.tables[id].owners -= 1
+        if result is .Array(id) { h.tables[id].owners -= 1 }
+        if result is .Object(id) { h.tables[id].owners -= 1 }
     }
     release(mut h, cell)
     move result
