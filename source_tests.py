@@ -678,7 +678,7 @@ if __name__ == '__main__':
                  'returnsReference_basic']:
         compare_source('ReflectionMethod '+case, *fixture_parts(reflection / ('ReflectionMethod_'+case+'.phpt')))
     for case in ['getModifiers.001', 'hasDefaultValue', 'isDefault_basic', 'isDynamic_basic', 'isFinal', 'isInitialized',
-                 'setValue_readonly', 'typed_static']:
+                 'setValue_readonly', 'typed_static', 'getModifiers_basic']:
         compare_source('ReflectionProperty '+case, *fixture_parts(reflection / ('ReflectionProperty_'+case+'.phpt')))
     for case in ['getName_basic', 'getNamespaceName', 'getModifiers_basic', 'isEnum', 'isAbstract_basic',
                  'hasMethod_002', 'hasMethod_basic', 'hasProperty_001', 'hasProperty_002', 'hasProperty_basic',
