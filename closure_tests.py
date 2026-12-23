@@ -21,6 +21,12 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('legacy parameter checks separate classes from builtin types', b'''<?php
+        class A {} class B {}
+        function f(A|array $a,A|B|array $b,int|array $c,A|callable $d,iterable $e,Traversable|array $f){}
+        foreach((new ReflectionFunction('f'))->getParameters() as $p){
+            var_dump(@$p->isArray(),@$p->isCallable(),@$p->getClass()?->name);
+        }''')
     compare_source('reflection names constants before lookup or fallback', br'''<?php
         namespace Lib {CONST MiXeD=4;}
         namespace N {use CoNsT Lib\MiXeD;

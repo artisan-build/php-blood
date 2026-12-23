@@ -250,6 +250,7 @@ closures/bug52060 closures/bug54367 closures/bug77627
 closures/closure_014 closures/closure_030 closures/closure_031 closures/closure_060
 closures/closure_067 closures/closure_068 arrow_functions/005 bug75474
 object_types/return_type_reflection return_types/never_reflected magic_methods/bug29368_2
+closures/closure_from_callable_reflection object_types/type_hint_reflection
 closures/closure_from_callable_gc closures/fake_closure_in_internal_func_leaks closures/gh19653_1
 closures/bug53958 closures/bug54358 closures/bug70987 closures/bug78689
 closures/closure_001 closures/closure_002 closures/closure_003 closures/closure_006

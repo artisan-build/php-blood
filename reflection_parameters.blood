@@ -133,6 +133,31 @@ priv fn parameter_constant(text: str, mut out: Output) -> str {
     "${parts[0]}::$key"
 }
 
+// PHP can store one class name alongside a scalar type mask. getClass()
+// still sees that name in A|int, but not in A|B or an intersection.
+priv fn parameter_class(mut h: Heap, code: Vec<Instruction>, owner: str, hint: str, mut out: Output) -> Value {
+    if hint.is_empty() || hint.contains("&") { return .Null }
+    let name = ""
+    for part in type_members(hint) {
+        if part != "iterable" && reflected_builtin(part) { continue }
+        if !name.is_empty() { return .Null }
+        name = if part == "iterable" { "Traversable" } else { part.clone() }
+    }
+    if name.is_empty() { return .Null }
+    if (name == "self" || name == "parent") && owner.is_empty() {
+        out.fatal = "ReflectionException: Parameter uses \"$name\" as type but function is not a class member"
+        return .Null
+    }
+    let raw = lexical_class(code, owner, name)
+    if raw.is_empty() {
+        out.fatal = "ReflectionException: Parameter uses \"parent\" as type although class does not have a parent"
+        return .Null
+    }
+    let resolved = reflected_name(h, code, raw)
+    if resolved.is_empty() { out.fatal = "ReflectionException: Class \"$raw\" does not exist"; return .Null }
+    class_reflector(mut h, .Binary(std.bytes.of_str(resolved)))
+}
+
 priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
     let target = h.tables[id].reflected_scope
     let w = code[target].words
@@ -152,6 +177,20 @@ priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
         "canbepassedbyvalue" => .Bool(!reference_parameter(w, index)),
         "isvariadic" => .Bool(fallback == "..."), "isoptional" => .Bool(optional),
         "hastype" => .Bool(!hint.is_empty()), "gettype" => type_reflector(mut h, code, owner, hint),
+        "getclass" => parameter_class(mut h, code, owner, hint, mut out),
+        "isarray" | "iscallable" => {
+            let kind = if method == "isarray" { "array" } else { "callable" }
+            // Legacy checks ignore class arms and null, but another builtin
+            // changes the mask. Only explicit unions expand iterable.
+            let found = false
+            for part in type_members(hint) {
+                if part == "null" || !reflected_builtin(part) { continue }
+                let arm = if part == "iterable" && hint.contains("|") { "array" } else { part.clone() }
+                if arm != kind { return .Bool(false) }
+                found = true
+            }
+            .Bool(found)
+        },
         "allowsnull" => .Bool(hint.is_empty() || hint == "mixed" || type_members(hint).contains("null")),
         "getdeclaringclass" => if owner.is_empty() { .Null } else { class_reflector(mut h, .Binary(std.bytes.of_str(owner))) },
         "isdefaultvalueavailable" => .Bool(optional && fallback != "..."),
