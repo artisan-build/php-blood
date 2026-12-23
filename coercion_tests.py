@@ -176,6 +176,19 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    diagnostics('base prefixes and overflow', br'''<?php
+        foreach ([0, 1, 2, 8, 10, 16, 36, 37, 4294967298] as $base) {
+            foreach (["1e3", "0b-11", "0b 11", "-0b11", "0b0b11", "0x-11", "0o77", "077",
+                      "-8000000000000000", "FFFFFFFFFFFFFFFF", "\t+Z\0z"] as $s) var_dump(intval($s,$base));
+        }''')
+    diagnostics('conversion names and aliases', b'''<?php
+        class T {function __toString(){return "INTEGER";}}
+        $v="42x"; $r=&$v; var_dump(settype(type:new T, var:$v),$r,get_debug_type($r));
+        var_dump(get_debug_type(new class extends T {}),get_debug_type(false),boolval("0"),
+                 floatval("2.5x"),doubleval(true),strval(new T),fdiv(1,-0.0),fdiv(-1,0));''')
+    for call in ['settype($x,123)', 'settype($x,null)', 'settype($x,"binary")', 'settype($x,"resource")',
+                 'settype(42,"int")', 'strval(new stdClass)', 'strval(value:new stdClass)', 'fdiv(1,[])']:
+        diagnostics(call, ('<?php $x=1;'+call+';').encode(), 255)
     for call in ['sort($missing)', 'natsort()', 'ksort($a,1,2)', 'sort($a,[])']:
         diagnostics(call, ('<?php $a=[];'+call+';').encode(), 255)
     for call in ['strcmp(1,[])', 'strncmp(1,2,-1)', 'strnatcmp(1,[])', 'strnatcasecmp("a")', 'dechex([])']:
