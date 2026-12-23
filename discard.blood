@@ -1,6 +1,6 @@
 namespace php_blood
 
-priv struct CallAttributes { discard: str, deprecated: str, since: str }
+priv struct CallAttributes { discard: str, deprecated: str, since: str, records: Vec<Instruction> }
 
 priv fn call_attribute(p: Parser) -> bool {
     if peek(p) != "#[" { return false }
@@ -8,52 +8,59 @@ priv fn call_attribute(p: Parser) -> bool {
     if at >= p.tokens.len() { return false }
     let name = if p.tokens[at].text == "\\" && at+1 < p.tokens.len() { p.tokens[at+1].text.clone() }
         else { resolve_name(p.scope, p.tokens[at].text, "class") }
-    std.text.eq_ignore_ascii_case(name, "NoDiscard") || std.text.eq_ignore_ascii_case(name, "Deprecated")
+    if std.text.eq_ignore_ascii_case(name, "NoDiscard") || std.text.eq_ignore_ascii_case(name, "Deprecated") { return true }
+    // Look past complete groups, including nested array arguments, before
+    // choosing the function or class declaration parser.
+    let depth: u64 = 1
+    for i in at..p.tokens.len() {
+        let token = p.tokens[i].text
+        if token == "#[" || token == "[" { depth += 1; continue }
+        if depth != 0 {
+            if token == "]" { depth -= 1 }
+            continue
+        }
+        if token == "public" || token == "private" || token == "protected" || token == "final" || token == "abstract" || token == "static" { continue }
+        return token == "function" || token == "fn"
+    }
+    false
 }
 
 priv fn call_attributes(mut p: Parser) -> CallAttributes fails { std.Malformed } {
-    let attrs = CallAttributes { discard: "", deprecated: "", since: "n" }
-    let placeholder = false
+    let attrs = CallAttributes { discard: "", deprecated: "", since: "n", records: [] }
+    let error = ""
     while call_attribute(p) {
         expect(mut p, "#[")?
         loop {
-            let absolute = peek(p) == "\\"
-            let local = identifier(mut p)?
-            let name = if absolute { local.clone() } else { resolve_name(p.scope, local, "class") }
+            let at = row(p)
+            let name = class_reference(mut p)?
+            let record = attribute_record(mut p, at, name, "2", "", mut error)?
             let deprecated = std.text.eq_ignore_ascii_case(name, "Deprecated")
-            if !deprecated && !std.text.eq_ignore_ascii_case(name, "NoDiscard") { fail std.Malformed { at: row(p) } }
-            let message = ""
-            let since = ""
-            let named = false
-            if callable_placeholder(mut p) { placeholder = true }
-            else if accept(mut p, "(") {
-                while !accept(mut p, ")") {
-                    let version = !message.is_empty()
-                    if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
-                        named = true
-                        let key = take_token(mut p)?
-                        expect(mut p, ":")?
-                        if key != "message" && key != "since" { fail std.Malformed { at: row(p) } }
-                        version = key == "since"
-                    } else if named { fail std.Malformed { at: row(p) } }
-                    if version && deprecated && since.is_empty() { since = class_initializer(mut p)? }
-                    else if !version && message.is_empty() { message = class_initializer(mut p)? }
-                    else { fail std.Malformed { at: row(p) } }
-                    if !accept(mut p, ",") { expect(mut p, ")")?; break }
+            if deprecated || std.text.eq_ignore_ascii_case(name, "NoDiscard") {
+                let message = ""
+                let since = ""
+                for i in 0..(record.words.len()-5)/2 {
+                    let key = record.words[5+2*i]
+                    let value = record.words[6+2*i]
+                    if key != "message" && key != "since" && !key.is_empty() { fail std.Malformed { at } }
+                    let version = key == "since" || (key.is_empty() && i > 0)
+                    if version && deprecated && since.is_empty() { since = value.clone() }
+                    else if !version && message.is_empty() { message = value.clone() }
+                    else { fail std.Malformed { at } }
                 }
+                if message.is_empty() { message = "n" }
+                if deprecated {
+                    attrs.deprecated = move message
+                    if !since.is_empty() { attrs.since = move since }
+                } else { attrs.discard = move message }
             }
-            if message.is_empty() { message = "n" }
-            if deprecated {
-                attrs.deprecated = move message
-                if !since.is_empty() { attrs.since = move since }
-            } else { attrs.discard = move message }
+            attrs.records.push(move record)
             if !accept(mut p, ",") || peek(p) == "]" { break }
         }
         expect(mut p, "]")?
     }
-    if placeholder {
+    if !error.is_empty() {
         let at = row(p)
-        emit(mut p, at, ["declaration_error", "Cannot create Closure as attribute argument"])
+        emit(mut p, at, ["declaration_error", move error])
     }
     attrs
 }

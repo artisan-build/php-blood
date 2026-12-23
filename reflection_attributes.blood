@@ -71,8 +71,21 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
     }
     let name = binary_text(detail(h, id, 0))
     let site = h.tables[id].reflected_scope
+    let bound = ""
+    let cell = h.tables[id].reflected_closure
+    if cell != 0 && h.cells[cell].value is .Object(obj) && h.tables[obj].closure is .Some(b) {
+        site = b.target
+        bound = b.scope.clone()
+    }
     let target = match kind {
         "ReflectionClass" => { site = class_at(code, name); "1" },
+        "ReflectionFunction" | "ReflectionMethod" => {
+            if h.tables[id].invoke_snapshot { return .Array(allocate(mut h)) }
+            if kind == "ReflectionMethod" && cell == 0 {
+                site = implementation(code, binary_text(detail(h, id, 1)), name)
+            }
+            if site < code.len() && concrete(code[site].words[0]) { "4" } else { "2" }
+        },
         "ReflectionParameter" => "32",
         "ReflectionProperty" => {
             let owner = binary_text(detail(h, id, 1))
@@ -96,10 +109,14 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
     while start > site+1 && code[start-1].words[0] == "attribute" { start -= 1 }
     for i in start..end {
         let w = code[i].words
-        if w[2] != target || (target != "1" && w[4] != name) { continue }
+        if w[2] != target || (!w[4].is_empty() && w[4] != name) { continue }
         if filter && !std.text.eq_ignore_ascii_case(w[1], key) && !(subtype && related_names(h, code, unalias(h, w[1]), key, false)) { continue }
         let value = reflector(mut h, "ReflectionAttribute", .Binary(std.bytes.of_str(w[1])), "")
-        if value is .Object(obj) { h.tables[obj].reflected_scope = i }
+        if value is .Object(obj) {
+            h.tables[obj].reflected_scope = i
+            // A rebound closure changes self:: without retaining its receiver.
+            h.tables[obj].attribute_scope = if cell != 0 { bound.clone() } else { w[3].clone() }
+        }
         let cell = create(mut h, move value)
         append_dense(mut h, dst, cell)
     }
@@ -127,7 +144,8 @@ priv fn attribute_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
             let active: Vec<str> = []
             for i in 0..(w.len()-5)/2 {
                 let key = w[5+2*i]
-                let value = class_default(mut h, code, w[3], w[6+2*i], mut active, mut out)
+                let owner = h.tables[id].attribute_scope.clone()
+                let value = class_default(mut h, code, owner, w[6+2*i], mut active, mut out)
                 if !out.fatal.is_empty() {
                     let partial = create(mut h, .Array(dst))
                     release(mut h, partial)
