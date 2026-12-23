@@ -635,6 +635,11 @@ if __name__ == '__main__':
         status, output, _ = run(['./php_blood', '--php'], b'<?php echo 1;'+fake+b'\xff')
         if status != 2 or output:
             raise SystemExit('Invalid source ran after a false halt directive')
+    compare_source('products bind before sums and omitted arguments stop at the first failure', b'''<?php
+        class A{const N=7; public $x=1+self::N*3-14/2%4;public $y="v" . 6/3*4+1;}
+        var_dump(new A);
+        function f($n=6/0 + MISSING){return $n;}
+        var_dump(f(9));try{f();}catch(Throwable $e){echo $e->getMessage();}''')
     compare_source('location constants in defaults keep their declaration line', b'''<?php
         namespace Example;
         function where($source=[__DiR__, __FiLe__, __LiNe__, __NameSpace__]) {var_dump($source);}

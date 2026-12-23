@@ -262,7 +262,7 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-[`ReflectionClass`](reflection.blood) accepts an object or a class name. Kin checks 80 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites. Queries cover canonical names, namespaces, parents, modifiers, instantiability, cloning, instance and subclass checks, interfaces and direct trait imports and aliases. `newInstance()` supports simple classes without constructors. Autoloading and invoking user constructors through reflection remain outside this slice.
+[`ReflectionClass`](reflection.blood) accepts an object or a class name. Kin checks 81 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites. Queries cover canonical names, namespaces, parents, modifiers, instantiability, cloning, instance and subclass checks, interfaces and direct trait imports and aliases. `newInstance()` supports simple classes without constructors. Autoloading and invoking user constructors through reflection remain outside this slice.
 
 [`ReflectionProperty`](property_reflectors.blood) reports modifiers, mangled names, defaults and initialization state. It reads ordinary instance and static fields. On a child class, `getProperty('ParentName::x')` can select a parent's private slot even if the child also declares `x`. The two slots can hold different values on the same object. Hook invocation, reflected instance writes and internal property metadata remain unsupported.
 
@@ -274,7 +274,7 @@ At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__
 
 [`ReflectionClassConstant`](reflection_constants.blood) exposes the declaring class, modifiers, enum case status, deprecation, type presence and value. `getConstants(0)` selects nothing but can still throw if an initializer fails. `getReflectionConstant('Good')->getValue()` can succeed on the same class because it resolves only the named constant. Doc comments, type objects and reflector string formatting remain unsupported.
 
-Kin and PHP print the same bytes for `traits004`, `traits005`, `ReflectionClass_getDefaultProperties_001`, `ReflectionClass_hasMethod_001`, `ReflectionProperty_constructor_error` and `ReflectionProperty_getValue_error` in the reflection extension. Whitespace differs from the literal expectations, so none of these count toward the 80.
+Kin and PHP print the same bytes for `traits004`, `traits005`, `ReflectionClass_getDefaultProperties_001`, `ReflectionClass_hasMethod_001`, `ReflectionProperty_constructor_error` and `ReflectionProperty_getValue_error` in the reflection extension. Whitespace differs from the literal expectations, so none of these count toward the total.
 
 [Bitwise operators](bitwise.blood) include `&`, `|`, `^`, `~`, `<<`, `>>` and the binary operators' compound assignments as statements. `chr` and `ord` work on bytes. The tests cover every byte, negative shifts, counts at and beyond 64 bits, and PHP 8.5 deprecations.
 
@@ -288,7 +288,7 @@ Union declarations like `int|float` and `Text|string|null` prefer exact matches 
 
 Reading a fresh `public int $x;` throws even if the class defines `__get`. Calling `unset($o->x)` first lets `__get` run. PHP still checks the returned value against `int`. Kin compares both paths in weak and strict code, including after cloning. Direct writes to string properties can call `__toString`; coercion through nested offsets and references remains incomplete.
 
-[Constants](constants.blood) cover top-level `const`, `define`, `defined` and `constant`. [Initializers](defaults.blood) accept nested arrays, unpacking and scalar addition and subtraction before concatenation. An omitted argument can fail while unpacking into a default array whose last key reached `PHP_INT_MAX`. Supply the argument and PHP skips that calculation entirely.
+[Constants](constants.blood) cover top-level `const`, `define`, `defined` and `constant`. [Initializers](defaults.blood) accept nested arrays, unpacking and scalar arithmetic. Multiplication, division and remainder bind before addition and subtraction, which bind before concatenation. A default of `6/0 + MISSING` throws for division by zero before looking up the constant. Supply the argument and PHP skips that calculation entirely.
 
 An omitted parameter such as `public Item $item = new Item(3)` constructs a fresh object before promotion. Explicit `null` counts as supplied and still has to pass the type check. Kin handles nested constructor calls, named arguments and selected comparisons and concatenations in these defaults. A property or class constant initialized directly with `new` fails at compile time.
 
