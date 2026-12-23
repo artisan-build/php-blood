@@ -32,10 +32,83 @@ priv fn resolve_hooks(code: Vec<Instruction>, owner: str, name: str) -> Hooks {
     hooks
 }
 
-priv fn in_hook(h: Heap, id: u64, hooks: Hooks) -> bool {
+priv fn in_hook(h: Heap, id: u64, index: u64) -> bool {
     if h.frames.is_empty() { return false }
-    let target = h.frames[h.frames.len()-1].target
-    target != 0 && (target == hooks.read || target == hooks.write) && h.cells[h.vars[26]].value == Value.Object(id)
+    let .Accessor(slot) = h.frames[h.frames.len()-1].resume else { return false }
+    slot == index && h.cells[h.vars[26]].value == Value.Object(id)
+}
+
+priv fn parent_access(mut p: Parser, line: u64, dst: str) fails { std.Malformed } {
+    let field = take_token(mut p)?
+    expect(mut p, "::")?
+    let op = std.text.ascii_lower_str(identifier(mut p)?)
+    if op != "get" && op != "set" { fail std.Malformed { at: line } }
+    let parts = p.context.split("::")
+    let label = "parent::$field::$op()"
+    let error = if p.context == "Standard input code" { "Cannot use \"parent\" when no class scope is active" }
+        else if parts.len() != 3 || p.context.starts_with("{closure:") { "Must not use $label outside a property hook" }
+        else if parts[1] != field { "Must not use $label in a different property (${parts[1]})" }
+        else if parts[2] != "$op()" { "Must not use $label in a different property hook (${parts[2][0..3]})" }
+        else { "" }
+    if !error.is_empty() { emit(mut p, line, ["declaration_error", move error]) }
+    arguments(mut p, line, ["parent_hook", field[1..].clone(), dst.clone(), "this"])?
+}
+
+// A written parent hook is a user function. An implicit one is an internal
+// accessor with exact arity, operating on the child's actual storage.
+priv fn call_parent_hook(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let call = code[pc]
+    let name = call.words[1]
+    let .Object(id) = h.cells[h.vars[26]].value else { out.unsupported = true; return pc }
+    let .Accessor(_) = h.frames[h.frames.len()-1].resume else { out.unsupported = true; return pc }
+    let op = code[h.frames[h.frames.len()-1].target].words[2]
+    let parent = parent_name(code, scope_of(h))
+    if parent.is_empty() { out.fatal = "Error: Cannot use \"parent\" when current class scope has no parent"; return pc+1 }
+    let owner = parent.clone()
+    for _ in code {
+        let at = class_at(code, owner)
+        if at == code.len() { break }
+        let header = code[at].words
+        for i in field_slots(header) {
+            if header[i] != name { continue }
+            let label = "$owner::$$$name"
+            if header[i+1] == "private" { out.fatal = "Error: Cannot access private property $label"; return pc+1 }
+            let hooks = resolve_hooks(code, owner, name)
+            let target = if op == "get" { hooks.read } else { hooks.write }
+            if target != 0 {
+                if h.frames.len() >= 256 { out.unsupported = true; return pc }
+                enter_frame(mut h, code, pc, call, target, mut out)
+                if !out.fatal.is_empty() { out.line = code[target].line }
+                return target+1
+            }
+            let count = call.words.len()-4
+            let need: u64 = if op == "get" { 0 } else { 1 }
+            if count != need {
+                let suffix = if need == 1 { "" } else { "s" }
+                out.fatal = "ArgumentCountError: $label::$op() expects exactly $need argument$suffix, $count given"
+                return pc+1
+            }
+            if hooks.virtual {
+                let action = if op == "get" { "read from" } else { "write to" }
+                out.fatal = "Error: Must not $action virtual property ${h.tables[id].lineage[0]}::$$$name"
+                return pc+1
+            }
+            if op == "set" {
+                execute(mut h, ["copy", "this/.$name", call.words[4].clone()], mut out)
+                if !out.fatal.is_empty() { return pc+1 }
+            }
+            let cell = property_read(h, id, name, mut out)
+            if cell != 0 {
+                let result = h.cells[cell].value.clone()
+                write_slot(mut h, call.words[2], move result, mut out)
+            }
+            return pc+1
+        }
+        owner = header[2].clone()
+        if owner.is_empty() { break }
+    }
+    out.fatal = "Error: Undefined property $parent::$$$name"
+    pc+1
 }
 
 // The presence of a literal $this->name in either body determines storage,
@@ -44,9 +117,21 @@ priv fn property_hooks(mut p: Parser, owner: str, field: str, hint: str) -> bool
     let seen: Vec<str> = []
     let backed = false
     while !accept(mut p, "}") {
+        let check_override = accept(mut p, "#[")
+        if check_override {
+            if !std.text.eq_ignore_ascii_case(identifier(mut p)?, "Override") { fail std.Malformed { at: row(p) } }
+            expect(mut p, "]")?
+        }
         let line = row(p)
         let op = std.text.ascii_lower_str(identifier(mut p)?)
         if op != "get" && op != "set" { fail std.Malformed { at: line } }
+        if check_override {
+            // The current field isn't in the class header until both hooks compile.
+            let inherited = resolve_hooks(p.code, owner, field[1..])
+            if inherited.virtual && (if op == "get" { inherited.read } else { inherited.write }) == 0 {
+                emit(mut p, line, ["declaration_error", "$owner::$field::$op() has #[\\Override] attribute, but no matching parent method exists"])
+            }
+        }
         if seen.contains(op) { emit(mut p, line, ["declaration_error", "Cannot redeclare property hook \"$op\""]) }
         seen.push(op.clone())
         let globals = std.mem.take(mut p.names)

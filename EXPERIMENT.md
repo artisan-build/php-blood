@@ -289,7 +289,13 @@ With `public private(set) int $x = 1`, PHP 8.5.7 rejects `$r =& $a->x` outside t
 
 In PHP 8.5.7, `public int $x { get { return 99; } }` rejects `$a->x = 42`. Add `if (false) return $this->x;` before `return 99;` and the assignment succeeds. Reading `$a->x` still gives 99. Dumping `$a` shows 42. PHP decides whether to allocate storage by looking for a reference to the property in the hook body, before it executes any branches. [Kin tests both versions](object_tests.py).
 
-`--survey-hooks` matched 44 of 211 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/property_hooks). Kin failed 69, the harness excluded 94 and the CLI disagreed with four literal expectations. One of the four was `isset.phpt`, so the local tests check getter call counts and distinguish false from null independently.
+`--survey-hooks` matched 63 of 211 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/property_hooks). Kin failed 50, the harness excluded 94 and the CLI disagreed with four literal expectations. One of the four was `isset.phpt`, so the local tests check getter call counts and distinguish false from null independently.
+
+## Writing out a setter changes what it returns
+
+For a parent with `public int $x;`, calling `parent::$x::set("3")` inside the child setter returns the integer 3. Write out the apparently equivalent setter `set { $this->x = $value; }` on the parent and the call returns null. Both store 3. The implicit accessor also [rejects extra arguments](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/property_hooks/parent_superfluous_args.phpt) that the explicit setter accepts as a user function.
+
+Three positive `#[Override]` programs initially matched even though the lexer discarded the attribute as a `#` comment. Kin now distinguishes `#[` from a comment. The [negative tests](object_tests.py) require an error when a getter claims to override a virtual setter or a setter claims to override a private property.
 
 ## What the selection hides
 

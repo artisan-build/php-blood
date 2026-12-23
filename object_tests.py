@@ -79,6 +79,27 @@ def property_hooks():
         diagnostics(body, ('<?php class A{' + body + '}').encode(), 255)
 
 
+def parent_hooks():
+    for declaration, argument in product([';', '{set {$this->x=$value;}}'], ['"3"', '[]', '4,5', '']):
+        compare_source(f'parent setter {declaration} with ({argument})', f'''<?php
+            class A{{public int $x {declaration}}}
+            class B extends A{{public int $x {{set {{var_dump(parent::$x::set({argument}));}}}}}}
+            $b=new B;try{{$b->x=2;}}catch(Throwable $e){{echo $e->getMessage();}}var_dump($b);'''.encode())
+    compare_source('parent hook and child share backing storage', b'''<?php
+        class A{public int $x {set {$this->x=$value+1;} get {return $this->x+1;}}}
+        class B extends A{public int $x{set {var_dump(parent::$x::set($value));} get=>parent::$x::get()+1;}}
+        $b=new B;$b->x=2;var_dump($b->x);''', b'NULL\nint(5)\n')
+    compare_source('explicit parent getter sees extra arguments', b'''<?php
+        class A{public int $x {get{var_dump(func_get_args());return 1;}}}
+        class B extends A{public int $x {get=>parent::$x::get(2,3);}}$b=new B;var_dump($b->x);''')
+    for body in ['class A{public $x{set {}}}class B extends A{public $x{#[Override] get=>42;}}',
+                 'class A{private $x;}class B extends A{public $x{#[Override] set=>1;}}',
+                 'class A{public $foo{set {parent::$foo::get();}}}',
+                 'class A{public $foo{get=>parent::$bar::get();}}',
+                 'class A{function f(){return parent::$foo::get();}}', 'var_dump(parent::$foo::get());']:
+        diagnostics(body, ('<?php '+body).encode(), 255)
+
+
 def setters():
     for visibility, locked, scope, operation in product(
             ['private', 'protected', 'public'], ['', 'readonly'], ['outside', 'child', 'owner'],
@@ -406,6 +427,7 @@ if __name__ == '__main__':
     readonly()
     setters()
     property_hooks()
+    parent_hooks()
     intersections()
     composition()
     dispatch()

@@ -210,7 +210,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
     let offset = argument_offset(call.words)
     let scope = ""
     let called = ""
-    if call.words[0] == "invoke" || call.words[0] == "construct" {
+    if call.words[0] == "invoke" || call.words[0] == "construct" || call.words[0] == "parent_hook" {
         let receiver = h.cells[h.vars[variable(call.words[3])]].value.clone()
         let qualifier = call.words[1].split("::")
         if header[0] == "static_method" && qualifier.len() == 2 {
@@ -220,7 +220,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
                 called = h.frames[h.frames.len()-1].called.clone()
             }
         } else if receiver is .Object(id) { called = h.tables[id].lineage[0].clone() }
-        if header[0] == "method" { locals[26] = create(mut h, move receiver) }
+        if header[0] == "method" || header[0] == "hook" { locals[26] = create(mut h, move receiver) }
         scope = header[1].split("::")[0].clone()
     }
     let params = (header.len()-4)/3
@@ -296,7 +296,8 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
             } else { append_dense(mut h, packed, item) }
         }
     }
-    let resume = if call.words[0] == "construct" && call.words[1] == "__clone" && h.cells[locals[26]].value is .Object(id) {
+    let resume = if call.words[0] == "parent_hook" { h.frames[h.frames.len()-1].resume.clone() }
+    else if call.words[0] == "construct" && call.words[1] == "__clone" && h.cells[locals[26]].value is .Object(id) {
         Resume.Cloning(id)
     } else { Resume.Store }
     let frame = Frame { vars: std.mem.take(mut h.vars), caller, target, scope: move scope, called: move called,
@@ -683,6 +684,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             execute(mut h, ["ref", code[next].words[1].clone(), "${ins.words[1]}/.${ins.words[3]}"], mut out)
             next += 1
         }
+        else if op == "parent_hook" { next = call_parent_hook(mut h, code, pc, mut out) }
         else if op == "fetch" || op == "isset" || ((op == "copy" || op == "unset") && ins.words[1].contains("/.")) {
             next = property_op(mut h, code, pc, mut out)
         } else if op == "stringify" {

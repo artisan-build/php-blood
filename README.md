@@ -57,7 +57,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 670 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 689 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -74,7 +74,7 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 |---|---:|---:|---:|---:|
 | `--survey-constants` | 25 | 25 | 39 | 6 |
 | `--survey-enums` | 52 | 25 | 69 | 6 |
-| `--survey-hooks` | 44 | 69 | 94 | 4 |
+| `--survey-hooks` | 63 | 50 | 94 | 4 |
 | `--survey-setters` | 19 | 2 | 18 | 0 |
 | `--survey-readonly` | 18 | 3 | 18 | 1 |
 | `--survey-readonly-classes` | 6 | 1 | 16 | 0 |
@@ -197,7 +197,7 @@ Reading a fresh `public int $x;` throws even if the class defines `__get`. Calli
 
 [Enums](enums.blood) share case objects across direct reads, aliases, defaults, `cases()`, `from()` and `tryFrom()`. The case list is a fresh array each time. The object tests compare 72 weak and strict lookup combinations and check that invalid declarations fail. Reflection, serialization, general backing expressions and indirect calls to built-in enum methods remain incomplete.
 
-[Property hooks](hooks.blood) support block and arrow bodies, explicit setter parameters, inherited accessors and direct backing access. The object tests check 42 combinations of reads, `isset` and `empty` on base and derived instances. Parent hook calls, hook contracts in interfaces, by-reference getters, promotion with hooks, iteration and compound writes remain incomplete or unsupported.
+[Property hooks](hooks.blood) support block and arrow bodies, explicit setter parameters, inherited accessors, direct backing access and positional calls to parent hooks. Kin checks `#[Override]` on getters and setters only. The object tests check 42 combinations of reads, `isset` and `empty` on base and derived instances. Hook contracts in interfaces, by-reference getters, promotion with hooks, iteration and compound writes remain incomplete or unsupported.
 
 [Property writes](readonly.blood) check `private(set)`, `protected(set)` and `public(set)` independently of read visibility. The object tests compare 54 combinations of setter scope, readonly status, caller and operation. Kin supports constructor promotion, implicit readonly slots in named and anonymous classes, nested writes, references and reinitialization during cloning. Static properties, reflection, serialization and some compound operations on objects remain outside this slice.
 
