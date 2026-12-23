@@ -216,6 +216,15 @@ priv fn path_operand(mut p: Parser, line: u64, move path: str, move name: str) -
     increment(mut p, line, path, op, true)
 }
 
+priv fn closure_body(mut p: Parser, kind: str, attrs: CallAttributes) fails { std.Malformed } {
+    let temps = p.temps
+    let loops = std.mem.take(mut p.loops)
+    p.temps = 0
+    declaration(mut p, std.u64.MAX, kind, false, attrs)?
+    p.temps = temps
+    p.loops = move loops
+}
+
 priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
     if void_cast(mut p) {
@@ -298,12 +307,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let kind = take_token(mut p)?
         if kind != "fn" && kind != "function" { fail std.Malformed { at: line } }
         let dst = temporary(mut p)
-        let temps = p.temps
-        let loops = std.mem.take(mut p.loops)
-        p.temps = 0
-        declaration(mut p, std.u64.MAX, kind, false, attrs)?
-        p.temps = temps
-        p.loops = move loops
+        closure_body(mut p, kind, attrs)?
         let end = p.code.len()-1
         p.code[end].words[1] = dst.clone()
         if unbound { p.code[end].words[2] = "static" }

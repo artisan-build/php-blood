@@ -757,6 +757,17 @@ test "sensitive trace wrappers retain nested values until release" {
     }
 }
 
+test "closure defaults release both cached and per-call objects" {
+    let code = compile_php("<?php class A {public $$f=static function(){static $$n=0;return ++$$n;};}function f($$cb=static function(){return 2;}){return $$cb();}$$a=new A;$$b=new A;echo ($$a->f)()+($$b->f)()+f();")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "explicit invocation retains both argument views until trace release" {
     let code = compile_php("<?php $$f=function(int $$x){$$x++;return debug_backtrace(0);};$$a=$$f->__invoke('2');echo $$a[0]['args'][0]+$$a[1]['args'][0];")?
     provide { Allocator, LibMath } {

@@ -1,5 +1,28 @@
 namespace php_blood
 
+priv fn closure_start(p: Parser) -> bool {
+    let i = if peek(p) == "static" { p.cursor+1 } else { p.cursor }
+    i < p.tokens.len() && (p.tokens[i].text == "function" || p.tokens[i].text == "fn")
+}
+
+priv fn constant_closure(mut p: Parser) -> u64 fails { std.Malformed } {
+    let line = row(p)
+    let unbound = accept(mut p, "static")
+    let kind = take_token(mut p)?
+    closure_body(mut p, kind, CallAttributes { discard: "", deprecated: "", since: "" })?
+    let capture = p.code.pop() catch { _ => fail std.Malformed { at: line } }
+    if kind == "fn" { emit(mut p, line, ["declaration_error", "Constant expression contains invalid operations"]) }
+    else if !unbound { emit(mut p, line, ["declaration_error", "Closures in constant expressions must be static"]) }
+    else if capture.words.len() > 3 { emit(mut p, line, ["declaration_error", "Cannot use(...) variables in constant expression"]) }
+    capture.target
+}
+
+priv fn declared_initializer(mut p: Parser, shared: bool) -> str fails { std.Malformed } {
+    if !closure_start(p) { return class_initializer(mut p)? }
+    let target = constant_closure(mut p)?
+    if shared { "#shared:$target" } else { "#fresh:$target" }
+}
+
 priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
     let text = ""
     loop {
@@ -28,6 +51,25 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
 // self and parent resolve in the declaring class, even when a child reads
 // an inherited constant or overrides the name it refers to.
 priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str, mut active: Vec<str>, mut out: Output) -> Value {
+    // Class defaults retain one closure. Omitted arguments get a new one.
+    if text.starts_with("#shared:") || text.starts_with("#fresh:") {
+        let shared = text.starts_with("#shared:")
+        let target = std.num.parse_u64(text.split(":")[1]) ?? code.len()
+        if target >= code.len() || code[target].words[0] != "lambda" { out.unsupported = true; return .Null }
+        let cached = named_static(h, target, target)
+        if shared && cached != 0 { return h.cells[cached].value.clone() }
+        let b = binding(target)
+        b.literal = true
+        b.unbound = true
+        b.scope = owner.clone()
+        b.called = owner.clone()
+        let value = closure_object(mut h, move b)
+        if shared {
+            let cell = create(mut h, value.clone())
+            h.statics.push(StaticLocal { target, pc: target, cell })
+        }
+        return value
+    }
     // A concatenation inside an array belongs to that element.
     let pieces: Vec<str> = []
     let start: u64 = 0
