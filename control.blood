@@ -106,13 +106,70 @@ priv fn repetition(mut p: Parser) fails { std.Malformed } {
         jump(mut p, body)
     } else { jump(mut p, advance) }
     if exit != std.u64.MAX { patch_here(mut p, exit) }
+    resolve_jumps(mut p, body, advance)
+    cleanup(mut p, base, line)
+}
+
+priv fn resolve_jumps(mut p: Parser, body: u64, advance: u64) {
     for i in body..p.code.len() {
-        let op = p.code[i].words[0]
+        let op = p.code[i].words[0].clone()
         if op != "break" && op != "continue" { continue }
         if p.code[i].target > 1 { p.code[i].target -= 1; continue }
-        if op == "break" { patch_here(mut p, i) } else { p.code[i].target = advance }
+        if op == "continue" && advance == std.u64.MAX {
+            let depth = std.num.parse_u64(p.code[i].words[1]) ?? 1
+            let suffix = if depth == 1 { "" } else { " $depth" }
+            let hint = if p.loops.is_empty() { "" } else { ". Did you mean to use \"continue ${depth+1}\"?" }
+            p.code[i].words.push("Warning: \"continue$suffix\" targeting switch is equivalent to \"break$suffix\"$hint")
+        }
+        if op == "break" || advance == std.u64.MAX { patch_here(mut p, i) } else { p.code[i].target = advance }
         p.code[i].words[0] = "jump"
     }
+}
+
+priv fn switch_statement(mut p: Parser, line: u64) fails { std.Malformed } {
+    let base = p.temps
+    let subject = branch_subject(mut p, line)?
+    let end = if accept(mut p, ":") { "endswitch" } else { expect(mut p, "{")?; "}" }
+    let _ = accept(mut p, ";")
+    // Zend checks every label before compiling any of this switch's bodies.
+    let labels = p.code.len()
+    emit(mut p, line, ["switch"])
+    let body = p.code.len()
+    let fallback = std.u64.MAX
+    let miss = std.u64.MAX
+    p.loops.push(p.temps)
+    while !accept(mut p, end) {
+        let at = row(p)
+        // A fallthrough enters the next body without evaluating its label.
+        let fallthrough = p.code.len()
+        if miss != std.u64.MAX { jump(mut p, 0); patch_here(mut p, miss) }
+        if accept(mut p, "default") {
+            if fallback != std.u64.MAX { fail std.Malformed { at } }
+            miss = p.code.len()
+            jump(mut p, 0)
+            fallback = p.code.len()
+        } else {
+            expect(mut p, "case")?
+            let candidate = expression(mut p)?
+            let equal = temporary(mut p)
+            emit(mut p, at, ["==", equal.clone(), subject.clone(), move candidate])
+            miss = p.code.len()
+            emit(mut p, at, ["unless", move equal])
+        }
+        if !accept(mut p, ":") {
+            let separator = row(p)
+            expect(mut p, ";")?
+            p.code[labels].words.push("$separator")
+        }
+        if fallthrough != body { patch_here(mut p, fallthrough) }
+        while peek(p) != end && peek(p) != "case" && peek(p) != "default" { statement(mut p)? }
+    }
+    if end == "endswitch" { expect(mut p, ";")? }
+    let _ = p.loops.pop() ?? std.u64.MAX
+    if fallback != std.u64.MAX {
+        p.code[miss].target = fallback
+    } else if miss != std.u64.MAX { patch_here(mut p, miss) }
+    resolve_jumps(mut p, body, std.u64.MAX)
     cleanup(mut p, base, line)
 }
 

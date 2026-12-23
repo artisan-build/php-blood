@@ -192,13 +192,28 @@ PHP 8.5.7 prints `first`. Reset `$x` and change only the subject to `$x + 0`. No
 
 [Zend compiles the subject once](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_compile.c#L6549-L6614), then evaluates each condition before comparing it with the subject. Evaluating once doesn't guarantee a snapshot. [Kin](branches.blood) keeps a bare variable live and saves the value of an offset. The [regression](source_tests.py) requires `firstzerozero` from both executables.
 
+## A switch can warn before the first echo
+
+```php
+echo 'start';
+while (false) {
+    switch (0) { case 0: continue; }
+}
+```
+
+PHP warns before `start`, even though the loop never runs. The switch counts as a level for `continue`. Targeting it acts like `break`. PHP suggests `continue 2` to reach the loop. [Kin resolves those levels](control.blood) before execution and checks both streams and inline ordering in the [diagnostic tests](coercion_tests.py).
+
+The [switch matrix](source_tests.py) varies 12 subjects, four placements of `default` (including its absence) and four ways to leave the first case. The label functions print their arguments. That makes it possible to catch an interpreter that gets the final answer right but evaluates another label during fallthrough. All 192 programs also cross a `finally` block.
+
 ## What the selection hides
 
-The 300 selected programs include 46 matches from four new surveys: `match`, `coalesce`, `list` and `nullsafe_operator`. Of 153 files, another 28 failed, 75 needed unsupported sections and four disagreed with our CLI setup. For example, [bug 81684](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/coalesce/bug81684.phpt) now initializes a missing global quietly, but [list_reference_007](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/list/list_reference_007.phpt) still needs `ArrayAccess`.
+The 320 selected programs include 11 matches from the `switch`, `offsets` and `class_name` directories. Another six failed, 22 needed unsupported sections and eight disagreed with our CLI setup. Kin still rejects [a function declared inside a case](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/switch/bug29944.phpt) and [a nonempty array property default](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/switch/bug71914.phpt).
 
-The three surveys `--survey-closures`, `--survey-arrows` and `--survey-callables` cover 209 files. Kin matched 51 and failed 36. The harness excluded 111 files with unsupported sections. PHP disagreed with 11 literal expectations under our stdin setup. For example, [first_class_callable_002](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/first_class_callable/first_class_callable_002.phpt) expects a trailing newline the program doesn't print. We don't count it. [An arrow containing `yield`](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/arrow_functions/008.phpt) is a real failure: Kin has no generators.
+The `match`, `coalesce`, `list` and `nullsafe_operator` surveys cover 153 files. Kin matched 48 and failed 26. Another 75 needed unsupported sections and four disagreed with our CLI setup. For example, [bug 81684](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/coalesce/bug81684.phpt) now initializes a missing global quietly, but [list_reference_007](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/list/list_reference_007.phpt) still needs `ArrayAccess`.
 
-Run `python3 source_tests.py --survey-try` and `--survey-exceptions` separately for all 174 files in [try](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/try) and [exceptions](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/exceptions). Kin matched 49 and failed 29. The harness excluded 78 files with other PHPT sections. PHP disagreed with 18 literal expectations under our CLI setup. Kin now handles [two throwing destructors in one operation](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/try/bug73337.phpt) and [an object-method pair as an exception handler](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/exceptions/exception_handler/exception_handler_003.phpt).
+The three surveys `--survey-closures`, `--survey-arrows` and `--survey-callables` cover 209 files. Kin matched 53 and failed 34. The harness excluded 111 files with unsupported sections. PHP disagreed with 11 literal expectations under our stdin setup. For example, [first_class_callable_002](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/first_class_callable/first_class_callable_002.phpt) expects a trailing newline the program doesn't print. We don't count it. [An arrow containing `yield`](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/arrow_functions/008.phpt) is a real failure: Kin has no generators.
+
+Run `python3 source_tests.py --survey-try` and `--survey-exceptions` separately for all 174 files in [try](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/try) and [exceptions](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/exceptions). Kin matched 50 and failed 28. The harness excluded 78 files with other PHPT sections. PHP disagreed with 18 literal expectations under our CLI setup. Kin now handles [two throwing destructors in one operation](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/try/bug73337.phpt) and [an object-method pair as an exception handler](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/exceptions/exception_handler/exception_handler_003.phpt).
 
 `python3 source_tests.py --survey-magic` checks all 157 files in [Zend/tests/magic_methods](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/magic_methods). Kin matched 28 and failed 49. Of those failures, 35 hit unsupported syntax. [bug47353](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/magic_methods/bug47353.phpt) exceeded the two-second limit. That destructor creates 3,000 objects. Another 73 files needed other PHPT sections and seven disagreed with our PHP CLI setup.
 

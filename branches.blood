@@ -2,16 +2,20 @@ namespace php_blood
 
 // A simple variable stays live while PHP evaluates the conditions. A computed
 // subject, including an array offset, is evaluated once before the first arm.
-priv fn match_expr(mut p: Parser, line: u64) -> str fails { std.Malformed } {
+priv fn branch_subject(mut p: Parser, line: u64) -> str fails { std.Malformed } {
     expect(mut p, "(")?
     let expr = expression(mut p)?
     expect(mut p, ")")?
-    expect(mut p, "{")?
-    let subject = if expr.contains("/") {
+    if expr.contains("/") {
         let tmp = temporary(mut p)
         emit(mut p, line, ["copy", tmp.clone(), move expr])
         tmp
     } else { move expr }
+}
+
+priv fn match_expr(mut p: Parser, line: u64) -> str fails { std.Malformed } {
+    let subject = branch_subject(mut p, line)?
+    expect(mut p, "{")?
     let result = temporary(mut p)
     let fallback = std.u64.MAX
     let exits: Vec<u64> = []

@@ -44,8 +44,18 @@ priv fn literal(s: str) -> Value {
     }
 }
 
+priv fn raw_key(h: Heap, s: str, mut out: Output) -> Value {
+    if !s.starts_with(":") { return literal(s) }
+    let cell = h.vars[variable(s[1..])]
+    if cell == 0 && s.len() > 2 && s.byte(2) == 36 {
+        diagnose(mut out, "Warning: Undefined variable ${s[2..]}")
+        return .Null
+    }
+    h.cells[cell].value.clone()
+}
+
 priv fn key_of(h: Heap, s: str, mut out: Output) -> Value {
-    let v = if s.byte(0) == ':' { h.cells[h.vars[variable(s[1..])]].value.clone() } else { literal(s) }
+    let v = raw_key(h, s, mut out)
     match v {
         .Binary(bytes) => {
             let text = std.text.from_utf8_slice(bytes) ?? ""
@@ -121,6 +131,11 @@ priv fn destination(mut h: Heap, path: str, removing: bool, mut out: Output) -> 
         } else if removing && parts[i] == "n" {
             Value.Binary([])
         } else { key_of(h, parts[i], mut out) }
+        if key is .Array(_) || key is .Object(_) {
+            let action = if removing { "unset" } else { "access" }
+            out.fatal = "TypeError: Cannot $action offset of type ${given_type(h, key)} on array"
+            return .None
+        }
         let pos = position(h.tables[id], key)
         if pos == h.tables[id].entries.len() {
             if removing { return .None }
@@ -143,15 +158,22 @@ priv fn read_value(h: Heap, path: str, mut out: Output) -> Value {
             continue
         }
         if h.cells[c].value is .Object(_) { out.unsupported = true; return .Null }
-        let key = key_of(h, parts[i], mut out)
         if h.cells[c].value is .Binary(bytes) {
-            let .Int(n) = key else { assert false; return .Undefined }
-            let offset = if n < 0 { bytes.len().to_i64() + n } else { n }
-            if offset < 0 || offset.to_u64() >= bytes.len() {
-                diagnose(mut out, "Warning: Uninitialized string offset $n")
-                return .Binary([])
+            let result = bytes.clone()
+            for j in i..parts.len() {
+                let .Some(n) = string_index(h, parts[j], mut out) else { return .Null }
+                let offset = if n < 0 { result.len().to_i64() + n } else { n }
+                if offset < 0 || offset.to_u64() >= result.len() {
+                    diagnose(mut out, "Warning: Uninitialized string offset $n")
+                    result = []
+                } else { result = [result[offset.to_u64()]] }
             }
-            return .Binary([bytes[offset.to_u64()]])
+            return .Binary(move result)
+        }
+        let key = key_of(h, parts[i], mut out)
+        if key is .Array(_) || key is .Object(_) {
+            out.fatal = "TypeError: Cannot access offset of type ${given_type(h, key)} on array"
+            return .Null
         }
         let .Array(id) = h.cells[c].value else {
             let name = if c == 0 { "null" } else { type_name(h.cells[c].value) }
@@ -313,6 +335,10 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
             let arg = read_value(h, words[2], mut out)
             convert(mut h, arg, words[3], mut out)
         },
+        "strlen" | "strtolower" | "strtoupper" => {
+            let arg = read_value(h, words[2], mut out)
+            internal_call(h, op, arg, mut out)
+        },
         "is_numeric" => Value.Bool(is_numeric(read_value(h, words[2], mut out))),
         "is_object" => Value.Bool(read_value(h, words[2], mut out) is .Object(_)),
         "instanceof" => {
@@ -323,8 +349,13 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
             let .Object(id) = read_value(h, words[2], mut out) else { out.unsupported = true; return }
             clone_object(mut h, id)
         },
-        "get_class" => {
-            let .Object(id) = read_value(h, words[2], mut out) else { out.unsupported = true; return }
+        "get_class" | "object_class" => {
+            let obj = read_value(h, words[2], mut out)
+            let .Object(id) = obj else {
+                if op == "object_class" { out.fatal = "TypeError: Cannot use \"::class\" on ${given_type(h, obj)}" }
+                else { out.unsupported = true }
+                return
+            }
             Value.Binary(std.bytes.of_str(h.tables[id].lineage[0]))
         },
         "spl_object_id" => {
@@ -346,6 +377,15 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         "copy" => read_value(h, words[2], mut out),
         "return" => read_value(h, words[2], mut out),
         _ => compare_paths(h, words, mut out),
+    }
+    if op == "copy" && path.contains("/") {
+        let parts = path.split("/")
+        let cell = h.vars[variable(parts[0])]
+        if parts.len() == 2 && !parts[1].starts_with(".") && h.cells[cell].value is .Binary(_) {
+            let result = write_byte(mut h, cell, parts[1], v, mut out)
+            if words.len() == 4 { write_slot(mut h, words[2], move result, mut out) }
+            return
+        }
     }
     // Keep the RHS alive across writes that may separate its own array.
     retain(mut h, v)

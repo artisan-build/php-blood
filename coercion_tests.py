@@ -64,6 +64,23 @@ def diagnostics(name, source, status=0):
 if __name__ == '__main__':
     comparisons()
     declarations()
+    diagnostics('switch warnings precede execution even in unreachable arms', b'''<?php
+        echo 'start';
+        switch (1) { case 1: echo 'once'; continue; default: echo 'never'; }
+        while (false) { switch (0) { case 0: continue; } }
+        switch (2) { case 1: while (false) { continue 2; } default; echo 'end'; }''')
+    diagnostics('string offset conversions and repeated indexing', b'''<?php
+        $s = 'abc';
+        foreach (['01', '1x', '+1', ' 1 ', '1.1', null, true, [], 1.3] as $k) {
+            try { var_dump($s[$k]); } catch (TypeError $e) { echo $e->getMessage(); }
+        }
+        var_dump($s[-1][0], $s[1][1]);''')
+    diagnostics('byte writes pad with spaces and return only the assigned byte', b'''<?php
+        $s = 'abc'; $alias =& $s; $copy = $s;
+        var_dump($alias[5] = 'xy', $s, $copy, $s[-1] = hex2bin('ff00'), $s);
+        var_dump($s[-7] = 'z', $s);
+        try { $s[0] = ''; } catch (Error $e) { echo $e->getMessage(); }
+        try { $s[] = 'x'; } catch (Error $e) { echo $e->getMessage(); }''')
     for value in VALUES + ["'2.5px'", "'  -.5e2abc'", "'+'", "'0x20'", "'000123'", "'-0'",
                            '1e-5', '1e16', '1e17', '1.2345678901234567', '1e20']:
         diagnostics(f'casts of {value}', f'''<?php $x={value};

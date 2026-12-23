@@ -11,10 +11,19 @@ priv fn is_variable(p: Parser) -> bool { !peek(p).is_empty() && peek(p).byte(0) 
 
 priv fn key_operand(mut p: Parser) -> str fails { std.Malformed } {
     if is_variable(p) {
+        let token = peek(p).to_owned()
         let name = name_of(mut p)?
-        return ":$name"
+        return if name == "this" { ":this" } else { ":$name$token" }
     }
     scalar(mut p)?
+}
+
+priv fn computed_key(mut p: Parser) -> str fails { std.Malformed } {
+    let line = row(p)
+    let value = expression(mut p)?
+    let slot = temporary(mut p)
+    emit(mut p, line, ["copy", slot.clone(), move value])
+    ":$slot"
 }
 
 priv fn array_literal(mut p: Parser, line: u64, close: str) -> str fails { std.Malformed } {
@@ -26,18 +35,26 @@ priv fn array_literal(mut p: Parser, line: u64, close: str) -> str fails { std.M
             let src = expression(mut p)?
             emit(mut p, at, ["spread", target.clone(), move src])
         } else {
-            let arrow = p.cursor + if peek(p) == "-" { 2 } else { 1 }
-            let key = if arrow < p.tokens.len() && p.tokens[arrow].text == "=>" {
-                let k = key_operand(mut p)?
-                expect(mut p, "=>")?
-                move k
-            } else { "+" }
-            let dst = "$target/$key"
-            if accept(mut p, "&") {
-                let src = path_of(mut p)?
+            let dst = "$target/+"
+            let src = ""
+            if peek(p) != "&" {
+                src = expression(mut p)?
+                if accept(mut p, "=>") {
+                    // A bare key stays live until the element is inserted.
+                    if src.contains("/") {
+                        let key = temporary(mut p)
+                        emit(mut p, at, ["copy", key.clone(), move src])
+                        src = move key
+                    }
+                    dst = "$target/:$src"
+                    src = ""
+                }
+            }
+            if src.is_empty() && accept(mut p, "&") {
+                src = path_of(mut p)?
                 emit(mut p, at, ["ref", move dst, move src])
             } else {
-                let src = expression(mut p)?
+                if src.is_empty() { src = expression(mut p)? }
                 emit(mut p, at, ["element", move dst, move src])
             }
         }
@@ -143,7 +160,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
             let rhs = expression(mut p)?
             let result = temporary(mut p)
             emit(mut p, line, ["copy", result.clone(), move rhs])
-            emit(mut p, line, ["copy", move path, result.clone()])
+            emit(mut p, line, ["copy", move path, result.clone(), "expression"])
             return result
         }
         if peek(p) == "??" { return quiet_read(mut p, line, move path) }
@@ -242,7 +259,8 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         expect(mut p, "(")?
         expect(mut p, ")")?
         emit(mut p, line, ["called_class", dst.clone()])
-    } else if peek(p) == "trait_exists" || peek(p) == "class_exists" || peek(p) == "interface_exists" || peek(p) == "is_callable" ||
+    } else if peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
+        peek(p) == "trait_exists" || peek(p) == "class_exists" || peek(p) == "interface_exists" || peek(p) == "is_callable" ||
         peek(p) == "count" || peek(p) == "is_numeric" || peek(p) == "get_class" || peek(p) == "is_object" || peek(p) == "get_parent_class" || peek(p) == "spl_object_id" {
         let builtin = take_token(mut p)?
         expect(mut p, "(")?

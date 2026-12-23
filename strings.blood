@@ -1,0 +1,43 @@
+namespace php_blood
+
+// String offsets accept integer numeric strings like '01' that keep their
+// spelling as array keys. Floats, null and booleans warn before conversion.
+priv fn string_index(h: Heap, key: str, mut out: Output) -> Option<i64> {
+    if key == "+" { out.fatal = "Error: [] operator not supported for strings"; return .None }
+    let value = raw_key(h, key, mut out)
+    if value is .Int(n) { return .Some(n) }
+    if value is .Binary(bytes) {
+        let parsed = numeric(bytes)
+        if parsed.value is .Int(n) {
+            if !parsed.full {
+                let text = std.text.from_utf8_slice(bytes) ?? ""
+                diagnose(mut out, "Warning: Illegal string offset \"$text\"")
+            }
+            return .Some(n)
+        }
+    }
+    if value == Value.Null || value is .Bool(_) || value is .Double(_) {
+        diagnose(mut out, "Warning: String offset cast occurred")
+        if value is .Double(bits) { return .Some(integer_cast(std.f64.from_bits(bits), false, mut out)) }
+        return .Some(if value == Value.Bool(true) { 1 } else { 0 })
+    }
+    out.fatal = "TypeError: Cannot access offset of type ${given_type(h, value)} on string"
+    .None
+}
+
+priv fn write_byte(mut h: Heap, cell: u64, key: str, value: Value, mut out: Output) -> Value {
+    let .Some(n) = string_index(h, key, mut out) else { return .Null }
+    let .Binary(original) = h.cells[cell].value else { assert false; return .Null }
+    let offset = if n < 0 { original.len().to_i64() + n } else { n }
+    if offset < 0 { diagnose(mut out, "Warning: Illegal string offset $n"); return .Null }
+    if offset >= 1048576 { out.unsupported = true; return .Null }
+    let result = original.clone()
+    let .Binary(bytes) = convert(mut h, value, "string", mut out) else { assert false; return .Null }
+    if !out.fatal.is_empty() { return .Null }
+    if bytes.is_empty() { out.fatal = "Error: Cannot assign an empty string to a string offset"; return .Null }
+    if bytes.len() > 1 { diagnose(mut out, "Warning: Only the first byte will be assigned to the string offset") }
+    while result.len() <= offset.to_u64() { result.push(32) }
+    result[offset.to_u64()] = bytes[0]
+    assign(mut h, cell, .Binary(move result))
+    .Binary([bytes[0]])
+}

@@ -198,8 +198,18 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
 }
 
 priv fn interpret(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> bool {
-    // PHP deprecates noncanonical casts even in branches that never run.
+    // PHP emits compile-time diagnostics even in branches that never run.
     for ins in code {
+        if ins.words[0] == "switch" {
+            for i in 1..ins.words.len() {
+                out.line = std.num.parse_u64(ins.words[i]) ?? ins.line
+                diagnose(mut out, "Deprecated: Case statements followed by a semicolon (;) are deprecated, use a colon (:) instead")
+            }
+        }
+        if ins.words[0] == "jump" && ins.words.len() == 3 {
+            out.line = ins.line
+            diagnose(mut out, ins.words[2].clone())
+        }
         if concrete(ins.words[0]) && ins.words[1].contains("::__") && ins.target != 0 {
             out.line = ins.line
             let error = magic_signature(ins.words, mut out)
@@ -292,6 +302,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             write_slot(mut h, ins.words[1], .Bool(valid), mut out)
         }
         else if op == "jump" { next = transfer(mut h, code, .Jump(ins.target), "", mut out) }
+        else if op == "switch" {}
         else if op == "try" { push_region(mut h, code, pc, out.suppression) }
         else if op == "check_var" {
             let by_ref = next < code.len() && (code[next].words[0] == "ref" || (code[next].words[0] == "leave" && !h.frames.is_empty() && code[h.frames[h.frames.len()-1].target].words[2] == "ref"))
