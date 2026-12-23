@@ -346,7 +346,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         expect(mut p, "(")?
         expect(mut p, ")")?
         emit(mut p, line, ["called_class", dst.clone()])
-    } else if array_total(peek(p)) {
+    } else if array_total(peek(p)) || array_window(peek(p)) {
         lookup_arguments(mut p, line, dst)?
     } else if peek(p) == "constant" || peek(p) == "defined" || peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
         peek(p) == "chr" || peek(p) == "ord" || peek(p) == "bin2hex" || peek(p) == "str_increment" || peek(p) == "str_decrement" ||
@@ -394,13 +394,6 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let arg = path_of(mut p)?
         expect(mut p, ")")?
         emit(mut p, line, ["array_mutate", dst.clone(), move arg, move op])
-    } else if peek(p) == "array_keys" || peek(p) == "array_values" || peek(p) == "array_reverse" {
-        let op = take_token(mut p)?
-        expect(mut p, "(")?
-        let arg = expression(mut p)?
-        expect(mut p, ")")?
-        emit(mut p, line, ["array", dst.clone()])
-        emit(mut p, line, [move op, dst.clone(), move arg])
     } else if peek(p) != "hex2bin" && p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" {
         let name = take_token(mut p)?
         let op = if error_builtin(name) { "error_api" } else if name == "call_user_func" { "callable" } else { "call" }
@@ -459,6 +452,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
     if named { call.push(op.clone()) }
     let base = call.len()
     let labels: Vec<str> = if counting(op) { ["value", "mode"] }
+        else if array_window(op) { window_labels(op) }
         else if array_total(op) { ["array"] }
         else if op == "array_key_exists" || op == "key_exists" { ["key", "array"] } else { ["needle", "haystack", "strict"] }
     let labeled = false
@@ -488,7 +482,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
         if !accept(mut p, ",") { expect(mut p, ")")?; break }
     }
     for i in base..call.len() {
-        if call[i].is_empty() && !counting(op) {
+        if call[i].is_empty() && !counting(op) && !array_window(op) {
             emit(mut p, line, ["argument_error", "ArgumentCountError: $op(): Argument #${i-base+1} ($$${labels[i-base]}) not passed"])
             return
         }

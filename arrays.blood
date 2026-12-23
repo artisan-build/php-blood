@@ -272,6 +272,15 @@ priv fn mutate_array(mut h: Heap, op: str, dst: str, path: str, mut out: Output)
     write_slot(mut h, dst, .Null, mut out)
 }
 
+priv fn copy_element(mut h: Heap, c: u64) -> u64 {
+    if h.cells[c].owners > 1 {
+        h.cells[c].owners += 1
+        return c
+    }
+    let value = h.cells[c].value.clone()
+    create(mut h, move value)
+}
+
 priv fn combine(mut h: Heap, dst: u64, a: u64, op: str) {
     let b = writable(mut h, dst)
     let count = h.tables[a].entries.len()
@@ -290,13 +299,7 @@ priv fn combine(mut h: Heap, dst: u64, a: u64, op: str) {
         let target = if op == "array_keys" {
             let k = h.tables[a].entries[i].key.clone()
             create(mut h, move k)
-        } else if h.cells[c].owners > 1 {
-            h.cells[c].owners += 1
-            c
-        } else {
-            let value = h.cells[c].value.clone()
-            create(mut h, move value)
-        }
+        } else { copy_element(mut h, c) }
         if exists {
             bind(mut h, .Item { table: b, index: pos }, target)
             release(mut h, target)
