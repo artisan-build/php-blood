@@ -102,6 +102,8 @@ if __name__ == '__main__':
     if not directory:
         extensions = {
             'reflection': ['ReflectionClass_getParentClass', 'ReflectionClass_getConstant_basic',
+                           'ReflectionClass_getInterfaces_003', 'ReflectionClass_implementsInterface_001',
+                           'ReflectionClass_isSubclassOf_002', 'ReflectionClass_isSubclassOf_error1',
                            'ReflectionClass_getConstant_error', 'ReflectionClass_getConstants_filter',
                            'ReflectionClass_getReflectionConstants_filter', 'ReflectionClassConstant_isDeprecated_userland'],
             'standard': ['array/array_count_values2', 'array/array_flip', 'array/array_flip_variation2',

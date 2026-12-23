@@ -34,6 +34,7 @@ property_hooks/gh18268 foreach/foreach_012
 bug52939 bug69532 pipe_operator/call_prefer_by_ref call_user_functions/call_user_func_array_prefer_ref
 dynamic_call/bug52940 named_params/call_user_func_array unexpected_ref_bug
 magic_methods/bug19859 magic_methods/bug50394
+magic_methods/interface_with_tostring magic_methods/stringable_trait magic_methods/stringable_automatic_implementation
 call_user_functions/call_user_func_array_invalid_type
 call_user_functions/call_user_func_array_array_slice_type
 call_user_functions/call_user_func_array_array_slice_type_strict
@@ -669,11 +670,13 @@ if __name__ == '__main__':
     for case in ['getName_basic', 'getNamespaceName', 'getModifiers_basic', 'isEnum', 'isAbstract_basic',
                  'hasConstant_001', 'hasConstant_002', 'hasConstant_basic', 'getConstants_basic',
                  'getConstant_typed', 'getReflectionConstant',
+                 'getInterfaceNames_basic', 'getInterfaces_001', 'getInterfaces_002', 'isSubclassOf_basic',
                  'isInternal_basic', 'isUserDefined_basic', 'isFinal_basic', 'isInterface_basic', 'isAnonymous',
                  'isInstantiable_basic', 'isInstantiable_variation', 'isInstance_basic', 'isCloneable_002']:
         compare_source('ReflectionClass '+case, *fixture_parts(reflection / ('ReflectionClass_'+case+'.phpt')))
     spl = root.parents[1] / 'ext/spl/tests'
     for case in ['ArrayObject/array_014', 'iterator_count_array', 'iterator_to_array_array',
+                 'class_uses_basic', 'class_uses_basic2', 'class_implements_basic', 'class_implements_basic2',
                  'ArrayObject/array_004', 'ArrayObject/array_008', 'ArrayObject/ArrayObject_illegal_offset',
                  'ArrayObject/arrayObject_clone_basic1', 'ArrayObject/arrayObject_offsetExists_nullcheck',
                  'SplObjectStorage/observer_001', 'SplObjectStorage/bug53144', 'SplObjectStorage/bug61453',

@@ -1,0 +1,130 @@
+namespace php_blood
+
+priv struct InterfaceList { owner: str, names: Vec<str> }
+
+priv fn class_listing(op: str) -> bool {
+    op == "class_implements" || op == "class_uses" || op == "class_parents"
+}
+
+priv fn list_relations(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    let raw = if args[0] is .Object(id) { h.tables[id].lineage[0].clone() } else { binary_text(args[0]) }
+    let owner = reflected_name(h, code, raw)
+    if owner.is_empty() {
+        let suffix = if args.len() == 2 && args[1] == Value.Bool(false) { "" } else { " and could not be loaded" }
+        diagnose(mut out, "Warning: $op(): Class $raw does not exist$suffix")
+        return .Bool(false)
+    }
+    let names: Vec<str> = []
+    if op == "class_implements" {
+        let cache: Vec<InterfaceList> = []
+        names = interface_order(h, code, owner, mut cache)
+    } else if op == "class_parents" {
+        let parent = reflected_name(h, code, parent_name(code, owner))
+        while !parent.is_empty() && !names.contains(parent) {
+            names.push(parent.clone())
+            parent = reflected_name(h, code, parent_name(code, parent))
+        }
+    } else {
+        let at = class_at(code, owner)
+        if at < code.len() {
+            for i in class_members(code, at, code[at].target) {
+                if code[i].words[0] != "use" { continue }
+                let name = reflected_name(h, code, code[i].words[2])
+                if !names.contains(name) { names.push(move name) }
+            }
+        }
+    }
+    let result = allocate(mut h)
+    for name in names { debug_item(mut h, result, name, .Binary(std.bytes.of_str(name))) }
+    .Array(result)
+}
+
+priv fn interface_order(h: Heap, code: Vec<Instruction>, owner: str, mut cache: Vec<InterfaceList>) -> Vec<str> {
+    for entry in cache { if entry.owner == owner { return entry.names.clone() } }
+    let at = class_at(code, owner)
+    let direct: Vec<str> = []
+    if at < code.len() {
+        let kind = code[at].words[3]
+        if kind == "trait" { return [] }
+        let stringable = false
+        for i in class_members(code, at, code[at].target) {
+            let w = code[i].words
+            if w[0] == "implements" { direct.push(reflected_name(h, code, w[2])) }
+            if (concrete(w[0]) || w[0] == "abstract_method") && std.text.eq_ignore_ascii_case(w[1], "$owner::__toString") { stringable = true }
+        }
+        if stringable && !direct.contains("Stringable") { direct.push("Stringable") }
+        if kind == "enum" {
+            direct.push("UnitEnum")
+            if !code[at+1].words[2].is_empty() { direct.push("BackedEnum") }
+        }
+    } else {
+        match owner {
+            "Throwable" | "Reflector" => return ["Stringable"],
+            "Error" | "Exception" => return ["Stringable", "Throwable"],
+            "ReflectionClass" | "ReflectionProperty" | "ReflectionClassConstant" | "ReflectionFunction" | "ReflectionMethod" => return ["Stringable", "Reflector"],
+            "ReflectionFunctionAbstract" | "ReflectionObject" => return ["Reflector", "Stringable"],
+            "BackedEnum" => return ["UnitEnum"],
+            "Iterator" | "IteratorAggregate" => return ["Traversable"],
+            "SeekableIterator" | "Generator" => return ["Iterator", "Traversable"],
+            "WeakMap" => return ["ArrayAccess", "Countable", "IteratorAggregate", "Traversable"],
+            "ArrayObject" => return ["IteratorAggregate", "Traversable", "ArrayAccess", "Serializable", "Countable"],
+            "ArrayIterator" => return ["SeekableIterator", "Traversable", "Iterator", "ArrayAccess", "Serializable", "Countable"],
+            "SplObjectStorage" => return ["Countable", "SeekableIterator", "Traversable", "Iterator", "Serializable", "ArrayAccess"],
+            _ => {},
+        }
+    }
+    let index = cache.len()
+    cache.push(InterfaceList { owner: owner.clone(), names: [] })
+    let names: Vec<str> = []
+    let parent = reflected_name(h, code, parent_name(code, owner))
+    if !parent.is_empty() {
+        let inherited = interface_order(h, code, parent, mut cache)
+        // A subclass without its own implements list inherits in reverse.
+        if direct.is_empty() { for i in 0..inherited.len() { names.push(inherited[inherited.len()-1-i].clone()) } }
+        else { names = move inherited }
+    }
+    for name in direct { if !names.contains(name) { names.push(name.clone()) } }
+    for name in direct {
+        let inherited = interface_order(h, code, name, mut cache)
+        for i in 0..inherited.len() {
+            let ancestor = inherited[inherited.len()-1-i]
+            if !names.contains(ancestor) { names.push(ancestor.clone()) }
+        }
+    }
+    cache[index].names = names.clone()
+    names
+}
+
+priv fn reflected_relationship(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, mut args: Vec<Value>, mut out: Output) -> Value {
+    if args.len() != 1 {
+        out.fatal = "ArgumentCountError: ReflectionClass::$label() expects exactly 1 argument, ${args.len()} given"
+        return .Null
+    }
+    let contract = label == "implementsInterface"
+    let parameter = if contract { "$$interface" } else { "$$class" }
+    let raw = if args[0] is .Object(id) && h.tables[id].lineage[0] == "ReflectionClass" { binary_text(detail(h, id, 0)) } else {
+        let name = if args[0] == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: ReflectionClass::$label(): Passing null to parameter #1 ($parameter) of type ReflectionClass|string is deprecated")
+            Value.Binary([])
+        } else { declared_value(mut h, args[0], "string", h.strict, mut out) }
+        if name == Value.Undefined {
+            out.fatal = "TypeError: ReflectionClass::$label(): Argument #1 ($parameter) must be of type ReflectionClass|string, ${given_type(h, args[0])} given"
+            return .Null
+        }
+        args[0] = move name
+        binary_text(args[0])
+    }
+    let target = reflected_name(h, code, raw)
+    if target.is_empty() {
+        let kind = if contract { "Interface" } else { "Class" }
+        out.fatal = "ReflectionException: $kind \"$raw\" does not exist"
+        return .Null
+    }
+    if contract && class_kind(code, target) != "interface" {
+        out.fatal = "ReflectionException: $target is not an interface"
+        return .Null
+    }
+    if owner == target { return .Bool(contract) }
+    let cache: Vec<InterfaceList> = []
+    .Bool(derives(code, owner, target) || interface_order(h, code, owner, mut cache).contains(target))
+}

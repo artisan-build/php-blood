@@ -89,6 +89,21 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
     }
     match method {
         "getname" => .Binary(std.bytes.of_str(owner)),
+        "getinterfaces" | "getinterfacenames" => {
+            let result = allocate(mut h)
+            let cache: Vec<InterfaceList> = []
+            for name in interface_order(h, code, owner, mut cache) {
+                let value = Value.Binary(std.bytes.of_str(name))
+                if method == "getinterfaces" {
+                    let item = class_reflector(mut h, move value)
+                    debug_item(mut h, result, name, move item)
+                } else {
+                    let cell = create(mut h, move value)
+                    append_dense(mut h, result, cell)
+                }
+            }
+            .Array(result)
+        },
         "gettraits" | "gettraitnames" | "gettraitaliases" => reflected_traits(mut h, code, at, method),
         "innamespace" => .Bool(owner.contains("\\")),
         "getnamespacename" | "getshortname" => {
@@ -156,6 +171,11 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
         let name = binary_text(detail(h, id, 0))
         label = "getValue"
         result = constant_metadata(mut h, code, owner, name, method, mut out)
+    } else if method == "implementsinterface" || method == "issubclassof" {
+        label = if method == "implementsinterface" { "implementsInterface" } else { "isSubclassOf" }
+        let owner = binary_text(detail(h, id, 0))
+        for i in 4..w.len() { actual.push(read_value(h, w[i], mut out)) }
+        result = reflected_relationship(mut h, code, owner, label, mut actual, mut out)
     } else if !constant.is_empty() {
         label = constant.clone()
         let owner = binary_text(detail(h, id, 0))
