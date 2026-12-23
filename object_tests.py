@@ -634,6 +634,12 @@ def iterators():
 
 
 if __name__ == '__main__':
+    for ref, operation in product(['', '&'], ['$r=&$a->list; $r[]=2;', '$a->list[]=2;',
+            '$a->list[1]=2;', 'unset($a->list[0]);', '$r=2; $a->list=&$r;']):
+        diagnostics('indirect '+ref+operation, f'''<?php
+            class A {{private $data=[1]; function {ref}__get($key) {{echo 'read';return $this->data;}}
+                function __set($key,$value) {{echo 'write';}}}}
+            $a=new A; try {{{operation}}}catch(Error $e){{echo $e->getMessage();}} var_dump($a);'''.encode())
     compare_source('a child can add a reference return through a trait alias', b'''<?php
         class A {function get():int {return 0;}}
         trait T {private int $n=1; public function &slot():int{return $this->n;}}

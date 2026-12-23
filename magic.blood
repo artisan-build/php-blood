@@ -169,6 +169,59 @@ priv fn is_set(h: Heap, path: str, mut out: Output) -> bool {
     c != 0 && h.cells[c].value != Value.Null && h.cells[c].value != Value.Undefined
 }
 
+priv fn property_guarded(h: Heap, key: str) -> bool {
+    for frame in h.frames {
+        if frame.resume is .Property { guard, check: _, indirect: _ } && key == guard { return true }
+    }
+    false
+}
+
+// Taking an alias or changing an offset reads through __get, even if the
+// class also provides __set. Keep the recursion guard shared with reads.
+priv fn indirect_get(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, index: u64, name: str, mut out: Output) -> u64 {
+    let missing = index == h.tables[id].fields.len()
+    let inaccessible = !out.fatal.is_empty()
+    if !missing && !inaccessible {
+        let cell = h.cells[h.tables[id].entries[index].cell]
+        if cell.value != Value.Undefined || !cell.was_unset { return pc }
+    }
+    let owner = h.tables[id].lineage[0].clone()
+    let target = implementation(code, owner, "__get")
+    let key = "$id:__get:$name"
+    if target == code.len() || property_guarded(h, key) { return pc }
+    out.fatal = ""
+    let check: Option<Field> = if !missing && !inaccessible && !h.tables[id].fields[index].hint.is_empty() {
+        .Some(h.tables[id].fields[index].clone())
+    } else { .None }
+    let resume = Resume.Property { guard: move key, check: move check, indirect: .Some(name.clone()) }
+    hook_frame(mut h, code, pc, target, .Object(id), owner, move resume, [.Binary(std.bytes.of_str(name))], mut out)
+}
+
+priv fn indirect_write(mut h: Heap, w: Vec<str>, result: u64, owner: str, name: str, mut out: Output) {
+    if !h.cells[result].reference && !(h.cells[result].value is .Object(_)) {
+        diagnose(mut out, "Notice: Indirect modification of overloaded property $owner::$$$name has no effect")
+    }
+    if w[0] == "ref" || w[0] == "dynamic_arg" {
+        if w[0] == "ref" && w[1].contains("/.") && !w[2].contains("/.") {
+            out.fatal = "Error: Cannot assign by reference to overloaded object"
+        } else if destination(mut h, w[1], .Bind, mut out) is .Some(dst) {
+            h.cells[result].reference = true
+            bind_reference(mut h, dst, result, mut out)
+        }
+        release(mut h, result)
+        return
+    }
+    // Use the same offset machinery for both the live cell and a detached copy.
+    let words = w.clone()
+    let parts = w[1].split("/")
+    let suffix = w[1][parts[0].len()+parts[1].len()+1..].clone()
+    words[1] = "@${h.vars.len()-29}$suffix"
+    h.vars.push(result)
+    execute(mut h, words, mut out)
+    let slot = h.vars.pop() ?? 0
+    release(mut h, slot)
+}
+
 priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let op = w[0]
@@ -179,7 +232,13 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         write_slot(mut h, w[2], .Bool(valid), mut out)
         return pc+1
     }
-    if op != "fetch" && !direct {
+    if op == "ref" || (op != "fetch" && !direct) {
+        if parts.len() == 2 && !parts[0].contains("/") && h.cells[h.vars[variable(parts[0])]].value is .Object(id) {
+            let name = property_name(h, parts[1].split("/")[0], mut out)
+            let index = field_index(h, id, name, mut out)
+            let next = indirect_get(mut h, code, pc, id, index, name, mut out)
+            if next != pc || !out.fatal.is_empty() || out.unsupported { return next }
+        }
         execute(mut h, w, mut out)
         return pc+1
     }
@@ -220,8 +279,7 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     if missing || inaccessible || (undefined && h.cells[h.tables[id].entries[index].cell].was_unset) {
         let target = implementation(code, owner, hook)
         let key = "$id:$hook:$name"
-        let guarded = for frame in h.frames { if frame.resume is .Property { guard, check: _ } && key == guard { break true } } else { false }
-        if target < code.len() && !guarded {
+        if target < code.len() && !property_guarded(h, key) {
             out.fatal = ""
             let args: Vec<Value> = [.Binary(std.bytes.of_str(name))]
             if op == "copy" { args.push(read_value(h, w[2], mut out)) }
@@ -229,7 +287,7 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
             if op == "fetch" && !inaccessible && !missing && !h.tables[id].fields[index].hint.is_empty() {
                 check = .Some(h.tables[id].fields[index].clone())
             }
-            return hook_frame(mut h, code, pc, target, obj, owner, .Property { guard: move key, check: move check }, move args, mut out)
+            return hook_frame(mut h, code, pc, target, obj, owner, .Property { guard: move key, check: move check, indirect: .None }, move args, mut out)
         }
     }
     if op == "copy" && !missing && !inaccessible && !h.strict && !w[2].contains("/") && h.tables[id].fields[index].hint.contains("string") {
