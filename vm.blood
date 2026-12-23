@@ -54,11 +54,16 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let id = if h.cells[root].value is .Object(obj) {
         if h.tables[obj].closure is .Some(_) { return done }
         if h.tables[obj].generator != 0 { return drive_generator(mut h, code, pc, obj, mut out) }
-        if h.tables[obj].lineage[0] == "ArrayIterator" {
+        if spl_array(h.tables[obj].lineage[0]) {
             let storage = iterator_storage(h, obj)
-            let pos = if n == 0 { 0 } else { h.tables[obj].cursor+1 }
-            let size = h.tables[storage].entries.len()
-            h.tables[obj].cursor = if pos < size { pos } else { size }
+            let shared = h.tables[obj].lineage[0] == "ArrayIterator"
+            // Deleting the current entry advances the cursor before next() does.
+            let pos = if n == 0 { forward_entry(h.tables[storage], 0) } else {
+                let last = if shared { h.tables[obj].cursor } else { n.to_u64()-1 }
+                let current = forward_entry(h.tables[storage], last)
+                forward_entry(h.tables[storage], current+1)
+            }
+            if shared { h.tables[obj].cursor = pos }
             n = pos.to_i64()
             storage
         } else {

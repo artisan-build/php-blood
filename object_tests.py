@@ -642,6 +642,17 @@ def iterators():
 
 
 if __name__ == '__main__':
+    compare_source('array object iterators follow exchanged storage but clones keep their own', b'''<?php
+        $a=new ArrayObject([1,2]);$b=clone $a;$i=$a->getIterator();$i->next();
+        $old=$a->exchangeArray([7,8]);$i[0]=9;var_dump($old,$b,$i->current(),$a);
+        unset($a);var_dump($i->getArrayCopy());''')
+    compare_source('SPL offset membership includes null while isset excludes it', b'''<?php
+        $a=new ArrayObject(['x'=>null]);$a[null]=2;$a->offsetSet(null,3);
+        var_dump($a->offsetExists('x'),isset($a['x']),count($a),(array)$a,
+            defined('ArrayObject::STD_PROP_LIST'),constant('ArrayIterator::ARRAY_AS_PROPS'));''')
+    compare_source('removing the current offset advances SPL iteration twice', b'''<?php
+        foreach([new ArrayObject([1,2,3,4]),new ArrayIterator([1,2,3,4])] as $a){
+            foreach($a as $k=>$v){echo $k;unset($a[$k]);}var_dump($a);}''')
     for ref in ['', '&']:
         access = f'''<?php
         class Box implements ArrayAccess {{

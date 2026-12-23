@@ -41,7 +41,7 @@ priv fn add_field(mut h: Heap, id: u64, move field: Field, move value: Value) {
 }
 
 priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Output) -> Value {
-    if std.text.eq_ignore_ascii_case(name, "ArrayIterator") { return array_iterator(mut h) }
+    if spl_array(name) { return array_iterator(mut h, std.text.eq_ignore_ascii_case(name, "ArrayObject")) }
     if std.text.eq_ignore_ascii_case(name, "Generator") {
         out.fatal = "Error: The \"Generator\" class is reserved for internal use and cannot be manually instantiated"
         return .Null
@@ -124,6 +124,9 @@ priv fn clone_object(mut h: Heap, src: u64) -> Value {
     if h.tables[src].lineage[0] == "ArrayIterator" {
         assign(mut h, h.tables[id].entries[0].cell, .Object(src))
         h.tables[id].cursor = 0
+    } else if h.tables[src].lineage[0] == "ArrayObject" {
+        let copy = duplicate(mut h, iterator_storage(h, src))
+        assign(mut h, h.tables[id].entries[0].cell, .Array(copy))
     }
     let number = handle(mut h)
     let lineage = h.tables[src].lineage.clone()
@@ -292,7 +295,7 @@ priv fn object_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let cursor = h.vars[variable(w[3])]
     let .Int(start) = h.cells[cursor].value else { assert false; return pc+1 }
     if start == 0 {
-        let opaque = h.tables[id].closure is .Some(_) || h.tables[id].lineage[0] == "ArrayIterator"
+        let opaque = h.tables[id].closure is .Some(_) || spl_array(h.tables[id].lineage[0])
         let raw = w[0] == "get_mangled_object_vars"
         let dst = if raw && !opaque { property_array(mut h, id) } else { allocate(mut h) }
         write_slot(mut h, w[1], .Array(dst), mut out)
@@ -317,7 +320,7 @@ priv fn object_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
 }
 
 priv fn property_array(mut h: Heap, id: u64) -> u64 {
-    if h.tables[id].lineage[0] == "ArrayIterator" { return duplicate(mut h, iterator_storage(h, id)) }
+    if spl_array(h.tables[id].lineage[0]) { return duplicate(mut h, iterator_storage(h, id)) }
     let dst = allocate(mut h)
     if h.tables[id].closure is .Some(_) {
         let c = create(mut h, .Object(id))

@@ -8,7 +8,8 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
-ArrayAccess/bug30346 ArrayAccess/bug33710 ArrayAccess/bug39297 ArrayAccess/bug64417
+ArrayAccess/bug30346 ArrayAccess/bug33710 ArrayAccess/bug39297 ArrayAccess/bug64417 ArrayAccess/bug68896
+namespaces/ns_035 namespaces/ns_036
 namespaces/bug47593 namespaces/bug48912 namespaces/gh11152
 namespaces/namespace_first_stmt_nop namespaces/namespace_name_reserved_keywords
 namespaces/ns_001 namespaces/ns_002 namespaces/ns_003 namespaces/ns_005 namespaces/ns_006
@@ -556,6 +557,8 @@ if __name__ == '__main__':
     print(f'{len(set(ZEND_CASES))} selected Zend tests passed out of {total} files in Zend/tests')
     spl = root.parents[1] / 'ext/spl/tests'
     for case in ['ArrayObject/array_014', 'iterator_count_array', 'iterator_to_array_array',
+                 'ArrayObject/array_004', 'ArrayObject/array_008', 'ArrayObject/ArrayObject_illegal_offset',
+                 'ArrayObject/arrayObject_clone_basic1', 'ArrayObject/arrayObject_offsetExists_nullcheck',
                  'SplObjectStorage/observer_001']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'

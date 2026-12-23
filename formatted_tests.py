@@ -88,9 +88,14 @@ if __name__ == '__main__':
     if not paths or len(set(paths)) != len(paths) or counts['pass'] != len(paths):
         raise SystemExit(1)
     if not directory:
-        standard = ROOT.parents[1] / 'ext/standard/tests'
-        for name in ['strings/substr', 'strings/strrchr_variation1', 'strings/strrchr_variation12']:
-            result = check(standard / (name + '.phpt'))
-            print(result, 'standard', name)
-            if result != 'pass':
-                raise SystemExit(1)
+        extensions = {
+            'standard': ['strings/substr', 'strings/strrchr_variation1', 'strings/strrchr_variation12'],
+            'spl': ['ArrayObject/array_001', 'ArrayObject/array_002', 'ArrayObject/array_010',
+                    'ArrayObject/array_015', 'ArrayObject/arrayObject_exchangeArray_basic1'],
+        }
+        for extension, names in extensions.items():
+            for name in names:
+                result = check(ROOT.parents[1] / 'ext' / extension / 'tests' / (name + '.phpt'))
+                print(result, extension, name)
+                if result != 'pass':
+                    raise SystemExit(1)

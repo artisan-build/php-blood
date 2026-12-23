@@ -502,7 +502,7 @@ namespace A {
 
 PHP 8.5.7 prints **99, 3, 3**. The direct call finds `A\strlen` in a later block. The string names the global function, just like the explicit leading backslash. Imports belong to one block, but functions belong to the whole namespace. Kin initially compiled the first call as a built-in and printed 3 three times.
 
-Kin checks 61 literal and 13 formatted [namespace programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/namespaces). The [resolver](namespaces.blood) handles declarations in one source file, including grouped imports. It does not load files or autoload classes. Conditional function declarations can still change the right answer at runtime.
+Kin checks 63 literal and 13 formatted [namespace programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/namespaces). The [resolver](namespaces.blood) handles declarations in one source file, including grouped imports. It does not load files or autoload classes. Conditional function declarations can still change the right answer at runtime.
 
 Two of those tests need `SplObserver` and `SplSubject`. PHP calls `SplObserver::update(SplSubject $subject): void` a tentative return type. An implementation can widen the parameter to `object`, declare `int` as its return type and return 42. PHP prints a deprecation and the caller gets 42. Narrowing the parameter to `int` stops compilation, even with `#[ReturnTypeWillChange]`.
 
@@ -512,4 +512,16 @@ Give an `ArrayAccess` object a getter that returns the integer 2 and a setter th
 
 The increment operates on whatever `offsetGet()` handed back. It never calls `offsetSet()`. Return a reference from [the getter](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/ArrayAccess/bug64417.phpt) and the increment sticks. Compound assignment calls both methods either way.
 
-Kin checks [direct offsets](array_access.blood), including string, array and object keys, references, appends, `isset`, `empty`, `??` and `unset`. Nested overloaded offsets and SPL `ArrayObject` storage remain outside this slice. The literal runner excludes `bug69955`: PHP's first output byte is a newline missing from the expectation, even though Kin reproduces it.
+Kin checks [direct offsets](array_access.blood), including string, array and object keys, references, appends, `isset`, `empty`, `??` and `unset`. Nested overloaded offsets remain outside this slice. The literal runner excludes `bug69955`: PHP's first output byte is a newline missing from the expectation, even though Kin reproduces it.
+
+## Deleting every item leaves half of them behind
+
+```php
+$a = new ArrayObject([1, 2, 3, 4]);
+foreach ($a as $k => $v) { unset($a[$k]); }
+var_dump($a->getArrayCopy());
+```
+
+PHP leaves **1 => 2 and 3 => 4**. Deleting the current item moves the iterator to the next live entry, then `foreach` advances it again. Kin initially emptied the container. The [upstream example](https://github.com/php/php-src/blob/php-8.5.7/ext/spl/tests/ArrayObject/array_015.phpt) also deletes the *next* key first, so a fix that blindly skips every other element fails.
+
+`ArrayObject::getIterator()` keeps a live view. Swap in a new array with `exchangeArray()` and the iterator reads from the replacement at its existing position. Clone the `ArrayObject` instead and its storage separates, except for elements still held by reference.

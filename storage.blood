@@ -1,0 +1,35 @@
+namespace php_blood
+
+// SPL's built-in handlers use array keys. Unlike user ArrayAccess, a null
+// write appends and offsetExists checks membership even for a null value.
+priv fn storage_offset(mut h: Heap, id: u64, op: str, move raw: Value, move value: Value, mut out: Output) -> u64 {
+    let src = iterator_storage(h, id)
+    let write = op == "copy" || op == "offsetset"
+    let remove = op == "unset" || op == "offsetunset"
+    let append = write && raw == Value.Null
+    let key = if append {
+        let next = h.tables[src].next
+        Value.Int(if next == std.i64.MIN { 0 } else { next })
+    } else { offset_key(move raw, mut out) }
+    if key is .Array(_) || key is .Object(_) {
+        let action = if remove { "unset" } else { "access" }
+        let where = if op == "isset" { "in isset or empty" } else { "on ${h.tables[id].lineage[0]}" }
+        out.fatal = "TypeError: Cannot $action offset of type ${given_type(h, key)} $where"
+        return 0
+    }
+    let pos = position(h.tables[src], key)
+    if pos == h.tables[src].entries.len() {
+        if write || op == "ref" {
+            let cell = create(mut h, move value)
+            insert(mut h, src, move key, cell)
+            return cell
+        }
+        if op == "dimension" || op == "offsetget" { missing_array_key(key, mut out) }
+        return 0
+    }
+    if append { out.fatal = "Error: Cannot add element to the array as the next element is already occupied"; return 0 }
+    if remove { bind(mut h, .Item { table: src, index: pos }, 0); return 0 }
+    let cell = h.tables[src].entries[pos].cell
+    if write { store_cell(mut h, cell, move value, mut out) }
+    cell
+}
