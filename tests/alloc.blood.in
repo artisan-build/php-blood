@@ -69,6 +69,17 @@ test "property reflectors release lists, private defaults and live reads" {
     }
 }
 
+test "attribute arguments release earlier arrays when a later constant fails" {
+    let code = compile_php("<?php class A{function __construct(#[Tag([5],LATER)] public $$x){}} $$a=(new ReflectionProperty('A','x'))->getAttributes()[0]; try{$$a->getArguments();}catch(Error $$e){} define('LATER',1);echo $$a->getArguments()[0][0];")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "failed constant resolution releases partially populated reflection results" {
     let code = compile_php("<?php class A{const Good=[5];const Bad=UNKNOWN;} $$r=new ReflectionClass('A');try{$$r->getConstants();}catch(Error $$e){} try{$$r->getConstant('Good');}catch(Error $$e){} echo $$r->getReflectionConstant('Good')->getValue()[0];")?
     provide { Allocator, LibMath } {

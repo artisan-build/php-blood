@@ -1,0 +1,144 @@
+namespace php_blood
+
+// Metadata follows the declaration's executable body. Keep argument expressions
+// unevaluated: a constant can be defined between getAttributes and getArguments.
+priv fn attribute_record(mut p: Parser, line: u64, name: str, target: str, owner: str, mut error: str) -> Instruction fails { std.Malformed } {
+    let words: Vec<str> = ["attribute", name.clone(), target.clone(), owner.clone(), ""]
+    if callable_placeholder(mut p) {
+        if error.is_empty() { error = "Cannot create Closure as attribute argument" }
+    } else if accept(mut p, "(") {
+        let labels: Vec<str> = []
+        while !accept(mut p, ")") {
+            let label = ""
+            if accept(mut p, "...") {
+                if peek(p) == ")" {
+                    let at = row(p)
+                    emit(mut p, at, ["parse_error", "syntax error, unexpected token \")\""])
+                    p.cursor += 1
+                    break
+                }
+                if error.is_empty() { error = "Cannot use unpacking in attribute argument list" }
+            } else if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
+                label = identifier(mut p)?
+                expect(mut p, ":")?
+                if labels.contains(label) && error.is_empty() { error = "Duplicate named parameter $$$label" }
+                labels.push(label.clone())
+            } else if !labels.is_empty() && error.is_empty() { error = "Cannot use positional argument after named argument" }
+            words.push(move label)
+            words.push(class_initializer(mut p)?)
+            if !accept(mut p, ",") { expect(mut p, ")")?; break }
+        }
+    }
+    Instruction { words: move words, line, target: 0 }
+}
+
+priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind: str, args: Vec<Value>, mut out: Output) -> Value {
+    let scope = if kind == "ReflectionMethod" || kind == "ReflectionFunction" { "ReflectionFunctionAbstract" } else { kind.clone() }
+    if args.len() > 2 {
+        out.fatal = "ArgumentCountError: $scope::getAttributes() expects at most 2 arguments, ${args.len()} given"
+        return .Null
+    }
+    let filter = !args.is_empty() && args[0] != Value.Null
+    let key = ""
+    if filter {
+        let v = declared_value(mut h, args[0], "string", h.strict, mut out)
+        if v == Value.Undefined {
+            out.fatal = "TypeError: $scope::getAttributes(): Argument #1 ($$name) must be of type ?string, ${given_type(h, args[0])} given"
+            return .Null
+        }
+        key = binary_text(v)
+    }
+    let subtype = false
+    if args.len() == 2 {
+        let flags = if args[1] == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: $scope::getAttributes(): Passing null to parameter #2 ($$flags) of type int is deprecated")
+            Value.Int(0)
+        } else { declared_value(mut h, args[1], "int", h.strict, mut out) }
+        if flags == Value.Undefined {
+            out.fatal = "TypeError: $scope::getAttributes(): Argument #2 ($$flags) must be of type int, ${given_type(h, args[1])} given"
+            return .Null
+        }
+        if flags != Value.Int(0) && flags != Value.Int(2) {
+            out.fatal = "ValueError: $scope::getAttributes(): Argument #2 ($$flags) must be a valid attribute filter flag"
+            return .Null
+        }
+        subtype = flags == Value.Int(2) && filter
+        if subtype {
+            let canonical = reflected_name(h, code, key)
+            if canonical.is_empty() { out.fatal = "Error: Class \"$key\" not found"; return .Null }
+            key = move canonical
+        }
+    }
+    let name = binary_text(detail(h, id, 0))
+    let site = h.tables[id].reflected_scope
+    let target = match kind {
+        "ReflectionClass" => { site = class_at(code, name); "1" },
+        "ReflectionParameter" => "32",
+        "ReflectionProperty" => {
+            let owner = binary_text(detail(h, id, 1))
+            site = implementation(code, owner, "__construct")
+            if site >= code.len() || !std.text.eq_ignore_ascii_case(code[site].words[1], "$owner::__construct") { return .Array(allocate(mut h)) }
+            "8"
+        },
+        _ => { out.unsupported = true; return .Null },
+    }
+    if site >= code.len() { out.unsupported = true; return .Null }
+    let dst = allocate(mut h)
+    let end = code[site].target
+    if target != "1" {
+        while end > site+1 {
+            let op = code[end-1].words[0]
+            if op != "promoted" && op != "sensitive" && op != "parameter_lines" && op != "generator" { break }
+            end -= 1
+        }
+    }
+    let start = end
+    while start > site+1 && code[start-1].words[0] == "attribute" { start -= 1 }
+    for i in start..end {
+        let w = code[i].words
+        if w[2] != target || (target != "1" && w[4] != name) { continue }
+        if filter && !std.text.eq_ignore_ascii_case(w[1], key) && !(subtype && related_names(h, code, unalias(h, w[1]), key, false)) { continue }
+        let value = reflector(mut h, "ReflectionAttribute", .Binary(std.bytes.of_str(w[1])), "")
+        if value is .Object(obj) { h.tables[obj].reflected_scope = i }
+        let cell = create(mut h, move value)
+        append_dense(mut h, dst, cell)
+    }
+    .Array(dst)
+}
+
+priv fn attribute_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
+    let at = h.tables[id].reflected_scope
+    let w = code[at].words
+    match method {
+        "getname" => detail(h, id, 0).clone(),
+        "gettarget" => .Int(std.num.parse_i64(w[2]) ?? 0),
+        "isrepeated" => {
+            let start = at
+            while start > 0 && code[start-1].words[0] == "attribute" { start -= 1 }
+            for i in start..code.len() {
+                let other = code[i].words
+                if other[0] != "attribute" { break }
+                if i != at && other[2] == w[2] && other[4] == w[4] && std.text.eq_ignore_ascii_case(other[1], w[1]) { return .Bool(true) }
+            }
+            .Bool(false)
+        },
+        "getarguments" => {
+            let dst = allocate(mut h)
+            let active: Vec<str> = []
+            for i in 0..(w.len()-5)/2 {
+                let key = w[5+2*i]
+                let value = class_default(mut h, code, w[3], w[6+2*i], mut active, mut out)
+                if !out.fatal.is_empty() {
+                    let partial = create(mut h, .Array(dst))
+                    release(mut h, partial)
+                    return .Null
+                }
+                let cell = create(mut h, move value)
+                if key.is_empty() { append_dense(mut h, dst, cell) }
+                else { insert(mut h, dst, .Binary(std.bytes.of_str(key)), cell) }
+            }
+            .Array(dst)
+        },
+        _ => { out.unsupported = true; .Null },
+    }
+}

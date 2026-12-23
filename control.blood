@@ -514,21 +514,26 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     p.context = "${header[1]}()"
     let locations: Vec<str> = ["parameter_lines"]
     let sensitive: Vec<str> = ["sensitive"]
+    let records: Vec<Instruction> = []
     expect(mut p, "(")?
     while !accept(mut p, ")") {
         let param_line = row(p)
         if param_line != line { locations.push("$param_line") }
         let check_override = false
+        let first_attr = records.len()
+        let attr_error = ""
         while accept(mut p, "#[") {
-            let absolute = peek(p) == "\\"
-            let local = identifier(mut p)?
-            let attr = if absolute { local.clone() } else { resolve_name(p.scope, local, "class") }
-            if constructor && std.text.eq_ignore_ascii_case(attr, "Override") { check_override = true }
-            else if std.text.eq_ignore_ascii_case(attr, "SensitiveParameter") { sensitive.push("${p.names.len()}") }
-            else { fail std.Malformed { at: param_line } }
-            if accept(mut p, "(") { expect(mut p, ")")? }
+            loop {
+                let at = row(p)
+                let attr = class_reference(mut p)?
+                if constructor && std.text.eq_ignore_ascii_case(attr, "Override") { check_override = true }
+                else if std.text.eq_ignore_ascii_case(attr, "SensitiveParameter") { sensitive.push("${p.names.len()}") }
+                records.push(attribute_record(mut p, at, attr, "32", owner, mut attr_error)?)
+                if !accept(mut p, ",") || peek(p) == "]" { break }
+            }
             expect(mut p, "]")?
         }
+        if !attr_error.is_empty() { emit(mut p, param_line, ["declaration_error", move attr_error]) }
         let mods = modifiers(mut p, false)?
         let visibility = mods.access.clone()
         if !visibility.is_empty() && !constructor {
@@ -552,6 +557,17 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
             "#new"
         } else { declared_initializer(mut p, false)? }
         let param = p.names[variable(slot)].clone()
+        let limit = records.len()
+        for i in first_attr..limit {
+            records[i].words[4] = param[1..].clone()
+            let lower = std.text.ascii_lower_str(records[i].words[1])
+            if !visibility.is_empty() && lower != "sensitiveparameter" {
+                let property = records[i].clone()
+                property.words[2] = "8"
+                records.push(move property)
+            }
+            if lower == "override" { records[i].words[2] = "" }
+        }
         if fallback == "n" && !hint.is_empty() && hint != "mixed" && !type_members(hint).contains("null") {
             if !visibility.is_empty() {
                 emit(mut p, param_line, ["declaration_error", "Cannot use null as default value for parameter $param of type $hint"])
@@ -683,6 +699,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     }
     link_labels(mut p, start+1)
     check_returns(mut p, start, access == "fn")
+    for record in records { p.code.push(record.clone()) }
     if promotions.len() > 1 { emit(mut p, line, move promotions) }
     if sensitive.len() > 1 { emit(mut p, line, move sensitive) }
     // Parameters on the declaration line form a prefix. Store only the
