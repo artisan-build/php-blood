@@ -323,6 +323,14 @@ PHP 8.5.7 accepts `"\u{D800}"` and emits `ED A0 80`, three bytes that cannot app
 
 `--survey-concat` matched four of 14 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/concat), including doubling a string to 33,554,432 bytes. Two failed on unsupported syntax and one exceeded the two-second limit while growing a string in 2,000 small steps. Six needed other sections and one disagreed with the reference CLI. The doubling test says little about repeated small appends.
 
+## The innermost call initializes the static
+
+In [Zend's recursive test](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/static_variables/static_variables_recursive.phpt), twelve calls start initializing the same static variable. Only the deepest one finishes its initializer without calling the function again. It stores `Done 11`. Each outer initializer returns a different integer, but every call prints `Done 11`.
+
+Kin checks for the cell twice: before evaluating the expression and again before storing the result. A thrown exception leaves no cell, so the next call retries. A successful null result counts as initialized. Trait aliases share instructions but need distinct cells, so named functions use both the method header and declaration address.
+
+`--survey-statics` matched ten of thirteen files. Two require `eval`. The duplicate declaration case uses `EXPECTF` and matched separately against the CLI in both diagnostic modes.
+
 ## Parentheses change the type of −2⁶³
 
 `-2**63` computes a positive power first. It overflows a signed integer, so negation produces a float. `(-2)**63` stays in range all the way to `PHP_INT_MIN`. PHP 8.5.7 reports that these results are equal with `==` and different with `===`. Kin checks each integer multiplication for overflow and switches to floating point only when necessary.

@@ -619,6 +619,16 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 next = ins.target
             }
         }
+        else if op == "clone" {
+            execute(mut h, ins.words, mut out)
+            let result = h.cells[h.vars[variable(ins.words[1])]].value
+            if result is .Object(id) && h.tables[id].closure is .Some(_) {
+                reset_null_initializers(mut h, code, id)
+            }
+        }
+        else if op == "static_guard" {
+            if static_cell(h, ins.target) != 0 { next = ins.target }
+        }
         else if op == "static_local" { static_local(mut h, code, pc, ins.words, mut out) }
         else if op == "invoke" && ins.words[1] == "Closure::getCurrent" && ins.words.len() == 4 {
             if h.vars[27] == 0 { out.fatal = "Error: Current function is not a closure" }
@@ -694,6 +704,16 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 release(mut h, cell)
                 break
             }
+        }
+        else if op == "global_bind" {
+            let slot = ins.target
+            let cell = if h.frames.is_empty() { h.vars[slot] } else { h.frames[0].vars[slot] }
+            if cell == 0 {
+                cell = create(mut h, .Null)
+                if h.frames.is_empty() { h.vars[slot] = cell } else { h.frames[0].vars[slot] = cell }
+            }
+            h.cells[cell].reference = true
+            bind(mut h, .Var(variable(ins.words[2])), cell)
         }
         else if op == "global_read" {
             let cell = if h.frames.is_empty() { h.vars[ins.target] } else { h.frames[0].vars[ins.target] }

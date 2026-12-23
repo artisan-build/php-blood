@@ -21,6 +21,22 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    diagnostics('capture conflicts with a static even in dead code', b'''<?php
+        echo 'unreachable'; $a=1;
+        $f=function()use(&$a){if(false){static $a;}};''', 255)
+    diagnostics('duplicate static in one scope', b'''<?php
+        function f(){static $a=1; static $a=2;}''', 255)
+    compare_source('global alias and static object survive rebinding', b'''<?php
+        function f(){global $a,$b;static $x=new stdClass;$a=$x;$b++;}
+        $b=0; f();$a->n=5;unset($a);f();echo $a->n,$b;''', b'52')
+    compare_source('null completes initialization independently in two fresh closures', b'''<?php
+        function init(){echo 'i';return null;}
+        $f=function(){static $x=init();var_dump($x);};
+        $g=clone $f;$f();$f();$g();$g();$h=clone $g;$h();''', b'iNULL\nNULL\niNULL\nNULL\niNULL\n')
+    compare_source('trait aliases split counters, inherited methods share them', b'''<?php
+        trait T {static function f(){static $n=0;echo ++$n;}}
+        class A {use T {f as g;}} class B extends A {}
+        A::f(); B::f(); A::g(); B::g(); A::f();''', b'12123')
     compare_source('pipe snapshots before resolving the callable', b'''<?php
         function choose(&$v){$v=99;return fn($x)=>$x;}
         $v=1; echo $v |> choose($v), ':', $v;

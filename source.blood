@@ -6,7 +6,7 @@ priv struct Token { text: str, line: u64 }
 priv struct Instruction { words: Vec<str>, line: u64, target: u64 }
 priv struct Parser {
     tokens: Vec<Token>, cursor: u64, names: Vec<str>, code: Vec<Instruction>,
-    temps: u64, loops: Vec<u64>, context: str, anonymous: u64
+    temps: u64, loops: Vec<u64>, context: str, anonymous: u64, static_names: Vec<str>
 }
 
 priv fn lex(source: str, mut errors: Vec<Instruction>) -> Vec<Token> fails { std.Malformed } {
@@ -312,14 +312,39 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         cleanup(mut p, keep, line)
         p.temps = high
         p.code.push(Instruction { words: [move op, "$depth"], line, target: depth })
+    } else if accept(mut p, "global") {
+        loop {
+            let slot = name_of(mut p)?
+            if slot == "this" { fail std.Malformed { at: line } }
+            let name = p.names[variable(slot)].clone()
+            emit(mut p, line, ["global_bind", move name, move slot])
+            if !accept(mut p, ",") { break }
+        }
     } else if peek(p) == "static" && p.tokens[p.cursor+1].text.starts_with("$$") {
         p.cursor += 1
         loop {
             let slot = name_of(mut p)?
             if slot == "this" { fail std.Malformed { at: line } }
-            let initial = if accept(mut p, "=") { class_initializer(mut p)? } else { "n" }
             let name = p.names[variable(slot)].clone()
-            emit(mut p, line, ["static_local", move slot, move initial, move name])
+            if p.static_names.contains(name) { emit(mut p, line, ["declaration_error", "Duplicate declaration of static variable $name"]) }
+            p.static_names.push(name.clone())
+            let words: Vec<str> = ["static_local", move slot, "n", move name]
+            if accept(mut p, "=") {
+                let start = p.cursor
+                let guard = p.code.len()
+                let initial = class_initializer(mut p) ?? ""
+                if !initial.is_empty() && (peek(p) == "," || peek(p) == ";") {
+                    words[2] = move initial
+                } else {
+                    p.cursor = start
+                    while p.code.len() > guard { let _ = p.code.pop() catch { _ => fail std.Malformed { at: line } } }
+                    emit(mut p, line, ["static_guard"])
+                    let value = expression(mut p)?
+                    words.push(move value)
+                    patch_here(mut p, guard)
+                }
+            }
+            emit(mut p, line, move words)
             if !accept(mut p, ",") { break }
         }
     } else if accept(mut p, "return") {
@@ -387,7 +412,7 @@ priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
     let errors: Vec<Instruction> = []
     let tokens = lex(source, mut errors)?
     if !errors.is_empty() { return errors }
-    let p = Parser { tokens: move tokens, cursor: 0, names: [], code: [], temps: 0, loops: [], context: "Standard input code", anonymous: 0 }
+    let p = Parser { tokens: move tokens, cursor: 0, names: [], code: [], temps: 0, loops: [], context: "Standard input code", anonymous: 0, static_names: [] }
     if accept(mut p, "declare") {
         expect(mut p, "(")?
         expect(mut p, "strict_types")?
@@ -402,20 +427,23 @@ priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
             let text = take_token(mut p)?
             emit(mut p, line, ["html", move text])
         } else if accept(mut p, "const") {
-            let line = row(p)
-            let name = identifier(mut p)?
-            expect(mut p, "=")?
-            let value = expression(mut p)?
+            loop {
+                let line = row(p)
+                let name = identifier(mut p)?
+                expect(mut p, "=")?
+                let value = expression(mut p)?
+                emit(mut p, line, ["declare_const", "", move name, move value])
+                cleanup(mut p, 0, line)
+                if !accept(mut p, ",") { break }
+            }
             expect(mut p, ";")?
-            emit(mut p, line, ["declare_const", "", move name, move value])
-            cleanup(mut p, 0, line)
         } else if peek(p) == "function" && p.tokens[p.cursor+1].text != "(" { p.cursor += 1; declaration(mut p, std.u64.MAX, "", false)? }
         else if std.text.eq_ignore_ascii_case(peek(p), "class") || peek(p) == "abstract" || peek(p) == "final" || peek(p) == "trait" || peek(p) == "interface" || peek(p) == "enum" || peek(p) == "readonly" { class_decl(mut p)? }
         else { statement(mut p)? }
     }
     link_calls(mut p)?
     for i in 0..p.code.len() {
-        if p.code[i].words[0] != "global_write" && p.code[i].words[0] != "global_read" { continue }
+        if p.code[i].words[0] != "global_write" && p.code[i].words[0] != "global_read" && p.code[i].words[0] != "global_bind" { continue }
         let name = p.code[i].words[1].clone()
         if !p.names.contains(name) { p.names.push(name.clone()) }
         if p.names.len() > 26 { fail std.Malformed { at: p.code[i].line } }

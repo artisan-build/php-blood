@@ -8,6 +8,11 @@ from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
 pow_array_leak pow_ref
+static_variables/static_variable static_variables/static_variable_func_call static_variables/static_variable_in_private_method
+static_variables/static_variable_in_private_trait_method static_variables/static_variables_destructor
+static_variables/static_variables_global static_variables/static_variables_global_2 static_variables/static_variables_recursive
+static_variables/static_variables_throwing_initializer static_variables/static_variables_traits
+traits/language013
 numeric_literal_separator/numeric_literal_separator_001
 array_addition_not_commutative array_unpack/gh19303 array_unpack/ref1
 array_unpack/unpack_string_keys_compile_time array_unpack_string_keys
@@ -397,6 +402,7 @@ if __name__ == '__main__':
     group.add_argument('--survey-concat', dest='survey', action='store_const', const='concat')
     group.add_argument('--survey-heredoc', dest='survey', action='store_const', const='heredoc_nowdoc')
     group.add_argument('--survey-numbers', dest='survey', action='store_const', const='numeric_literal_separator')
+    group.add_argument('--survey-statics', dest='survey', action='store_const', const='static_variables')
     group.add_argument('--survey-args', dest='survey', action='store_const', const='arg_unpack')
     group.add_argument('--survey-named', dest='survey', action='store_const', const='named_params')
     group.add_argument('--survey-anon', dest='survey', action='store_const', const='anon')
