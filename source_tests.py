@@ -239,7 +239,7 @@ traits/gh16198_2 traits/methods_001 traits/methods_003
 magic_methods/bug24635 magic_methods/bug36006 magic_methods/bug36759 magic_methods/bug37707
 magic_methods/bug52879 magic_methods/bug53826 magic_methods/bug61782 magic_methods/bug69025
 magic_methods/bug74862 magic_methods/bug74862_2 magic_methods/bug75420.3 magic_methods/bug75420.6
-magic_methods/bug75420.8 magic_methods/magic_get_destroy_object
+magic_methods/bug75420.8 magic_methods/magic_get_destroy_object magic_methods/magic_methods_001
 magic_methods/bug26166 magic_methods/bug29368 magic_methods/bug29368_1 magic_methods/bug29368_3
 magic_methods/bug38234 magic_methods/bug43175 traits/flattening001 traits/gh14009_001 traits/gh14009_004
 exceptions/bug26698 exceptions/bug30161 exceptions/bug30707 exceptions/bug33802 exceptions/bug47771
