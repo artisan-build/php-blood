@@ -775,8 +775,57 @@ priv fn omitted_operand(h: Heap, code: Vec<Instruction>, index: u64) -> bool {
     false
 }
 
-priv fn interpret(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> bool needs { LibMath } {
+priv fn register_scope(mut h: Heap, ins: Instruction) {
+    let properties: Vec<str> = []
+    for i in field_slots(ins.words) {
+        if ins.words[i+1] != "private" { properties.push(ins.words[i].clone()) }
+    }
+    h.classes.push(ClassScope { name: ins.words[1].clone(), parent: ins.words[2].clone(), properties: move properties })
+}
+
+// Lookups scan instruction headers, including methods independently of classes.
+// Park the opcodes on the guard so dormant definitions keep their jump offsets.
+priv fn hide_declaration(mut code: Vec<Instruction>, guard: u64) {
+    let end = code[guard].target
+    for i in guard+1..end {
+        let op = std.mem.take(mut code[i].words[0])
+        code[guard].words.push(move op)
+    }
+}
+
+priv fn check_class_name(h: Heap, code: Vec<Instruction>, at: u64, conditional: bool, mut out: Output) {
+    let name = unalias(h, code[at].words[1])
+    let prev = class_at(code, name)
+    out.line = code[at].line
+    if prev < code.len() && (conditional || prev != at) {
+        let kind = code[prev].words[3]
+        let label = if kind == "final" || kind == "abstract" { "class" } else { kind.clone() }
+        out.fatal = "Fatal error: Cannot redeclare $label ${code[prev].words[1]} (previously declared in Standard input code:${code[prev].line})"
+        return
+    }
+    let builtin = internal_type(name)
+    if !builtin.is_empty() { out.fatal = "Fatal error: Cannot redeclare ${class_kind([], builtin)} $builtin" }
+}
+
+priv fn declare_class(mut h: Heap, mut code: Vec<Instruction>, guard: u64, mut out: Output) {
+    let at = guard+1
+    check_class_name(h, code, at, true, mut out)
+    if !out.fatal.is_empty() { return }
+    let end = code[guard].target
+    for i in at..end {
+        let op = std.mem.take(mut code[guard].words[i-guard])
+        code[i].words[0] = move op
+    }
+    code[guard].words.truncate(1)
+    validate_class(mut h, code, at, mut out)
+    if !out.fatal.is_empty() || out.unsupported { hide_declaration(mut code, guard); return }
+    register_scope(mut h, code[at])
+}
+
+priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> bool needs { LibMath } {
     // PHP emits compile-time diagnostics even in branches that never run.
+    let guards: Vec<u64> = []
+    let hidden_until: u64 = 0
     for index in 0..code.len() {
         let ins = code[index]
         if ins.words[0] == "halt_offset" {
@@ -784,13 +833,8 @@ priv fn interpret(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> bool 
             h.constants.push(Constant { name: "__COMPILER_HALT_OFFSET__", cell, warning: [] })
         }
         if ins.words[0] == "function" { h.functions.push(index) }
-        if ins.words[0] == "class" {
-            let properties: Vec<str> = []
-            for i in field_slots(ins.words) {
-                if ins.words[i+1] != "private" { properties.push(ins.words[i].clone()) }
-            }
-            h.classes.push(ClassScope { name: ins.words[1].clone(), parent: ins.words[2].clone(), properties: move properties })
-        }
+        if ins.words[0] == "conditional_class" { guards.push(index); hidden_until = ins.target }
+        if ins.words[0] == "class" && index >= hidden_until { register_scope(mut h, ins) }
         if ins.words[0] == "compile_warning" { out.line = ins.line; diagnose(mut out, ins.words[1].clone()) }
         if ins.words[0] == "parse_error" {
             out.parser_error = true
@@ -839,12 +883,13 @@ priv fn interpret(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> bool 
             diagnose(mut out, "Deprecated: Non-canonical cast (${ins.words[4]}) is deprecated, use the (${ins.words[3]}) cast instead")
         }
     }
+    for guard in guards { hide_declaration(mut code, guard) }
     let strict = !code.is_empty() && code[0].words[0] == "strict"
     h.strict = strict
-    execute_code(mut h, code, if strict { 1 } else { 0 }, mut out)
+    execute_code(mut h, mut code, if strict { 1 } else { 0 }, mut out)
 }
 
-priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: Output) -> bool needs { LibMath } {
+priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut out: Output) -> bool needs { LibMath } {
     let strict = h.strict
     let pc = start
     let steps: u64 = 0
@@ -878,7 +923,12 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         if steps > 100000 { return false }
         let next = pc+1
         if op == "yield" || op == "relay" { next = pause_generator(mut h, code, pc, mut out) }
-        else if op == "class" { validate_class(mut h, code, pc, mut out); next = ins.target }
+        else if op == "conditional_class" { next = ins.target; declare_class(mut h, mut code, pc, mut out) }
+        else if op == "class" {
+            check_class_name(h, code, pc, false, mut out)
+            if out.fatal.is_empty() { validate_class(mut h, code, pc, mut out) }
+            next = ins.target
+        }
         else if op == "lookup_const" {
             let value = read_global_constant(mut h, code, ins.words[2].split("|"), mut out)
             if out.fatal.is_empty() { write_slot(mut h, ins.words[1], move value, mut out) }

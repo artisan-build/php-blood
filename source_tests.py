@@ -213,9 +213,9 @@ inheritance/bug41961 inheritance/bug43703 inheritance/bug61761 inheritance/bug62
 inheritance/bug63816 inheritance/bug80126 inheritance/bug80126_2
 traits/abstract_method_2 traits/abstract_method_4 traits/abstract_method_7 traits/abstract_method_8
 traits/bug55137 traits/bug60217a traits/bug60536_004 traits/bug60536_005 traits/bug64070
-traits/bug65419 traits/bug65576a traits/bug65576b traits/bug76773 traits/bug77966
+traits/bug65419 traits/bug65576a traits/bug65576b traits/bug69174 traits/bug76773 traits/bug77966
 traits/bug78787 traits/bug80055 traits/gh14009_003 traits/gh14009_005 traits/gh14480
-traits/gh15753 traits/gh18295 traits/interface_001 traits/language020 traits/property006
+traits/gh15753 traits/gh17959 traits/gh18295 traits/interface_001 traits/language020 traits/property006
 traits/property007 traits/property008 traits/property009 traits/trait_constant_001
 traits/trait_constant_002 traits/trait_exists_001 traits/trait_exists_003
 traits/get_declared_traits_004
