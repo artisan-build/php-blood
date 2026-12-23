@@ -140,28 +140,9 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     }
     if accept(mut p, "$$GLOBALS") {
         expect(mut p, "[")?
-        let key = scalar(mut p)?
-        let .Binary(bytes) = literal(key) else { fail std.Malformed { at: line } }
-        let name = std.text.from_utf8_slice(bytes) ?? ""
+        let key = expression(mut p)?
         expect(mut p, "]")?
-        if accept(mut p, "=") {
-            let src = assignment_expr(mut p)?
-            emit(mut p, line, ["global_write", "$$$name", src.clone()])
-            return src
-        }
-        let dst = temporary(mut p)
-        if peek(p) == "??" || peek(p) == "??=" {
-            emit(mut p, line, ["global_read", "$$$name", dst.clone(), "quiet"])
-            if accept(mut p, "??=") {
-                let end = p.code.len()
-                emit(mut p, line, ["not_null", dst.clone()])
-                let rhs = assignment_expr(mut p)?
-                emit(mut p, line, ["copy", dst.clone(), move rhs])
-                emit(mut p, line, ["global_write", "$$$name", dst.clone()])
-                patch_here(mut p, end)
-            }
-        } else { emit(mut p, line, ["global_read", "$$$name", dst.clone()]) }
-        return members(mut p, move dst)?
+        return symbol_expr(mut p, line, move key, true)?
     }
     if peek(p) == "fn" || peek(p) == "function" || (peek(p) == "static" && p.tokens[p.cursor+1].text != "::") {
         let unbound = accept(mut p, "static")
@@ -196,6 +177,10 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let op = take_token(mut p)?
         let path = path_of(mut p)?
         return increment(mut p, line, path, op, false)
+    }
+    if peek(p) == "$$" {
+        let key = symbol_key(mut p, line, false)?
+        return symbol_expr(mut p, line, move key, false)?
     }
     if is_variable(p) {
         let name = peek(p).to_owned()
@@ -250,6 +235,20 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     if peek(p) == "isset" || peek(p) == "empty" {
         let empty = take_token(mut p)? == "empty"
         expect(mut p, "(")?
+        if accept(mut p, "$$GLOBALS") {
+            expect(mut p, "[")?
+            let key = expression(mut p)?
+            expect(mut p, "]")?
+            expect(mut p, ")")?
+            emit_symbol(mut p, line, if empty { "empty" } else { "isset" }, move key, dst.clone(), true)
+            return dst
+        }
+        if peek(p) == "$$" {
+            let key = symbol_key(mut p, line, true)?
+            expect(mut p, ")")?
+            emit_symbol(mut p, line, if empty { "empty" } else { "isset" }, move key, dst.clone(), false)
+            return dst
+        }
         let path = path_of(mut p)?
         expect(mut p, ")")?
         // __isset can replace both the receiver and the property name before __get.

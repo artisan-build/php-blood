@@ -741,6 +741,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         else if op == "jump" { next = transfer(mut h, code, .Jump(ins.target), "", mut out) }
         else if op == "switch" || op == "compile_warning" {}
         else if op == "try" { push_region(mut h, code, pc, out.suppression) }
+        else if op == "symbol" { symbol_op(mut h, ins.words, ins.target, mut out) }
         else if op == "check_var" {
             if h.vars[variable(ins.words[1])] == 0 {
                 let by_ref = next < code.len() && (code[next].words[0] == "ref" ||
@@ -775,19 +776,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 write_slot(mut h, ins.words[1], .Binary(std.bytes.of_str(name)), mut out)
             }
         }
-        else if op == "global_unset" {
-            let key = read_value(h, ins.words[1], mut out)
-            if !(key is .Binary(_)) { out.unsupported = true; return false }
-            let name = "$$${binary_text(key)}"
-            for i in 2..ins.words.len() {
-                if ins.words[i] != name { continue }
-                let slot = i-2
-                let cell = if h.frames.is_empty() { h.vars[slot] } else { h.frames[0].vars[slot] }
-                if h.frames.is_empty() { h.vars[slot] = 0 } else { h.frames[0].vars[slot] = 0 }
-                release(mut h, cell)
-                break
-            }
-        }
+        else if op == "global_symbol" { symbol_op(mut h, ins.words, ins.words.len(), mut out) }
         else if op == "global_bind" {
             let slot = ins.target
             let cell = if h.frames.is_empty() { h.vars[slot] } else { h.frames[0].vars[slot] }
@@ -797,22 +786,6 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             }
             h.cells[cell].reference = true
             bind(mut h, .Var(variable(ins.words[2])), cell)
-        }
-        else if op == "global_read" {
-            let cell = if h.frames.is_empty() { h.vars[ins.target] } else { h.frames[0].vars[ins.target] }
-            if cell == 0 && ins.words.len() == 3 { diagnose(mut out, "Warning: Undefined global variable ${ins.words[1]}") }
-            let value = if cell == 0 { Value.Null } else { h.cells[cell].value.clone() }
-            write_slot(mut h, ins.words[2], move value, mut out)
-        }
-        else if op == "global_write" {
-            let value = read_value(h, ins.words[2], mut out)
-            let slot = ins.target
-            let cell = if h.frames.is_empty() { h.vars[slot] } else { h.frames[0].vars[slot] }
-            if cell != 0 { assign(mut h, cell, move value) }
-            else {
-                let root = create(mut h, move value)
-                if h.frames.is_empty() { h.vars[slot] = root } else { h.frames[0].vars[slot] = root }
-            }
         }
         else if (op == "dump" || op == "print_r") && !ins.words[1].contains("/") {
             let v = read_value(h, ins.words[1], mut out)

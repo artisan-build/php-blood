@@ -210,7 +210,7 @@ priv fn assignment(mut p: Parser) fails { std.Malformed } {
 
 priv fn statement_operand(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
-    if !is_variable(p) || peek(p) == "$$GLOBALS" || p.tokens[p.cursor+1].text == "?->" {
+    if !is_variable(p) || peek(p) == "$$" || peek(p) == "$$GLOBALS" || p.tokens[p.cursor+1].text == "?->" {
         return assignment_expr(mut p)?
     }
     let dst = path_of(mut p)?
@@ -326,10 +326,15 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         p.code.push(Instruction { words: [move op, "$depth"], line, target: depth })
     } else if accept(mut p, "global") {
         loop {
-            let slot = name_of(mut p)?
-            if slot == "this" { fail std.Malformed { at: line } }
-            let name = p.names[variable(slot)].clone()
-            emit(mut p, line, ["global_bind", move name, move slot])
+            if peek(p) == "$$" {
+                let key = symbol_key(mut p, line, false)?
+                emit_symbol(mut p, line, "global", move key, "", false)
+            } else {
+                let slot = name_of(mut p)?
+                if slot == "this" { fail std.Malformed { at: line } }
+                let name = p.names[variable(slot)].clone()
+                emit(mut p, line, ["global_bind", move name, move slot])
+            }
             if !accept(mut p, ",") { break }
         }
     } else if peek(p) == "static" && p.tokens[p.cursor+1].text.starts_with("$$") {
@@ -369,7 +374,10 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
                 expect(mut p, "[")?
                 let key = expression(mut p)?
                 expect(mut p, "]")?
-                emit(mut p, line, ["global_unset", move key])
+                emit_symbol(mut p, line, "unset", move key, "", true)
+            } else if peek(p) == "$$" {
+                let key = symbol_key(mut p, line, false)?
+                emit_symbol(mut p, line, "unset", move key, "", false)
             } else {
                 let dst = path_of(mut p)?
                 emit(mut p, line, ["unset", move dst])
@@ -486,14 +494,15 @@ priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
     }
     link_calls(mut p)?
     for i in 0..p.code.len() {
-        if p.code[i].words[0] != "global_write" && p.code[i].words[0] != "global_read" && p.code[i].words[0] != "global_bind" { continue }
+        if p.code[i].words[0] != "global_bind" { continue }
         let name = p.code[i].words[1].clone()
         if !p.names.contains(name) { p.names.push(name.clone()) }
         if p.names.len() > 26 { fail std.Malformed { at: p.code[i].line } }
         for j in 0..p.names.len() { if p.names[j] == name { p.code[i].target = j; break } }
     }
+    link_symbols(mut p, 0)
     for i in 0..p.code.len() {
-        if p.code[i].words[0] == "global_unset" {
+        if p.code[i].words[0] == "global_symbol" || (p.code[i].words[0] == "symbol" && p.code[i].words[1] == "global") {
             for name in p.names { p.code[i].words.push(name.clone()) }
         }
     }

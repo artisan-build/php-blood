@@ -274,6 +274,9 @@ if __name__ == '__main__':
     compare_source('array comparison skips deleted keys', b'''<?php
         $x=[1,2,3]; unset($x[1]); $y=[2=>'3', 0=>1]; var_dump($x==$y, $x===$y, $x<=>$y);''')
     compare_source('concatenation precedence', b"<?php var_dump('a' . 1+2, '2' . 3 == 23);")
+    diagnostics('a quiet target can have a noisy name', b'''<?php
+        var_dump(isset($$missing),empty($$missing),$$missing ?? 1);
+        $n='x'; var_dump($$n,$GLOBALS[$n]);''')
     diagnostics('weak reference and return', b'''<?php
         function f(int &$i, float $j, bool $b): string {var_dump($i,$j,$b); return $i+$j;}
         $x='2.5'; var_dump(f($x,'3','0'),$x);''')
