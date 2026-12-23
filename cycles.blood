@@ -26,6 +26,7 @@ priv fn reachable_tables(h: Heap) -> Vec<bool> {
     for c in h.cells { roots.push(c.owners) }
     for t in h.tables {
         live.push(false)
+        if t.lazy != 0 { roots[t.lazy] -= 1 }
         if t.reflected_object != 0 { roots[t.reflected_object] -= 1 }
         for e in t.entries { if e.cell != 0 { roots[e.cell] -= 1 } }
         if t.generator != 0 && t.owners != 0 {
@@ -37,6 +38,7 @@ priv fn reachable_tables(h: Heap) -> Vec<bool> {
     // Follow whichever edge arrives second, even across chains of maps.
     while !queue.is_empty() {
         let id = queue.pop() ?? std.u64.MAX
+        mark_cell(h, h.tables[id].lazy, mut live, mut queue)
         mark_cell(h, h.tables[id].reflected_object, mut live, mut queue)
         let tag = h.tables[id].generator
         if tag != 0 {
@@ -84,6 +86,7 @@ priv fn collect_cycles(mut h: Heap, deferred: u64) -> Option<i64> {
     for id in dead { h.tables[id].owners += 1 }
     for id in dead { if !h.tables[id].weak_maps.is_empty() { expire_key(mut h, id) } }
     for id in dead {
+        clear_lazy(mut h, id)
         let reflected = h.tables[id].reflected_object
         h.tables[id].reflected_object = 0
         release(mut h, reflected)

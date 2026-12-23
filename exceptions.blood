@@ -322,6 +322,7 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
         }
         if h.frames.is_empty() { break }
         let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
+        if frame.resume is .Lazy { root, backup } { rollback_lazy(mut h, root, backup) }
         if frame.resume is .Json { dst: _, inputs: _, state } && !json_throws(state.flags) {
             h.json_error = state.error
         }
@@ -378,7 +379,8 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
             out.exceptions[index].root = 0
             let root = h.raised
             h.raised = 0
-            let pc = callback_frame(mut h, code, code.len(), callback, .Handled { index, root: callback }, [move thrown], mut out)
+            let cell = h.callbacks[callback-1]
+            let pc = callback_frame(mut h, code, code.len(), cell, .Handled { index, root: callback }, [move thrown], mut out)
             release(mut h, root)
             return pc
         }

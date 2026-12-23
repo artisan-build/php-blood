@@ -1,0 +1,145 @@
+namespace php_blood
+
+priv fn dormant(t: Table) -> bool { t.lazy != 0 && !t.initializing }
+
+priv fn clear_lazy(mut h: Heap, id: u64) {
+    let cell = h.tables[id].lazy
+    h.tables[id].lazy = 0
+    release(mut h, cell)
+}
+
+priv fn real_instance(h: Heap, id: u64) -> u64 {
+    if h.tables[id].proxy && h.cells[h.tables[id].reflected_object].value is .Object(real) { return real }
+    id
+}
+
+priv fn lazy_method(method: str) -> str {
+    match method {
+        "newlazyghost" => "newLazyGhost", "newlazyproxy" => "newLazyProxy",
+        "getlazyinitializer" => "getLazyInitializer", "isuninitializedlazyobject" => "isUninitializedLazyObject",
+        "marklazyobjectasinitialized" => "markLazyObjectAsInitialized", "initializelazyobject" => "initializeLazyObject",
+        _ => "",
+    }
+}
+
+priv fn lazy_query(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, args: Vec<Value>, mut out: Output) -> Value {
+    let call = "ReflectionClass::$label()"
+    if label.starts_with("new") {
+        if args.is_empty() { out.fatal = "ArgumentCountError: $call expects at least 1 argument, 0 given"; return .Null }
+        if args.len() > 2 { out.fatal = "ArgumentCountError: $call expects at most 2 arguments, ${args.len()} given"; return .Null }
+        let proxy = label == "newLazyProxy"
+        if !callable_value(h, code, args[0]) {
+            let arg = if proxy { "factory" } else { "initializer" }
+            out.fatal = "TypeError: $call: Argument #1 ($$$arg) must be a valid callback, ${callback_reason(h, args[0])}"
+            return .Null
+        }
+        if args.len() == 2 && args[1] != Value.Int(0) {
+            if args[1] == Value.Int(1) { out.unsupported = true }
+            else { out.fatal = "ReflectionException: $call: Argument #2 ($$options) contains invalid flags" }
+            return .Null
+        }
+        if !internal_type(owner).is_empty() && owner != "stdClass" {
+            out.fatal = "Error: Cannot make instance of internal class lazy: $owner is internal"
+            return .Null
+        }
+        let value = instantiate(mut h, code, owner, mut out)
+        if value is .Object(id) && out.fatal.is_empty() && h.raised == 0 {
+            let stored = for field in h.tables[id].fields { if !field.hooks.virtual { break true } } else { false }
+            if stored {
+                let cell = create(mut h, args[0].clone())
+                h.tables[id].lazy = cell
+                h.tables[id].proxy = proxy
+            } else { constructed(mut h, code, id) }
+        }
+        return move value
+    }
+    if args.len() != 1 { out.fatal = "ArgumentCountError: $call expects exactly 1 argument, ${args.len()} given"; return .Null }
+    let .Object(id) = args[0] else {
+        out.fatal = "TypeError: $call: Argument #1 ($$object) must be of type $owner, ${given_type(h, args[0])} given"
+        return .Null
+    }
+    if !inherits(h.tables[id], owner) {
+        out.fatal = "TypeError: $call: Argument #1 ($$object) must be of type $owner, ${given_type(h, args[0])} given"
+        return .Null
+    }
+    let pending = dormant(h.tables[id])
+    if label == "isUninitializedLazyObject" { return .Bool(pending) }
+    if label == "getLazyInitializer" { return if pending { h.cells[h.tables[id].lazy].value.clone() } else { .Null } }
+    if pending {
+        if label != "markLazyObjectAsInitialized" { out.unsupported = true; return .Null }
+        clear_lazy(mut h, id)
+        h.tables[id].proxy = false
+        constructed(mut h, code, id)
+    }
+    .Object(real_instance(h, id))
+}
+
+priv fn explicit_lazy(h: Heap, w: Vec<str>) -> bool {
+    if w.len() != 5 || !std.text.eq_ignore_ascii_case(w[1], "initializeLazyObject") { return false }
+    let .Object(r) = h.cells[h.vars[variable(w[3])]].value else { return false }
+    let kind = h.tables[r].lineage[0]
+    if kind != "ReflectionClass" && kind != "ReflectionObject" { return false }
+    let .Object(id) = h.cells[h.vars[variable(w[4])]].value else { return false }
+    dormant(h.tables[id]) && inherits(h.tables[id], binary_text(detail(h, r, 0)))
+}
+
+// The callback sees ordinary defaults. A throw discards its property writes,
+// but leaves external side effects and the original initializer intact.
+priv fn start_lazy(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) -> u64 {
+    let callback = h.tables[id].lazy
+    let root = create(mut h, .Object(id))
+    let copy = duplicate(mut h, id)
+    let backup = create(mut h, .Array(copy))
+    h.tables[id].initializing = true
+    let next = callback_frame(mut h, code, pc, callback, .Lazy { root, backup }, [.Object(id)], mut out)
+    if next == pc { rollback_lazy(mut h, root, backup) }
+    next
+}
+
+priv fn rollback_lazy(mut h: Heap, root: u64, backup: u64) {
+    let .Object(id) = h.cells[root].value else { assert false; return }
+    let .Array(copy) = h.cells[backup].value else { assert false; return }
+    for i in 0..h.tables[id].entries.len() {
+        let cell = h.tables[id].entries[i].cell
+        detach_source(mut h, cell, id, i)
+        release(mut h, cell)
+    }
+    let entries = std.mem.take(mut h.tables[copy].entries)
+    while h.tables[id].fields.len() > entries.len() { let _ = h.tables[id].fields.pop() catch { std.NotFound => { assert false; return } } }
+    for i in 0..entries.len() {
+        if !h.tables[id].fields[i].hint.is_empty() {
+            h.cells[entries[i].cell].sources.push(SourceProperty { table: id, index: i })
+        }
+    }
+    h.tables[id].entries = move entries
+    h.tables[id].initializing = false
+    release(mut h, backup)
+    release(mut h, root)
+}
+
+priv fn finish_lazy(mut h: Heap, code: Vec<Instruction>, root: u64, backup: u64, result: u64, mut out: Output) {
+    let .Object(id) = h.cells[root].value else { assert false; return }
+    let owner = h.tables[id].lineage[0].clone()
+    let value = h.cells[result].value.clone()
+    if h.tables[id].proxy {
+        if value is .Object(real) {
+            let class = h.tables[real].lineage[0].clone()
+            if real == id || h.tables[real].lazy != 0 || h.tables[real].proxy { out.fatal = "Error: Lazy proxy factory must return a non-lazy object" }
+            else if class != owner && (!inherits(h.tables[id], class) || h.tables[id].fields.len() != h.tables[real].fields.len() ||
+                implementation(code, owner, "__destruct") != implementation(code, class, "__destruct") ||
+                implementation(code, owner, "__clone") != implementation(code, class, "__clone")) {
+                out.fatal = "TypeError: The real instance class $class is not compatible with the proxy class $owner. The proxy must be a instance of the same class as the real instance, or a sub-class with no additional properties, and no overrides of the __destructor or __clone methods."
+            }
+            else {
+                let cell = create(mut h, value.clone())
+                h.tables[id].reflected_object = cell
+            }
+        } else { out.fatal = "TypeError: Lazy proxy factory must return an instance of a class compatible with $owner, ${given_type(h, value)} returned" }
+    } else if value != Value.Null { out.fatal = "TypeError: Lazy object initializer must return NULL or no value" }
+    else { constructed(mut h, code, id) }
+    if !out.fatal.is_empty() || out.unsupported { rollback_lazy(mut h, root, backup); return }
+    h.tables[id].initializing = false
+    clear_lazy(mut h, id)
+    release(mut h, backup)
+    release(mut h, root)
+}

@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,293 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,337 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,359 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 20 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 934 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, seven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Literal tests](source_tests.py) compare 1,367 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 20 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 970 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, seven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
@@ -206,7 +206,7 @@ PHP
 
 The first two calls return `8` and `10` because `$a` and `$b` share the same object. The clone starts with its own copy of `3`, so its call returns `8`. Nested objects and active references can still be shared after a shallow clone.
 
-PHP 8.5's [`clone($obj, $updates)`](clone.blood) runs `__clone` before applying the updates in array order. A nonempty list lets each readonly property accept one more write, subject to setter visibility. In PHP 8.5.7 an untouched property keeps that allowance even after the call returns. An empty list does not grant it. Kin supports direct calls, including named arguments, but not cloning via a first-class callable or reflection-created lazy objects.
+PHP 8.5's [`clone($obj, $updates)`](clone.blood) runs `__clone` before applying the updates in array order. A nonempty list lets each readonly property accept one more write, subject to setter visibility. In PHP 8.5.7 an untouched property keeps that allowance even after the call returns. An empty list does not grant it. Kin supports direct calls, including named arguments, but not cloning via a first-class callable. Cloning a lazy proxy initializes it and clones its real instance. The clone hook runs once on that new instance.
 
 ## Where this stops
 
@@ -265,6 +265,8 @@ At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__
 Kin checks 195 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
 
 [`ReflectionClass`](reflection.blood) accepts an object or a class name. `ReflectionObject` keeps the instance alive and sees dynamic fields added or removed after construction. Calling its constructor again replaces the inspected instance. `Error` and `Exception` both store the source line, but only `Exception` declares a default for it. Queries cover canonical names, namespaces, parents, modifiers, instantiability, cloning, instance and subclass checks, interfaces and direct trait imports and aliases. `newInstance()` and `newInstanceArgs()` call public user constructors, including inherited ones. The array form preserves named arguments and references. `newInstanceWithoutConstructor()` skips even private constructors on user classes. Promoted parameter defaults stay unapplied, but destructors still run. Autoloading and most internal constructors remain outside this slice.
+
+[`newLazyGhost()` and `newLazyProxy()`](lazy.blood) defer user callbacks until code touches stored properties, clones the object or calls `initializeLazyObject()`. A ghost keeps its identity; a proxy forwards property reads and writes to a separate object. A throwing ghost initializer can retry with fresh defaults. `markLazyObjectAsInitialized()` skips the callback entirely. A class with no stored fields never becomes lazy. `var_dump()` alone does not wake an object, but reading a field inside `__debugInfo()` can. Resets, per-property exceptions, failed proxy writes, serialization and indirect triggers remain incomplete.
 
 Computed calls like `$p->$method()` and callbacks like `$p->getName(...)` use the same reflector queries as literal calls. Only the latter creates a visible closure. `get_class_methods()` lists PHP 8.5.7 methods on reflector classes, including methods Kin cannot yet execute. Dynamic `invokeArgs()` and builtin parameter signatures remain unsupported.
 

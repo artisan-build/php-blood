@@ -286,6 +286,9 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let op = w[0]
     let parts = w[1].split("/.")
     let direct = parts.len() == 2 && !parts[1].contains("/")
+    if op != "fetch" && (!direct || op == "ref") && parts.len() > 1 && !parts[0].contains("/") && h.cells[h.vars[variable(parts[0])]].value is .Object(obj) && dormant(h.tables[obj]) {
+        return start_lazy(mut h, code, pc, obj, mut out)
+    }
     if op == "isset" && !direct {
         let valid = is_set(h, w[1], mut out)
         write_slot(mut h, w[2], .Bool(valid), mut out)
@@ -311,7 +314,7 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let field = if op == "fetch" { w[3].clone() } else { parts[1].clone() }
     let name = property_name(h, field, mut out)
     let obj = read_value(h, parts[0], mut out)
-    let .Object(id) = obj else {
+    let .Object(wrapper) = obj else {
         if op == "isset" { write_slot(mut h, w[2], .Bool(false), mut out) }
         else if op == "fetch" {
             diagnose(mut out, "Warning: Attempt to read property \"$name\" on ${given_type(h, obj)}")
@@ -320,6 +323,8 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         else { out.unsupported = true }
         return pc+1
     }
+    let id = real_instance(h, wrapper)
+    if id != wrapper { obj = .Object(id) }
     let owner = h.tables[id].lineage[0].clone()
     if owner == "__PHP_Incomplete_Class" {
         if op == "fetch" || op == "isset" {
@@ -340,7 +345,7 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         if hooks.read != 0 || hooks.write != 0 {
             if op == "unset" { out.fatal = "Error: Cannot unset hooked property $owner::$$$name"; return pc+1 }
             let target = if op == "copy" { hooks.write } else { hooks.read }
-            if target != 0 && !in_hook(h, id, index) {
+            if target != 0 && !in_hook(h, id, index) && !in_hook(h, wrapper, index) {
                 let args: Vec<Value> = []
                 if op == "copy" {
                     if !allow_write(h, id, index, .Assign, mut out) { return pc+1 }
@@ -372,6 +377,8 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
             return hook_frame(mut h, code, pc, target, obj, owner, .Property { guard: move key, check: move check, indirect: .None }, move args, mut out)
         }
     }
+    // Magic methods and virtual hooks can answer without touching storage.
+    if !inaccessible && dormant(h.tables[id]) { return start_lazy(mut h, code, pc, id, mut out) }
     if op == "copy" && !missing && !inaccessible && !h.strict && !w[2].contains("/") && h.tables[id].fields[index].hint.contains("string") {
         let members = type_members(h.tables[id].fields[index].hint)
         let v = read_value(h, w[2], mut out)

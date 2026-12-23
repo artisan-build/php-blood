@@ -221,6 +221,13 @@ priv fn clone_object(mut h: Heap, src: u64) -> Value {
     h.tables[id].materialized = h.tables[src].materialized
     h.tables[id].lineage = move lineage
     h.tables[id].handle = number
+    let real = real_instance(h, src)
+    if real != src {
+        let copy = clone_object(mut h, real)
+        let cell = create(mut h, move copy)
+        h.tables[id].proxy = true
+        h.tables[id].reflected_object = cell
+    }
     for i in 0..h.tables[src].entries.len() {
         if h.tables[src].entries[i].cell == 0 { continue }
         let field = h.tables[src].fields[i].clone()
@@ -304,6 +311,8 @@ priv fn property_read(h: Heap, id: u64, name: str, mut out: Output) -> u64 {
 }
 
 priv fn property_write(mut h: Heap, id: u64, name: str, mode: WriteMode, mut out: Output) -> Option<Place> {
+    let real = real_instance(h, id)
+    if real != id { return property_write(mut h, real, name, mode, mut out) }
     let reflector_type = h.tables[id].lineage[0]
     if reflector_kind(reflector_type) && (name == "name" || (reflector_has_class(reflector_type) && name == "class")) {
         if mode == WriteMode.Remove { out.unsupported = true }

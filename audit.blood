@@ -27,6 +27,7 @@ priv fn recount(h: Heap, mut refs: Vec<u64>, mut arrays: Vec<u64>) {
         if gen.result != 0 { refs[gen.result] += 1 }
     }
     for frame in h.frames {
+        if frame.resume is .Lazy { root, backup } { refs[root] += 1; refs[backup] += 1 }
         if frame.resume is .Generator(root) { refs[root] += 1 }
         if frame.resume is .Destructor(root) && root != 0 { refs[root] += 1 }
         if frame.resume is .StringWrite { root, index: _ } { refs[root] += 1 }
@@ -34,6 +35,7 @@ priv fn recount(h: Heap, mut refs: Vec<u64>, mut arrays: Vec<u64>) {
     }
     for t in h.tables {
         if t.owners == 0 { assert t.entries.is_empty() }
+        if t.lazy != 0 { refs[t.lazy] += 1 }
         if t.reflected_object != 0 { refs[t.reflected_object] += 1 }
         for e in t.entries { if e.cell != 0 { refs[e.cell] += 1 } }
     }
