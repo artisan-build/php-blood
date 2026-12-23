@@ -170,6 +170,15 @@ priv fn destination(mut h: Heap, path: str, mode: WriteMode, mut out: Output) ->
     .Some(p)
 }
 
+priv fn missing_array_key(key: Value, mut out: Output) {
+    let name = match key {
+        .Int(n) => "$n",
+        .Binary(b) => { let text = std.text.from_utf8_slice(b) ?? ""; "\"$text\"" },
+        _ => "",
+    }
+    diagnose(mut out, "Warning: Undefined array key $name")
+}
+
 priv fn read_value(h: Heap, path: str, mut out: Output) -> Value {
     let parts = path.split("/")
     let c = h.vars[variable(parts[0])]
@@ -206,12 +215,7 @@ priv fn read_value(h: Heap, path: str, mut out: Output) -> Value {
         }
         let pos = position(h.tables[id], key)
         if pos == h.tables[id].entries.len() {
-            let name = match key {
-                .Int(n) => "$n",
-                .Binary(b) => { let text = std.text.from_utf8_slice(b) ?? ""; "\"$text\"" },
-                _ => "",
-            }
-            diagnose(mut out, "Warning: Undefined array key $name")
+            missing_array_key(key, mut out)
             return .Null
         }
         c = h.tables[id].entries[pos].cell

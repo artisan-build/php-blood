@@ -2,14 +2,20 @@ namespace php_blood
 
 // Store the array as a private field so references and object destruction
 // use the usual heap ownership rules. The iterator owns a separate cursor.
-priv fn array_iterator(mut h: Heap) -> Value {
+priv fn spl_array(name: str) -> bool {
+    std.text.eq_ignore_ascii_case(name, "ArrayIterator") || std.text.eq_ignore_ascii_case(name, "ArrayObject")
+}
+
+priv fn array_iterator(mut h: Heap, aggregate: bool) -> Value {
     let id = allocate(mut h)
     let number = handle(mut h)
     h.tables[id].handle = number
-    h.tables[id].lineage.push("ArrayIterator")
-    h.tables[id].interfaces = ["SeekableIterator", "Traversable", "Iterator", "ArrayAccess", "Serializable", "Countable"]
+    let name = if aggregate { "ArrayObject" } else { "ArrayIterator" }
+    h.tables[id].lineage.push(name.clone())
+    if aggregate { h.tables[id].interfaces = ["IteratorAggregate", "Traversable", "ArrayAccess", "Serializable", "Countable"] }
+    else { h.tables[id].interfaces = ["SeekableIterator", "Traversable", "Iterator", "ArrayAccess", "Serializable", "Countable"] }
     let field = dynamic_field("storage")
-    field.owner = "ArrayIterator"
+    field.owner = move name
     field.access = "private"
     let empty = allocate(mut h)
     add_field(mut h, id, move field, .Array(empty))
@@ -29,39 +35,56 @@ priv fn iterator_storage(h: Heap, id: u64) -> u64 {
 
 priv fn array_iterator_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
-    if h.tables[id].lineage[0] != "ArrayIterator" { return false }
+    if !spl_array(h.tables[id].lineage[0]) { return false }
+    let aggregate = h.tables[id].lineage[0] == "ArrayObject"
     let method = std.text.ascii_lower_str(w[1])
     let src = iterator_storage(h, id)
     let size = h.tables[src].entries.len()
-    let i = h.tables[id].cursor
+    let i = forward_entry(h.tables[src], h.tables[id].cursor)
     let result = Value.Null
-    if method == "__construct" {
+    if method == "__construct" || (method == "exchangearray" && aggregate && w.len() == 5) {
         if w.len() > 5 { out.unsupported = true; return true }
         if w.len() == 5 {
             let arg = read_value(h, w[4], mut out)
-            let .Array(input) = arg else { out.unsupported = true; return true }
-            let copy = duplicate(mut h, input)
-            assign(mut h, h.tables[id].entries[0].cell, .Array(copy))
+            let backing = if arg is .Array(input) { Value.Array(duplicate(mut h, input)) }
+                else if arg is .Object(parent) && spl_array(h.tables[parent].lineage[0]) && iterator_storage(h, parent) != src {
+                    let class = h.tables[id].lineage[0].clone()
+                    let label = if method == "__construct" { "__construct" } else { "exchangeArray" }
+                    diagnose(mut out, "Deprecated: $class::$label(): Using an object as a backing array for $class is deprecated, as it allows violating class constraints and invariants")
+                    Value.Object(parent)
+                } else { out.unsupported = true; return true }
+            if method == "exchangearray" { result = .Array(duplicate(mut h, src)) }
+            assign(mut h, h.tables[id].entries[0].cell, move backing)
         }
         h.tables[id].cursor = 0
-    } else if method == "seek" && w.len() == 5 {
+    } else if method == "getiterator" && aggregate && w.len() == 4 {
+        result = array_iterator(mut h, false)
+        if result is .Object(view) { assign(mut h, h.tables[view].entries[0].cell, .Object(id)) }
+    } else if method == "getiteratorclass" && aggregate && w.len() == 4 {
+        result = .Binary(std.bytes.of_str("ArrayIterator"))
+    } else if (method == "offsetset" && w.len() == 6) || ((method == "offsetget" || method == "offsetexists" || method == "offsetunset") && w.len() == 5) {
+        let key = read_value(h, w[4], mut out)
+        let value = if method == "offsetset" { read_value(h, w[5], mut out) } else { Value.Null }
+        let cell = storage_offset(mut h, id, method, move key, move value, mut out)
+        if method == "offsetexists" { result = .Bool(cell != 0) }
+        if method == "offsetget" && cell != 0 { result = h.cells[cell].value.clone() }
+    } else if method == "seek" && !aggregate && w.len() == 5 {
         let .Int(n) = read_value(h, w[4], mut out) else { out.unsupported = true; return true }
         if n >= 0 { h.tables[id].cursor = if n.to_u64() < size { n.to_u64() } else { size } }
         if n < 0 || n.to_u64() >= size { out.fatal = "OutOfBoundsException: Seek position $n is out of range" }
     } else if method == "append" && w.len() == 5 {
-        let key = h.tables[src].next
-        if key == std.i64.MAX { out.unsupported = true; return true }
         let v = read_value(h, w[4], mut out)
-        let cell = create(mut h, move v)
-        insert(mut h, src, .Int(if key == std.i64.MIN { 0 } else { key }), cell)
+        let _ = storage_offset(mut h, id, "offsetset", .Null, move v, mut out)
     } else if w.len() != 4 { out.unsupported = true }
+    else if method == "getarraycopy" { result = .Array(duplicate(mut h, src)) }
+    else if method == "count" { result = .Int(live_count(h.tables[src])) }
+    else if method == "getflags" { result = .Int(0) }
+    else if aggregate && method != "__clone" { out.unsupported = true }
     else if method == "rewind" || method == "__clone" { h.tables[id].cursor = 0 }
-    else if method == "next" { if i < size { h.tables[id].cursor += 1 } }
+    else if method == "next" { if i < size { h.tables[id].cursor = i+1 } }
     else if method == "valid" { result = .Bool(i < size) }
     else if method == "current" { if i < size { result = h.cells[h.tables[src].entries[i].cell].value.clone() } }
     else if method == "key" { if i < size { result = h.tables[src].entries[i].key.clone() } }
-    else if method == "getarraycopy" { result = .Array(duplicate(mut h, src)) }
-    else if method == "count" { result = .Int(live_count(h.tables[src])) }
     else { out.unsupported = true }
     write_slot(mut h, w[2], move result, mut out)
     true

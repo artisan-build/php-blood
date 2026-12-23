@@ -9,6 +9,27 @@ priv fn dimension_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
         code[pc+1].words[2] == w[2] && dynamic_reference(h, code, code[pc+1])
     if parts.len() == 2 && h.cells[root].value is .Object(id) {
         let owner = h.tables[id].lineage[0].clone()
+        if spl_array(owner) {
+            let op = if argument { "ref" } else { w[0].clone() }
+            let key = if parts[1] == "+" { Value.Null } else { raw_key(h, parts[1], mut out) }
+            let value = if op == "copy" { read_value(h, w[2], mut out) } else { Value.Null }
+            let cell = storage_offset(mut h, id, op, move key, move value, mut out)
+            if !out.fatal.is_empty() || out.unsupported { return pc }
+            if op == "ref" {
+                let dst = code[if argument { pc+1 } else { pc }].words[1]
+                if destination(mut h, dst, .Bind, mut out) is .Some(place) {
+                    h.cells[cell].reference = true
+                    bind_reference(mut h, place, cell, mut out)
+                }
+            } else if op == "isset" {
+                let yes = cell != 0 && h.cells[cell].value != Value.Null
+                write_slot(mut h, w[2], .Bool(yes), mut out)
+            } else if op == "dimension" {
+                let result = if cell == 0 { Value.Null } else { h.cells[cell].value.clone() }
+                write_slot(mut h, w[2], move result, mut out)
+            }
+            return if argument { pc+2 } else { pc+1 }
+        }
         if !inherits(h.tables[id], "ArrayAccess") {
             out.fatal = "Error: Cannot use object of type $owner as array"
             return pc
