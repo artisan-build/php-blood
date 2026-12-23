@@ -663,6 +663,11 @@ if __name__ == '__main__':
     for case in ['ob_get_clean_basic_001', 'ob_get_clean_basic_002', 'ob_get_contents_basic_001',
                  'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321', 'gh16135']:
         compare_source('output '+case, *fixture_parts(output / (case+'.phpt')))
+    reflection = root.parents[1] / 'ext/reflection/tests'
+    for case in ['getName_basic', 'getNamespaceName', 'getModifiers_basic', 'isEnum', 'isAbstract_basic',
+                 'isInternal_basic', 'isUserDefined_basic', 'isFinal_basic', 'isInterface_basic', 'isAnonymous',
+                 'isInstantiable_basic', 'isInstantiable_variation']:
+        compare_source('ReflectionClass '+case, *fixture_parts(reflection / ('ReflectionClass_'+case+'.phpt')))
     spl = root.parents[1] / 'ext/spl/tests'
     for case in ['ArrayObject/array_014', 'iterator_count_array', 'iterator_to_array_array',
                  'ArrayObject/array_004', 'ArrayObject/array_008', 'ArrayObject/ArrayObject_illegal_offset',

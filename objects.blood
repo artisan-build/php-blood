@@ -73,6 +73,7 @@ priv fn sensitive_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
 }
 
 priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Output) -> Value {
+    if std.text.eq_ignore_ascii_case(name, "ReflectionClass") { return class_reflector(mut h, .Undefined) }
     if std.text.eq_ignore_ascii_case(name, "__PHP_Incomplete_Class") { return incomplete_object(mut h, "") }
     if std.text.eq_ignore_ascii_case(name, "WeakReference") { return weak_wrapper(mut h, .None) }
     if std.text.eq_ignore_ascii_case(name, "SensitiveParameterValue") { return sensitive_value(mut h, .Undefined) }
@@ -274,6 +275,11 @@ priv fn property_read(h: Heap, id: u64, name: str, mut out: Output) -> u64 {
 }
 
 priv fn property_write(mut h: Heap, id: u64, name: str, mode: WriteMode, mut out: Output) -> Option<Place> {
+    if h.tables[id].lineage[0] == "ReflectionClass" && name == "name" {
+        if mode == WriteMode.Remove { out.unsupported = true }
+        else { out.fatal = "ReflectionException: Cannot set read-only property ReflectionClass::$$name" }
+        return .None
+    }
     if h.tables[id].lineage[0] == "__PHP_Incomplete_Class" {
         let message = incomplete_error(h, id, "modify a property")
         out.fatal = "Error: $message"

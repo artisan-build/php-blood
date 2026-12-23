@@ -1098,6 +1098,13 @@ if __name__ == '__main__':
         abstract class A {public int $i; abstract function __construct(int $i);}
         class B extends A {#[Override] function __construct(#[Override] public int $i){}}
         var_dump((new B(42))->i);''')
+    compare_source('reflection distinguishes implicit and explicit abstraction', b'''<?php
+        interface EmptyContract{} interface Contract{function f();}
+        trait T{abstract private function f();} abstract class A{} final readonly class B{}
+        class_alias('Contract','AliasName');
+        foreach(['EmptyContract','aliasname','T','A','B'] as $n){
+            $r=new ReflectionClass($n);var_dump($r->name,$r->isAbstract(),$r->getModifiers(),$r->isTrait(),$r->isReadOnly());
+        }''')
     compare_source('class visibility before and after linking', b'''<?php
         function inspectNames(){foreach(['Plain','Child','Forward','UsesT','Contract','Text','E'] as $n) var_dump(class_exists($n));}
         inspectNames();
@@ -1211,6 +1218,9 @@ if __name__ == '__main__':
         'trait name before alias resolution': 'namespace X; use Other\\T as A; interface I { use\n A, B; }',
         'reserved name uses declaration line': 'final\nclass\nINT {}',
         'keyword uses identifier line': 'enum\nSTATIC {}',
+        'unknown reflected name': 'new ReflectionClass("Missing");',
+        'private reflected constructor': 'class A{private function __construct(){}} (new ReflectionClass("A"))->newInstance();',
+        'reflection name is read-only': '$r=new ReflectionClass("stdClass"); $r->name="A";',
         'static visibility': 'class A {private static $n;} class B extends A {} echo B::$n;',
         'static unset': 'class A {public static $n;} unset(A::$n);',
         'static type error': 'class A {public static int $n;} A::$n="bad";',
