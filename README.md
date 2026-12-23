@@ -59,9 +59,9 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,105 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,108 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,298 Zend programs, 322 standard extension tests (184 array, 101 string, four object, thirteen general functions, five math, three versioning and twelve serialization tests), nine SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Literal tests](source_tests.py) compare 1,301 Zend programs, 322 standard extension tests (184 array, 101 string, four object, thirteen general functions, five math, three versioning and twelve serialization tests), nine SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * [Formatted tests](formatted_tests.py) run 807 [selected Zend programs](formatted_cases.txt), 99 standard extension tests, five SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
@@ -277,6 +277,8 @@ Constructor parentheses change the meaning of `new Factory::$kind`. Without `()`
 Constant expressions can unpack arrays but reject traversable objects. In `const X = [...self::I]`, an earlier `const I = 1` stops compilation. Move `I` below `X` and reading `X` throws a catchable error instead. General constant expressions, forward dependencies and validation remain incomplete.
 
 [Typed class constants](class_constants.blood) check literal types before execution and named values on resolution. Subclasses can narrow a constant's type unless the declaration is `final`. Kin also checks visibility and selected conflicts between trait constants. Trait comparisons still use initializer spelling, so equivalent expressions can disagree.
+
+Computed names work in expressions and class defaults. With `$key = 'class'`, `Example::{$key}` returns the declared class name, but `Example::{'class'}` looks for an ordinary constant and throws. Kin recognizes quoted literals and their concatenations here, not every expression PHP can fold.
 
 [Enums](enums.blood) share case objects across direct reads, aliases, defaults, `cases()`, `from()` and `tryFrom()`. The case list is a fresh array each time. The object tests compare 72 weak and strict lookup combinations and check that invalid declarations fail. Reflection, serialization, general backing expressions and indirect calls to built-in enum methods remain incomplete.
 

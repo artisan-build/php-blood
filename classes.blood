@@ -582,6 +582,7 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
                 emit(mut p, line, ["static_access", ":$receiver", move field, "read", path.clone()])
                 continue
             }
+            let begin = p.cursor
             let slot = if accept(mut p, "{") {
                 let expr = expression(mut p)?
                 expect(mut p, "}")?
@@ -594,7 +595,16 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
             }
             path = temporary(mut p)
             if peek(p) != "(" {
-                if qualified { emit(mut p, line, ["class_const", path.clone(), ":$receiver", ":$slot"]) }
+                if qualified {
+                    // PHP folds literal strings and their concatenations before
+                    // deciding whether a computed name can mean ::class.
+                    let folded = for i in begin..p.cursor {
+                        let token = p.tokens[i].text
+                        if token == "{" || token == "}" || token == "(" || token == ")" || token == "." { continue }
+                        if token.byte(0) != 39 && token.byte(0) != 34 { break false }
+                    } else { true }
+                    emit(mut p, line, ["class_const", path.clone(), ":$receiver", ":$slot", if folded { "literal" } else { "dynamic" }])
+                }
                 else { emit(mut p, line, ["fetch", move receiver, path.clone(), ":$slot"]) }
                 continue
             }
