@@ -1,7 +1,10 @@
 namespace php_blood
 
+@derive(Copy)
+priv struct SerialCursor { table: u64, index: u64, pinned: bool }
 priv struct Serialization {
-    cells: Vec<u64>, objects: Vec<u64>, next: u64, text: std.bytes.Bytes
+    cells: Vec<u64>, objects: Vec<u64>, next: u64, text: std.bytes.Bytes,
+    stack: Vec<SerialCursor>, hook: Option<u64>
 }
 
 priv fn serialized_string(bytes: Vec<u8>, mut text: std.bytes.Bytes) {
@@ -10,8 +13,8 @@ priv fn serialized_string(bytes: Vec<u8>, mut text: std.bytes.Bytes) {
     text.push_str("\";")
 }
 
-priv fn serialize_item(h: Heap, code: Vec<Instruction>, v: Value, cell: u64, depth: u64, mut state: Serialization, mut out: Output) {
-    if depth >= 256 || state.text.len() > 1048576 { out.unsupported = true; return }
+priv fn serialize_item(h: Heap, code: Vec<Instruction>, v: Value, cell: u64, mut state: Serialization, mut out: Output) {
+    if state.stack.len() >= 256 || state.text.len() > 1048576 { out.unsupported = true; return }
     // PHP numbers values, never keys. An alias (R) reuses its position;
     // a repeated object (r) consumes a position even without a new payload.
     let alias = cell != 0 && (h.cells[cell].owners > 1 || h.cells[cell].reference)
@@ -53,7 +56,11 @@ priv fn serialize_item(h: Heap, code: Vec<Instruction>, v: Value, cell: u64, dep
             out.fatal = "Exception: Serialization of '${display_class(name)}' is not allowed"
             return
         }
-        if spl_array(name) || inherits(t, "Serializable") || implementation(code, name, "__serialize") < code.len() || implementation(code, name, "__sleep") < code.len() {
+        if implementation(code, name, "__serialize") < code.len() {
+            state.hook = .Some(id)
+            return
+        }
+        if spl_array(name) || inherits(t, "Serializable") || implementation(code, name, "__sleep") < code.len() {
             out.unsupported = true
             return
         }
@@ -61,25 +68,96 @@ priv fn serialize_item(h: Heap, code: Vec<Instruction>, v: Value, cell: u64, dep
         for e in t.entries { if e.cell != 0 && h.cells[e.cell].value != Value.Undefined { count += 1 } }
         state.text.push_str("O:${name.len()}:\"$name\":$count:{")
     } else { state.text.push_str("a:${live_count(t)}:{") }
-    for i in 0..t.entries.len() {
+    let root = state.stack.is_empty()
+    state.stack.push(SerialCursor { table: id, index: 0, pinned: root })
+}
+
+priv fn serialize_more(h: Heap, code: Vec<Instruction>, mut state: Serialization, mut out: Output) {
+    while !state.stack.is_empty() && state.hook is .None && !out.unsupported && out.fatal.is_empty() {
+        let top = state.stack.len()-1
+        let t = h.tables[state.stack[top].table]
+        let i = state.stack[top].index
+        if i >= t.entries.len() {
+            let _ = state.stack.pop() catch { std.NotFound => { assert false; return } }
+            state.text.push_str("}")
+            continue
+        }
+        state.stack[top].index += 1
         let e = t.entries[i]
         if e.cell == 0 || h.cells[e.cell].value == Value.Undefined { continue }
-        if object { serialized_string(property_key(t.fields[i]), mut state.text) }
+        if t.handle != 0 { serialized_string(property_key(t.fields[i]), mut state.text) }
         else if e.key is .Int(k) { state.text.push_str("i:$k;") }
         else if e.key is .Binary(bytes) { serialized_string(bytes, mut state.text) }
         else { out.unsupported = true; return }
-        serialize_item(h, code, h.cells[e.cell].value, e.cell, depth+1, mut state, mut out)
-        if out.unsupported || !out.fatal.is_empty() { return }
+        serialize_item(h, code, h.cells[e.cell].value, e.cell, mut state, mut out)
     }
-    state.text.push_str("}")
+    if state.text.len() > 1048576 { out.unsupported = true }
+}
+
+priv fn start_serialization(h: Heap, code: Vec<Instruction>, value: Value, mut out: Output) -> Serialization {
+    let state = Serialization { cells: [], objects: [], next: 1, text: std.bytes.Bytes.new(), stack: [], hook: .None }
+    for _ in h.cells { state.cells.push(0) }
+    for _ in h.tables { state.objects.push(0) }
+    serialize_item(h, code, value, 0, mut state, mut out)
+    serialize_more(h, code, mut state, mut out)
+    state
 }
 
 priv fn serialize_value(h: Heap, code: Vec<Instruction>, value: Value, mut out: Output) -> Value {
-    let state = Serialization { cells: [], objects: [], next: 1, text: std.bytes.Bytes.new() }
-    for _ in h.cells { state.cells.push(0) }
-    for _ in h.tables { state.objects.push(0) }
-    serialize_item(h, code, value, 0, 0, mut state, mut out)
-    if state.text.len() > 1048576 { out.unsupported = true }
+    let state = start_serialization(h, code, value, mut out)
+    if state.hook is .Some(_) { out.unsupported = true }
     if out.unsupported || !out.fatal.is_empty() { return .Null }
     .Binary(state.text.into_vec())
+}
+
+priv fn serialize_call(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, input: Value, move state: Serialization, result: u64, mut out: Output) -> u64 {
+    if result != 0 {
+        let .Some(id) = state.hook else { assert false; return pc }
+        let name = h.tables[id].lineage[0].clone()
+        let .Array(roots) = h.cells[h.vars[variable(dst)]].value else { assert false; return pc }
+        if h.cells[result].value is .Array(fields) {
+            append_dense(mut h, roots, result)
+            state.text.push_str("O:${name.len()}:\"$name\":${live_count(h.tables[fields])}:{")
+            state.stack.push(SerialCursor { table: fields, index: 0, pinned: true })
+            state.hook = .None
+            while state.cells.len() < h.cells.len() { state.cells.push(0) }
+            while state.objects.len() < h.tables.len() { state.objects.push(0) }
+            serialize_more(h, code, mut state, mut out)
+        } else {
+            release(mut h, result)
+            out.fatal = "TypeError: $name::__serialize() must return an array"
+        }
+    }
+    if !out.fatal.is_empty() { window_error(mut h, code, "serialize", [input.clone()], mut out); return pc+1 }
+    if state.hook is .Some(id) {
+        // The destination holds the active graph while PHP runs, so normal
+        // frame cleanup also releases these roots if a hook throws.
+        let roots = if result == 0 {
+            let storage = allocate(mut h)
+            write_slot(mut h, dst, .Array(storage), mut out)
+            let original = create(mut h, input.clone())
+            append_dense(mut h, storage, original)
+            storage
+        } else {
+            let .Array(storage) = h.cells[h.vars[variable(dst)]].value else { assert false; return pc }
+            storage
+        }
+        // A hook may remove the only property holding a container that we
+        // are still walking. Finish its remaining entries from the same table.
+        for i in 0..state.stack.len() {
+            if state.stack[i].pinned { continue }
+            let parent = state.stack[i].table
+            let value = if h.tables[parent].handle == 0 { Value.Array(parent) } else { Value.Object(parent) }
+            let anchor = create(mut h, move value)
+            append_dense(mut h, roots, anchor)
+            state.stack[i].pinned = true
+        }
+        let receiver = create(mut h, .Object(id))
+        append_dense(mut h, roots, receiver)
+        let name = h.tables[id].lineage[0].clone()
+        let target = implementation(code, name, "__serialize")
+        return hook_frame(mut h, code, pc, target, .Object(id), name, .Serialize { dst: dst.clone(), input: input.clone(), state: move state }, [], mut out)
+    }
+    write_slot(mut h, dst, .Binary(state.text.into_vec()), mut out)
+    pc+1
 }

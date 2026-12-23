@@ -7,6 +7,12 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('nested serializer can detach the array being visited', b'''<?php
+        class A {function __serialize(){global $a; unset($a->b); echo 'once'; return [$this];}}
+        $a=new stdClass; $o=new A; $a->b=[$o,2,$o]; echo serialize($a); var_dump($a);''')
+    compare_source('exception resumes outside the serializer', b'''<?php
+        class A {function __serialize(){throw new Exception('failed');}}
+        try{serialize([new A]);}catch(Throwable $e){echo $e;} echo serialize([42]);''')
     compare_source('serialized identities, private names and recursive aliases', b'''<?php
         class A {private $x=1; protected $y=2; public int $uninitialized; public $self;}
         enum E {case One;}
