@@ -76,7 +76,25 @@ priv fn validate_markers(records: Vec<Instruction>, start: u64, target: i64, pro
     ""
 }
 
-priv fn internal_marker(mut h: Heap, name: str, flags: i64) -> Value {
+priv fn internal_marker(mut h: Heap, name: str, src: u64, mut out: Output) -> Value {
+    let flags: i64 = 127
+    let message = Value.Null
+    let since = Value.Null
+    for i in 0..h.tables[src].entries.len() {
+        let key = h.tables[src].entries[i].key.clone()
+        let arg = detail(h, src, i).clone()
+        if name == "Attribute" && (key == Value.Int(0) || binary_text(key) == "flags") && h.tables[src].entries.len() == 1 {
+            if declared_value(mut h, arg, "int", h.strict, mut out) is .Int(n) { flags = n; continue }
+        } else if name == "Deprecated" || name == "NoDiscard" {
+            let text = declared_value(mut h, arg, "?string", h.strict, mut out)
+            if text != Value.Undefined {
+                if key == Value.Int(0) || binary_text(key) == "message" { message = move text; continue }
+                if name == "Deprecated" && (key == Value.Int(1) || binary_text(key) == "since") { since = move text; continue }
+            }
+        }
+        out.unsupported = true
+        return .Null
+    }
     let id = allocate(mut h)
     let number = handle(mut h)
     h.tables[id].handle = number
@@ -84,6 +102,13 @@ priv fn internal_marker(mut h: Heap, name: str, flags: i64) -> Value {
     if name == "Attribute" {
         let field = Field { name: "flags", owner: "Attribute", access: "public", hint: "int", setter: "", locked: false, hooks: no_hooks() }
         add_field(mut h, id, move field, .Int(flags))
+    } else if name == "Deprecated" || name == "NoDiscard" {
+        let field = Field { name: "message", owner: name.clone(), access: "public", hint: "?string", setter: "protected", locked: true, hooks: no_hooks() }
+        add_field(mut h, id, field.clone(), move message)
+        if name == "Deprecated" {
+            field.name = "since"
+            add_field(mut h, id, move field, move since)
+        }
     }
     .Object(id)
 }
@@ -133,25 +158,26 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
         site = b.target
         bound = b.scope.clone()
     }
-    let target = match kind {
-        "ReflectionClass" => {
-            site = class_at(code, name)
-            if site == code.len() && (name == "stdClass" || internal_attribute_flags(name) != 0) {
-                let marker = if name == "stdClass" { "AllowDynamicProperties" } else { "Attribute" }
-                let dst = allocate(mut h)
-                if !filter || std.text.eq_ignore_ascii_case(key, marker) {
-                    let item = reflector(mut h, "ReflectionAttribute", .Binary(std.bytes.of_str(marker)), "")
-                    if item is .Object(obj) {
-                        h.tables[obj].reflected_scope = site
-                        h.tables[obj].attribute_scope = name.clone()
-                    }
-                    let root = create(mut h, move item)
-                    append_dense(mut h, dst, root)
-                }
-                return .Array(dst)
+    if kind == "ReflectionClass" { site = class_at(code, name) }
+    let marker = if kind == "ReflectionConstant" && h.tables[id].attribute_scope == "E_STRICT" { "Deprecated" }
+        else if kind == "ReflectionClass" && site == code.len() && name == "stdClass" { "AllowDynamicProperties" }
+        else if kind == "ReflectionClass" && site == code.len() && internal_attribute_flags(name) != 0 { "Attribute" }
+        else { "" }
+    if !marker.is_empty() {
+        let dst = allocate(mut h)
+        if !filter || std.text.eq_ignore_ascii_case(key, marker) {
+            let item = reflector(mut h, "ReflectionAttribute", .Binary(std.bytes.of_str(marker)), "")
+            if item is .Object(obj) {
+                h.tables[obj].reflected_scope = code.len()
+                h.tables[obj].attribute_scope = if kind == "ReflectionConstant" { h.tables[id].attribute_scope.clone() } else { name.clone() }
             }
-            "1"
-        },
+            let root = create(mut h, move item)
+            append_dense(mut h, dst, root)
+        }
+        return .Array(dst)
+    }
+    let target = match kind {
+        "ReflectionClass" => "1",
         "ReflectionFunction" | "ReflectionMethod" => {
             if h.tables[id].invoke_snapshot { return .Array(allocate(mut h)) }
             if kind == "ReflectionMethod" && cell == 0 {
@@ -272,10 +298,17 @@ priv fn attribute_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
     let at = h.tables[id].reflected_scope
     if at == code.len() {
         let flags = internal_attribute_flags(h.tables[id].attribute_scope)
+        let strict = h.tables[id].attribute_scope == "E_STRICT"
         return match method {
-            "getname" => detail(h, id, 0).clone(), "gettarget" => .Int(1), "isrepeated" => .Bool(false),
+            "getname" => detail(h, id, 0).clone(), "gettarget" => .Int(if strict { 64 } else { 1 }), "isrepeated" => .Bool(false),
             "getarguments" => {
                 let dst = allocate(mut h)
+                if strict {
+                    let since = create(mut h, .Binary(std.bytes.of_str("8.4")))
+                    insert(mut h, dst, .Binary(std.bytes.of_str("since")), since)
+                    let message = create(mut h, .Binary(std.bytes.of_str("the error level was removed")))
+                    insert(mut h, dst, .Binary(std.bytes.of_str("message")), message)
+                }
                 if flags != 0 { let c = create(mut h, .Int(flags)); append_dense(mut h, dst, c) }
                 .Array(dst)
             },
