@@ -128,6 +128,10 @@ priv fn class_decl(mut p: Parser) fails { std.Malformed } {
     if std.text.eq_ignore_ascii_case(kind, "class") { kind = if mods.kind.is_empty() { "class" } else { mods.kind.clone() } }
     else if !mods.kind.is_empty() { fail std.Malformed { at: kind_line } }
     let owner = identifier(mut p)?
+    let reserved: Vec<str> = ["int", "float", "string", "bool", "true", "false", "null", "mixed", "never", "void", "object", "iterable", "self", "parent"]
+    if reserved.contains(std.text.ascii_lower_str(owner)) {
+        emit(mut p, line, ["declaration_error", "Cannot use \"$owner\" as a class name as it is reserved"])
+    }
     class_body(mut p, line, kind, owner, readonly, dynamic)?
 }
 
@@ -201,7 +205,8 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             if mods.is_static { emit(mut p, member_line, ["modifier_error", "Cannot use the static modifier on a class constant"]) }
             if mods.is_abstract { emit(mut p, member_line, ["modifier_error", "Cannot use the abstract modifier on a class constant"]) }
             if locked { emit(mut p, member_line, ["modifier_error", "Cannot use the readonly modifier on a class constant"]) }
-            let hint = if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "=" { "" } else { type_hint(mut p)? }
+            let hint_line = row(p)
+            let hint = if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "=" { "" } else { type_hint(mut p, start, hint_line)? }
             loop {
                 let key = identifier(mut p)?
                 expect(mut p, "=")?
@@ -249,7 +254,8 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         }
         if kind == "interface" && access != "public" { emit(mut p, member_line, ["declaration_error", "Property in interface cannot be protected or private"]) }
         if abstract_member && access == "private" { emit(mut p, member_line, ["declaration_error", "Property hook cannot be both abstract and private"]) }
-        let hint = if is_variable(p) { "" } else { type_hint(mut p)? }
+        let hint_line = row(p)
+        let hint = if is_variable(p) { "" } else { type_hint(mut p, start, hint_line)? }
         let first = p.code[start].words.len()
         let hooked = false
         loop {

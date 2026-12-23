@@ -8,6 +8,8 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+type_declarations/intersection_types/relative_types/relative_self_type_is_allow_when_compile_time_resolve
+type_declarations/intersection_types/relative_types/relative_parent_type_is_allow_when_compile_time_resolve
 bug79477 bug55305 type_declarations/typed_properties_086 foreach/foreach_shadowed_dyn_property
 inheritance/bug53727
 constants/bug41640 property_hooks/gh15456 get_class_vars/bug29505 get_class_vars/get_class_vars_001
@@ -892,9 +894,14 @@ if __name__ == '__main__':
     compare_source('binary and nested arrays', b'''<?php
         $a = array(); $a['key'][2] = hex2bin('6100ff');
         print_r($a); var_dump($a);''')
+    for hint in ['int|INT', 'false|true', '(B&A)|(A&B)', 'A|(A&B)', 'mixed|int', 'iterable&Iterator', '?int|float', '?A&B']:
+        source = f'<?php $a = [1]; var_dump($a);\nfunction f({hint} $x) {{}}'.encode()
+        reference = run([PHP, *FLAGS, '-d', 'display_errors=stderr'], source)
+        actual = run(['./php_blood', '--php'], source)
+        if reference[:2] != (255, b'') or actual != reference:
+            raise SystemExit(f'{hint} must fail before execution: {reference!r} vs {actual!r}')
     for suffix in [b'unsupported();', b'$a = [', b"$a = 'unterminated", b'break;',
-                   b'function g() { yield from ; }', b'function f(?int|float $x) {}',
-                   b'function f(int|INT $x) {}', b'function f(false|true $x) {}',
+                   b'function g() { yield from ; }',
                    b'if (false) { unknown(); }', b'if (true) { function f($x) {} } else { function f(&$x) {} } $v=3; f($v);',
                    b'function f(&$x) {} f(3);', b'function f() {} function F() {}']:
         source = b'<?php $a = [1]; var_dump($a);\n' + suffix
