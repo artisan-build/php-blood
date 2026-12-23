@@ -308,6 +308,22 @@ priv fn field_class(code: Vec<Instruction>, at: u64, name: str) -> u64 {
     code.len()
 }
 
+// Include statics only for inheritance checks. They participate in the same
+// visibility and type rules but must never allocate an instance slot.
+priv fn contract_fields(code: Vec<Instruction>, at: u64) -> Vec<str> {
+    let header = code[at].words.clone()
+    for i in class_members(code, at, code[at].target) {
+        let w = code[i].words
+        if w[0] != "static_field" { continue }
+        header.push(w[2][1..].clone())
+        for j in 3..6 { header.push(w[j].clone()) }
+        header.push("static")
+        header.push(w[6].clone())
+        header.push(w[8].clone())
+    }
+    header
+}
+
 priv fn property_contract(code: Vec<Instruction>, child: Vec<str>, parent: Vec<str>) -> str {
     for i in field_slots(child) {
         for j in field_slots(parent) {
@@ -318,10 +334,16 @@ priv fn property_contract(code: Vec<Instruction>, child: Vec<str>, parent: Vec<s
             let virtual = parent[j+3] == "virtual"
             let writes = !virtual || hook_spec(code, class_at(code, parent[1]), parent[j], "set")
             if parent[j+5] == "private" { return "Cannot override final property ${parent[1]}::$$${parent[j]}" }
+            if (parent[j+4] == "static") != (child[i+4] == "static") {
+                let before = if parent[j+4] == "static" { "static" } else { "non static" }
+                let after = if child[i+4] == "static" { "static" } else { "non static" }
+                return "Cannot redeclare $before ${parent[1]}::$$${parent[j]} as $after $name"
+            }
             if child[i+5] == "private" && parent[j+5] == "protected" {
                 return "Set access level of $name must be protected(set) (as in class ${parent[1]}) or weaker"
             }
-            if writes && parent[j+1] == "public" && (virtual || parent[j+4] == child[i+4]) && (parent[j+5].is_empty() || parent[j+5] == "public") && (child[i+5] == "private" || child[i+5] == "protected") {
+            let narrower = child[i+5] == "private" || (child[i+5] == "protected" && parent[j+1] == "public")
+            if writes && narrower && (virtual || parent[j+4] == child[i+4]) && (parent[j+5].is_empty() || parent[j+5] == "public") {
                 return "Set access level of $name must be omitted (as in class ${parent[1]})"
             }
             if !virtual && parent[j+4] != child[i+4] {
@@ -461,7 +483,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
         let origin = code[base].words[1]
         let from_trait = code[base].words[3] == "trait"
         if base != at && !from_trait {
-            let error = property_contract(code, code[at].words, code[base].words)
+            let error = property_contract(code, contract_fields(code, at), contract_fields(code, base))
             if !error.is_empty() { out.fatal = "Fatal error: $error"; return }
         }
         for i in class_members(code, base, code[base].target) {

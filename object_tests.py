@@ -890,6 +890,14 @@ if __name__ == '__main__':
     diagnostics('unset only warns for the intermediate null offset', b'''<?php
         const K=null; $k=null; $a=[''=>[''=>1]];
         unset($a[$k][K]);var_dump($a);unset($a[$k]);var_dump($a);''')
+    for parent, child in [('public static final int', 'public int'), ('public static int', 'public int'),
+                          ('public int', 'public static int'), ('public static int', 'public static string'),
+                          ('protected static int', 'public static private(set) int')]:
+        diagnostics(f'property override {parent} to {child}',
+                    f'<?php class A{{{parent} $x;}}class B extends A{{{child} $x;}}'.encode(), 255)
+    compare_source('a final static field remains writable through its subclass', b'''<?php
+        trait T{public static final int $x=1;}class A{use T;}class B extends A{}
+        B::$x=7;var_dump(A::$x,(new ReflectionProperty(B::class,'x'))->isFinal());''')
     diagnostics('static property errors use the declared spelling', b'''<?php
         class Example{} foreach(['eXAMPLE','stdclass','NoSuchClass'] as $class){
             try{echo $class::$missing;}catch(Error $e){echo $e->getMessage();}

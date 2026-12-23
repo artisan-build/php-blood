@@ -262,7 +262,9 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-[`ReflectionClass`](reflection.blood) accepts an object or a class name. Kin checks 84 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites. Queries cover canonical names, namespaces, parents, modifiers, instantiability, cloning, instance and subclass checks, interfaces and direct trait imports and aliases. `newInstance()` supports simple classes without constructors. Autoloading and invoking user constructors through reflection remain outside this slice.
+[`ReflectionClass`](reflection.blood) accepts an object or a class name. Kin checks 85 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites. Queries cover canonical names, namespaces, parents, modifiers, instantiability, cloning, instance and subclass checks, interfaces and direct trait imports and aliases. `newInstance()` supports simple classes without constructors. Autoloading and invoking user constructors through reflection remain outside this slice.
+
+A `final static` property can still change. A subclass can write the inherited value, but redeclaring the field fails. Kin checks static and instance fields together for changes to visibility, storage and type.
 
 [`ReflectionProperty`](property_reflectors.blood) reports modifiers, mangled names, defaults and initialization state. It reads and writes ordinary instance and static fields. On a child class, `getProperty('ParentName::x')` can select a parent's private slot even if the child also declares `x`. The two slots can hold different values on the same object. Hook invocation and internal property metadata remain unsupported.
 
