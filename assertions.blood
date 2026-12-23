@@ -1,0 +1,62 @@
+namespace php_blood
+
+// A direct single-argument call receives a second argument from the compiler.
+// A closure acquired with assert(...) never gets that extra argument.
+priv fn assertion_text(tokens: Vec<Token>, begin: u64, finish: u64) -> str {
+    let start = begin
+    let end = finish
+    if end > start && tokens[end-1].text == "," { end -= 1 }
+    while end > start+1 && tokens[start].text == "(" && tokens[end-1].text == ")" {
+        let depth: u64 = 0
+        let whole = for i in start..end-1 {
+            if tokens[i].text == "(" { depth += 1 }
+            if tokens[i].text == ")" { depth -= 1 }
+            if depth == 0 { break false }
+        } else { true }
+        if !whole { break }
+        start += 1
+        end -= 1
+    }
+    let text = "assert("
+    let tight = true
+    for i in start..end {
+        let s = tokens[i].text
+        let prev = if i == start { "" } else { tokens[i-1].text.clone() }
+        let member = s == "::" || s == "->" || s == "?->"
+        let operand = i == start || precedence(prev) != 0 || prev == "(" || prev == "[" || prev == "," || prev == ":" || prev == "=>" || prev == "!"
+        let attach = member || s == ")" || s == "]" || s == "," || s == ":" || ((s == "(" || s == "[") && !operand)
+        if !tight && !attach { text.push(" ") }
+        if s == "die" || s == "exit" {
+            text.push("\\exit")
+            if i+1 == end || tokens[i+1].text != "(" { text.push("()") }
+        } else if s.starts_with("\"") {
+            let inner = s[1..s.len()-1].clone()
+            text.push("'${inner.replace("'", "\\'")}'")
+        } else { text.push(s) }
+        tight = member || s == "(" || s == "[" || s == "!" || s == "~" || s == "..." || (operand && (s == "-" || s == "+"))
+    }
+    "$text)"
+}
+
+priv fn assertion_result(mut h: Heap, mut args: Vec<Value>, mut pending: u64, mut out: Output) -> Value {
+    if args[0] == Value.Undefined { out.fatal = "ArgumentCountError: assert(): Argument #1 ($$assertion) not passed"; return .Null }
+    let passed = truth(h, args[0])
+    if args.len() == 2 {
+        if args[1] is .Object(id) {
+            if inherits(h.tables[id], "Throwable") {
+                if !passed { raise_value(mut h, args[1].clone(), mut out) }
+                return .Bool(passed)
+            }
+            if !h.strict && inherits(h.tables[id], "Stringable") { pending = 1; return .Null }
+        }
+        let strict = h.strict
+        let checked = declared_value(mut h, args[1], "?string", strict, mut out)
+        if checked == Value.Undefined {
+            out.fatal = "TypeError: assert(): Argument #2 ($$description) must be of type Throwable|string|null, ${given_type(h, args[1])} given"
+            return .Null
+        }
+        args[1] = move checked
+    }
+    if !passed { out.fatal = "AssertionError: " }
+    .Bool(passed)
+}

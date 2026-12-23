@@ -8,6 +8,8 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+named_params/assert first_class_callable/first_class_callable_assert pipe_operator/prec_005
+numeric_strings/trailling_whitespaces
 function_arguments/sensitive_parameter_value_keeps_object_alive
 backtrace/bug70547 backtrace/bug28377 backtrace/bug69180-backtrace
 property_hooks/gh18268 foreach/foreach_012
@@ -612,6 +614,7 @@ if __name__ == '__main__':
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
     cases = '''
+        math/intdiv
         general_functions/settype_typed_property general_functions/gettype_settype_error
         general_functions/var_export_basic2 general_functions/var_export_basic4 general_functions/var_export_basic7
         general_functions/var_export_bug66179 general_functions/var_export_bug71314

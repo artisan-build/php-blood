@@ -186,6 +186,10 @@ if __name__ == '__main__':
         $v="42x"; $r=&$v; var_dump(settype(type:new T, var:$v),$r,get_debug_type($r));
         var_dump(get_debug_type(new class extends T {}),get_debug_type(false),boolval("0"),
                  floatval("2.5x"),doubleval(true),strval(new T),fdiv(1,-0.0),fdiv(-1,0));''')
+    diagnostics('integer division keeps the original arguments and low bits', b'''<?php
+        var_dump(intdiv(PHP_INT_MAX,3),(int)(PHP_INT_MAX/3));
+        try{intdiv(num2:0,num1:"5");}catch(Throwable $e){echo $e;}
+        try{intdiv(1.5,[]);}catch(Throwable $e){var_dump($e->getTrace());}''')
     for call in ['settype($x,123)', 'settype($x,null)', 'settype($x,"binary")', 'settype($x,"resource")',
                  'settype(42,"int")', 'strval(new stdClass)', 'strval(value:new stdClass)', 'fdiv(1,[])']:
         diagnostics(call, ('<?php $x=1;'+call+';').encode(), 255)

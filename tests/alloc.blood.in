@@ -625,6 +625,17 @@ test "export releases earlier getter results when the next getter throws" {
     }
 }
 
+test "internal exception frames keep arguments alive across unwinding" {
+    let code = compile_php("<?php function f(#[SensitiveParameter] $$a){array_chunk($$a,0);} try{f([5]);}catch(ValueError $$e){$$t=$$e->getTrace();unset($$e);echo $$t[0]['args'][0][0];}")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "sensitive trace wrappers retain nested values until release" {
     let code = compile_php("<?php function f(#[SensitiveParameter] ...$$xs){return debug_backtrace();} $$t=f(new stdClass,[5]);$$v=$$t[0]['args'][1];unset($$t);echo $$v->getValue()[0];")?
     provide { Allocator, LibMath } {
