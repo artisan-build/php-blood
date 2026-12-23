@@ -21,6 +21,18 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('each reflected parameter keeps the closure alive', b'''<?php
+        $f=function(?int &$x=null,...$rest){};$weak=WeakReference::create($f);
+        $params=(new ReflectionFunction($f))->getParameters();unset($f);
+        var_dump($weak->get()!==null,$params[0]->getType()->getName(),
+            $params[0]->allowsNull(),$params[0]->getDefaultValue(),$params[0]->canBePassedByValue());
+        unset($params[0]);var_dump($weak->get()!==null,$params[1]->isOptional(),
+            $params[1]->isDefaultValueAvailable());unset($params);var_dump($weak->get()===null);''')
+    compare_source('method parameter defaults use the declaring class', b'''<?php
+        class A {const K=3; function f(array $a=[self::K]){}}
+        class B extends A {const K=5;}
+        $p=(new ReflectionMethod(B::class,'f'))->getParameters()[0];
+        $a=$p->getDefaultValue();$a[]=4;var_dump($p->getDefaultValue(),$p->getDeclaringClass()->name);''')
     compare_source('bound functions and builtins disagree about the receiver', b'''<?php
         class A {} function f() {} $a=new A;
         foreach ([f(...),strlen(...)] as $fn) {

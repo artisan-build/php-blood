@@ -1,0 +1,63 @@
+namespace php_blood
+
+// A required parameter makes every earlier one required too.
+priv fn required_parameters(w: Vec<str>) -> u64 {
+    let count: u64 = 0
+    for i in 0..(w.len()-4)/3 { if w[5+i*3].is_empty() { count = i+1 } }
+    count
+}
+
+priv fn reflected_parameters(mut h: Heap, w: Vec<str>, target: u64, closure: u64) -> Value {
+    let list = allocate(mut h)
+    for i in 0..(w.len()-4)/3 {
+        let name = w[4+i*3].replace("&", "")
+        let value = reflector(mut h, "ReflectionParameter", .Binary(std.bytes.of_str(name[1..])), "")
+        if value is .Object(id) {
+            h.tables[id].reflected_scope = target
+            if closure != 0 {
+                h.cells[closure].owners += 1
+                h.tables[id].reflected_closure = closure
+            }
+        }
+        let cell = create(mut h, move value)
+        append_dense(mut h, list, cell)
+    }
+    .Array(list)
+}
+
+priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
+    let target = h.tables[id].reflected_scope
+    let w = code[target].words
+    let name = binary_text(detail(h, id, 0))
+    let index = for i in 0..(w.len()-4)/3 {
+        if w[4+i*3].replace("&", "") == "$$$name" { break i }
+    } else { out.unsupported = true; return .Null }
+    let fallback = w[5+index*3]
+    let hint = w[6+index*3]
+    let optional = index >= required_parameters(w)
+    let owner = if w[0] != "lambda" && w[1].contains("::") { w[1].split("::")[0].clone() } else { "" }
+    let closure = h.tables[id].reflected_closure
+    if closure != 0 && h.cells[closure].value is .Object(obj) {
+        if h.tables[obj].closure is .Some(b) { owner = b.scope.clone() }
+    }
+    match method {
+        "getname" => .Binary(std.bytes.of_str(name)), "getposition" => .Int(index.to_i64()),
+        "ispassedbyreference" => .Bool(reference_parameter(w, index)),
+        "canbepassedbyvalue" => .Bool(!reference_parameter(w, index)),
+        "isvariadic" => .Bool(fallback == "..."), "isoptional" => .Bool(optional),
+        "hastype" => .Bool(!hint.is_empty()), "gettype" => type_reflector(mut h, code, owner, hint),
+        "allowsnull" => .Bool(hint.is_empty() || hint == "mixed" || type_members(hint).contains("null")),
+        "getdeclaringclass" => if owner.is_empty() { .Null } else { class_reflector(mut h, .Binary(std.bytes.of_str(owner))) },
+        "isdefaultvalueavailable" => .Bool(optional && fallback != "..."),
+        "getdefaultvalue" => {
+            if !optional || fallback == "..." {
+                out.fatal = "ReflectionException: Internal error: Failed to retrieve the default value"
+                return .Null
+            }
+            if fallback == "#new" { out.unsupported = true; return .Null }
+            let active: Vec<str> = []
+            class_default(mut h, code, owner, fallback, mut active, mut out)
+        },
+        _ => { out.unsupported = true; .Null },
+    }
+}
