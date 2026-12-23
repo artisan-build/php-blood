@@ -1168,6 +1168,11 @@ if __name__ == '__main__':
         namespace { $r=new ReflectionConstant('\\mixedcase\\Key');
             var_dump($r->name,$r->getName(),$r->getValue(),$r->getAttributes()[0]->getTarget());
             $r->__construct('true');var_dump($r->name,$r->getName(),$r->getValue(),$r->getAttributes()); }''')
+    compare_source('delayed target errors surface only when the attribute is instantiated', b'''<?php
+        #[DelayedTargetValidation, Attribute] trait T{}
+        #[NoDiscard, DelayedTargetValidation] class C{}
+        foreach(['T','C'] as $class)foreach((new ReflectionClass($class))->getAttributes() as $a){
+            echo $a->getName();try{$a->newInstance();}catch(Error $e){echo $e->getMessage();}}''')
     compare_source('internal attribute constructors bind names and report both failure locations', b'''<?php
         #[Deprecated(since:[])] function f(){}
         $r=new ReflectionFunction('f');

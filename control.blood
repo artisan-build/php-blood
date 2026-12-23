@@ -488,6 +488,8 @@ priv fn check_returns(mut p: Parser, start: u64, arrow: bool) {
 priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: bool, attrs: CallAttributes) fails { std.Malformed } {
     let owner = if class_index == std.u64.MAX { "" } else { p.code[class_index].words[1].clone() }
     let line = row(p)
+    let marker_error = validate_markers(attrs.records, 0, if owner.is_empty() { 2 } else { 4 }, false)
+    if !marker_error.is_empty() { emit(mut p, line, ["declaration_error", move marker_error]) }
     let by_ref = accept(mut p, "&")
     let lambda = access == "function" || access == "fn"
     let name = if lambda { "{closure:${p.context}:$line}" } else { identifier(mut p)? }
@@ -587,8 +589,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
                 else { hint = "?$hint" }
             }
         }
-        if check_override {
-            if visibility.is_empty() { fail std.Malformed { at: param_line } }
+        if check_override && !visibility.is_empty() {
             let class_line = p.code[class_index].line
             emit(mut p, class_line, ["property_override", param.clone()])
         }

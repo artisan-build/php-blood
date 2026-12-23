@@ -151,18 +151,17 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
     let required = false
     let backed = false
     while !accept(mut p, "}") {
-        if call_attribute(p) {
-            let attrs = call_attributes(mut p)?
-            if attrs.discard.is_empty() { fail std.Malformed { at: row(p) } }
-            let at = row(p)
-            emit(mut p, at, ["declaration_error", "#[\\NoDiscard] is not supported for property hooks"])
-        }
-        let check_override = accept(mut p, "#[")
-        if check_override {
-            if !std.text.eq_ignore_ascii_case(identifier(mut p)?, "Override") { fail std.Malformed { at: row(p) } }
-            expect(mut p, "]")?
-        }
+        let attrs = declaration_attributes(mut p)?
         let line = row(p)
+        let error = validate_markers(attrs.records, 0, 4, false)
+        if !error.is_empty() { emit(mut p, line, ["declaration_error", move error]) }
+        if !attrs.discard.is_empty() && !delayed_validation(attrs.records, 0) {
+            emit(mut p, line, ["declaration_error", "#[\\NoDiscard] is not supported for property hooks"])
+        }
+        let check_override = false
+        for attr in attrs.records {
+            if std.text.eq_ignore_ascii_case(attr.words[1], "Override") { check_override = true }
+        }
         let is_final = accept(mut p, "final")
         if is_final && accept(mut p, "final") { emit(mut p, line, ["modifier_error", "Multiple final modifiers are not allowed"]) }
         if is_final && access == "private" { emit(mut p, line, ["declaration_error", "Property hook cannot be both final and private"]) }
@@ -205,6 +204,7 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
         }
         let start = p.code.len()
         emit(mut p, line, move header)
+        if !attrs.deprecated.is_empty() { emit(mut p, line, ["deprecated", attrs.deprecated.clone(), attrs.since.clone()]) }
         let begin = p.cursor
         if accept(mut p, "=>") {
             let result = expression(mut p)?
