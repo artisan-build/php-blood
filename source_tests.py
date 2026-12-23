@@ -620,7 +620,7 @@ if __name__ == '__main__':
     print(f'{len(set(ZEND_CASES))} selected Zend tests passed out of {total} files in Zend/tests')
     output = root.parents[1] / 'tests/output'
     for case in ['ob_get_clean_basic_001', 'ob_get_clean_basic_002', 'ob_get_contents_basic_001',
-                 'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321']:
+                 'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321', 'gh16135']:
         compare_source('output '+case, *fixture_parts(output / (case+'.phpt')))
     spl = root.parents[1] / 'ext/spl/tests'
     for case in ['ArrayObject/array_014', 'iterator_count_array', 'iterator_to_array_array',

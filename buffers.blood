@@ -1,18 +1,43 @@
 namespace php_blood
 
 priv struct OutputBuffer {
-    parent: std.bytes.Bytes, capacity: u64, used: u64, started: bool
+    parent: std.bytes.Bytes, chunk: u64, capacity: u64, used: u64, started: bool
+}
+
+priv fn buffer_block(n: u64) -> u64 {
+    if n == 0 { 16384 } else { (n+4095)/4096*4096 }
 }
 
 // PHP reports its own block size, not the host byte vector's capacity.
 // Filling the last byte also grows the buffer. Cleaning retains that space.
 priv fn record_output(mut buffer: OutputBuffer, used: u64) {
     if used > buffer.used && used >= buffer.capacity {
-        let rounded = (used+4095)/4096*4096
-        let grown = buffer.capacity+16384
-        buffer.capacity = if rounded > grown { rounded } else { grown }
+        let extra = buffer_block(used-buffer.capacity)
+        let minimum = buffer_block(buffer.chunk)
+        buffer.capacity += if extra > minimum { extra } else { minimum }
     }
     buffer.used = used
+}
+
+// A chunk size is a threshold. The complete write passes to the parent,
+// where it can trigger another flush without closing either buffer.
+priv fn drain_chunks(mut out: Output, flush: bool) {
+    let depth = out.buffers.len()
+    let used = out.data.len()
+    while depth > 0 {
+        let i = depth-1
+        record_output(mut out.buffers[i], used)
+        let chunk = out.buffers[i].chunk
+        let current = depth == out.buffers.len()
+        if !(current && flush) && (chunk == 0 || used < chunk) { break }
+        let bytes = if current { std.mem.take(mut out.data) }
+            else { std.mem.take(mut out.buffers[depth].parent) }
+        out.buffers[i].parent.push_bytes(bytes)
+        out.buffers[i].started = true
+        out.buffers[i].used = 0
+        used = out.buffers[i].parent.len()
+        depth -= 1
+    }
 }
 
 priv fn buffer_info(mut h: Heap, out: Output, handlers: bool, full: bool) -> Value {
@@ -32,7 +57,7 @@ priv fn buffer_info(mut h: Heap, out: Output, handlers: bool, full: bool) -> Val
         debug_item(mut h, row, "type", .Int(0))
         debug_item(mut h, row, "flags", .Int(if b.started { 20592 } else { 112 }))
         debug_item(mut h, row, "level", .Int(i.to_i64()))
-        debug_item(mut h, row, "chunk_size", .Int(0))
+        debug_item(mut h, row, "chunk_size", .Int(b.chunk.to_i64()))
         debug_item(mut h, row, "buffer_size", .Int(b.capacity.to_i64()))
         debug_item(mut h, row, "buffer_used", .Int(b.used.to_i64()))
         if full {
@@ -71,8 +96,23 @@ priv fn buffer_operation(mut h: Heap, w: Vec<str>, mut out: Output) -> Value {
         return buffer_info(mut h, out, name == "ob_list_handlers", full)
     }
     if name == "ob_start" {
+        let chunk: u64 = 0
+        if w.len() > 4 {
+            let raw = read_value(h, w[4], mut out)
+            if !out.fatal.is_empty() { return .Null }
+            let value = if raw == Value.Null && !h.strict {
+                diagnose(mut out, "Deprecated: ob_start(): Passing null to parameter #2 ($$chunk_size) of type int is deprecated")
+                Value.Int(0)
+            } else { declared_value(mut h, raw, "int", h.strict, mut out) }
+            let .Int(n) = value else {
+                out.fatal = "TypeError: ob_start(): Argument #2 ($$chunk_size) must be of type int, ${given_type(h, raw)} given"
+                return .Null
+            }
+            if n > 1048576 { out.unsupported = true; return .Null }
+            if n > 0 { chunk = n.to_u64() }
+        }
         let parent = std.mem.take(mut out.data)
-        out.buffers.push(OutputBuffer { parent: move parent, capacity: 16384, used: 0, started: false })
+        out.buffers.push(OutputBuffer { parent: move parent, chunk, capacity: buffer_block(chunk), used: 0, started: false })
         return .Bool(true)
     }
     let depth = out.buffers.len()
@@ -91,13 +131,8 @@ priv fn buffer_operation(mut h: Heap, w: Vec<str>, mut out: Output) -> Value {
     if name == "ob_get_length" { return .Int(out.data.len().to_i64()) }
     if name == "ob_get_contents" { return .Binary(out.data.view_of().to_vec()) }
     if name == "ob_flush" || name == "ob_clean" {
-        if name == "ob_flush" {
-            out.buffers[depth-1].parent.push_bytes(out.data)
-            let used = out.buffers[depth-1].parent.len()
-            if depth > 1 { record_output(mut out.buffers[depth-2], used) }
-        }
-        out.buffers[depth-1].started = true
-        out.data.clear()
+        if name == "ob_flush" { drain_chunks(mut out, true) }
+        else { out.buffers[depth-1].started = true; out.data.clear() }
         return .Bool(true)
     }
     let current = std.mem.take(mut out.data)
