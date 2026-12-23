@@ -678,6 +678,13 @@ if __name__ == '__main__':
         var_dump($a==$b, $b===$a); $b->n=7; var_dump($a<=>$b,$b<=>$a);
         var_dump([$a]); var_dump($a<=>$b,$b<=>$a);
         unset($a->a); $a->a=5; unset($b); $c=new A; var_dump(spl_object_id($c),$a);''')
+    compare_source('class defaults ignore live statics and instance writes', b'''<?php
+        class A {public $p=1;public static $s=2;public int $t;public static int $u;public $q=42;}
+        class B extends A {public $z=3;public static $a=4;public $p=99;}
+        $b=new B; $b->p=0; B::$s=50; var_dump(get_class_vars('B'),get_object_vars($b),B::$s);''')
+    compare_source('class defaults use string conversion and enum slots', b'''<?php
+        class A {public float $x=1;public function __toString(){return 'A';}}
+        enum E:int{case A=1;} var_dump(get_class_vars(new A),get_class_vars('E'));''')
     compare_source('override on an abstract constructor and promoted property', b'''<?php
         abstract class A {public int $i; abstract function __construct(int $i);}
         class B extends A {#[Override] function __construct(#[Override] public int $i){}}
@@ -725,6 +732,9 @@ if __name__ == '__main__':
     diagnostics('dynamic properties and numeric conversion', b'''<?php
         class A {} $a=new A; $a->x=1; var_dump($a->y, (int)$a, (float)$a, $a==1, $a<=>2);''')
     for name, body in {
+        'unknown class defaults': 'get_class_vars("unknown");',
+        'invalid class defaults subject': 'get_class_vars(new stdClass);',
+        'unresolved class default': 'class A{public $x=UNDEF;}get_class_vars(A::class);',
         'override concrete constructor': 'class A{function __construct(){}}class B extends A{#[Override]\nfunction __construct(){}}',
         'override concrete trait': 'trait T{function f(){}}class A{use T;#[Override] function f(){}}',
         'override private parent': 'class A{private function f(){}}trait T{#[Override]\nfunction f(){}}class B extends A{use T;}',
