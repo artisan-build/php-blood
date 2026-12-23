@@ -76,33 +76,42 @@ priv fn install_binding(mut h: Heap, b: Binding, source: Value, params: u64) {
     }
 }
 
+// Trait aliases share the body address but have separate method headers.
+priv fn named_static(h: Heap, target: u64, pc: u64) -> u64 {
+    for item in h.statics { if item.target == target && item.pc == pc { return item.cell } }
+    0
+}
+
+priv fn static_target(h: Heap) -> u64 {
+    if h.frames.is_empty() { std.u64.MAX } else { h.frames[h.frames.len()-1].target }
+}
+
 // A named function and its callable wrappers share a static. A literal owns
 // its own statics, so a clone starts with the current values and can diverge.
-priv fn static_local(mut h: Heap, code: Vec<Instruction>, pc: u64, w: Vec<str>, mut out: Output) {
-    let scope = scope_of(h)
-    let active: Vec<str> = []
-    let c: u64 = 0
+priv fn static_cell(h: Heap, pc: u64) -> u64 {
     if h.cells[h.vars[27]].value is .Object(id) {
-        let key = Value.Int(pc.to_i64())
-        let pos = position(h.tables[id], key)
-        if pos == h.tables[id].entries.len() {
-            let value = class_default(mut h, code, scope, w[2], mut active, mut out)
-            if !out.fatal.is_empty() { return }
-            c = create(mut h, move value)
-            insert(mut h, id, move key, c)
+        let pos = position(h.tables[id], .Int(pc.to_i64()))
+        return if pos < h.tables[id].entries.len() { h.tables[id].entries[pos].cell } else { 0 }
+    }
+    named_static(h, static_target(h), pc)
+}
+
+priv fn static_local(mut h: Heap, code: Vec<Instruction>, pc: u64, w: Vec<str>, mut out: Output) {
+    // Recursion may already have installed the cell during this initializer.
+    let c = static_cell(h, pc)
+    if c == 0 {
+        let scope = scope_of(h)
+        let active: Vec<str> = []
+        let value = if w.len() == 5 { read_value(h, w[4], mut out) }
+            else { class_default(mut h, code, scope, w[2], mut active, mut out) }
+        if !out.fatal.is_empty() { return }
+        c = create(mut h, move value)
+        if h.cells[h.vars[27]].value is .Object(id) {
+            insert(mut h, id, .Int(pc.to_i64()), c)
             h.tables[id].fields.push(Field { name: w[1].clone(), access: "private", owner: "Closure", hint: "", locked: false, setter: "", hooks: no_hooks() })
-        } else { c = h.tables[id].entries[pos].cell }
-    } else {
-        if h.statics.len() <= pc {
-            h.statics.reserve(pc+1-h.statics.len())
-            while h.statics.len() <= pc { h.statics.push(0) }
-        }
-        c = h.statics[pc]
-        if c == 0 {
-            let value = class_default(mut h, code, scope, w[2], mut active, mut out)
-            if !out.fatal.is_empty() { return }
-            c = create(mut h, move value)
-            h.statics[pc] = c
+        } else {
+            let target = static_target(h)
+            h.statics.push(StaticLocal { target, pc, cell: c })
         }
     }
     bind(mut h, .Var(variable(w[1])), c)
@@ -296,6 +305,17 @@ priv fn rebind(h: Heap, code: Vec<Instruction>, mut b: Binding, receiver: Value,
     true
 }
 
+// A cloned closure retries dynamic null initializers, unlike a second call
+// on the original. Captures use string keys, static slots use instruction IDs.
+priv fn reset_null_initializers(mut h: Heap, code: Vec<Instruction>, id: u64) {
+    for i in 0..h.tables[id].entries.len() {
+        let entry = h.tables[id].entries[i]
+        if entry.key is .Int(pc) && code[pc.to_u64()].words.len() == 5 && h.cells[entry.cell].value == Value.Null {
+            bind(mut h, .Item { table: id, index: i }, 0)
+        }
+    }
+}
+
 priv fn bind_closure(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> Value {
     let i: u64 = if w[1] == "Closure::bind" { 4 } else { 3 }
     if w.len() < i+2 || w.len() > i+3 { out.unsupported = true; return .Null }
@@ -310,6 +330,7 @@ priv fn bind_closure(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: 
     let .Object(id) = closure_object(mut h, move b) else { assert false; return .Null }
     for j in start..end {
         let entry = h.tables[src].entries[j].clone()
+        if entry.cell == 0 { continue }
         let field = h.tables[src].fields[j].clone()
         let c = if j < captures { h.cells[entry.cell].owners += 1; entry.cell } else {
             let v = h.cells[entry.cell].value.clone()

@@ -229,6 +229,17 @@ test "references outlive getter frames and object iteration" {
     }
 }
 
+test "global aliases and lazy static objects release their roots" {
+    let code = compile_php("<?php function f(){global $$a;static $$x=new stdClass;$$a=$$x;}f();$$a->n=5;unset($$a);f();echo $$a->n;")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {
