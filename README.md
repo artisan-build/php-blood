@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,026 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,044 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,278 Zend programs, 312 standard extension tests (184 array, 91 string, four object, thirteen general functions, five math, three versioning and twelve serialization tests), nine SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 748 [selected Zend programs](formatted_cases.txt), 90 standard extension tests, five SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`. Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
+* [Literal tests](source_tests.py) compare 1,280 Zend programs, 312 standard extension tests (184 array, 91 string, four object, thirteen general functions, five math, three versioning and twelve serialization tests), nine SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 764 [selected Zend programs](formatted_cases.txt), 90 standard extension tests, five SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`. Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
 
@@ -96,7 +96,7 @@ Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones 
 
 To reproduce a tracker row, run `python3 source_tests.py` with its flag. Each file gets one verdict across `EXPECT`, `EXPECTF` and `EXPECTREGEX`. A match requires exact stdout, stderr and status in both diagnostic modes. A Blood failure includes unsupported PHP, a mismatch, a timeout or a crash. Excluded files need unsupported PHPT sections or settings. CLI disagreements include unstable PHP output and expectations PHP cannot reproduce on stdin.
 
-Across these nine directories, 810 of 1,182 files matched, 208 failed in Kin, 18 had unsupported sections and 146 had CLI disagreements. Of the 810 matches, 629 also run in the selected regression suite. These directories cover specific features, so their results do not predict compatibility across PHP.
+Across these nine directories, 828 of 1,182 files matched, 190 failed in Kin, 18 had unsupported sections and 146 had CLI disagreements. Of the 828 matches, 647 also run in the selected regression suite. These directories cover specific features, so their results do not predict compatibility across PHP.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
@@ -104,7 +104,7 @@ Across these nine directories, 810 of 1,182 files matched, 208 failed in Kin, 18
 | `--survey-foreach` | 48 | 0 | 0 | 10 |
 | `--survey-closures` | 100 | 20 | 1 | 14 |
 | `--survey-named` | 25 | 7 | 0 | 1 |
-| `--survey-callables` | 28 | 28 | 0 | 9 |
+| `--survey-callables` | 46 | 10 | 0 | 9 |
 | `--survey-traits` | 137 | 28 | 3 | 48 |
 | `--survey-types` (includes unions, intersections and DNF) | 370 | 102 | 7 | 17 |
 | `--survey-coercion` | 41 | 8 | 3 | 20 |
@@ -348,6 +348,8 @@ Masking belongs to one call frame. If a function passes a sensitive array to `ar
 PHP checks a closure's `use` list for duplicate names, `$this` and auto-globals before checking for collisions with parameters. Even `isset($this)` prevents a bound closure from dropping its receiver with `bindTo(null)`. A reference to `$this` inside a nested closure alone does not.
 
 PHP 8.5 accepts `static function () { ... }` as a [property initializer](defaults.blood), class constant or parameter default. A property default shares the same closure across instances, including its static locals. Each omitted argument creates a fresh closure. A direct constant initializer rejects a `use` list, a non-static closure or even a static arrow function. Nested initializers and attributes remain partial.
+
+First-class callables such as `strlen(...)` and `self::method(...)` follow the same identity rules. Two properties declared with `strlen(...)` get different closures, even though each property shares its closure across instances. PHP accepts `const F = ('strlen')(...);` but rejects `const N = 'strlen'; const F = (N)(...);` before executing any statements. Kin checks the expression form before lookup and resolves private methods in the declaring class. Attribute reflection and autoloading remain unsupported.
 
 `is_callable($v, true, $name)` accepts even an empty string as callable syntax. An ordinary object still needs an invocation method. PHP writes a name even on failure: a plain `stdClass` gives `stdClass::__invoke`, and a malformed array gives `Array`. Kin checks actual callability against its supported callback targets when syntax-only mode is off.
 

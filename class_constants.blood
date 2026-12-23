@@ -30,7 +30,7 @@ priv fn read_class_constant(mut h: Heap, code: Vec<Instruction>, at: u64, quiet:
     let cached = named_constant(h, name)
     if cached != Value.Undefined { return cached }
     let line = out.line
-    out.line = code[at].line
+    if !w[3].starts_with("#shared:") { out.line = code[at].line }
     let value = class_constant_value(mut h, code, w, mut active, mut out)
     if out.fatal.is_empty() && h.raised == 0 && !out.unsupported && out.notices.is_empty() {
         let cell = create(mut h, value.clone())
@@ -48,7 +48,7 @@ priv fn class_constant_value(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, m
         return named_constant(h, "${w[1]}::${w[2]}")
     }
     let value = class_default(mut h, code, w[1], w[3], mut active, mut out)
-    if !out.fatal.is_empty() || w[5].is_empty() { return value }
+    if !out.fatal.is_empty() || h.raised != 0 || w[5].is_empty() { return value }
     let hint = scoped_hint(code, w[1], w[5])
     let checked = declared_value(mut h, value, hint, true, mut out)
     if checked != Value.Undefined { return checked }

@@ -1,5 +1,31 @@
 namespace php_blood
 
+// A literal string is a legal function name, but even a constant containing
+// that same string is a dynamic expression. Validate before executing code.
+priv fn constant_callable(mut p: Parser, begin: u64, i: u64, line: u64) {
+    let name = p.code[i].words[1].clone()
+    let receiver = p.code[i].words[3].clone()
+    p.code[i].line = line
+    if receiver.is_empty() { return }
+    let error = "Constant expression contains invalid operations"
+    if name.is_empty() {
+        error = "Cannot use dynamic function name in constant expression"
+        if i >= begin+2 && p.code[i-1].words[0] == "copy" && p.code[i-2].words[0] == "set" &&
+            p.code[i-2].words[1] == p.code[i-1].words[2] {
+            let literal = p.code[i-2].words[2]
+            if literal.starts_with("s") { p.code[i].words[0] = "constant_first"; return }
+            if literal.starts_with("i") || literal.starts_with("d") { error = "Illegal function name" }
+        }
+    } else if name.starts_with("::") {
+        error = if i > begin && p.code[i-1].words[0] == "class_name" { "Cannot use dynamic method name in constant expression" }
+            else { "Cannot use dynamic class name in constant expression" }
+    } else if name.contains("::") {
+        if !name.starts_with("static::") { p.code[i].words[0] = "constant_first"; return }
+        error = "\"static\" is not allowed in compile-time constants"
+    }
+    p.code[i].words = ["declaration_error", move error]
+}
+
 priv fn closure_start(p: Parser) -> bool {
     let i = if peek(p) == "static" { p.cursor+1 } else { p.cursor }
     i < p.tokens.len() && (p.tokens[i].text == "function" || p.tokens[i].text == "fn")
@@ -46,6 +72,24 @@ priv fn declared_initializer(mut p: Parser, shared: bool) -> str fails { std.Mal
         emit(mut p, line, ["declaration_error", "New expressions are not supported in this context"])
         return "n"
     }
+    let start = p.cursor
+    let absolute = peek(p) == "\\"
+    let head = if absolute { start+1 } else { start }
+    let method = head+1 < p.tokens.len() && p.tokens[head+1].text == "::"
+    let args = if method { head+3 } else { head+1 }
+    if args+2 < p.tokens.len() && p.tokens[args].text == "(" && p.tokens[args+1].text == "..." && p.tokens[args+2].text == ")" {
+        let line = row(p)
+        let local = identifier(mut p)?
+        let name = if absolute { local.clone() } else { resolve_name(p.scope, local, if method { "class" } else { "function" }) }
+        let member = if method {
+            expect(mut p, "::")?
+            if name == "static" { emit(mut p, line, ["declaration_error", "\"static\" is not allowed in compile-time constants"]) }
+            identifier(mut p)?
+        } else { "" }
+        p.cursor += 3
+        let kind = if shared { "shared" } else { "fresh" }
+        return "#$kind:$start:$name:$member:$line"
+    }
     if !closure_start(p) { return class_initializer(mut p)? }
     let target = constant_closure(mut p)?
     if shared { "#shared:$target" } else { "#fresh:$target" }
@@ -91,15 +135,35 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
     // Class defaults retain one closure. Omitted arguments get a new one.
     if text.starts_with("#shared:") || text.starts_with("#fresh:") {
         let shared = text.starts_with("#shared:")
-        let target = std.num.parse_u64(text.split(":")[1]) ?? code.len()
-        if target >= code.len() || code[target].words[0] != "lambda" { out.unsupported = true; return .Null }
+        let parts = text.split(":")
+        let target = std.num.parse_u64(parts[1]) ?? code.len()
+        // Callable sites use token offsets, distinct from lambda instruction IDs.
+        if parts.len() == 5 { target += code.len() }
         let cached = named_static(h, target, target)
         if shared && cached != 0 { return h.cells[cached].value.clone() }
         let b = binding(target)
-        b.literal = true
-        b.unbound = true
-        b.scope = owner.clone()
-        b.called = owner.clone()
+        if parts.len() == 5 {
+            let site = out.line
+            let line = std.num.parse_u64(parts[4]) ?? site
+            out.line = line
+            if parts[3].is_empty() { b = resolve_callable(h, code, .Binary(std.bytes.of_str(parts[2])), mut out) }
+            else { b = constant_method(h, code, owner, parts[2], parts[3], mut out) }
+            out.line = site
+            if !out.fatal.is_empty() {
+                if shared {
+                    builtin_frame(mut h, code, "[constant expression]", "", mut out)
+                    if h.cells[h.raised].value is .Object(id) { set_detail(mut h, id, 3, .Int(line.to_i64())) }
+                } else { out.line = line }
+                return .Null
+            }
+            if b.target >= code.len() && b.builtin.is_empty() { out.unsupported = true; return .Null }
+        } else {
+            if target >= code.len() || code[target].words[0] != "lambda" { out.unsupported = true; return .Null }
+            b.literal = true
+            b.unbound = true
+            b.scope = owner.clone()
+            b.called = owner.clone()
+        }
         let value = closure_object(mut h, move b)
         if shared {
             let cell = create(mut h, value.clone())

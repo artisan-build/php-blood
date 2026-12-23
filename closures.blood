@@ -273,11 +273,44 @@ priv fn inspect_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     write_slot(mut h, w[1], .Bool(valid), mut out)
 }
 
+priv fn constant_method(h: Heap, code: Vec<Instruction>, scope: str, name: str, member: str, mut out: Output) -> Binding {
+    let b = binding(code.len())
+    let owner = unalias(h, lexical_class(code, scope, name))
+    if scope.is_empty() && (name == "self" || name == "parent") {
+        out.fatal = "Error: Cannot access \"$name\" when no class scope is active"
+    } else if name == "parent" && owner.is_empty() {
+        out.fatal = "Error: Cannot access \"parent\" when current class scope has no parent"
+    } else if class_kind(code, owner).is_empty() {
+        out.fatal = "Error: Class \"$name\" not found"
+    } else {
+        b.target = scoped_method(h, code, .Null, "$owner::$member", "invoke", scope, mut out)
+        if b.target < code.len() {
+            let full = code[b.target].words[1]
+            b.scope = full.split("::")[0].clone()
+            b.called = owner.clone()
+            b.unbound = true
+            if class_kind(code, b.scope) == "trait" {
+                diagnose(mut out, "Deprecated: Calling static trait method $full is deprecated, it should only be called on a class using the trait")
+            }
+        } else if out.fatal.starts_with("Error: Call to ") && implementation(code, owner, "__callStatic") < code.len() {
+            out.fatal = "Error: Creating a callable for the magic __callStatic() method is not supported in constant expressions"
+        }
+    }
+    b
+}
+
 priv fn first_class(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> Value {
     let v = if w[3].is_empty() { Value.Binary(std.bytes.of_str(w[1])) }
         else if w[1] == "Closure::fromCallable" && w.len() == 5 { read_value(h, w[4], mut out) }
         else { h.cells[h.vars[variable(w[3])]].value.clone() }
-    let b = if w[3].is_empty() || w[1].is_empty() || w[1] == "__invoke" || w[1] == "Closure::fromCallable" {
+    let b = if w[0] == "constant_first" && !w[1].is_empty() {
+        let parts = w[1].split("::")
+        constant_method(h, code, "", parts[0], parts[1], mut out)
+    } else if w[3].is_empty() || w[1].is_empty() || w[1] == "__invoke" || w[1] == "Closure::fromCallable" {
+        if w[0] == "constant_first" && binary_text(v).contains("::") {
+            out.fatal = "Error: Call to undefined function ${binary_text(v)}()"
+            return .Null
+        }
         let source = closure_source(h, v)
         if source is .Object(id) && h.tables[id].closure is .Some(_) { return source }
         resolve_callable(h, code, v, mut out)
