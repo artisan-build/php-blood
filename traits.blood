@@ -141,7 +141,20 @@ priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
             let op = p.code[j].words[0].clone()
             if op == "constant" {
                 let words = p.code[j].words.clone()
+                let previous = for k in class_members(p.code, start, p.code.len()) {
+                    if p.code[k].words[0] == "constant" && p.code[k].words[2] == words[2] { break k }
+                } else { p.code.len() }
+                if previous < p.code.len() {
+                    let prior = p.code[previous].words.clone()
+                    if prior[3] != words[3] || prior[4] != words[4] || prior[5] != words[5] || prior[6] != words[6] {
+                        let first = prior[if prior.len() > 7 { 7 } else { 1 }]
+                        let line = p.code[start].line
+                        emit(mut p, line, ["collision", "$first and $origin define the same constant (${words[2]}) in the composition of $owner. However, the definition differs and is considered incompatible. Class was composed"])
+                    }
+                    continue
+                }
                 words[1] = owner.clone()
+                words.push(origin.clone())
                 let line = p.code[j].line
                 emit(mut p, line, move words)
             }

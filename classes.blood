@@ -57,17 +57,25 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str) fails { std.
     expect(mut p, "{")?
     while !accept(mut p, "}") {
         if kind != "interface" && accept(mut p, "use") { trait_use(mut p, owner)?; continue }
+        let member_line = row(p)
+        let final_first = accept(mut p, "final")
         let abstract_first = accept(mut p, "abstract")
         let access = if accept(mut p, "private") { "private" } else if accept(mut p, "protected") { "protected" }
             else { let _ = accept(mut p, "public") || accept(mut p, "var"); "public" }
+        let is_final = final_first || accept(mut p, "final")
         if accept(mut p, "const") {
-            let key = identifier(mut p)?
-            expect(mut p, "=")?
-            let value = class_initializer(mut p)?
+            let hint = if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "=" { "" } else { type_hint(mut p)? }
+            loop {
+                let key = identifier(mut p)?
+                expect(mut p, "=")?
+                let value = class_initializer(mut p)?
+                emit(mut p, member_line, ["constant", owner.clone(), move key, move value, access.clone(), hint.clone(), if is_final { "final" } else { "" }])
+                if !accept(mut p, ",") { break }
+            }
             expect(mut p, ";")?
-            emit(mut p, line, ["constant", owner.clone(), move key, move value, move access])
             continue
         }
+        if is_final { fail std.Malformed { at: member_line } }
         let prototype = abstract_first || accept(mut p, "abstract") || kind == "interface"
         let static_method = accept(mut p, "static")
         if accept(mut p, "function") {
