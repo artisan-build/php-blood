@@ -445,6 +445,16 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
     let skips: Vec<u64> = []
     while peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" || peek(p) == "[" {
         let line = row(p)
+        // A returned object can be written through. Keep the property path
+        // intact until we know whether the operation needs to fetch it.
+        if skips.is_empty() && peek(p) == "->" && !p.code.is_empty() {
+            let last = p.code[p.code.len()-1].words
+            if (last[0] == "invoke" || last[0] == "callable" || last[0] == "call") && last[2] == path {
+                let start = p.cursor
+                path = path_tail(mut p, move path)?
+                if p.cursor != start { return path_operand(mut p, line, move path, "")? }
+            }
+        }
         if accept(mut p, "[") {
             let key = computed_key(mut p)?
             expect(mut p, "]")?

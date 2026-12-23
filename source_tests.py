@@ -229,6 +229,7 @@ closures/closure_001 closures/closure_002 closures/closure_003 closures/closure_
 closures/closure_007 closures/closure_009 closures/closure_010 closures/closure_011
 closures/closure_013 closures/closure_015 closures/closure_016 closures/closure_017 closures/closure_021
 is_callable_trampoline_uaf
+closures/closure_write_prop temporary_cleaning/temporary_cleaning_012
 closures/closure_024 closures/closure_028 closures/closure_029 closures/closure_036
 closures/closure_037 closures/closure_045 closures/closure_049 closures/closure_050
 closures/closure_051 closures/closure_052 closures/closure_053 closures/closure_054
