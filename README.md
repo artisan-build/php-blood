@@ -82,7 +82,21 @@ Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones 
 
 [`WeakMap`](weak_map.blood) stores object keys without owning them. Each clone drops its entry when the key dies. Direct `foreach` supports reference values. Replacing an entry detaches an existing reference: after `$m[$k]=10; $r=&$m[$k]; $m[$k]=20;`, `$r` is still 10. Explicit `getIterator()` and serialization remain outside this slice.
 
-To see the gaps, run `python3 source_tests.py` with one of the flags below. Surveys overlap and not every match is in the selected set. A CLI disagreement means the pinned PHP executable itself did not reproduce the literal expectation under our stdin setup.
+To reproduce a tracker row, run `python3 source_tests.py` with its flag. Each file gets one verdict across `EXPECT`, `EXPECTF` and `EXPECTREGEX`. A match requires exact stdout, stderr and status in both diagnostic modes. A Blood failure includes unsupported PHP, a mismatch, a timeout or a crash. Excluded files need unsupported PHPT sections or settings. CLI disagreements include unstable PHP output and expectations PHP cannot reproduce on stdin.
+
+These seven directories contain 1,084 distinct files. Their survey matches overlap the selected tests above, so do not add the two totals.
+
+| Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
+|---|---:|---:|---:|---:|
+| `--survey-unpack` | 8 | 3 | 1 | 1 |
+| `--survey-foreach` | 40 | 8 | 0 | 10 |
+| `--survey-closures` | 76 | 41 | 5 | 13 |
+| `--survey-traits` | 136 | 29 | 3 | 48 |
+| `--survey-types` (includes unions, intersections and DNF) | 362 | 105 | 13 | 16 |
+| `--survey-coercion` | 37 | 10 | 6 | 19 |
+| `--survey-exceptions` | 45 | 19 | 4 | 26 |
+
+The remaining rows are historical literal-only results. The same flags now survey all three formats. Some directories overlap, including the type subsets.
 
 | Survey | Matches | Blood failures | Unsupported PHPT sections | CLI disagreements |
 |---|---:|---:|---:|---:|
@@ -98,7 +112,6 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Surv
 | `--survey-args` | 12 | 0 | 2 | 0 |
 | `--survey-map` (standard extension) | 2 | 1 | 4 | 17 |
 | `--survey-named` | 10 | 11 | 12 | 0 |
-| `--survey-types` (includes unions, intersections and DNF) | 129 | 57 | 298 | 12 |
 | `--survey-unions` | 9 | 0 | 38 | 0 |
 | `--survey-intersections` | 11 | 3 | 44 | 0 |
 | `--survey-dnf` | 7 | 2 | 23 | 0 |
@@ -110,23 +123,17 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Surv
 | `--survey-coalesce` | 2 | 5 | 6 | 0 |
 | `--survey-list` | 18 | 8 | 30 | 2 |
 | `--survey-nullsafe` | 19 | 2 | 26 | 0 |
-| `--survey-foreach` | 24 | 14 | 17 | 3 |
 | `--survey-concat` | 4 | 3 | 6 | 1 |
 | `--survey-heredoc` | 9 | 0 | 35 | 21 |
 | `--survey-numbers` | 1 | 0 | 10 | 0 |
 | `--survey-statics` | 10 | 2 | 1 | 0 |
 | `--survey-steps` | 21 | 5 | 13 | 0 |
-| `--survey-closures` | 47 | 23 | 61 | 4 |
 | `--survey-arrows` | 3 | 1 | 5 | 0 |
 | `--survey-callables` | 7 | 6 | 44 | 8 |
 | `--survey-try` | 34 | 11 | 24 | 11 |
-| `--survey-exceptions` | 23 | 10 | 54 | 7 |
 | `--survey-anon` | 8 | 4 | 9 | 1 |
 | `--survey-magic` | 40 | 39 | 71 | 7 |
-| `--survey-traits` | 45 | 21 | 117 | 33 |
 | `--survey-inheritance` | 18 | 10 | 36 | 6 |
-| `--survey-coercion` | 7 | 21 | 39 | 5 |
-| `--survey-unpack` | 6 | 1 | 6 | 0 |
 | `--survey-generators` | 78 | 36 | 60 | 10 |
 | `--survey-pipe` | 13 | 6 | 12 | 0 |
 

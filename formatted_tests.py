@@ -19,11 +19,21 @@ def check(path):
     parts = read_fixture(path)
     if parts is None or parts[0] not in (b'EXPECTF', b'EXPECTREGEX'):
         return 'excluded'
-    kind, source, expected = parts
-    status, output, errors = run([PHP, *FLAGS, '-d', 'display_errors=1',
-                                  '-d', 'fatal_error_backtraces=0'], source)
-    if status not in (0, 255) or errors or not matches_format(expected, output, kind):
-        return 'disputed'
+    return check_output(*parts)
+
+
+def check_output(kind, source, expected):
+    if kind == b'EXPECT':
+        status = 0
+        if run([PHP, *FLAGS, '-d', 'display_errors=stderr'], source) != (0, expected, b''):
+            return 'disputed'
+    elif kind in (b'EXPECTF', b'EXPECTREGEX'):
+        status, output, errors = run([PHP, *FLAGS, '-d', 'display_errors=1',
+                                      '-d', 'fatal_error_backtraces=0'], source)
+        if status not in (0, 255) or errors or not matches_format(expected, output, kind):
+            return 'disputed'
+    else:
+        return 'excluded'
     for mode, args in [('stderr', []), ('1', ['--inline'])]:
         cmd = [PHP, *FLAGS, '-d', 'display_errors=' + mode]
         reference = run(cmd, source)
