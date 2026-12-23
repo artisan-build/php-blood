@@ -59,7 +59,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 894 chosen Zend regressions, 65 standard extension tests (58 array, seven string) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 894 chosen Zend regressions, 73 standard extension tests (66 array, seven string) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -262,7 +262,9 @@ Each [array](arrays.blood) has an internal pointer independent of `foreach`. `ke
 
 Dynamic calls support user functions and selected forms of `call_user_func`, `strlen`, `count`, `strtolower` and `strtoupper`. A null receiver in a `?->` chain skips argument evaluation. Direct [closure dumps](closure_debug.blood) show parameters, captures, receivers and static locals. `is_callable` accepts `callable_name: $name` for closures and strings. Reflection, nested debug views, most internal callbacks, binding restrictions and invalid argument diagnostics remain incomplete.
 
-[Branch expressions](branches.blood) include strict `match`, grouped arms, `UnhandledMatchError`, ternaries, `??` and `??=` on simple paths. [Destructuring](destructure.blood) supports `list()` and `[]`, including nested keys and references in assignments and `foreach`. Computed keys, overloaded offsets and complex nullsafe chains remain incomplete. Two-argument integer `range` stops at 4,096 elements and `str_repeat` limits its output to 1 MiB. These are prototype limits.
+[Branch expressions](branches.blood) include strict `match`, grouped arms, `UnhandledMatchError`, ternaries, `??` and `??=` on simple paths. [Destructuring](destructure.blood) supports `list()` and `[]`, including nested keys and references in assignments and `foreach`. Computed keys, overloaded offsets and complex nullsafe chains remain incomplete.
+
+[`range`](ranges.blood) accepts integer, floating-point and byte endpoints, optional steps and named arguments. The prototype stops at 4,096 elements. `str_repeat` limits its output to 1 MiB. Direct `pow` calls use the exponentiation operator and `gettype` reports PHP's legacy type names.
 
 Syntax outside this grammar can produce an experimental error (exit 2). Unsupported runtime combinations can still trap or return incorrect results. There is no extension loading, automatic cycle collection, resource support or complete number formatting. Dead slot indices remain allocated until the request ends. Do not run applications or untrusted scripts with this prototype.
 

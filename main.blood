@@ -369,21 +369,14 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
             }
             Value.Array(id)
         },
-        "range" => {
-            let .Int(first) = read_value(h, words[2], mut out) else { out.unsupported = true; return }
-            let .Int(last) = read_value(h, words[3], mut out) else { out.unsupported = true; return }
-            let delta = std.i64.checked_sub(last, first) catch { std.Overflow => { out.unsupported = true; return } }
-            if delta < -4095 || delta > 4095 { out.unsupported = true; return }
-            let id = allocate(mut h)
-            let n = first
-            loop {
-                let index = h.tables[id].entries.len().to_i64()
-                let cell = create(mut h, .Int(n))
-                insert(mut h, id, .Int(index), cell)
-                if n == last { break }
-                if n < last { n += 1 } else { n -= 1 }
+        "range" => range_result(mut h, words, mut out),
+        "gettype" => {
+            let value = read_value(h, words[2], mut out)
+            let name = match value {
+                .Null => "NULL", .Int(_) => "integer", .Double(_) => "double", .Bool(_) => "boolean",
+                _ => type_name(value),
             }
-            Value.Array(id)
+            Value.Binary(std.bytes.of_str(name))
         },
         "str_repeat" => {
             let .Binary(bytes) = read_value(h, words[2], mut out) else { out.unsupported = true; return }

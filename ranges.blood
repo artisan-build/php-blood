@@ -1,0 +1,107 @@
+namespace php_blood
+
+// A one-byte digit can still be either a character or a number until both
+// endpoints and the step are known.
+priv struct Endpoint { number: Value, byte: i64, numeric: bool }
+
+priv fn endpoint(v: Value, label: str, mut out: Output) -> Endpoint {
+    let result = Endpoint { number: v.clone(), byte: -1, numeric: true }
+    if v is .Binary(bytes) {
+        let parsed = numeric(bytes)
+        if parsed.full { result.number = parsed.value.clone() }
+        else {
+            result.number = .Int(0)
+            if bytes.is_empty() { diagnose(mut out, "Warning: range(): Argument $label must not be empty, casted to 0") }
+            else {
+                result.numeric = false
+                if bytes.len() > 1 { diagnose(mut out, "Warning: range(): Argument $label must be a single byte, subsequent bytes are ignored") }
+            }
+        }
+        if bytes.len() == 1 || !result.numeric { result.byte = bytes[0].to_i64() }
+    }
+    let x = as_float(result.number)
+    if !x.is_finite() { out.fatal = "ValueError: range(): Argument $label must be a finite number, ${float_text(x.abs(), false)} provided" }
+    result
+}
+
+priv fn range_result(mut h: Heap, w: Vec<str>, mut out: Output) -> Value {
+    let count = w.len()-2
+    if count < 2 || count > 3 {
+        let expected = if count < 2 { "at least 2" } else { "at most 3" }
+        out.fatal = "ArgumentCountError: range() expects $expected arguments, $count given"
+        return .Null
+    }
+    let labels: Vec<str> = ["#1 ($$start)", "#2 ($$end)", "#3 ($$step)"]
+    let args: Vec<Value> = []
+    for i in 0..count {
+        let label = labels[i]
+        if w[i+2].is_empty() { out.fatal = "ArgumentCountError: range(): Argument $label not passed"; return .Null }
+        let raw = read_value(h, w[i+2], mut out)
+        let hint = if i == 2 { "int|float" } else { "string|int|float" }
+        let value = if raw == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: range(): Passing null to parameter $label of type $hint is deprecated")
+            Value.Int(0)
+        } else { declared_value(mut h, raw, hint, h.strict, mut out) }
+        if value == Value.Undefined {
+            out.fatal = "TypeError: range(): Argument $label must be of type $hint, ${given_type(h, raw)} given"
+            return .Null
+        }
+        // PHP traces expose converted arguments, while the caller keeps its variables.
+        if value != raw && w[i+2].starts_with("@") { write_slot(mut h, w[i+2], value.clone(), mut out) }
+        args.push(move value)
+    }
+    let step = if count == 3 { args[2].clone() } else { Value.Int(1) }
+    let stride = as_float(step)
+    let prefix = "ValueError: range(): Argument #3 ($$step)"
+    if !stride.is_finite() { out.fatal = "$prefix must be a finite number, ${float_text(stride.abs(), false)} provided"; return .Null }
+    if stride == 0.0 { out.fatal = "$prefix cannot be 0"; return .Null }
+    if step == Value.Int(std.i64.MIN) { out.fatal = "$prefix must be greater than -9223372036854775808"; return .Null }
+    if step is .Double(_) && stride.trunc() == stride && stride.abs() < 9223372036854775808.0 { step = .Int(stride.to_i64()) }
+    let a = endpoint(args[0], labels[0], mut out)
+    if !out.fatal.is_empty() { return .Null }
+    let b = endpoint(args[1], labels[1], mut out)
+    if !out.fatal.is_empty() { return .Null }
+    let characters = a.byte >= 0 && b.byte >= 0
+    if characters && step is .Double(_) {
+        characters = false
+        if !a.numeric || !b.numeric { diagnose(mut out, "Warning: range(): Argument #3 ($$step) must be of type int when generating an array of characters, inputs converted to 0") }
+    } else if !characters && (!a.numeric || !b.numeric) {
+        let text = if a.numeric { labels[1].clone() } else { labels[0].clone() }
+        let other = if a.numeric { labels[0].clone() } else { labels[1].clone() }
+        diagnose(mut out, "Warning: range(): Argument $other must be a single byte string if argument $text is a single byte string, argument $text converted to 0")
+    }
+    let start = if characters { Value.Int(a.byte) } else { a.number.clone() }
+    let end = if characters { Value.Int(b.byte) } else { b.number.clone() }
+    let too_big = "$prefix must be less than the range spanned by argument #1 ($$start) and argument #2 ($$end)"
+    let negative = "$prefix must be greater than 0 for increasing ranges"
+    let id = allocate(mut h)
+    if start is .Int(x) && end is .Int(y) && step is .Int(n) {
+        if x < y && n < 0 { out.fatal = negative; return .Null }
+        let delta = if x > y && n > 0 { -n } else { n }
+        let current = x
+        loop {
+            let c = create(mut h, if characters { Value.Binary([current.to_u8()]) } else { Value.Int(current) })
+            append_dense(mut h, id, c)
+            if current == y { break }
+            current = std.i64.checked_add(current, delta) catch { std.Overflow => break }
+            if (x < y && current > y) || (x > y && current < y) { break }
+            if h.tables[id].entries.len() == 4096 { out.unsupported = true; break }
+        }
+        if x != y && h.tables[id].entries.len() == 1 { out.fatal = too_big }
+    } else {
+        let x = as_float(start)
+        let y = as_float(end)
+        if x < y && stride < 0.0 { out.fatal = negative; return .Null }
+        if x != y && (y-x).abs() < stride.abs() { out.fatal = too_big; return .Null }
+        let delta = if x > y { -stride.abs() } else { stride.abs() }
+        for i in 0..4097 {
+            let current = if i == 0 { x } else { x+i.to_f64()*delta }
+            if (x < y && current > y) || (x > y && current < y) { break }
+            if i == 4096 { out.unsupported = true; break }
+            let c = create(mut h, .Double(current.to_bits()))
+            append_dense(mut h, id, c)
+            if x == y { break }
+        }
+    }
+    .Array(id)
+}
