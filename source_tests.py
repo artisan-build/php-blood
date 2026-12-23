@@ -616,6 +616,10 @@ if __name__ == '__main__':
     compare_source('cast keys keep visibility bytes outside foreach', br'''<?php
         $o=(object)["\0A\0b"=>42,"\0*\0c"=>24];var_dump($o,(array)$o,get_object_vars($o));''')
     compare_source('short tags and newline swallowing', b'A<? echo 1;?>\r\n\r\n<?= __LINE__ ?>', b'A1\r\n3')
+    compare_source('location constants in defaults keep their declaration line', b'''<?php
+        namespace Example;
+        function where($source=[__DiR__, __FiLe__, __LiNe__, __NameSpace__]) {var_dump($source);}
+        where();''')
     compare_source('line comments stop at close tags', b'<?PHP // ?>yes<?php # ?>!<?= "?>" ?>', b'yes!?>')
     compare_source('nested template blocks', b'''<?php foreach([0,1,2] as $i): ?><?php if(!$i): ?>a<?php elseif($i==1): ?>b<?php else: ?><?= $i ?><?php endif; endforeach; ?>''', b'ab2')
     compare_source('loop control across tags', b'<?php for($i=0;$i<3;$i++): if($i==1) continue; ?>[<?=$i?>]<?php endfor; while($i>1): echo --$i; endwhile;', b'[0][2]21')

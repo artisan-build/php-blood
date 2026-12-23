@@ -456,9 +456,10 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         for branch in missing { patch_here(mut p, branch) }
         return dst
     }
-    if peek(p) == "__CLASS__" || peek(p) == "__METHOD__" || peek(p) == "__FUNCTION__" || peek(p) == "__TRAIT__" || peek(p) == "__PROPERTY__" {
-        let name = take_token(mut p)?
-        emit(mut p, line, ["magic", dst.clone(), move name])
+    let magic = if peek(p).starts_with("__") { std.text.ascii_upper_str(peek(p).to_owned()) } else { "" }
+    if magic == "__CLASS__" || magic == "__METHOD__" || magic == "__FUNCTION__" || magic == "__TRAIT__" || magic == "__PROPERTY__" {
+        p.cursor += 1
+        emit(mut p, line, ["magic", dst.clone(), move magic])
     } else if accept(mut p, "new") {
         let previous = if p.cursor >= 2 { p.tokens[p.cursor-2].text.clone() } else { "" }
         let attributed = peek(p) == "#["
@@ -702,7 +703,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let op = if error_builtin(name) { "error_api" } else if name == "call_user_func" { "callable" } else { "call" }
         arguments(mut p, line, [op, move name, dst.clone()])?
     } else if !peek(p).is_empty() && (peek(p) == "\\" || std.text.is_ascii_alpha(peek(p).byte(0)) || peek(p).byte(0) == '_') &&
-        peek(p) != "hex2bin" && peek(p) != "__LINE__" && peek(p) != "__FILE__" && peek(p) != "__NAMESPACE__" {
+        peek(p) != "hex2bin" && !location_token(peek(p)) {
         let absolute = peek(p) == "\\"
         let name = identifier(mut p)?
         if !absolute { name = resolve_name(p.scope, name, "const") }
