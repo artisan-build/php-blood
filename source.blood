@@ -215,10 +215,14 @@ priv fn path_of(mut p: Parser) -> str fails { std.Malformed } {
 }
 
 priv fn path_tail(mut p: Parser, move path: str) -> str fails { std.Malformed } {
+    read_path(mut p, move path, false)?
+}
+
+priv fn read_path(mut p: Parser, move path: str, class_name: bool) -> str fails { std.Malformed } {
     while peek(p) == "[" || peek(p) == "->" {
         if peek(p) == "->" {
             let braced = p.tokens[p.cursor+1].text == "{"
-            if braced {
+            if braced && !class_name {
                 // A braced method name belongs to members(), not the lvalue.
                 let depth: u64 = 1
                 let i = p.cursor+2
@@ -228,7 +232,7 @@ priv fn path_tail(mut p: Parser, move path: str) -> str fails { std.Malformed } 
                     i += 1
                 }
                 if i == p.tokens.len() || p.tokens[i].text == "(" { break }
-            } else if p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "(" { break }
+            } else if !class_name && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "(" { break }
             p.cursor += 1
             let field = if braced || is_variable(p) {
                 let line = row(p)
@@ -505,7 +509,10 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         let start = p.cursor
         loop {
             if missing_argument(mut p, start) { break }
-            if static_access(p) {
+            if peek(p) == "new" {
+                let dst = new_target(mut p, "unset")?
+                emit(mut p, line, ["unset", move dst])
+            } else if static_access(p) {
                 let scope = static_scope(mut p, line)?
                 expect(mut p, "::")?
                 let field = take_token(mut p)?

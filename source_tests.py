@@ -9,6 +9,11 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
+constexpr/new_static constexpr/new_anon_class constexpr/new_arg_unpack
+constexpr/new_invalid_operation_in_arg constexpr/new_dynamic_class_name
+new_without_parentheses/anonymous_class_access new_without_parentheses/garbage_collection
+new_without_parentheses/new_class_vs_function_with_same_name new_without_parentheses/new_with_ctor_arguments_parentheses
+new_without_parentheses/new_without_ctor_arguments_parentheses_static_property
 constexpr/new_self_parent function_arguments/function_default_argument_cache property_hooks/array_access
 gh418106144 oss_fuzz_434346548
 foreach/bug34310 foreach/bug34467 foreach/bug34873 foreach/bug68215 foreach/foreach_by_ref_to_property

@@ -7,6 +7,15 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    diagnostics('constructor parentheses bind after a dynamic class path', b'''<?php
+        class Item {function __construct(public $v){}}
+        class Factory {public static $kind=Item::class;public $name=Item::class;}
+        $f=new Factory; $classes=[Item::class];
+        var_dump(new $f->name(1),new $classes[0](2),new Factory::$kind(3),new Factory()::$kind);''')
+    diagnostics('no constructor still checks unpacked arguments', b'''<?php
+        foreach([[1],['x'=>1],3] as $args){
+            try{var_dump(new stdClass(...$args));}catch(Throwable $e){echo $e->getMessage();}
+        }''')
     diagnostics('object defaults run on omission, including named gaps, before promotion', b'''<?php
         class Item {function __construct(public $n=1){echo 'new';}}
         class Box {function __construct(public ?Item $v=new Item(n:3), public $b=0){echo func_num_args();}}

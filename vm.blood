@@ -178,13 +178,14 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
             b.target
         } else { lookup_method(h, code, receiver, w[4], w[3], mut out) }
     }
-    if target >= code.len() && !builtin && internal.is_empty() {
-        if w[3] == "construct" && !w[5].is_empty() && out.fatal.is_empty() { out.fatal = "Error: Unknown named parameter $$${w[5]}" }
-        else { out.unsupported = true }
+    let no_constructor = w[3] == "construct" && target >= code.len() && out.fatal.is_empty()
+    if target >= code.len() && !builtin && internal.is_empty() && !no_constructor {
+        if out.fatal.is_empty() { out.unsupported = true }
         return
     }
     let .Array(dst) = h.cells[h.vars[variable(w[1])]].value else { assert false; return }
     let header: Vec<str> = if w[3] == "dump" || internal == "var_dump" { dump_header() } else if w[3] == "map" { map_header(w[4]) }
+        else if no_constructor { ["method", "__construct", "public", ""] }
         else if weak { ["function", "WeakReference::create", "copy", "WeakReference", "$$object", "", ""] }
         else if internal == "array_multisort" { ["function", internal.clone(), "copy", "bool", "&$$array", "", "", "&$$rest", "...", ""] }
         else if !internal.is_empty() { window_header(internal) } else { code[target].words.clone() }
@@ -1151,7 +1152,14 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
                 else if op == "class_const" {
                     let scope = scope_of(h)
                     let active: Vec<str> = []
-                    constant_value(mut h, code, name, ins.words[3], scope, mut active, mut out)
+                    let key = ins.words[3]
+                    if key.starts_with(":") {
+                        let field = read_value(h, key[1..].clone(), mut out)
+                        if !(field is .Binary(_)) {
+                            out.fatal = "TypeError: Cannot use value of type ${type_name(field)} as class constant name"
+                            Value.Null
+                        } else { constant_value(mut h, code, name, binary_text(field), scope, mut active, mut out) }
+                    } else { constant_value(mut h, code, name, key, scope, mut active, mut out) }
                 }
                 else { Value.Binary(std.bytes.of_str(name)) }
             write_slot(mut h, ins.words[1], move v, mut out)

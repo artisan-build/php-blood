@@ -346,7 +346,15 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
             named = true
             move name
         } else { "" }
-        if named && label.is_empty() { fail std.Malformed { at: line } }
+        if named && label.is_empty() {
+            let at = row(p)
+            let message = if accept(mut p, "...") { "Cannot use argument unpacking after named arguments" }
+                else { "Cannot use positional argument after named argument" }
+            emit(mut p, at, ["declaration_error", move message])
+            let _ = expression(mut p)?
+            if !accept(mut p, ",") { expect(mut p, ")")?; break }
+            continue
+        }
         if named || accept(mut p, "...") {
             if call[0] != "call" && call[0] != "construct" && call[0] != "invoke" && call[0] != "callable" { fail std.Malformed { at: line } }
             if call[1] == "call_user_func" || call.len() < argument_offset(call) { fail std.Malformed { at: line } }
@@ -488,10 +496,16 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
         if !direct && (qualified || is_variable(p) || peek(p) == "{") {
             let receiver = temporary(mut p)
             emit(mut p, line, ["copy", receiver.clone(), move path])
+            if qualified && is_variable(p) && p.tokens[p.cursor+1].text != "(" {
+                let field = take_token(mut p)?
+                path = temporary(mut p)
+                emit(mut p, line, ["static_access", ":$receiver", move field, "read", path.clone()])
+                continue
+            }
             let slot = if accept(mut p, "{") {
                 let expr = expression(mut p)?
                 expect(mut p, "}")?
-                expr
+                evaluated_operand(mut p, line, move expr)
             } else if is_variable(p) { name_of(mut p)? } else {
                 let method = identifier(mut p)?
                 let tmp = temporary(mut p)
@@ -499,12 +513,12 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
                 tmp
             }
             path = temporary(mut p)
-            if !qualified && peek(p) != "(" {
-                emit(mut p, line, ["fetch", move receiver, path.clone(), ":$slot"])
+            if peek(p) != "(" {
+                if qualified { emit(mut p, line, ["class_const", path.clone(), ":$receiver", ":$slot"]) }
+                else { emit(mut p, line, ["fetch", move receiver, path.clone(), ":$slot"]) }
                 continue
             }
             emit(mut p, line, ["first", if qualified { "::$slot" } else { ":$slot" }, path.clone(), move receiver])
-            if peek(p) != "(" { fail std.Malformed { at: line } }
             continue
         }
         let name = if direct { "" } else { identifier(mut p)? }
