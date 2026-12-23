@@ -144,6 +144,24 @@ priv fn property_name(h: Heap, field: str, mut out: Output) -> str {
     ""
 }
 
+// Siblings share protected access only through an ancestor that actually
+// declares this property. A private declaration creates a different slot.
+priv fn protected_access(h: Heap, id: u64, name: str) -> bool {
+    let scope = scope_of(h)
+    if scope.is_empty() { return false }
+    if h.tables[id].lineage.contains(scope) { return true }
+    for _ in h.classes {
+        let parent = for entry in h.classes {
+            if !std.text.eq_ignore_ascii_case(scope, entry.name) { continue }
+            if h.tables[id].lineage.contains(entry.name) && entry.properties.contains(name) { return true }
+            break entry.parent.clone()
+        } else { "" }
+        if parent.is_empty() { return false }
+        scope = move parent
+    }
+    false
+}
+
 priv fn field_index(h: Heap, id: u64, name: str, mut out: Output) -> u64 {
     let t = h.tables[id]
     let scope = scope_of(h)
@@ -157,7 +175,7 @@ priv fn field_index(h: Heap, id: u64, name: str, mut out: Output) -> u64 {
     }
     if found < t.fields.len() {
         let field = t.fields[found]
-        if field.access == "private" || (field.access == "protected" && !inherits(t, scope)) {
+        if field.access == "private" || (field.access == "protected" && !protected_access(h, id, name)) {
             out.fatal = "Error: Cannot access ${field.access} property ${t.lineage[0]}::$$$name"
         }
     }

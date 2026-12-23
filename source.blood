@@ -278,15 +278,31 @@ priv fn assignment(mut p: Parser) fails { std.Malformed } {
         let _ = increment(mut p, line, dst, op, false)
         return
     }
-    let compound: Vec<str> = ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="]
-    if !compound.contains(op) { fail std.Malformed { at: line } }
+    if !compound_operator(op) { fail std.Malformed { at: line } }
+    let _ = compound_assignment(mut p, line, move dst, op)?
+}
+
+priv fn compound_operator(op: str) -> bool {
+    match op {
+        "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" => true,
+        _ => false,
+    }
+}
+
+priv fn compound_assignment(mut p: Parser, line: u64, move dst: str, op: str) -> str fails { std.Malformed } {
+    if dst == "this" { fail std.Malformed { at: line } }
     let rhs = expression(mut p)?
+    if !dst.contains("/") {
+        let name = p.names[variable(dst)].clone()
+        emit(mut p, line, ["check_var", dst.clone(), move name])
+    }
     let result = temporary(mut p)
     let src = fetch_fields(mut p, line, dst.clone())
     emit(mut p, line, ["copy", result.clone(), move src])
     let symbol = op[..op.len()-1].clone()
     emit(mut p, line, [arithmetic_name(symbol), result.clone(), move rhs])
-    emit(mut p, line, ["copy", move dst, move result])
+    emit(mut p, line, ["copy", move dst, result.clone(), "expression"])
+    result
 }
 
 priv fn statement(mut p: Parser) fails { std.Malformed } {

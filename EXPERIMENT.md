@@ -283,13 +283,13 @@ The two readonly surveys matched 24 of 63 programs. Kin failed four, the harness
 
 With `public private(set) int $x = 1`, PHP 8.5.7 rejects `$r =& $a->x` outside the class. Yet `foreach ($a as &$r) { $r = 5; }` changes the same property to 5. Marking the property readonly changes that result: the loop throws before the body runs. Kin checks the direct and iteration paths separately.
 
-`--survey-setters` matched 19 of 39 Zend files. Two failed on a compound property assignment and reflection, and 18 required other PHPT sections.
+`--survey-setters` matched 20 of 39 Zend files. One failed on reflection and 18 required other PHPT sections.
 
 ## A line that never runs makes a property writable
 
 In PHP 8.5.7, `public int $x { get { return 99; } }` rejects `$a->x = 42`. Add `if (false) return $this->x;` before `return 99;` and the assignment succeeds. Reading `$a->x` still gives 99. Dumping `$a` shows 42. PHP decides whether to allocate storage by looking for a reference to the property in the hook body, before it executes any branches. [Kin tests both versions](object_tests.py).
 
-`--survey-hooks` matched 81 of 211 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/property_hooks). Kin failed 32, the harness excluded 94 and the CLI disagreed with four literal expectations. One of the four was `isset.phpt`, so the local tests check getter call counts and distinguish false from null independently.
+`--survey-hooks` matched 88 of 211 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/property_hooks). Kin failed 25, the harness excluded 94 and the CLI disagreed with four literal expectations. One of the four was `isset.phpt`, so the local tests check getter call counts and distinguish false from null independently.
 
 ## Writing out a setter changes what it returns
 
@@ -304,6 +304,10 @@ Promote `$x = 1` and `$y = 2`. Give the first a setter that adds 10, and the sec
 ## A reference contract can still refuse a reference
 
 PHP accepts `public readonly int $x;` as an implementation of `public int $x { &get; }`. After the constructor sets `$x` to 1, taking `$r =& $a->x` throws `Cannot indirectly modify readonly property A::$x`. A plain writable property accepts the same reference and lets the caller change it. The [contract tests](object_tests.py) check both the class declaration and the actual write.
+
+## Adding one to 42 stores 43 but still reads 42
+
+In [GH-19044](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/asymmetric_visibility/gh19044.phpt), the parent declares a getter that always returns 42. A child adds storage initialized to 1 and a protected setter. Its sibling can write through that setter because the parent declared the property. `return $a->foo += 1;` returns 43. Our [extended probe](object_tests.py) dumps the object and sees 43 in storage, while reading `$a->foo` still calls the inherited getter and returns 42. A private property of the same name in a common parent does not grant siblings protected access.
 
 ## What the selection hides
 

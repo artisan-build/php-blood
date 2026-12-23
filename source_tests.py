@@ -231,6 +231,8 @@ property_hooks/abstract_hook property_hooks/abstract_prop_hooks property_hooks/a
 property_hooks/get_by_ref_implemented_by_plain property_hooks/gh19548 property_hooks/gh19548_002
 property_hooks/interface_get_by_ref_backed property_hooks/interface_get_by_ref_plain
 property_hooks/interface_get_only_readonly property_hooks/invalid_abstract
+property_hooks/gh19044-1 property_hooks/gh19044-2 property_hooks/gh19044-3 property_hooks/gh19044-4
+property_hooks/gh19044-5 property_hooks/gh19044-6 property_hooks/gh19044-8 asymmetric_visibility/gh19044
 '''.split()
 
 

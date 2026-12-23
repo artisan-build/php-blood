@@ -57,7 +57,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 708 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 716 chosen Zend regressions and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -74,8 +74,8 @@ To see the gaps, run `python3 source_tests.py` with one of the flags below. Only
 |---|---:|---:|---:|---:|
 | `--survey-constants` | 25 | 25 | 39 | 6 |
 | `--survey-enums` | 52 | 25 | 69 | 6 |
-| `--survey-hooks` | 81 | 32 | 94 | 4 |
-| `--survey-setters` | 19 | 2 | 18 | 0 |
+| `--survey-hooks` | 88 | 25 | 94 | 4 |
+| `--survey-setters` | 20 | 1 | 18 | 0 |
 | `--survey-readonly` | 18 | 3 | 18 | 1 |
 | `--survey-readonly-classes` | 6 | 1 | 16 | 0 |
 | `--survey-switch` | 10 | 0 | 2 | 0 |
@@ -199,7 +199,7 @@ Reading a fresh `public int $x;` throws even if the class defines `__get`. Calli
 
 [Property hooks](hooks.blood) support block and arrow bodies, explicit setter parameters, inherited accessors, direct backing access and positional calls to parent hooks. Trait hooks use the consuming class's private scope. Promoted setters run in parameter order before the constructor body. Kin checks `#[Override]` on getters and setters only. The object tests check 42 combinations of reads, `isset` and `empty` on base and derived instances.
 
-[Property contracts](contracts.blood) distinguish getter, setter and bidirectional requirements in interfaces and abstract classes. The tests check 44 declaration combinations, including cases that must fail. Concrete by-reference getters, iteration, compound writes and some multi-level contracts remain incomplete or unsupported.
+[Property contracts](contracts.blood) distinguish getter, setter and bidirectional requirements in interfaces and abstract classes. The tests check 44 declaration combinations, including cases that must fail. Sibling classes can share protected access through a common property declaration. Compound assignments such as `return $a->x += 1;` can use inherited getters. Concrete by-reference getters, iteration over hooks and some multi-level contracts remain incomplete or unsupported.
 
 [Property writes](readonly.blood) check `private(set)`, `protected(set)` and `public(set)` independently of read visibility. The object tests compare 54 combinations of setter scope, readonly status, caller and operation. Kin supports constructor promotion, implicit readonly slots in named and anonymous classes, nested writes, references and reinitialization during cloning. Static properties, reflection, serialization and some compound operations on objects remain outside this slice.
 

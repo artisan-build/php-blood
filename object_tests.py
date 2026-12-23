@@ -100,6 +100,36 @@ def parent_hooks():
         diagnostics(body, ('<?php '+body).encode(), 255)
 
 
+def protected_prototypes():
+    for declaration, caller in product(['', 'private $x=1;', 'protected $x=1;'],
+                                       ['Base', 'Child', 'Sibling', 'Outside']):
+        body = '''static function change($a){
+            foreach($a as $k=>$v) var_dump($k,$v);
+            try {var_dump($a->x += 2);} catch(Error $e){echo $e->getMessage();}
+        }'''
+        classes = ''.join(f'class {name} {parent} {{ {field} {body if name == caller else ""} }}'
+                          for name, parent, field in [('Base', '', declaration),
+                              ('Child', 'extends Base', 'protected $x=3;'),
+                              ('Sibling', 'extends Base', ''), ('Outside', '', '')])
+        compare_source(f'{caller} with base {declaration}',
+                       f'<?php {classes} $a=new Child; {caller}::change($a); var_dump($a);'.encode())
+    for declaration in ['', 'private int $x=2;', 'public protected(set) int $x=3;']:
+        compare_source(f'sibling reference with base {declaration}', f'''<?php
+            class P {{ {declaration} }} class A extends P {{public protected(set) int $x=1;}}
+            class B extends P {{static function f($a){{
+                try {{$r=&$a->x; $r=5;}} catch(Error $e){{echo $e->getMessage();}}
+            }}}} $a=new A; B::f($a); var_dump($a->x);'''.encode())
+    compare_source('inherited getter hides the compound write', b'''<?php
+        class P { public mixed $foo { get => 42; } }
+        class A extends P { public protected(set) mixed $foo=1; }
+        class B extends P { static function f($a){return $a->foo+=1;} }
+        $a=new A;var_dump(B::f($a),$a->foo,$a);''')
+    compare_source('compound index evaluated once', b'''<?php
+        $i=0;$a=[2,4];$b=3;var_dump($a[$i++] += $b *= 2,$a,$i,$b);''')
+    diagnostics('compound warning and typed result', b'''<?php
+        class A {public int $x=1;} $a=new A;var_dump($missing+=1,$a->x+=1.5,$a);''')
+
+
 def hook_contracts():
     # The same property may satisfy only one direction of a contract.
     for declaration, valid in [('', []), ('public int $x;', ['get;', 'set;', 'get;set;', '&get;']),
@@ -480,6 +510,7 @@ if __name__ == '__main__':
     parent_hooks()
     composed_hooks()
     hook_contracts()
+    protected_prototypes()
     intersections()
     composition()
     dispatch()
