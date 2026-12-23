@@ -21,6 +21,14 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('reflected statics expose live aliases only while shared', b'''<?php
+        function init(){echo "init";return 3;}
+        function demo(){static $s=init();$r=new ReflectionFunction('demo');
+            $a=$r->getStaticVariables();$a['s']=9;var_dump($s);}
+        $r=new ReflectionFunction(demo(...));var_dump($r->getStaticVariables());demo();
+        $a=$r->getStaticVariables();$a['s']=11;var_dump($r->getStaticVariables());''')
+    compare_source('a reference into a returned array reaches the original cell', b'''<?php
+        function wrap(&$x){return [&$x];}$x=5;$a=&wrap($x)[0];$a=7;var_dump($x);''')
     compare_source('reflection exposes the sole surviving reference and copies value captures', b'''<?php
         $x=2;$y=3;$f=function()use(&$x,$y){return [$x,$y];};unset($x,$y);var_dump($f);
         $r=new ReflectionFunction($f);$vars=$r->getClosureUsedVariables();$vars['x']=9;$vars['y']=8;

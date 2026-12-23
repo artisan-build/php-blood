@@ -176,6 +176,14 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name: s
         "isstatic" => .Bool((flags & 16) != 0), "isfinal" => .Bool((flags & 32) != 0), "isabstract" => .Bool((flags & 64) != 0),
         "isconstructor" => .Bool(lower == "__construct"), "isdestructor" => .Bool(lower == "__destruct"),
         "isclosure" | "innamespace" => .Bool(false), "getnamespacename" => .Binary([]),
+        "getclosureusedvariables" => .Array(allocate(mut h)),
+        "getstaticvariables" => {
+            let vars = allocate(mut h)
+            let b = binding(target)
+            b.scope = owner.clone()
+            static_variables(mut h, code, 0, b, vars, mut out)
+            .Array(vars)
+        },
         "hasprototype" => .Bool(prototype != code.len()),
         "getprototype" => {
             if prototype < code.len() { return method_reflector(mut h, code, prototype, code[prototype].words[1].split("::")[0]) }

@@ -76,9 +76,11 @@ priv fn function_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: 
             let owner = if method == "getclosurescopeclass" { b.scope.clone() } else { b.called.clone() }
             if owner.is_empty() { .Null } else { class_reflector(mut h, .Binary(std.bytes.of_str(owner))) }
         },
-        "getclosureusedvariables" => {
+        "getclosureusedvariables" | "getstaticvariables" => {
             let vars = allocate(mut h)
-            if b.literal && h.cells[cell].value is .Object(obj) { captured_variables(mut h, obj, b, vars, true) }
+            let closure = if cell != 0 && h.cells[cell].value is .Object(obj) { obj } else { 0 }
+            if b.literal { captured_variables(mut h, closure, b, vars, method == "getclosureusedvariables") }
+            if method == "getstaticvariables" { static_variables(mut h, code, closure, b, vars, mut out) }
             .Array(vars)
         },
         "isinternal" => .Bool(target == code.len()), "isuserdefined" => .Bool(target < code.len()),

@@ -364,10 +364,19 @@ priv fn reference_assignment(mut p: Parser, line: u64, move dst: str, expression
         let last = p.code.len()-1
         if p.code[last].words[0] == "callable" { p.code[last].words[0] = "callable_ref" }
         else if p.code[last].words[0] == "call" { p.code[last].words[0] = "call_ref" }
-        else if p.code[last].words[0] != "invoke" { fail std.Malformed { at: line } }
+        else if p.code[last].words[0] != "invoke" && p.code[last].words[0] != "dimension" { fail std.Malformed { at: line } }
         move value
     }
     reject_nullsafe(mut p, line, src, "Cannot take reference of a nullsafe chain")?
+    // A returned array can contain live references. Bind the offset itself,
+    // before a dimension read strips its reference wrapper.
+    if p.code.len() > start {
+        let last = p.code[p.code.len()-1].words.clone()
+        if last[0] == "dimension" && last[2] == src {
+            let _ = p.code.pop() catch { _ => fail std.Malformed { at: line } }
+            src = last[1].clone()
+        }
+    }
     let op = if p.code.len() > start { p.code[p.code.len()-1].words[0].clone() } else { "" }
     let call = (op == "invoke" || op == "call_ref" || op == "callable_ref") && src.starts_with("@") && !src.contains("/")
     let words: Vec<str> = ["ref", dst.clone(), move src, if call { "call" } else { "assignment" }]

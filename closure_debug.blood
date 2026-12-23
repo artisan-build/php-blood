@@ -32,8 +32,32 @@ priv fn captured_variables(mut h: Heap, id: u64, b: Binding, vars: u64, reflect:
     }
 }
 
-// Build a transient view just like __debugInfo. Reading a static before the
-// first call must show the initializer without executing the closure body.
+// An unevaluated dynamic initializer appears as null. Never run the body here.
+priv fn static_variables(mut h: Heap, code: Vec<Instruction>, id: u64, b: Binding, vars: u64, mut out: Output) {
+    if !b.builtin.is_empty() || !b.magic.is_empty() { return }
+    let pc = b.target+1
+    while pc < code[b.target].target {
+        let w = code[pc].words
+        if w[0] == "lambda" { pc = code[pc].target; continue }
+        if w[0] == "static_local" {
+            let c = if b.literal {
+                let pos = position(h.tables[id], .Int(pc.to_i64()))
+                if pos < h.tables[id].entries.len() { h.tables[id].entries[pos].cell } else { 0 }
+            } else { named_static(h, b.target, pc) }
+            if c != 0 && h.cells[c].owners > 1 {
+                h.cells[c].owners += 1
+                insert(mut h, vars, .Binary(std.bytes.of_str(w[3][1..])), c)
+            } else {
+                let active: Vec<str> = []
+                let value = if c == 0 { class_default(mut h, code, b.scope, w[2], mut active, mut out) } else { h.cells[c].value.clone() }
+                debug_item(mut h, vars, w[3][1..], move value)
+            }
+        }
+        pc += 1
+    }
+}
+
+// Build a transient view just like __debugInfo.
 priv fn closure_view(mut h: Heap, code: Vec<Instruction>, id: u64, b: Binding, mut out: Output) -> u64 {
     let view_id = allocate(mut h)
     let name = closure_name(code, b)
@@ -87,21 +111,7 @@ priv fn closure_view(mut h: Heap, code: Vec<Instruction>, id: u64, b: Binding, m
     else {
         let header = code[b.target].words
         for i in 0..(header.len()-4)/3 { debug_param(mut h, params, header[4+i*3], header[5+i*3].is_empty()) }
-        let pc = b.target+1
-        while pc < code[b.target].target {
-            let w = code[pc].words
-            if w[0] == "lambda" { pc = code[pc].target; continue }
-            if w[0] == "static_local" {
-                let c = if b.literal {
-                    let pos = position(h.tables[id], .Int(pc.to_i64()))
-                    if pos < h.tables[id].entries.len() { h.tables[id].entries[pos].cell } else { 0 }
-                } else { named_static(h, b.target, pc) }
-                let active: Vec<str> = []
-                let value = if c == 0 { class_default(mut h, code, b.scope, w[2], mut active, mut out) } else { h.cells[c].value.clone() }
-                debug_item(mut h, vars, w[3][1..], move value)
-            }
-            pc += 1
-        }
+        static_variables(mut h, code, id, b, vars, mut out)
     }
     if !h.tables[vars].entries.is_empty() { debug_item(mut h, view_id, "static", .Array(vars)) }
     if b.receiver != Value.Null { debug_item(mut h, view_id, "this", b.receiver.clone()) }
