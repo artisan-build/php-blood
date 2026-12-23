@@ -21,6 +21,24 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('one input keeps keys, two zip by position and pad with null', b'''<?php
+        $a=['x'=>2,5=>3,7=>4];unset($a[5]);$b=[7=>9,'x'=>8,6];
+        var_dump(array_map(null,$a),array_map(fn($n)=>2*$n,$a),array_map(null,$a,$b),
+            array_map(fn($x,$y)=>[$x,$y],$a,$b),array_map(null,[],[]));''')
+    compare_source('map calls weakly even when the caller is strict', b'''<?php declare(strict_types=1);
+        function f(int $x){return $x+1;}
+        try{f('7');}catch(TypeError $e){echo 'strict';}
+        echo array_map('f',['7'])[0],array_map('strlen',[12])[0];''', b'strict82')
+    compare_source('nested map and generator callbacks', b'''<?php
+        function g($n){yield $n;}
+        $offset=3;$a=array_map(fn($row)=>array_map(fn($x)=>$x+$offset,$row),[[1,2],[3]]);
+        foreach(array_map('g',$a) as $g)var_dump($g->current());''')
+    diagnostics('map reference warnings depend on the input cell', b'''<?php
+        function f(&$n){return ++$n;} $n=2;$a=[1,&$n];var_dump(array_map('f',$a),$a,$n);''')
+    for body in ['array_map(null,[],4);', 'array_map("missing",[]);', 'array_map(...["array"=>[1]]);',
+                 'array_map("strlen",[1],[2]);', 'function f(int $i){}array_map("f",["bad"]);',
+                 'function f($x){if($x)array_map("f",[0]);else throw new Exception("err");}array_map("f",[1]);']:
+        diagnostics(body, ('<?php '+body).encode(), 255)
     diagnostics('capture conflicts with a static even in dead code', b'''<?php
         echo 'unreachable'; $a=1;
         $f=function()use(&$a){if(false){static $a;}};''', 255)

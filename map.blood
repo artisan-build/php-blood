@@ -1,0 +1,176 @@
+namespace php_blood
+
+priv fn map_header() -> Vec<str> {
+    ["function", "array_map", "copy", "array", "$$callback", "", "", "$$array", "", "array", "$$arrays", "...", "array"]
+}
+
+// Capture all columns before invoking user code. The ordinary call frame
+// handles nested maps, exceptions and callbacks that return generators.
+priv fn map_expression(mut p: Parser, line: u64, dst: str) fails { std.Malformed } {
+    expect(mut p, "(")?
+    let columns = temporary(mut p)
+    let callback = temporary(mut p)
+    let cursors = temporary(mut p)
+    let key = temporary(mut p)
+    let args = temporary(mut p)
+    let result = temporary(mut p)
+    emit(mut p, line, ["array", columns.clone()])
+    let unpack = false
+    while !accept(mut p, ")") {
+        if accept(mut p, "...") {
+            unpack = true
+            let value = expression(mut p)?
+            let saved = temporary(mut p)
+            emit(mut p, line, ["copy", saved.clone(), move value])
+            unpack_arguments(mut p, line, ["spread_args", columns.clone(), move saved, "map", "array_map", ""], 0)
+        } else {
+            if unpack { fail std.Malformed { at: line } }
+            let value = expression(mut p)?
+            emit(mut p, line, ["element", "$columns/+", move value])
+        }
+        if !accept(mut p, ",") { expect(mut p, ")")?; break }
+    }
+    let begin = p.code.len()
+    emit(mut p, line, ["map_init", columns.clone(), dst.clone(), callback.clone(), cursors.clone()])
+    let step = p.code.len()
+    emit(mut p, line, ["map_row", move columns, move cursors, key.clone(), args.clone(), result.clone(), dst.clone()])
+    emit(mut p, line, ["callable", "array_map", result.clone(), move callback, "...$args"])
+    emit(mut p, line, ["element", "$dst/:$key", move result])
+    emit(mut p, line, ["unset", move args])
+    jump(mut p, step)
+    patch_here(mut p, step)
+    patch_here(mut p, begin)
+}
+
+priv fn start_map(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
+    let count = order_arguments(mut h.tables[id], map_header(), 0)
+    if count < 2 {
+        out.fatal = "ArgumentCountError: array_map() expects at least 2 arguments, $count given"
+        return pc
+    }
+    if h.tables[id].entries[0].cell == 0 {
+        out.fatal = "ArgumentCountError: array_map(): Argument #1 ($$callback) not passed"
+        return pc
+    }
+    let callback = detail(h, id, 0)
+    if callback != Value.Null && !callable_value(h, code, callback) {
+        let reason = if callback is .Binary(_) { "function \"${binary_text(callback)}\" not found or invalid function name" }
+            else if callback is .Array(a) && live_count(h.tables[a]) != 2 { "array callback must have exactly two members" }
+            else { "no array or string given" }
+        out.fatal = "TypeError: array_map(): Argument #1 ($$callback) must be a valid callback or null, $reason"
+        return pc
+    }
+    if count != h.tables[id].entries.len() {
+        out.fatal = "ArgumentCountError: array_map() does not accept unknown named parameters"
+        return pc
+    }
+    let longest: u64 = 0
+    for i in 1..count {
+        let value = detail(h, id, i)
+        if value is .Array(src) {
+            let length = h.tables[src].entries.len()
+            if length > longest { longest = length }
+        } else {
+            let label = if i == 1 { " ($$array)" } else { "" }
+            out.fatal = "TypeError: array_map(): Argument #${i+1}$label must be of type array, ${given_type(h, value)} given"
+            return pc
+        }
+    }
+    if callback == Value.Null && count == 2 {
+        let original = detail(h, id, 1)
+        write_slot(mut h, w[2], move original, mut out)
+        return code[pc].target
+    }
+    if longest > 1000000/(count-1) { out.unsupported = true; return pc }
+    write_slot(mut h, w[3], move callback, mut out)
+    execute(mut h, ["array", w[2].clone()], mut out)
+    let cursors = allocate(mut h)
+    for _ in 1..count {
+        let c = create(mut h, .Int(0))
+        append_dense(mut h, cursors, c)
+    }
+    write_slot(mut h, w[4], .Array(cursors), mut out)
+    pc+1
+}
+
+priv fn map_builtin(mut h: Heap, code: Vec<Instruction>, pc: u64, name: str, mut out: Output) -> Value {
+    let .Array(row) = h.cells[h.vars[variable(code[pc-1].words[4])]].value else { assert false; return .Null }
+    let count = h.tables[row].entries.len()
+    let result = Value.Null
+    if name == "var_dump" {
+        let seen: Vec<u64> = []
+        for entry in h.tables[row].entries { dump(h, h.cells[entry.cell].value, "", mut seen, mut out.data) }
+    } else if array_lookup(name) || array_mutator(name) || counting(name) || name == "call_user_func" {
+        out.unsupported = true
+    } else if count != 1 {
+        out.fatal = "ArgumentCountError: $name() expects exactly 1 argument, $count given"
+    } else {
+        let strict = h.strict
+        h.strict = false
+        let value = detail(h, row, 0)
+        result = internal_call(mut h, name, value, mut out)
+        h.strict = strict
+    }
+    if !out.fatal.is_empty() {
+        let .Array(inputs) = h.cells[h.vars[variable(code[pc-1].words[1])]].value else { assert false; return .Null }
+        let trace = "#0 [internal function]: $name(${trace_arguments(h, row)})\n#1 Standard input code(${out.line}): array_map(${trace_arguments(h, inputs)})\n${numbered_trace(h, code, 2)}"
+        engine_error(mut h, code, mut out)
+        if h.cells[h.raised].value is .Object(id) { set_detail(mut h, id, 5, .Binary(std.bytes.of_str(trace))) }
+    }
+    result
+}
+
+priv fn map_row(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
+    let .Array(cursors) = h.cells[h.vars[variable(w[2])]].value else { assert false; return pc }
+    let count = h.tables[id].entries.len()-1
+    let callback = detail(h, id, 0)
+    let binding = if callback == Value.Null { binding(code.len()) } else { resolve_callable(h, code, callback, mut out) }
+    let row = allocate(mut h)
+    let key = Value.Null
+    let present = false
+    for i in 0..count {
+        let .Array(src) = detail(h, id, i+1) else { assert false; return pc }
+        let cursor = h.tables[cursors].entries[i].cell
+        let .Int(n) = h.cells[cursor].value else { assert false; return pc }
+        let pos = n.to_u64()
+        let end = h.tables[src].entries.len()
+        while pos < end && h.tables[src].entries[pos].cell == 0 { pos += 1 }
+        let c = if pos == end { 0 } else {
+            present = true
+            assign(mut h, cursor, .Int(pos.to_i64()+1))
+            if count == 1 { key = h.tables[src].entries[pos].key.clone() }
+            h.tables[src].entries[pos].cell
+        }
+        let by_ref = binding.target < code.len() && reference_parameter(code[binding.target].words, i)
+        let item = if c != 0 && (by_ref || callback == Value.Null) && h.cells[c].reference {
+            h.cells[c].owners += 1
+            c
+        } else {
+            let value = if c == 0 { Value.Null } else { h.cells[c].value.clone() }
+            create(mut h, move value)
+        }
+        append_dense(mut h, row, item)
+    }
+    write_slot(mut h, w[4], .Array(row), mut out)
+    if !present { return code[pc].target }
+    if count != 1 {
+        let .Array(dst) = h.cells[h.vars[variable(w[6])]].value else { assert false; return pc }
+        key = .Int(h.tables[dst].entries.len().to_i64())
+    }
+    write_slot(mut h, w[3], move key, mut out)
+    if callback == Value.Null { write_slot(mut h, w[5], .Array(row), mut out); return pc+2 }
+    if binding.target < code.len() {
+        let header = code[binding.target].words
+        for i in 0..count {
+            if reference_parameter(header, i) && !h.cells[h.tables[row].entries[i].cell].reference {
+                let name = header[parameter_index(header, i)][1..]
+                diagnose(mut out, "Warning: ${header[1]}(): Argument #${i+1} ($name) must be passed by reference, value given")
+            }
+        }
+    }
+    pc+1
+}
