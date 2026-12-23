@@ -157,6 +157,11 @@ priv fn map_builtin(mut h: Heap, code: Vec<Instruction>, pc: u64, name: str, mut
         let hooks: Vec<u64> = []
         result = if math_builtin(name) { math_call(mut h, name, inputs, mut out) }
             else { window_result(mut h, code, name, mut inputs, false, mut pending, mut join, mut hooks, mut out) }
+        if name == "json_encode" && out.fatal.is_empty() && !out.unsupported {
+            let state = start_json(h, inputs, mut out)
+            if state.hook is .Some(_) { out.unsupported = true }
+            else { result = finish_json(mut h, code, inputs, move state, mut out) }
+        }
         if !hooks.is_empty() {
             let saved = create(mut h, move result)
             for c in hooks { release(mut h, c) }

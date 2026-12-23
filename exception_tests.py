@@ -134,6 +134,19 @@ if __name__ == '__main__':
     for body in ['function f(){break;}', 'while(false){try{}finally{continue;}}',
                  'while(false){try{}finally{while(false){break 2;}}}']:
         diagnostics(body, ('<?php echo 1;\n'+body).encode(), 255)
+    compare_source('JSON callbacks observe earlier errors and unwind without wrapping exceptions', b'''<?php
+        class C implements JsonSerializable {
+            function jsonSerialize(): mixed {
+                var_dump(json_last_error());json_decode('?');throw new Exception('stop');
+            }
+        }
+        foreach([0,512,4194304,4194816] as $flags){
+            json_encode(INF);
+            try{json_encode([new C],$flags);}catch(Exception $e){echo $e;var_dump(json_last_error());}
+        }''')
+    compare_source('Nonfinite numbers allow later JSON callbacks but bad UTF-8 stops them', b'''<?php
+        class C implements JsonSerializable {function jsonSerialize():mixed{echo 'called';return 1;}}
+        foreach([INF,chr(255)] as $v){var_dump(json_encode([$v,new C]),json_last_error());}''')
     compare_source('JSON property names depend on the destination, even for valid JSON', br'''<?php
         $s='{"\u0000key":1}';
         var_dump(json_validate($s),json_decode($s),json_last_error(),json_decode($s,flags:JSON_OBJECT_AS_ARRAY));
