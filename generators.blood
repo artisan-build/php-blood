@@ -154,7 +154,7 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
     } else if looped { if h.cells[h.vars[variable(w[2])]].value == Value.Int(0) { "rewind" } else { "next" } }
         else { std.text.ascii_lower_str(w[1]) }
     let target = h.generators[g].target
-    if w[0] == "next_ref" && code[target].words[2] != "ref" {
+    if w[0] == "next_ref" && !returns_reference(code, target) {
         out.fatal = "Exception: You can only iterate a generator by-reference if it declared that it yields by-reference"
         return pc
     }
@@ -229,7 +229,7 @@ priv fn pause_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     } else { read_value(h, w[2], mut out) }
     if w[0] == "yield" && key is .Int(n) && n > h.generators[g].largest { h.generators[g].largest = n }
     assign(mut h, h.generators[g].key, move key)
-    let ref_result = code[h.generators[g].target].words[2] == "ref"
+    let ref_result = returns_reference(code, h.generators[g].target)
     let old = h.generators[g].value
     let tag = if w[0] == "relay" && h.cells[h.vars[variable(w[4])]].value is .Object(child) { h.tables[child].generator } else { 0 }
     if tag != 0 {

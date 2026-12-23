@@ -405,7 +405,7 @@ priv fn returned_cell(mut h: Heap, code: Vec<Instruction>, src: str, pending: bo
         }
         // Fetch writable offsets before checking the return contract. Even a
         // failed return can leave a new null element in the caller's array.
-        let by_ref = !generator && (header[2] == "ref" || (header[0] == "hook" && header[2].ends_with("ref")))
+        let by_ref = !generator && returns_reference(code, h.frames[h.frames.len()-1].target)
         let temporary = by_ref && src.starts_with("@") && !src.contains("/") && !h.cells[h.vars[variable(src)]].reference
         // Save temporary expressions by value until cleanup has finished:
         // finally can reuse the expression slot before the actual return.
@@ -433,11 +433,16 @@ priv fn returned_cell(mut h: Heap, code: Vec<Instruction>, src: str, pending: bo
         if !pending && by_ref && (temporary || src.is_empty()) {
             diagnose(mut out, "Notice: Only variable references should be returned by reference")
         }
+        let op = if caller < code.len() { code[caller].words[0].clone() } else { "" }
+        let assigned = op == "invoke" && caller+1 < code.len() && code[caller+1].words[0] == "ref" && code[caller+1].words[2] == code[caller].words[2]
+        if !pending && !by_ref && assigned && code[caller+1].words.len() == 4 {
+            out.line = code[caller+1].line
+            diagnose(mut out, "Notice: Only variables should be assigned by reference")
+        }
         if cell != 0 {
             if result_value != value { assign(mut h, cell, result_value.clone()) }
-            let op = if caller < code.len() { code[caller].words[0].clone() } else { "" }
-            let forwarded = caller+1 < code.len() && code[caller+1].words[0] == "leave" && h.frames.len() > 1 && code[h.frames[h.frames.len()-2].target].words[2] == "ref"
-            if pending || forwarded || op == "call_ref" || op == "callable_ref" || op == "ref" || op == "dynamic_arg" || op == "next_ref" || op == "get_object_vars" {
+            let forwarded = caller+1 < code.len() && code[caller+1].words[0] == "leave" && h.frames.len() > 1 && returns_reference(code, h.frames[h.frames.len()-2].target)
+            if pending || forwarded || assigned || op == "call_ref" || op == "callable_ref" || op == "ref" || op == "dynamic_arg" || op == "next_ref" || op == "get_object_vars" {
                 cell
             } else {
                 release(mut h, cell)
@@ -815,7 +820,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             if h.vars[variable(ins.words[1])] == 0 {
                 let by_ref = next < code.len() && (code[next].words[0] == "ref" ||
                     (code[next].words[0] == "dynamic_arg" && dynamic_reference(h, code, code[next])) ||
-                    (code[next].words[0] == "leave" && !h.frames.is_empty() && code[h.frames[h.frames.len()-1].target].words[2] == "ref" &&
+                    (code[next].words[0] == "leave" && !h.frames.is_empty() && returns_reference(code, h.frames[h.frames.len()-1].target) &&
                         (ins.words[1].contains("/") || code[h.frames[h.frames.len()-1].target].words[3].is_empty())))
                 if !by_ref { diagnose(mut out, "Warning: Undefined variable ${ins.words[2]}") }
             }
@@ -907,10 +912,10 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         else if op == "ref" && ins.words[2].contains("/.") {
             next = property_reference(mut h, code, pc, ins.words[1], ins.words[2], mut out)
         }
-        else if op == "fetch" && next < code.len() && code[next].words[0] == "leave" && code[next].words[1] == ins.words[2] && !h.frames.is_empty() && code[h.frames[h.frames.len()-1].target].words[2].ends_with("ref") {
+        else if op == "fetch" && next < code.len() && code[next].words[0] == "leave" && (code[next].words[1] == ins.words[2] || code[next].words[1].starts_with("${ins.words[2]}/")) && !h.frames.is_empty() && returns_reference(code, h.frames[h.frames.len()-1].target) {
             execute(mut h, ["ref", ins.words[2].clone(), "${ins.words[1]}/.${ins.words[3]}"], mut out)
         }
-        else if op == "fetch" && next < code.len() && code[next].words[0] == "dynamic_arg" && code[next].words[2] == ins.words[2] && dynamic_reference(h, code, code[next]) {
+        else if op == "fetch" && next < code.len() && (code[next].words[0] == "ref" || (code[next].words[0] == "dynamic_arg" && dynamic_reference(h, code, code[next]))) && code[next].words[2] == ins.words[2] {
             next = property_reference(mut h, code, next, code[next].words[1], "${ins.words[1]}/.${ins.words[3]}", mut out)
         }
         else if op == "parent_hook" { next = call_parent_hook(mut h, code, pc, mut out) }
