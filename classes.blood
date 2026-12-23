@@ -302,8 +302,10 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         let locked = mods.locked
         let access = if mods.access.is_empty() { "public" } else { mods.access.clone() }
         let is_final = mods.is_final
-        if !attrs.deprecated.is_empty() && peek(p) != "function" && peek(p) != "const" { fail std.Malformed { at: member_line } }
-        if accept(mut p, "const") {
+        let constant = std.text.eq_ignore_ascii_case(peek(p), "const")
+        if !attrs.deprecated.is_empty() && peek(p) != "function" && !constant { fail std.Malformed { at: member_line } }
+        if constant {
+            p.cursor += 1
             if !mods.setter.is_empty() || check_override || tentative { fail std.Malformed { at: member_line } }
             if mods.is_static { emit(mut p, member_line, ["modifier_error", "Cannot use the static modifier on a class constant"]) }
             if mods.is_abstract { emit(mut p, member_line, ["modifier_error", "Cannot use the abstract modifier on a class constant"]) }

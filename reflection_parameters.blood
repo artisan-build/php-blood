@@ -114,6 +114,25 @@ priv fn construct_parameter(mut h: Heap, code: Vec<Instruction>, id: u64, mut ar
     set_detail(mut h, id, 0, .Binary(std.bytes.of_str(name[1..])))
 }
 
+// Reflection reports the lexical name before namespace fallback or lookup.
+// An undefined constant can still have a perfectly valid name here.
+priv fn parameter_constant(text: str, mut out: Output) -> str {
+    if text.starts_with("[") || text.contains(" ") || text.starts_with("#;") || text.starts_with("#fresh:") || text == "#new" { return "" }
+    if text.starts_with("#") { return text[1..].clone().split("|")[0].clone() }
+    if !text.contains("::") { return "" }
+    let parts = text.split("::")
+    if std.text.eq_ignore_ascii_case(parts[1], "class") { return "" }
+    if !parts[1].starts_with("@") { return text.clone() }
+    let nested = binary_text(literal("s${parts[1][1..]}"))
+    let key = ""
+    for item in nested.split(" ") {
+        if item.starts_with("s") { key.push(binary_text(literal(item))) }
+        else if item.starts_with("#") && !item.starts_with("#;") { key.push(item[1..].clone().split("|")[0]) }
+        else { out.unsupported = true; return "" }
+    }
+    "${parts[0]}::$key"
+}
+
 priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
     let target = h.tables[id].reflected_scope
     let w = code[target].words
@@ -136,10 +155,16 @@ priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
         "allowsnull" => .Bool(hint.is_empty() || hint == "mixed" || type_members(hint).contains("null")),
         "getdeclaringclass" => if owner.is_empty() { .Null } else { class_reflector(mut h, .Binary(std.bytes.of_str(owner))) },
         "isdefaultvalueavailable" => .Bool(optional && fallback != "..."),
-        "getdefaultvalue" => {
+        "getdefaultvalue" | "isdefaultvalueconstant" | "getdefaultvalueconstantname" => {
             if !optional || fallback == "..." {
                 out.fatal = "ReflectionException: Internal error: Failed to retrieve the default value"
                 return .Null
+            }
+            if method != "getdefaultvalue" {
+                let constant = parameter_constant(fallback, mut out)
+                if method == "isdefaultvalueconstant" { return .Bool(!constant.is_empty()) }
+                if constant.is_empty() { return .Null }
+                return .Binary(std.bytes.of_str(constant))
             }
             if fallback == "#new" { out.unsupported = true; return .Null }
             let active: Vec<str> = []

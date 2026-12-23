@@ -21,6 +21,15 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('reflection names constants before lookup or fallback', br'''<?php
+        namespace Lib {CONST MiXeD=4;}
+        namespace N {use CoNsT Lib\MiXeD;
+            class A {Const Key=2; function f($a=MiXeD,$b=self::Key,$c=Missing,$d=self::{'Key'}){}}
+            foreach((new \ReflectionMethod(A::class,'f'))->getParameters() as $p){
+                var_dump($p->getDefaultValueConstantName());
+                if($p->name!='c'){var_dump($p->getDefaultValue());}
+            }
+        }''')
     compare_source('parameter names differ from offsets and function names ignore case', b'''<?php
         function demo(&$x,...$rest){} class A {private function f($arg){}}
         $p=new ReflectionParameter('DEMO',0);var_dump($p->name,$p->isPassedByReference());
