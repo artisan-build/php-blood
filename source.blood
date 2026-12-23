@@ -6,6 +6,7 @@ priv struct Token { text: str, line: u64 }
 priv struct Instruction { words: Vec<str>, line: u64, target: u64 }
 priv struct Parser {
     scope: NameScope,
+    directory: str,
     yielding: bool, returns_ref: bool, uses_this: bool,
     tokens: Vec<Token>, cursor: u64, names: Vec<str>, code: Vec<Instruction>,
     temps: u64, loops: Vec<u64>, context: str, anonymous: u64, static_names: Vec<str>
@@ -155,6 +156,26 @@ priv fn take_token(mut p: Parser) -> str fails { std.Malformed } {
     token
 }
 
+// On stdin PHP uses the process directory, not the shell's PWD or the
+// directory part of the synthetic filename. Preserve non-UTF-8 path bytes.
+priv extern service Directory {
+    fn current(mut buffer: [u8]) -> std.ffi.MutPtr<u8> = "getcwd"
+}
+
+priv fn directory_literal() -> str needs { Directory } {
+    let buffer = std.bytes.of_str(std.text.repeat(" ", 4096))
+    let result = Directory.current(mut buffer)
+    if result.is_null() { return "" }
+    let n: u64 = 0
+    while n < buffer.len() && buffer[n] != 0 { n += 1 }
+    "s${std.enc.hex_str(buffer[0..n])}"
+}
+
+priv fn location_token(text: str) -> bool {
+    text.starts_with("__") && (std.text.eq_ignore_ascii_case(text, "__LINE__") || std.text.eq_ignore_ascii_case(text, "__FILE__") ||
+        std.text.eq_ignore_ascii_case(text, "__DIR__") || std.text.eq_ignore_ascii_case(text, "__NAMESPACE__"))
+}
+
 priv fn scalar(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
     let token = take_token(mut p)?
@@ -162,7 +183,12 @@ priv fn scalar(mut p: Parser) -> str fails { std.Malformed } {
         let magnitude = take_token(mut p)?
         token = "-$magnitude"
     }
+    if token.starts_with("__") { token = std.text.ascii_upper_str(token) }
     if token == "__LINE__" { return "i$line" }
+    if token == "__DIR__" {
+        if p.directory.is_empty() { fail std.Malformed { at: line } }
+        return p.directory.clone()
+    }
     if token == "__NAMESPACE__" { return "s${std.enc.hex_str(p.scope.name)}" }
     if token == "__FILE__" { return "s${std.enc.hex_str("Standard input code")}" }
     let severity = error_constant(token)
@@ -671,11 +697,11 @@ priv fn strict_declaration(mut p: Parser, leading: bool) fails { std.Malformed }
     expect(mut p, ";")?
 }
 
-priv fn compile_php(source: str) -> Vec<Instruction> fails { std.Malformed } {
+priv fn compile_in(source: str, move directory: str) -> Vec<Instruction> fails { std.Malformed } {
     let errors: Vec<Instruction> = []
     let tokens = lex(source, mut errors)?
     if !errors.is_empty() { return errors }
-    let p = Parser { scope: name_scope(""), yielding: false, returns_ref: false, uses_this: false, tokens: move tokens, cursor: 0, names: [], code: [], temps: 0, loops: [], context: "Standard input code", anonymous: 0, static_names: [] }
+    let p = Parser { scope: name_scope(""), directory: move directory, yielding: false, returns_ref: false, uses_this: false, tokens: move tokens, cursor: 0, names: [], code: [], temps: 0, loops: [], context: "Standard input code", anonymous: 0, static_names: [] }
     let bracketed = false
     let inside = false
     let plain = false
