@@ -614,6 +614,17 @@ test "settype wraps the value installed by a warning handler" {
     }
 }
 
+test "export releases earlier getter results when the next getter throws" {
+    let code = compile_php("<?php class X{public $$a{get=>[new stdClass];} public $$b{get{throw new Exception;}}} try{var_export(new X,true);}catch(Exception $$e){echo 5;}")?
+    provide { Allocator, LibMath } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {

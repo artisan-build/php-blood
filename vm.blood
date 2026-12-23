@@ -587,12 +587,12 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         }
     }
     if op == "copy" || op == "unset" || frame.resume is .Debug { release(mut h, result); return caller+1 }
-    if op == "get_object_vars" && frame.resume is .Accessor(index) {
+    if (op == "get_object_vars" || op == "export_fields") && frame.resume is .Accessor(index) {
         let w = code[caller].words
         let .Object(id) = h.cells[h.vars[variable(w[2])]].value else { assert false; return caller }
         let .Array(dst) = h.cells[h.vars[variable(w[1])]].value else { assert false; return caller }
-        let key = std.bytes.of_str(h.tables[id].fields[index].name)
-        insert(mut h, dst, string_key(key), result)
+        let key = if op == "export_fields" { Value.Int(index.to_i64()) } else { string_key(std.bytes.of_str(h.tables[id].fields[index].name)) }
+        insert(mut h, dst, move key, result)
         return caller
     }
     if op == "next" || op == "next_ref" {
@@ -841,7 +841,8 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         else if op == "switch" || op == "compile_warning" || op == "discard" || op == "nodiscard" || op == "deprecated" {}
         else if op == "try" { push_region(mut h, code, pc, out.suppression) }
         else if op == "symbol" { symbol_op(mut h, ins.words, ins.target, mut out) }
-        else if op == "get_object_vars" || op == "get_mangled_object_vars" { next = object_vars(mut h, code, pc, mut out) }
+        else if op == "get_object_vars" || op == "get_mangled_object_vars" || op == "export_fields" { next = object_vars(mut h, code, pc, mut out) }
+        else if op == "write_export" { export_result(mut h, ins.words, mut out) }
         else if op == "get_class_vars" { next = class_vars(mut h, code, pc, mut out) }
         else if op == "method_exists" || op == "property_exists" || op == "get_class_methods" || op == "is_a" || op == "is_subclass_of" || op == "class_alias" {
             let result = if op == "get_class_methods" { class_methods(mut h, code, ins.words, mut out) }

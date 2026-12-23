@@ -1,0 +1,84 @@
+namespace php_blood
+
+priv fn export_string(bytes: Vec<u8>, mut text: std.bytes.Bytes) {
+    text.push_byte(39)
+    for b in bytes {
+        if b == 0 { text.push_str("' . \"\\0\" . '"); continue }
+        if b == 39 || b == 92 { text.push_byte(92) }
+        text.push_byte(b)
+    }
+    text.push_byte(39)
+}
+
+priv fn export_value(h: Heap, v: Value, view: u64, indent: str, mut seen: Vec<u64>, mut text: std.bytes.Bytes, mut out: Output) {
+    if seen.len() >= 256 || text.len() > 1048576 { out.unsupported = true; return }
+    let id = match v {
+        .Null => { text.push_str("NULL"); return },
+        .Bool(b) => { text.push_str(if b { "true" } else { "false" }); return },
+        .Int(n) => { text.push_i64(n); return },
+        .Double(bits) => {
+            let n = std.f64.from_bits(bits)
+            let number = float_text(n, true)
+            text.push_str(number)
+            if n.is_finite() && !number.contains(".") { text.push_str(".0") }
+            return
+        },
+        .Binary(bytes) => { export_string(bytes, mut text); return },
+        .Array(a) => a, .Object(o) => o,
+        .Undefined => { out.unsupported = true; return },
+    }
+    // Only ancestors are recursive. Two siblings may share the same array.
+    if seen.contains(id) {
+        diagnose(mut out, "Warning: var_export does not handle circular references")
+        text.push_str("NULL")
+        return
+    }
+    if !indent.is_empty() { text.push_str("\n$indent") }
+    let t = h.tables[id]
+    let object = v is .Object(_)
+    let custom = object && t.lineage[0] != "stdClass"
+    if object && inherits(t, "UnitEnum") {
+        text.push_str("\\${t.lineage[0]}::${binary_text(h.cells[t.entries[0].cell].value)}")
+        return
+    }
+    if custom { text.push_str("\\${t.lineage[0]}::__set_state(array(\n") }
+    else { text.push_str(if object { "(object) array(\n" } else { "array (\n" }) }
+    seen.push(id)
+    let pad = "$indent  "
+    let storage = object && spl_array(t.lineage[0])
+    let entries = h.tables[if storage { iterator_storage(h, id) } else if view == 0 { id } else { view }].entries
+    for i in 0..entries.len() {
+        let e = entries[i]
+        if e.cell == 0 { continue }
+        if object && !storage && view == 0 && t.fields[i].hooks.read != 0 { out.unsupported = true; return }
+        if h.cells[e.cell].value == Value.Undefined { continue }
+        text.push_str(pad)
+        if object { text.push_byte(32) }
+        if object && !storage {
+            let field = if view != 0 && e.key is .Int(index) { index.to_u64() } else { i }
+            export_string(std.bytes.of_str(t.fields[field].name), mut text)
+        } else if e.key is .Int(n) { text.push_i64(n) }
+        else if e.key is .Binary(bytes) { export_string(bytes, mut text) }
+        text.push_str(" => ")
+        export_value(h, h.cells[e.cell].value, 0, pad, mut seen, mut text, mut out)
+        if out.unsupported { return }
+        text.push_str(",\n")
+    }
+    let _ = seen.pop() ?? std.u64.MAX
+    text.push_str("$indent)")
+    if custom { text.push_byte(41) }
+}
+
+priv fn export_result(mut h: Heap, w: Vec<str>, mut out: Output) {
+    let seen: Vec<u64> = []
+    let text = std.bytes.Bytes.new()
+    let input = read_value(h, w[2], mut out)
+    let view = if h.cells[h.vars[variable(w[3])]].value is .Array(id) { id } else { 0 }
+    materialize(mut h, input, mut seen)
+    seen = []
+    export_value(h, input, view, "", mut seen, mut text, mut out)
+    if out.unsupported || text.len() > 1048576 { out.unsupported = true; return }
+    let result = if read_value(h, w[1], mut out) == Value.Bool(true) { Value.Binary(text.into_vec()) }
+        else { out.data.push_bytes(text.into_vec()); Value.Null }
+    write_slot(mut h, w[1], move result, mut out)
+}
