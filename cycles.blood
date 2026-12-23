@@ -8,8 +8,17 @@ priv fn mark_cell(h: Heap, cell: u64, mut live: Vec<bool>, mut queue: Vec<u64>) 
     }
 }
 
-// Subtract table edges. Any remaining owner is a root such as a local,
-// a suspended frame, a static variable or a pending exception.
+// A paused generator owns its frame. Running locals instead belong to the
+// VM, which also holds a root for the active generator.
+priv fn generator_edges(gen: Generator) -> Vec<u64> {
+    let edges = [gen.key, gen.value, gen.result, gen.factory, gen.prior]
+    for c in gen.extra { edges.push(c) }
+    for c in gen.vars { edges.push(c) }
+    edges
+}
+
+// Subtract internal edges. Any remaining owner is a root such as a local,
+// a static variable or a pending exception.
 priv fn reachable_tables(h: Heap) -> Vec<bool> {
     let roots: Vec<u64> = []
     let live: Vec<bool> = []
@@ -18,12 +27,19 @@ priv fn reachable_tables(h: Heap) -> Vec<bool> {
     for t in h.tables {
         live.push(false)
         for e in t.entries { if e.cell != 0 { roots[e.cell] -= 1 } }
+        if t.generator != 0 && t.owners != 0 {
+            for c in generator_edges(h.generators[t.generator-1]) { if c != 0 { roots[c] -= 1 } }
+        }
     }
     for i in 1..roots.len() { if roots[i] != 0 { mark_cell(h, i, mut live, mut queue) } }
     // A weak entry is strong only once both the map and key are reachable.
     // Follow whichever edge arrives second, even across chains of maps.
     while !queue.is_empty() {
         let id = queue.pop() ?? std.u64.MAX
+        let tag = h.tables[id].generator
+        if tag != 0 {
+            for c in generator_edges(h.generators[tag-1]) { mark_cell(h, c, mut live, mut queue) }
+        }
         for e in h.tables[id].entries {
             if e.key is .Object(key) && !live[key] { continue }
             mark_cell(h, e.cell, mut live, mut queue)
@@ -37,7 +53,7 @@ priv fn reachable_tables(h: Heap) -> Vec<bool> {
     live
 }
 
-priv fn collect_cycles(mut h: Heap) -> Option<i64> {
+priv fn collect_cycles(mut h: Heap, deferred: u64) -> Option<i64> {
     let live = reachable_tables(h)
     let dead: Vec<u64> = []
     let pending = h.pending.len()
@@ -50,16 +66,28 @@ priv fn collect_cycles(mut h: Heap) -> Option<i64> {
         if needs_cleanup(h, id) && !h.tables[id].finalized {
             let root = create(mut h, .Object(id))
             h.pending.push(root)
+            let record = create(mut h, .Int(id.to_i64()))
+            append_dense(mut h, deferred, record)
         }
     }
     // The VM drains destructors before retrying. A destructor can publish
     // any part of the graph, so the next pass must start from fresh roots.
     if h.pending.len() != pending { return .None }
+    // A destructor or finally block can break its own cycle. Count that
+    // object even if it already vanished, without counting rescued objects.
+    for e in h.tables[deferred].entries {
+        if h.cells[e.cell].value is .Int(id) && h.tables[id.to_u64()].owners == 0 { count += 1 }
+    }
     // Pin the entire component while severing edges. Releasing one table
     // must not recursively free another whose fields are still being read.
     for id in dead { h.tables[id].owners += 1 }
     for id in dead { if !h.tables[id].weak_maps.is_empty() { expire_key(mut h, id) } }
     for id in dead {
+        let tag = h.tables[id].generator
+        if tag != 0 {
+            release_generator(mut h, tag-1)
+            h.tables[id].generator = 0
+        }
         for i in 0..h.tables[id].entries.len() {
             if h.tables[id].entries[i].cell != 0 { bind(mut h, .Item { table: id, index: i }, 0) }
         }
