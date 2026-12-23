@@ -325,8 +325,9 @@ priv fn reference_parameter(header: Vec<str>, index: u64) -> bool {
 priv fn link_calls(mut p: Parser) fails { std.Malformed } {
     for i in 0..p.code.len() {
         let op = p.code[i].words[0].clone()
-        if op != "call" && op != "call_ref" && op != "send" && op != "function" && op != "resolve" { continue }
-        let name = p.code[i].words[if op == "send" { 3 } else { 1 }].clone()
+        let named = op == "spread_args" && p.code[i].words[3] == "call" && !p.code[i].words[5].is_empty()
+        if !named && op != "call" && op != "call_ref" && op != "send" && op != "function" && op != "resolve" { continue }
+        let name = p.code[i].words[if named { 4 } else if op == "send" { 3 } else { 1 }].clone()
         let at = p.code[i].line
         let target = std.u64.MAX
         for j in 0..p.code.len() {
@@ -344,10 +345,14 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
         if target == std.u64.MAX { fail std.Malformed { at } }
         if op == "function" { continue }
         if op == "resolve" { p.code[i].target = target; continue }
-        if op == "send" {
+        if op == "send" || named {
             // Capture each argument before evaluating later calls that can mutate it.
-            let index = p.code[i].target
+            let index = if named { named_index(p.code[target].words, .Binary(std.bytes.of_str(p.code[i].words[5]))) } else { p.code[i].target }
             let by_ref = reference_parameter(p.code[target].words, index)
+            if by_ref && i > 0 && p.code[i-1].words[0] == "call" && p.code[i-1].words[2] == p.code[i].words[2] {
+                let producer = p.code[i-1].target
+                if p.code[producer].words[2] == "ref" { p.code[i-1].words[0] = "call_ref" }
+            }
             // Taking a reference needs the original property cell, not the
             // temporary produced by reading the property for a value argument.
             let j = i
@@ -361,7 +366,8 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
                 p.code[j].words = ["jump"]
                 p.code[j].target = i
             }
-            if by_ref && p.code[i].words[2].starts_with("@") { fail std.Malformed { at } }
+            if named { continue }
+            if by_ref && p.code[i].words[2].starts_with("@") && (i == 0 || p.code[i-1].words[0] != "call_ref") { fail std.Malformed { at } }
             p.code[i].words[0] = if by_ref { "ref" } else { "copy" }
             continue
         }
