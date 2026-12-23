@@ -186,6 +186,16 @@ if __name__ == '__main__':
         $v="42x"; $r=&$v; var_dump(settype(type:new T, var:$v),$r,get_debug_type($r));
         var_dump(get_debug_type(new class extends T {}),get_debug_type(false),boolval("0"),
                  floatval("2.5x"),doubleval(true),strval(new T),fdiv(1,-0.0),fdiv(-1,0));''')
+    diagnostics('signed zero, overflow and logarithm bases', b'''<?php
+        var_dump(abs(PHP_INT_MIN),abs('-3'),abs('-3.0'),ceil(-0.25),floor(-0.0),sqrt(-1),fmod(1,0));
+        var_dump(log(5,1),log(5,10),log(5)/log(10),atan2(y:-1,x:2),hypot(3,4));
+        try{log('5',0);}catch(ValueError $e){echo $e;}
+        var_dump(array_map(sqrt(...),[-1,0,3]),array_map('abs',[-1,'2',3]));''')
+    diagnostics('padding checks values only when the string grows', b'''<?php
+        var_dump(str_pad('x',8,'ab',STR_PAD_BOTH),str_pad('xy',2,'',99),
+                 str_pad('x',5,pad_type:STR_PAD_LEFT),str_pad("\\x00",6,"\\xff\\x00",STR_PAD_BOTH));
+        try{str_pad('x',2,'',99);}catch(ValueError $e){echo $e;}
+        try{str_pad('x',2,'x',99);}catch(ValueError $e){echo $e;}''')
     diagnostics('integer division keeps the original arguments and low bits', b'''<?php
         var_dump(intdiv(PHP_INT_MAX,3),(int)(PHP_INT_MAX/3));
         try{intdiv(num2:0,num1:"5");}catch(Throwable $e){echo $e;}

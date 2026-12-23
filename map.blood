@@ -140,7 +140,7 @@ priv fn start_map(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output)
     pc+1
 }
 
-priv fn map_builtin(mut h: Heap, code: Vec<Instruction>, pc: u64, name: str, mut out: Output) -> Value {
+priv fn map_builtin(mut h: Heap, code: Vec<Instruction>, pc: u64, name: str, mut out: Output) -> Value needs { LibMath } {
     let .Array(row) = h.cells[h.vars[variable(code[pc-1].words[4])]].value else { assert false; return .Null }
     let count = h.tables[row].entries.len()
     let result = Value.Null
@@ -154,7 +154,8 @@ priv fn map_builtin(mut h: Heap, code: Vec<Instruction>, pc: u64, name: str, mut
         h.strict = false
         let pending = count
         let join = empty_join()
-        result = window_result(mut h, name, mut inputs, false, mut pending, mut join, mut out)
+        result = if math_builtin(name) { math_call(mut h, name, inputs, mut out) }
+            else { window_result(mut h, name, mut inputs, false, mut pending, mut join, mut out) }
         if name == "print_r" && out.fatal.is_empty() {
             result = inspect_value(mut h, code, inputs[0], false, result == Value.Bool(true), mut out)
         }
