@@ -214,9 +214,17 @@ priv fn type_members(hint: str) -> Vec<str> {
     hint.split("|")
 }
 
+priv fn intersection(kind: str) -> Vec<str> {
+    if kind.starts_with("(") { return kind[1..kind.len()-1].clone().split("&") }
+    kind.split("&")
+}
+
 priv fn exact_type(h: Heap, v: Value, kind: str) -> bool {
     if kind == type_name(v) || (kind == "true" && v == Value.Bool(true)) || (kind == "false" && v == Value.Bool(false)) { return true }
-    if v is .Object(id) { return inherits(h.tables[id], kind) }
+    if v is .Object(id) {
+        for required in intersection(kind) { if !inherits(h.tables[id], required) { return false } }
+        return true
+    }
     false
 }
 

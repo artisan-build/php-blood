@@ -182,7 +182,28 @@ priv fn type_hint(mut p: Parser) -> str fails { std.Malformed } {
     let classes: Vec<str> = []
     if nullable { types.push("null") }
     loop {
+        let grouped = accept(mut p, "(")
         let name = identifier(mut p)?
+        let parts: Vec<str> = []
+        while peek(p) == "&" && !p.tokens[p.cursor+1].text.starts_with("$$") && p.tokens[p.cursor+1].text != "..." {
+            if nullable || (!grouped && !types.is_empty()) { fail std.Malformed { at: line } }
+            if parts.is_empty() { parts.push(std.text.ascii_lower_str(name)) }
+            p.cursor += 1
+            let next = identifier(mut p)?
+            let lower = std.text.ascii_lower_str(next)
+            if parts.contains(lower) { fail std.Malformed { at: line } }
+            parts.push(move lower)
+            name.push("&$next")
+        }
+        for part in parts {
+            if order.contains(part) || part == "mixed" || part == "never" || part == "void" || part == "iterable" ||
+                part == "self" || part == "parent" || part == "static" { fail std.Malformed { at: line } }
+        }
+        if grouped {
+            expect(mut p, ")")?
+            if parts.is_empty() || (types.is_empty() && peek(p) != "|") { fail std.Malformed { at: line } }
+            name = "($name)"
+        } else if !parts.is_empty() && peek(p) == "|" { fail std.Malformed { at: line } }
         let kind = std.text.ascii_lower_str(name)
         if types.contains(kind) { fail std.Malformed { at: line } }
         if kind == "mixed" || kind == "never" || kind == "void" {
@@ -200,7 +221,7 @@ priv fn type_hint(mut p: Parser) -> str fails { std.Malformed } {
     for name in classes { if !text.is_empty() { text.push("|") }; text.push(name) }
     for kind in order {
         if !types.contains(kind) { continue }
-        if kind == "null" && types.len() == 2 { return "?$text" }
+        if kind == "null" && types.len() == 2 && !text.contains("&") { return "?$text" }
         if !text.is_empty() { text.push("|") }
         text.push(kind)
     }
