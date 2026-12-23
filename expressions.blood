@@ -234,8 +234,8 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         expect(mut p, "]")?
         return symbol_expr(mut p, line, move key, true)?
     }
-    if discard_attribute(p) || peek(p) == "fn" || peek(p) == "function" || (peek(p) == "static" && p.tokens[p.cursor+1].text != "::") {
-        let message = if discard_attribute(p) { discard_message(mut p)? } else { "" }
+    if call_attribute(p) || peek(p) == "fn" || peek(p) == "function" || (peek(p) == "static" && p.tokens[p.cursor+1].text != "::") {
+        let attrs = call_attributes(mut p)?
         let unbound = accept(mut p, "static")
         let kind = take_token(mut p)?
         if kind != "fn" && kind != "function" { fail std.Malformed { at: line } }
@@ -243,7 +243,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let temps = p.temps
         let loops = std.mem.take(mut p.loops)
         p.temps = 0
-        declaration(mut p, std.u64.MAX, kind, false, message)?
+        declaration(mut p, std.u64.MAX, kind, false, attrs)?
         p.temps = temps
         p.loops = move loops
         let end = p.code.len()-1
@@ -370,7 +370,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
             let loops = std.mem.take(mut p.loops)
             let temps = p.temps
             p.temps = 0
-            class_body(mut p, class_line, "class", owner, readonly, dynamic)?
+            class_body(mut p, class_line, "class", owner, readonly, dynamic, CallAttributes { discard: "", deprecated: "", since: "n" })?
             patch_here(mut p, skip)
             p.temps = temps
             p.loops = move loops
