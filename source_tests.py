@@ -474,7 +474,9 @@ if __name__ == '__main__':
         array/current_variation5 array/current_variation6 array/end_basic array/end_variation2 array/end_variation3
         array/key_basic array/key_variation2 array/key_variation3 array/key_variation4 array/next_basic
         array/next_variation2 array/prev_basic array/prev_variation2 array/reset_basic array/reset_variation2
-        array/reset_variation3
+        array/reset_variation3 array/array_search1 array/array_search_variation1 array/array_search_variation2
+        array/array_search_variation3 array/in_array_variation1 array/in_array_variation2 array/in_array_variation3
+        array/in_array_with_ref
     '''.split()
     for case in cases:
         path = standard / (case + '.phpt')
@@ -483,6 +485,31 @@ if __name__ == '__main__':
             raise SystemExit(f'{path}: unexpected PHPT sections')
         compare_source(path.name, *parts)
     print(f'{len(cases)} selected standard extension tests passed')
+    values = "null,true,false,0,1,42,1.5,'','0','1','01','42','4.2e1','hello',[],[1],['1'],NAN,INF,-INF"
+    for needle in values.split(','):
+        compare_source(f'search keys and membership for {needle}', f'''<?php
+            $x={needle};foreach ([{values}] as $y) foreach ([true,false] as $strict) {{
+                var_dump(array_search($x,['a'=>$y],$strict),in_array($x,[$y],$strict));
+            }}'''.encode())
+    compare_source('a named argument changes when the first variable is read', b'''<?php
+        $x=1;var_dump(in_array($x,[$x=2],true));
+        $x=1;var_dump(in_array($x,[$x=2],strict:true));
+        $x=1;var_dump(array_key_exists($x,[2=>($x=2)]));
+        $x=1;var_dump(key_exists($x,[2=>($x=2)]));''', b'bool(true)\nbool(false)\nbool(true)\nbool(false)\n')
+    compare_source('key coercion, null entries and deletion', b'''<?php
+        $a=[0=>null,1=>false,'01'=>3,''=>null];
+        foreach([false,true,1.5,null,'0','01','+1'] as $key){var_dump(array_key_exists($key,$a),isset($a[$key]));}
+        unset($a['01'],$a['']);var_dump(array_is_list($a));unset($a[0]);var_dump(array_is_list($a));
+        var_dump(array_is_list([]),array_is_list([1=>1,0=>2]));''')
+    compare_source('direct and callable invalid offsets report different type errors', b'''<?php
+        $f=array_key_exists(...);try{array_key_exists([],[]);}catch(TypeError $e){echo $e->getMessage();}
+        try{$f([],[]);}catch(TypeError $e){echo $e->getMessage();}
+        try{array_key_exists(array:[],key:[]);}catch(TypeError $e){echo $e->getMessage();}''')
+    compare_source('lookup argument errors stop later evaluation', b'''<?php
+        try{in_array(needle:1,wat:print 3,haystack:print 4);}catch(Error $e){echo $e->getMessage();}
+        try{array_search(1,needle:print 3);}catch(Error $e){echo $e->getMessage();}
+        try{array_search(strict:true);}catch(ArgumentCountError $e){echo $e->getMessage();}
+        try{array_search(1,[],[]);}catch(TypeError $e){echo $e->getMessage();}''')
     compare_source('exhausted cursor separates on write', b'''<?php
         $a=[1,2];end($a);next($a);$b=$a;$b[]=3;var_dump(key($a),key($b));
         $a[]=3;var_dump(key($a));''', b'NULL\nint(0)\nint(2)\n')

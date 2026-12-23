@@ -16,7 +16,56 @@ priv fn preceding_entry(t: Table, limit: u64) -> u64 {
 }
 
 priv fn array_reader(op: str) -> bool {
-    op == "key" || op == "current" || op == "pos" || op == "array_key_first" || op == "array_key_last" || op == "array_first" || op == "array_last"
+    op == "array_is_list" || op == "key" || op == "current" || op == "pos" || op == "array_key_first" || op == "array_key_last" || op == "array_first" || op == "array_last"
+}
+
+priv fn array_lookup(op: str) -> bool {
+    op == "array_key_exists" || op == "key_exists" || op == "in_array" || op == "array_search"
+}
+
+priv fn search_array(h: Heap, op: str, words: Vec<str>, start: u64, direct: bool, mut out: Output) -> Value {
+    let keys = op == "array_key_exists" || op == "key_exists"
+    let argc = words.len()-start
+    if argc != 2 && (keys || argc != 3) {
+        let expected = if keys { "exactly 2" } else if argc < 2 { "at least 2" } else { "at most 3" }
+        out.fatal = "ArgumentCountError: $op() expects $expected arguments, $argc given"
+        return .Null
+    }
+    let needle = read_value(h, words[start], mut out)
+    let arg = read_value(h, words[start+1], mut out)
+    let .Array(id) = arg else {
+        let label = if keys { "$$array" } else { "$$haystack" }
+        out.fatal = "TypeError: $op(): Argument #2 ($label) must be of type array, ${given_type(h, arg)} given"
+        return .Null
+    }
+    if keys {
+        if needle is .Array(_) || needle is .Object(_) {
+            out.fatal = if direct && op == "array_key_exists" { "TypeError: Cannot access offset of type ${given_type(h, needle)} on array" }
+                else { "TypeError: $op(): Argument #1 ($$key) must be a valid array offset type" }
+            return .Null
+        }
+        let key = if needle == Value.Null {
+            diagnose(mut out, "Deprecated: Using null as the key parameter for array_key_exists() is deprecated, use an empty string instead")
+            Value.Binary([])
+        } else { offset_key(move needle, mut out) }
+        return .Bool(position(h.tables[id], key) < h.tables[id].entries.len())
+    }
+    let strict = false
+    if words.len() == start+3 {
+        let flag = read_value(h, words[start+2], mut out)
+        if (h.strict && !(flag is .Bool(_))) || flag is .Array(_) || flag is .Object(_) {
+            out.fatal = "TypeError: $op(): Argument #3 ($$strict) must be of type bool, ${given_type(h, flag)} given"
+            return .Null
+        }
+        if flag == Value.Null { diagnose(mut out, "Deprecated: $op(): Passing null to parameter #3 ($$strict) of type bool is deprecated") }
+        strict = boolean(h, flag, mut out)
+    }
+    for entry in h.tables[id].entries {
+        if entry.cell == 0 { continue }
+        let equal = compare_values(h, if strict { "===" } else { "==" }, needle, h.cells[entry.cell].value, mut out)
+        if equal == Value.Bool(true) { return if op == "in_array" { .Bool(true) } else { entry.key.clone() } }
+    }
+    .Bool(false)
 }
 
 priv fn array_mutator(op: str) -> bool {
@@ -27,6 +76,15 @@ priv fn array_read(h: Heap, op: str, arg: Value, mut out: Output) -> Value {
     let .Array(id) = arg else {
         out.fatal = "TypeError: $op(): Argument #1 ($$array) must be of type array, ${given_type(h, arg)} given"
         return .Null
+    }
+    if op == "array_is_list" {
+        let n: i64 = 0
+        for entry in h.tables[id].entries {
+            if entry.cell == 0 { continue }
+            if entry.key != Value.Int(n) { return .Bool(false) }
+            n += 1
+        }
+        return .Bool(true)
     }
     let count = h.tables[id].entries.len()
     let i = match op {
