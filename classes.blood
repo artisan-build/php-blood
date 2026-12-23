@@ -124,11 +124,14 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             emit(mut p, member_line, ["constant", owner.clone(), move key, move value, "public", "", "case"])
             continue
         }
-        let tentative = accept(mut p, "#[")
-        if tentative {
-            if !std.text.eq_ignore_ascii_case(identifier(mut p)?, "ReturnTypeWillChange") { fail std.Malformed { at: member_line } }
+        let tentative = false
+        let check_override = false
+        while accept(mut p, "#[") {
+            let attr = identifier(mut p)?
+            if std.text.eq_ignore_ascii_case(attr, "Override") { check_override = true }
+            else if std.text.eq_ignore_ascii_case(attr, "ReturnTypeWillChange") { tentative = true }
+            else { fail std.Malformed { at: member_line } }
             expect(mut p, "]")?
-            emit(mut p, member_line, ["tentative_return", owner.clone()])
         }
         let abstract_first = accept(mut p, "abstract")
         let static_first = accept(mut p, "static")
@@ -137,7 +140,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         let access = if mods.access.is_empty() { "public" } else { mods.access.clone() }
         let is_final = mods.is_final
         if accept(mut p, "const") {
-            if !mods.setter.is_empty() { fail std.Malformed { at: member_line } }
+            if !mods.setter.is_empty() || check_override || tentative { fail std.Malformed { at: member_line } }
             if locked { emit(mut p, member_line, ["modifier_error", "Cannot use the readonly modifier on a class constant"]) }
             let hint = if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "=" { "" } else { type_hint(mut p)? }
             loop {
@@ -158,10 +161,18 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         if accept(mut p, "function") {
             if !mods.setter.is_empty() { fail std.Malformed { at: member_line } }
             if locked { emit(mut p, member_line, ["modifier_error", "Cannot use the readonly modifier on a method"]) }
+            if check_override {
+                let name = peek(p).to_owned()
+                let line = row(p)
+                emit(mut p, line, ["method_override", move name])
+            }
+            if tentative { emit(mut p, member_line, ["tentative_return", owner.clone()]) }
             let method = p.code.len()
             declaration(mut p, start, access, prototype)?
             // Promoted accessors precede the constructor header.
-            while p.code[method].words[0] == "hook" { method = p.code[method].target }
+            while method < p.code.len() && p.code[method].words[0] != "method" && p.code[method].words[0] != "abstract_method" {
+                if p.code[method].words[0] == "hook" { method = p.code[method].target } else { method += 1 }
+            }
             if static_method { p.code[method].words[0] = if prototype { "abstract_static" } else { "static_method" } }
             if kind == "trait" { trait_magic(mut p, method) }
             if is_final {
@@ -187,6 +198,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         loop {
             if !is_variable(p) { fail std.Malformed { at: row(p) } }
             let field = take_token(mut p)?
+            if check_override { emit(mut p, line, ["property_override", field.clone()]) }
             if static_method && (locked || readonly) { emit(mut p, member_line, ["declaration_error", "Static property $owner::$field cannot be readonly"]) }
             let explicit = accept(mut p, "=")
             let initial = if explicit {

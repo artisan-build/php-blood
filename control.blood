@@ -254,6 +254,11 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     expect(mut p, "(")?
     while !accept(mut p, ")") {
         let param_line = row(p)
+        let check_override = constructor && accept(mut p, "#[")
+        if check_override {
+            if !std.text.eq_ignore_ascii_case(identifier(mut p)?, "Override") { fail std.Malformed { at: param_line } }
+            expect(mut p, "]")?
+        }
         let mods = if constructor { modifiers(mut p, param_line)? } else { Modifiers { access: "", setter: "", locked: false, is_final: false } }
         let visibility = mods.access.clone()
         let hint = if is_variable(p) || peek(p) == "&" || peek(p) == "..." { "" } else { type_hint(mut p)? }
@@ -265,6 +270,11 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         if variable(slot) != (header.len() - 4) / 3 { fail std.Malformed { at: line } }
         let fallback = if rest { "..." } else if accept(mut p, "=") { class_initializer(mut p)? } else { "" }
         let param = p.names[variable(slot)].clone()
+        if check_override {
+            if visibility.is_empty() { fail std.Malformed { at: param_line } }
+            let class_line = p.code[class_index].line
+            emit(mut p, class_line, ["property_override", param.clone()])
+        }
         if !visibility.is_empty() {
             let field = Field { name: param[1..].clone(), owner: owner.clone(), access: move visibility, hint: hint.clone(), setter: move mods.setter, locked: mods.locked, hooks: no_hooks() }
             let initial = if hint.is_empty() { "n" } else { "" }
