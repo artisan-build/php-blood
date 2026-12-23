@@ -21,6 +21,11 @@ def environments():
 
 if __name__ == '__main__':
     environments()
+    compare_source('a method attribute keeps the declaring scope but releases its receiver', b'''<?php
+        class A {private const K=4; #[Tag(self::K)] public function f(){}}
+        class B extends A {} $obj=new B;$w=WeakReference::create($obj);
+        $attr=(new ReflectionFunction($obj->f(...)))->getAttributes()[0];unset($obj);
+        var_dump($w->get(),$attr->getTarget(),$attr->getArguments());''')
     compare_source('computed methods allocate a handle only for an explicit callable', b'''<?php
         function f($x){} $p=new ReflectionParameter('f',0);$n='getDeclaringFunction';
         var_dump($p->$n());$n='GETname';$g=$p->$n(...);unset($p);
