@@ -120,19 +120,17 @@ priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
         if src == p.code.len() { continue }
         if src >= start || p.code[src].words[3] != "trait" { fail std.Malformed { at: p.code[i].line } }
         let origin = p.code[src].words[1].clone()
-        for field in 1..p.code[src].words.len()/5 {
-            let j = 5*field
+        for j in field_slots(p.code[src].words) {
             let name = p.code[src].words[j].clone()
             if p.code[start].words[4] == "readonly" && p.code[src].words[j+4].is_empty() {
                 let line = p.code[start].line
                 emit(mut p, line, ["collision", "Readonly class $owner cannot use trait with a non-readonly property $origin::$$$name"])
             }
             let duplicate = false
-            for slot in 1..p.code[start].words.len()/5 {
-                let k = 5*slot
+            for k in field_slots(p.code[start].words) {
                 if p.code[start].words[k] != name { continue }
                 duplicate = true
-                for offset in 1..5 {
+                for offset in 1..6 {
                     if p.code[start].words[k+offset] == p.code[src].words[j+offset] { continue }
                     let line = p.code[start].line
                     emit(mut p, line, ["collision", "$owner and $origin define the same property ($$$name) in the composition of $owner. However, the definition differs and is considered incompatible. Class was composed"])
@@ -140,7 +138,7 @@ priv fn compose(mut p: Parser, start: u64) fails { std.Malformed } {
                 }
             }
             if duplicate { continue }
-            for offset in 0..5 {
+            for offset in 0..6 {
                 let word = p.code[src].words[j+offset].clone()
                 p.code[start].words.push(move word)
             }

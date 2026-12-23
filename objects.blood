@@ -1,6 +1,10 @@
 namespace php_blood
 
-priv struct Field { name: str, owner: str, access: str, hint: str }
+priv struct Field { name: str, owner: str, access: str, hint: str, setter: str, locked: bool }
+
+priv fn dynamic_field(move name: str) -> Field {
+    Field { name: move name, owner: "", access: "public", hint: "", setter: "", locked: false }
+}
 
 priv fn scope_of(h: Heap) -> str {
     if h.frames.is_empty() { return "" }
@@ -79,9 +83,8 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
         let at = chain.pop() ?? 0
         let words = code[at].words
         h.tables[id].readonly_class = words[4] == "readonly"
-        for j in 1..words.len()/5 {
-            let i = j*5
-            let field = Field { name: words[i].clone(), owner: words[1].clone(), access: words[i+1].clone(), hint: words[i+2].clone() }
+        for i in field_slots(words) {
+            let field = Field { name: words[i].clone(), owner: words[1].clone(), access: words[i+1].clone(), hint: words[i+2].clone(), locked: words[i+4] == "readonly", setter: words[i+5].clone() }
             let init = words[i+3]
             let active: Vec<str> = []
             let value = if init.is_empty() { Value.Undefined } else { class_default(mut h, code, words[1], init, mut active, mut out) }
@@ -92,9 +95,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
                     out.fatal = "TypeError: Cannot assign ${given_type(h, value)} to ${property_label(field)}"
                 } else { value = move checked }
             }
-            let index = h.tables[id].fields.len()
             add_field(mut h, id, move field, move value)
-            if words[i+4] == "readonly" && index < h.tables[id].fields.len() { h.tables[id].readonly_fields.push(index) }
             if !out.fatal.is_empty() { break }
         }
     }
@@ -109,8 +110,6 @@ priv fn clone_object(mut h: Heap, src: u64) -> Value {
     let number = handle(mut h)
     let lineage = h.tables[src].lineage.clone()
     let interfaces = h.tables[src].interfaces.clone()
-    let locked = h.tables[src].readonly_fields.clone()
-    h.tables[id].readonly_fields = move locked
     h.tables[id].readonly_class = h.tables[src].readonly_class
     let closure = h.tables[src].closure.clone()
     h.tables[id].closure = move closure
@@ -199,7 +198,7 @@ priv fn property_write(mut h: Heap, id: u64, name: str, mode: WriteMode, mut out
         if !inherits(h.tables[id], "stdClass") {
             diagnose(mut out, "Deprecated: Creation of dynamic property $owner::$$$name is deprecated")
         }
-        add_field(mut h, id, Field { name: name.clone(), owner: "", access: "public", hint: "" }, .Null)
+        add_field(mut h, id, dynamic_field(name.clone()), .Null)
     }
     .Some(.Item { table: id, index: i })
 }
@@ -222,10 +221,10 @@ priv fn object_cast(mut h: Heap, v: Value, mut out: Output) -> Value {
                 }
             } else { assert false; "" }
             h.tables[id].entries[i].key = .Binary(std.bytes.of_str(name))
-            h.tables[id].fields.push(Field { name: move name, owner: "", access: "public", hint: "" })
+            h.tables[id].fields.push(dynamic_field(move name))
         }
     } else if v != Value.Null {
-        add_field(mut h, id, Field { name: "scalar", owner: "", access: "public", hint: "" }, v.clone())
+        add_field(mut h, id, dynamic_field("scalar"), v.clone())
     }
     .Object(id)
 }

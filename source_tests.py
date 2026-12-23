@@ -196,6 +196,14 @@ readonly_props/readonly_trait_match readonly_props/unset readonly_props/variatio
 readonly_props/visibility_change readonly_classes/gh10377 readonly_classes/gh9285_success
 readonly_classes/readonly_class_dynamic_property readonly_classes/readonly_class_inheritance_success
 readonly_classes/readonly_class_property1 readonly_classes/readonly_class_property2
+readonly_props/public_set_non_readonly
+asymmetric_visibility/__set asymmetric_visibility/__unset asymmetric_visibility/bug003
+asymmetric_visibility/cpp_private asymmetric_visibility/cpp_protected
+asymmetric_visibility/decrease_scope_private_private asymmetric_visibility/decrease_scope_protected_protected
+asymmetric_visibility/dim_add asymmetric_visibility/nested_write asymmetric_visibility/object_reference
+asymmetric_visibility/override_protected_public asymmetric_visibility/private asymmetric_visibility/protected
+asymmetric_visibility/reference asymmetric_visibility/reference_2 asymmetric_visibility/scope_rebinding
+asymmetric_visibility/unset asymmetric_visibility/variation asymmetric_visibility/variation_nested
 '''.split()
 
 
@@ -358,6 +366,7 @@ if __name__ == '__main__':
     group.add_argument('--survey-enums', dest='survey', action='store_const', const='enum')
     group.add_argument('--survey-readonly', dest='survey', action='store_const', const='readonly_props')
     group.add_argument('--survey-readonly-classes', dest='survey', action='store_const', const='readonly_classes')
+    group.add_argument('--survey-setters', dest='survey', action='store_const', const='asymmetric_visibility')
     group.add_argument('--survey-indirect', dest='survey', action='store_const', const='indirect_function_call')
     group.add_argument('--survey-variadic', dest='survey', action='store_const', const='variadic')
     group.add_argument('--survey-unions', dest='survey', action='store_const', const='type_declarations/union_types')

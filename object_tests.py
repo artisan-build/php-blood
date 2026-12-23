@@ -55,6 +55,28 @@ def typed_references():
         try{$r=&$o->y;}catch(Error $e){echo $e->getMessage();}var_dump($o);''')
 
 
+def setters():
+    for visibility, locked, scope, operation in product(
+            ['private', 'protected', 'public'], ['', 'readonly'], ['outside', 'child', 'owner'],
+            ['$o->x=1;', 'unset($o->x);', '$r=&$o->x; $r=3;']):
+        action = operation if scope == 'outside' else f'$o->{scope}($o);'
+        compare_source(f'{visibility}(set) {locked} {scope} {operation}', f'''<?php
+            class A{{public {visibility}(set) {locked} int $x;function owner($o){{{operation}}}}}
+            class B extends A{{function child($o){{{operation}}}}}
+            $o=new B;try{{{action}}}catch(Error $e){{echo $e->getMessage();}}var_dump($o);'''.encode())
+    compare_source('foreach reference and direct reference use different checks', b'''<?php
+        class A{public private(set) int $x=1;} $a=new A;
+        try{$r=&$a->x;}catch(Error $e){echo $e->getMessage(),PHP_EOL;}
+        foreach($a as &$r){$r=5;}unset($r);var_dump($a->x);''',
+        b'Cannot indirectly modify private(set) property A::$x from global scope\nint(5)\n')
+    for body in ['class A{public private(set) $x;}', 'class A{private protected(set) int $x;}',
+                 'class A{private(set) protected(set) int $x;}',
+                 'class A{public private(set) int $x;}class B extends A{public int $x;}',
+                 'class A{public protected(set) int $x;}class B extends A{public private(set) int $x;}',
+                 'class A{public int $x;}class B extends A{public protected(set) int $x;}']:
+        diagnostics(body, ('<?php ' + body).encode(), 255)
+
+
 def readonly():
     compare_source('readonly object references detach on replacement', b'''<?php
         class Box{function __construct(public readonly object $value){}}
@@ -358,6 +380,7 @@ if __name__ == '__main__':
     class_constants()
     enums()
     readonly()
+    setters()
     intersections()
     composition()
     dispatch()

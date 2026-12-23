@@ -250,10 +250,8 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     expect(mut p, "(")?
     while !accept(mut p, ")") {
         let param_line = row(p)
-        let first_readonly = constructor && accept(mut p, "readonly")
-        let visibility = if constructor && (peek(p) == "public" || peek(p) == "private" || peek(p) == "protected") { take_token(mut p)? } else { "" }
-        let locked = first_readonly || (constructor && accept(mut p, "readonly"))
-        if locked && visibility.is_empty() { visibility = "public" }
+        let mods = if constructor { modifiers(mut p, param_line)? } else { Modifiers { access: "", setter: "", locked: false } }
+        let visibility = mods.access.clone()
         let hint = if is_variable(p) || peek(p) == "&" || peek(p) == "..." { "" } else { type_hint(mut p)? }
         let reference = accept(mut p, "&")
         if reference && !visibility.is_empty() { fail std.Malformed { at: line } }
@@ -264,8 +262,8 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         let fallback = if rest { "..." } else if accept(mut p, "=") { class_initializer(mut p)? } else { "" }
         let param = p.names[variable(slot)].clone()
         if !visibility.is_empty() {
-            let field = Field { name: param[1..].clone(), owner: owner.clone(), access: move visibility, hint: hint.clone() }
-            declare_field(mut p, class_index, move field, if hint.is_empty() { "n" } else { "" }, locked, param_line)
+            let field = Field { name: param[1..].clone(), owner: owner.clone(), access: move visibility, hint: hint.clone(), setter: move mods.setter, locked: mods.locked }
+            declare_field(mut p, class_index, move field, if hint.is_empty() { "n" } else { "" }, param_line)
             promoted.push(move slot)
         }
         header.push(if reference { "&$param" } else { param.clone() })
