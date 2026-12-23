@@ -7,6 +7,7 @@ from pathlib import Path
 from harness import FLAGS, PHP, run
 
 ZEND_CASES = '''
+pow_array_leak pow_ref
 numeric_literal_separator/numeric_literal_separator_001
 array_addition_not_commutative array_unpack/gh19303 array_unpack/ref1
 array_unpack/unpack_string_keys_compile_time array_unpack_string_keys

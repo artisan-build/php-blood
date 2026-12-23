@@ -176,14 +176,57 @@ priv fn type_name(v: Value) -> str {
     }
 }
 
-priv fn arithmetic(op: str, left: Value, right: Value, mut out: Output) -> Value {
+priv fn unsupported_operands(h: Heap, op: str, left: Value, right: Value, mut out: Output) -> Value {
+    let lhs = if left is .Object(_) { given_type(h, left) } else { type_name(left) }
+    let rhs = if right is .Object(_) { given_type(h, right) } else { type_name(right) }
+    let symbol = if op == "union" { "+" } else if op == "subtract" { "-" } else { op.clone() }
+    out.fatal = "TypeError: Unsupported operand types: $lhs $symbol $rhs"
+    .Null
+}
+
+// Use the same libm as the CLI: Blood's f64.pow rounds some powers differently.
+priv extern service LibMath {
+    fn power(x: f64, y: f64) -> f64 = "pow"
+}
+
+priv fn integer_power(base: i64, exponent: i64) -> Value needs { LibMath } {
+    let factor = base
+    let remaining = exponent
+    let result: i64 = 1
+    while remaining > 0 {
+        if remaining % 2 == 1 {
+            remaining -= 1
+            result = std.i64.checked_mul(result, factor) catch {
+                std.Overflow => return .Double((result.to_f64()*factor.to_f64()*LibMath.power(factor.to_f64(), remaining.to_f64())).to_bits()),
+            }
+        } else {
+            remaining /= 2
+            factor = std.i64.checked_mul(factor, factor) catch {
+                std.Overflow => {
+                    let square = factor.to_f64()*factor.to_f64()
+                    return .Double((result.to_f64()*LibMath.power(square, remaining.to_f64())).to_bits())
+                },
+            }
+        }
+    }
+    .Int(result)
+}
+
+priv fn power(h: Heap, left: Value, right: Value, mut out: Output) -> Value needs { LibMath } {
+    let a = operand(left, false, mut out)
+    let b = if a == Value.Undefined { Value.Undefined } else { operand(right, false, mut out) }
+    if b == Value.Undefined { return unsupported_operands(h, "**", left, right, mut out) }
+    if a is .Int(x) && b is .Int(y) && y >= 0 { return integer_power(x, y) }
+    let x = as_float(a)
+    let y = as_float(b)
+    if x == 0.0 && y < 0.0 { diagnose(mut out, "Deprecated: Power of base 0 and negative exponent is deprecated") }
+    .Double(LibMath.power(x, y).to_bits())
+}
+
+priv fn arithmetic(h: Heap, op: str, left: Value, right: Value, mut out: Output) -> Value {
     let a = operand(left, op == "%", mut out)
     let b = if a == Value.Undefined { Value.Undefined } else { operand(right, op == "%", mut out) }
-    if b == Value.Undefined {
-        let symbol = if op == "union" { "+" } else if op == "subtract" { "-" } else { op.clone() }
-        out.fatal = "TypeError: Unsupported operand types: ${type_name(left)} $symbol ${type_name(right)}"
-        return .Null
-    }
+    if b == Value.Undefined { return unsupported_operands(h, op, left, right, mut out) }
     if a is .Int(x) && b is .Int(y) {
         if op != "/" { return integer_op(op, x, y, mut out) }
         if y != 0 && !(x == std.i64.MIN && y == -1) && x % y == 0 { return .Int(x/y) }

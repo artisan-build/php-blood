@@ -11,7 +11,7 @@ priv fn request(lines: Vec<str>) needs { Allocator } {
     assert !result.data.is_empty() && result.errors.is_empty()
 }
 
-priv fn call_request(code: Vec<Instruction>) {
+priv fn call_request(code: Vec<Instruction>) needs { LibMath } {
     let h = fresh()
     let out = output(false)
     assert interpret(mut h, code, mut out)
@@ -22,7 +22,7 @@ priv fn call_request(code: Vec<Instruction>) {
 
 test "early returns release suspended frames and live iterators" {
     let code = compile_php("<?php function f(&$$a, $$n) { foreach ($$a as &$$x) { if (!$$n) return; $$x++; return f($$a, $$n-1); } } $$a = [1]; f($$a, 4); echo $$a[0];")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -33,7 +33,7 @@ test "early returns release suspended frames and live iterators" {
 
 test "variadic aliases and argument snapshots release their roots" {
     let code = compile_php("<?php class A { static function bump(int &...$$v) { ++$$v[1]; return func_get_args(); } } $$n = '4'; $$args = A::bump($$n, $$n); echo $$args[0];")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -44,7 +44,7 @@ test "variadic aliases and argument snapshots release their roots" {
 
 test "conditional declarations and extra arguments stay request local" {
     let code = compile_php("<?php function install() { function f($$x) { $$args = func_get_args(); return $$args[1][0]; } } if (!function_exists('f')) install(); echo f(1, [5]);")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -55,7 +55,7 @@ test "conditional declarations and extra arguments stay request local" {
 
 test "clones and self-referential objects release their request storage" {
     let code = compile_php("<?php class A { protected int $$x = 4; public $$self; function f() { return $$this->x; } } class B extends A { function f() { return parent::f()+1; } } $$a=new B; $$a->self=$$a; $$b=clone $$a; echo $$b->self->f();")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -66,7 +66,7 @@ test "clones and self-referential objects release their request storage" {
 
 test "trait aliases and cloned interface memberships release request storage" {
     let code = compile_php("<?php interface I { function f(): int; } trait T { private int $$x=5; function read(): int {return $$this->x;} } abstract class A implements I {} class C extends A { use T {read as f;} } $$a=new C; $$b=clone $$a; if ($$b instanceof I) echo $$b->f();")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -77,7 +77,7 @@ test "trait aliases and cloned interface memberships release request storage" {
 
 test "shutdown drains a cycle through a magic getter" {
     let code = compile_php("<?php class C { public $$self; function __get($$name){return 5;} function __destruct(){echo $$this->self->n;} } $$x=new C; $$x->self=$$x; unset($$x);")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -88,7 +88,7 @@ test "shutdown drains a cycle through a magic getter" {
 
 test "exception chains and handler frames die with the request" {
     let code = compile_php("<?php function f(){try{throw new Exception('a',5);}finally{throw new Error('b');}} try{f();}catch(Throwable $$e){echo $$e->getPrevious()->getCode();}")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -99,7 +99,7 @@ test "exception chains and handler frames die with the request" {
 
 test "escaping recursive closures and captured handlers release their roots" {
     let code = compile_php("<?php $$f=function($$n)use(&$$f){if($$n<1)return 0;return 1+$$f($$n-1);}; register_shutdown_function(fn()=>$$f(2));echo $$f(5);")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -110,7 +110,7 @@ test "escaping recursive closures and captured handlers release their roots" {
 
 test "constants drop recursive failures and release nested defaults" {
     let code = compile_php("<?php class C { const A=[[5]]; public $$x=self::A; } $$a=[new C]; $$a[]=&$$a; try{define('BAD',$$a);}catch(ValueError $$e){} define('GOOD',[(new C)->x]); echo GOOD[0][0][0];")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -121,7 +121,7 @@ test "constants drop recursive failures and release nested defaults" {
 
 test "object casts preserve shared cells across live iteration" {
     let code = compile_php("<?php $$n=3; $$o=(object)['n'=>&$$n]; foreach($$o as &$$v){ ++$$v; } unset($$v); $$a=(array)$$o; ++$$a['n']; echo $$n;")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -132,7 +132,7 @@ test "object casts preserve shared cells across live iteration" {
 
 test "unpacked arguments separate copies and release references" {
     let code = compile_php("<?php function bump(&$$x,&...$$tail){++$$x;++$$tail[0];} $$a=[1,2]; $$b=$$a; bump(...$$a); echo $$a[0]+$$a[1];")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -143,7 +143,7 @@ test "unpacked arguments separate copies and release references" {
 
 test "named variadics release references and skipped defaults" {
     let code = compile_php("<?php function f($$a=[1],$$b=2,&...$$tail){ ++$$tail['n']; echo $$a[0]+$$b+$$tail['n']; } $$n=1; f(n:$$n,b:2);")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -154,7 +154,7 @@ test "named variadics release references and skipped defaults" {
 
 test "cloned readonly slots and detached references release their objects" {
     let code = compile_php("<?php readonly class C{function __construct(public object $$v){}function __clone(){$$this->v=clone $$this->v;}}$$a=new C(new stdClass);$$r=&$$a->v;$$r->x=5;$$r=null;$$b=clone $$a;$$a->v->x=2;echo $$b->v->x;")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -165,7 +165,7 @@ test "cloned readonly slots and detached references release their objects" {
 
 test "case lists and static defaults share request-local enum objects" {
     let code = compile_php("<?php enum E:int{case A=5;case B=7;}function f(E $$x=E::A){static $$a=E::A;if($$a===$$x)echo $$x->value;}$$b=E::cases();unset($$b[0]);if(E::from(5)===E::cases()[0])f();")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -176,7 +176,7 @@ test "case lists and static defaults share request-local enum objects" {
 
 test "class constant errors release temporary arrays" {
     let code = compile_php("<?php class T{const int X=INPUT;const array Y=[[1],2];}define('INPUT',[1]);try{new T;}catch(TypeError $$e){$$a=T::Y;$$a[0][0]=4;echo $$a[0][0]+T::Y[0][0];}")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -187,7 +187,7 @@ test "class constant errors release temporary arrays" {
 
 test "throwing string conversion releases its destination" {
     let code = compile_php("<?php class S{function __toString(){throw new Exception;}} class T{public string $$x='5';} $$o=new T;try{$$o->x=new S;}catch(Exception $$e){echo $$o->x;}")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -198,7 +198,7 @@ test "throwing string conversion releases its destination" {
 
 test "cloned property sources detach independently" {
     let code = compile_php("<?php class Box{public ?int $$a;public ?string $$b;} $$o=new Box;$$r=null;$$o->a=&$$r;$$o->b=&$$r;$$p=clone $$o;unset($$o);try{$$r=1;}catch(TypeError $$e){unset($$p->b);}$$r='5';echo $$p->a;")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -209,7 +209,7 @@ test "cloned property sources detach independently" {
 
 test "hook frames release receivers after setter type failures" {
     let code = compile_php("<?php class A{public int $$x {set=> $$value+1;get=> $$this->x+1;}}$$a=new A;try{$$a->x=[];}catch(TypeError $$e){$$a->x=3;}echo $$a->x;")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -220,7 +220,7 @@ test "hook frames release receivers after setter type failures" {
 
 test "references outlive getter frames and object iteration" {
     let code = compile_php("<?php class A{private $$y=2;public $$x {&get=>$$this->y;}}$$a=new A;$$r=&$$a->x;foreach($$a as &$$v){$$v+=3;}unset($$a);echo $$r;")?
-    provide { Allocator } {
+    provide { Allocator, LibMath } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
