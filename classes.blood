@@ -63,15 +63,18 @@ priv fn field_slots(header: Vec<str>) -> Vec<u64> {
     slots
 }
 
+priv fn validate_setter(mut p: Parser, line: u64, name: str, typed: bool, access: str, setter: str) {
+    if setter.is_empty() { return }
+    if !typed { emit(mut p, line, ["declaration_error", "Property with asymmetric visibility $name must have type"]) }
+    if access != setter && (access == "private" || setter == "public") {
+        emit(mut p, line, ["declaration_error", "Visibility of property $name must not be weaker than set visibility"])
+    }
+}
+
 priv fn declare_field(mut p: Parser, start: u64, move field: Field, move initial: str, line: u64, is_final: bool) {
     let locked = field.locked || p.code[start].words[4] == "readonly"
-    if !field.setter.is_empty() {
-        let name = "${field.owner}::$$${field.name}"
-        if field.hint.is_empty() { emit(mut p, line, ["declaration_error", "Property with asymmetric visibility $name must have type"]) }
-        if field.access != field.setter && (field.access == "private" || field.setter == "public") {
-            emit(mut p, line, ["declaration_error", "Visibility of property $name must not be weaker than set visibility"])
-        }
-    } else if locked && field.access == "public" { field.setter = "protected" }
+    validate_setter(mut p, line, "${field.owner}::$$${field.name}", !field.hint.is_empty(), field.access, field.setter)
+    if field.setter.is_empty() && locked && field.access == "public" { field.setter = "protected" }
     if locked && (field.hint.is_empty() || !initial.is_empty()) {
         let reason = if field.hint.is_empty() { "must have type" } else { "cannot have default value" }
         emit(mut p, line, ["declaration_error", "Readonly property ${field.owner}::$$${field.name} $reason"])
@@ -287,8 +290,9 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             } else if hint.is_empty() { "n" } else { "" }
             hooked = accept(mut p, "{")
             if static_method && !locked && !readonly {
-                if !invalid_modifiers && (hooked || prototype || !mods.setter.is_empty() || is_final) { fail std.Malformed { at: member_line } }
-                emit(mut p, member_line, ["static_field", owner.clone(), move field, access.clone(), hint.clone(), move initial])
+                if !invalid_modifiers && (hooked || prototype || is_final) { fail std.Malformed { at: member_line } }
+                validate_setter(mut p, member_line, "$owner::$field", !hint.is_empty(), access, mods.setter)
+                emit(mut p, member_line, ["static_field", owner.clone(), move field, access.clone(), hint.clone(), move initial, mods.setter.clone()])
                 if !accept(mut p, ",") { break }
                 continue
             }

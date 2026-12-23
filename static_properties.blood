@@ -19,14 +19,54 @@ priv fn static_expression(mut p: Parser, line: u64, move prefix: str) -> str fai
     expect(mut p, "::")?
     let field = take_token(mut p)?
     let dst = temporary(mut p)
+    let path = path_tail(mut p, dst.clone())?
+    if path != dst {
+        // Resolve the static destination after evaluating the RHS. It can
+        // replace the array or produce output before a setter error.
+        if peek(p) == "=" && p.tokens[p.cursor+1].text != "&" {
+            p.cursor += 1
+            let rhs = assignment_expr(mut p)?
+            let result = temporary(mut p)
+            emit(mut p, line, ["copy", result.clone(), move rhs])
+            emit(mut p, line, ["static_access", move scope, move field, "nested", move dst])
+            emit(mut p, line, ["copy", move path, result.clone(), "expression"])
+            return result
+        }
+        let step = !prefix.is_empty() || peek(p) == "++" || peek(p) == "--"
+        let write = step || peek(p) == "=" || peek(p) == "??=" || compound_operator(peek(p))
+        let action = if write { "nested" } else if peek(p) == "??" { "quiet" } else { "read" }
+        emit(mut p, line, ["static_access", move scope, move field, move action, move dst])
+        if step {
+            let postfix = prefix.is_empty()
+            if postfix { prefix = take_token(mut p)? }
+            return increment(mut p, line, path, prefix, postfix)
+        }
+        if accept(mut p, "=") { return assign_path(mut p, line, move path)? }
+        if accept(mut p, "??=") { return coalesce_assign(mut p, line, move path)? }
+        if peek(p) == "??" { return quiet_read(mut p, line, move path) }
+        if compound_operator(peek(p)) {
+            let op = take_token(mut p)?
+            return compound_assignment(mut p, line, move path, op)?
+        }
+        return members(mut p, move path)?
+    }
     let assign = prefix.is_empty() && accept(mut p, "=")
+    if assign && accept(mut p, "&") {
+        let slot = temporary(mut p)
+        let src = reference_assignment(mut p, line, move slot, false)?
+        emit(mut p, line, ["static_access", move scope, move field, "bind", src.clone()])
+        // Replacing the old cell can invoke a destructor that writes the new one.
+        emit(mut p, line, ["copy", dst.clone(), move src])
+        return dst
+    }
     let coalesce = !assign && prefix.is_empty() && accept(mut p, "??=")
     let quiet = coalesce || peek(p) == "??"
     let compound = !assign && !coalesce && prefix.is_empty() && compound_operator(peek(p))
     let op = if compound { take_token(mut p)? } else { "" }
     let rhs = if compound { assignment_expr(mut p)? } else { "" }
     if !assign {
-        emit(mut p, line, ["static_access", scope.clone(), field.clone(), if quiet { "quiet" } else { "read" }, dst.clone()])
+        let update = compound || !prefix.is_empty() || peek(p) == "++" || peek(p) == "--"
+        emit(mut p, line, ["static_access", scope.clone(), field.clone(), if quiet { "quiet" } else if update { "update" } else { "read" }, dst.clone()])
     }
     let end = p.code.len()
     if coalesce { emit(mut p, line, ["not_null", dst.clone()]) }
@@ -100,23 +140,60 @@ priv fn static_property(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
         if !allowed {
             if !quiet { out.fatal = "Error: Cannot access $access property $name::${w[2]}"; return }
         } else {
-            // The declaring instruction owns storage, even on a late-bound read.
-            let c = named_static(h, at, at)
-            if c == 0 {
+            // Keep the declaration's type source alive independently of any
+            // one alias. The table is private and consumes no object handle.
+            let root = named_static(h, at, at)
+            if root == 0 {
                 let active: Vec<str> = []
                 let initial = if field[5].is_empty() { Value.Undefined } else { class_default(mut h, code, field[1], field[5], mut active, mut out) }
                 if !out.fatal.is_empty() { return }
-                c = create(mut h, move initial)
-                h.statics.push(StaticLocal { target: at, pc: at, cell: c })
+                let id = allocate(mut h)
+                let info = dynamic_field(field[2][1..].clone())
+                info.owner = field[1].clone()
+                info.hint = field[4].clone()
+                add_field(mut h, id, move info, move initial)
+                root = create(mut h, .Array(id))
+                h.statics.push(StaticLocal { target: at, pc: at, cell: root })
             }
-            if w[3] == "write" {
+            let .Array(table) = h.cells[root].value else { assert false; return }
+            let c = h.tables[table].entries[0].cell
+            let action = w[3]
+            let nested = action == "nested" || action == "remove"
+            let setter = field[6]
+            let writable = setter.is_empty() || setter == "public" || scope == field[1] || (setter == "protected" && (derives(code, scope, field[1]) || derives(code, field[1], scope)))
+            if action == "remove" && (h.cells[c].value == Value.Undefined || h.cells[c].value == Value.Null) {
+                write_slot(mut h, w[4], .Null, mut out)
+                return
+            }
+            if !writable && !quiet && action != "read" && !(nested && h.cells[c].value is .Object(_)) {
+                if action == "reference" && h.cells[c].value is .Object(_) {
+                    let copy = h.cells[c].value.clone()
+                    write_slot(mut h, w[4], move copy, mut out)
+                    return
+                }
+                let verb = if action == "write" { "modify" } else { "indirectly modify" }
+                let from = if scope.is_empty() { "global scope" } else { "scope $scope" }
+                out.fatal = "Error: Cannot $verb $setter(set) property ${field[1]}::${field[2]} from $from"
+                return
+            }
+            if nested || action == "reference" {
+                let .Some(slot) = destination(mut h, w[4], .Bind, mut out) else { return }
+                bind(mut h, slot, c)
+                return
+            }
+            if action == "bind" && h.cells[h.vars[variable(w[4])]].reference {
+                let src = h.vars[variable(w[4])]
+                bind_reference(mut h, .Item { table, index: 0 }, src, mut out)
+                return
+            }
+            if action == "write" || action == "bind" {
                 let raw = read_value(h, w[4], mut out)
                 let checked = declared_value(mut h, raw, field[4], h.strict, mut out)
                 if checked == Value.Undefined {
                     out.fatal = "TypeError: Cannot assign ${given_type(h, raw)} to property ${field[1]}::${field[2]} of type ${field[4]}"
                     return
                 }
-                assign(mut h, c, move checked)
+                store_cell(mut h, c, move checked, mut out)
             }
             value = h.cells[c].value.clone()
             if value == Value.Undefined && !quiet {

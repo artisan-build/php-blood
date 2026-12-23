@@ -101,13 +101,29 @@ priv fn stringify(mut p: Parser, line: u64, move path: str) -> str {
     dst
 }
 
+priv fn assign_path(mut p: Parser, line: u64, move path: str) -> str fails { std.Malformed } {
+    if path == "this" { fail std.Malformed { at: line } }
+    if accept(mut p, "&") { return reference_assignment(mut p, line, move path, true)? }
+    let rhs = assignment_expr(mut p)?
+    let result = temporary(mut p)
+    emit(mut p, line, ["copy", result.clone(), move rhs])
+    emit(mut p, line, ["copy", move path, result.clone(), "expression"])
+    result
+}
+
 priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { std.Malformed } {
     let action = if empty { "empty" } else { "isset" }
     if static_access(p) {
         let scope = static_scope(mut p, line)?
         expect(mut p, "::")?
         let field = take_token(mut p)?
-        emit(mut p, line, ["static_access", move scope, move field, move action, dst.clone()])
+        let root = temporary(mut p)
+        let path = path_tail(mut p, root.clone())?
+        if root == path { emit(mut p, line, ["static_access", move scope, move field, move action, dst.clone()]) }
+        else {
+            emit(mut p, line, ["static_access", move scope, move field, "quiet", move root])
+            test_path(mut p, line, dst, empty, move path)?
+        }
         return
     }
     if accept(mut p, "$$GLOBALS") {
@@ -123,6 +139,10 @@ priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { s
         return
     }
     let path = path_of(mut p)?
+    test_path(mut p, line, dst, empty, move path)?
+}
+
+priv fn test_path(mut p: Parser, line: u64, dst: str, empty: bool, move path: str) fails { std.Malformed } {
     // An undefined offset can throw via an error handler before offsetExists runs.
     if path.contains("/:") {
         let parts = path.split("/")
@@ -282,15 +302,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     if is_variable(p) {
         let name = peek(p).to_owned()
         let path = path_of(mut p)?
-        if accept(mut p, "=") {
-            if path == "this" { fail std.Malformed { at: line } }
-            if accept(mut p, "&") { return reference_assignment(mut p, line, move path, true)? }
-            let rhs = assignment_expr(mut p)?
-            let result = temporary(mut p)
-            emit(mut p, line, ["copy", result.clone(), move rhs])
-            emit(mut p, line, ["copy", move path, result.clone(), "expression"])
-            return result
-        }
+        if accept(mut p, "=") { return assign_path(mut p, line, move path)? }
         if compound_operator(peek(p)) {
             let op = take_token(mut p)?
             return compound_assignment(mut p, line, move path, op)?

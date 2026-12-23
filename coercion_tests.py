@@ -380,6 +380,9 @@ if __name__ == '__main__':
     for call in ['str_repeat(123,-1)', 'str_split("",0)', 'chunk_split("x",PHP_INT_MIN)',
                  'declare(strict_types=1); strrev(1)']:
         diagnostics(call, f'<?php {call};'.encode(), 255)
+    diagnostics('static value return preserves old aliases', b'''<?php
+        class A{public static $a=1;} function f(){return 9;}
+        $r=&A::$a; A::$a=&f(); var_dump($r,A::$a);''')
     diagnostics('a value return writes through an existing alias', b'''<?php
         function f(){echo 'called';return 42;}
         $a=[];$b=7;$c=&$b;var_dump($a[]=&$b,$b=&f(),$b,$c,$a);
