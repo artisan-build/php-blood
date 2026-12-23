@@ -292,7 +292,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         }
         expect(mut p, ")")?
         emit(mut p, line, move call)
-    } else if peek(p) == "define" || peek(p) == "range" || peek(p) == "str_repeat" {
+    } else if peek(p) == "define" || peek(p) == "range" || peek(p) == "str_repeat" || peek(p) == "array_fill" {
         let op = take_token(mut p)?
         expect(mut p, "(")?
         let first = expression(mut p)?
@@ -300,8 +300,17 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         emit(mut p, line, ["copy", saved.clone(), move first])
         expect(mut p, ",")?
         let last = expression(mut p)?
+        let call: Vec<str> = [op.clone(), dst.clone(), move saved]
+        if op == "array_fill" {
+            let count = temporary(mut p)
+            emit(mut p, line, ["copy", count.clone(), move last])
+            call.push(move count)
+            expect(mut p, ",")?
+            last = expression(mut p)?
+        }
+        call.push(move last)
         expect(mut p, ")")?
-        emit(mut p, line, [move op, dst.clone(), move saved, move last])
+        emit(mut p, line, move call)
     } else if peek(p) == "array_keys" || peek(p) == "array_values" || peek(p) == "array_reverse" {
         let op = take_token(mut p)?
         expect(mut p, "(")?

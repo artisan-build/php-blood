@@ -50,6 +50,14 @@ priv fn argument_cell(h: Heap, code: Vec<Instruction>, index: u64, j: u64) -> u6
     let header = code[frame.target].words
     if j >= (header.len()-4)/3 || header[5+3*j] == "..." {
         let words = code[frame.caller].words
+        let last = words[words.len()-1]
+        if last.starts_with("...") {
+            let offset = argument_offset(words)
+            let fixed = words.len()-offset-1
+            if j < fixed { return frame.vars[variable(words[offset+j])] }
+            let .Array(id) = h.cells[frame.vars[variable(last[3..])]].value else { assert false; return 0 }
+            return h.tables[id].entries[j-fixed].cell
+        }
         return frame.vars[variable(words[words.len()-frame.argc+j])]
     }
     if index+1 == h.frames.len() { h.vars[j] } else { h.frames[index+1].vars[j] }

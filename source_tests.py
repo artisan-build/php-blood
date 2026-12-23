@@ -128,6 +128,8 @@ try/try_finally_012 foreach/bug33171 foreach/bug37046 foreach/bug39825 foreach/b
 foreach/bug41929 foreach/foreach_005 foreach/foreach_006 foreach/foreach_007 foreach/foreach_008
 foreach/foreach_009 foreach/foreach_010 foreach/foreach_list_001 foreach/foreach_list_keyed
 foreach/foreach_unset_globals
+arg_unpack/by_ref arg_unpack/by_ref_separation arg_unpack/dynamic arg_unpack/invalid_type
+arg_unpack/many_args arg_unpack/method arg_unpack/new variadic/bug80049 closures/bug80929
 '''.split()
 
 
@@ -263,6 +265,7 @@ if __name__ == '__main__':
     group.add_argument('--survey-unpack', dest='survey', action='store_const', const='array_unpack')
     group.add_argument('--survey-pipe', dest='survey', action='store_const', const='pipe_operator')
     group.add_argument('--survey-foreach', dest='survey', action='store_const', const='foreach')
+    group.add_argument('--survey-args', dest='survey', action='store_const', const='arg_unpack')
     group.add_argument('--survey-constants', dest='survey', action='store_const', const='constants')
     group.add_argument('--survey-indirect', dest='survey', action='store_const', const='indirect_function_call')
     group.add_argument('--survey-variadic', dest='survey', action='store_const', const='variadic')
@@ -297,6 +300,23 @@ if __name__ == '__main__':
     check_switches()
     check_arguments()
     check_variadics()
+    compare_source('unpacked offsets are temporaries unless already aliased', b'''<?php
+        function bump(&$x){$x++;} $a=[[1]]; bump(...$a[0]); echo $a[0][0];
+        $b=$a[0]; bump(...$b); echo $b[0],$a[0][0]; $n=1; $c=[[&$n]]; bump(...$c[0]); echo $n;''', b'1212')
+    compare_source('capture each spread before evaluating the next', b'''<?php
+        function change(&$a){$a[0]=9;return [4];} function f($x,$y){echo $x,$y;}
+        $a=[1]; f(...$a,...change($a));echo $a[0];''', b'149')
+    compare_source('unpacked arguments survive nested inspection and traces', b'''<?php
+        function fail(){throw new Exception;}
+        function f($a,$b,...$rest){$a++;$rest[0]++;var_dump(func_get_args(),func_num_args(),func_get_arg(2));fail();}
+        try{f(1,...[8=>2,-2=>3],...[],...[4]);}catch(Exception $e){echo $e->getTraceAsString();}''')
+    compare_source('invalid spread skips later expressions', b'''<?php
+        function later(){echo 'bad';return [];} function f(...$a){echo 'bad';}
+        try{f(...true,...later());}catch(TypeError $e){echo $e->getMessage();}''')
+    compare_source('array_fill shares objects and separates arrays', b'''<?php
+        $a=array_fill(-2,3,[1]);$a[-1][0]=9;$a[]=2;var_dump($a,array_fill(7,0,null));
+        $b=array_fill(3,2,new stdClass);$b[3]->x=9;var_dump($b);
+        foreach([-1,2147483648,2] as $n){try{array_fill(PHP_INT_MAX,$n,0);}catch(Throwable $e){echo $e->getMessage();}}''')
     compare_source('foreach unsets a global without unsetting its alias or local', b'''<?php
         function remove(){ $x=3; foreach(['x','missing'] as $key) unset($GLOBALS[$key]); echo $x; }
         $x=7; $alias=&$x; remove(); var_dump(isset($x),$alias);''', b'3bool(false)\nint(7)\n')
