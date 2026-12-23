@@ -148,7 +148,24 @@ def number_literals():
         diagnostics(literal, f"<?php echo 'unreachable';\nvar_dump({literal});".encode(), 255)
 
 
+def powers():
+    values = ['PHP_INT_MIN', 'PHP_INT_MAX', '-3', '-2', '-1', '-0.0', '0', '1', '2', '3',
+              '41', '63', '64', 'false', 'true', 'null', '0.5', '1.75', "'2'", "'2x'",
+              "'abc'", '[]', 'new stdClass', 'INF', '-INF', 'NAN']
+    for expr in ['+$a', '-$a', '$a ** $b']:
+        inner = 'foreach ($values as $b)' if '$b' in expr else ''
+        compare_source(expr, f'''<?php $values=[{','.join(values)}];
+            foreach ($values as $a) {inner} {{
+                try {{ var_dump({expr}); }} catch (Throwable $e) {{ echo $e->getMessage(), PHP_EOL; }}
+            }}'''.encode())
+    diagnostics('power precedence and signed zero', b'''<?php
+        var_dump(-2**2,(-2)**2,2**3**2,2**-2**2,~2**3,(int)2.5**2,(-2)**63,-2**63);
+        var_dump(@0**-1,(-0.0)**-3,(-46)**45,(-46.0)**45,20047612231936.0**4);
+        $a=2; $b=&$a; var_dump($a**=3**2,$b);''')
+
+
 if __name__ == '__main__':
+    powers()
     number_literals()
     documents()
     quoted_strings()

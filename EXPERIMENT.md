@@ -323,6 +323,14 @@ PHP 8.5.7 accepts `"\u{D800}"` and emits `ED A0 80`, three bytes that cannot app
 
 `--survey-concat` matched four of 14 [Zend programs](https://github.com/php/php-src/tree/php-8.5.7/Zend/tests/concat), including doubling a string to 33,554,432 bytes. Two failed on unsupported syntax and one exceeded the two-second limit while growing a string in 2,000 small steps. Six needed other sections and one disagreed with the reference CLI. The doubling test says little about repeated small appends.
 
+## Parentheses change the type of −2⁶³
+
+`-2**63` computes a positive power first. It overflows a signed integer, so negation produces a float. `(-2)**63` stays in range all the way to `PHP_INT_MIN`. PHP 8.5.7 reports that these results are equal with `==` and different with `===`. Kin checks each integer multiplication for overflow and switches to floating point only when necessary.
+
+Unary signs also explain a surprising error: `-[]` reports `Unsupported operand types: array * int`. PHP treats the minus as multiplication by −1. The [arithmetic probes](coercion_tests.py) cover both signs over 26 values and all 676 ordered powers, including signed zero, numeric strings, arrays and objects.
+
+One of 960 generated powers disagreed in the last digit: `(-46)**45`. We isolated it to `20047612231936.0**4` after the integer calculation overflowed. Blood's `f64.pow` rounded up one representable step relative to the reference CLI. Calling the same system `pow` as PHP matched all 960. The [manifest](package.blood) grants access to just that symbol. Results on other math libraries may differ.
+
 ## Changing the base can move the answer by 1,024
 
 On the pinned 64-bit PHP 8.5.7 CLI these are two ways to write 2⁶³:
