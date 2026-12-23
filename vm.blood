@@ -673,7 +673,7 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
             let internal = match key {
                 "func_get_arg" | "func_get_args" | "func_num_args" | "chr" | "ord" | "bin2hex" | "str_increment" | "str_decrement" => true,
                 "iterator_count" | "iterator_to_array" | "function_exists" | "is_callable" | "strlen" | "strtolower" | "strtoupper" | "count" | "sizeof" | "call_user_func" |
-                "class_exists" | "enum_exists" | "interface_exists" | "trait_exists" | "var_dump" | "print_r" | "get_object_vars" | "get_mangled_object_vars" |
+                "class_exists" | "enum_exists" | "interface_exists" | "trait_exists" | "method_exists" | "property_exists" | "get_class_methods" | "var_dump" | "print_r" | "get_object_vars" | "get_mangled_object_vars" |
                 "gettype" | "pow" | "get_class" | "get_parent_class" | "get_called_class" | "spl_object_id" | "define" | "defined" | "constant" |
                 "compact" | "extract" | "range" | "array_fill" | "array_column" | "str_repeat" | "error_reporting" | "trigger_error" | "set_error_handler" | "set_exception_handler" |
                 "restore_error_handler" | "restore_exception_handler" | "register_shutdown_function" | "error_get_last" | "error_clear_last" => true,
@@ -750,6 +750,12 @@ priv fn execute_code(mut h: Heap, code: Vec<Instruction>, start: u64, mut out: O
         else if op == "try" { push_region(mut h, code, pc, out.suppression) }
         else if op == "symbol" { symbol_op(mut h, ins.words, ins.target, mut out) }
         else if op == "get_object_vars" || op == "get_mangled_object_vars" { next = object_vars(mut h, code, pc, mut out) }
+        else if op == "method_exists" || op == "property_exists" || op == "get_class_methods" {
+            let result = if op == "get_class_methods" { class_methods(mut h, code, ins.words, mut out) }
+                else { Value.Bool(member_exists(mut h, code, ins.words, mut out)) }
+            if !out.fatal.is_empty() { builtin_error(mut h, code, pc, op, 2, mut out) }
+            else { write_slot(mut h, ins.words[1], move result, mut out) }
+        }
         else if op == "compact" || op == "extract" {
             if op == "compact" { compact_call(mut h, ins, mut out) }
             else { extract_call(mut h, ins, mut out) }

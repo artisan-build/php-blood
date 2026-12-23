@@ -1,0 +1,148 @@
+namespace php_blood
+
+priv fn member_exists(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
+    let op = w[0]
+    if w.len() != 4 {
+        out.fatal = "ArgumentCountError: $op() expects exactly 2 arguments, ${w.len()-2} given"
+        return false
+    }
+    let subject = read_value(h, w[2], mut out)
+    let object = subject is .Object(_)
+    let owner = if subject is .Object(id) { h.tables[id].lineage[0].clone() }
+        else if subject is .Binary(_) { binary_text(subject) }
+        else {
+            out.fatal = "TypeError: $op(): Argument #1 ($$object_or_class) must be of type object|string, ${given_type(h, subject)} given"
+            return false
+        }
+    if owner.starts_with("\\") { owner = owner[1..].clone() }
+    let method = op == "method_exists"
+    let param = if method { "$$method" } else { "$$property" }
+    let raw = read_value(h, w[3], mut out)
+    let text = if raw == Value.Null && !h.strict {
+        diagnose(mut out, "Deprecated: $op(): Passing null to parameter #2 ($param) of type string is deprecated")
+        Value.Binary([])
+    } else { declared_value(mut h, raw, "string", h.strict, mut out) }
+    if text == Value.Undefined {
+        out.fatal = "TypeError: $op(): Argument #2 ($param) must be of type string, ${given_type(h, raw)} given"
+        return false
+    }
+    let name = binary_text(text)
+    if !method && subject is .Object(id) && h.tables[id].closure is .None {
+        for i in 0..h.tables[id].fields.len() {
+            let field = h.tables[id].fields[i]
+            if field.name != name || h.tables[id].entries[i].cell == 0 { continue }
+            if field.owner.is_empty() || field.owner == scope_of(h) { return true }
+        }
+    }
+    let first = class_at(code, owner)
+    for at in bases(code, owner) {
+        let header = code[at].words
+        if at != first && header[3] == "trait" { continue }
+        if !method {
+            for i in field_slots(header) {
+                if header[i] == name && (at == first || header[i+1] != "private") { return true }
+            }
+        }
+        for i in class_members(code, at, code[at].target) {
+            let entry = code[i].words
+            if method && (concrete(entry[0]) || entry[0] == "abstract_method" || entry[0] == "abstract_static") {
+                if std.text.eq_ignore_ascii_case(entry[1], "${header[1]}::$name") {
+                    return object || at == first || entry[2] != "private"
+                }
+            } else if !method && entry[0] == "static_field" && entry[2] == "$$$name" {
+                return at == first || entry[3] != "private"
+            }
+        }
+        if header[3] == "enum" {
+            let backed = !code[at+1].words[2].is_empty()
+            if !method { return name == "name" || (backed && name == "value") }
+            let lower = std.text.ascii_lower_str(name)
+            if lower == "cases" || (backed && (lower == "from" || lower == "tryfrom")) { return true }
+        }
+    }
+    let lower = std.text.ascii_lower_str(name)
+    let base = owner.clone()
+    for _ in code {
+        if base.is_empty() || class_at(code, base) == code.len() { break }
+        base = parent_name(code, base)
+    }
+    if method {
+        if std.text.eq_ignore_ascii_case(base, "Closure") && (lower == "__invoke" || lower == "__construct") { return true }
+        for candidate in internal_methods(base) {
+            if std.text.eq_ignore_ascii_case(candidate, name) { return true }
+        }
+        return false
+    }
+    let builtin = exception_type(base)
+    if builtin.is_empty() { return false }
+    name == "message" || name == "code" || name == "file" || name == "line" || (name == "severity" && builtin == "ErrorException") ||
+        ((name == "trace" || name == "previous" || name == "string") && (builtin == "Error" || builtin == "Exception") && first == code.len())
+}
+
+priv fn class_methods(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> Value {
+    if w.len() != 3 {
+        out.fatal = "ArgumentCountError: get_class_methods() expects exactly 1 argument, ${w.len()-2} given"
+        return .Null
+    }
+    let subject = read_value(h, w[2], mut out)
+    let owner = if subject is .Object(id) { h.tables[id].lineage[0].clone() } else { binary_text(subject) }
+    if owner.starts_with("\\") { owner = owner[1..].clone() }
+    let scope = scope_of(h)
+    let methods: Vec<str> = []
+    let seen: Vec<str> = []
+    let first = class_at(code, owner)
+    let internal = owner.clone()
+    for at in bases(code, owner) {
+        let header = code[at].words
+        if at != first && header[3] == "trait" { continue }
+        if header[3] != "interface" { internal = header[2].clone() }
+        for i in class_members(code, at, code[at].target) {
+            let entry = code[i].words
+            if !concrete(entry[0]) && entry[0] != "abstract_method" && entry[0] != "abstract_static" { continue }
+            let name = entry[1].split("::")[1].clone()
+            let key = std.text.ascii_lower_str(name)
+            if seen.contains(key) { continue }
+            seen.push(move key)
+            if entry[2] == "private" && scope != header[1] { continue }
+            if entry[2] == "protected" && !derives(code, scope, header[1]) && !derives(code, header[1], scope) { continue }
+            methods.push(move name)
+        }
+        if header[3] == "enum" {
+            methods.push("cases")
+            if !code[at+1].words[2].is_empty() { methods.push("from"); methods.push("tryFrom") }
+        }
+    }
+    let inherited = internal_methods(internal)
+    if first == code.len() && inherited.is_empty() && !std.text.eq_ignore_ascii_case(owner, "stdClass") && !std.text.eq_ignore_ascii_case(owner, "Traversable") {
+        out.fatal = "TypeError: get_class_methods(): Argument #1 ($$object_or_class) must be an object or a valid class name, ${given_type(h, subject)} given"
+        return .Null
+    }
+    for name in inherited {
+        if !seen.contains(std.text.ascii_lower_str(name)) { methods.push(name.clone()) }
+    }
+    let dst = allocate(mut h)
+    for name in methods {
+        let c = create(mut h, .Binary(std.bytes.of_str(name)))
+        append_dense(mut h, dst, c)
+    }
+    .Array(dst)
+}
+
+priv fn internal_methods(owner: str) -> Vec<str> {
+    if collection_interface(owner) { return collection_methods(owner) }
+    match std.text.ascii_lower_str(owner) {
+        "unitenum" => ["cases"], "backedenum" => ["from", "tryFrom", "cases"], "stringable" => ["__toString"],
+        "throwable" => ["getMessage", "getCode", "getFile", "getLine", "getTrace", "getPrevious", "getTraceAsString", "__toString"],
+        "closure" => ["bind", "bindTo", "call", "fromCallable", "getCurrent"],
+        "generator" => ["rewind", "valid", "current", "key", "next", "send", "throw", "getReturn", "__debugInfo"],
+        "arrayiterator" => ["__construct", "offsetExists", "offsetGet", "offsetSet", "offsetUnset", "append", "getArrayCopy", "count", "getFlags", "setFlags", "asort", "ksort", "uasort", "uksort", "natsort", "natcasesort", "unserialize", "serialize", "__serialize", "__unserialize", "rewind", "current", "key", "next", "valid", "seek", "__debugInfo"],
+        _ => {
+            let builtin = exception_type(owner)
+            if builtin.is_empty() { return [] }
+            let methods: Vec<str> = ["__construct"]
+            if builtin == "ErrorException" { methods.push("getSeverity") }
+            for name in ["__wakeup", "getMessage", "getCode", "getFile", "getLine", "getTrace", "getPrevious", "getTraceAsString", "__toString"] { methods.push(name.clone()) }
+            methods
+        },
+    }
+}

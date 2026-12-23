@@ -59,7 +59,7 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 930 chosen Zend regressions, 84 standard extension tests (75 array, seven string, two object) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
+[Separate source tests](source_tests.py) run the untouched `--FILE--` sections of 943 chosen Zend regressions, 85 standard extension tests (75 array, seven string, three object) and three SPL tests and check both interpreters against literal `--EXPECT--` bytes.
 They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls. This is not a general PHPT runner.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
@@ -233,6 +233,8 @@ Reference getters (`&get`) can expose a backing slot or a separate private prope
 The [class parser](classes.blood) accepts named classes, single inheritance, scalar and array constants, instance properties with defaults, promoted constructor parameters and methods. [Method lookup](dispatch.blood) distinguishes public, protected and private access, instance and static calls, `self`, `parent` and `static`. The [object runtime](objects.blood) supports `stdClass`, `instanceof`, class and interface type hints, `clone`, `__clone`, `get_class`, `get_parent_class`, `is_object` and `spl_object_id`.
 
 [Contracts](contracts.blood) cover multiple inherited interfaces, abstract methods, final classes and selected parameter and return type rules. [Trait composition](traits.blood) supports nested uses, aliases, visibility changes, `insteadof`, instance properties and scalar constants. Declare traits before using them. Validation remains incomplete for conflicts, overrides, variance and references to typed properties. Most built-in interfaces, autoloading and final methods remain unsupported.
+
+[Member inspection](member_exists.blood) distinguishes class names from objects in `method_exists`, checks declared and dynamic properties without running getters in `property_exists`, and filters `get_class_methods` by caller scope. Internal class metadata is partial. Kin doesn't autoload unknown names.
 
 [Static properties](static_properties.blood) share storage by declaration. Kin resolves `self`, `parent`, `static`, class strings and objects, including typed writes, quiet reads and increments. A subclass that uses the same trait again gets separate static properties. Static references, nested writes and full validation of defaults and redeclarations remain outside this slice.
 

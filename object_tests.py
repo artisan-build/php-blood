@@ -678,6 +678,18 @@ if __name__ == '__main__':
         var_dump($a==$b, $b===$a); $b->n=7; var_dump($a<=>$b,$b<=>$a);
         var_dump([$a]); var_dump($a<=>$b,$b<=>$a);
         unset($a->a); $a->a=5; unset($b); $c=new A; var_dump(spl_object_id($c),$a);''')
+    compare_source('inherited private methods depend on the subject and scope', b'''<?php
+        class A {private function f(){} protected function g(){} function h(){var_dump(get_class_methods($this));}}
+        class B extends A {function i(){}} $b=new B;
+        var_dump(method_exists(B::class,'f'),method_exists($b,'F'),get_class_methods($b)); $b->h();''')
+    compare_source('declared and dynamic property existence without reading getters', b'''<?php
+        class A {public int $x; public int $v {get{echo 'read';return 1;}} public static $s;}
+        $a=new A; unset($a->x); $b=new stdClass; $b->x=null;
+        var_dump(property_exists($a,'x'),property_exists($a,'v'),property_exists('A','s'),property_exists($b,'x'));
+        unset($b->x); var_dump(property_exists($b,'x'));''')
+    compare_source('synthetic methods and visible methods', b'''<?php
+        enum E:int {case A=1; function g(){}} $f=fn()=>0;
+        var_dump(get_class_methods(E::class),method_exists($f,'__construct'),method_exists('Closure','__invoke'),get_class_methods($f));''')
     compare_source('reusing a trait splits a shared static', b'''<?php
         trait T {public static $n=1;} class A {use T;}
         class B extends A {use T;} class C extends A {}
@@ -700,6 +712,9 @@ if __name__ == '__main__':
     diagnostics('dynamic properties and numeric conversion', b'''<?php
         class A {} $a=new A; $a->x=1; var_dump($a->y, (int)$a, (float)$a, $a==1, $a<=>2);''')
     for name, body in {
+        'unknown class methods': 'get_class_methods("missing");',
+        'invalid method subject': 'method_exists(1,"x");',
+        'invalid property name': 'property_exists("a", []);',
         'static trait conflict': 'trait A{public static $n=1;}trait B{public static $n=2;}class C{use A,B;}',
         'static visibility': 'class A {private static $n;} class B extends A {} echo B::$n;',
         'static unset': 'class A {public static $n;} unset(A::$n);',
