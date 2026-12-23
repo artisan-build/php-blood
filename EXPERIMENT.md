@@ -525,3 +525,15 @@ var_dump($a->getArrayCopy());
 PHP leaves **1 => 2 and 3 => 4**. Deleting the current item moves the iterator to the next live entry, then `foreach` advances it again. Kin initially emptied the container. The [upstream example](https://github.com/php/php-src/blob/php-8.5.7/ext/spl/tests/ArrayObject/array_015.phpt) also deletes the *next* key first, so a fix that blindly skips every other element fails.
 
 `ArrayObject::getIterator()` keeps a live view. Swap in a new array with `exchangeArray()` and the iterator reads from the replacement at its existing position. Clone the `ArrayObject` instead and its storage separates, except for elements still held by reference.
+
+## An alias changes which arguments PHP accepts
+
+```php
+$f = 'implode';
+var_dump(join([1, 2], null));           // string(2) "12"
+var_dump($f([1, 2], null));             // string(2) "12"
+var_dump(implode([1, 2], array: null)); // string(2) "12"
+var_dump(implode([1, 2], null));        // TypeError
+```
+
+[PHP 8.5.7's ordinary implementation](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/string.c#L1042-L1119) treats a null second argument like an omitted array. The direct two-argument shortcut checks for a string separator first. The difference even reaches stack traces: `join(1)` shows `join('1')` after coercion, while `implode(1)` shows the original integer. Kin converts a private argument list so the trace reflects the call without rewriting the caller's variables.

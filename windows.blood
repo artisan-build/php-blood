@@ -1,18 +1,20 @@
 namespace php_blood
 
 priv fn window_builtin(op: str) -> bool {
-    array_set(op) || byte_search(op) || op == "substr" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
+    array_set(op) || byte_search(op) || op == "implode" || op == "join" || op == "explode" || op == "substr" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
 }
 
 priv fn window_required(op: str) -> u64 {
     if op == "array_merge" { return 0 }
-    if array_set(op) || op == "array_keys" || op == "array_values" || op == "array_reverse" { 1 } else { 2 }
+    if array_set(op) || op == "implode" || op == "join" || op == "array_keys" || op == "array_values" || op == "array_reverse" { 1 } else { 2 }
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
     if op == "array_merge" { return ["arrays"] }
     if array_set(op) { return ["array", "arrays"] }
     match op {
+        "implode" | "join" => ["separator", "array"],
+        "explode" => ["separator", "string", "limit"],
         "str_contains" | "str_starts_with" | "str_ends_with" => ["haystack", "needle"],
         "strstr" | "stristr" | "strchr" | "strrchr" => ["haystack", "needle", "before_needle"],
         "strpos" | "stripos" | "strrpos" | "strripos" => ["haystack", "needle", "offset"],
@@ -38,38 +40,44 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
     for i in base..w.len() {
         inputs.push(if w[i].is_empty() { Value.Undefined } else { read_value(h, w[i], mut out) })
     }
-    let result = window_result(mut h, op, inputs, mut out)
-    if !out.fatal.is_empty() { builtin_error(mut h, code, pc, op, base, mut out) }
-    else { write_slot(mut h, dst, move result, mut out) }
+    let result = window_result(mut h, op, mut inputs, w[0] == "implode", mut out)
+    if out.fatal.is_empty() { write_slot(mut h, dst, move result, mut out); return }
+    // Ordinary internal calls expose the already converted arguments in traces.
+    let trace = std.bytes.Bytes.new()
+    for i in 0..inputs.len() {
+        if i > 0 { trace.push_str(", ") }
+        trace.push_str(trace_value(h, if inputs[i] == Value.Undefined { Value.Null } else { inputs[i].clone() }))
+    }
+    builtin_frame(mut h, code, op, trace.to_str() ?? "", mut out)
 }
 
-priv fn window_result(mut h: Heap, op: str, inputs: Vec<Value>, mut out: Output) -> Value {
-    if array_set(op) { return array_set_result(mut h, op, inputs, mut out) }
+priv fn window_result(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, mut out: Output) -> Value {
+    if array_set(op) { return array_set_result(mut h, op, args, mut out) }
     let labels = window_labels(op)
     let slice = op == "array_slice" || op == "substr"
     let chunk = op == "array_chunk"
     let required = window_required(op)
-    let argc = inputs.len()
+    let argc = args.len()
     if argc < required || argc > labels.len() {
         let expected = if labels.len() == 1 { "exactly 1 argument" } else if labels.len() == required { "exactly 2 arguments" } else if argc > labels.len() { "at most ${labels.len()} arguments" }
             else if required == 1 { "at least 1 argument" } else { "at least 2 arguments" }
         out.fatal = "ArgumentCountError: $op() expects $expected, $argc given"
         return .Null
     }
-    let args: Vec<Value> = []
+    if op == "implode" || op == "join" { return implode_bytes(mut h, op, mut args, direct, mut out) }
     for i in 0..argc {
         let label = labels[i]
         let parameter = "#${i+1} ($$$label)"
-        if inputs[i] == Value.Undefined {
-            if op == "substr_count" && i == 2 { args.push(.Int(0)); continue }
-            if slice && i == 2 { args.push(.Null); continue }
+        if args[i] == Value.Undefined {
+            if op == "substr_count" && i == 2 { args[i] = .Int(0); continue }
+            if slice && i == 2 { args[i] = .Null; continue }
             let reason = if label == "filter_value" { "must be passed explicitly, because the default value is not known" } else { "not passed" }
             out.fatal = "ArgumentCountError: $op(): Argument $parameter $reason"
             return .Null
         }
-        let raw = inputs[i]
+        let raw = args[i]
         let hint = match label {
-            "array" => "array", "string" | "haystack" | "needle" => "string", "filter_value" => "mixed", "offset" => "int",
+            "array" => "array", "string" | "separator" | "haystack" | "needle" => "string", "filter_value" => "mixed", "offset" | "limit" => "int",
             "length" => if chunk { "int" } else { "?int" }, _ => "bool",
         }
         let value = if raw == Value.Null && !h.strict && (hint == "int" || hint == "bool" || hint == "string") {
@@ -80,9 +88,10 @@ priv fn window_result(mut h: Heap, op: str, inputs: Vec<Value>, mut out: Output)
             out.fatal = "TypeError: $op(): Argument $parameter must be of type $hint, ${given_type(h, raw)} given"
             return .Null
         }
-        args.push(move value)
+        args[i] = move value
     }
     if byte_search(op) { return search_bytes(op, args, mut out) }
+    if op == "explode" { return explode_bytes(mut h, args, mut out) }
     let size = match args[0] {
         .Array(id) => live_count(h.tables[id]),
         .Binary(bytes) => bytes.len().to_i64(),

@@ -574,6 +574,8 @@ if __name__ == '__main__':
         strings/strrpos strings/strrpos_negative_offset strings/strrpos_offset strings/strrpos_variation14
         strings/substr_count_basic strings/stristr2 strings/stristr_basic strings/strrchr strings/strstr2 strings/strstr_variation1
         strings/substr_int_min
+        strings/explode_variation4 strings/explode_variation5 strings/explode_variation6
+        strings/implode_error strings/join_basic strings/join_error
         strings/bin2hex strings/bin2hex_basic strings/str_increment_basic strings/str_increment_errors
         strings/str_decrement_basic strings/str_decrement_errors strings/str_decrement_underflow
         array/array_first_last_errors array/current_basic array/current_variation3 array/current_variation4

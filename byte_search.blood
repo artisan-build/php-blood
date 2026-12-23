@@ -23,6 +23,19 @@ priv fn match_part(text: Vec<u8>, at: u64, before: bool) -> Value {
     if before { byte_window(text, 0, at) } else { byte_window(text, at, text.len()) }
 }
 
+// Prefix lengths keep repeated partial matches linear even for binary input.
+priv fn byte_prefix(pattern: Vec<u8>, fold: bool) -> Vec<u64> {
+    let prefix: Vec<u64> = [0]
+    let matched: u64 = 0
+    for i in 1..pattern.len() {
+        let b = search_byte(pattern[i], fold)
+        while matched > 0 && b != search_byte(pattern[matched], fold) { matched = prefix[matched-1] }
+        if b == search_byte(pattern[matched], fold) { matched += 1 }
+        prefix.push(matched)
+    }
+    prefix
+}
+
 priv fn search_bytes(op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(text) = args[0] else { assert false; return .Null }
     let .Binary(pattern) = args[1] else { assert false; return .Null }
@@ -81,16 +94,8 @@ priv fn search_bytes(op: str, args: Vec<Value>, mut out: Output) -> Value {
     if op == "strripos" && pattern.len() == 1 && pattern[0] >= 128 { return .Bool(false) }
     let result = if count { Value.Int(0) } else { Value.Bool(false) }
     if pattern.len() > (stop-start).to_u64() { return result }
-    // Prefix lengths keep repeated partial matches linear even for binary input.
-    let prefix: Vec<u64> = [0]
+    let prefix = byte_prefix(pattern, fold)
     let matched: u64 = 0
-    for i in 1..pattern.len() {
-        let b = search_byte(pattern[i], fold)
-        while matched > 0 && b != search_byte(pattern[matched], fold) { matched = prefix[matched-1] }
-        if b == search_byte(pattern[matched], fold) { matched += 1 }
-        prefix.push(matched)
-    }
-    matched = 0
     let hits: i64 = 0
     for i in start.to_u64()..stop.to_u64() {
         let b = search_byte(text[i], fold)
