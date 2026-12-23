@@ -113,6 +113,9 @@ generators/bug74157 generators/bug74840 generators/bug76946 generators/clone gen
 generators/errors/count_error generators/errors/resume_running_generator_error_002 generators/fibonacci
 generators/finally/finally_ran_on_close generators/finally/return_return generators/finally/return_yield generators/finally/yield_return
 weakrefs/weakrefs_debug_dump
+gc/bug78999 gc/gc_042 weakrefs/weakmap_weakness
+weakrefs/gh10043-006 weakrefs/gh10043-009 weakrefs/gh10043-010 weakrefs/gh10043-011
+weakrefs/gh10043-012 weakrefs/gh10043-014 weakrefs/gh10043-015 weakrefs/gh10043-016
 weakrefs/weakmap_basic_map_behavior weakrefs/weakmap_multiple_weakrefs weakrefs/weakmap_nested weakrefs/weakmap_object_reference
 generators/func_get_args generators/gc_order generators/generator_closure generators/generator_closure_unused
 generators/generator_closure_with_this generators/generator_method generators/generator_return_return_type

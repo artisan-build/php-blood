@@ -1,0 +1,69 @@
+namespace php_blood
+
+priv fn mark_cell(h: Heap, cell: u64, mut live: Vec<bool>, mut queue: Vec<u64>) {
+    let id = match h.cells[cell].value { .Array(a) => a, .Object(o) => o, _ => return }
+    if !live[id] {
+        live[id] = true
+        queue.push(id)
+    }
+}
+
+// Subtract table edges. Any remaining owner is a root such as a local,
+// a suspended frame, a static variable or a pending exception.
+priv fn reachable_tables(h: Heap) -> Vec<bool> {
+    let roots: Vec<u64> = []
+    let live: Vec<bool> = []
+    let queue: Vec<u64> = []
+    for c in h.cells { roots.push(c.owners) }
+    for t in h.tables {
+        live.push(false)
+        for e in t.entries { if e.cell != 0 { roots[e.cell] -= 1 } }
+    }
+    for i in 1..roots.len() { if roots[i] != 0 { mark_cell(h, i, mut live, mut queue) } }
+    // A weak entry is strong only once both the map and key are reachable.
+    // Follow whichever edge arrives second, even across chains of maps.
+    while !queue.is_empty() {
+        let id = queue.pop() ?? std.u64.MAX
+        for e in h.tables[id].entries {
+            if e.key is .Object(key) && !live[key] { continue }
+            mark_cell(h, e.cell, mut live, mut queue)
+        }
+        for src in h.tables[id].weak_maps {
+            if !live[src] { continue }
+            let pos = position(h.tables[src], .Object(id))
+            if pos < h.tables[src].entries.len() { mark_cell(h, h.tables[src].entries[pos].cell, mut live, mut queue) }
+        }
+    }
+    live
+}
+
+priv fn collect_cycles(mut h: Heap) -> Option<i64> {
+    let live = reachable_tables(h)
+    let dead: Vec<u64> = []
+    let pending = h.pending.len()
+    let count: i64 = 0
+    for id in 0..live.len() {
+        if live[id] || h.tables[id].owners == 0 { continue }
+        dead.push(id)
+        count += 1
+        if h.tables[id].handle != 0 && h.tables[id].lineage[0] == "WeakMap" { count -= 1 }
+        if needs_cleanup(h, id) && !h.tables[id].finalized {
+            let root = create(mut h, .Object(id))
+            h.pending.push(root)
+        }
+    }
+    // The VM drains destructors before retrying. A destructor can publish
+    // any part of the graph, so the next pass must start from fresh roots.
+    if h.pending.len() != pending { return .None }
+    // Pin the entire component while severing edges. Releasing one table
+    // must not recursively free another whose fields are still being read.
+    for id in dead { h.tables[id].owners += 1 }
+    for id in dead { if !h.tables[id].weak_maps.is_empty() { expire_key(mut h, id) } }
+    for id in dead {
+        for i in 0..h.tables[id].entries.len() {
+            if h.tables[id].entries[i].cell != 0 { bind(mut h, .Item { table: id, index: i }, 0) }
+        }
+    }
+    for id in dead { release_table(mut h, id) }
+    .Some(count)
+}
