@@ -152,6 +152,17 @@ test "named variadics release references and skipped defaults" {
     }
 }
 
+test "cloned readonly slots and detached references release their objects" {
+    let code = compile_php("<?php readonly class C{function __construct(public object $$v){}function __clone(){$$this->v=clone $$this->v;}}$$a=new C(new stdClass);$$r=&$$a->v;$$r->x=5;$$r=null;$$b=clone $$a;$$a->v->x=2;echo $$b->v->x;")?
+    provide { Allocator } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "case lists and static defaults share request-local enum objects" {
     let code = compile_php("<?php enum E:int{case A=5;case B=7;}function f(E $$x=E::A){static $$a=E::A;if($$a===$$x)echo $$x->value;}$$b=E::cases();unset($$b[0]);if(E::from(5)===E::cases()[0])f();")?
     provide { Allocator } {

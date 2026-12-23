@@ -167,12 +167,17 @@ priv fn contract_error(code: Vec<Instruction>, spec: Vec<str>, impl: Vec<str>, o
 }
 
 priv fn property_contract(code: Vec<Instruction>, child: Vec<str>, parent: Vec<str>) -> str {
-    for a in 0..(child.len()-4)/4 {
-        let i = 4+4*a
-        for b in 0..(parent.len()-4)/4 {
-            let j = 4+4*b
+    for a in 1..child.len()/5 {
+        let i = 5*a
+        for b in 1..parent.len()/5 {
+            let j = 5*b
             if parent[j+1] == "private" || child[i] != parent[j] { continue }
             let name = "${child[1]}::$$${child[i]}"
+            if parent[j+4] != child[i+4] {
+                let before = if parent[j+4].is_empty() { "non-readonly" } else { "readonly" }
+                let after = if child[i+4].is_empty() { "non-readonly" } else { "readonly" }
+                return "Cannot redeclare $before property ${parent[1]}::$$${parent[j]} as $after $name"
+            }
             if child[i+1] != parent[j+1] && (parent[j+1] == "public" || child[i+1] == "private") {
                 let suffix = if parent[j+1] == "protected" { " or weaker" } else { "" }
                 return "Access level to $name must be ${parent[j+1]} (as in class ${parent[1]})$suffix"
@@ -213,6 +218,11 @@ priv fn validate_class(code: Vec<Instruction>, at: u64, mut out: Output) {
         let other = code[base].words[3]
         if i == at && other == "final" { out.fatal = "Fatal error: Class $owner cannot extend final class ${w[2]}"; return }
         if i == at && (other == "trait" || other == "interface" || other == "enum") { out.fatal = "Fatal error: Class $owner cannot extend $other ${w[2]}"; return }
+        if i == at && w[4] != code[base].words[4] {
+            out.fatal = if w[4].is_empty() { "Fatal error: Non-readonly class $owner cannot extend readonly class ${w[2]}" }
+                else { "Fatal error: Readonly class $owner cannot extend non-readonly class ${w[2]}" }
+            return
+        }
         if w[0] == "implements" && other != "interface" { out.fatal = "Fatal error: $owner cannot implement ${w[2]} - it is not an interface"; return }
         if w[0] == "use" && base >= at { out.unsupported = true; return }
     }

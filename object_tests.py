@@ -55,6 +55,33 @@ def typed_references():
         try{$r=&$o->y;}catch(Error $e){echo $e->getMessage();}var_dump($o);''')
 
 
+def readonly():
+    compare_source('readonly object references detach on replacement', b'''<?php
+        class Box{function __construct(public readonly object $value){}}
+        function change(&$v){$v->n++;$v=new stdClass;}
+        $b=new Box(new stdClass);$r=&$b->value;$r->n=4;$r=new stdClass;
+        change($b->value);var_dump($b->value->n,$r===$b->value);''', b'int(5)\nbool(false)\n')
+    compare_source('only a successful clone write consumes the allowance', b'''<?php
+        final readonly class C{function __construct(public int $x){}
+            function set($v){$this->x=$v;}
+            function __clone(){try{$this->set('bad');}catch(TypeError $e){echo $e->getMessage();}
+                $this->set(2);try{$this->set(3);}catch(Error $e){echo $e->getMessage();}}}
+        $a=new C(1);$b=clone $a;try{$a->__clone();}catch(Error $e){echo $e->getMessage();}
+        var_dump($a->x,$b->x);''')
+    compare_source('readonly initialization uses protected setter scope', b'''<?php
+        class Base{public readonly int $x;}class Child extends Base{function init(){$this->x=3;}}
+        $o=new Child;try{$o->x=2;}catch(Error $e){echo $e->getMessage();}
+        $o->init();try{$o->init();}catch(Error $e){echo $e->getMessage();}var_dump($o->x);''')
+    for body in ['class A{public readonly $x;}', 'class A{public readonly int $x=1;}',
+                 'class A{readonly readonly int $x;}', 'class A{readonly function f(){}}',
+                 'class A{readonly const X=1;}', 'class A{public readonly static int $x;}',
+                 'class A{public readonly int $x;}class B extends A{public int $x;}',
+                 'class A{public int $x;}class B extends A{public readonly int $x;}',
+                 'readonly class A{}class B extends A{}', 'class A{}readonly class B extends A{}',
+                 'trait T{public int $x;}readonly class A{use T;}']:
+        diagnostics(body, ('<?php ' + body).encode(), 255)
+
+
 def enums():
     for strict, (kind, value), method, arg in product(
             [0, 1], [('int', '1'), ('string', "'1'")], ['from', 'tryFrom'],
@@ -330,6 +357,7 @@ if __name__ == '__main__':
     typed_references()
     class_constants()
     enums()
+    readonly()
     intersections()
     composition()
     dispatch()

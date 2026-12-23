@@ -185,6 +185,17 @@ enum/no-write-properties-cache-slot enum/no-write-properties-through-references
 enum/no-write-properties enum/print_r enum/static-methods enum/traits-constants
 enum/traits-no-cases-method enum/traits enum/unit-cases enum/var_dump-nested
 enum/var_dump-reference
+traits/bug70958 type_declarations/typed_class_constants_inheritance_success4
+type_declarations/typed_class_constants_inheritance_success5
+type_declarations/typed_class_constants_type_error11 type_declarations/typed_class_constants_type_success3
+readonly_props/array_append_initialization readonly_props/by_ref_foreach readonly_props/gh7942
+readonly_props/magic_get_set readonly_props/promotion readonly_props/readonly_assign_no_sideeffect
+readonly_props/readonly_clone_error2 readonly_props/readonly_clone_error3 readonly_props/readonly_clone_error4
+readonly_props/readonly_clone_error5 readonly_props/readonly_clone_error7 readonly_props/readonly_modification
+readonly_props/readonly_trait_match readonly_props/unset readonly_props/variation readonly_props/variation_nested
+readonly_props/visibility_change readonly_classes/gh10377 readonly_classes/gh9285_success
+readonly_classes/readonly_class_dynamic_property readonly_classes/readonly_class_inheritance_success
+readonly_classes/readonly_class_property1 readonly_classes/readonly_class_property2
 '''.split()
 
 
@@ -345,6 +356,8 @@ if __name__ == '__main__':
     group.add_argument('--survey-nullable', dest='survey', action='store_const', const='nullable_types')
     group.add_argument('--survey-constants', dest='survey', action='store_const', const='constants')
     group.add_argument('--survey-enums', dest='survey', action='store_const', const='enum')
+    group.add_argument('--survey-readonly', dest='survey', action='store_const', const='readonly_props')
+    group.add_argument('--survey-readonly-classes', dest='survey', action='store_const', const='readonly_classes')
     group.add_argument('--survey-indirect', dest='survey', action='store_const', const='indirect_function_call')
     group.add_argument('--survey-variadic', dest='survey', action='store_const', const='variadic')
     group.add_argument('--survey-unions', dest='survey', action='store_const', const='type_declarations/union_types')
