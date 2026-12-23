@@ -176,6 +176,15 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    diagnostics('array arithmetic with mixed values', ('''<?php
+        foreach (['''+','.join(VALUES)+''',new stdClass] as $v) {
+            var_dump(array_sum([3,$v]), array_product([3,$v]),array_product([2.5,$v]));
+        }''').encode())
+    compare_source('totals as callbacks, named calls and overflow', b'''<?php
+        $f=array_product(...);$a=[PHP_INT_MAX,2,-3];
+        var_dump(array_sum(array:$a),$f($a),array_map('array_sum',[[1,2],[],[4.5]]));''')
+    for body in ['array_sum();','array_product(null);','array_sum([],[]);','$f=array_sum(...);$f(false);']:
+        diagnostics(body, ('<?php '+body).encode(), 255)
     diagnostics('cycle warning per path', b'<?php $a=[1];$a[]=&$a;var_dump(sizeof([$a,$a],1),count($a,1));')
     diagnostics('nullable count mode', b'<?php var_dump(count([],null));')
     for body in ['count(mode:1);', 'count();', 'count(null,2);', 'count(false);', 'sizeof([],"junk");',

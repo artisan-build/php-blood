@@ -111,8 +111,22 @@ priv fn preceding_entry(t: Table, limit: u64) -> u64 {
     t.entries.len()
 }
 
+priv fn array_total(op: str) -> bool { op == "array_sum" || op == "array_product" }
+
+priv fn total_call(mut h: Heap, code: Vec<Instruction>, pc: u64, name: str, offset: u64, dst: str, mut out: Output) {
+    let w = code[pc].words
+    let argc = w.len()-offset
+    if argc != 1 { out.fatal = "ArgumentCountError: $name() expects exactly 1 argument, $argc given" }
+    else {
+        let arg = read_value(h, w[offset], mut out)
+        let result = array_read(h, name, arg, mut out)
+        write_slot(mut h, dst, move result, mut out)
+    }
+    if !out.fatal.is_empty() { builtin_error(mut h, code, pc, name, offset, mut out) }
+}
+
 priv fn array_reader(op: str) -> bool {
-    op == "array_is_list" || op == "key" || op == "current" || op == "pos" || op == "array_key_first" || op == "array_key_last" || op == "array_first" || op == "array_last"
+    array_total(op) || op == "array_is_list" || op == "key" || op == "current" || op == "pos" || op == "array_key_first" || op == "array_key_last" || op == "array_first" || op == "array_last"
 }
 
 priv fn array_lookup(op: str) -> bool {
@@ -172,6 +186,24 @@ priv fn array_read(h: Heap, op: str, arg: Value, mut out: Output) -> Value {
     let .Array(id) = arg else {
         out.fatal = "TypeError: $op(): Argument #1 ($$array) must be of type array, ${given_type(h, arg)} given"
         return .Null
+    }
+    if array_total(op) {
+        let sum = op == "array_sum"
+        let total = Value.Int(if sum { 0 } else { 1 })
+        for entry in h.tables[id].entries {
+            if entry.cell == 0 { continue }
+            let item = h.cells[entry.cell].value
+            let n = operand(item, false, mut out)
+            if n == Value.Undefined {
+                let action = if sum { "Addition" } else { "Multiplication" }
+                diagnose(mut out, "Warning: $op(): $action is not supported on type ${given_type(h, item)}")
+                // A nonnumeric string still contributes zero. Arrays and objects drop out.
+                if !(item is .Binary(_)) { continue }
+                n = .Int(0)
+            }
+            total = arithmetic(h, if sum { "union" } else { "*" }, total, n, mut out)
+        }
+        return total
     }
     if op == "array_is_list" {
         let n: i64 = 0
