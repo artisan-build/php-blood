@@ -91,10 +91,11 @@ priv fn json_item(h: Heap, value: Value, plain: bool, mut state: JsonWriter, mut
     }
     let object = value is .Object(_)
     let t = h.tables[id]
-    if json_active(state, id) { state.error = 6; state.text.push_str("null"); return }
+    let table = if object { real_instance(h, id) } else { id }
+    if json_active(state, table) || (table != id && json_active(state, id)) { state.error = 6; state.text.push_str("null"); return }
     if object {
         for frame in h.frames {
-            if frame.resume is .Json { dst: _, inputs: _, state: outer } && json_active(outer, id) {
+            if frame.resume is .Json { dst: _, inputs: _, state: outer } && (json_active(outer, table) || (table != id && json_active(outer, id))) {
                 state.error = 6
                 state.text.push_str("null")
                 return
@@ -111,8 +112,12 @@ priv fn json_item(h: Heap, value: Value, plain: bool, mut state: JsonWriter, mut
         json_item(h, h.cells[t.entries[1].cell].value, false, mut state, mut out)
         return
     }
+    if object && dormant(t) {
+        state.hook = .Some(id)
+        return
+    }
     let list = !object && (flags & 16) == 0 && array_read(h, "array_is_list", value, mut out) == Value.Bool(true)
-    state.path.push(JsonCursor { table: id, index: 0, list, first: true, custom: false, pinned: false })
+    state.path.push(JsonCursor { table, index: 0, list, first: true, custom: false, pinned: false })
     state.level += 1
     state.text.push_byte(if list { '[' } else { '{' })
 }
@@ -204,12 +209,12 @@ priv fn json_call(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, move i
         json_item(h, h.cells[result].value, plain, mut state, mut out)
         json_more(h, mut state, mut out)
     }
+    json_continue(mut h, code, pc, dst, move inputs, move state, result == 0, mut out)
+}
+
+priv fn json_continue(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, move inputs: Vec<Value>, move state: JsonWriter, first: bool, mut out: Output) -> u64 {
     if state.hook is .Some(id) {
-        let name = h.tables[id].lineage[0].clone()
-        let cursor = state.path[state.path.len()-1]
-        let target = if cursor.custom { implementation(code, name, "jsonSerialize") } else { h.tables[id].fields[cursor.index-1].hooks.read }
-        if target == code.len() { out.unsupported = true; return pc+1 }
-        let roots = if result == 0 {
+        let roots = if first {
             let storage = allocate(mut h)
             write_slot(mut h, dst, .Array(storage), mut out)
             storage
@@ -224,6 +229,15 @@ priv fn json_call(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, move i
             append_dense(mut h, roots, anchor)
             state.path[i].pinned = true
         }
+        let custom = !state.path.is_empty() && state.path[state.path.len()-1].custom && state.path[state.path.len()-1].table == id
+        if !custom && dormant(h.tables[id]) {
+            let anchor = create(mut h, .Object(id))
+            append_dense(mut h, roots, anchor)
+            return lazy_frame(mut h, code, pc, id, .Json { dst: dst.clone(), inputs: move inputs, state: move state }, mut out)
+        }
+        let name = h.tables[id].lineage[0].clone()
+        let target = if custom { implementation(code, name, "jsonSerialize") } else { h.tables[id].fields[state.path[state.path.len()-1].index-1].hooks.read }
+        if target == code.len() { out.unsupported = true; return pc+1 }
         return hook_frame(mut h, code, pc, target, .Object(id), name, .Json { dst: dst.clone(), inputs: move inputs, state: move state }, [], mut out)
     }
     let value = finish_json(mut h, code, inputs, move state, mut out)
