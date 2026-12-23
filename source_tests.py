@@ -7,6 +7,8 @@ from pathlib import Path
 from harness import FLAGS, PHP, fixture_parts, run
 
 ZEND_CASES = '''
+add_005 div_001 bug73998 gh20714 gc/gc_004 gc/gc_007
+try/try_catch_finally_004 try/try_catch_finally_005 try/try_catch_finally_006 try/try_catch_finally_007
 gh19839
 named_params/assert first_class_callable/first_class_callable_assert pipe_operator/prec_005
 numeric_strings/trailling_whitespaces
