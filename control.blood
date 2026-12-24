@@ -563,8 +563,14 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         let reference = accept(mut p, "&")
         let rest = accept(mut p, "...")
         if rest && !visibility.is_empty() { emit(mut p, param_line, ["declaration_error", "Cannot declare variadic promoted property"]) }
-        let slot = name_of(mut p)?
-        if variable(slot) != (header.len() - 4) / 3 { fail std.Malformed { at: line } }
+        // Even an invalid parameter occupies a position while we parse the
+        // rest of the signature. Never use the receiver slot for metadata.
+        if !is_variable(p) || p.names.len() != (header.len()-4)/3 { fail std.Malformed { at: line } }
+        let token = take_token(mut p)?
+        if token.len() < 2 || std.text.is_ascii_digit(token.byte(1)) { fail std.Malformed { at: param_line } }
+        if token == "$$this" { emit(mut p, param_line, ["declaration_error", "Cannot use $$this as parameter"]) }
+        else if p.names.contains(token) { emit(mut p, param_line, ["declaration_error", "Redefinition of parameter $token"]) }
+        let slot = append_local(mut p, move token)?
         let fallback = if rest { "..." } else if !accept(mut p, "=") { "" }
         else if peek(p) == "new" {
             objects.push(p.cursor)
