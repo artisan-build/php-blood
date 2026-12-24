@@ -20,6 +20,21 @@ def environments():
 
 
 if __name__ == '__main__':
+    diagnostics('callable types use the receiving method scope and receiver', b'''<?php
+        function plain(callable $v) {echo 'plain';}
+        class C {
+            private function secret() {}
+            function take(callable $v) {
+                try {plain($v);} catch (TypeError $e) {echo $e->getMessage();}
+            }
+            function give(): callable {return 'self::secret';}
+            function either(string|callable $s) {echo $s;}
+        }
+        $c = new C;
+        $f = $c->take(...);
+        $f($c->give());
+        $c->either('self::secret');
+        register_shutdown_function($f, 'C::secret');''')
     diagnostics('the last required parameter cancels defaults but not implicit nullability', b'''<?php
         function f($a = new stdClass,
             int $b = null, $c, &$d, $e = 3) {}
