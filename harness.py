@@ -30,7 +30,7 @@ PLATFORM_GUARD = re.compile(
 
 @cache
 def fixture_defaults():
-    # Never pass configuration supplied by a fixture to the PHP process.
+    # Compare these settings to the pinned CLI without forwarding fixture text.
     names = ['precision', 'serialize_precision', 'zend.assertions', 'assert.exception', 'zend.enable_gc', 'date.timezone']
     query = 'foreach (array_slice($argv, 1) as $key) echo ini_get($key), "\\n";'
     status, values, errors = run([PHP, *FLAGS, '-r', query, '--', *names], b'')
@@ -61,6 +61,7 @@ def parse_fixture(data):
     if len(sections) < 3 or sections[0][1] != b'TEST' or sections[-2][1] != b'FILE':
         return None
     seen = set()
+    reporting = None
     for index, header in enumerate(sections[1:-2], 1):
         kind = header[1]
         if not header[2] or kind not in (b'CREDITS', b'DESCRIPTION', b'INI', b'SKIPIF', b'EXTENSIONS') or kind in seen:
@@ -81,18 +82,26 @@ def parse_fixture(data):
                 if not line.strip():
                     continue
                 name, sep, value = line.partition(b'=')
+                if name.strip() == b'error_reporting':
+                    # Only reconstruct a decimal mask with every fatal category enabled.
+                    if reporting is not None or not re.fullmatch(rb'[1-9][0-9]{0,4}', value.strip()):
+                        return None
+                    reporting = int(value)
+                    if reporting > 32767 or reporting & 341 != 341:
+                        return None
+                    continue
                 if not sep or fixture_defaults().get(name.strip()) != value.strip():
                     return None
     source, expected = sections[-2:]
     if not source[2] or not expected[2]:
         return None
-    return expected[1], data[source.end():expected.start()], data[expected.end():]
+    return expected[1], data[source.end():expected.start()], data[expected.end():], reporting
 
 
 def fixture_parts(path, expectation=b'EXPECT'):
     fixture = read_fixture(path)
-    if fixture and fixture[0] == expectation:
-        return fixture[1:]
+    if fixture and fixture[0] == expectation and fixture[3] is None:
+        return fixture[1:3]
 
 
 PHP = os.getenv('PHP', '.tools/php-8.5.7/sapi/cli/php')

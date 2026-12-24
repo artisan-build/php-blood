@@ -13,8 +13,11 @@ def fixture_controls():
     title = b'--TEST--\r\nmetadata\r\n'
     body = b'--FILE--\r\n<?php echo "x";\r\n--EXPECT--\r\nx\x00\r\n'
     metadata = b'--DESCRIPTION--\ntext\n--CREDITS--\nname\n--INI--\nprecision = 14\nserialize_precision=-1\nzend.assertions=1\ndate.timezone=UTC\n'
-    if parse_fixture(title + metadata + body) != (b'EXPECT', b'<?php echo "x";\r\n', b'x\x00\r\n'):
+    if parse_fixture(title + metadata + body) != (b'EXPECT', b'<?php echo "x";\r\n', b'x\x00\r\n', None):
         raise SystemExit('PHPT metadata changed source or expectation bytes')
+    for invalid in [b'0', b'08191', b'8191;foo', b'65535', b'8191\nerror_reporting=4095', b'E_ALL', b'8191\x00']:
+        if parse_fixture(title + b'--INI--\nerror_reporting=' + invalid + b'\n' + body) is not None:
+            raise SystemExit(f'Accepted unsafe or unsupported reporting mask: {invalid!r}')
     guard = b'--SKIPIF--\r\n<?php if (PHP_INT_SIZE != 8) die("skip 64-bit only"); ?>\r\n'
     braced = b"--SKIPIF--\n<?php\nif (PHP_INT_SIZE === 4) { die('SKIP: 64 bit test'); }\n?>\n"
     extensions = b'--EXTENSIONS--\r\nstandard\r\nspl\r\n'
@@ -53,10 +56,19 @@ Source identity must not rewrite user strings
 --EXPECTF--
 %ssource name.php|%s|Standard input code
 ''')
+        (root / 'mask.phpt').write_bytes(b'''--TEST--
+Apply the mask before compiling and preserve the source name
+--INI--
+error_reporting = 8191
+--FILE--
+<?php function f(int $a = null) {} echo __FILE__, ':', error_reporting();
+--EXPECTF--
+%smask.php:8191
+''')
         output = StringIO()
         with redirect_stdout(output):
             status = survey(root)
-        if status != 1 or not output.getvalue().endswith('5 passed, 0 failed, 1 excluded, 1 disputed\n'):
+        if status != 1 or not output.getvalue().endswith('6 passed, 0 failed, 1 excluded, 1 disputed\n'):
             raise SystemExit(output.getvalue())
 
 
