@@ -1,6 +1,6 @@
 namespace php_blood
 
-priv fn start_scan(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, count: u64, mut out: Output) -> u64 {
+priv fn start_scan(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, count: u64, autoload: bool, mut out: Output) -> u64 {
     let w = code[pc].words
     let op = w[5]
     let filter = op == "array_filter"
@@ -29,8 +29,9 @@ priv fn start_scan(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, count:
     }
     let callback = if count < 2 || h.tables[id].entries[1].cell == 0 { Value.Null } else { detail(h, id, 1) }
     if !(filter && callback == Value.Null) && !callable_value(h, code, callback) {
+        if autoload && load_array_callback(mut h, code, pc, id, callback, mut out) is .Some(next) { return next }
         let nullable = if filter { " or null" } else { "" }
-        out.fatal = "TypeError: $op(): Argument #2 ($$callback) must be a valid callback$nullable, ${callback_reason(h, callback)}"
+        out.fatal = "TypeError: $op(): Argument #2 ($$callback) must be a valid callback$nullable, ${loader_reason(h, code, callback)}"
         return pc
     }
     if filter && count == 3 {

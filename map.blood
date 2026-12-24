@@ -88,11 +88,30 @@ priv fn map_expression(mut p: Parser, line: u64, dst: str) fails { std.Malformed
     patch_here(mut p, begin)
 }
 
-priv fn start_map(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+priv fn load_array_callback(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, callback: Value, mut out: Output) -> Option<u64> {
+    if h.loaders.is_empty() { return .None }
+    let label = if callback is .Binary(_) { binary_text(callback) } else if callback is .Array(pair) && live_count(h.tables[pair]) == 2 {
+        let x = position(h.tables[pair], .Int(0))
+        let y = position(h.tables[pair], .Int(1))
+        if x == h.tables[pair].entries.len() || y == h.tables[pair].entries.len() { return .None }
+        let receiver = detail(h, pair, x)
+        let method = detail(h, pair, y)
+        if !(receiver is .Binary(_)) || !(method is .Binary(_)) { return .None }
+        "${binary_text(receiver)}::${binary_text(method)}"
+    } else { return .None }
+    let owner = missing_scope_owner(h, code, label)
+    if owner.is_empty() { return .None }
+    let inputs: Vec<Value> = []
+    for entry in h.tables[id].entries { inputs.push(h.cells[entry.cell].value.clone()) }
+    let call = AutoloadCall { op: code[pc].words[5].clone(), dst: "", name: move owner, argument: "", inputs: move inputs, roots: h.loaders.clone(), cursor: 0 }
+    .Some(autoload_next(mut h, code, pc, move call, mut out))
+}
+
+priv fn start_map(mut h: Heap, code: Vec<Instruction>, pc: u64, autoload: bool, mut out: Output) -> u64 {
     let w = code[pc].words
     let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
     let count = order_arguments(mut h.tables[id], map_header(w[5]), 0)
-    if w[5] != "array_map" { return start_scan(mut h, code, pc, id, count, mut out) }
+    if w[5] != "array_map" { return start_scan(mut h, code, pc, id, count, autoload, mut out) }
     if count < 2 {
         out.fatal = "ArgumentCountError: array_map() expects at least 2 arguments, $count given"
         return pc
@@ -103,7 +122,8 @@ priv fn start_map(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output)
     }
     let callback = detail(h, id, 0)
     if callback != Value.Null && !callable_value(h, code, callback) {
-        let reason = callback_reason(h, callback)
+        if autoload && load_array_callback(mut h, code, pc, id, callback, mut out) is .Some(next) { return next }
+        let reason = loader_reason(h, code, callback)
         out.fatal = "TypeError: array_map(): Argument #1 ($$callback) must be a valid callback or null, $reason"
         return pc
     }

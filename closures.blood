@@ -286,7 +286,7 @@ priv fn callable_value(h: Heap, code: Vec<Instruction>, v: Value) -> bool {
     b.target < code.len() || !b.builtin.is_empty()
 }
 
-priv fn inspect_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) {
+priv fn inspect_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let v = read_value(h, w[2], mut out)
     let syntax = false
@@ -297,7 +297,7 @@ priv fn inspect_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         } else if flag is .Array(_) || flag is .Object(_) || (h.strict && !(flag is .Bool(_))) {
             out.fatal = "TypeError: is_callable(): Argument #2 ($$syntax_only) must be of type bool, ${given_type(h, flag)} given"
             builtin_error(mut h, code, pc, "is_callable", 2, mut out)
-            return
+            return pc+1
         }
         syntax = boolean(h, flag, mut out)
     }
@@ -323,8 +323,19 @@ priv fn inspect_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
             }
         }
     } else if w.len() == 5 { name = convert(mut h, v, "string", mut out) }
+    if !valid && !syntax && !h.loaders.is_empty() && name is .Binary(_) {
+        let label = binary_text(name)
+        let owner = missing_scope_owner(h, code, label)
+        if !owner.is_empty() {
+            let inputs: Vec<Value> = [v.clone()]
+            for i in 3..w.len() { inputs.push(if w[i].is_empty() { Value.Bool(false) } else { h.cells[h.vars[variable(w[i])]].value.clone() }) }
+            let call = AutoloadCall { op: "is_callable", dst: w[1].clone(), name: move owner, argument: move label, inputs: move inputs, roots: h.loaders.clone(), cursor: 0 }
+            return autoload_next(mut h, code, pc, move call, mut out)
+        }
+    }
     if w.len() == 5 { write_slot(mut h, w[4], move name, mut out) }
     write_slot(mut h, w[1], .Bool(valid), mut out)
+    pc+1
 }
 
 priv fn constant_method(h: Heap, code: Vec<Instruction>, scope: str, name: str, member: str, mut out: Output) -> Binding {
