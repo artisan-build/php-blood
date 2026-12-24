@@ -3,7 +3,7 @@ namespace php_blood
 // A reserved temporary roots the value crossing finally. A transfer from
 // finally itself replaces the suspended return, jump or exception.
 @derive(Copy)
-priv enum Exit { Normal, Raising, Closing, Returning(bool), Jump(u64) }
+priv enum Exit { Normal, Raising, Closing, ClosingGenerator, Returning(bool), Jump(u64) }
 @derive(Copy)
 priv struct Region {
     depth: u64, start: u64, handler: u64, cleanup: u64, running: bool,
@@ -41,6 +41,7 @@ priv fn try_statement(mut p: Parser, line: u64) fails { std.Malformed } {
     let end = p.code.len()
     emit(mut p, line, ["finally"])
     if accept(mut p, "finally") {
+        p.code[end].words.push("explicit")
         if peek(p) != "{" { fail std.Malformed { at: line } }
         statement(mut p)?
     } else if link == start { emit(mut p, line, ["declaration_error", "Cannot use try without catch or finally"]) }
@@ -388,6 +389,7 @@ priv fn resume_exit(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let slot = code[block.start].words[1]
     if block.exit is .Normal { return pc+1 }
     if block.exit is .Closing { return close_fiber_frames(mut h, code, mut out) }
+    if block.exit is .ClosingGenerator { return close_generator_regions(mut h, code, true, mut out) }
     if block.exit is .Raising {
         h.raised = h.vars[variable(slot)]
         h.vars[variable(slot)] = 0
