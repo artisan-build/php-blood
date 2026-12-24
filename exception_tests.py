@@ -363,6 +363,14 @@ if __name__ == '__main__':
     diagnostics('buffer status includes its own inline deprecation', b'''<?php
         ob_start();echo 'A';$used=ob_get_status(null)['buffer_used'];
         $text=ob_get_clean();var_dump($used,strlen($text));''')
+    diagnostics('shutdown discards inline diagnostics when the final handler throws', b'''<?php
+        echo 'sent';ob_start();echo 'outer';ob_start('strtoupper');echo 'inner';''', 255)
+    diagnostics('shutdown exception handler sees the still active buffer', b'''<?php
+        set_exception_handler(function($e){fwrite(STDOUT,ob_get_contents());echo 'caught';});
+        ob_start(function($s){throw new Exception;});echo 'body';''')
+    diagnostics('exit trace keeps its own argument apart from pending output', b'''<?php
+        ob_start(function($s){throw new Exception;},3);echo 'a';
+        try{exit('bc');}catch(Throwable $e){echo $e;}''')
     diagnostics('chunk thresholds flush complete writes through parents', b'''<?php
         ob_start(); ob_start(null,5); echo 'a'; ob_start(null,3); echo 'bc';
         $before=ob_get_status(true); echo 'de'; $after=ob_get_status(true);
