@@ -95,9 +95,9 @@ priv fn collect_item(mut h: Heap, w: Vec<str>, mut out: Output) {
 priv fn start_consumer(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let op = w[0]
-    let arg = read_value(h, w[2], mut out)
     let end = code[pc].target
     if op == "spread" || op == "constant_spread" {
+        let arg = read_value(h, w[2], mut out)
         if op == "constant_spread" && !(arg is .Array(_)) {
             out.fatal = "Error: Only arrays can be unpacked in constant expression"
             return end
@@ -107,30 +107,48 @@ priv fn start_consumer(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Ou
         else { out.fatal = "Error: Only arrays and Traversables can be unpacked, ${given_type(h, arg)} given" }
         return end
     }
+    return consume_values(mut h, code, pc, op, w[1], 2, end, mut out)
+}
+
+priv fn consume_values(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, dst: str, base: u64, end: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    if base != 2 {
+        if w[w.len()-1].starts_with("...") { out.unsupported = true; return end }
+        let argc = w.len()-base
+        if argc == 0 || argc > (native_signature(op).len()-4)/3 {
+            let expected = if op == "iterator_count" { "exactly 1 argument" } else if argc == 0 { "at least 1 argument" } else { "at most 2 arguments" }
+            out.fatal = "ArgumentCountError: $op() expects $expected, $argc given"
+            builtin_error(mut h, code, pc, op, base, mut out)
+            return end
+        }
+    }
+    let arg = read_value(h, w[base], mut out)
     if !(arg is .Array(_)) && (!(arg is .Object(obj)) || !inherits(h.tables[obj], "Traversable")) {
         out.fatal = "TypeError: $op(): Argument #1 ($$iterator) must be of type Traversable|array, ${given_type(h, arg)} given"
-        builtin_error(mut h, code, pc, op, 2, mut out)
+        builtin_error(mut h, code, pc, op, base, mut out)
         return end
     }
+    // Only a statically compiled consumer has a resumable foreach body.
+    if base != 2 && arg is .Object(_) { out.unsupported = true; return end }
     if op == "iterator_count" {
         let n = if arg is .Array(a) { live_count(h.tables[a]) } else { 0 }
-        write_slot(mut h, w[1], .Int(n), mut out)
+        write_slot(mut h, dst, .Int(n), mut out)
         return if arg is .Array(_) { end } else { pc+1 }
     }
     let keep = true
-    if w.len() == 4 {
-        let flag = read_value(h, w[3], mut out)
+    if w.len() == base+2 {
+        let flag = read_value(h, w[base+1], mut out)
         if (h.strict && !(flag is .Bool(_))) || flag is .Array(_) || flag is .Object(_) {
             out.fatal = "TypeError: $op(): Argument #2 ($$preserve_keys) must be of type bool, ${given_type(h, flag)} given"
-            builtin_error(mut h, code, pc, op, 2, mut out)
+            builtin_error(mut h, code, pc, op, base, mut out)
             return end
         }
         if flag == Value.Null { diagnose(mut out, "Deprecated: $op(): Passing null to parameter #2 ($$preserve_keys) of type bool is deprecated") }
         keep = boolean(h, flag, mut out)
     }
-    if keep && arg is .Array(_) { write_slot(mut h, w[1], move arg, mut out); return end }
-    execute(mut h, ["array", w[1].clone()], mut out)
-    if arg is .Array(a) { combine(mut h, h.vars[variable(w[1])], a, "array_values", mut out); return end }
+    if keep && arg is .Array(_) { write_slot(mut h, dst, move arg, mut out); return end }
+    execute(mut h, ["array", dst.clone()], mut out)
+    if arg is .Array(a) { combine(mut h, h.vars[variable(dst)], a, "array_values", mut out); return end }
     pc+1
 }
 

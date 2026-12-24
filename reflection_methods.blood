@@ -166,10 +166,12 @@ priv fn construct_method(mut h: Heap, code: Vec<Instruction>, id: u64, mut args:
     if owner.is_empty() { out.fatal = "ReflectionException: Class \"$raw\" does not exist"; return }
     if owner == "Closure" && std.text.eq_ignore_ascii_case(key, "__invoke") {
         if args[0] is .Object(obj) && h.tables[obj].closure is .Some(b) {
-            if b.target >= code.len() || b.magic is .Some(_) { out.unsupported = true; return }
+            if (b.target >= code.len() && native_signature(b.builtin).is_empty()) || b.magic is .Some(_) { out.unsupported = true; return }
             let target = b.target
+            let builtin = b.builtin.clone()
             share_reflected_closure(mut h, id, 0)
             h.tables[id].invoke_snapshot = true
+            h.tables[id].attribute_scope = move builtin
             h.tables[id].reflected_scope = target
             set_detail(mut h, id, 0, .Binary(std.bytes.of_str("__invoke")))
             set_detail(mut h, id, 1, .Binary(std.bytes.of_str(owner)))
@@ -260,6 +262,12 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
     } else if h.tables[id].invoke_snapshot {
         target = scope
         flags = 1
+        if target == code.len() {
+            let w = native_signature(h.tables[id].attribute_scope)
+            if w.is_empty() { out.unsupported = true; return .Null }
+            let value = native_metadata(mut h, code, w, 0, true, method, mut out)
+            if value != Value.Undefined { return value }
+        }
         match method {
             "isinternal" => return .Bool(true),
             "isuserdefined" | "getfilename" | "getstartline" | "getendline" | "isgenerator" | "isdeprecated" => return .Bool(false),
