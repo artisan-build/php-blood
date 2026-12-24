@@ -28,6 +28,14 @@ def transfers():
     compare_source('empty eval differs from whitespace and leaves no included file', b'''<?php
         var_dump(eval(''),eval(' '),eval('return 42;'),get_included_files());
         eval('function f(){return debug_backtrace();} var_dump(f());');''')
+    compare_source('eval binds declarations after a throwing compile warning but not a cast warning', b'''<?php
+        set_error_handler(function($n,$m,$file,$line){
+            var_dump($file,$line,class_exists('A',false));debug_print_backtrace();throw new Exception;
+        });
+        if(false)eval('class Hidden{private function __invoke(){}}');
+        try{eval('class A{private function __invoke(){}} echo "body";');}catch(Exception $e){}
+        try{eval('echo (integer)1;function f(){}');}catch(Exception $e){}
+        var_dump(class_exists('A',false),function_exists('f'));''')
     compare_source('eval failures wait for execution and do not publish declarations', b'''<?php
         if(false) eval('break;');
         try { eval('function hidden(){} echo 1; }'); }
