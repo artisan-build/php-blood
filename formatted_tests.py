@@ -10,6 +10,12 @@ from harness import FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 COMPANIONS = {
+    ROOT / 'constexpr/constant_expressions_exceptions.inc': 'b4471d4f130a2ec400090bfc916ae22d9ca313cef9ec99edbc493eca683b790e',
+    **{ROOT / f'constants/fixtures/folder{i}/fixture.inc':
+       '8830451c346ca602674576fa03caa96789ec35c750d07ff190b743e69fcdb2f4' for i in range(1, 5)},
+    **{ROOT / f'constants/fixtures/folder{i}/subfolder{j}/fixture.inc':
+       '593748ca4ab7cd9f82cd42cc32852b0c2b5ffd3439ef70c1bcca6e44839885b1'
+       for i in range(1, 5) for j in range(1, 5)},
     ROOT / 'use_const/includes/global_baz.inc': 'cda4e5d9cbe141493f62cf81620078eb7499c2521e65e6166aededff931f459c',
     ROOT / 'use_const/includes/foo_php_version.inc': 'b0f6f93f5f56004431fe61bb7c3f47545b92217f535a96973a326a9c28260b66',
     ROOT / 'use_const/includes/global_bar.inc': 'c4485a5b4a8a55a36e29838d8076cf95ffc84cd3ded2fa8f608f0f532174000f',
@@ -70,11 +76,12 @@ def check_fixture(path, parts):
         if not helper.is_relative_to(path.parent):
             continue
         relative = helper.relative_to(path.parent).as_posix()
-        directives = (f"require_once '{relative}';", f'require_once "{relative}";',
-                      f"require '{relative}';", f'require "{relative}";', f'include "{relative}";',
-                      f'include("{relative}");', f"require('{relative}');", f"include __DIR__ . '/{relative}';",
-                      f"require __DIR__ . '/{relative}';", f'require __DIR__ . "/{relative}";',
-                      f'include(__DIR__."/{relative}");', f"include_once(__DIR__ . '/{relative}');")
+        if relative.encode() not in source:
+            continue
+        expressions = [f'{q}{relative}{q}' for q in ('"', "'")]
+        expressions.extend(f'__DIR__{dot}{q}/{relative}{q}' for dot in ('.', ' . ') for q in ('"', "'"))
+        directives = (f'{op}{argument};' for op in ('require', 'include', 'require_once', 'include_once')
+                      for expr in expressions for argument in (f' {expr}', f'({expr})'))
         if any(d.encode() in source for d in directives):
             data = helper.read_bytes()
             if sha256(data).hexdigest() != digest:

@@ -109,6 +109,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+zend_ini/gh16892
 bug50174 bug55156
 anon/011 anon/anon_class_name
 magic_methods/bug30791 magic_methods/bug72177 magic_methods/bug72177_2 magic_methods/dtor_scope
