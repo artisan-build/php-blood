@@ -546,6 +546,12 @@ priv fn property_contract(code: Vec<Instruction>, child: Vec<str>, parent: Vec<s
     ""
 }
 
+priv fn missing_method(mut names: str, count: u64, method: str) {
+    if count > 3 { return }
+    if count > 0 { names.push(", ") }
+    if count == 3 { names.push("...") } else { names.push(method) }
+}
+
 priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Output) {
     let owner = code[at].words[1]
     let kind = code[at].words[3]
@@ -856,11 +862,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                         continue
                     }
                     if missing.contains(key) { continue }
-                    if missing.len() == 3 { names.push(", ...") }
-                    if missing.len() < 3 {
-                        if !missing.is_empty() { names.push(", ") }
-                        names.push("${w[2]}::$method")
-                    }
+                    missing_method(mut names, missing.len(), "${w[2]}::$method")
                     missing.push(move key)
                 }
                 continue
@@ -896,14 +898,12 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                     if target != 0 || (!hooks.virtual && (!locked || op == "get")) { continue }
                 }
                 if missing.contains(key) { continue }
-                if !missing.is_empty() { names.push(", ") }
-                names.push(if from_trait { "$owner::$key" } else { w[1].clone() })
+                missing_method(mut names, missing.len(), if from_trait { "${display_class(owner)}::$key" } else { w[1].clone() })
                 missing.push(move key)
                 continue
             }
             if w[0] == "implements" && std.text.eq_ignore_ascii_case(w[2], "Stringable") && !missing.contains("__tostring") && implementation(code, owner, "__toString") == code.len() {
-                if !missing.is_empty() { names.push(", ") }
-                names.push("Stringable::__toString")
+                missing_method(mut names, missing.len(), "Stringable::__toString")
                 missing.push("__tostring")
                 continue
             }
@@ -931,12 +931,11 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                 let key = std.text.ascii_lower_str(name)
                 let access = if alias && !w[4].is_empty() { w[4].clone() } else { code[spec].words[2].clone() }
                 if kind == "abstract" && (from_trait || alias) && access == "private" {
-                    let full = "$owner::$name"
+                    let full = "${display_class(owner)}::$name"
                     if !private_missing.contains(full) { private_missing.push(move full) }
                 }
                 if missing.contains(key) { continue }
-                if !missing.is_empty() { names.push(", ") }
-                names.push(if from_trait || alias { "$owner::$name" } else { w[1].clone() })
+                missing_method(mut names, missing.len(), if from_trait || alias { "${display_class(owner)}::$name" } else { w[1].clone() })
                 missing.push(move key)
                 continue
             }
@@ -964,12 +963,12 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
             if !required.is_empty() { required.push(", ") }
             required.push(method)
         }
-        out.fatal = "Fatal error: Class $owner must implement ${private_missing.len()} abstract $noun ($required)"
+        out.fatal = "Fatal error: Class ${display_class(owner)} must implement ${private_missing.len()} abstract $noun ($required)"
         return
     }
     if kind != "abstract" && !missing.is_empty() {
         let noun = if missing.len() == 1 { "method" } else { "methods" }
-        out.fatal = if kind == "enum" { "Fatal error: Enum $owner must implement ${missing.len()} abstract $noun ($names)" }
+        out.fatal = if kind == "enum" || owner.contains("@anonymous") { "Fatal error: $label ${display_class(owner)} must implement ${missing.len()} abstract $noun ($names)" }
             else { "Fatal error: Class $owner contains ${missing.len()} abstract $noun and must therefore be declared abstract or implement the remaining $noun ($names)" }
     } else if kind == "enum" && serializable {
         out.fatal = "Fatal error: Enum $owner cannot implement the Serializable interface"

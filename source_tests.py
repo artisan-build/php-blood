@@ -109,6 +109,8 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 
 ZEND_CASES = '''
 bug50174 bug55156
+anon/011 anon/anon_class_name
+magic_methods/bug30791 magic_methods/bug72177 magic_methods/bug72177_2 magic_methods/dtor_scope
 abstract-static add_001 add_optional_by_ref_arg and_001 array_add_indirect
 array_append_COW array_unshift_COW assign_to_var_004 call_to_abstract_method_args
 const_eval_and constexpr/new_allowed double_array_cast empty_with_expr
@@ -1338,6 +1340,11 @@ try { new ReflectionProperty('Missing', 'x'); }
 catch (ReflectionException $e) { echo $e->getMessage(), $e->getPrevious()->getMessage(), $e->getTraceAsString(); }
 try { new ReflectionMethod('Other', 'run'); }
 catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsString(); }
+''')
+    compare_source('anonymous name resolves the imported parent', b'''<?php
+namespace A; class ParentClass {}
+namespace B; use A\\ParentClass as Base;
+var_dump(get_class(new class extends Base {}));
 ''')
     compare_source('doc comments require scanner whitespace', b'''<?php
 /**\f ignored */ class A {}
