@@ -616,6 +616,12 @@ if __name__ == '__main__':
             }
         }
         var_dump(substr_count('ababa','aba',length:5),array_map(strrpos(...),['ababa'],['aba']));''')
+    compare_source('quoted printable distinguishes raw and escaped NUL and soft breaks', br'''<?php
+        var_dump(quoted_printable_decode("a=00b\0c"),quoted_printable_decode("a= \t\r\nb=  x="));
+        var_dump(quoted_printable_encode(str_repeat('a',69)."\xc4\x85 \r\n \n"));''')
+    compare_source('uuencode pads a short final line and ignores trailing input on decode', br'''<?php
+        $s=str_repeat("\0X\xff",15).'Z';$wire=convert_uuencode(string:$s);
+        var_dump($wire,convert_uudecode(string:substr($wire,0,-3).'ignored'));''')
     compare_source('strtr converts one entry eagerly and several per longest match', b'''<?php
         class R { public $n=0; function __toString(){return (string)++$this->n;} }
         $r=new R;

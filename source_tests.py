@@ -1690,6 +1690,7 @@ for ($i = 0; $i < 2; ++$i) {
             var_dump(parse_url($u),parse_url($u, PHP_URL_PORT));
         }''')
     for case in ['url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,10)),
+                 'strings/bug62462',
                  'strings/strtr_basic', *(f'strings/strtr_variation{i}' for i in (1, 2, 3, 4, 8)),
                  *(f'strings/{op}_{suffix}' for op in ('strspn', 'strcspn')
                    for suffix in ('basic', 'variation6', 'variation10', 'variation11', 'variation12')),
@@ -1763,6 +1764,7 @@ for ($i = 0; $i < 2; ++$i) {
         strings/substr_count_basic strings/stristr2 strings/stristr_basic strings/strrchr strings/strstr2 strings/strstr_variation1
         strings/strspn strings/strcspn strings/strpbrk_basic strings/strpbrk_error
         strings/strtr strings/strtr_with_reference
+        strings/quoted_printable_decode_basic strings/quoted_printable_encode_001 strings/convert_uudecode_basic
         strings/substr_int_min
         strings/explode_variation4 strings/explode_variation5 strings/explode_variation6
         strings/implode_error strings/join_basic strings/join_error
