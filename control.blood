@@ -608,8 +608,10 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         if token.len() < 2 || std.text.is_ascii_digit(token.byte(1)) { fail std.Malformed { at: param_line } }
         if token == "$$this" { emit(mut p, param_line, ["declaration_error", "Cannot use $$this as parameter"]) }
         else if p.names.contains(token) { emit(mut p, param_line, ["declaration_error", "Redefinition of parameter $token"]) }
+        if variadic(header) { emit(mut p, param_line, ["declaration_error", "Only the last parameter can be variadic"]) }
         let slot = append_local(mut p, move token)?
-        let fallback = if rest { "..." } else if !accept(mut p, "=") { "" }
+        if rest && peek(p) == "=" { emit(mut p, param_line, ["declaration_error", "Variadic parameter cannot have a default value"]) }
+        let fallback = if !accept(mut p, "=") { if rest { "..." } else { "" } }
         else if peek(p) == "new" {
             objects.push(p.cursor)
             slots.push(slot.clone())
@@ -657,7 +659,19 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         header.push(if reference { "&$param" } else { param.clone() })
         header.push(move fallback)
         header.push(move hint)
-        if rest { let _ = accept(mut p, ","); expect(mut p, ")")?; break }
+        if peek(p) != "," && peek(p) != ")" && p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ")" {
+            let at = row(p)
+            let token = take_token(mut p)?
+            let keyword = reserved_token(token)
+            let unexpected = if !keyword.is_empty() { "token \"$keyword\"" }
+                else if identifier_start(token.byte(0)) { "identifier \"$token\"" }
+                else if token.starts_with("$$") { "variable \"$token\"" }
+                else if std.text.is_ascii_digit(token.byte(0)) {
+                    if number_literal(token, at)?.starts_with("i") { "integer \"$token\"" } else { "floating-point number \"$token\"" }
+                }
+                else { "token \"$token\"" }
+            emit(mut p, at, ["parse_error", "syntax error, unexpected $unexpected, expecting \")\""])
+        }
         if !accept(mut p, ",") { expect(mut p, ")")?; break }
     }
     let params = p.names.len()
@@ -836,8 +850,7 @@ priv fn reference_parameter(header: Vec<str>, index: u64) -> bool {
 
 priv fn reference_error(header: Vec<str>, index: u64) -> str {
     let pos = parameter_index(header, index)
-    let param = header[pos][1..].clone()
-    let label = if index >= (header.len()-4)/3 { "" } else { " ($param)" }
+    let label = if header[pos+1] == "..." { "" } else { " (${header[pos][1..]})" }
     "Error: ${header[1]}(): Argument #${index+1}$label could not be passed by reference"
 }
 

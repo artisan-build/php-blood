@@ -7,6 +7,11 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('named variadic references use the pack position without a label', b'''<?php
+        function collect($first, &...$rest) {}
+        $x = 1;
+        try { collect(0, $x, 2); } catch (Error $e) { echo $e->getMessage(); }
+        try { collect(0, $x, extra: 2); } catch (Error $e) { echo $e->getMessage(); }''')
     diagnostics('duplicate default stops label checks before switch bodies', b'''<?php
         switch (1) {
             default: continue;

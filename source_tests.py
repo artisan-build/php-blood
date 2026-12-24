@@ -13,6 +13,9 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 PHPT_EXPECT = '''
 throw/001 throw/002 throw/exit_in_finally throw/leaks
 error_reporting/bug81652 foreach/foreach_017 foreach/bug34065
+in-de-crement/overloaded_access
+function_arguments/argument_count_correct function_arguments/argument_count_correct_strict
+function_arguments/function_arguments_003
 attributes/001_placement attributes/003_ast_nodes attributes/009_doctrine_annotations_example
 attributes/028_grouped attributes/029_reflect_internal_symbols attributes/gh8421
 attributes/override/001 attributes/override/018 attributes/override/gh12189
@@ -869,6 +872,13 @@ if __name__ == '__main__':
         $a=[[2]];$before=$a;$x=5;
         try { snapshot()[0][0] =& $x; } catch (Error $e) { echo $e->getMessage(); }
         live()[0][0] =& $x; $x++; var_dump($a,$before);''')
+    compare_source('a sensitive wrapper hides its private readonly field from dumps', b'''<?php
+        $v = new SensitiveParameterValue('sample');
+        $r = new ReflectionClass($v);
+        $p = $r->getProperty('value');
+        var_dump($r->hasProperty('value'), property_exists($v, 'value'), $p->getModifiers());
+        var_dump($v, (array)$v, json_encode($v), $p->getRawValue($v));
+        try { $p->setValue($v, 1); } catch (Error $e) { echo $e->getMessage(); }''')
     compare_source('saving the removed slice changes the next foreach position', b'''<?php
         function cut(&$a, $save) {
             if ($save) { $removed = array_splice($a, 1, 2); }
