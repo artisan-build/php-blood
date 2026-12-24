@@ -1696,6 +1696,19 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         else if op == "dimension" || op == "list_item" || ((op == "isset" || op == "copy" || op == "unset") && ins.words[1].contains("/") && !ins.words[1].contains("/.")) {
             next = dimension_op(mut h, code, pc, mut out)
         }
+        else if op == "constant_fetch" {
+            let field = ins.words[3]
+            let name = if field.starts_with(":") {
+                let key = raw_key(h, field, mut out)
+                binary_text(convert(mut h, key, "string", mut out))
+            } else { field.clone() }
+            if out.fatal.is_empty() && !out.unsupported {
+                let value = read_value(h, ins.words[1], mut out)
+                let result = constant_property(h, value, name, mut out)
+                write_slot(mut h, ins.words[2], move result, mut out)
+            }
+            if ins.words[1].starts_with("@") && !ins.words[1].contains("/") { bind(mut h, .Var(variable(ins.words[1])), 0) }
+        }
         else if op == "fetch" || op == "isset" || ((op == "copy" || op == "unset") && ins.words[1].contains("/.")) {
             next = property_op(mut h, code, pc, mut out)
             // Leave fetch adjacent to its consumer so a reference argument

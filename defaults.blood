@@ -162,7 +162,12 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
             p.cursor += 1
         }
         let at = row(p)
-        let item = if is_variable(p) && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "::" {
+        let item = if accept(mut p, "(") {
+            let inner = class_initializer(mut p)?
+            expect(mut p, ")")?
+            if peek(p) != "->" && peek(p) != "?->" { fail std.Malformed { at } }
+            move inner
+        } else if is_variable(p) && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "::" {
             let error = constant_scope_error(peek(p), p.tokens[p.cursor+2].text)
             emit(mut p, at, ["declaration_error", move error])
             p.cursor += 3
@@ -213,6 +218,16 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
             }
             item = move path
         }
+        if peek(p) == "->" || peek(p) == "?->" {
+            if item.len() > 65536 { fail std.Malformed { at } }
+            let path = "#prop:${std.enc.hex_str(item)}"
+            while peek(p) == "->" || peek(p) == "?->" {
+                let op = take_token(mut p)?
+                let field = identifier(mut p)?
+                path.push(":$op:$field")
+            }
+            item = move path
+        }
         let more = match peek(p) { "+" | "-" | "*" | "/" | "%" | "|" | "&" | "^" | "<<" | ">>" => true, _ => false }
         if (more || !term.is_empty()) && item.starts_with("[") { fail std.Malformed { at: row(p) } }
         if more && term.is_empty() { term.push("#;") }
@@ -234,6 +249,34 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
         return "#coalesce:${std.enc.hex_str(text)}:${std.enc.hex_str(other)}"
     }
     text
+}
+
+priv fn constant_property(h: Heap, value: Value, name: str, mut out: Output) -> Value {
+    let .Object(id) = value else {
+        diagnose(mut out, "Warning: Attempt to read property \"$name\" on ${given_type(h, value)}")
+        return .Null
+    }
+    if !h.tables[id].interfaces.contains("UnitEnum") {
+        out.fatal = "Error: Fetching properties on non-enums in constant expressions is not allowed"
+        return .Null
+    }
+    let cell = property_read(h, id, name, mut out)
+    if cell == 0 { return .Null }
+    h.cells[cell].value.clone()
+}
+
+priv fn default_properties(mut h: Heap, code: Vec<Instruction>, owner: str, text: str, mut active: Vec<str>, mut out: Output) -> Value {
+    let parts = text.split(":")
+    let value = class_default(mut h, code, owner, binary_text(literal("s${parts[1]}")), mut active, mut out)
+    let root = create(mut h, value.clone())
+    let i: u64 = 2
+    while i < parts.len() && out.fatal.is_empty() && !out.unsupported {
+        if parts[i] == "?->" && value == Value.Null { break }
+        value = constant_property(h, value, parts[i+1], mut out)
+        i += 2
+    }
+    release(mut h, root)
+    value
 }
 
 // Keep the root alive until the final offset has been read. A selected
@@ -379,6 +422,8 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
         let value = if item.starts_with("[") {
             let tokens = DefaultTokens { items: item.split(","), cursor: 0 }
             default_item(mut h, code, owner, mut tokens, mut active, mut out)
+        } else if item.starts_with("#prop:") {
+            default_properties(mut h, code, owner, item, mut active, mut out)
         } else if item.starts_with("#dim:") {
             default_dimensions(mut h, code, owner, item, false, mut active, mut out)
         } else if item.starts_with("#;") {
