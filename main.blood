@@ -5,7 +5,7 @@ priv struct Output {
     header_root: u64, sent_line: u64, sending: Option<HeaderWrite>,
     pending_debug: Vec<u8>,
     byte_write: Option<ByteWrite>,
-    status: u8, fatal_call: str,
+    status: u8, fatal_call: str, uncaught_file: str,
     buffers: Vec<OutputBuffer>,
     data: std.bytes.Bytes, errors: std.bytes.Bytes, inline_errors: bool, line: u64, unsupported: bool, fatal: str,
     uncaught: str, file: str, reporting: i64, reporting_setting: IniSetting, suppression: Vec<i64>, handling: bool, handlers: Vec<Callback>, exceptions: Vec<Callback>,
@@ -16,7 +16,7 @@ priv fn output(inline_errors: bool) -> Output {
     Output { response_code: 0, status_line: false, final_headers: false,
         header_root: 0, sent_line: 0, sending: .None, pending_debug: [], byte_write: .None, buffers: [], data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1, unsupported: false, fatal: "",
         uncaught: "", file: "Standard input code", reporting: -1, reporting_setting: ini_setting("-1"), suppression: [], handling: false, handlers: [], exceptions: [], notices: [], last: .None,
-        shutdown: [], shutdown_index: 0, parser_error: false, status: 0, fatal_call: "" }
+        shutdown: [], shutdown_index: 0, parser_error: false, status: 0, fatal_call: "", uncaught_file: "" }
 }
 
 priv fn diagnose(mut out: Output, message: str) {
@@ -630,8 +630,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         let reporting: i64 = -1
         if args.len() > offset && args[offset] == "--error-reporting" {
             let mask = if args.len() > offset+1 { std.num.parse_i64(args[offset+1]) ?? -1 } else { -1 }
-            // The prototype does not yet mask fatal diagnostics.
-            if mask < 0 || mask > 32767 || (mask & 341) != 341 {
+            // Partial fatal masks still need finer declaration error categories.
+            if mask < 0 || mask > 32767 || ((mask & 341) != 341 && (mask & 341) != 0) {
                 std.sys.Stdio.write_err_bytes("Unsupported error reporting mask\n")?
                 return 2
             }
@@ -699,20 +699,26 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             return 2
         }
         if result.parser_error || result.fatal.starts_with("Fatal error:") {
-            let message = result.fatal.clone()
-            diagnose(mut result, message)
-            let trace = if result.parser_error { "" } else if !result.uncaught.is_empty() { "Stack trace:\n${result.uncaught}\n" }
-            else if result.last is .Some(n) && n.level == 256 {
-                "Stack trace:\n#0 ${h.filename}(${n.line}): ${result.fatal_call}\n${numbered_trace(mut h, code, 1)}\n"
-            } else { "Stack trace:\n${numbered_trace(mut h, code, 0)}\n" }
-            if inline_errors { result.data.push_str(trace) } else { result.errors.push_str(trace) }
+            let level: i64 = if result.last is .Some(n) && n.level == 256 { 256 }
+                else if result.fatal.starts_with("Parse error:") { 4 } else if result.parser_error { 64 } else { 1 }
+            if (result.reporting & level) != 0 {
+                let message = result.fatal.clone()
+                diagnose(mut result, message)
+                let trace = if result.parser_error { "" } else if !result.uncaught.is_empty() { "Stack trace:\n${result.uncaught}\n" }
+                else if result.last is .Some(n) && n.level == 256 {
+                    "Stack trace:\n#0 ${h.filename}(${n.line}): ${result.fatal_call}\n${numbered_trace(mut h, code, 1)}\n"
+                } else { "Stack trace:\n${numbered_trace(mut h, code, 0)}\n" }
+                if inline_errors { result.data.push_str(trace) } else { result.errors.push_str(trace) }
+            }
             if !result.parser_error && result.last is .Some(n) && n.level == 256 && result.shutdown_index < result.shutdown.len() {
                 abandon_stack(mut h, code, true, mut result)
             }
         } else if !result.fatal.is_empty() {
             let description = if result.uncaught.is_empty() { "Uncaught ${result.fatal} in ${h.filename}:${result.line}\nStack trace:\n${numbered_trace(mut h, code, 0)}" } else { result.uncaught.clone() }
-            let message = "Fatal error: $description\n  thrown"
-            diagnose(mut result, message)
+            let text = "$description\n  thrown"
+            result.uncaught_file = result.file.clone()
+            result.last = .Some(Notice { level: 1, text: text.clone(), line: result.line })
+            if (result.reporting & 1) != 0 { diagnose(mut result, "Fatal error: $text") }
             result.uncaught = ""
             result.file = h.filename.clone()
         }

@@ -7,6 +7,12 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('shutdown sees the uncaught exception even with diagnostics disabled', b'''<?php
+        error_reporting(0);register_shutdown_function(function(){var_dump(error_get_last());});
+        function f($x){throw new Exception($x);} f('stop');echo 'unreachable';''', 255)
+    diagnostics('E_ERROR alone does not display E_USER_ERROR', b'''<?php
+        error_reporting(E_ERROR);register_shutdown_function(function(){echo error_get_last()['type'];});
+        trigger_error('stop',E_USER_ERROR);echo 'unreachable';''', 255)
     diagnostics('the live mask can outlast its INI value after suppression', b'''<?php
         @error_reporting(0);var_dump(error_reporting(),ini_get('error_reporting'));
         error_reporting(4294967298);var_dump(error_reporting(),ini_get('error_reporting'));

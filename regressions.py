@@ -22,7 +22,7 @@ def fixture_controls():
     for extra in [b'--FILE--\n', b'--FILEEOF--\n', marker * 2, marker + b'bad\n', b'--FILE_EXTERNAL--\nx.php\n']:
         if parse_fixture(title + extra + eof) is not None:
             raise SystemExit('Accepted conflicting PHPT sections')
-    for invalid in [b'0', b'08191', b'8191;foo', b'65535', b'8191\nerror_reporting=4095', b'E_ALL ^ E_ERROR', b'E_ALL;foo', b'8191\x00']:
+    for invalid in [b'1', b'340', b'00', b'08191', b'8191;foo', b'65535', b'8191\nerror_reporting=4095', b'E_ALL ^ E_ERROR', b'E_ALL;foo', b'8191\x00']:
         if parse_fixture(title + b'--INI--\nerror_reporting=' + invalid + b'\n' + body) is not None:
             raise SystemExit(f'Accepted unsafe or unsupported reporting mask: {invalid!r}')
     for invalid in [b'ignore_args=2', b'ignore_args=on;foo', b'ignore_args=0\nzend.exception_ignore_args=1',
@@ -78,6 +78,16 @@ error_reporting = 8191
 --EXPECTF--
 %smask.php:8191
 ''')
+        (root / 'silent.phpt').write_bytes(b'''--TEST--
+A hidden fatal still stops execution and runs shutdown callbacks
+--INI--
+error_reporting=0
+--FILE--
+<?php register_shutdown_function(function(){echo error_get_last()['type'];});
+echo 'before'; throw new Exception; echo 'after';
+--EXPECT--
+before1
+''')
         (root / 'frames.phpt').write_bytes(b'''--TEST--
 Hide exception arguments while limiting explicit debug output
 --INI--
@@ -101,7 +111,7 @@ bool(false)
         output = StringIO()
         with redirect_stdout(output):
             status = survey(root)
-        if status != 1 or not output.getvalue().endswith('7 passed, 0 failed, 1 excluded, 1 disputed\n'):
+        if status != 1 or not output.getvalue().endswith('8 passed, 0 failed, 1 excluded, 1 disputed\n'):
             raise SystemExit(output.getvalue())
 
 

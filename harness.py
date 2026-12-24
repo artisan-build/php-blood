@@ -94,10 +94,10 @@ def parse_fixture(data):
                 elif name == b'error_reporting':
                     # PHP 8.5 excludes E_STRICT from E_ALL. Never evaluate fixture expressions.
                     value = {b'E_ALL': b'30719', b'E_ALL ^ E_WARNING': b'30717'}.get(value, value)
-                    if not re.fullmatch(rb'-1|[1-9][0-9]{0,4}', value):
+                    if not re.fullmatch(rb'-1|0|[1-9][0-9]{0,4}', value):
                         return None
                     reporting = int(value)
-                    if reporting > 32767 or reporting & 341 != 341:
+                    if reporting > 32767 or reporting & 341 not in (0, 341):
                         return None
                     options[name] = reporting
                 elif name == b'zend.exception_string_param_max_len':
