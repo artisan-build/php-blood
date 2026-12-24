@@ -74,7 +74,7 @@ priv fn embedded_tokens(s: str, start: u64, line: u64, nesting: u64) -> Embedded
     Embedded { start, end: cursor, tokens: move nested }
 }
 
-priv fn quoted_tokens(source: str, start: u64, quote: u8, first: u64, nesting: u64, scanned: Vec<Embedded>, mut tokens: Vec<Token>) -> StringEnd fails { std.Malformed } {
+priv fn quoted_tokens(source: str, start: u64, quote: u8, first: u64, nesting: u64, scanned: Vec<Embedded>, mut tokens: Vec<Token>, mut errors: Vec<Instruction>) -> StringEnd fails { std.Malformed } {
     let i = start
     let index: u64 = 0
     let segment = start
@@ -107,7 +107,8 @@ priv fn quoted_tokens(source: str, start: u64, quote: u8, first: u64, nesting: u
                 tokens.push(Token { text: ")", line })
             } else {
                 if legacy { tokens.push(Token { text: "$${", line: segment_line }) }
-                i = interpolated_path(source, name, line, mut tokens)?
+                i = interpolated_path(source, name, line, mut tokens, mut errors)?
+                if !errors.is_empty() { return StringEnd { pos: i, line } }
             }
             tokens.push(Token { text: ".", line })
             segment = i
@@ -126,9 +127,33 @@ priv fn quoted_tokens(source: str, start: u64, quote: u8, first: u64, nesting: u
     StringEnd { pos: if doc { i } else { i+1 }, line }
 }
 
+priv fn offset_end(s: str, start: u64) -> u64 {
+    let i = start
+    if std.text.is_ascii_digit(s.byte(i)) {
+        let base = prefix_base(s[i..])
+        return digit_end(s, if base == 10 { i } else { i+2 }, base)
+    }
+    if s.byte(i) == 36 { i += 1 }
+    if i == s.len() || !identifier_start(s.byte(i)) { return start }
+    while i < s.len() && identifier_byte(s.byte(i)) { i += 1 }
+    i
+}
+
+priv fn offset_error(s: str, i: u64, line: u64, expected: str, mut errors: Vec<Instruction>) {
+    let b = s.byte(i)
+    let end = offset_end(s, i)
+    let token = if end > i {
+        let kind = if b == 36 { "variable" } else if std.text.is_ascii_digit(b) { "number" } else { "identifier" }
+        "$kind \"${s[i..end]}\""
+    } else if b == 34 { "double-quote mark" }
+    else if b == 39 || b == '#' || b == '\\' || std.text.is_ascii_space(b) { "string content \"\"" }
+    else { "token \"${s[i..i+1]}\"" }
+    errors.push(Instruction { words: ["parse_error", "syntax error, unexpected $token, expecting $expected"], line, target: 0 })
+}
+
 // Simple interpolation consumes one member. The legacy ${name} syntax
 // accepts a single offset but no property access.
-priv fn interpolated_path(s: str, start: u64, line: u64, mut tokens: Vec<Token>) -> u64 fails { std.Malformed } {
+priv fn interpolated_path(s: str, start: u64, line: u64, mut tokens: Vec<Token>, mut errors: Vec<Instruction>) -> u64 fails { std.Malformed } {
     let i = start+1
     while i < s.len() && identifier_byte(s.byte(i)) { i += 1 }
     let legacy = s.byte(start) == '{'
@@ -147,7 +172,21 @@ priv fn interpolated_path(s: str, start: u64, line: u64, mut tokens: Vec<Token>)
             if i >= s.len() { fail std.Malformed { at: line } }
             let key = i
             let first = s.byte(i)
-            if legacy && (first == 39 || first == 34) {
+            if !legacy {
+                // PHP preserves the spelling of -0, -01 and -0x1 as array keys.
+                if first == '-' { i += 1 }
+                if i == s.len() { fail std.Malformed { at: line } }
+                let end = offset_end(s, i)
+                if end == i || (first == '-' && !std.text.is_ascii_digit(s.byte(i))) {
+                    offset_error(s, i, line, if first == '-' { "number" } else { "\"-\" or identifier or variable or number" }, mut errors)
+                    return i
+                }
+                i = end
+                if i < s.len() && s.byte(i) != ']' {
+                    offset_error(s, i, line, "\"]\"", mut errors)
+                    return i
+                }
+            } else if first == 39 || first == 34 {
                 i += 1
                 while i < s.len() && s.byte(i) != first {
                     if s.byte(i) == '\\' || s.byte(i) == '\n' || s.byte(i) == 36 { fail std.Malformed { at: line } }
@@ -163,8 +202,8 @@ priv fn interpolated_path(s: str, start: u64, line: u64, mut tokens: Vec<Token>)
                 if i == begin { fail std.Malformed { at: line } }
             }
             if i == s.len() || s.byte(i) != ']' { fail std.Malformed { at: line } }
-            let text = if first == '-' { s[key+1..i].clone() }
-                else if !legacy && first != 36 { "'${s[key..i]}'" }
+            let text = if !legacy && first != 36 { "'${s[key..i]}'" }
+                else if first == '-' { s[key+1..i].clone() }
                 else { s[key..i].clone() }
             tokens.push(Token { text: move text, line })
             tokens.push(Token { text: "]", line })

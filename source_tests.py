@@ -94,7 +94,7 @@ add_005 div_001 bug73998 gh20714 gc/gc_004 gc/gc_007
 try/try_catch_finally_004 try/try_catch_finally_005 try/try_catch_finally_006 try/try_catch_finally_007
 gh19839
 named_params/assert first_class_callable/first_class_callable_assert pipe_operator/prec_005
-numeric_strings/trailling_whitespaces
+numeric_strings/trailling_whitespaces numeric_strings/neg_num_string
 function_arguments/sensitive_parameter_value_keeps_object_alive
 backtrace/bug70547 backtrace/bug28377 backtrace/bug69180-backtrace
 property_hooks/gh18268 foreach/foreach_012
@@ -780,7 +780,7 @@ if __name__ == '__main__':
     for case in '''001 002 003 004 005 006 007 008 009 010 011 012 017 020 021 022 026 027
                    030 032 033 035 036 037 040 041 042 043 044 comments comments2
                    array_shortcut_001 array_shortcut_002 array_shortcut_003 array_shortcut_005
-                   bison1 bug18872 bug21094 bug21600 bug21669 bug21849 bug22510'''.split():
+                   bison1 bug18872 bug21094 bug21600 bug21669 bug21820 bug21849 bug22510'''.split():
         path = language / (case + '.phpt')
         parts = read_fixture(path)
         result = check_fixture(path, parts) if parts else 'excluded'
