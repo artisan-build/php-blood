@@ -37,11 +37,13 @@ def check_fixture(path, parts):
         return check_output(*parts, script=script)
 
 
-def check_output(kind, source, expected, reporting=None, *, script=None):
+def check_output(kind, source, expected, options=None, *, script=None):
+    options = options or {}
+
     def oracle(*settings):
         cmd = [PHP, *FLAGS]
-        if reporting is not None:
-            cmd.extend(['-d', f'error_reporting={reporting}'])
+        for name, value in options.items():
+            cmd.extend(['-d', f'{name.decode()}={value}'])
         cmd.extend(settings)
         return run([*cmd, script], b'') if script else run(cmd, source)
 
@@ -62,8 +64,12 @@ def check_output(kind, source, expected, reporting=None, *, script=None):
             return 'unstable'
         references.append((args, reference))
     for args, reference in references:
-        if reporting is not None:
-            args.extend(['--error-reporting', str(reporting)])
+        if b'error_reporting' in options:
+            args.extend(['--error-reporting', str(options[b'error_reporting'])])
+        if b'zend.exception_string_param_max_len' in options:
+            args.extend(['--trace-limit', str(options[b'zend.exception_string_param_max_len'])])
+        if options.get(b'zend.exception_ignore_args'):
+            args.append('--ignore-args')
         if script:
             args.extend(['--source-name', script])
         actual = run(['./php_blood', '--php', *args], source)
