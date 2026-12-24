@@ -1,0 +1,129 @@
+namespace php_blood
+
+priv fn autoload_builtin(op: str) -> bool {
+    op == "spl_autoload_register" || op == "spl_autoload_unregister" || op == "spl_autoload_functions" || op == "spl_autoload_call"
+}
+
+priv fn loader_registry(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    if op == "spl_autoload_call" { return .Null }
+    if op == "spl_autoload_functions" {
+        let list = allocate(mut h)
+        for i in 0..h.loaders.len() {
+            let value = h.cells[h.callbacks[h.loaders[i]]].value.clone()
+            let c = create(mut h, move value)
+            append_dense(mut h, list, c)
+        }
+        return .Array(list)
+    }
+    let register = op == "spl_autoload_register"
+    if register && (args.is_empty() || args[0] == Value.Null || args[0] == Value.Undefined) {
+        // The default loader searches the filesystem, outside this runtime.
+        out.unsupported = true
+        return .Null
+    }
+    if !callable_value(h, code, args[0]) {
+        let nullable = if register { " or null" } else { "" }
+        out.fatal = "TypeError: $op(): Argument #1 ($$callback) must be a valid callback$nullable, ${callback_reason(h, args[0])}"
+        return .Null
+    }
+    if args.len() > 1 && args[1] == Value.Bool(false) {
+        diagnose(mut out, "Notice: spl_autoload_register(): Argument #2 ($$do_throw) has been ignored, spl_autoload_register() will always throw")
+    }
+    let callback = args[0].clone()
+    if callback is .Binary(_) {
+        let name = binary_text(callback)
+        if name.starts_with("\\") { name = name[1..].clone() }
+        if std.text.eq_ignore_ascii_case(name, "spl_autoload_call") {
+            if register {
+                out.fatal = "ValueError: spl_autoload_register(): Argument #1 ($$callback) must not be the spl_autoload_call() function"
+                return .Null
+            }
+            diagnose(mut out, "Deprecated: spl_autoload_unregister(): Using spl_autoload_call() as a callback for spl_autoload_unregister() is deprecated, to remove all registered autoloaders, call spl_autoload_unregister() for all values returned from spl_autoload_functions()")
+            for root in h.loaders {
+                let cell = h.callbacks[root]
+                h.callbacks[root] = 0
+                release(mut h, cell)
+            }
+            h.loaders = []
+            return .Bool(true)
+        }
+        let at = callback_at(h, code, name)
+        if at < code.len() { callback = .Binary(std.bytes.of_str(code[at].words[1])) }
+    }
+    for i in 0..h.loaders.len() {
+        let root = h.loaders[i]
+        let cell = h.callbacks[root]
+        let seen: Vec<u64> = []
+        if !identical(h, callback, h.cells[cell].value, mut seen) { continue }
+        if register { return .Bool(true) }
+        for j in i+1..h.loaders.len() { h.loaders[j-1] = h.loaders[j] }
+        let _ = h.loaders.pop() ?? 0
+        h.callbacks[root] = 0
+        release(mut h, cell)
+        return .Bool(true)
+    }
+    if !register { return .Bool(false) }
+    let cell = create(mut h, move callback)
+    let root = h.callbacks.len()
+    h.callbacks.push(cell)
+    h.loaders.push(root)
+    if args.len() == 3 && args[2] == Value.Bool(true) {
+        let i = h.loaders.len()-1
+        while i > 0 { h.loaders[i] = h.loaders[i-1]; i -= 1 }
+        h.loaders[0] = root
+    }
+    .Bool(true)
+}
+
+priv fn probe_kind(op: str, kind: str) -> Value {
+    if op == "class_exists" { return .Bool(kind == "class" || kind == "enum" || kind == "abstract" || kind == "final") }
+    .Bool(op == "${kind}_exists")
+}
+
+priv struct AutoloadCall { op: str, dst: str, name: str, inputs: Vec<Value>, roots: Vec<u64>, cursor: u64 }
+
+priv fn can_autoload(h: Heap, name: str) -> bool {
+    if name.is_empty() { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b < 128 && b != '_' && b != '\\' && !std.text.is_ascii_alnum(b) { return false }
+    }
+    // An exception unwinds the frame and removes this recursion guard too.
+    for frame in h.frames {
+        if frame.resume is .Autoload(active) && active.op != "spl_autoload_call" && std.text.eq_ignore_ascii_case(active.name, name) { return false }
+    }
+    true
+}
+
+priv fn start_autoload(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, mut out: Output) -> u64 {
+    let name = binary_text(call.inputs[0])
+    if call.op != "spl_autoload_call" && name.starts_with("\\") { name = name[1..].clone() }
+    let roots = if call.op == "spl_autoload_call" || can_autoload(h, name) { h.loaders.clone() } else { [] }
+    let state = AutoloadCall { op: move call.op, dst: move call.dst, name: move name, inputs: move call.trace, roots: move roots, cursor: 0 }
+    autoload_next(mut h, code, pc, move state, mut out)
+}
+
+priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: AutoloadCall, mut out: Output) -> u64 {
+    let kind = class_kind(code, unalias(h, call.name))
+    let explicit = call.op == "spl_autoload_call"
+    if kind.is_empty() || (explicit && call.cursor == 0) {
+        // PHP visits newly appended loaders in the same lookup. Unregistered
+        // entries leave a zero in callbacks, even if re-registered later.
+        if call.cursor != 0 {
+            for root in h.loaders { if !call.roots.contains(root) { call.roots.push(root) } }
+        }
+        while call.cursor < call.roots.len() {
+            let cell = h.callbacks[call.roots[call.cursor]]
+            call.cursor += 1
+            if cell == 0 { continue }
+            let arg = Value.Binary(std.bytes.of_str(call.name))
+            return callback_frame(mut h, code, pc, cell, .Autoload(move call), [move arg], mut out)
+        }
+    }
+    let result = if call.op == "new" {
+        let owner = unalias(h, call.name)
+        instantiate(mut h, code, owner, mut out)
+    } else if explicit { Value.Null } else { probe_kind(call.op, kind) }
+    write_slot(mut h, call.dst, move result, mut out)
+    pc+1
+}

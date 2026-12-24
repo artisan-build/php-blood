@@ -17,6 +17,7 @@ priv fn class_probe(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
+    if autoload_builtin(op) { return true }
     if calendar_builtin(op) { return true }
     if op == "json_encode" || op == "json_decode" || op == "json_validate" || op == "json_last_error" || op == "json_last_error_msg" { return true }
     if class_probe(op) { return true }
@@ -28,6 +29,8 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if op == "spl_autoload_register" || op == "spl_autoload_functions" { return 0 }
+    if op == "spl_autoload_unregister" || op == "spl_autoload_call" { return 1 }
     if op == "date_create_from_format" || op == "date_create_immutable_from_format" { return 2 }
     if op == "date_date_set" { return 4 }
     if op == "date_time_set" || op == "date_isodate_set" { return 3 }
@@ -55,6 +58,10 @@ priv fn window_required(op: str) -> u64 {
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if op == "spl_autoload_register" { return ["callback", "throw", "prepend"] }
+    if op == "spl_autoload_unregister" { return ["callback"] }
+    if op == "spl_autoload_call" { return ["class"] }
+    if op == "spl_autoload_functions" { return [] }
     if op == "date_date_set" { return ["object", "year", "month", "day"] }
     if op == "date_isodate_set" { return ["object", "year", "week", "dayOfWeek"] }
     if op == "date_time_set" { return ["object", "hour", "minute", "second", "microsecond"] }
@@ -224,6 +231,9 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
     let w = code[pc].words
     let pending = call.inputs.len()
     let hooks: Vec<u64> = []
+    if !h.loaders.is_empty() && (class_probe(call.op) || call.op == "spl_autoload_call") {
+        call.trace = call.inputs.clone()
+    }
     let direct = w[0] == "implode" || (w[0] == "defined" && code[pc].target == 1) ||
         ((w[0] == "min" || w[0] == "max") && w.len() == 4 && !w[2].starts_with("...") && !w[3].starts_with("..."))
     let result = if call.join.cursor > 0 || call.replace.active { resume_elements(mut h, mut call, mut out) }
@@ -252,6 +262,9 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
     }
     let element = call.join.item is .Object(_) && out.fatal.is_empty()
     if !element && pending == call.inputs.len() && out.fatal.is_empty() {
+        if call.op == "spl_autoload_call" || (class_probe(call.op) && !class_listing(call.op) && !h.loaders.is_empty() && result == Value.Bool(false) && (call.inputs.len() == 1 || call.inputs[1] == Value.Bool(true))) {
+            return start_autoload(mut h, code, pc, move call, mut out)
+        }
         if call.op == "print_r" {
             return debug_value(mut h, code, pc, call.inputs[0], call.dst, result == Value.Bool(true), mut out)
         }
@@ -343,7 +356,9 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     for i in 0..argc {
         let label = labels[i]
         let parameter = "#${i+1} ($$$label)"
+        if label == "callback" && autoload_builtin(op) { continue }
         if args[i] == Value.Undefined {
+            if op == "spl_autoload_register" && i == 1 { args[i] = .Bool(true); continue }
             if op == "json_encode" && i == 1 { args[i] = .Int(0); continue }
             if label == "associative" { args[i] = .Null; continue }
             if label == "depth" { args[i] = .Int(512); continue }
@@ -444,14 +459,13 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         return .Null
     }
+    if autoload_builtin(op) { return loader_registry(mut h, code, op, args, mut out) }
     if calendar_builtin(op) { return calendar_call(mut h, op, args, mut out) }
     if class_listing(op) { return list_relations(mut h, code, op, args, mut out) }
     if class_probe(op) {
         let name = binary_text(args[0])
         if name.starts_with("\\") { name = name[1..].clone() }
-        let kind = class_kind(code, unalias(h, name))
-        if op == "class_exists" { return .Bool(kind == "class" || kind == "enum" || kind == "abstract" || kind == "final") }
-        return .Bool(op == "${kind}_exists")
+        return probe_kind(op, class_kind(code, unalias(h, name)))
     }
     if op == "unpack" { return unpack_bytes(mut h, args, mut out) }
     // Dispatch after binding so a nested jsonSerialize() can suspend the call.
