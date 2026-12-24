@@ -32,6 +32,25 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
         out.fatal = "Error: Cannot use [] for reading"
         return pc
     }
+    // For ordinary arrays the quiet lookup is also the value read. Repeating
+    // it would run key conversion and any associated warning handler twice.
+    if w[0] == "isset" && parts.len() == 2 && code[pc].target != 0 && h.cells[root].value is .Array(_) {
+        let key = raw_key(h, parts[1], mut out)
+        if w.len() == 3 && (key is .Array(_) || key is .Object(_)) {
+            out.fatal = "TypeError: Cannot access offset of type ${given_type(h, key)} in isset or empty"
+            return pc
+        }
+        let cell = array_read_cell(h, h.cells[root].value, move key, true, mut out)
+        if !out.fatal.is_empty() { return pc }
+        if w.len() == 4 {
+            let value = if cell == 0 { Value.Null } else { h.cells[cell].value.clone() }
+            write_slot(mut h, w[3], move value, mut out)
+        } else {
+            let yes = cell != 0 && truth(h, h.cells[cell].value)
+            write_slot(mut h, w[2], .Bool(yes), mut out)
+        }
+        return code[pc].target
+    }
     if w[0] == "isset" && parts.len() == 2 && h.cells[root].value is .Binary(bytes) {
         let coalesce = w.len() == 4
         let index = if coalesce { string_index(h, parts[1], true, mut out) } else { tested_index(h, parts[1], mut out) }

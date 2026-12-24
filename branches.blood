@@ -69,7 +69,32 @@ priv fn probed_fields(mut p: Parser, line: u64, move path: str) -> str {
     src
 }
 
+// offsetExists and __isset may replace either variable before the getter runs.
+priv fn capture_probe(mut p: Parser, line: u64, mut path: str, read: bool) -> str {
+    if !path.contains("/") { return "" }
+    let parts = path.split("/")
+    if parts.len() != 2 { return "" }
+    let receiver = if read { temporary(mut p) } else { parts[0].clone() }
+    if read { emit(mut p, line, ["copy", receiver.clone(), parts[0].clone()]) }
+    let key = parts[1].clone()
+    // Even isset must report an undefined key before calling offsetExists.
+    if key.starts_with(":") && key.len() > 2 && key.byte(2) == 36 {
+        let slot = key[1..2].clone()
+        let index = temporary(mut p)
+        emit(mut p, line, ["check_var", slot.clone(), key[2..].clone()])
+        emit(mut p, line, ["copy", index.clone(), move slot])
+        key = ":$index"
+    } else if read && key.starts_with(".:") {
+        let field = temporary(mut p)
+        emit(mut p, line, ["copy", field.clone(), key[2..].clone()])
+        key = ".:$field"
+    }
+    path = "$receiver/$key"
+    if read { receiver } else { "" }
+}
+
 priv fn quiet_offset(mut p: Parser, line: u64, move path: str) -> str {
+    let receiver = capture_probe(mut p, line, mut path, true)
     let dst = temporary(mut p)
     let valid = temporary(mut p)
     emit(mut p, line, ["set", dst.clone(), "n"])
@@ -83,6 +108,7 @@ priv fn quiet_offset(mut p: Parser, line: u64, move path: str) -> str {
     emit(mut p, line, ["copy", dst.clone(), move src])
     patch_here(mut p, branch)
     if indexed { patch_here(mut p, probe) }
+    if !receiver.is_empty() { emit(mut p, line, ["unset", move receiver]) }
     dst
 }
 

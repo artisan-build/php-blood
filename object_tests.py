@@ -7,6 +7,17 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    diagnostics('quiet reads keep the original receiver and key through offsetExists', b'''<?php
+        class A implements ArrayAccess {
+            function offsetExists($n):bool { global $obj,$key; $obj=null; $key='new'; return $n==='old'; }
+            function offsetGet($n):mixed { echo $n; return 42; }
+            function offsetSet($n,$v):void {}
+            function offsetUnset($n):void {}
+            function __destruct(){ echo 'released'; }
+        }
+        $obj=new A; $key='old'; var_dump($obj[$key]??12,$key);
+        $obj=new A; $key='missing'; var_dump(empty($obj[$key]),$key);
+        $a=[0,1]; var_dump(empty($a[1.2]),$a[1.2]??12);''')
     diagnostics('a fixed array reference expression detaches from the prior alias', b'''<?php
         $a=new SplFixedArray(1); $a[0]=2; $old=8; $x=&$old;
         var_dump($x=&$a[0]); $x=5; var_dump($a[0],$x,$old);''')

@@ -184,7 +184,7 @@ priv fn test_expression(mut p: Parser, move value: str, line: u64, dst: str, emp
     let end = p.code.len()
     let nullsafe = nullsafe_result(p.code, end, value)
     if final_address(mut p, value, line)? is .Some(path) {
-        test_path(mut p, line, dst, empty, path.clone())?
+        test_path(mut p, line, dst, empty, path.clone())
         if nullsafe {
             // A null receiver skips both the computed keys and their probe.
             let done = p.code.len()
@@ -205,7 +205,7 @@ priv fn test_expression(mut p: Parser, move value: str, line: u64, dst: str, emp
         emit(mut p, line, ["write_error", "Cannot use isset() on the result of an expression (you can use \"null !== expression\" instead)"])
         return
     }
-    test_path(mut p, line, dst, empty, move value)?
+    test_path(mut p, line, dst, empty, move value)
 }
 
 priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { std.Malformed } {
@@ -225,7 +225,7 @@ priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { s
         if root == path { emit(mut p, line, ["static_access", move scope, move field, move action, dst.clone()]) }
         else {
             emit(mut p, line, ["static_access", move scope, move field, "quiet", move root])
-            test_path(mut p, line, dst, empty, move path)?
+            test_path(mut p, line, dst, empty, move path)
         }
         return
     }
@@ -242,7 +242,7 @@ priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { s
         if path == root { emit_symbol(mut p, line, move action, move key, dst.clone(), global) }
         else {
             emit_symbol(mut p, line, "quiet", move key, move root, global)
-            test_path(mut p, line, dst, empty, move path)?
+            test_path(mut p, line, dst, empty, move path)
         }
         return
     }
@@ -259,10 +259,10 @@ priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { s
         let receiver = quiet_read(mut p, line, move path)
         path = "$receiver/.$field"
     }
-    test_path(mut p, line, dst, empty, move path)?
+    test_path(mut p, line, dst, empty, move path)
 }
 
-priv fn test_path(mut p: Parser, line: u64, dst: str, empty: bool, move path: str) fails { std.Malformed } {
+priv fn test_path(mut p: Parser, line: u64, dst: str, empty: bool, move path: str) {
     if path.contains("/+") { emit(mut p, line, ["declaration_error", "Cannot use [] for reading"]); return }
     if path.contains("/.") {
         let parts = path.split("/")
@@ -271,29 +271,7 @@ priv fn test_path(mut p: Parser, line: u64, dst: str, empty: bool, move path: st
             path = "$receiver/${parts[2]}"
         }
     }
-    // An undefined offset can throw via an error handler before offsetExists runs.
-    if path.contains("/:") {
-        let parts = path.split("/")
-        if parts.len() == 2 && parts[1].len() > 2 && parts[1].byte(2) == 36 {
-            let key = temporary(mut p)
-            let slot = parts[1][1..2].clone()
-            emit(mut p, line, ["check_var", slot.clone(), parts[1][2..].clone()])
-            emit(mut p, line, ["copy", key.clone(), move slot])
-            path = "${parts[0]}/:$key"
-        }
-    }
-    // __isset can replace both the receiver and the property name before __get.
-    if empty && path.contains("/.") {
-        let parts = path.split("/.")
-        if parts.len() != 2 { fail std.Malformed { at: line } }
-        let receiver = temporary(mut p)
-        emit(mut p, line, ["copy", receiver.clone(), parts[0].clone()])
-        if parts[1].starts_with(":") {
-            let key = temporary(mut p)
-            emit(mut p, line, ["copy", key.clone(), parts[1][1..].clone()])
-            path = "$receiver/.:$key"
-        } else { path = "$receiver/.${parts[1]}" }
-    }
+    let receiver = capture_probe(mut p, line, mut path, empty)
     let check = p.code.len()
     emit(mut p, line, ["isset", path.clone(), dst.clone()])
     if empty {
@@ -303,6 +281,7 @@ priv fn test_path(mut p: Parser, line: u64, dst: str, empty: bool, move path: st
         emit(mut p, line, ["bool", dst.clone(), move value])
         patch_here(mut p, branch)
         patch_here(mut p, check)
+        if !receiver.is_empty() { emit(mut p, line, ["unset", move receiver]) }
         emit(mut p, line, ["not", dst.clone(), dst.clone()])
     }
 }
