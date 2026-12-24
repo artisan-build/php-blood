@@ -874,7 +874,13 @@ priv fn compile_program(source: str, move directory: str, filename: str, move fo
             let lower = std.text.ascii_lower_str(name)
             if lower == "namespace" { emit(mut p, at, ["declaration_error", "Cannot use '$name' as namespace name"]) }
             if lower.starts_with("namespace\\") { emit(mut p, at, ["parse_error", "syntax error, unexpected namespace-relative name \"$name\", expecting \"{\""]) }
-            if inside { emit(mut p, at, ["declaration_error", "Namespace declarations cannot be nested"]) }
+            if inside {
+                let message = if peek(p) == ";" { "Cannot mix bracketed namespace declarations with unbracketed namespace declarations" }
+                    else { "Namespace declarations cannot be nested" }
+                emit(mut p, at, ["declaration_error", move message])
+                inside = false
+                break
+            }
             inside = accept(mut p, "{")
             if inside { bracketed = true } else { expect(mut p, ";")?; plain = true }
             if bracketed && plain { emit(mut p, at, ["declaration_error", "Cannot mix bracketed namespace declarations with unbracketed namespace declarations"]) }
@@ -905,10 +911,15 @@ priv fn compile_program(source: str, move directory: str, filename: str, move fo
                 emit(mut p, at, ["declaration_error", move marker_error])
             }
             p.cursor += 1
+            let group_line = row(p)
             loop {
                 let line = row(p)
                 let local = identifier(mut p)?
                 check_declaration_name(mut p, local, line, false)
+                let lower = std.text.ascii_lower_str(local)
+                if lower == "true" || lower == "false" || lower == "null" {
+                    emit(mut p, group_line, ["declaration_error", "Cannot redeclare constant '$local'"])
+                }
                 let name = declaration_name(mut p, line, "const", local)
                 expect(mut p, "=")?
                 let value = if closure_start(p) {

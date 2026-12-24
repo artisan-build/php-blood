@@ -26,7 +26,7 @@ def check(path):
 def check_fixture(path, parts):
     kind, source, expected, _ = parts
     name = path.with_suffix('.php').name
-    needs_filename = name.encode() in expected or (kind == b'EXPECTF' and b'%s.php' in expected)
+    needs_filename = name.encode() in expected or (kind == b'EXPECTF' and (b'%s.php' in expected or b'%d.php' in expected))
     reads_source = b'__FILE__' in source and (b'fopen(' in source or b'file_get_contents(' in source)
     if not reads_source and (kind not in (b'EXPECTF', b'EXPECTREGEX') or not needs_filename):
         return check_output(*parts)
