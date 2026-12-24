@@ -616,6 +616,9 @@ if __name__ == '__main__':
             }
         }
         var_dump(substr_count('ababa','aba',length:5),array_map(strrpos(...),['ababa'],['aba']));''')
+    compare_source('preg_quote escapes NUL and only the first byte of a delimiter', br'''<?php
+        $s="\0a/#:\\-!{}";var_dump(preg_quote($s),preg_quote(delimiter:'/a',str:$s));
+        var_dump(preg_quote($s,null),DIRECTORY_SEPARATOR,PATH_SEPARATOR);''')
     compare_source('quoted printable distinguishes raw and escaped NUL and soft breaks', br'''<?php
         var_dump(quoted_printable_decode("a=00b\0c"),quoted_printable_decode("a= \t\r\nb=  x="));
         var_dump(quoted_printable_encode(str_repeat('a',69)."\xc4\x85 \r\n \n"));''')

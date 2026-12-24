@@ -73,6 +73,34 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
             "copy" => "offsetSet", "unset" => "offsetUnset", "isset" => "offsetExists", _ => "offsetGet",
         }
         let target = implementation(code, owner, method)
+        // SPL distinguishes an omitted offset from an explicit null. A plain
+        // ArrayAccess implementation instead receives null for both.
+        if parts[1] == "+" && method == "offsetGet" && array_backed(h.tables[id]) &&
+            (argument || w[0] == "ref" || (w[0] == "dimension" && w.len() == 4 && w[3] == "nested")) {
+            let site = if argument { pc+1 } else { pc }
+            if target < code.len() && fixed_parameters(code[target].words) != 0 && !code[target].words[5].is_empty() {
+                let next = hook_frame(mut h, code, site, target, .Object(id), owner, .Store, [], mut out)
+                if next != site { h.frames[h.frames.len()-1].argc = 1 }
+                return next
+            }
+            diagnose(mut out, "Notice: Indirect modification of overloaded element of $owner has no effect")
+            if target < code.len() {
+                let header = code[target].words
+                if fixed_parameters(header) == 0 { out.unsupported = true; return pc }
+                out.fatal = "ArgumentCountError: ${header[1]}(): Argument #1 (${header[4]}) not passed"
+                let args = trace_inputs(mut h, [.Null])
+                internal_exception(mut h, code, "offsetGet", header[1].split("::")[0], root, args, mut out)
+                return pc
+            }
+            if w[0] == "ref" || argument {
+                if destination(mut h, code[site].words[1], .Bind, mut out) is .Some(dst) {
+                    let cell = create(mut h, .Null)
+                    finish_reference(mut h, code[site].words, dst, cell, mut out)
+                    release(mut h, cell)
+                }
+            } else { write_slot(mut h, w[2], .Null, mut out) }
+            return site+1
+        }
         if (spl_backed(h.tables[id]) && target == code.len()) || owner == "WeakMap" || owner == "SplObjectStorage" {
             if owner == "WeakMap" && parts[1] == "+" { out.fatal = "Error: Cannot append to WeakMap"; return pc }
             let fixed = fixed_backed(h.tables[id])

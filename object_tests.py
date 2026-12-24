@@ -196,6 +196,11 @@ def dispatch():
         foreach(new ArrayIterator($x) as &$v)$v=7;
         foreach(new ArrayObject($y) as &$w)$w=7;
         var_dump($x,$y);''')
+    diagnostics('SPL distinguishes an omitted offset from an explicit null', b'''<?php
+        class D extends ArrayIterator {
+            function offsetGet($key=12): mixed {var_dump($key,func_num_args());return [];}
+        }
+        foreach([new D,new ArrayObject] as $o){$o[][1]=2;$o[null][1]=3;var_dump($o);}''')
     diagnostics('SPL object offsets see declared null and skip uninitialized properties', b'''<?php
         class Box { public $a=null; public int $b; private $c=1; }
         $o=new Box;$s=new ArrayObject($o);
