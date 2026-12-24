@@ -429,6 +429,18 @@ def dispatch():
 
 
 def typed_references():
+    diagnostics('failed compound assignments can reset weakly typed properties', b'''<?php
+        class Box { public int $a=7; public string $b='abc'; public $c=7; }
+        $o=new Box; $alias=&$o->b;
+        try{$o->a/=0;}catch(Throwable $e){echo $e->getMessage();}
+        try{$alias-=1;}catch(Throwable $e){echo $e->getMessage();}
+        try{$o->c/=0;}catch(Throwable $e){echo $e->getMessage();}
+        var_dump($o,$alias);''')
+    diagnostics('failed compound assignments through strict nullable aliases chain errors', b'''<?php
+        declare(strict_types=1); class Box { public ?int $a=7; }
+        $o=new Box;try{$o->a/=0;}catch(Throwable $e){echo $e;}
+        $alias=&$o->a;try{$alias/=0;}catch(Throwable $e){echo $e;}
+        var_dump($alias);''')
     for left, right, reverse, target in product(['?int', '?string', '?float'], ['?int', '?string', '?float'],
                                                [False, True], ['$r', '$o->a', '$o->b']):
         first, second = 'ba' if reverse else 'ab'
