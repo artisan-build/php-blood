@@ -336,7 +336,9 @@ Both [date constructors](date_input.blood) accept `@` timestamps and four-digit 
 
 `DateTimeZone` supports UTC, Z and fixed offsets, including `+0545` and `-03:00:30`. A zone in the input string overrides the constructor's timezone argument. `getTimezone()` returns a fresh object. `getName()` and the `e` token preserve offset seconds, while `P` and `p` omit them.
 
-Selected [timezone abbreviations](date_input.blood) carry a fixed offset and daylight flag. `EDT` means UTC−04:00 even in January. `GMT+5` means UTC+05:00, but `gmt+5` in a date string keeps GMT and ignores the second zone. `new DateTimeZone('gmt+5')` throws instead. Kin does not expose the parser warning through `getLastErrors()` yet.
+Selected [timezone abbreviations](date_input.blood) carry a fixed offset and daylight flag. `EDT` means UTC−04:00 even in January. `GMT+5` means UTC+05:00, but `gmt+5` in a date string keeps GMT and ignores the second zone. `new DateTimeZone('gmt+5')` throws instead.
+
+`date_get_last_errors()` and both `getLastErrors()` methods share the latest date construction warnings. `strtotime()` leaves them alone. PHP counts two warnings for `2023-02-29 24:00:00` but returns only one message: the date warning overwrites the time warning at the same byte position. Kin covers date and time overflow and duplicate zones within the supported grammar.
 
 `setTimezone()` preserves the timestamp and fractional second. Kin also supports `date_timezone_get`, `date_timezone_set`, `timezone_open` and the procedural name, offset, location and transition queries for these zones. Only UTC has location and transition records. Its transition list contains the state at the start of the requested range, even if the end comes first.
 

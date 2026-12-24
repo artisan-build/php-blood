@@ -6,7 +6,7 @@ priv fn calendar_builtin(op: str) -> bool {
         op == "timezone_offset_get" || op == "timezone_location_get" || op == "timezone_transitions_get" { return true }
     if op == "strtotime" || op == "date_create" || op == "date_create_immutable" || op == "date_format" ||
         op == "date_timestamp_get" || op == "date_timestamp_set" || op == "date_offset_get" { return true }
-    if op == "getdate" || op == "localtime" || op == "idate" { return true }
+    if op == "getdate" || op == "localtime" || op == "idate" || op == "date_get_last_errors" { return true }
     op == "checkdate" || op == "gmmktime" || op == "gmdate" || op == "date" || op == "mktime" ||
         op == "date_default_timezone_get" || op == "date_default_timezone_set"
 }
@@ -32,6 +32,7 @@ priv fn january(y: i64) -> i64 {
 }
 
 priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    if op == "date_get_last_errors" { return date_errors(mut h) }
     if op == "date_date_set" || op == "date_isodate_set" || op == "date_time_set" {
         let .Object(id) = args[0] else { assert false; return .Null }
         let method = match op { "date_date_set" => "setDate", "date_isodate_set" => "setISODate", _ => "setTime" }
@@ -68,7 +69,7 @@ priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -
         let .Binary(input) = args[0] else { assert false; return .Null }
         if op == "strtotime" && input.is_empty() { return .Bool(false) }
         let zone = if op == "strtotime" { DateZone.Utc } else if input_zone(h, args) is .Some(z) { z } else { out.unsupported = true; return .Null }
-        let .Some(moment) = parse_instant(input, zone) else { out.unsupported = true; return .Null }
+        let .Some(moment) = parse_instant(mut h, input, zone, op != "strtotime") else { out.unsupported = true; return .Null }
         if op == "strtotime" { return .Int(moment.seconds) }
         return new_instant(mut h, if op == "date_create" { "DateTime" } else { "DateTimeImmutable" }, moment)
     }
