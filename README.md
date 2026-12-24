@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,435 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,438 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,402 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 22 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 1,033 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, nine SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Literal tests](source_tests.py) compare 1,403 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 22 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 1,035 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, eleven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
@@ -426,13 +426,13 @@ PHP accepts `#[MissingTag(UNKNOWN)] class A {}` even when neither name exists. I
 
 `#[Deprecated]` raises `E_USER_DEPRECATED` on supported calls, direct trait uses and reads of global constants, class constants and enum cases. Kin resolves message and version arguments at use time. A deprecation handler can prevent a second `NoDiscard` warning by throwing. Reflection, nested handler traces and initializer caching with active handlers remain incomplete.
 
-[Class relationships](relationships.blood) distinguish `is_a` from `is_subclass_of` for objects and names, including inherited interfaces. Only `is_subclass_of` accepts a class name by default. Built-in class coverage is partial and neither check invokes an autoloader.
+[Class relationships](relationships.blood) distinguish `is_a` from `is_subclass_of` for objects and names, including inherited interfaces. Only `is_subclass_of` accepts a class name by default. When strings are allowed, both can autoload the first argument, never the comparison target. `class_alias`, `class_uses`, `class_parents` and `class_implements` also try registered loaders unless explicitly disabled.
 
 `class_alias` registers a second name at runtime. Construction, type checks, static calls and member inspection use the original class. `Alias::class` retains the source spelling. `get_declared_traits()` lists top-level traits with their declared spelling, then runtime trait aliases in lowercase. Alias resolution in inherited constants, trait composition and variance checks remains partial.
 
 [Class defaults](class_vars.blood) use declaration values even after writes to static properties. `get_class_vars` reports uninitialized typed properties as null and skips virtual properties without invoking getters.
 
-[Member inspection](member_exists.blood) distinguishes class names from objects in `method_exists`, checks declared and dynamic properties without running getters in `property_exists`, and filters `get_class_methods` by caller scope. Internal class metadata is partial. Kin doesn't autoload unknown names.
+[Member inspection](member_exists.blood) distinguishes class names from objects in `method_exists`, checks declared and dynamic properties without running getters in `property_exists`, and filters `get_class_methods` by caller scope. These functions and `get_class_vars` can autoload unknown names. Internal class metadata is partial.
 
 `#[AllowDynamicProperties]` suppresses creation deprecations on named and anonymous classes, their descendants and clones. It does not suppress undefined-property warnings. A compound update can leave a new property set to `null` even when the arithmetic throws. General attribute reflection and delayed validation remain unsupported.
 

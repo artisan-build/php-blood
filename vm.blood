@@ -1138,12 +1138,19 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         else if op == "write_export" { export_result(mut h, ins.words, mut out) }
         else if op == "get_class_vars" { next = class_vars(mut h, code, pc, mut out) }
         else if op == "method_exists" || op == "property_exists" || op == "get_class_methods" || op == "get_declared_traits" || op == "is_a" || op == "is_subclass_of" || op == "class_alias" {
-            let result = if op == "get_class_methods" { class_methods(mut h, code, ins.words, mut out) }
+            let lookup = Lookup { name: "", argument: "" }
+            let result = if op == "get_class_methods" { class_methods(mut h, code, ins.words, mut lookup, mut out) }
                 else if op == "get_declared_traits" { declared_traits(mut h, code, ins.words.len()-2, mut out) }
-                else if op == "class_alias" { Value.Bool(class_alias(mut h, code, ins.words, mut out)) }
-                else if op == "is_a" || op == "is_subclass_of" { Value.Bool(class_relationship(mut h, code, ins.words, mut out)) }
-                else { Value.Bool(member_exists(mut h, code, ins.words, mut out)) }
+                else if op == "class_alias" { Value.Bool(class_alias(mut h, code, ins.words, mut lookup, mut out)) }
+                else if op == "is_a" || op == "is_subclass_of" { Value.Bool(class_relationship(mut h, code, ins.words, mut lookup, mut out)) }
+                else { Value.Bool(member_exists(mut h, code, ins.words, mut lookup, mut out)) }
             if !out.fatal.is_empty() { builtin_error(mut h, code, pc, op, 2, mut out) }
+            else if !lookup.name.is_empty() {
+                let inputs: Vec<Value> = []
+                for i in 2..ins.words.len() { inputs.push(h.cells[h.vars[variable(ins.words[i])]].value.clone()) }
+                let call = AutoloadCall { op: op.clone(), dst: ins.words[1].clone(), name: move lookup.name, argument: move lookup.argument, inputs: move inputs, roots: h.loaders.clone(), cursor: 0 }
+                next = autoload_next(mut h, code, pc, move call, mut out)
+            }
             else { write_slot(mut h, ins.words[1], move result, mut out) }
         }
         else if op == "compact" || op == "extract" {
@@ -1307,7 +1314,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let name = runtime_class(h, code, ins.words[2], mut out)
             if out.fatal.is_empty() {
                 let roots = if can_autoload(h, name) { h.loaders.clone() } else { [] }
-                let call = AutoloadCall { op: "new", dst: ins.words[1].clone(), name: move name, inputs: [], roots: move roots, cursor: 0 }
+                let call = AutoloadCall { op: "new", dst: ins.words[1].clone(), name: move name, argument: "", inputs: [], roots: move roots, cursor: 0 }
                 next = autoload_next(mut h, code, pc, move call, mut out)
             }
         } else if op == "new" || op == "class_name" || op == "class_const" {

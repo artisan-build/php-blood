@@ -41,6 +41,16 @@ priv fn class_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output
     let name = binary_text(text)
     let owner = if name.starts_with("\\") { name[1..].clone() } else { name.clone() }
     owner = unalias(h, owner)
+    if out.fatal.is_empty() && !h.loaders.is_empty() && class_kind(code, owner).is_empty() && can_autoload(h, owner) {
+        let call = AutoloadCall { op: "get_class_vars", dst: w[1].clone(), name: move owner, argument: "", inputs: [move text], roots: h.loaders.clone(), cursor: 0 }
+        return autoload_next(mut h, code, pc, move call, mut out)
+    }
+    visible_vars(mut h, code, pc, owner, move text, mut out)
+}
+
+priv fn visible_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, owner: str, move text: Value, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let name = binary_text(text)
     let chain: Vec<u64> = []
     let at = class_at(code, owner)
     while at < code.len() {

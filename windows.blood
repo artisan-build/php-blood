@@ -262,7 +262,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
     }
     let element = call.join.item is .Object(_) && out.fatal.is_empty()
     if !element && pending == call.inputs.len() && out.fatal.is_empty() {
-        if call.op == "spl_autoload_call" || (class_probe(call.op) && !class_listing(call.op) && !h.loaders.is_empty() && result == Value.Bool(false) && (call.inputs.len() == 1 || call.inputs[1] == Value.Bool(true))) {
+        if call.op == "spl_autoload_call" || (class_probe(call.op) && !h.loaders.is_empty() && result == Value.Bool(false) && (call.inputs.len() == 1 || call.inputs[1] == Value.Bool(true))) {
             return start_autoload(mut h, code, pc, move call, mut out)
         }
         if call.op == "print_r" {
@@ -461,7 +461,10 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     }
     if autoload_builtin(op) { return loader_registry(mut h, code, op, args, mut out) }
     if calendar_builtin(op) { return calendar_call(mut h, op, args, mut out) }
-    if class_listing(op) { return list_relations(mut h, code, op, args, mut out) }
+    if class_listing(op) {
+        if !h.loaders.is_empty() && args[0] is .Binary(_) && (argc == 1 || args[1] == Value.Bool(true)) && reflected_name(h, code, binary_text(args[0])).is_empty() { return .Bool(false) }
+        return list_relations(mut h, code, op, args, mut out)
+    }
     if class_probe(op) {
         let name = binary_text(args[0])
         if name.starts_with("\\") { name = name[1..].clone() }

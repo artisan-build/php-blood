@@ -1,6 +1,6 @@
 namespace php_blood
 
-priv fn member_exists(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
+priv fn member_exists(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut lookup: Lookup, mut out: Output) -> bool {
     let op = w[0]
     if w.len() != 4 {
         out.fatal = "ArgumentCountError: $op() expects exactly 2 arguments, ${w.len()-2} given"
@@ -28,6 +28,7 @@ priv fn member_exists(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out:
         return false
     }
     let name = binary_text(text)
+    if !object && defer_lookup(h, code, owner, name, mut lookup) { return false }
     if !method && subject is .Object(id) && h.tables[id].closure is .None {
         if owner == "__PHP_Incomplete_Class" { incomplete_read(h, id, op, mut out); return false }
         for i in 0..h.tables[id].fields.len() {
@@ -85,7 +86,7 @@ priv fn declared_member(h: Heap, code: Vec<Instruction>, owner: str, name: str, 
         ((name == "trace" || name == "previous" || name == "string") && (builtin == "Error" || builtin == "Exception") && first == code.len())
 }
 
-priv fn class_methods(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> Value {
+priv fn class_methods(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut lookup: Lookup, mut out: Output) -> Value {
     if w.len() != 3 {
         out.fatal = "ArgumentCountError: get_class_methods() expects exactly 1 argument, ${w.len()-2} given"
         return .Null
@@ -94,6 +95,11 @@ priv fn class_methods(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out:
     let owner = if subject is .Object(id) { h.tables[id].lineage[0].clone() } else { binary_text(subject) }
     if owner.starts_with("\\") { owner = owner[1..].clone() }
     owner = unalias(h, owner)
+    if subject is .Binary(_) && defer_lookup(h, code, owner, "", mut lookup) { return .Null }
+    visible_methods(mut h, code, owner, subject, mut out)
+}
+
+priv fn visible_methods(mut h: Heap, code: Vec<Instruction>, owner: str, subject: Value, mut out: Output) -> Value {
     let scope = scope_of(h)
     let methods: Vec<str> = []
     let seen: Vec<str> = []

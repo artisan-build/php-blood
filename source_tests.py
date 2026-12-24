@@ -9,6 +9,7 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
+type_declarations/variance/mixed_return_type
 autoload/bug78921 type_declarations/typed_properties_class_loading
 enum/enum_exists
 enum/backed-int-const-expr enum/case-attributes enum/enum-attributes enum/weak-map
@@ -942,6 +943,24 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
                  'isInstantiable_basic', 'isInstantiable_variation', 'isInstance_basic', 'isCloneable_002']:
         compare_source('ReflectionClass '+case, *fixture_parts(reflection / ('ReflectionClass_'+case+'.phpt')))
     spl = root.parents[1] / 'ext/spl/tests'
+    compare_source('member checks resume after loading only the subject class', b'''<?php
+class Base {}
+spl_autoload_register(function($name) {
+    echo $name;
+    if ($name === 'Child') { class Child extends Base { public $id = 3; } }
+    if ($name === 'Worker') { class Worker { function run() {} } }
+    if ($name === 'Item') { class Item { public $cost = 7; } }
+});
+var_dump(is_a('Child', 'Base'), is_subclass_of('Child', 'Unknown'), get_class_vars('Child'));
+var_dump(method_exists('Worker', 'RUN'), property_exists('Item', 'cost'));
+''')
+    compare_source('failed listings warn at the lookup site before propagating exceptions', b'''<?php
+spl_autoload_register(function($name) {
+    throw new Exception($name);
+});
+try { class_uses('Missing'); } catch (Exception $e) { echo $e->getMessage(); }
+try { class_alias('Missing', 'Copy'); } catch (Exception $e) { echo $e->getMessage(); }
+''')
     compare_source('SPL identifies inherited static callbacks by the called class', b'''<?php
 class ParentLoader {
     static function Load($name) { echo static::class, $name; }

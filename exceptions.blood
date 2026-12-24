@@ -327,6 +327,13 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
         if h.frames.is_empty() { break }
         let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
         if frame.resume is .Lazy { root, backup, after: _ } { rollback_lazy(mut h, root, backup) }
+        // These builtins report a failed lookup even as the loader's exception escapes.
+        if frame.resume is .Autoload(load) && (load.op == "class_alias" || class_listing(load.op)) {
+            out.line = frame.line
+            let raw = binary_text(load.inputs[0])
+            if load.op == "class_alias" { diagnose(mut out, "Warning: Class \"$raw\" not found") }
+            else { diagnose(mut out, "Warning: ${load.op}(): Class $raw does not exist and could not be loaded") }
+        }
         if frame.resume is .Json { dst: _, inputs: _, state } && !json_throws(state.flags) {
             h.json_error = state.error
         }
