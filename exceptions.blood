@@ -330,13 +330,17 @@ priv fn push_region(mut h: Heap, code: Vec<Instruction>, pc: u64, suppression: u
 
 priv fn transfer(mut h: Heap, code: Vec<Instruction>, exit: Exit, src: str, mut out: Output) -> u64 {
     let path = src.clone()
+    // Retain the jump site across finally, including the first temporary
+    // owned by the loops we are leaving. The outer cursor must stay live.
+    let dest = if exit is .Jump(site) { code[site].target } else { 0 }
+    let keep = if exit is .Jump(site) && code[site].words.len() > 1 { variable(code[site].words[1]) } else { h.vars.len() }
     let i = h.regions.len()
     while i > 0 {
         i -= 1
         let start = h.regions[i].start
         let end = h.regions[i].cleanup
         if h.regions[i].depth != h.frames.len() { break }
-        if exit is .Jump(dest) && dest > start && dest <= code[end].target { return dest }
+        if exit is .Jump(_) && dest > start && dest <= code[end].target { break }
         // A failed return from finally still chains the suspended exception.
         // Leave running cleanups visible to unwind until the type check passes.
         if h.regions[i].running {
@@ -344,9 +348,6 @@ priv fn transfer(mut h: Heap, code: Vec<Instruction>, exit: Exit, src: str, mut 
             continue
         }
         let saved = code[start].words[1]
-        if exit is .Jump(dest) && dest < code.len() && code[dest].words[0] == "destination" {
-            release_temporaries(mut h, variable(saved)+1)
-        }
         if exit is .Returning(has) && has {
             if !h.frames.is_empty() {
                 // The local catch can intercept a return type error. A finally
@@ -363,10 +364,16 @@ priv fn transfer(mut h: Heap, code: Vec<Instruction>, exit: Exit, src: str, mut 
         }
         while h.regions.len() > i+1 { let _ = pop_region(mut h) }
         h.regions[i].exit = exit
+        if exit is .Returning(_) || exit is .Jump(_) {
+            let pending = h.pending.len()
+            release_temporaries(mut h, variable(saved)+1)
+            // If a loop destructor throws here, this try can still catch it.
+            if h.pending.len() > pending { return end }
+        }
         h.regions[i].running = true
         return end+1
     }
-    if exit is .Jump(dest) { return dest }
+    if exit is .Jump(_) { release_temporaries(mut h, keep); return dest }
     if h.frames.is_empty() { return code.len() }
     let strict = h.strict
     leave_frame(mut h, code, path, strict, mut out)

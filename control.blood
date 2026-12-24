@@ -157,10 +157,7 @@ priv fn loop_exit(mut p: Parser, line: u64) fails { std.Malformed } {
     else if depth > p.loops.len() { emit(mut p, line, ["declaration_error", "Cannot '$op' $depth levels"]) }
     else {
         let keep = p.loops[p.loops.len()-depth]
-        let high = p.temps
-        cleanup(mut p, keep, line)
-        p.temps = high
-        p.code.push(Instruction { words: [move op, "$depth"], line, target: depth })
+        p.code.push(Instruction { words: [move op, "@$keep", "$depth"], line, target: depth })
     }
 }
 
@@ -258,8 +255,9 @@ priv fn resolve_jumps(mut p: Parser, body: u64, advance: u64) {
         let op = p.code[i].words[0].clone()
         if op != "break" && op != "continue" { continue }
         if p.code[i].target > 1 { p.code[i].target -= 1; continue }
+        let levels = p.code[i].words.pop() ?? "1"
         if op == "continue" && advance == std.u64.MAX {
-            let depth = std.num.parse_u64(p.code[i].words[1]) ?? 1
+            let depth = std.num.parse_u64(levels) ?? 1
             let suffix = if depth == 1 { "" } else { " $depth" }
             let hint = if p.loops.is_empty() { "" } else { ". Did you mean to use \"continue ${depth+1}\"?" }
             p.code[i].words.push("Warning: \"continue$suffix\" targeting switch is equivalent to \"break$suffix\"$hint")

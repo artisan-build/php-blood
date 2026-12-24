@@ -58,6 +58,7 @@ grammar/bug35411 grammar/bug41401 grammar/bug45147
 generators/yield_closure generators/ignored_send_leak enum/serialize type_declarations/typed_properties_024
 exceptions/bug48428 try/finally_goto_003 traits/static_002
 try/catch_finally_005 try/finally_goto_005 try/try_finally_006
+try/try_finally_016 try/try_finally_017 try/try_finally_022 try/bug72213_2
 try/try_catch_finally_001 try/try_catch_finally_002 try/try_catch_finally_003
 attributes/override/002 attributes/override/007 attributes/override/009 attributes/override/012 attributes/override/013
 attributes/override/015 attributes/override/016 attributes/override/019 attributes/override/023 attributes/override/024
