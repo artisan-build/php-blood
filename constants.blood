@@ -2,6 +2,20 @@ namespace php_blood
 
 priv struct Constant { name: str, cell: u64, warning: Vec<str>, declaration: u64 }
 
+// Only the namespace folds case. Preserve the spelling recorded by define()
+// or const for reflection and deprecation messages.
+priv fn constant_key(name: str) -> str {
+    let parts = name.split("\\")
+    let local = parts[parts.len()-1]
+    let prefix = std.text.ascii_lower_str(name[..name.len()-local.len()].clone())
+    "$prefix$local"
+}
+
+priv fn same_constant(declared: str, requested: str) -> bool {
+    declared == requested || (requested.contains("\\") && !requested.contains("::") &&
+        std.text.eq_ignore_ascii_case(declared, requested) && constant_key(declared) == constant_key(requested))
+}
+
 // A constant may supply its own warning message. Suppress the nested
 // warning for that name only, without hiding reads of other constants.
 priv fn warn_constant(mut h: Heap, code: Vec<Instruction>, owner: str, args: Vec<str>, label: str, mut out: Output) {
@@ -19,9 +33,10 @@ priv fn read_global_constant(mut h: Heap, code: Vec<Instruction>, names: Vec<str
         if value == Value.Undefined { continue }
         warn_builtin_constant(name, mut out)
         for i in 0..h.constants.len() {
-            if h.constants[i].name != name || h.constants[i].warning.is_empty() { continue }
+            if h.constants[i].warning.is_empty() || !same_constant(h.constants[i].name, name) { continue }
             let args = h.constants[i].warning.clone()
-            warn_constant(mut h, code, "", args, "Constant $name", mut out)
+            let label = "Constant ${h.constants[i].name}"
+            warn_constant(mut h, code, "", args, label, mut out)
             break
         }
         return value
@@ -79,7 +94,7 @@ priv fn json_constant(name: str) -> Value {
 }
 
 priv fn named_constant(h: Heap, name: str) -> Value {
-    for item in h.constants { if item.name == name { return h.cells[item.cell].value.clone() } }
+    for item in h.constants { if same_constant(item.name, name) { return h.cells[item.cell].value.clone() } }
     let level = error_constant(name)
     if level != 0 { return .Int(level) }
     if std.text.eq_ignore_ascii_case(name, "true") { return .Bool(true) }
@@ -144,7 +159,7 @@ priv fn register_constant(mut h: Heap, move name: str, arg: Value, insensitive: 
         diagnose(mut out, "Warning: define(): Argument #3 ($$case_insensitive) is ignored since declaration of case-insensitive constants is no longer supported")
     }
     if name == "__COMPILER_HALT_OFFSET__" || named_constant(h, name) != Value.Undefined {
-        diagnose(mut out, "Warning: Constant $name already defined, this will be an error in PHP 9")
+        diagnose(mut out, "Warning: Constant ${constant_key(name)} already defined, this will be an error in PHP 9")
         return .Bool(false)
     }
     let path: Vec<u64> = []
