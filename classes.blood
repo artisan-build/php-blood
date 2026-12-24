@@ -766,15 +766,15 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
             if skips.is_empty() && before > 0 && (after == "??=" || after == "=" || compound_operator(after) || after == "++" || after == "--") {
                 let op = p.code[before-1].words[0].clone()
                 if literal { emit(mut p, line, ["declaration_error", "Cannot use temporary expression in write context"]) }
-                else if !call_result(p.code, before, path) && op != "strlen" && !counting(op) && op != "type_test" { fail std.Malformed { at: line } }
+                else if builtin_temporary(p.code[before-1]) {
+                    emit(mut p, line, ["declaration_error", "Cannot use result of built-in function in write context"])
+                } else if !call_result(p.code, before, path) && op != "strlen" && !counting(op) && op != "type_test" && op != "gettype" { fail std.Malformed { at: line } }
                 else if op == "invoke" {
                     // Method dispatch is dynamic, so target can point to the
                     // consuming expression instead of a function declaration.
                     p.code[before-1].target = p.code.len()
                 } else if op == "call" || op == "callable" {
                     p.code[before-1].words[0] = if op == "call" { "call_ref" } else { "callable_ref" }
-                } else if op == "strlen" || counting(op) || op == "type_test" {
-                    emit(mut p, line, ["declaration_error", "Cannot use result of built-in function in write context"])
                 }
                 // Keep all dimensions attached to the result cell. A value
                 // return writes to a temporary; a reference writes through.

@@ -7,6 +7,14 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('invalid relative catch type points to the first union member', b'''<?php
+        try {} catch (
+            Exception |
+            parent $ex) {}''', 255)
+    diagnostics('a named strlen call assigns its value through an existing alias', b'''<?php
+        $v=42;$r=&$v;
+        $r=&strlen(string: 'abc');
+        var_dump($r,$v);''')
     for source in ['gen()', '$g']:
         keep = '$g=gen();' if source == '$g' else ''
         diagnostics(f'generator cleanup before or after uncaught error: {source}', f'''<?php

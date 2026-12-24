@@ -870,7 +870,11 @@ priv fn fixed_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malforme
     else if op == "get_called_class" { call[0] = "called_class" }
     else if named && op == "get_class" { call[0] = "named_get_class" }
     else if type_predicate(op) { call[0] = "type_test"; call.push(move op) }
+    // Named arguments prevent Zend from specializing these calls. Retain
+    // that distinction for later write-context checks on the result.
+    let ordinary = named && (call[0] == "type_test" || call[0] == "strlen" || call[0] == "gettype")
     emit(mut p, line, move call)
+    if ordinary { p.code[p.code.len()-1].target = 1 }
 }
 
 priv fn primary_parameter(op: str) -> str {
