@@ -75,7 +75,12 @@ priv fn walk_row(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out:
     let .Int(n) = h.tables[stack].entries[depth+1].key else { assert false; return pc }
     let src = match h.cells[frame.cell].value {
         .Array(a) => if frame.key == Value.Int(a.to_i64()) { a } else { writable(mut h, frame.cell) },
-        .Object(o) => { h.tables[o].materialized = true; o },
+        .Object(o) => {
+            let real = real_instance(h, o)
+            if dormant(h.tables[real]) { return start_lazy(mut h, code, pc, real, mut out) }
+            h.tables[real].materialized = true
+            real
+        },
         _ => { out.fatal = "TypeError: Iterated value is no longer an array or object"; return pc }
     }
     let pos = if frame.key == Value.Int(src.to_i64()) { n.to_u64() } else { 0 }

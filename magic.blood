@@ -450,7 +450,10 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let hook = if op == "fetch" { "__get" } else if op == "isset" { "__isset" } else if op == "unset" { "__unset" } else { "__set" }
     // A fresh typed slot suppresses overloading. Explicit unset enables it.
     if missing || inaccessible || (undefined && h.cells[h.tables[id].entries[index].cell].was_unset) {
-        let target = implementation(code, owner, hook)
+        // The proxy can override its parent's magic methods without adding
+        // storage. Dispatch on the receiver but guard the shared property.
+        let receiver = h.tables[wrapper].lineage[0].clone()
+        let target = implementation(code, receiver, hook)
         let key = "$id:$hook:$name"
         // A recursive access can initialize the proxy between entering the
         // magic method and retrying the instruction on its real instance.
@@ -463,11 +466,11 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
             if op == "fetch" && !inaccessible && !missing && !h.tables[id].fields[index].hint.is_empty() {
                 check = .Some(h.tables[id].fields[index].clone())
             }
-            return hook_frame(mut h, code, pc, target, obj, owner, .Property { guard: move key, check: move check, indirect: .None }, move args, mut out)
+            return hook_frame(mut h, code, pc, target, .Object(wrapper), receiver, .Property { guard: move key, check: move check, indirect: .None }, move args, mut out)
         }
         // A coalescing read can call __get alone. The final isset or empty
         // test needs a successful __isset before it can consult a getter.
-        if op == "isset" && w.len() == 4 && (target == code.len() || guarded) && implementation(code, owner, "__get") < code.len() {
+        if op == "isset" && w.len() == 4 && (target == code.len() || guarded) && implementation(code, receiver, "__get") < code.len() {
             out.fatal = ""
             write_slot(mut h, w[2], .Bool(true), mut out)
             return pc+1
@@ -484,6 +487,10 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     if op == "fetch" && quiet && (missing || inaccessible || undefined) {
         out.fatal = ""
         write_slot(mut h, w[2], .Null, mut out)
+        return pc+1
+    }
+    if inaccessible && !quiet && !missing && wrapper != id && h.tables[id].fields[index].access == "protected" {
+        out.fatal = "Error: Cannot access protected property ${h.tables[wrapper].lineage[0]}::$$$name"
         return pc+1
     }
     if !quiet && !writeback && (missing || h.tables[id].fields[index].owner.is_empty()) {
