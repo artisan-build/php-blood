@@ -18,7 +18,7 @@ priv fn class_probe(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
-    if op == "get_included_files" || op == "get_required_files" { return true }
+    if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return true }
     if op == "random_bytes" || op == "random_int" { return true }
     if op == "header" || op == "header_remove" || op == "http_response_code" { return true }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return true }
@@ -52,7 +52,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "date_default_timezone_get" || op == "date_get_last_errors" || op == "localtime" || op == "getdate" { return 0 }
     if calendar_builtin(op) { return 1 }
     if op == "json_encode" || op == "json_decode" || op == "json_validate" { return 1 }
-    if op == "get_included_files" || op == "get_required_files" { return 0 }
+    if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return 0 }
     if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" { return 0 }
     if op == "get_html_translation_table" { return 0 }
     if class_probe(op) { return 1 }
@@ -109,7 +109,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "json_encode" { return ["value", "flags", "depth"] }
     if op == "json_decode" { return ["json", "associative", "depth", "flags"] }
     if op == "json_validate" { return ["json", "depth", "flags"] }
-    if op == "get_included_files" || op == "get_required_files" { return [] }
+    if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return [] }
     if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" { return [] }
     if class_listing(op) { return ["object_or_class", "autoload"] }
     if class_probe(op) { return [op[0..op.len()-7].clone(), "autoload"] }
@@ -408,6 +408,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "headers_list" { return .Array(allocate(mut h)) }
     if op == "flush" { return .Null }
     if op == "php_sapi_name" { return named_constant(h, "PHP_SAPI") }
+    if declared_listing(op) { return declared_types(mut h, code, op) }
     if op == "get_included_files" || op == "get_required_files" {
         let files = allocate(mut h)
         if h.filename != "Standard input code" {
@@ -565,7 +566,9 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if class_probe(op) {
         let name = binary_text(args[0])
         if name.starts_with("\\") { name = name[1..].clone() }
-        return probe_kind(op, class_kind(code, unalias(h, name)))
+        let resolved = unalias(h, name)
+        let kind = class_kind(code, resolved)
+        return probe_kind(op, if kind.is_empty() { registered_kind(resolved) } else { move kind })
     }
     if op == "unpack" { return unpack_bytes(mut h, args, mut out) }
     // Dispatch after binding so a nested jsonSerialize() can suspend the call.

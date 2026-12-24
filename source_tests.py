@@ -338,7 +338,7 @@ attributes/nodiscard/error_code_001 attributes/nodiscard/suppress_assign
 attributes/nodiscard/suppress_cast attributes/nodiscard/throwing_error_handler_001
 attributes/override/gh12189_6
 class_alias/class_alias_001 class_alias/class_alias_005 class_alias/class_alias_006
-class_alias/class_alias_011 class_alias/class_alias_018
+class_alias/class_alias_011 class_alias/class_alias_018 class_alias/bug62343
 bug47054 traits/gh17214 get_class_methods/bug32296
 inheritance/bug42211 inheritance/bug50810 magic_methods/bug77291 method_exists method_exists_002
 property_exists property_exists_basic traits/property001 traits/bug65579 get_class_methods/bug43483

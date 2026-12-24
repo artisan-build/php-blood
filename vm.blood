@@ -1205,6 +1205,7 @@ priv fn source_file(h: Heap, code: Vec<Instruction>, pc: u64) -> str {
 }
 
 priv fn load_unit(mut h: Heap, mut code: Vec<Instruction>, pc: u64, mut out: Output) {
+    if h.included_unit.is_empty() { h.aliases_before_unit = h.aliases.len() }
     h.included_unit = code[pc].words[1].clone()
     for i in 4..code[pc].words.len() {
         let at = std.num.parse_u64(code[pc].words[i]) ?? code.len()
@@ -1574,10 +1575,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         else if op == "get_object_vars" || op == "get_mangled_object_vars" || op == "export_fields" { next = object_vars(mut h, code, pc, mut out) }
         else if op == "write_export" { export_result(mut h, ins.words, mut out) }
         else if op == "get_class_vars" { next = class_vars(mut h, code, pc, mut out) }
-        else if op == "method_exists" || op == "property_exists" || op == "get_class_methods" || op == "get_parent_class" || op == "get_declared_traits" || op == "is_a" || op == "is_subclass_of" || op == "class_alias" {
+        else if op == "method_exists" || op == "property_exists" || op == "get_class_methods" || op == "get_parent_class" || op == "is_a" || op == "is_subclass_of" || op == "class_alias" {
             let lookup = Lookup { name: "", argument: "" }
             let result = if op == "get_class_methods" || op == "get_parent_class" { inspect_class(mut h, code, ins.words, mut lookup, mut out) }
-                else if op == "get_declared_traits" { declared_traits(mut h, code, ins.words.len()-2, mut out) }
                 else if op == "class_alias" { Value.Bool(class_alias(mut h, code, ins.words, mut lookup, mut out)) }
                 else if op == "is_a" || op == "is_subclass_of" { Value.Bool(class_relationship(mut h, code, ins.words, mut lookup, mut out)) }
                 else { Value.Bool(member_exists(mut h, code, ins.words, mut lookup, mut out)) }
