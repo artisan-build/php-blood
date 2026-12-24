@@ -706,8 +706,20 @@ if __name__ == '__main__':
                  'localtime_variation4', 'localtime_variation5', 'gh14383', 'gh7758',
                  'date_timestamp_get', 'timestamp-in-dst', 'bug70245', 'bug74652',
                  'gh11281', 'DateTimeZone_serialize_errors', 'DateTimeZone_construct_error', '012', 'bug52290',
-                 'bug77243-001']:
+                 'bug77243-001', 'date_get_last_errors_basic']:
         compare_source('date '+case, *fixture_parts(date_tests / (case+'.phpt')))
+    compare_source('date warnings count collisions and survive unrelated operations', b'''<?php
+$d = new DateTime('2023-02-29 24:00:00 gmt+5');
+$errors = DateTimeImmutable::getLastErrors();
+var_dump($errors);
+$errors['warnings'] = [];
+strtotime('2020-01-01');
+var_dump(date_get_last_errors());
+date_create_immutable('2024.060');
+var_dump(DateTime::getLastErrors());
+date_create('2024-02-29');
+var_dump(date_get_last_errors());
+''')
     compare_source('abbreviations fix daylight flags and distinguish zone names', b'''<?php
 foreach (['GMT', 'utc', 'EDT', 'IST', 'CEST', 'GMT+5', 'gmt+5'] as $s) {
     $d = new DateTimeImmutable("2024-01-01 $s");

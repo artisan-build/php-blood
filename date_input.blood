@@ -114,7 +114,38 @@ priv fn date_fraction(bytes: Vec<u8>, mut pos: u64) -> i64 {
     micros
 }
 
-priv fn civil_day(bytes: Vec<u8>, mut pos: u64) -> Option<i64> {
+@derive(Copy)
+priv struct DateWarnings { end: u64, duplicate: u64, date: bool, time: bool }
+
+priv fn date_errors(mut h: Heap) -> Value {
+    let w = h.date_warnings
+    let count: i64 = 0
+    if w.date { count += 1 }
+    if w.time { count += 1 }
+    if w.duplicate != 0 { count += 1 }
+    if count == 0 { return .Bool(false) }
+    let warnings = allocate(mut h)
+    if w.duplicate != 0 {
+        let c = create(mut h, .Binary(std.bytes.of_str("Double timezone specification")))
+        insert(mut h, warnings, .Int(w.duplicate.to_i64()), c)
+    }
+    // PHP counts both warnings, but the later date message replaces the
+    // time message because they share the same input position.
+    if w.date || w.time {
+        let message = if w.date { "The parsed date was invalid" } else { "The parsed time was invalid" }
+        let c = create(mut h, .Binary(std.bytes.of_str(message)))
+        insert(mut h, warnings, .Int(w.end.to_i64()), c)
+    }
+    let result = allocate(mut h)
+    debug_item(mut h, result, "warning_count", .Int(count))
+    debug_item(mut h, result, "warnings", .Array(warnings))
+    debug_item(mut h, result, "error_count", .Int(0))
+    let errors = allocate(mut h)
+    debug_item(mut h, result, "errors", .Array(errors))
+    .Array(result)
+}
+
+priv fn civil_day(bytes: Vec<u8>, mut pos: u64, mut warnings: DateWarnings) -> Option<i64> {
     if bytes.len() < 7 { return .None }
     if bytes.len() >= 8 && bytes[2] == '/' && bytes[5] == '/' {
         let month = date_number(bytes, 0, 2)
@@ -123,6 +154,7 @@ priv fn civil_day(bytes: Vec<u8>, mut pos: u64) -> Option<i64> {
         let year = date_number(bytes, 6, pos-6)
         if year < 0 || month < 1 || month > 12 || day < 1 || day > 31 { return .None }
         if pos == 8 { year += if year < 70 { 2000 } else { 1900 } }
+        warnings.date = day > month_days(year, month)
         return .Some(calendar_day(year, month, day))
     }
     let signed = bytes[0] == '-' || bytes[0] == '+'
@@ -155,6 +187,7 @@ priv fn civil_day(bytes: Vec<u8>, mut pos: u64) -> Option<i64> {
     if !signed && (bytes.len() == 7 || (bytes.len() == 8 && bytes[4] == '.')) {
         let day = date_number(bytes, bytes.len()-3, 3)
         if day < 1 || day > 366 { return .None }
+        warnings.date = day > 31
         pos = bytes.len()
         return .Some(january(y)+day-1)
     }
@@ -162,6 +195,7 @@ priv fn civil_day(bytes: Vec<u8>, mut pos: u64) -> Option<i64> {
     let m = date_number(bytes, end+1, 2)
     let d = date_number(bytes, end+4, 2)
     if m < 0 || m > 12 || d < 0 || d > 31 { return .None }
+    warnings.date = m == 0 || d == 0 || d > month_days(y, m)
     if m == 0 { m = 12; y -= 1 }
     pos = end+6
     .Some(calendar_day(y, m, d))
@@ -173,7 +207,14 @@ priv fn input_zone(h: Heap, args: Vec<Value>) -> Option<DateZone> {
     .None
 }
 
-priv fn parse_instant(bytes: Vec<u8>, fallback: DateZone) -> Option<Instant> {
+priv fn parse_instant(mut h: Heap, bytes: Vec<u8>, fallback: DateZone, remember: bool) -> Option<Instant> {
+    let warnings = DateWarnings { end: bytes.len()+1, duplicate: 0, date: false, time: false }
+    let result = read_instant(bytes, fallback, mut warnings)
+    if remember { h.date_warnings = warnings }
+    result
+}
+
+priv fn read_instant(bytes: Vec<u8>, fallback: DateZone, mut warnings: DateWarnings) -> Option<Instant> {
     if bytes.is_empty() || bytes.len() > 40 { return .None }
     if bytes[0] == '@' {
         let negative = bytes.len() > 1 && bytes[1] == '-'
@@ -195,7 +236,7 @@ priv fn parse_instant(bytes: Vec<u8>, fallback: DateZone) -> Option<Instant> {
         return .Some(Instant { seconds, micros, zone: .Offset(0) })
     }
     let pos: u64 = 0
-    let .Some(day) = civil_day(bytes, mut pos) else { return .None }
+    let .Some(day) = civil_day(bytes, mut pos, mut warnings) else { return .None }
     let seconds: i64 = 0
     let micros: i64 = 0
     if pos < bytes.len() && (bytes[pos] == 'T' || bytes[pos] == ' ') && date_number(bytes, pos+1, 1) >= 0 {
@@ -213,11 +254,13 @@ priv fn parse_instant(bytes: Vec<u8>, fallback: DateZone) -> Option<Instant> {
         if pos < end && bytes[pos] == ':' { pos += 1 }
         let minute = date_number(bytes, pos, 2)
         if hour < 0 || hour > 24 || minute < 0 || minute > 59 { return .None }
+        warnings.time = hour == 24
         seconds += hour*3600+minute*60
         pos += 2
         if pos < bytes.len() && bytes[pos] == ':' {
             let second = date_number(bytes, pos+1, 2)
             if second < 0 || second > 60 { return .None }
+            if second == 60 { warnings.time = true }
             seconds += second
             pos += 3
             micros = date_fraction(bytes, mut pos)
@@ -230,7 +273,11 @@ priv fn parse_instant(bytes: Vec<u8>, fallback: DateZone) -> Option<Instant> {
         let suffix: Vec<u8> = []
         suffix.push_bytes(bytes[pos..])
         if parse_zone(suffix) is .Some(parsed) { zone = parsed }
-        else if double_zone(suffix) is .Some(first) { zone = first }
+        else if double_zone(suffix) is .Some(first) {
+            zone = first
+            while pos < bytes.len() && std.text.is_ascii_alpha(bytes[pos]) { pos += 1 }
+            warnings.duplicate = pos
+        }
         else { return .None }
     }
     .Some(Instant { seconds: calendar_seconds(day, seconds-zone_seconds(zone)), micros, zone })

@@ -84,7 +84,7 @@ priv fn serialized_timezone(h: Heap, data: u64, mut out: Output) -> Option<DateZ
     .Some(parsed)
 }
 
-priv fn serialized_instant(h: Heap, data: u64, owner: str, mut out: Output) -> Option<Instant> {
+priv fn serialized_instant(mut h: Heap, data: u64, owner: str, mut out: Output) -> Option<Instant> {
     out.fatal = "Error: Invalid serialization data for $owner object"
     let .Binary(date) = calendar_part(h, data, "date") else { return .None }
     let .Int(kind) = calendar_part(h, data, "timezone_type") else { return .None }
@@ -95,7 +95,7 @@ priv fn serialized_instant(h: Heap, data: u64, owner: str, mut out: Output) -> O
     out.fatal = ""
     let .Some(parsed) = parse_zone(zone) else { out.unsupported = true; return .None }
     if kind == 3 && !(parsed is .Utc) { out.unsupported = true; return .None }
-    let .Some(time) = parse_instant(date, parsed) else { out.unsupported = true; return .None }
+    let .Some(time) = parse_instant(mut h, date, parsed, true) else { out.unsupported = true; return .None }
     .Some(time)
 }
 
@@ -109,7 +109,7 @@ priv fn restore_instant(mut h: Heap, id: u64, data: u64, mut out: Output) {
         let .Some(zone) = serialized_timezone(h, data, mut out) else { return }
         h.tables[id].timezone = .Some(zone)
     } else {
-        let .Some(time) = serialized_instant(h, data, owner, mut out) else { return }
+        let .Some(time) = serialized_instant(mut h, data, owner, mut out) else { return }
         h.tables[id].instant = .Some(time)
     }
     for i in 0..h.tables[data].entries.len() {
@@ -178,6 +178,7 @@ priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) ->
             "datetime" => "DateTime", "datetimeimmutable" => "DateTimeImmutable", _ => return [],
         }
         let hint = match std.text.ascii_lower_str(pair[1]) {
+            "getlasterrors" => return ["static_method", "$owner::getLastErrors", "public", "array|false"],
             "__set_state" => return ["static_method", "$owner::__set_state", "public", owner.clone(), "$$array", "", "array"],
             "createfromtimestamp" => return ["static_method", "$owner::createFromTimestamp", "public", "static", "$$timestamp", "", "int|float"],
             "createfrominterface" => "DateTimeInterface",
@@ -298,7 +299,7 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
             h.tables[id].timezone = .Some(zone)
         } else {
             let .Some(zone) = input_zone(h, args) else { out.unsupported = true; return true }
-            let .Some(moment) = parse_instant(input, zone) else { out.unsupported = true; return true }
+            let .Some(moment) = parse_instant(mut h, input, zone, true) else { out.unsupported = true; return true }
             h.tables[id].instant = .Some(moment)
         }
         write_slot(mut h, w[2], .Null, mut out)
@@ -334,7 +335,7 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
                 let .Array(data) = v else { assert false; return true }
                 if owner == "DateTimeZone" {
                     if serialized_timezone(h, data, mut out) is .Some(zone) { new_timezone(mut h, zone) } else { Value.Null }
-                } else if serialized_instant(h, data, owner, mut out) is .Some(time) { new_instant(mut h, owner, time) } else { Value.Null }
+                } else if serialized_instant(mut h, data, owner, mut out) is .Some(time) { new_instant(mut h, owner, time) } else { Value.Null }
             } else if method == "__unserialize" {
                 let .Object(id) = h.cells[receiver].value else { assert false; return true }
                 let .Array(data) = v else { assert false; return true }
@@ -351,6 +352,8 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
     } else if !args.is_empty() {
         out.fatal = "ArgumentCountError: $owner::$method() expects exactly 0 arguments, ${args.len()} given"
         Value.Null
+    } else if method == "getLastErrors" {
+        date_errors(mut h)
     } else {
         let .Object(id) = h.cells[receiver].value else { assert false; return true }
         if method == "__serialize" {
