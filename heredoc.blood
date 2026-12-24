@@ -7,24 +7,39 @@ priv fn after_newline(s: str, i: u64) -> u64 {
     i+1
 }
 
-// Locate the end before stripping anything: its indentation determines the
-// prefix to remove, even on lines that start with an interpolated variable.
+// Invalid headers split into a shift and a less-than token. An existing
+// operand consumes the shift, so PHP reports the third bracket instead.
 priv fn document_tokens(s: str, start: u64, first: u64, nesting: u64, mut tokens: Vec<Token>, mut errors: Vec<Instruction>) -> StringEnd fails { std.Malformed } {
-    let i = start
+    let binary = s.byte(start) != '<'
+    let i = if binary { start+4 } else { start+3 }
     while i < s.len() && horizontal(s.byte(i)) { i += 1 }
-    if i == s.len() { fail std.Malformed { at: first } }
-    let quote: u8 = if s.byte(i) == 39 || s.byte(i) == 34 { s.byte(i) } else { 0 }
+    let quote: u8 = if i < s.len() && (s.byte(i) == 39 || s.byte(i) == 34) { s.byte(i) } else { 0 }
     if quote != 0 { i += 1 }
     let label = i
-    if i == s.len() || !identifier_start(s.byte(i)) { fail std.Malformed { at: first } }
-    while i < s.len() && identifier_byte(s.byte(i)) { i += 1 }
-    let name = s[label..i].clone()
-    if quote != 0 {
-        if i == s.len() || s.byte(i) != quote { fail std.Malformed { at: first } }
-        i += 1
+    if i < s.len() && identifier_start(s.byte(i)) {
+        while i < s.len() && identifier_byte(s.byte(i)) { i += 1 }
     }
-    if i == s.len() || (s.byte(i) != '\n' && s.byte(i) != '\r') { fail std.Malformed { at: first } }
+    let name = s[label..i].clone()
+    let closed = quote == 0 || (i < s.len() && s.byte(i) == quote)
+    if quote != 0 && closed { i += 1 }
+    let previous = if tokens.is_empty() { "" } else { tokens[tokens.len()-1].text.clone() }
+    let operand = !previous.is_empty() && (previous.starts_with("$$") || previous.starts_with("'") || previous.starts_with("\"") || std.text.is_ascii_digit(previous.byte(0)) || (identifier_start(previous.byte(0)) && reserved_token(previous).is_empty()))
+    if name.is_empty() || !closed || i == s.len() || (s.byte(i) != '\n' && s.byte(i) != '\r') {
+        let token = if operand || binary { "<" } else { "<<" }
+        let suffix = if std.text.eq_ignore_ascii_case(previous, "return") && !binary { ", expecting \";\"" } else { "" }
+        errors.push(Instruction { words: ["parse_error", "syntax error, unexpected token \"$token\"$suffix"], line: first, target: 0 })
+        return StringEnd { pos: i, line: first }
+    }
     i = after_newline(s, i)
+    if operand {
+        let end = if s.byte(i-1) == '\r' { i } else if quote != 0 && s.byte(i-2) == quote { i-2 } else { i-1 }
+        let header = if end-start > 33 && (s.byte(start+30) & 192) != 128 { "${s[start..start+30]}..." } else { s[start..end].clone() }
+        let suffix = numeric_expectation(tokens)
+        errors.push(Instruction { words: ["parse_error", "syntax error, unexpected heredoc start \"$header\"$suffix"], line: first+1, target: 0 })
+        return StringEnd { pos: i, line: first+1 }
+    }
+    // Locate the end before stripping anything: its indentation determines
+    // the prefix even on lines that start with an interpolated variable.
     let body = i
     let line = first+1
     let marker = i

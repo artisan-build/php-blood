@@ -693,7 +693,18 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             }
             offset += 2
         }
-        // Source identity only. Kin still reads the entire program from stdin.
+        let unit: Option<SourceUnit> = .None
+        if args.len() > offset && args[offset] == "--source-unit" {
+            if args.len() <= offset+2 { return 2 }
+            let name = args[offset+1]
+            if name.is_empty() || name == "." || name == ".." || input.len()+args[offset+2].len() > 1048576 { return 2 }
+            for b in std.bytes.of_str(name) {
+                if !identifier_byte(b) && b != '.' && b != '-' { return 2 }
+            }
+            unit = .Some(SourceUnit { name: name.clone(), source: args[offset+2].clone() })
+            offset += 3
+        }
+        // Source identity only. Kin never opens the supplied path.
         let directory = if args.len() > offset && args[offset] == "--source-name" {
             if args.len() != offset+2 || !args[offset+1].starts_with("/") || args[offset+1].ends_with("/") {
                 std.sys.Stdio.write_err_bytes("Expected an absolute source name\n")?
@@ -707,7 +718,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             if end > 1 { end -= 1 }
             "s${std.enc.hex_str(path[..end])}"
         } else if text.contains("__") { provide { Directory } { directory_literal() } } else { "" }
-        let code = compile_in(text, move directory, h.filename) catch {
+        let code = compile_in(text, move directory, h.filename, unit) catch {
             std.Malformed { at } => {
                 std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line $at\n")?
                 return 2

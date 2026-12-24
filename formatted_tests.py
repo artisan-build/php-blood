@@ -2,12 +2,16 @@
 
 import argparse
 from collections import Counter
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from harness import FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
+COMPANIONS = {
+    ROOT / 'heredoc_nowdoc/nowdoc.inc': '6d15494da1a64984349e7b65a05402e9a67c02a7c1fbccf9a21739b658989c55',
+}
 
 
 def matches_format(expected, output, kind=b'EXPECTF'):
@@ -29,7 +33,14 @@ def check_fixture(path, parts):
     needs_filename = name.encode() in expected or (kind == b'EXPECTF' and (b'%s.php' in expected or b'%d.php' in expected))
     needs_directory = b'__DIR__' in source and path.is_relative_to(ROOT.parents[1])
     reads_source = b'__FILE__' in source and any(call in source for call in (b'fopen(', b'file_get_contents(', b'file('))
-    if not (needs_filename or reads_source or needs_directory):
+    unit = None
+    for helper, digest in COMPANIONS.items():
+        if path.parent == helper.parent and f"require_once '{helper.name}';".encode() in source:
+            data = helper.read_bytes()
+            if sha256(data).hexdigest() != digest:
+                return 'excluded'
+            unit = (helper.name, data)
+    if not (needs_filename or reads_source or needs_directory or unit):
         return check_output(*parts)
     # Preserve the archive-relative directory for __DIR__ without writing into
     # the archive. Use PHP's canonical filename on both sides.
@@ -40,15 +51,19 @@ def check_fixture(path, parts):
             folder.mkdir(parents=True)
         script = folder / name
         script.write_bytes(source)
-        return check_output(*parts, script=script)
+        if unit:
+            (folder / unit[0]).write_bytes(unit[1])
+        return check_output(*parts, script=script, unit=unit)
 
 
-def check_output(kind, source, expected, options=None, *, script=None):
+def check_output(kind, source, expected, options=None, *, script=None, unit=None):
     # run-tests.php sets E_ALL. Unlike -1, this is observable as 30719 on 8.5.
     options = {b'error_reporting': 30719, **(options or {})}
 
     def oracle(*settings):
         cmd = [PHP, *FLAGS]
+        if unit:
+            cmd.extend(['-d', f'include_path={script.parent}'])
         for name, value in options.items():
             cmd.extend(['-d', f'{name.decode()}={value}'])
         cmd.extend(settings)
@@ -82,6 +97,8 @@ def check_output(kind, source, expected, options=None, *, script=None):
             args.extend(['--assertions', str(options[b'zend.assertions'])])
         if b'fatal_error_backtraces' in options:
             args.extend(['--fatal-backtraces', str(options[b'fatal_error_backtraces'])])
+        if unit:
+            args.extend(['--source-unit', *unit])
         if script:
             args.extend(['--source-name', script])
         actual = run(['./php_blood', '--php', *args], source)
@@ -97,6 +114,13 @@ def check_output(kind, source, expected, options=None, *, script=None):
 
 
 def controls():
+    source = b'<?php require_once "setup.inc"; require_once \'setup.inc\';\necho $v, __LINE__;'
+    for name, code, expected in [('setup.inc', b'<?php echo "once"; $v=__LINE__;', (0, b'once12')),
+                                 ('../setup.inc', b'<?php echo 1;', (2, b'')),
+                                 ('other.inc', b'<?php echo 1;', (2, b'')),
+                                 ('setup.inc', b'<?php return 4;', (2, b''))]:
+        if run(['./php_blood', '--php', '--source-unit', name, code], source)[:2] != expected:
+            raise SystemExit(f'Incorrect source unit handling for {name}, {code!r}')
     for options, expected in [({}, b'30719'), ({b'error_reporting': -1}, b'-1')]:
         if check_output(b'EXPECT', b'<?php echo error_reporting();', expected, options) != 'pass':
             raise SystemExit(f'Incorrect PHPT error reporting for {options}')

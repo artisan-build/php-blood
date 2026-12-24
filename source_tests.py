@@ -11,6 +11,11 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+heredoc_nowdoc/heredoc_001 heredoc_nowdoc/heredoc_002 heredoc_nowdoc/heredoc_003 heredoc_nowdoc/heredoc_004
+heredoc_nowdoc/heredoc_006 heredoc_nowdoc/heredoc_007 heredoc_nowdoc/heredoc_008 heredoc_nowdoc/heredoc_011
+heredoc_nowdoc/nowdoc_001 heredoc_nowdoc/nowdoc_002 heredoc_nowdoc/nowdoc_003 heredoc_nowdoc/nowdoc_004
+heredoc_nowdoc/nowdoc_005 heredoc_nowdoc/nowdoc_006 heredoc_nowdoc/nowdoc_007 heredoc_nowdoc/nowdoc_008
+heredoc_nowdoc/nowdoc_011 heredoc_nowdoc/nowdoc_012
 lazy_objects/skipLazyInitialization lazy_objects/init_trigger_json_encode_hooks
 fibers/fiber-status generators/nested_calls_with_die
 property_hooks/isset property_hooks/gh16725
