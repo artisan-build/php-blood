@@ -22,7 +22,7 @@ def fixture_controls():
     for extra in [b'--FILE--\n', b'--FILEEOF--\n', marker * 2, marker + b'bad\n', b'--FILE_EXTERNAL--\nx.php\n']:
         if parse_fixture(title + extra + eof) is not None:
             raise SystemExit('Accepted conflicting PHPT sections')
-    for invalid in [b'0', b'08191', b'8191;foo', b'65535', b'8191\nerror_reporting=4095', b'E_ALL', b'8191\x00']:
+    for invalid in [b'0', b'08191', b'8191;foo', b'65535', b'8191\nerror_reporting=4095', b'E_ALL ^ E_ERROR', b'E_ALL;foo', b'8191\x00']:
         if parse_fixture(title + b'--INI--\nerror_reporting=' + invalid + b'\n' + body) is not None:
             raise SystemExit(f'Accepted unsafe or unsupported reporting mask: {invalid!r}')
     for invalid in [b'ignore_args=2', b'ignore_args=on;foo', b'ignore_args=0\nzend.exception_ignore_args=1',
@@ -48,7 +48,8 @@ def fixture_controls():
         if parse_fixture(title + invalid + body) is not None:
             raise SystemExit(f'Accepted unsafe or inapplicable guard: {invalid!r}')
     for section in [b'--INI--\nallow_url_fopen=0', b'--INI--\nprecision=12', b'--INI--\nserialize_precision=14', b'--INI--\nprecision=14\nauto_prepend_file=x',
-                    b'--INI--\ndate.timezone=Europe/London', b'--INI--\nzend.assertions=0', b'--SKIPIF--', b'--CLEAN--', b'--CREDITS--\n--CREDITS--']:
+                    b'--INI--\ndate.timezone=Europe/London', b'--INI--\nzend.assertions=2', b'--INI--\nzend.assertions=1\nzend.assertions=0',
+                    b'--INI--\nzend.assertions=-1;foo', b'--SKIPIF--', b'--CLEAN--', b'--CREDITS--\n--CREDITS--']:
         if parse_fixture(title + section + b'\n' + body) is not None:
             raise SystemExit(f'Accepted unsupported PHPT section: {section!r}')
 

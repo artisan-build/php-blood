@@ -17,6 +17,7 @@ priv fn class_probe(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
+    if op == "php_sapi_name" || op == "ini_parse_quantity" { return true }
     if op == "fopen" || op == "fread" || op == "ftell" || op == "feof" || op == "rewind" || op == "stream_get_contents" { return true }
     if autoload_builtin(op) { return true }
     if calendar_builtin(op) { return true }
@@ -42,11 +43,11 @@ priv fn window_required(op: str) -> u64 {
     if op == "date_default_timezone_get" || op == "date_get_last_errors" || op == "localtime" || op == "getdate" { return 0 }
     if calendar_builtin(op) { return 1 }
     if op == "json_encode" || op == "json_decode" || op == "json_validate" { return 1 }
-    if op == "json_last_error" || op == "json_last_error_msg" { return 0 }
+    if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" { return 0 }
     if op == "get_html_translation_table" { return 0 }
     if class_probe(op) { return 1 }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" { return 1 }
-    if op == "constant" || op == "defined" { return 1 }
+    if op == "constant" || op == "defined" || op == "ini_parse_quantity" { return 1 }
     if op == "addcslashes" { return 2 }
     if op == "serialize" || op == "unserialize" { return 1 }
     if math_builtin(op) { return if op == "log" { 1 } else { window_labels(op).len() } }
@@ -88,7 +89,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "json_encode" { return ["value", "flags", "depth"] }
     if op == "json_decode" { return ["json", "associative", "depth", "flags"] }
     if op == "json_validate" { return ["json", "depth", "flags"] }
-    if op == "json_last_error" || op == "json_last_error_msg" { return [] }
+    if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" { return [] }
     if class_listing(op) { return ["object_or_class", "autoload"] }
     if class_probe(op) { return [op[0..op.len()-7].clone(), "autoload"] }
     if formatting(op) || op == "pack" { return ["format", "values"] }
@@ -107,6 +108,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "defined" => ["constant_name"], "constant" => ["name"],
         "version_compare" => ["version1", "version2", "operator"],
         "assert" => ["assertion", "description"],
+        "ini_parse_quantity" => ["shorthand"],
         "fdiv" | "intdiv" => ["num1", "num2"],
         "var_export" | "print_r" => ["value", "return"],
         "str_replace" | "str_ireplace" => ["search", "replace", "subject", "count"],
@@ -349,6 +351,7 @@ priv fn window_arity(op: str, labels: Vec<str>, argc: u64, mut out: Output) -> b
 }
 
 priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut join: JoinState, mut hooks: Vec<u64>, mut out: Output) -> Value {
+    if op == "assert" && h.assertions <= 0 { return .Bool(true) }
     if array_set(op) { return array_set_result(mut h, op, args, mut out) }
     if op == "min" || op == "max" { return extremum(h, op, args, direct, mut out) }
     if formatting(op) || op == "pack" { return format_call(mut h, op, mut args, mut pending, mut join, mut out) }
@@ -357,6 +360,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     let chunk = op == "array_chunk"
     let argc = args.len()
     if !window_arity(op, labels, argc, mut out) { return .Null }
+    if op == "php_sapi_name" { return named_constant(h, "PHP_SAPI") }
     if op == "json_last_error" { return .Int(h.json_error) }
     if op == "json_last_error_msg" { return .Binary(std.bytes.of_str(json_message(h.json_error))) }
     if op == "serialize" { return serialize_value(h, code, args[0], mut out) }
@@ -431,7 +435,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "month" | "day" | "year" | "minute" | "second" => if op == "gmmktime" || op == "mktime" { "?int" } else { "int" },
             "json" => "string", "associative" => if op == "localtime" { "bool" } else { "?bool" },
             "class" | "trait" | "enum" | "interface" => "string",
-            "format" | "timezoneId" => "string",
+            "format" | "timezoneId" | "shorthand" => "string",
             "filename" | "mode" => "string", "context" => "?resource",
             "table" => "int", "encoding" => if op == "get_html_translation_table" { "string" } else { "?string" },
             "resource" | "stream" => "resource",
@@ -498,6 +502,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "fread" || op == "ftell" || op == "feof" || op == "rewind" || op == "stream_get_contents" { return read_stream(mut h, op, args, mut out) }
     if op == "define" { return register_constant(mut h, binary_text(args[0]), args[1], false, [], mut out) }
     if op == "constant" || op == "defined" { return .Null }
+    if op == "ini_parse_quantity" && args[0] is .Binary(bytes) { return .Int(ini_quantity(bytes, "", mut out)) }
     if op == "unserialize" { return unserialize_value(mut h, code, args, mut hooks, mut out) }
     if op == "fdiv" { return .Double((as_float(args[0])/as_float(args[1])).to_bits()) }
     if op == "var_export" || op == "print_r" { return .Bool(args.len() == 2 && args[1] == Value.Bool(true)) }

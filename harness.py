@@ -80,15 +80,20 @@ def parse_fixture(data):
                 return None
         if kind == b'INI':
             settings = data[header.end():sections[index+1].start()]
+            directives = set()
             for line in settings.splitlines():
                 if not line.strip():
                     continue
                 name, sep, value = line.partition(b'=')
                 name, value = name.strip(), value.strip()
-                if not sep or name in options:
+                if not sep or name in directives:
                     return None
-                if name == b'error_reporting':
-                    # Only reconstruct a decimal mask with every fatal category enabled.
+                directives.add(name)
+                if name == b'zend.assertions' and value in (b'0', b'-1'):
+                    options[name] = int(value)
+                elif name == b'error_reporting':
+                    # PHP 8.5 excludes E_STRICT from E_ALL. Never evaluate fixture expressions.
+                    value = {b'E_ALL': b'30719', b'E_ALL ^ E_WARNING': b'30717'}.get(value, value)
                     if not re.fullmatch(rb'-1|[1-9][0-9]{0,4}', value):
                         return None
                     reporting = int(value)

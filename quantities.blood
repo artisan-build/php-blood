@@ -1,0 +1,73 @@
+namespace php_blood
+
+priv fn quantity_prefix(b: u8) -> u64 {
+    if b == 'x' || b == 'X' { return 16 }
+    if b == 'o' || b == 'O' { return 8 }
+    if b == 'b' || b == 'B' { return 2 }
+    0
+}
+
+priv fn quantity_shift(b: u8) -> u64 {
+    if b == 'k' || b == 'K' { return 10 }
+    if b == 'm' || b == 'M' { return 20 }
+    if b == 'g' || b == 'G' { return 30 }
+    0
+}
+
+// Keep the original spelling for diagnostics. PHP applies the final unit
+// even when there is junk between the digits and the multiplier.
+priv fn ini_quantity(bytes: Vec<u8>, setting: str, mut out: Output) -> i64 {
+    let i: u64 = 0
+    let end = bytes.len()
+    while i < end && numeric_space(bytes[i]) { i += 1 }
+    while i < end && numeric_space(bytes[end-1]) { end -= 1 }
+    if i == end { return 0 }
+    let negative = bytes[i] == '-'
+    if negative || bytes[i] == '+' { i += 1 }
+    let prefix = if setting.is_empty() { "Warning: " } else { "Warning: Invalid \"$setting\" setting. " }
+    let base: u64 = 10
+    if i+1 < end && bytes[i] == '0' {
+        let b = bytes[i+1]
+        base = quantity_prefix(b)
+        if base != 0 {
+            i += 2
+            let nested = i+1 < end && bytes[i] == '0' && quantity_prefix(bytes[i+1]) != 0 && !(base == 16 && quantity_prefix(bytes[i+1]) == 2)
+            if i == end || nested || numeric_space(bytes[i]) || bytes[i] == '+' || bytes[i] == '-' {
+                diagnose(mut out, "${prefix}Invalid quantity \"${escaped_bytes(bytes, bytes.len())}\": no digits after base prefix, interpreting as \"0\" for backwards compatibility")
+                return 0
+            }
+        } else if std.text.is_ascii_digit(b) || quantity_shift(b) != 0 { base = 8 }
+        else {
+            let ch = std.text.from_utf8_slice(bytes[i+1..i+2]) ?? ""
+            diagnose(mut out, "${prefix}Invalid prefix \"0$ch\", interpreting as \"0\" for backwards compatibility")
+            return 0
+        }
+    }
+    let start = i
+    let magnitude: u64 = 0
+    while i < end && hex_value(bytes[i]) < base {
+        let digit = hex_value(bytes[i])
+        magnitude = if magnitude > (std.u64.MAX-digit)/base { std.u64.MAX } else { magnitude*base+digit }
+        i += 1
+    }
+    if i == start {
+        diagnose(mut out, "${prefix}Invalid quantity \"${escaped_bytes(bytes, bytes.len())}\": no valid leading digits, interpreting as \"0\" for backwards compatibility")
+        return 0
+    }
+    while i < end && numeric_space(bytes[i]) { i += 1 }
+    let shift = if i == end { 0 } else { quantity_shift(bytes[end-1]) }
+    let sign: u64 = 1 << 63
+    let maximum = if negative { sign } else { sign-1 }
+    if i < end && (shift == 0 || i+1 != end) {
+        let unit = escaped_bytes([bytes[end-1]], 1)
+        let digits = escaped_bytes(bytes[0..i].to_vec(), i)
+        let reason = if shift == 0 { ": unknown multiplier \"$unit\", interpreting as \"$digits\"" } else { ", interpreting as \"$digits$unit\"" }
+        diagnose(mut out, "${prefix}Invalid quantity \"${escaped_bytes(bytes, bytes.len())}\"$reason for backwards compatibility")
+    } else if magnitude > (maximum >> shift) {
+        diagnose(mut out, "${prefix}Invalid quantity \"${escaped_bytes(bytes, bytes.len())}\": value is out of range, using overflow result for backwards compatibility")
+    }
+    // The unsigned parser saturates before applying the sign or scaling.
+    let raw = if negative && magnitude > 0 && magnitude <= sign { std.u64.MAX-(magnitude-1) } else { magnitude }
+    let bits = raw << shift
+    if bits >= sign { -1-(std.u64.MAX-bits).to_i64() } else { bits.to_i64() }
+}

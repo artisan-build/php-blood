@@ -70,6 +70,8 @@ def check_output(kind, source, expected, options=None, *, script=None):
             args.extend(['--trace-limit', str(options[b'zend.exception_string_param_max_len'])])
         if options.get(b'zend.exception_ignore_args'):
             args.append('--ignore-args')
+        if b'zend.assertions' in options:
+            args.extend(['--assertions', str(options[b'zend.assertions'])])
         if script:
             args.extend(['--source-name', script])
         actual = run(['./php_blood', '--php', *args], source)

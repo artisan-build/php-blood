@@ -11,6 +11,8 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+ErrorException_getSeverity
+assert/bug70241 assert/expect_008 assert/expect_013 assert/expect_014 assert/expect_019 pipe_operator/gh18965
 match/046
 match/048
 match/049
@@ -56,6 +58,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+assert/bug70528 assert/expect_001 assert/expect_003 assert/expect_004 assert/expect_005 assert/expect_012 assert/expect_018
 bug55247 dynamic_call/bug69124 dynamic_call/dynamic_call_to_ref_returning_function
 magic_methods/call_static_002 magic_methods/call_static_007 exceptions/exception_before_fatal
 generators/generator_with_nonscalar_keys
@@ -869,17 +872,20 @@ if __name__ == '__main__':
         print('PASS', case)
     total = sum(1 for _ in root.rglob('*.phpt'))
     print(f'{len(set(ZEND_CASES + PHPT_EXPECT))} selected Zend tests passed out of {total} files in Zend/tests')
-    language = root.parents[1] / 'tests/lang'
-    for case in '''001 002 003 004 005 006 007 008 009 010 011 012 017 020 021 022 026 027
+    language = '''001 002 003 004 005 006 007 008 009 010 011 012 017 020 021 022 026 027
                    030 032 033 035 036 037 040 041 042 043 044 comments comments2
                    array_shortcut_001 array_shortcut_002 array_shortcut_003 array_shortcut_005
-                   bison1 bug18872 bug19943 bug21094 bug21600 bug21669 bug21820 bug21849 bug22510'''.split():
-        path = language / (case + '.phpt')
+                   bison1 bug18872 bug19943 bug21094 bug21600 bug21669 bug21820 bug21849 bug22510'''.split()
+    basic = '''001 006 007 008 009 010 array_key_exists_null_deprecation array_null_offset_deprecation
+               ini_parse_quantity_basic ini_parse_quantity_warnings'''.split()
+    core = ['lang/' + case for case in language] + ['basic/' + case for case in basic]
+    for case in core:
+        path = root.parents[1] / 'tests' / (case + '.phpt')
         parts = read_fixture(path)
         result = check_fixture(path, parts) if parts else 'excluded'
         if result != 'pass':
-            raise SystemExit(f'lang/{case}: {result}')
-        print('PASS lang', case)
+            raise SystemExit(f'{case}: {result}')
+        print('PASS', case)
     compare_source('dynamic static calls resolve the class before the method and arguments', br'''<?php
         class Target {}
         function argument() { echo 'evaluated'; }
