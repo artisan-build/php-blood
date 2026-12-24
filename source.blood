@@ -1051,6 +1051,8 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
     let eval = directive == "eval"
     emit(mut p, line, ["include_unit", file.clone(), "weak", move directive, result.clone()])
     let first = p.code.len()
+    // Let a compile warning handler run before names in the new file exist.
+    emit(mut p, line, ["link_unit"])
     let loops = std.mem.take(mut p.loops)
     top_level(mut p) catch {
         std.Malformed { at } => {
@@ -1059,8 +1061,7 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
         },
     }
     p.loops = move loops
-    // Keep the unit header adjacent to declare(strict_types). The VM indexes
-    // the halt marker before execution, even after an unconditional return.
+    // The VM indexes the halt marker even after an unconditional return.
     for marker in prelude { p.code.push(marker.clone()) }
     patch_here(mut p, first-1)
     let end: u64 = first
@@ -1148,7 +1149,7 @@ priv fn top_level(mut p: Parser) fails { std.Malformed } {
     // Reserve the file's mode before any declare block emits jump targets.
     let header: u64 = 0
     if peek(p) == "declare" && p.tokens[p.cursor+1].text != ":" {
-        if !p.code.is_empty() && p.code[p.code.len()-1].words[0] == "include_unit" { header = p.code.len()-1 }
+        if p.code.len() >= 2 && p.code[p.code.len()-1].words[0] == "link_unit" { header = p.code.len()-2 }
         else {
             let prelude = std.mem.take(mut p.code)
             let line = row(p)

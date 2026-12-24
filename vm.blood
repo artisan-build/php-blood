@@ -1271,26 +1271,38 @@ priv fn load_unit(mut h: Heap, mut code: Vec<Instruction>, pc: u64, mut out: Out
     }
 }
 
+priv struct UnitWarning { unit: u64, line: u64, message: str, linking: bool }
+
+priv fn compile_warning(mut warnings: Vec<UnitWarning>, unit: u64, line: u64, linking: bool, move message: str, mut out: Output) {
+    if unit == 0 { out.line = line; diagnose(mut out, message) }
+    else { warnings.push(UnitWarning { unit, line, message: move message, linking }) }
+}
+
 priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> bool needs { LibMath, Entropy, WallClock } {
     // PHP emits compile-time diagnostics even in branches that never run.
     let guards: Vec<u64> = []
     // Escape diagnostics precede compilation, even inside a deprecated interpolation.
-    for ins in code {
-        if ins.words[0] == "lex_warning" { out.line = ins.line; diagnose(mut out, ins.words[1].clone()) }
-    }
+    let warnings: Vec<UnitWarning> = []
     for index in 0..code.len() {
         let ins = code[index]
-        if ins.words[0] == "halt_offset" {
-            let unit = if h.unit_at.is_empty() { 0 } else { h.unit_at[index] }
-            h.halt_offsets.push(HaltOffset { unit, offset: ins.target })
-        }
-        if ins.words[0] == "function" { h.functions.push(index) }
         if ins.words[0] == "include_unit" {
             while h.unit_at.len() < code.len() { h.unit_at.push(0) }
             for i in index+1..ins.target { h.unit_at[i] = index+1 }
         }
-        if ins.words[0] == "conditional_class" || (ins.words[0] == "early_class" && index < h.unit_at.len() && h.unit_at[index] != 0) { guards.push(index) }
-        if ins.words[0] == "compile_warning" && !omitted_operand(code, index) { out.line = ins.line; diagnose(mut out, ins.words[1].clone()) }
+        if ins.words[0] == "lex_warning" {
+            let unit = if h.unit_at.is_empty() { 0 } else { h.unit_at[index] }
+            compile_warning(mut warnings, unit, ins.line, false, ins.words[1].clone(), mut out)
+        }
+    }
+    for index in 0..code.len() {
+        let ins = code[index]
+        let unit = if h.unit_at.is_empty() { 0 } else { h.unit_at[index] }
+        if ins.words[0] == "halt_offset" {
+            h.halt_offsets.push(HaltOffset { unit, offset: ins.target })
+        }
+        if ins.words[0] == "function" { h.functions.push(index) }
+        if ins.words[0] == "conditional_class" || (ins.words[0] == "early_class" && unit != 0) { guards.push(index) }
+        if ins.words[0] == "compile_warning" && !omitted_operand(code, index) { compile_warning(mut warnings, unit, ins.line, true, ins.words[1].clone(), mut out) }
         if ins.words[0] == "parse_error" {
             out.parser_error = true
             out.line = ins.line
@@ -1326,23 +1338,24 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
                     return true
                 }
                 out.line = std.num.parse_u64(ins.words[i]) ?? ins.line
-                diagnose(mut out, "Deprecated: Case statements followed by a semicolon (;) are deprecated, use a colon (:) instead")
+                compile_warning(mut warnings, unit, out.line, true, "Deprecated: Case statements followed by a semicolon (;) are deprecated, use a colon (:) instead", mut out)
             }
         }
         if ins.words[0] == "jump" && ins.words.len() == 3 {
-            out.line = ins.line
-            diagnose(mut out, ins.words[2].clone())
+            compile_warning(mut warnings, unit, ins.line, true, ins.words[2].clone(), mut out)
         }
         if ((concrete(ins.words[0]) && ins.target != 0) || ins.words[0] == "abstract_method" || ins.words[0] == "abstract_static") && ins.words[1].contains("::__") {
             out.line = ins.line
-            let error = magic_signature(ins.words, mut out)
+            let warning = ""
+            let error = magic_signature(ins.words, mut warning)
+            if !warning.is_empty() { compile_warning(mut warnings, unit, ins.line, true, move warning, mut out) }
             if !error.is_empty() { out.fatal = "Fatal error: $error"; return true }
         }
         if ins.words[0] == "cast" && ins.words[3] != ins.words[4] {
-            out.line = ins.line
-            diagnose(mut out, "Deprecated: Non-canonical cast (${ins.words[4]}) is deprecated, use the (${ins.words[3]}) cast instead")
+            compile_warning(mut warnings, unit, ins.line, false, "Deprecated: Non-canonical cast (${ins.words[4]}) is deprecated, use the (${ins.words[3]}) cast instead", mut out)
         }
     }
+    h.unit_warnings = move warnings
     for guard in guards { hide_declaration(mut code, guard) }
     // A type declared inside a loader cannot satisfy an early variance check.
     // Only consider definitions still visible after parking conditional bodies.
@@ -1385,6 +1398,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         if h.raised != 0 {
             pc = unwind(mut h, code, mut out)
+            if h.raised != 0 && pc < code.len() && code[pc].words[0] == "link_unit" {
+                load_unit(mut h, mut code, pc-1, mut out)
+            }
             continue
         }
         if !out.handling && !out.notices.is_empty() {
@@ -1446,8 +1462,20 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let skip = ins.words[3].ends_with("_once") && (ins.words[1] == h.filename || h.included_units.contains(ins.words[1]))
             write_slot(mut h, ins.words[4], if skip { .Bool(true) } else if ins.words[3] == "eval" { .Null } else { .Int(1) }, mut out)
             if skip { next = ins.target }
-            else { load_unit(mut h, mut code, pc, mut out) }
+            else {
+                out.file = ins.words[1].clone()
+                for warning in h.unit_warnings {
+                    if warning.unit != pc+1 { continue }
+                    out.line = warning.line
+                    let first = out.notices.len()
+                    diagnose(mut out, warning.message)
+                    if out.notices.len() > first { out.notices[first].linking = warning.linking }
+                }
+                out.line = ins.line
+                out.file = h.filename.clone()
+            }
         }
+        else if op == "link_unit" { load_unit(mut h, mut code, pc-1, mut out) }
         else if op == "eval_failure" {
             out.file = ins.words[1].clone()
             out.fatal = ins.words[2].clone()

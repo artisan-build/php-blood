@@ -622,6 +622,9 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 need
         unwind_slots(mut h, 0)
         h.vars = move frame.vars
         out.line = frame.line
+        // PHP finishes binding declarations after a compiler warning handler
+        // throws, but never executes the file's statements.
+        if frame.resume is .Warning(origin) && origin.linking { return frame.caller }
         if frame.resume is .Store && frame.caller > 0 && frame.caller < code.len() && code[frame.caller].words[0] == "callable" &&
             user_sort(code[frame.caller].words[1]) && code[frame.caller-1].words[0] == "scan_row" {
             commit_sort(mut h, code[frame.caller-1].words)
