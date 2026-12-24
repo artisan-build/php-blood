@@ -1391,13 +1391,17 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
                  'json_encode_recursion_01', 'json_encode_recursion_02', 'json_encode_recursion_03',
                  'json_encode_recursion_04', 'json_encode_recursion_05', 'json_encode_recursion_06']:
         compare_source('JSON '+case, *fixture_parts(json_tests / (case+'.phpt')))
-    for case in ['ob_010', 'ob_get_clean_basic_001', 'ob_get_clean_basic_002', 'ob_get_contents_basic_001',
+    for case in [*(f'ob_{i:03}' for i in range(1, 11)), 'ob_020', 'flush_basic_001',
+                 'ob_start_flags', 'ob_start_callbacks', 'ob_start_basic_002',
+                 'ob_get_clean_basic_001', 'ob_get_clean_basic_002', 'ob_get_contents_basic_001',
                  'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321', 'gh16135']:
         compare_source('output '+case, *fixture_parts(output / (case+'.phpt')))
-    path = output / 'ob_start_basic_unerasable_001.phpt'
-    parts = read_fixture(path)
-    if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
-        raise SystemExit(f'failed {path}')
+    for case in ['ob_012', 'ob_017', 'ob_start_basic_004', 'ob_start_basic_unerasable_001',
+                 'ob_implicit_flush_basic_001', 'ob_implicit_flush_basic_002']:
+        path = output / (case+'.phpt')
+        parts = read_fixture(path)
+        if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
+            raise SystemExit(f'failed {path}')
     reflection = root.parents[1] / 'ext/reflection/tests'
     compare_source('ReflectionClass autoload', *fixture_parts(reflection / 'bug26640.phpt'))
     compare_source('reflection preserves lookup inputs and distinguishes wrapped loader failures', b'''<?php

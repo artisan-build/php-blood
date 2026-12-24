@@ -87,6 +87,7 @@ priv fn encode_url(text: Vec<u8>, raw: bool, mut out: Output) -> Vec<u8> {
     bytes
 }
 
+@derive(Copy)
 priv enum StreamSink { Memory, Output, Stdout, Stderr }
 
 priv struct DataStream {
@@ -97,8 +98,8 @@ priv struct DataStream {
     position: u64, cursor: u64, eof: bool, closed: bool
 }
 
-priv fn output_stream(id: i64, move sink: StreamSink) -> DataStream {
-    DataStream { id, sink: move sink, wrapped: false, data_url: false, writable: true, append: false,
+priv fn output_stream(id: i64, sink: StreamSink) -> DataStream {
+    DataStream { id, sink, wrapped: false, data_url: false, writable: true, append: false,
         bytes: [], position: 0, cursor: 0, eof: false, closed: false }
 }
 
@@ -354,7 +355,7 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
         let id = h.next_resource
         h.next_resource += 1
         let kind = if prefix == "php://output" { StreamSink.Output } else if prefix == "php://stdout" { StreamSink.Stdout } else { StreamSink.Stderr }
-        h.streams.push(output_stream(id, move kind))
+        h.streams.push(output_stream(id, kind))
         return .Stream(id)
     }
     if op == "fopen" && !memory {

@@ -486,9 +486,9 @@ if __name__ == '__main__':
         extensions['standard'].extend('array/sort/'+name for name in sorts)
         for name in ['ob_clean_basic_001', 'ob_end_clean_basic_001', 'ob_end_flush_basic_001',
                      'ob_flush_basic_001', 'ob_get_level_basic_001', 'ob_013', 'ob_start_basic_005',
-                     'ob_start_callback_output/handler_inconsistent_echo',
+                     'ob_start_basic_006', 'ob_start_callback_output/handler_inconsistent_echo',
                      *(f'ob_start_basic_unerasable_{i:03}' for i in range(2, 6)),
-                     *(f'ob_start_error_{i:03}' for i in range(1, 5))]:
+                     *(f'ob_start_error_{i:03}' for i in range(1, 6))]:
             result = check(ROOT.parents[1] / 'tests/output' / (name + '.phpt'))
             print(result, 'output', name)
             if result != 'pass':
