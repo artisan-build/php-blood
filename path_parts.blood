@@ -1,0 +1,70 @@
+namespace php_blood
+
+priv fn path_builtin(op: str) -> bool { op == "basename" || op == "dirname" || op == "pathinfo" }
+
+// Walk back through the input once, without resolving dot segments or symlinks.
+priv fn parent_path(path: Vec<u8>, levels: i64) -> Value {
+    if path.is_empty() { return .Binary([]) }
+    let end = path.len()
+    let remaining = levels
+    while remaining > 0 {
+        while end > 0 && path[end-1] == '/' { end -= 1 }
+        if end == 0 { return .Binary(['/']) }
+        while end > 0 && path[end-1] != '/' { end -= 1 }
+        if end == 0 { return .Binary(['.']) }
+        while end > 1 && path[end-1] == '/' { end -= 1 }
+        remaining -= 1
+    }
+    byte_window(path, 0, end)
+}
+
+priv fn path_result(mut h: Heap, op: str, args: Vec<Value>) -> Value {
+    let .Binary(path) = args[0] else { assert false; return .Null }
+    if op == "dirname" {
+        let levels = if args.len() == 2 && args[1] is .Int(n) { n } else { 1 }
+        return parent_path(path, levels)
+    }
+    let end = path.len()
+    while end > 0 && path[end-1] == '/' { end -= 1 }
+    let start = end
+    while start > 0 && path[start-1] != '/' { start -= 1 }
+    if op == "basename" {
+        if args.len() == 2 && args[1] is .Binary(suffix) && suffix.len() < end-start {
+            let at = end-suffix.len()
+            for i in 0..suffix.len() { if path[at+i] != suffix[i] { return byte_window(path, start, end) } }
+            end = at
+        }
+        return byte_window(path, start, end)
+    }
+    // Only the exact ALL mask returns an array. Other combinations return
+    // the first present field, skipping a missing extension but not an empty one.
+    let flags = if args.len() == 2 && args[1] is .Int(n) { n } else { 15 }
+    let result = if flags == 15 { allocate(mut h) } else { 0 }
+    if flags & 1 != 0 && parent_path(path, 1) is .Binary(dir) {
+        // Unlike dirname(), this field ends at the first embedded NUL.
+        let size = for i in 0..dir.len() { if dir[i] == 0 { break i } } else { dir.len() }
+        if size > 0 {
+            let value = byte_window(dir, 0, size)
+            if flags != 15 { return value }
+            debug_item(mut h, result, "dirname", move value)
+        }
+    }
+    if flags & 2 != 0 {
+        let value = byte_window(path, start, end)
+        if flags != 15 { return value }
+        debug_item(mut h, result, "basename", move value)
+    }
+    let dot = end
+    while dot > start && path[dot-1] != '.' { dot -= 1 }
+    if dot > start && flags & 4 != 0 {
+        let value = byte_window(path, dot, end)
+        if flags != 15 { return value }
+        debug_item(mut h, result, "extension", move value)
+    }
+    if flags & 8 != 0 {
+        let value = byte_window(path, start, if dot > start { dot-1 } else { end })
+        if flags != 15 { return value }
+        debug_item(mut h, result, "filename", move value)
+    }
+    if flags == 15 { .Array(result) } else { .Binary([]) }
+}

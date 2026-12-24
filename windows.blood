@@ -1,6 +1,7 @@
 namespace php_blood
 
 priv fn string_window(op: str) -> bool {
+    if path_builtin(op) { return true }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" { return true }
     byte_search(op) || byte_transform(op) || byte_comparison(op) || base_string(op) || op == "implode" || op == "join" || op == "explode" || op == "substr" || op == "version_compare"
 }
@@ -34,6 +35,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if path_builtin(op) { return 1 }
     if op == "header" || op == "random_bytes" { return 1 }
     if op == "header_remove" || op == "http_response_code" { return 0 }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return 0 }
@@ -67,6 +69,9 @@ priv fn window_required(op: str) -> u64 {
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if op == "basename" { return ["path", "suffix"] }
+    if op == "dirname" { return ["path", "levels"] }
+    if op == "pathinfo" { return ["path", "flags"] }
     if op == "random_bytes" { return ["length"] }
     if op == "header" { return ["header", "replace", "response_code"] }
     if op == "header_remove" { return ["name"] }
@@ -248,7 +253,7 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
 // in a stack trace. Ordinary calls expose each conversion as it happens.
 priv fn shortcut_trace(op: str) -> bool {
     match op {
-        "fdiv" | "trim" | "implode" | "strstr" | "str_contains" | "str_starts_with" | "strpos" | "substr" => true,
+        "dirname" | "fdiv" | "trim" | "implode" | "strstr" | "str_contains" | "str_starts_with" | "strpos" | "substr" => true,
         _ => false,
     }
 }
@@ -458,6 +463,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let hint = match label {
+            "path" | "suffix" => "string", "levels" => "int",
             "datetime" => if op == "timezone_offset_get" { "DateTimeInterface" } else { "string" },
             "timezone" => if op == "timezone_open" { "string" } else if op == "date_timezone_set" { "DateTimeZone" } else { "?DateTimeZone" },
             "object" => if op.starts_with("timezone_") { "DateTimeZone" } else if op.ends_with("_set") { "DateTime" } else { "DateTimeInterface" },
@@ -499,6 +505,11 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         // A bool parameter converts into a local. The trace keeps its input.
         if op == "define" && i == 2 { return register_constant(mut h, binary_text(args[0]), args[1], value == Value.Bool(true), [], mut out) }
+        // dirname converts the level count in a local, even for a named call.
+        if op == "dirname" && i == 1 && value is .Int(levels) && levels < 1 {
+            out.fatal = "ValueError: dirname(): Argument #2 ($$levels) must be greater than or equal to 1"
+            return .Null
+        }
         // intdiv converts into locals, leaving both original trace arguments intact.
         if op == "intdiv" && value is .Int(n) {
             if i == 0 { dividend = n; continue }
@@ -541,6 +552,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "fdiv" { return .Double((as_float(args[0])/as_float(args[1])).to_bits()) }
     if op == "var_export" || op == "print_r" { return .Bool(args.len() == 2 && args[1] == Value.Bool(true)) }
     if value_conversion(op) { return converted_value(mut h, op, args, mut out) }
+    if path_builtin(op) { return path_result(mut h, op, args) }
     if byte_search(op) { return search_bytes(op, args, mut out) }
     if byte_comparison(op) { return compare_bytes(op, args, mut out) }
     if op == "version_compare" { return compare_versions(args, mut out) }
