@@ -466,7 +466,8 @@ priv fn object_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         }
         let opaque = h.tables[id].closure is .Some(_)
         let raw = w[0] == "get_mangled_object_vars" || h.tables[id].lineage[0] == "__PHP_Incomplete_Class"
-        let dst = if raw && !opaque { raw_properties(mut h, id) } else { allocate(mut h) }
+        let dst = allocate(mut h)
+        if raw && !opaque { append_properties(mut h, id, dst) }
         write_slot(mut h, w[1], .Array(dst), mut out)
         if raw || opaque { return pc+1 }
         h.tables[id].materialized = true
@@ -505,17 +506,18 @@ priv fn property_key(field: Field) -> Vec<u8> {
 
 priv fn property_array(mut h: Heap, wrapper: u64) -> u64 {
     let id = real_instance(h, wrapper)
-    if projects_storage(h.tables[id]) { return duplicate(mut h, iterator_storage(h, id)) }
-    raw_properties(mut h, id)
+    let storage = projects_storage(h.tables[id])
+    let dst = if storage { duplicate(mut h, iterator_storage(h, id)) } else { allocate(mut h) }
+    if !storage || h.tables[id].lineage[0] == "SplFixedArray" { append_properties(mut h, id, dst) }
+    dst
 }
 
-priv fn raw_properties(mut h: Heap, id: u64) -> u64 {
-    let dst = allocate(mut h)
-    if h.tables[id].lineage[0] == "WeakMap" || h.tables[id].lineage[0] == "SplObjectStorage" { return dst }
+priv fn append_properties(mut h: Heap, id: u64, dst: u64) {
+    if h.tables[id].lineage[0] == "WeakMap" || h.tables[id].lineage[0] == "SplObjectStorage" { return }
     if h.tables[id].closure is .Some(_) {
         let c = create(mut h, .Object(id))
         insert(mut h, dst, .Int(0), c)
-        return dst
+        return
     }
     let start: u64 = if spl_backed(h.tables[id]) { 1 } else { 0 }
     for i in start..h.tables[id].entries.len() {
@@ -524,7 +526,6 @@ priv fn raw_properties(mut h: Heap, id: u64) -> u64 {
         let key = property_key(h.tables[id].fields[i])
         copy_property(mut h, dst, move key, c)
     }
-    dst
 }
 
 // Inspecting an object builds PHP's property hash, even inside an array.

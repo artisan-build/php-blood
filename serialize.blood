@@ -67,11 +67,12 @@ priv fn serialize_container(h: Heap, code: Vec<Instruction>, wrapper: u64, objec
             state.hook = .Some(wrapper)
             return
         }
-        if spl_array(name) || name == "SplFixedArray" || inherits(t, "Serializable") {
+        if spl_array(name) || inherits(t, "Serializable") {
             out.unsupported = true
             return
         }
         let count = visible_field_count(h, id)
+        if name == "SplFixedArray" { count = count-1+h.tables[iterator_storage(h, id)].entries.len() }
         let original = if name == "__PHP_Incomplete_Class" { incomplete_name(h, id) } else { "" }
         if !original.is_empty() { first = 1; count -= 1 }
         let label = if first == 1 { original.clone() } else { name.clone() }
@@ -91,8 +92,15 @@ priv fn serialize_container(h: Heap, code: Vec<Instruction>, wrapper: u64, objec
 priv fn serialize_more(h: Heap, code: Vec<Instruction>, mut state: Serialization, mut out: Output) {
     while !state.stack.is_empty() && state.hook is .None && !out.unsupported && out.fatal.is_empty() {
         let top = state.stack.len()-1
-        let t = h.tables[state.stack[top].table]
+        let table = state.stack[top].table
         let i = state.stack[top].index
+        // Fixed arrays serialize their numbered slots before dynamic properties.
+        if h.tables[table].handle != 0 && h.tables[table].lineage[0] == "SplFixedArray" {
+            let storage = iterator_storage(h, table)
+            let size = h.tables[storage].entries.len()
+            if i < size { table = storage } else { i = i-size+1 }
+        }
+        let t = h.tables[table]
         if i >= t.entries.len() {
             let _ = state.stack.pop() catch { std.NotFound => { assert false; return } }
             state.text.push_str("}")

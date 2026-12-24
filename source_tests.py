@@ -1112,6 +1112,11 @@ catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsStrin
                  'isInstantiable_basic', 'isInstantiable_variation', 'isInstance_basic', 'isCloneable_002']:
         compare_source('ReflectionClass '+case, *fixture_parts(reflection / ('ReflectionClass_'+case+'.phpt')))
     spl = root.parents[1] / 'ext/spl/tests'
+    compare_source('fixed array restoration packs numeric keys and copies referenced values', b'''<?php
+        $a = new SplFixedArray(); $v = 7;
+        $a->__unserialize([4 => &$v, 1 => &$v]); $v = 9;
+        var_dump($a->__serialize(), (array)$a, get_mangled_object_vars($a));
+        $a[1] = $a; $b = unserialize(serialize($a)); var_dump($b[1] === $b);''')
     compare_source('engine callbacks expose arguments beyond their declared parameters', b'''<?php
 spl_autoload_register(function() { var_dump(func_num_args(), func_get_args(), func_get_arg(0)); });
 class_exists('Missing');
