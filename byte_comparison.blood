@@ -2,14 +2,53 @@ namespace php_blood
 
 priv fn byte_comparison(op: str) -> bool {
     match op {
+        "levenshtein" => true,
         "strcmp" | "strcasecmp" | "strncmp" | "strncasecmp" | "strnatcmp" | "strnatcasecmp" => true,
         _ => false,
     }
 }
 
+// PHP compares signed machine-word totals, even when an edit wraps the cost.
+priv fn edit_sum(x: i64, y: i64) -> i64 {
+    if y > 0 && x > std.i64.MAX-y { return std.i64.MIN+(x-(std.i64.MAX-y)-1) }
+    if y < 0 && x < std.i64.MIN-y { return std.i64.MAX-((std.i64.MIN-y)-1-x) }
+    x+y
+}
+
+priv fn edit_distance(a: Vec<u8>, b: Vec<u8>, add: i64, replace: i64, drop_cost: i64) -> i64 {
+    // Transpose the grid to keep a single row along the shorter axis.
+    if a.len() < b.len() { return edit_distance(b, a, drop_cost, replace, add) }
+    let row: Vec<i64> = [0]
+    for j in 0..b.len() {
+        let next = edit_sum(row[j], add)
+        row.push(next)
+    }
+    for byte in a {
+        let diagonal = row[0]
+        row[0] = edit_sum(diagonal, drop_cost)
+        for j in 0..b.len() {
+            let above = row[j+1]
+            let best = if byte == b[j] { diagonal } else { edit_sum(diagonal, replace) }
+            let left = edit_sum(row[j], add)
+            let down = edit_sum(above, drop_cost)
+            if left < best { best = left }
+            row[j+1] = if down < best { down } else { best }
+            diagonal = above
+        }
+    }
+    row[b.len()]
+}
+
 priv fn compare_bytes(op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(a) = args[0] else { assert false; return .Null }
     let .Binary(b) = args[1] else { assert false; return .Null }
+    if op == "levenshtein" {
+        if a.len()*b.len() > 1000000 { out.unsupported = true; return .Null }
+        let add = if args.len() > 2 && args[2] is .Int(n) { n } else { 1 }
+        let replace = if args.len() > 3 && args[3] is .Int(n) { n } else { 1 }
+        let drop_cost = if args.len() > 4 && args[4] is .Int(n) { n } else { 1 }
+        return .Int(edit_distance(a, b, add, replace, drop_cost))
+    }
     let fold = op.contains("case")
     if op.starts_with("strnat") { return .Int(natural_order(a, b, fold)) }
     let limit = std.u64.MAX

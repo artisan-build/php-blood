@@ -1,6 +1,7 @@
 namespace php_blood
 
 priv fn byte_transform(op: str) -> bool {
+    if op == "strtok" || op == "soundex" { return true }
     if op == "count_chars" || op == "str_word_count" || op == "wordwrap" { return true }
     op == "str_split" || op == "chunk_split" || op == "strrev" || op == "str_repeat" || op == "str_pad" || trimming(op) ||
         op == "hex2bin" || op == "lcfirst" || op == "ucfirst" || op == "ucwords" || op == "str_rot13" ||
@@ -140,8 +141,63 @@ priv fn wrap_bytes(text: Vec<u8>, args: Vec<Value>, mut out: Output) -> Value {
     .Binary(result.into_vec())
 }
 
+priv fn next_token(mut h: Heap, separators: Vec<u8>, mut out: Output) -> Value {
+    let .Some(at) = h.token_cursor else {
+        diagnose(mut out, "Warning: strtok(): Both arguments must be provided when starting tokenization")
+        return .Bool(false)
+    }
+    if at >= h.token_text.len() { return .Bool(false) }
+    let mask: Vec<bool> = []
+    for _ in 0..256 { mask.push(false) }
+    for b in separators { mask[b.to_u64()] = true }
+    let start = at
+    while start < h.token_text.len() && mask[h.token_text[start].to_u64()] { start += 1 }
+    // Only exhausting a run of delimiters forgets the current string.
+    if start == h.token_text.len() {
+        h.token_cursor = .None
+        h.token_text = []
+        return .Bool(false)
+    }
+    let end = start+1
+    while end < h.token_text.len() && !mask[h.token_text[end].to_u64()] { end += 1 }
+    h.token_cursor = .Some(end+1)
+    byte_window(h.token_text, start, end)
+}
+
+priv fn soundex_code(text: Vec<u8>) -> Value {
+    let result: Vec<u8> = ['0', '0', '0', '0']
+    let used: u64 = 0
+    let previous: u8 = '0'
+    for b in text {
+        if !std.text.is_ascii_alpha(b) { continue }
+        let letter = search_byte(b, true)
+        let digit: u8 = match letter {
+            'b' | 'f' | 'p' | 'v' => '1',
+            'c' | 'g' | 'j' | 'k' | 'q' | 's' | 'x' | 'z' => '2',
+            'd' | 't' => '3', 'l' => '4', 'm' | 'n' => '5', 'r' => '6', _ => '0',
+        }
+        if used == 0 { result[0] = letter-32; used = 1 }
+        else if digit != '0' && digit != previous {
+            result[used] = digit
+            used += 1
+            if used == 4 { break }
+        }
+        previous = digit
+    }
+    .Binary(move result)
+}
+
 priv fn transform_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(text) = args[0] else { assert false; return .Null }
+    if op == "soundex" { return soundex_code(text) }
+    if op == "strtok" {
+        if args.len() == 2 && args[1] is .Binary(separators) {
+            h.token_text = text.clone()
+            h.token_cursor = .Some(0)
+            return next_token(mut h, separators, mut out)
+        }
+        return next_token(mut h, text, mut out)
+    }
     if op == "wordwrap" { return wrap_bytes(text, args, mut out) }
     if op == "count_chars" || op == "str_word_count" {
         let mode = if args.len() > 1 && args[1] is .Int(n) { n } else { 0 }
