@@ -9,6 +9,9 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
+fibers/unfinished-fiber-with-finally fibers/unfinished-fiber-with-nested-try-catch
+fibers/unfinished-fiber-with-suspend-in-finally fibers/unfinished-fiber-with-throw-in-finally
+fibers/suspend-in-force-close-fiber-catching-exception fibers/destructors_002 fibers/destructors_003 fibers/destructors_007
 fibers/get-return fibers/fast-finish-fiber fibers/catch fibers/catch-then-suspend
 fibers/resume fibers/suspend-in-nested-function fibers/unfinished-fiber fibers/return-by-ref
 fibers/gc-cycle-callback fibers/gc-cycle-result fibers/fiber-error-construct fibers/fiber-in-shutdown-function

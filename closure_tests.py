@@ -20,6 +20,10 @@ def environments():
 
 
 if __name__ == '__main__':
+    diagnostics('silencing a fiber switch does not silence the other stack', b'''<?php
+        function pauseQuietly(){trigger_error('hidden');Fiber::suspend();trigger_error('still hidden');}
+        $f=new Fiber(function(){trigger_error('inside');@pauseQuietly();trigger_error('back');});
+        @$f->start();trigger_error('outside');@$f->resume();''')
     compare_source('nested fiber leaves its caller running', b'''<?php
         $f=new Fiber(function(){
             $parent=Fiber::getCurrent();

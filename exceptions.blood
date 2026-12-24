@@ -3,7 +3,7 @@ namespace php_blood
 // A reserved temporary roots the value crossing finally. A transfer from
 // finally itself replaces the suspended return, jump or exception.
 @derive(Copy)
-priv enum Exit { Normal, Raising, Returning(bool), Jump(u64) }
+priv enum Exit { Normal, Raising, Closing, Returning(bool), Jump(u64) }
 @derive(Copy)
 priv struct Region {
     depth: u64, start: u64, handler: u64, cleanup: u64, running: bool,
@@ -240,6 +240,7 @@ priv fn resume_exit(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let block = pop_region(mut h)
     let slot = code[block.start].words[1]
     if block.exit is .Normal { return pc+1 }
+    if block.exit is .Closing { return close_fiber_frames(mut h, code, mut out) }
     if block.exit is .Raising {
         h.raised = h.vars[variable(slot)]
         h.vars[variable(slot)] = 0
@@ -342,7 +343,7 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
             // A throwing handler interrupts the operation before its next warning.
             out.notices = []
         }
-        if frame.resume is .Fiber(root) { finish_fiber(mut h, root, 0) }
+        if frame.resume is .Fiber(root) { finish_fiber(mut h, root, 0, mut out) }
         if frame.resume is .Generator(root) {
             let g = generator_index(h, root)
             close_generator(mut h, g, 0)

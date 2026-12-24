@@ -1,6 +1,8 @@
 namespace php_blood
 
 priv fn needs_cleanup(h: Heap, id: u64) -> bool {
+    let fiber = h.tables[id].fiber
+    if fiber != 0 && !h.fibers[fiber-1].regions.is_empty() { return true }
     let tag = h.tables[id].generator
     h.tables[id].destructor != 0 || (tag != 0 && !h.generators[tag-1].regions.is_empty())
 }
@@ -43,6 +45,15 @@ priv fn enter_destructor(mut h: Heap, code: Vec<Instruction>, caller: u64, base:
         return caller
     }
     let .Object(id) = h.cells[root].value else { assert false; return caller }
+    if h.tables[id].fiber != 0 {
+        let i = h.tables[id].fiber-1
+        h.tables[id].finalized = true
+        h.fibers[i].prior = h.raised
+        h.raised = 0
+        let next = resume_fiber(mut h, code, caller, id, false, .Null, mut out)
+        release(mut h, root)
+        return next
+    }
     if h.tables[id].generator != 0 {
         let g = h.tables[id].generator-1
         h.tables[id].finalized = true
