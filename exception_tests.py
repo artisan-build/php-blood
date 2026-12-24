@@ -7,6 +7,13 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('a fatal trace survives clearing the last error through a saved copy', b'''<?php
+        error_reporting(0);
+        register_shutdown_function(function(){
+            $a=error_get_last();$a['trace'][0]['line']=7;var_dump(error_get_last());
+            error_clear_last();var_dump(error_get_last(),$a);
+        });
+        function f($x){user_error(5,'256');}f(8);''', 255)
     diagnostics('shutdown sees the uncaught exception even with diagnostics disabled', b'''<?php
         error_reporting(0);register_shutdown_function(function(){var_dump(error_get_last());});
         function f($x){throw new Exception($x);} f('stop');echo 'unreachable';''', 255)
