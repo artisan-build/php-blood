@@ -82,7 +82,9 @@ Inside a helper, `debug_backtrace()` shows the include without arguments. Call i
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
 
-The runner also checks 59 [core language programs](https://github.com/php/php-src/tree/php-8.5.7/tests/lang) separately from the Zend count. Both readers accept `CREDITS`, `DESCRIPTION` and the empty `WHITESPACE_SENSITIVE` marker. `FILE` preserves every byte. For `FILEEOF`, [PHP’s runner](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L3841) removes trailing CR and LF bytes before either executable reads the program. Spaces and tabs stay intact.
+The runner also checks 104 [core language programs](https://github.com/php/php-src/tree/php-8.5.7/tests/lang) separately from the Zend count. These include every argument inspection, assignment order and pass-by-reference fixture. If `f` expects a reference, [PHP rejects `f($b = $a)` but accepts `f($b =& $a)`](https://github.com/php/php-src/blob/php-8.5.7/tests/lang/passByReference_010.phpt). The first assignment still happens before the error. The second lets the function change both variables.
+
+Both readers accept `CREDITS`, `DESCRIPTION` and the empty `WHITESPACE_SENSITIVE` marker. `FILE` preserves every byte. For `FILEEOF`, [PHP’s runner](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L3841) removes trailing CR and LF bytes before either executable reads the program. Spaces and tabs stay intact.
 
 The runner checks `precision`, `serialize_precision`, `assert.exception`, `zend.enable_gc`, `zend.multibyte`, `date.timezone` and `allow_url_fopen` against the PHP CLI defaults. It never executes setup, skip or cleanup sections.
 
