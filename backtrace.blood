@@ -89,7 +89,7 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let index = depth-i-1
         // The VM has already reserved the callee's frame when the queued
         // deprecation runs. PHP exposes only the caller until entry.
-        if index+1 < depth && h.frames[index+1].resume is .Warning(warning) && warning.before_call { continue }
+        if index+1 < depth && h.frames[index+1].resume is .Warning(warning) && warning.origin.before_call { continue }
         let caller = h.frames[index].caller
         let header = code[h.frames[index].target].words
         // A source unit shares the caller's variable slots. Insert its trace row
@@ -120,12 +120,12 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let dumping = h.frames[index].resume is .Header && caller > 0 && code[caller-1].words[0] == "dump" && code[caller-1].target > 0
         // A handler receives the offending method's line, but its caller
         // is the statement linking the class, which can be several lines earlier.
-        let native_notice = h.frames[index].resume is .Warning(origin) && !origin.builtin.is_empty()
+        let native_notice = h.frames[index].resume is .Warning(context) && !context.origin.builtin.is_empty()
         // The direct strlen opcode invokes __toString without a native frame.
         let inline_length = caller < code.len() && code[caller].words[0] == "strlen"
         let line = if dumping || consuming || native_notice { 0 }
             else if inline_length { at }
-            else if h.frames[index].resume is .Warning(warning) && warning.before_call { warning.notice.line }
+            else if h.frames[index].resume is .Warning(warning) && warning.origin.before_call { warning.origin.notice.line }
             else if attribute || h.frames[index].resume is .Warning(_) { h.frames[index].line }
             else if h.frames[index].resume is .Autoload(load) && load.inputs.is_empty() { at }
             else if h.frames[index].resume is .Destructor(_) || closing { at }
@@ -150,8 +150,8 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             debug_item(mut h, row, "args", .Array(args))
         }
         if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
-        if h.frames[index].resume is .Warning(origin) && !origin.builtin.is_empty() {
-            let call = origin.clone()
+        if h.frames[index].resume is .Warning(context) && !context.origin.builtin.is_empty() {
+            let call = context.origin.clone()
             let wrapper = trace_row(mut h, dst, at, call.builtin, "", 0, options)
             if at != 0 { set_detail(mut h, wrapper, 0, .Binary(std.bytes.of_str(call.file))) }
             if (options & 2) == 0 {

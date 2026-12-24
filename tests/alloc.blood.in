@@ -697,6 +697,17 @@ test "deprecated constants can read their own message without retaining nested a
     }
 }
 
+test "a nested replacement releases the interrupted closure after unwinding" {
+    let code = compile_php("<?php set_error_handler(function(){set_error_handler(function(){echo 5;}); trigger_error('inside'); throw new Exception;}); try{trigger_error('outside');}catch(Exception $$e){} restore_error_handler();")?
+    provide { Allocator, LibMath, Entropy, WallClock } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "throwing deprecation handlers release arguments and queued warnings" {
     let code = compile_php("<?php #[Deprecated, NoDiscard] function f($$x){echo 3;} set_error_handler(function(){throw new Exception;}); try{f(new stdClass);}catch(Exception $$e){echo 5;}")?
     provide { Allocator, LibMath, Entropy, WallClock } {

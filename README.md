@@ -59,15 +59,15 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,342 selected programs in three groups.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,350 selected programs in three groups.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,889 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 1,894 Zend programs against literal `--EXPECT--` bytes.
   They also check 416 standard extension tests (193 array, 145 string, thirteen HTTP, six path, four file, five stream, four object, 23 general functions, five math, three versioning, twelve serialization and three URL tests), 107 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 284 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 2,169 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 2,172 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 156 standard extension tests, 40 SPL tests and five core output tests. Another 15 SPL programs and 57 standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
@@ -620,6 +620,8 @@ Masking belongs to one call frame. If a function passes a sensitive array to `ar
 [Scalar math](math.blood) covers `abs`, `ceil`, `floor`, finite and NaN checks, trigonometry, exponentials, logarithms, `sqrt`, `hypot`, `fmod` and `fpow`. Kin uses the host math library for the same floating-point rounding as the pinned CLI. `fpow(0, -2)` returns infinity without the deprecation that `pow(0, -2)` emits. The upstream `fpow` test also exercises [byte padding](byte_transform.blood): `str_pad` repeats the pattern independently on each side and puts the odd byte on the right. Kin caps padded output at 1 MiB.
 
 [Error handling](errors.blood) covers selected engine diagnostics, `trigger_error`, `error_reporting`, `@`, `error_get_last`, `error_clear_last`, and setting, getting and restoring error and exception handlers. Handlers can retain captured variables and object-method pairs. Some diagnostic ordering still differs from PHP.
+
+Inside an error handler, `get_error_handler()` returns null. PHP temporarily hides the running callback. A handler installed inside it can receive a nested warning. Restoring that replacement before returning brings the outer handler back for the next warning. Leaving the replacement installed makes it take over, even if the outer callback throws.
 
 PHP saves the live error mask for [each `@` expression](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_vm_def.h#L7705-L7748). With warnings enabled, `@error_reporting(0)` restores the previous mask but leaves `ini_get('error_reporting')` at `"0"`. Enabling warnings inside the expression cancels restoration. Generators share the live mask with their caller. Fibers save it on suspension and read the shared INI text when they start, so `ini_set('error_reporting', '010')` gives the caller 10 and a fresh Fiber 8.
 
