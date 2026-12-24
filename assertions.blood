@@ -32,6 +32,13 @@ priv fn assertion_groups(tokens: Vec<AssertionToken>, start: u64, end: u64) -> V
         let right = if i+1 == end { "" } else { tokens[i+1].text.clone() }
         let before = precedence(left)
         let after = precedence(right)
+        // In clone($box)->item the member access belongs to the operand.
+        if left == "clone" && group.weakest == 15 && (right == "->" || right == "?->" || right == "[") &&
+            (group.open < 2 || (tokens[group.open-2].text != "->" && tokens[group.open-2].text != "::" && tokens[group.open-2].text != "?->")) {
+            skip[group.open-start] = true
+            skip[i-start] = true
+            continue
+        }
         if before == 0 && left != "" && left != "(" && left != "[" && left != "," && left != ":" { continue }
         if after == 0 && right != "" && right != ")" && right != "]" && right != "," { continue }
         let rank = group.weakest
@@ -125,10 +132,26 @@ priv fn assertion_text(source: Vec<Token>, begin: u64, finish: u64) -> Vec<u8> {
     let depth: u64 = 0
     let pending: Vec<AssertionBlock> = []
     let blocks: Vec<AssertionBlock> = []
+    let assignments: Vec<u64> = []
+    let clones: Vec<u64> = []
     let newline = false
     for i in start..end {
         if skip[i-start] { continue }
         let s = tokens[i].text
+        if s == "," && i+1 < end && tokens[i+1].text == ")" { continue }
+        let boundary = s == "," || s == ")" || s == "]" || s == ";" || s == "}"
+        if boundary || precedence(s) != 0 || s == "?" || s == "??" {
+            while !clones.is_empty() && clones[clones.len()-1] == depth {
+                text.push_str(")")
+                let _ = clones.pop() ?? 0
+            }
+        }
+        if boundary {
+            while !assignments.is_empty() && assignments[assignments.len()-1] == depth {
+                text.push_str(")")
+                let _ = assignments.pop() ?? 0
+            }
+        }
         if s == "match" || s == "function" { pending.push(AssertionBlock { depth, arms: s == "match", result: false }) }
         if s == "}" && !blocks.is_empty() && blocks[blocks.len()-1].depth == depth {
             let block = blocks.pop() catch { std.NotFound => { assert false; return [] } }
@@ -157,7 +180,21 @@ priv fn assertion_text(source: Vec<Token>, begin: u64, finish: u64) -> Vec<u8> {
         let attach = member || s == ")" || s == "]" || s == "," || s == ":" || s == ";" || (s == "&" && prev == "fn") ||
             ((s == "(" || s == "[") && !operand && prev != "match" && prev != "function" && prev != "return")
         if !tight && !attach { text.push_str(" ") }
+        if precedence(prev) != 0 && s.starts_with("$$") && i+1 < end && tokens[i+1].text == "=" {
+            assignments.push(depth)
+            text.push_str("(")
+        }
         if tokens[i].value != Value.Undefined { assertion_spelling(tokens[i].value, mut text) }
+        else if s == "clone" && prev != "->" && prev != "?->" && prev != "::" {
+            text.push_str("\\clone")
+            if i+1 < end && (tokens[i+1].text != "(" || skip[i+1-start]) {
+                text.push_str("(")
+                clones.push(depth)
+                tight = true
+                prev = "("
+                continue
+            }
+        }
         else if s == "die" || s == "exit" {
             text.push_str("\\exit")
             if i+1 == end || tokens[i+1].text != "(" { text.push_str("()") }
@@ -167,6 +204,8 @@ priv fn assertion_text(source: Vec<Token>, begin: u64, finish: u64) -> Vec<u8> {
         if (s == "&" && prev == "fn") || (s == "?" && prev == ":") { tight = true }
         prev = s.clone()
     }
+    for _ in clones { text.push_str(")") }
+    for _ in assignments { text.push_str(")") }
     text.push_str(")")
     text.into_vec()
 }

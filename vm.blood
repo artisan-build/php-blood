@@ -1746,6 +1746,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         } else if op == "call" || op == "call_ref" || op == "construct" || op == "invoke" {
             if h.frames.len() >= 256 { return false }
             let target = if op == "call" || op == "call_ref" { ins.target } else { method_target(h, code, ins, mut out) }
+            if !out.fatal.is_empty() && op == "construct" && pc > 0 && code[pc-1].words[0] == "clone" && code[pc-1].target != 0 {
+                builtin_error(mut h, code, pc-1, "clone", 2, mut out)
+            }
             if target < code.len() && code[target].words[0] == "conditional" { target = callback_at(h, code, ins.words[1]) }
             if target < code.len() {
                 let conversion = if strict { pc } else { string_argument(mut h, code, pc, target, argument_offset(ins.words), mut out) }
