@@ -584,6 +584,21 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
         return
     }
     if call[0] == "callable" { emit_callback(mut p, line, move call); return }
+    if call[0] == "invoke" {
+        let method = std.text.ascii_lower_str(call[1])
+        if method == "uasort" || method == "uksort" {
+            let columns = temporary(mut p)
+            let gate = p.code.len()
+            emit(mut p, line, ["spl_sort", columns.clone()])
+            map_loop(mut p, line, call[2], method, move columns)
+            let skip = p.code.len()
+            jump(mut p, 0)
+            patch_here(mut p, gate)
+            emit(mut p, line, move call)
+            patch_here(mut p, skip)
+            return
+        }
+    }
     emit(mut p, line, move call)
 }
 

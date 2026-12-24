@@ -9,7 +9,7 @@ priv struct SortRange { start: u64, end: u64 }
 priv struct UserSort {
     order: Vec<u64>, step: SortStep, left: u64, right: u64, item: u64,
     pending: Vec<SortRange>, run: SortRange, low: u64, high: u64,
-    retry: bool, warned: bool
+    retry: bool, warned: bool, owner: Value
 }
 
 priv fn start_user_sort(count: u64) -> UserSort {
@@ -17,7 +17,7 @@ priv fn start_user_sort(count: u64) -> UserSort {
     for i in 0..count { order.push(i) }
     let run = SortRange { start: 0, end: count }
     let state = UserSort { order: move order, step: .Done, left: 0, right: 1, item: 1, retry: false, warned: false,
-        pending: [run], run, low: 0, high: 0 }
+        pending: [run], run, low: 0, high: 0, owner: .Null }
     next_sort_range(mut state)
     state
 }
@@ -141,11 +141,13 @@ priv fn commit_sort(mut h: Heap, w: Vec<str>) {
         advance_sort(mut h.sorts[i], after)
     }
     let order = std.mem.take(mut h.sorts[i].order)
+    let cell = if h.sorts[i].owner is .Object(owner) { backing_cell(h, owner) } else { h.tables[id].entries[0].cell }
+    h.sorts[i].owner = .Null
     let positions: Vec<u64> = []
     for j in 0..order.len() { positions.push(j) }
     reorder(mut h, src, positions, order, w[7] == "usort", false)
-    let cell = h.tables[id].entries[0].cell
     assign(mut h, cell, .Array(src))
+    if i+1 == h.sorts.len() { let _ = h.sorts.pop() catch { std.NotFound => { assert false; return } } }
 }
 
 priv fn sort_row(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) -> u64 {

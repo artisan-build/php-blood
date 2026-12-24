@@ -1,5 +1,15 @@
 namespace php_blood
 
+priv fn sorting_locked(h: Heap, id: u64, mut out: Output) -> bool {
+    for sort in h.sorts {
+        if sort.owner == Value.Object(id) {
+            out.fatal = "Error: Modification of ArrayObject during sorting is prohibited"
+            return true
+        }
+    }
+    false
+}
+
 // SPL's built-in handlers use array keys. Unlike user ArrayAccess, a null
 // write appends and offsetExists checks membership even for a null value.
 priv fn storage_offset(mut h: Heap, id: u64, op: str, move raw: Value, move value: Value, mut out: Output) -> u64 {
@@ -9,6 +19,7 @@ priv fn storage_offset(mut h: Heap, id: u64, op: str, move raw: Value, move valu
     if h.tables[id].lineage[0] == "WeakMap" { return weak_offset(mut h, src, op, raw, move value, mut out) }
     let write = op == "copy" || op == "offsetset"
     let remove = op == "unset" || op == "offsetunset"
+    if (write || remove) && sorting_locked(h, id, mut out) { return 0 }
     let append = (write || op == "nested") && raw == Value.Null
     let key = if append {
         let next = h.tables[src].next
