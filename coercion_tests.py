@@ -173,6 +173,10 @@ def number_literals():
         var_dump(A,f(),0777,0_1,09.0,09e0,.1_2,1.e+0_2,-0.0,0B101,1e500,PHP_INT_MIN,-9223372036854775808);''')
     for literal in ['09', '0_8', '1__2', '0x_FF', '1e_2', '1._0', '0b1_']:
         diagnostics(literal, f"<?php echo 'unreachable';\nvar_dump({literal});".encode(), 255)
+    for literal, context in product(['0o89', '0b102', '0x1.2', '1e+', '1'+'a'*34],
+                                    ['echo {};', 'return {};', 'f(1, {});', 'const C=[{}];']):
+        diagnostics(context.format(literal), ('<?php '+context.format(literal)).encode(), 255)
+    diagnostics('adjacent operators', b'<?php var_dump(1and true, 0or false, 1instanceof stdClass);')
 
 
 def powers():
