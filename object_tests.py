@@ -180,6 +180,9 @@ def dispatch():
         try{strlen(text:side());}catch(Error $e){echo $e->getMessage();}
         try{ord('a',character:side());}catch(Error $e){echo $e->getMessage();}
         var_dump(chr(codepoint:65),array_first(array:[3,4]),is_int(value:4));''')
+    diagnostics('SPL sorting keeps the cursor position and separates exported storage', b'''<?php
+        $a=new ArrayObject([3,1,2]);$data=$a->__serialize();$i=$a->getIterator();$i->next();
+        $i->asort();var_dump($i->key(),$i->current(),$data[1],$a->getArrayCopy());''')
     diagnostics('SPL exported storage follows appends until the caller writes', b'''<?php
         $a=new ArrayObject([1]);$data=$a->__serialize();$a[]=2;var_dump($data[1]);
         $data[1][]=3;$a[]=4;var_dump($data[1],$a->getArrayCopy());

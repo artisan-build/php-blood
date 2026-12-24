@@ -103,14 +103,15 @@ priv fn sort_run(h: Heap, keys: Vec<SortKeys>, mut order: Vec<u64>, start: u64, 
     sort_run(h, keys, mut order, left, end, depth+1, mut out)
 }
 
-priv fn sort_array(mut h: Heap, op: str, cell: u64, args: Vec<Value>, mut out: Output) -> Value {
+priv fn sort_array(mut h: Heap, op: str, cell: u64, flag: Value, label: str, mut out: Output) -> Value {
     let flags: i64 = if op == "natsort" { 6 } else if op == "natcasesort" { 14 } else { 0 }
-    if args.len() == 2 {
-        if args[1] == Value.Null && !h.strict {
-            diagnose(mut out, "Deprecated: $op(): Passing null to parameter #2 ($$flags) of type int is deprecated")
+    if flag != Value.Undefined {
+        let index: u64 = if op == label { 2 } else { 1 }
+        if flag == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: $label(): Passing null to parameter #$index ($$flags) of type int is deprecated")
         } else {
-            let .Int(n) = declared_value(mut h, args[1], "int", h.strict, mut out) else {
-                out.fatal = "TypeError: $op(): Argument #2 ($$flags) must be of type int, ${given_type(h, args[1])} given"
+            let .Int(n) = declared_value(mut h, flag, "int", h.strict, mut out) else {
+                out.fatal = "TypeError: $label(): Argument #$index ($$flags) must be of type int, ${given_type(h, flag)} given"
                 return .Null
             }
             flags = n
