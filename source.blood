@@ -273,6 +273,11 @@ priv fn slot_for(mut p: Parser, move token: str) -> str fails { std.Malformed } 
     for i in 0..p.names.len() {
         if token == p.names[i] { return slots[i..i+1].clone() }
     }
+    append_local(mut p, move token)?
+}
+
+priv fn append_local(mut p: Parser, move token: str) -> str fails { std.Malformed } {
+    let slots = local_names()
     let i = p.names.len()
     if i == slots.len() { fail std.Malformed { at: row(p) } }
     p.names.push(move token)
@@ -436,8 +441,8 @@ priv fn statement_operand(mut p: Parser) -> str fails { std.Malformed } {
     if accept(mut p, "??=") {
         return coalesce_assign(mut p, line, move dst)?
     }
-    if dst == "this" { fail std.Malformed { at: line } }
     if accept(mut p, "=") {
+        if dst == "this" { emit(mut p, line, ["declaration_error", "Cannot re-assign $$this"]) }
         if accept(mut p, "&") {
             return reference_assignment(mut p, line, move dst, false)?
         } else {
@@ -452,6 +457,7 @@ priv fn statement_operand(mut p: Parser) -> str fails { std.Malformed } {
         }
         return dst
     }
+    if dst == "this" { fail std.Malformed { at: line } }
     let op = take_token(mut p)?
     if op == "++" || op == "--" {
         return increment(mut p, line, dst, op, logical_level(peek(p)) != 0)
@@ -569,19 +575,23 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
                 let key = symbol_key(mut p, line, false)?
                 emit_symbol(mut p, line, "global", move key, "", false)
             } else {
+                let at = row(p)
                 let slot = name_of(mut p)?
-                if slot == "this" { fail std.Malformed { at: line } }
-                let name = p.names[variable(slot)].clone()
-                emit(mut p, line, ["global_bind", move name, move slot])
+                if slot == "this" { emit(mut p, at, ["declaration_error", "Cannot use $$this as global variable"]) }
+                else {
+                    let name = p.names[variable(slot)].clone()
+                    emit(mut p, line, ["global_bind", move name, move slot])
+                }
             }
             if !accept(mut p, ",") { break }
         }
     } else if peek(p) == "static" && p.tokens[p.cursor+1].text.starts_with("$$") {
         p.cursor += 1
         loop {
+            let at = row(p)
+            let name = peek(p).to_owned()
             let slot = name_of(mut p)?
-            if slot == "this" { fail std.Malformed { at: line } }
-            let name = p.names[variable(slot)].clone()
+            if slot == "this" { emit(mut p, at, ["declaration_error", "Cannot use $$this as static variable"]) }
             if p.static_names.contains(name) { emit(mut p, line, ["declaration_error", "Duplicate declaration of static variable $name"]) }
             p.static_names.push(name.clone())
             let words: Vec<str> = ["static_local", move slot, "n", move name]
