@@ -623,6 +623,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     let iterator = !native_iterator.is_empty()
     let aggregate = false
     let traversable = false
+    let serializable = false
     let date = if interfaces.contains("datetimeinterface") { "DateTimeInterface" }
         else if !code[at].words[2].is_empty() { internal_type(unalias(h, code[at].words[2])) } else { "" }
     if date_reflector(date) {
@@ -777,6 +778,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                 iterator = iterator || std.text.eq_ignore_ascii_case(w[2], "Iterator")
                 aggregate = aggregate || std.text.eq_ignore_ascii_case(w[2], "IteratorAggregate")
                 traversable = traversable || std.text.eq_ignore_ascii_case(w[2], "Traversable")
+                serializable = serializable || std.text.eq_ignore_ascii_case(w[2], "Serializable")
                 for method in collection_methods(w[2]) {
                     let key = std.text.ascii_lower_str(method)
                     let target = implementation(code, owner, method)
@@ -873,13 +875,17 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
             if !error.is_empty() { out.line = code[found].line; out.fatal = "Fatal error: $error"; return }
         }
     }
+    if serializable && kind != "abstract" && (implementation(code, owner, "__serialize") == code.len() || implementation(code, owner, "__unserialize") == code.len()) {
+        diagnose(mut out, "Deprecated: $owner implements the Serializable interface, which is deprecated. Implement __serialize() and __unserialize() instead (or in addition, if support for old PHP versions is necessary)")
+    }
+    let label = if kind == "enum" { "Enum" } else { "Class" }
     if iterator && aggregate {
-        out.fatal = "Fatal error: Class $owner cannot implement both Iterator and IteratorAggregate at the same time"
+        out.fatal = "Fatal error: $label $owner cannot implement both Iterator and IteratorAggregate at the same time"
         return
     }
     if kind != "abstract" && traversable && !iterator && !aggregate {
         out.line = 0
-        out.fatal = "Fatal error: Class $owner must implement interface Traversable as part of either Iterator or IteratorAggregate"
+        out.fatal = "Fatal error: $label $owner must implement interface Traversable as part of either Iterator or IteratorAggregate"
         return
     }
     if !private_missing.is_empty() {
@@ -896,5 +902,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
         let noun = if missing.len() == 1 { "method" } else { "methods" }
         out.fatal = if kind == "enum" { "Fatal error: Enum $owner must implement ${missing.len()} abstract $noun ($names)" }
             else { "Fatal error: Class $owner contains ${missing.len()} abstract $noun and must therefore be declared abstract or implement the remaining $noun ($names)" }
+    } else if kind == "enum" && serializable {
+        out.fatal = "Fatal error: Enum $owner cannot implement the Serializable interface"
     }
 }
