@@ -65,6 +65,8 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+dereference/dereference_005 dereference/dereference_006 dereference/dereference_008
+dereference/dereference_009 dereference/dereference_012 magic_methods/overloaded_prop_assign_op_refs
 gh10168/assign gh10168/assign_with_prop_ref gh10168/assign_ref gh10168/assign_ref_with_prop_ref
 gh10168/assign_dim gh10168/assign_dim_ref gh10168/assign_dim_ref_with_prop_ref gh10168/assign_dim_with_prop_ref
 gh10168/assign_prop gh10168/assign_prop_ref gh10168/assign_prop_with_prop_ref gh10168/assign_prop_ref_with_prop_ref
@@ -830,6 +832,12 @@ if __name__ == '__main__':
         if directory == 'array_map':
             raise SystemExit(survey(root.parents[1] / 'ext/standard/tests/array', 'array_map*.phpt'))
         raise SystemExit(survey(root / directory))
+    compare_source('only a reference return keeps a writable element alias', b'''<?php
+        function snapshot(){return $GLOBALS['a'];}
+        function &live(){return $GLOBALS['a'];}
+        $a=[[2]];$before=$a;$x=5;
+        try { snapshot()[0][0] =& $x; } catch (Error $e) { echo $e->getMessage(); }
+        live()[0][0] =& $x; $x++; var_dump($a,$before);''')
     compare_source('prepend through an alias moves both active reference loops', b'''<?php
         function prepend(&$a){array_unshift($a,8,9);}
         $a=[1,2,3];$once=true;

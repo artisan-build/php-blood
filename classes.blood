@@ -661,14 +661,14 @@ priv fn reject_call_write(mut p: Parser, path: str, line: u64) -> bool {
 
 // Only a chain directly to the left of ?? reads quietly. In A[0]+1 ?? 2
 // the offset belongs to the addition and still warns if it is missing.
-priv fn coalesced_offsets(p: Parser) -> bool {
+priv fn offsets_end(p: Parser) -> u64 {
     let depth: u64 = 0
     for i in p.cursor..p.tokens.len() {
         if p.tokens[i].text == "[" { depth += 1 }
-        else if depth == 0 { return p.tokens[i].text == "??" || i == p.probe_end }
+        else if depth == 0 { return i }
         else if p.tokens[i].text == "]" { depth -= 1 }
     }
-    false
+    p.cursor
 }
 
 // A following argument list makes C::$$name() a variable method call,
@@ -720,7 +720,8 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
                 if p.cursor != start { return path_operand(mut p, line, move path, "")? }
             }
         }
-        if peek(p) == "[" && coalesced_offsets(p) {
+        let end = if peek(p) == "[" { offsets_end(p) } else { p.cursor }
+        if peek(p) == "[" && (p.tokens[end].text == "??" || end == p.probe_end) {
             while accept(mut p, "[") {
                 if accept(mut p, "]") { emit(mut p, line, ["declaration_error", "Cannot use [] for reading"]); continue }
                 let key = computed_key(mut p)?
@@ -734,11 +735,10 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
             }
             continue
         }
-        if accept(mut p, "[") {
+        if peek(p) == "[" {
             let before = p.code.len()
-            let key = computed_key(mut p)?
-            expect(mut p, "]")?
-            if skips.is_empty() && before > 0 && peek(p) == "??=" {
+            let after = p.tokens[end].text
+            if skips.is_empty() && before > 0 && (after == "??=" || after == "=" || compound_operator(after) || after == "++" || after == "--") {
                 let op = p.code[before-1].words[0].clone()
                 if !call_result(p.code, before, path) && op != "strlen" && !counting(op) && op != "type_test" { fail std.Malformed { at: line } }
                 if op == "invoke" {
@@ -750,9 +750,19 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
                 } else if op == "strlen" || counting(op) || op == "type_test" {
                     emit(mut p, line, ["declaration_error", "Cannot use result of built-in function in write context"])
                 }
-                p.cursor += 1
-                return coalesce_assign(mut p, line, "$path/$key")?
+                // Keep all dimensions attached to the result cell. A value
+                // return writes to a temporary; a reference writes through.
+                let root = path.clone()
+                path = path_tail(mut p, move path)?
+                if peek(p) == "=" && p.tokens[p.cursor+1].text == "&" {
+                    p.cursor += 2
+                    return reference_assignment(mut p, line, move path, true, move root)?
+                }
+                return path_operand(mut p, line, move path, "")?
             }
+            p.cursor += 1
+            let key = computed_key(mut p)?
+            expect(mut p, "]")?
             let dst = temporary(mut p)
             emit(mut p, line, ["dimension", "$path/$key", dst.clone()])
             path = move dst
