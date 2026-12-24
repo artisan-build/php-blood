@@ -20,6 +20,14 @@ def environments():
 
 
 if __name__ == '__main__':
+    diagnostics('the last required parameter cancels defaults but not implicit nullability', b'''<?php
+        function f($a = new stdClass,
+            int $b = null, $c, &$d, $e = 3) {}
+        foreach ((new ReflectionFunction('f'))->getParameters() as $p) {
+            var_dump($p->isOptional(), $p->allowsNull(), $p->isDefaultValueAvailable());
+        }
+        $x = 1;
+        try { f(c: 2, d: $x); } catch (Error $e) { echo $e->getMessage(); }''')
     diagnostics('allocation failures can precede constructor argument evaluation', b'''<?php
         foreach (['Closure','Generator','FiberError','Throwable','ReflectionType'] as $name) {
             try {new $name(print 'arg');} catch (Error $e) {echo $e->getMessage(),$e->getTraceAsString();}

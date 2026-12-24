@@ -59,11 +59,11 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,702 selected programs in three groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,707 selected programs in three groups. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 1,459 Zend programs, 338 standard extension tests (184 array, 114 string, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 22 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 90 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602). PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 1,153 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, eleven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 1,158 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, eleven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Some patterns require the original script basename, such as `double-start.php`. The runner writes that program into a temporary directory for PHP. Kin reads the same bytes on stdin with `--php --source-name /absolute/path/double-start.php`. This sets `__FILE__`, `__DIR__`, closure names and diagnostic locations without opening the path or rewriting output. Other cases still use stdin on both sides.
@@ -292,6 +292,8 @@ Computed calls like `$p->$method()` and callbacks like `$p->getName(...)` use th
 Direct construction and `ReflectionAttribute::newInstance()` share the built-in attribute constructors. Calling `Deprecated::__construct()` twice fails even if its first call set `message` to null. `Attribute::$flags` stays writable. A type error during reflected construction points to the attribute declaration, with the `newInstance()` call one frame below it.
 
 PHP removed the `E_STRICT` error level but kept its constant. Reading it emits a deprecation notice. Reflection returns 2048 quietly and exposes `since` before `message` in the attribute arguments, the reverse of the object's property order.
+
+PHP discards defaults before the last required parameter, even for [named calls](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/required_param_after_optional_named_args.phpt). In `function f(int $x = null, $y)`, reflection reports that `$x` accepts null but has no default. PHP warns about implicit nullability instead of the lost default.
 
 [`getParameters()`](reflection_parameters.blood) returns parameter reflectors for user functions, methods and closures. Each one keeps the closure alive. Queries cover names, positions, types, references and defaults. A variadic parameter is optional but has no default value. `new ReflectionParameter('f', 0)` looks up a position, while `'0'` looks up a name. Builtin signatures and `new` defaults remain outside this slice.
 
