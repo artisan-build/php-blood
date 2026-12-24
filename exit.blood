@@ -20,7 +20,7 @@ priv fn exit_request(mut h: Heap, code: Vec<Instruction>, pc: u64, offset: u64, 
         let owner = h.tables[id].lineage[0].clone()
         let method = implementation(code, owner, "__toString")
         if method < code.len() { return hook_frame(mut h, code, pc, method, raw, owner, .Argument(variable(w[offset])), [], mut out) }
-        if inherits(h.tables[id], "Throwable") { raw = .Binary(std.bytes.of_str(exception_text(h, id))) }
+        if inherits(h.tables[id], "Throwable") { raw = .Binary(std.bytes.of_str(exception_text(mut h, id))) }
     }
     let status = if raw == Value.Null && !strict {
         diagnose(mut out, "Deprecated: exit(): Passing null to parameter #1 ($$status) of type string|int is deprecated")
@@ -34,14 +34,22 @@ priv fn exit_request(mut h: Heap, code: Vec<Instruction>, pc: u64, offset: u64, 
         builtin_error(mut h, code, pc, "exit", offset, mut out)
         return pc+1
     }
-    // exit bypasses catch and finally. Release local roots before the VM
-    // drains shutdown callbacks and the remaining global objects.
+    abandon_stack(mut h, code, false, mut out)
+    code.len()
+}
+
+// Both exit and a fatal bailout bypass active catch and finally blocks.
+priv fn abandon_stack(mut h: Heap, code: Vec<Instruction>, fatal: bool, mut out: Output) {
     h.regions = []
-    out.suppression = 0
     out.handling = false
     while !h.frames.is_empty() {
-        let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
+        let frame = h.frames.pop() catch { std.NotFound => { assert false; return } }
         if frame.resume is .Shutdown { out.shutdown_index = out.shutdown.len() }
+        if frame.resume is .Fiber(root) {
+            let .Object(id) = h.cells[root].value else { assert false; return }
+            h.fibers[h.tables[id].fiber-1].bailout = fatal
+            finish_fiber(mut h, root, 0, mut out)
+        }
         if frame.resume is .Generator(root) {
             let g = generator_index(h, root)
             close_generator(mut h, g, 0)
@@ -60,5 +68,8 @@ priv fn exit_request(mut h: Heap, code: Vec<Instruction>, pc: u64, offset: u64, 
         }
         h.vars = move frame.vars
     }
-    code.len()
+    out.suppression = 0
+    let prior = h.raised
+    h.raised = 0
+    release(mut h, prior)
 }
