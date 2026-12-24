@@ -2099,6 +2099,19 @@ for ($i = 0; $i < 2; ++$i) {
         $x='A2';$a=[10=>'a2',1=>&$x,8=>'a10',90=>4];unset($a[90]);end($a);$copy=$a;
         arsort(flags:SORT_NATURAL|SORT_FLAG_CASE,array:$a);$x='z';$a[]=5;var_dump(key($a),$a,$copy);
         $f=sort(...);var_dump($f($a,SORT_STRING),$a);''')
+    compare_source('string sorts call each operand again and finish after an exception', b'''<?php
+        class SortLabel {
+            function __construct(public $s) {}
+            function __toString() {
+                echo $this->s;
+                if ($this->s==='!') throw new Exception;
+                return $this->s;
+            }
+        }
+        $a=[9=>new SortLabel('b'),new SortLabel('a'),new SortLabel('c')];$copy=$a;
+        $f=sort(...);var_dump($f($a,SORT_STRING),$a,$copy);
+        $a=[9=>new SortLabel('z'),new SortLabel('!'),new SortLabel('d'),'a'];
+        try {arsort($a,SORT_STRING);} catch(Exception $e) {echo $e->getTraceAsString();}var_dump($a);''')
     compare_source('regular comparisons can form a cycle', b'''<?php
         $a=['11',2,'2a','10','02',5];$b=$a;sort($a);rsort($b);var_dump($a,$b);
         $a=[9=>1];next($a);asort($a);var_dump(key($a));sort($a);var_dump(key($a));''')

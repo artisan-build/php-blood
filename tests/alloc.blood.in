@@ -1263,6 +1263,17 @@ test "sorting moves cells without splitting aliases or leaking deleted entries" 
     }
 }
 
+test "string sorts release both operands when the second conversion throws" {
+    let code = compile_php("<?php class S{function __toString(){static $$n=0;if(++$$n==2)throw new Exception;return 'z';}}$$a=[new S,new S];$$b=$$a;try{sort($$a,SORT_STRING);}catch(Exception $$e){echo 5;}")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "throwing sort callbacks release their snapshot and preserve aliases" {
     let code = compile_php("<?php $$x=1;$$a=[7=>&$$x,2=>3];$$copy=$$a;try{usort($$a,function($$u,$$v){throw new Exception;});}catch(Exception $$e){$$x=5;echo $$a[0];}")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex } {

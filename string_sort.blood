@@ -1,0 +1,46 @@
+namespace php_blood
+
+priv struct StringSortCall {
+    root: u64, cell: u64, inputs: Vec<Value>, op: str, dst: str,
+    state: UserSort, keys: SortKeys, left: Value
+}
+
+// A conversion belongs to one side of one comparison. The next comparison
+// can see a different string even when it visits the very same object.
+priv fn continue_string_sort(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: StringSortCall,
+    move result: Value, throwing: bool, mut out: Output) -> u64 {
+    let id = call.keys.table
+    let flags = call.keys.flags
+    if h.cells[call.cell].value != Value.Array(id) { out.unsupported = true }
+    while !out.unsupported && !(call.state.step is .Done) {
+        let i = call.state.order[call.state.left]
+        let j = call.state.order[call.state.right]
+        let first = call.left is .Undefined
+        let value = call.keys.values[if first { i } else { j }].clone()
+        if !(result is .Undefined) {
+            value = sort_string_key(mut h, result, flags, mut out)
+            result = .Undefined
+        } else if value is .Object(obj) {
+            if throwing || !out.fatal.is_empty() { value = .Binary([]) }
+            else if inherits(h.tables[obj], "Stringable") {
+                let owner = h.tables[obj].lineage[0].clone()
+                let target = implementation(code, owner, "__toString")
+                if target >= code.len() { out.unsupported = true; break }
+                return hook_frame(mut h, code, pc, target, value, owner, .StringSort(move call), [], mut out)
+            } else { value = sort_text(h, value, flags, mut out) }
+        } else if value is .Array(_) { value = sort_text(h, value, flags, mut out) }
+        if first { call.left = move value; continue }
+        let cmp = sort_order(h, call.left, value, flags, mut out)
+        let after = if cmp == 0 { i > j } else if call.keys.reverse { cmp < 0 } else { cmp > 0 }
+        advance_sort(mut call.state, after)
+        call.left = .Undefined
+    }
+    release(mut h, call.root)
+    if out.unsupported { return pc+1 }
+    reorder(mut h, id, call.keys.positions, call.state.order, call.op == "sort" || call.op == "rsort", false)
+    if !throwing {
+        if out.fatal.is_empty() { write_slot(mut h, call.dst, .Bool(true), mut out) }
+        else { window_error(mut h, code, call.op, call.inputs, mut out) }
+    }
+    pc+1
+}

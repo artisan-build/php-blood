@@ -129,6 +129,13 @@ priv fn sort_run(h: Heap, keys: Vec<SortKeys>, mut order: Vec<u64>, start: u64, 
 }
 
 priv fn sort_array(mut h: Heap, op: str, cell: u64, flag: Value, label: str, mut out: Output) -> Value {
+    let flags = sort_flags(mut h, op, flag, label, mut out)
+    if !out.fatal.is_empty() { return .Null }
+    let keys = array_sort_keys(mut h, op, cell, flags, mut out)
+    finish_array_sort(mut h, op, move keys, mut out)
+}
+
+priv fn sort_flags(mut h: Heap, op: str, flag: Value, label: str, mut out: Output) -> i64 {
     let flags: i64 = if op == "natsort" { 6 } else if op == "natcasesort" { 14 } else { 0 }
     if flag != Value.Undefined {
         let index: u64 = if op == label { 2 } else { 1 }
@@ -137,18 +144,37 @@ priv fn sort_array(mut h: Heap, op: str, cell: u64, flag: Value, label: str, mut
         } else {
             let .Int(n) = declared_value(mut h, flag, "int", h.strict, mut out) else {
                 out.fatal = "TypeError: $label(): Argument #$index ($$flags) must be of type int, ${given_type(h, flag)} given"
-                return .Null
+                return 0
             }
             flags = n
         }
     }
+    flags
+}
+
+priv fn array_sort_keys(mut h: Heap, op: str, cell: u64, flags: i64, mut out: Output) -> SortKeys {
     let by_key = op == "ksort" || op == "krsort"
     let reverse = op == "rsort" || op == "arsort" || op == "krsort"
-    let renumber = op == "sort" || op == "rsort"
     let id = writable(mut h, cell)
-    if !renumber && live_count(h.tables[id]) < 2 { return .Bool(true) }
-    let spec = sort_keys(mut h, id, flags, reverse, by_key, mut out)
+    let skip = op != "sort" && op != "rsort" && live_count(h.tables[id]) < 2
+    sort_keys(mut h, id, if skip { 0 } else { flags }, reverse, by_key, mut out)
+}
+
+priv fn finish_array_sort(mut h: Heap, op: str, move spec: SortKeys, mut out: Output) -> Value {
+    let renumber = op == "sort" || op == "rsort"
+    if !renumber && spec.values.len() < 2 { return .Bool(true) }
     sort_columns(mut h, [move spec], renumber, false, mut out)
+}
+
+priv fn sort_string_key(mut h: Heap, value: Value, flags: i64, mut out: Output) -> Value {
+    let v = convert(mut h, value, "string", mut out)
+    if flags == 10 { return internal_call(mut h, "strtolower", v, mut out) }
+    if (flags == 5 || flags == 13) && v is .Binary(bytes) && bytes.contains(0) {
+        let end: u64 = 0
+        while bytes[end] != 0 { end += 1 }
+        return byte_window(bytes, 0, end)
+    }
+    v
 }
 
 priv fn sort_keys(mut h: Heap, id: u64, flags: i64, reverse: bool, by_key: bool, mut out: Output) -> SortKeys {
@@ -160,13 +186,7 @@ priv fn sort_keys(mut h: Heap, id: u64, flags: i64, reverse: bool, by_key: bool,
         let v = if by_key { h.tables[id].entries[i].key.clone() } else { h.cells[c].value.clone() }
         if flags == 1 || flags == 9 { v = convert(mut h, v, "float", mut out) }
         else if string_sort(flags) && !(v is .Object(_)) && !(v is .Array(_)) {
-            v = convert(mut h, v, "string", mut out)
-            if flags == 10 { v = internal_call(mut h, "strtolower", v, mut out) }
-            if (flags == 5 || flags == 13) && v is .Binary(bytes) && bytes.contains(0) {
-                let end: u64 = 0
-                while bytes[end] != 0 { end += 1 }
-                v = byte_window(bytes, 0, end)
-            }
+            v = sort_string_key(mut h, v, flags, mut out)
         }
         keys.push(move v)
         positions.push(i)

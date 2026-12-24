@@ -1022,6 +1022,13 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         release(mut h, cell)
         return caller+1
     }
+    if frame.resume is .StringSort(_) {
+        let .StringSort(call) = move frame.resume else { assert false; return caller }
+        let text = h.cells[result].value.clone()
+        release(mut h, result)
+        out.line = frame.line
+        return continue_string_sort(mut h, code, caller, move call, move text, false, mut out)
+    }
     if frame.resume is .StringWrite { root, index } {
         let text = h.cells[result].value.clone()
         out.line = frame.line
@@ -2233,7 +2240,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             next = column_probe(mut h, ins, pc, mut out)
         } else if array_edit(op) || (op == "named_lookup" && array_edit(ins.words[2])) {
             let name = if op == "named_lookup" { ins.words[2].clone() } else { op.clone() }
-            edit_call(mut h, code, pc, name, if op == "named_lookup" { 3 } else { 2 }, ins.words[1], mut out)
+            next = edit_call(mut h, code, pc, name, if op == "named_lookup" { 3 } else { 2 }, ins.words[1], mut out)
         } else if unary_string(op) || window_builtin(op) || (op == "named_lookup" && window_builtin(ins.words[2])) {
             let name = if op == "named_lookup" { ins.words[2].clone() } else { op.clone() }
             next = window_call(mut h, code, pc, name, if op == "named_lookup" { 3 } else { 2 }, ins.words[1], mut out)
