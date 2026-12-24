@@ -1696,6 +1696,16 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(array_reverse(array_keys($a)), array_values($a) === [1,3]);''')
     compare_source('negative byte offset', b'''<?php
         $x = hex2bin('ff0061'); var_dump($x[-3], $x[-2], $x[-1]);''')
+    compare_source('a property reached through a returned object is writable', b'''<?php
+        class Box { public $x = 1, $y = 2; }
+        function box() { global $a; return $a; }
+        $a = new Box; ++box()->x; unset(box()->y); var_dump($a);''')
+    for invalid in [b'++missing();', b'unset($object->$method(1));', b'C::$method(1) += 1;']:
+        source = b'<?php echo 1;\n' + invalid
+        reference = run([PHP, *FLAGS, '-d', 'display_errors=stderr'], source)
+        actual = run(['./php_blood', '--php'], source)
+        if reference[:2] != (255, b'') or actual != reference:
+            raise SystemExit(f'{invalid!r} must fail before lookup: {reference!r} vs {actual!r}')
     compare_source('string updates reject the operation before reading a missing byte', b'''<?php
         $a = ['abc'];
         try { ++$a[0][8]; } catch (Error $e) { echo $e->getMessage(); }
