@@ -197,6 +197,8 @@ priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) ->
         return match std.text.ascii_lower_str(name) {
             "__construct" => ["method", "__construct", "public", "", "$$timezone", "", "string"],
             "getname" => ["method", "getName", "public", "string"],
+            "getlocation" => ["method", "getLocation", "public", "array|false"],
+            "gettransitions" => ["method", "getTransitions", "public", "array|false", "$$timestampBegin", "", "int", "$$timestampEnd", "", "int"],
             "__unserialize" => ["method", "__unserialize", "public", "void", "$$data", "", "array"],
             "getoffset" => ["method", "getOffset", "public", "int", "$$datetime", "", "DateTimeInterface"],
             "__serialize" => ["method", "__serialize", "public", "array"],
@@ -209,6 +211,7 @@ priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) ->
     match std.text.ascii_lower_str(name) {
         "format" => ["method", "format", "public", "string", "$$format", "", "string"],
         "settimestamp" => ["method", "setTimestamp", "public", "static", "$$timestamp", "", "int"],
+        "settimezone" => ["method", "setTimezone", "public", "static", "$$timezone", "", "DateTimeZone"],
         "setmicrosecond" => ["method", "setMicrosecond", "public", "static", "$$microsecond", "", "int"],
         "gettimestamp" => ["method", "getTimestamp", "public", "int"],
         "gettimezone" => ["method", "getTimezone", "public", "DateTimeZone|false"],
@@ -220,14 +223,17 @@ priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) ->
 }
 
 priv fn update_instant(mut h: Heap, id: u64, owner: str, method: str, value: Value, mut out: Output) -> Value {
-    let .Int(n) = value else { assert false; return .Null }
     let .Some(time) = h.tables[id].instant else { assert false; return .Null }
-    let updated = if method == "setTimestamp" { Instant { seconds: n, micros: 0, zone: time.zone } } else {
-        if n < 0 || n > 999999 {
+    let updated = if value is .Object(tz) {
+        let .Some(zone) = h.tables[tz].timezone else { out.unsupported = true; return .Null }
+        Instant { seconds: time.seconds, micros: time.micros, zone }
+    } else {
+        let .Int(n) = value else { assert false; return .Null }
+        if method == "setTimestamp" { Instant { seconds: n, micros: 0, zone: time.zone } }
+        else if n < 0 || n > 999999 {
             out.fatal = "DateRangeError: $owner::setMicrosecond(): Argument #1 ($$microsecond) must be between 0 and 999999, $n given"
             return .Null
-        }
-        Instant { seconds: time.seconds, micros: n, zone: time.zone }
+        } else { Instant { seconds: time.seconds, micros: n, zone: time.zone } }
     }
     let target = if owner == "DateTime" { id } else {
         let .Object(copy) = clone_object(mut h, id) else { assert false; return .Null }
@@ -259,7 +265,7 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
             }
         } else { args.push(read_value(h, w[i], mut out)) }
     }
-    let setter = method == "setMicrosecond" || method == "setTimestamp"
+    let setter = method == "setMicrosecond" || method == "setTimestamp" || method == "setTimezone"
     if setter && owner == "DateTimeImmutable" && pc+1 < code.len() && code[pc+1].words[0] == "discard" {
         warn_discard("method", "$owner::$method", "as $owner::$method() does not modify the object itself", out.line, mut out)
     }
@@ -285,7 +291,11 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
         write_slot(mut h, w[2], .Null, mut out)
         return true
     }
-    let result = if header.len() > 4 {
+    let result = if method == "getTransitions" {
+        let .Object(id) = h.cells[receiver].value else { assert false; return true }
+        let .Some(zone) = h.tables[id].timezone else { out.unsupported = true; return true }
+        transition_call(mut h, zone, args, mut out)
+    } else if header.len() > 4 {
         let hint = header[6]
         let label = header[4][1..]
         let call = "$owner::$method()"
@@ -342,7 +352,9 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
                 copy_property(mut h, view, move key, c)
             }
             Value.Array(view)
-        } else if h.tables[id].timezone is .Some(zone) { Value.Binary(std.bytes.of_str(zone_name(zone))) }
+        } else if h.tables[id].timezone is .Some(zone) {
+            if method == "getLocation" { zone_location(mut h, zone) } else { Value.Binary(std.bytes.of_str(zone_name(zone))) }
+        }
         else {
             let .Some(moment) = h.tables[id].instant else { assert false; return true }
             if method == "getTimezone" { new_timezone(mut h, moment.zone) }

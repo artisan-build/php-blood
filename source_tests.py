@@ -707,6 +707,18 @@ if __name__ == '__main__':
                  'date_timestamp_get', 'timestamp-in-dst', 'bug70245', 'bug74652',
                  'gh11281', 'DateTimeZone_serialize_errors', 'DateTimeZone_construct_error']:
         compare_source('date '+case, *fixture_parts(date_tests / (case+'.phpt')))
+    compare_source('timezone changes preserve the instant and UTC exposes the initial transition', b'''<?php
+foreach (['UTC', 'Z', '-00:00:59', '+05:45'] as $s) {
+    $tz = timezone_open(timezone: $s);
+    $d = new DateTime('@-0.125');
+    $i = DateTimeImmutable::createFromMutable($d);
+    $copy = $i->setTimezone($tz);
+    var_dump(date_timezone_set(timezone: $tz, object: $d) === $d, $copy === $i, $d == $copy);
+    var_dump(timezone_name_get(date_timezone_get($d)), timezone_offset_get($tz, $i), $copy->format('c U.u'));
+    var_dump($tz->getTransitions(timestampEnd: 0), timezone_transitions_get($tz, 10, 5));
+    var_dump(timezone_location_get($tz), $tz->getLocation());
+}
+''')
     compare_source('timezone seconds survive even when the p token prints Z', b'''<?php
 foreach (['+00:00:59', '-00:00:59', '+054530', 'UTC', 'Z'] as $s) {
     $tz = new DateTimeZone(timezone: $s);

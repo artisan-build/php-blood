@@ -1,6 +1,8 @@
 namespace php_blood
 
 priv fn calendar_builtin(op: str) -> bool {
+    if op == "date_timezone_get" || op == "date_timezone_set" || op == "timezone_open" || op == "timezone_name_get" ||
+        op == "timezone_offset_get" || op == "timezone_location_get" || op == "timezone_transitions_get" { return true }
     if op == "strtotime" || op == "date_create" || op == "date_create_immutable" || op == "date_format" ||
         op == "date_timestamp_get" || op == "date_timestamp_set" || op == "date_offset_get" { return true }
     if op == "getdate" || op == "localtime" || op == "idate" { return true }
@@ -29,6 +31,22 @@ priv fn january(y: i64) -> i64 {
 }
 
 priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    if op == "timezone_open" {
+        let .Binary(input) = args[0] else { assert false; return .Null }
+        let .Some(zone) = parse_zone(input) else { out.unsupported = true; return .Null }
+        return new_timezone(mut h, zone)
+    }
+    if op.starts_with("timezone_") {
+        let .Object(id) = args[0] else { assert false; return .Null }
+        let .Some(zone) = h.tables[id].timezone else { out.unsupported = true; return .Null }
+        if op == "timezone_location_get" { return zone_location(mut h, zone) }
+        if op == "timezone_offset_get" { return .Int(zone_seconds(zone)) }
+        if op == "timezone_transitions_get" {
+            let start = if args.len() > 1 && args[1] is .Int(n) { n } else { std.i64.MIN }
+            return zone_transitions(mut h, zone, start, mut out)
+        }
+        return .Binary(std.bytes.of_str(zone_name(zone)))
+    }
     if op == "strtotime" || op == "date_create" || op == "date_create_immutable" {
         if args.is_empty() { out.unsupported = true; return .Null }
         let .Binary(input) = args[0] else { assert false; return .Null }
@@ -38,10 +56,12 @@ priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -
         if op == "strtotime" { return .Int(moment.seconds) }
         return new_instant(mut h, if op == "date_create" { "DateTime" } else { "DateTimeImmutable" }, moment)
     }
-    if op == "date_format" || op == "date_timestamp_get" || op == "date_timestamp_set" || op == "date_offset_get" {
+    if op == "date_format" || op == "date_timestamp_get" || op == "date_timestamp_set" || op == "date_offset_get" || op == "date_timezone_get" || op == "date_timezone_set" {
         let .Object(id) = args[0] else { assert false; return .Null }
         let .Some(time) = h.tables[id].instant else { out.unsupported = true; return .Null }
         if op == "date_timestamp_get" { return .Int(time.seconds) }
+        if op == "date_timezone_get" { return new_timezone(mut h, time.zone) }
+        if op == "date_timezone_set" { return update_instant(mut h, id, "DateTime", "setTimezone", args[1], mut out) }
         if op == "date_offset_get" { return .Int(zone_seconds(time.zone)) }
         if op == "date_format" { return utc_fields(mut h, "format", [args[1].clone()], time, mut out) }
         return update_instant(mut h, id, "DateTime", "setTimestamp", args[1], mut out)
