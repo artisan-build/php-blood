@@ -7,6 +7,11 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    for source in ['gen()', '$g']:
+        keep = '$g=gen();' if source == '$g' else ''
+        diagnostics(f'generator cleanup before or after uncaught error: {source}', f'''<?php
+            function gen() {{try {{yield 1;}} finally {{throw new Exception("cleanup");}}}}
+            {keep}foreach ({source} as $v) {{throw new Exception("body");}}'''.encode(), 255)
     diagnostics('named variadic references use the pack position without a label', b'''<?php
         function collect($first, &...$rest) {}
         $x = 1;

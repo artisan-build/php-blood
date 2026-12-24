@@ -603,6 +603,16 @@ priv fn run(lines: Vec<str>) -> Output {
     out
 }
 
+priv fn report_uncaught(mut h: Heap, code: Vec<Instruction>, mut result: Output) {
+    let description = if result.uncaught.is_empty() { "Uncaught ${result.fatal} in ${h.filename}:${result.line}\nStack trace:\n${numbered_trace(mut h, code, 0)}" } else { result.uncaught.clone() }
+    let text = "$description\n  thrown"
+    result.uncaught_file = result.file.clone()
+    result.last = .Some(Notice { level: 1, text: text.clone(), line: result.line })
+    if (result.reporting & 1) != 0 { diagnose(mut result, "Fatal error: $text") }
+    result.uncaught = ""
+    result.file = h.filename.clone()
+}
+
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let args = std.os.args()
     if args.len() == 2 && args[0] == "stress" {
@@ -745,13 +755,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 abandon_stack(mut h, code, true, mut result)
             }
         } else if !result.fatal.is_empty() {
-            let description = if result.uncaught.is_empty() { "Uncaught ${result.fatal} in ${h.filename}:${result.line}\nStack trace:\n${numbered_trace(mut h, code, 0)}" } else { result.uncaught.clone() }
-            let text = "$description\n  thrown"
-            result.uncaught_file = result.file.clone()
-            result.last = .Some(Notice { level: 1, text: text.clone(), line: result.line })
-            if (result.reporting & 1) != 0 { diagnose(mut result, "Fatal error: $text") }
-            result.uncaught = ""
-            result.file = h.filename.clone()
+            report_uncaught(mut h, code, mut result)
         }
         if !result.parser_error && !result.fatal.is_empty() && h.frames.is_empty() && (!result.fatal.starts_with("Fatal error:") || result.shutdown_index < result.shutdown.len()) {
             let original = std.mem.take(mut result.fatal)
@@ -761,6 +765,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 std.sys.Stdio.write_err_bytes("Unsupported shutdown on line ${result.line}\n")?
                 return 2
             }
+            if !result.uncaught.is_empty() { report_uncaught(mut h, code, mut result) }
             result.fatal = move original
         }
         move result
