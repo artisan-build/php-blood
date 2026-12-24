@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+lazy_objects/skipLazyInitialization lazy_objects/init_trigger_json_encode_hooks
 fibers/fiber-status generators/nested_calls_with_die
 property_hooks/isset property_hooks/gh16725
 asymmetric_visibility/ast_printing enum/ast-dumper
@@ -551,6 +552,7 @@ lazy_objects/gh18038-008 lazy_objects/gh18038-009 lazy_objects/gh18038-012
 lazy_objects/get_properties lazy_objects/init_exception_reverts_initializer_changes_overridden_prop
 lazy_objects/init_trigger_compare lazy_objects/init_trigger_foreach lazy_objects/init_trigger_get_object_vars
 lazy_objects/init_trigger_foreach_hooks
+lazy_objects/init_preserves_identity lazy_objects/init_trigger_reflection_object_toString
 lazy_objects/reset_as_lazy_accepts_sub_classes lazy_objects/reset_as_lazy_already_exception
 lazy_objects/reset_as_lazy_calls_destructor lazy_objects/reset_as_lazy_destructor_exception
 lazy_objects/reset_as_lazy_may_call_nested_destructors lazy_objects/reset_as_lazy_may_skip_destructor

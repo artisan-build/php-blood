@@ -192,6 +192,39 @@ priv fn reflected_field(h: Heap, code: Vec<Instruction>, owner: str, name: str) 
     } else { PropertyInfo { field: dynamic_field(name.clone()), flags: 1, initial: "", at: code.len() } }
 }
 
+// Resolve storage before invoking __toString. Conversion may initialize a
+// ghost in place or attach a separate real instance to a proxy.
+priv fn reflected_string_write(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> Option<u64> {
+    let w = code[pc].words
+    if w.len() != 6 || w[5].starts_with("...") { return .None }
+    let method = std.text.ascii_lower_str(w[1])
+    if method != "setrawvaluewithoutlazyinitialization" && method != "setrawvalue" && method != "setvalue" { return .None }
+    let .Object(r) = h.cells[h.vars[variable(w[3])]].value else { return .None }
+    if h.tables[r].lineage[0] != "ReflectionProperty" { return .None }
+    let .Object(wrapper) = h.cells[h.vars[variable(w[4])]].value else { return .None }
+    let .Object(value) = h.cells[h.vars[variable(w[5])]].value else { return .None }
+    let owner = binary_text(detail(h, r, 1))
+    let name = binary_text(detail(h, r, 0))
+    let id = property_instance(h, wrapper, name)
+    if !inherits(h.tables[id], owner) { return .None }
+    let p = reflected_field(h, code, owner, name)
+    if p.field.owner.is_empty() || (p.flags & 528) != 0 { return .None }
+    let index = reflected_slot(h, id, p, owner)
+    if index >= h.tables[id].fields.len() { return .None }
+    let field = h.tables[id].fields[index]
+    if field.locked || (method == "setvalue" && field.hooks.write != 0) { return .None }
+    let types = type_members(field.hint)
+    if !types.contains("string") { return .None }
+    for kind in types { if exact_type(h, .Object(value), kind) { return .None } }
+    let class = h.tables[value].lineage[0].clone()
+    let target = implementation(code, class, "__toString")
+    if target == code.len() { return .None }
+    let root = create(mut h, .Object(id))
+    let next = hook_frame(mut h, code, pc, target, .Object(value), class, .StringWrite { root, index }, [], mut out)
+    if next == pc { release(mut h, root) }
+    .Some(next)
+}
+
 priv fn raw_property(mut h: Heap, code: Vec<Instruction>, owner: str, name: str, label: str, args: Vec<Value>, mut raw_hook: u64, mut out: Output) -> Value {
     let read = label == "getRawValue" || label == "isLazy" || label == "skipLazyInitialization"
     let lazy = label.contains("Lazy")
@@ -215,7 +248,7 @@ priv fn raw_property(mut h: Heap, code: Vec<Instruction>, owner: str, name: str,
     let p = reflected_field(h, code, owner, name)
     if p.field.owner.is_empty() { p = reflected_field(h, code, actual, name) }
     let slot = reflected_slot(h, id, p, owner)
-    if label == "isLazy" { return .Bool(lazy_slot(h, id, slot)) }
+    if label == "isLazy" { return .Bool(lazy_slot(h, real_instance(h, id), slot)) }
     if lazy && p.field.owner.is_empty() {
         out.fatal = "ReflectionException: Can not use $label on dynamic property $owner::$$$name"
         return .Null
@@ -321,7 +354,7 @@ priv fn set_reflected_value(mut h: Heap, code: Vec<Instruction>, p: PropertyInfo
         out.fatal = "TypeError: ReflectionProperty::setValue(): Argument #1 ($$objectOrValue) must be of type object, ${given_type(h, args[0])} given"
         return .Null
     }
-    let id = real_instance(h, wrapper)
+    let id = property_instance(h, wrapper, p.field.name)
     // Unlike getValue, setValue can create a property on an unrelated object.
     let slot = if inherits(h.tables[id], owner) { reflected_slot(h, id, p, owner) } else { h.tables[id].fields.len() }
     if slot == h.tables[id].fields.len() {
@@ -376,7 +409,7 @@ priv fn inspect_property(mut h: Heap, code: Vec<Instruction>, p: PropertyInfo, o
         if args.is_empty() || args[0] == Value.Null { out.fatal = "TypeError: ReflectionProperty::$label(): Argument #1 ($$object) must be provided for instance properties"; return .Null }
         let .Object(wrapper) = args[0] else { return .Null }
         if !inherits(h.tables[wrapper], owner) { out.fatal = "ReflectionException: Given object is not an instance of the class this property was declared in"; return .Null }
-        let id = real_instance(h, wrapper)
+        let id = property_instance(h, wrapper, name)
         let i = reflected_slot(h, id, p, owner)
         if i < h.tables[id].fields.len() {
             let hooks = h.tables[id].fields[i].hooks

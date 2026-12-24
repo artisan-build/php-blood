@@ -260,6 +260,14 @@ priv fn shortcut_trace(op: str) -> bool {
     }
 }
 
+priv fn native_string(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Output) -> Value {
+    if !h.tables[id].type_text.is_empty() { return .Binary(std.bytes.of_str(h.tables[id].type_text)) }
+    if reflector_kind(h.tables[id].lineage[0]) { return reflector_text(mut h, code, id, mut out) }
+    if inherits(h.tables[id], "Throwable") { return .Binary(std.bytes.of_str(exception_text(mut h, id, mut out))) }
+    out.unsupported = true
+    .Null
+}
+
 priv fn resume_elements(mut h: Heap, mut call: WindowCall, mut out: Output) -> Value {
     if formatting(call.op) { return format_values(mut h, call.op, call.inputs, mut call.join, mut out) }
     if replacement_call(call.op) { return replace_next(mut h, call.inputs, call.op == "str_ireplace", mut call.replace, mut call.join.item, mut out) }
@@ -303,10 +311,11 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         call.replace.active = true
         result = resume_elements(mut h, mut call, mut out)
     }
-    // Native Throwable conversions need no PHP frame, even for a long list.
-    while out.fatal.is_empty() && call.join.item is .Object(id) && inherits(h.tables[id], "Throwable") {
+    // Native string conversions need no PHP frame, even for a long list.
+    while out.fatal.is_empty() && call.join.item is .Object(id) {
         if implementation(code, h.tables[id].lineage[0], "__toString") < code.len() { break }
-        call.join.item = .Binary(std.bytes.of_str(exception_text(mut h, id, mut out)))
+        call.join.item = native_string(mut h, code, id, mut out)
+        if out.unsupported { return pc }
         result = resume_elements(mut h, mut call, mut out)
     }
     let element = call.join.item is .Object(_) && out.fatal.is_empty()
@@ -343,8 +352,9 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
             call.pending = pending
             return hook_frame(mut h, code, pc, target, receiver, owner, .BuiltinArgument(move call), [], mut out)
         }
-        if !element && inherits(h.tables[id], "Throwable") {
-            call.inputs[pending] = .Binary(std.bytes.of_str(exception_text(mut h, id, mut out)))
+        if !element {
+            call.inputs[pending] = native_string(mut h, code, id, mut out)
+            if out.unsupported { return pc }
             return continue_window(mut h, code, pc, move call, mut out)
         }
         out.unsupported = true
