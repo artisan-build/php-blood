@@ -330,13 +330,19 @@ priv fn push_region(mut h: Heap, code: Vec<Instruction>, pc: u64, suppression: u
 
 priv fn transfer(mut h: Heap, code: Vec<Instruction>, exit: Exit, src: str, mut out: Output) -> u64 {
     let path = src.clone()
-    while !h.regions.is_empty() {
-        let i = h.regions.len()-1
+    let i = h.regions.len()
+    while i > 0 {
+        i -= 1
         let start = h.regions[i].start
         let end = h.regions[i].cleanup
         if h.regions[i].depth != h.frames.len() { break }
         if exit is .Jump(dest) && dest > start && dest <= code[end].target { return dest }
-        if h.regions[i].running { let _ = pop_region(mut h); continue }
+        // A failed return from finally still chains the suspended exception.
+        // Leave running cleanups visible to unwind until the type check passes.
+        if h.regions[i].running {
+            if !(exit is .Returning(_)) || h.frames.is_empty() { let _ = pop_region(mut h) }
+            continue
+        }
         let saved = code[start].words[1]
         if exit is .Jump(dest) && dest < code.len() && code[dest].words[0] == "destination" {
             release_temporaries(mut h, variable(saved)+1)
@@ -355,6 +361,7 @@ priv fn transfer(mut h: Heap, code: Vec<Instruction>, exit: Exit, src: str, mut 
                 write_slot(mut h, saved, move value, mut out)
             }
         }
+        while h.regions.len() > i+1 { let _ = pop_region(mut h) }
         h.regions[i].exit = exit
         h.regions[i].running = true
         return end+1
