@@ -25,6 +25,9 @@ def fixture_controls():
     for invalid in [b'1', b'340', b'00', b'08191', b'8191;foo', b'65535', b'8191\nerror_reporting=4095', b'E_ALL ^ E_ERROR', b'E_ALL;foo', b'8191\x00']:
         if parse_fixture(title + b'--INI--\nerror_reporting=' + invalid + b'\n' + body) is not None:
             raise SystemExit(f'Accepted unsafe or unsupported reporting mask: {invalid!r}')
+    for invalid in [b'2', b'on;foo', b'0\nfatal_error_backtraces=1', b'Off\x00']:
+        if parse_fixture(title + b'--INI--\nfatal_error_backtraces=' + invalid + b'\n' + body) is not None:
+            raise SystemExit(f'Accepted unsupported fatal trace setting: {invalid!r}')
     for invalid in [b'ignore_args=2', b'ignore_args=on;foo', b'ignore_args=0\nzend.exception_ignore_args=1',
                     b'string_param_max_len=-1', b'string_param_max_len=1000001', b'string_param_max_len=01',
                     b'string_param_max_len=0\x00', b'string_param_max_len=0\nzend.exception_string_param_max_len=15']:
@@ -88,6 +91,31 @@ echo 'before'; throw new Exception; echo 'after';
 --EXPECT--
 before1
 ''')
+        (root / 'fatal.phpt').write_bytes(b'''--TEST--
+Explicit On overrides the upstream runner default
+--INI--
+fatal_error_backtraces=On
+error_reporting=8191
+--FILE--
+<?php trigger_error('stop', E_USER_ERROR);
+--EXPECTF--
+Fatal error: stop in %s on line 1
+Stack trace:
+#0 %s(1): trigger_error('stop', 256)
+#1 {main}
+''')
+        (root / 'off.phpt').write_bytes(b'''--TEST--
+Off uses an empty INI string and suppresses the structured trace
+--INI--
+fatal_error_backtraces=Off
+error_reporting=0
+--FILE--
+<?php register_shutdown_function(function(){$last=error_get_last();var_dump(ini_get('fatal_error_backtraces'),isset($last['trace']));});
+trigger_error('stop', E_USER_ERROR);
+--EXPECT--
+string(0) ""
+bool(false)
+''')
         (root / 'frames.phpt').write_bytes(b'''--TEST--
 Hide exception arguments while limiting explicit debug output
 --INI--
@@ -111,7 +139,7 @@ bool(false)
         output = StringIO()
         with redirect_stdout(output):
             status = survey(root)
-        if status != 1 or not output.getvalue().endswith('8 passed, 0 failed, 1 excluded, 1 disputed\n'):
+        if status != 1 or not output.getvalue().endswith('10 passed, 0 failed, 1 excluded, 1 disputed\n'):
             raise SystemExit(output.getvalue())
 
 

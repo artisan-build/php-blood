@@ -22,6 +22,11 @@ priv fn ini_decimal(bytes: Vec<u8>) -> i64 {
     if negative { -value } else { value }
 }
 
+priv fn ini_enabled(bytes: Vec<u8>) -> bool {
+    let word = std.text.ascii_lower_str(std.text.from_utf8_slice(bytes) ?? "")
+    ini_decimal(bytes) != 0 || word == "on" || word == "true" || word == "yes"
+}
+
 priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let write = op == "ini_set" || op == "ini_alter"
     if args.len() != (if write { 2 } else { 1 }) {
@@ -46,18 +51,28 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
     let limit = name == "zend.exception_string_param_max_len"
     let assertions = name == "zend.assertions"
     let reporting = name == "error_reporting"
-    if !limit && !assertions && !reporting && name != "zend.exception_ignore_args" { out.unsupported = true; return .Null }
-    let old = if reporting { out.reporting_setting.current.clone() } else if assertions { h.assertion_setting.current.clone() } else if limit { h.limit_setting.current.clone() } else { h.ignore_setting.current.clone() }
+    let fatal = name == "fatal_error_backtraces"
+    let setting = match name {
+        "error_reporting" => out.reporting_setting,
+        "zend.assertions" => h.assertion_setting,
+        "zend.exception_string_param_max_len" => h.limit_setting,
+        "zend.exception_ignore_args" => h.ignore_setting,
+        "fatal_error_backtraces" => h.fatal_setting,
+        _ => { out.unsupported = true; return .Null },
+    }
+    let old = setting.current.clone()
     if op == "ini_get" { return .Binary(move old) }
     let bytes = if write {
         let .Binary(b) = convert(mut h, args[1], "string", mut out) else { assert false; return .Null }
         b.clone()
-    } else if reporting { out.reporting_setting.initial.clone() } else if assertions { h.assertion_setting.initial.clone() } else if limit { h.limit_setting.initial.clone() } else { h.ignore_setting.initial.clone() }
-    let value = if assertions { ini_quantity(bytes, name, mut out) } else { ini_decimal(bytes) }
-    if reporting {
+    } else { setting.initial.clone() }
+    if fatal {
+        h.fatal_setting.current = move bytes
+    } else if reporting {
         out.reporting = signed_int32(based_integer(bytes, 10))
         out.reporting_setting.current = move bytes
     } else if assertions {
+        let value = ini_quantity(bytes, name, mut out)
         let previous = h.assertions
         if value != previous && (value < 0 || previous < 0) {
             diagnose(mut out, "Warning: zend.assertions may be completely enabled or disabled only in php.ini")
@@ -66,12 +81,12 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
         h.assertions = value
         h.assertion_setting.current = move bytes
     } else if limit {
+        let value = ini_decimal(bytes)
         if value < 0 || value > 1000000 { return .Bool(false) }
         h.trace_limit = value.to_u64()
         h.limit_setting.current = move bytes
     } else {
-        let word = std.text.ascii_lower_str(std.text.from_utf8_slice(bytes) ?? "")
-        h.ignore_args = value != 0 || word == "on" || word == "true" || word == "yes"
+        h.ignore_args = ini_enabled(bytes)
         h.ignore_setting.current = move bytes
     }
     if write { .Binary(move old) } else { .Null }
