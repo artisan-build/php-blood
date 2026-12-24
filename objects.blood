@@ -135,7 +135,12 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
             continue
         }
         if std.text.eq_ignore_ascii_case(next, "stdClass") { lineage.push("stdClass"); break }
-        if date_class(next) { out.unsupported = true; return .Null }
+        if date_class(next) {
+            let base = internal_type(next)
+            if base != "DateTime" && base != "DateTimeImmutable" { out.unsupported = true; return .Null }
+            lineage.push(move base)
+            break
+        }
         let at = class_at(code, next)
         if at == code.len() { out.fatal = "Error: Class \"$next\" not found"; return .Null }
         if chain.is_empty() && code[at].words[3] != "class" && code[at].words[3] != "final" {
@@ -152,6 +157,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     if !out.fatal.is_empty() { return .Null }
     let id = allocate(mut h)
     h.tables[id].lineage = move lineage
+    if inherits(h.tables[id], "DateTime") || inherits(h.tables[id], "DateTimeImmutable") { h.tables[id].interfaces.push("DateTimeInterface") }
     if inherits(h.tables[id], "Exception") || inherits(h.tables[id], "Error") {
         let number = handle(mut h)
         h.tables[id].handle = number

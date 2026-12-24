@@ -43,7 +43,7 @@ priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -
         let index: u64 = if op == "getdate" || op == "localtime" { 0 } else { 1 }
         if args.len() <= index { out.unsupported = true; return .Null }
         let .Int(stamp) = args[index] else { out.unsupported = true; return .Null }
-        return utc_fields(mut h, op, args, Instant { seconds: stamp, micros: 0 }, mut out)
+        return utc_fields(mut h, op, args, Instant { seconds: stamp, micros: 0, zone: .Utc }, mut out)
     }
     // Omitted components default to the wall clock, which Kin does not read.
     if op != "checkdate" && args.len() != 6 { out.unsupported = true; return .Null }
@@ -61,8 +61,7 @@ priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -
     let carry = floor_div(n[3]-1, 12)
     y += carry
     let month = n[3]-carry*12
-    let days = january(y)+n[4]-1
-    for i in 1..month.to_u64() { days += month_days(y, i.to_i64()) }
+    let days = calendar_day(y, month, n[4])
     let clock = n[0]*3600+n[1]*60+n[2]
     days += floor_div(clock, 86400)
     let seconds = (clock%86400+86400)%86400
@@ -71,6 +70,12 @@ priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -
     let low = (days & 4294967295)*86400+seconds
     let high = floor_div(days, 4294967296)*86400+low/4294967296
     .Int(signed_low_word(high)*4294967296+(low & 4294967295))
+}
+
+priv fn calendar_day(y: i64, month: i64, day: i64) -> i64 {
+    let days = january(y)+day-1
+    for i in 1..month.to_u64() { days += month_days(y, i.to_i64()) }
+    days
 }
 
 priv fn signed_low_word(n: i64) -> i64 {
@@ -87,8 +92,10 @@ priv fn date_digits(value: i64, width: u64) -> str {
 
 priv fn utc_fields(mut h: Heap, op: str, args: Vec<Value>, moment: Instant, mut out: Output) -> Value {
     let stamp = moment.seconds
-    let days = floor_div(stamp, 86400)
-    let time = (stamp%86400+86400)%86400
+    let offset = zone_seconds(moment.zone)
+    let utc = (stamp%86400+86400)%86400
+    let days = floor_div(stamp, 86400)+floor_div(utc+offset, 86400)
+    let time = (utc+offset+86400)%86400
     let hour = time/3600
     let minute = time/60%60
     let second = time%60
@@ -136,7 +143,7 @@ priv fn utc_fields(mut h: Heap, op: str, args: Vec<Value>, moment: Instant, mut 
     let thursday = days+4-weekday
     let iso = if thursday < january(y) { y-1 } else if thursday >= january(y+1) { y+1 } else { y }
     let week = (thursday-january(iso))/7+1
-    let beat = (time+3600)%86400*1000/86400
+    let beat = (utc+3600)%86400*1000/86400
     let leap = leap_year(signed_low_word(y))
     if op == "idate" {
         let value = match format[0] {
@@ -152,6 +159,8 @@ priv fn utc_fields(mut h: Heap, op: str, args: Vec<Value>, moment: Instant, mut 
     }
     let year = if y < 0 { "-${date_digits(-y, 4)}" } else { date_digits(y, 4) }
     let clock = "${date_digits(hour, 2)}:${date_digits(minute, 2)}:${date_digits(second, 2)}"
+    let extended = zone_offset(offset)
+    let compact = extended.replace(":", "")
     let text = std.bytes.Bytes.new()
     let escape = false
     for c in format {
@@ -179,10 +188,12 @@ priv fn utc_fields(mut h: Heap, op: str, args: Vec<Value>, moment: Instant, mut 
             'g' => "$small", 'G' => "$hour", 'h' => date_digits(small, 2), 'H' => date_digits(hour, 2),
             'i' => date_digits(minute, 2), 's' => date_digits(second, 2),
             'u' => date_digits(moment.micros, 6), 'v' => date_digits(moment.micros/1000, 3),
-            'e' => if op == "format" { "+00:00" } else { "UTC" }, 'I' | 'Z' => "0", 'O' => "+0000", 'P' => "+00:00", 'p' => "Z",
-            'T' => match op { "format" => "GMT+0000", "gmdate" => "GMT", _ => "UTC" },
-            'c' => "${date_digits(y, 4)}-${date_digits(m, 2)}-${date_digits(d, 2)}T$clock+00:00",
-            'r' => "${name[..3]}, ${date_digits(d, 2)} ${month[..3]} ${date_digits(y, 4)} $clock +0000",
+            'e' => zone_name(moment.zone), 'I' => "0", 'Z' => "$offset",
+            'O' => { text.push_str(compact); continue },
+            'P' | 'p' => { text.push_str(if c == 'p' && offset == 0 { "Z" } else { extended }); continue },
+            'T' => match moment.zone { .Offset(_) => "GMT$compact", .Zulu => "Z", .Utc => if op == "gmdate" { "GMT" } else { "UTC" } },
+            'c' => "${date_digits(y, 4)}-${date_digits(m, 2)}-${date_digits(d, 2)}T$clock$extended",
+            'r' => "${name[..3]}, ${date_digits(d, 2)} ${month[..3]} ${date_digits(y, 4)} $clock $compact",
             'U' => "$stamp", _ => { text.push_byte(c); continue },
         }
         text.push_str(part)
