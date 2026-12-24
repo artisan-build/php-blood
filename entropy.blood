@@ -1,0 +1,29 @@
+namespace php_blood
+
+priv extern service Entropy {
+    fn fill(mut bytes: [u8]) -> i32 = "getentropy"
+}
+
+priv fn random_bytes(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value needs { Entropy } {
+    if !window_arity("random_bytes", window_labels("random_bytes"), args.len(), mut out) { return .Null }
+    let strict = h.strict
+    let length = if args[0] == Value.Null && !strict {
+        diagnose(mut out, "Deprecated: random_bytes(): Passing null to parameter #1 ($$length) of type int is deprecated")
+        Value.Int(0)
+    } else { declared_value(mut h, args[0], "int", strict, mut out) }
+    let .Int(n) = length else {
+        out.fatal = "TypeError: random_bytes(): Argument #1 ($$length) must be of type int, ${given_type(h, args[0])} given"
+        return .Null
+    }
+    if n <= 0 { out.fatal = "ValueError: random_bytes(): Argument #1 ($$length) must be greater than 0"; return .Null }
+    if n > 1048576 { out.unsupported = true; return .Null }
+    let bytes = std.bytes.of_str(std.text.repeat(" ", n.to_u64()))
+    // getentropy accepts at most 256 bytes per call. Never return a partial fill.
+    let start: u64 = 0
+    while start < bytes.len() {
+        let end = if bytes.len()-start > 256 { start+256 } else { bytes.len() }
+        if Entropy.fill(mut bytes[start..end]) != 0 { out.unsupported = true; return .Null }
+        start = end
+    }
+    .Binary(move bytes)
+}

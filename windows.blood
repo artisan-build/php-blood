@@ -17,6 +17,7 @@ priv fn class_probe(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
+    if op == "random_bytes" { return true }
     if op == "header" || op == "header_remove" || op == "http_response_code" { return true }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return true }
     if op == "php_sapi_name" || op == "ini_parse_quantity" { return true }
@@ -33,7 +34,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
-    if op == "header" { return 1 }
+    if op == "header" || op == "random_bytes" { return 1 }
     if op == "header_remove" || op == "http_response_code" { return 0 }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return 0 }
     if stream_builtin(op) { return if op == "fread" || op == "fseek" { 2 } else { 1 } }
@@ -66,6 +67,7 @@ priv fn window_required(op: str) -> u64 {
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if op == "random_bytes" { return ["length"] }
     if op == "header" { return ["header", "replace", "response_code"] }
     if op == "header_remove" { return ["name"] }
     if op == "http_response_code" { return ["response_code"] }
@@ -182,7 +184,7 @@ priv fn window_header(op: str) -> Vec<str> {
     header
 }
 
-priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 needs { LibMath } {
+priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 needs { LibMath, Entropy } {
     let w = code[pc].words
     if w[0] == "named_lookup" && variadic_window(op) && code[pc].target != 0 {
         out.fatal = if (op == "array_diff" || op == "array_replace" || op == "array_replace_recursive" || op == "min" || op == "max") && code[pc].target == base { "ArgumentCountError: $op() expects at least 1 argument, 0 given" }
@@ -232,8 +234,8 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
         let state = start_serialization(h, code, inputs[0], mut out)
         return serialize_call(mut h, code, pc, dst, inputs[0], move state, 0, mut out)
     }
-    if math_builtin(op) {
-        let value = math_call(mut h, op, inputs, mut out)
+    if op == "random_bytes" || math_builtin(op) {
+        let value = if op == "random_bytes" { random_bytes(mut h, inputs, mut out) } else { math_call(mut h, op, inputs, mut out) }
         if out.fatal.is_empty() { write_slot(mut h, dst, move value, mut out) }
         else { window_error(mut h, code, op, inputs, mut out) }
         return pc+1
