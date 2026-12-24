@@ -923,6 +923,10 @@ def magic():
         class A {private $secret=3;function __debugInfo(){return ['safe'=>42,7];}}
         $x=new A; var_dump($x); print_r($x); var_dump((array)$x);''')
     diagnostics('null debug view', b'<?php class C{function __debugInfo(){return null;}}var_dump(new C);')
+    diagnostics('empty view prints even when the deprecation handler throws', b'''<?php
+        class C {function __debugInfo(){return null;}}
+        set_error_handler(function(){echo 'handler';throw new Exception;});
+        try {print_r(new C);} catch(Throwable $e){echo 'caught';}''')
     for body in [
         'class X{function __toString(){return [];}} echo new X;',
         'class X{function __set($n,int $v){}} $x=new X;$x->p=[];',

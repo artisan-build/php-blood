@@ -640,7 +640,7 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         let .Object(id) = h.cells[h.vars[receiver_slot()]].value else { assert false; return caller }
         uncaught_error(h, id, binary_text(h.cells[result].value), mut out)
     }
-    if frame.resume is .Debug { dst, capture: _ } {
+    if frame.resume is .Debug { dst, capture } {
         let .Object(id) = h.cells[h.vars[receiver_slot()]].value else { assert false; return caller }
         out.line = frame.line
         if h.cells[result].value == Value.Null {
@@ -651,7 +651,14 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         if h.cells[result].value is .Array(properties) {
             let seen: Vec<u64> = []
             display_object(h, id, properties, "", mut seen, mut debug_text, dst.is_empty())
-        } else { out.unsupported = true }
+        } else {
+            // Invalid debug views are engine fatals, even inside try/catch.
+            out.fatal = "Fatal error: __debuginfo() must return an array"
+            let name = if dst.is_empty() { "var_dump" } else { "print_r" }
+            let args = if h.ignore_args { "" } else { trace_value(h, .Object(id)) }
+            if !h.ignore_args && capture != Value.Undefined { args.push(", ${trace_value(h, capture)}") }
+            out.fatal_call = "$name($args)"
+        }
     }
     for i in 0..h.vars.len() {
         let local = h.vars[i]
@@ -699,7 +706,18 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         return caller
     }
     if frame.resume is .Debug { dst, capture } {
-        let value = debug_result(capture, move debug_text, mut out)
+        if !out.fatal.is_empty() {
+            out.uncaught = "#0 ${h.filename}(${frame.line}): ${out.fatal_call}\n${numbered_trace(mut h, code, 1)}"
+            release(mut h, result)
+            return caller+1
+        }
+        if capture != Value.Bool(true) && !out.handling && !out.notices.is_empty() {
+            out.pending_debug = debug_text.into_vec()
+            if !dst.is_empty() { write_slot(mut h, dst, .Bool(true), mut out) }
+            release(mut h, result)
+            return caller+1
+        }
+        let value = debug_result(capture == Value.Bool(true), move debug_text, mut out)
         if !dst.is_empty() { write_slot(mut h, dst, move value, mut out) }
         release(mut h, result)
         return caller+1
@@ -768,6 +786,7 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         out.handling = false
         if h.cells[result].value == Value.Bool(false) { fallback(mut out, notice) }
         release(mut h, result)
+        if out.notices.is_empty() { finish_debug(mut out) }
         if out.notices.is_empty() && out.byte_write is .Some(pending) {
             let write = pending.clone()
             out.byte_write = .None
@@ -1485,7 +1504,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         else if op == "dump" && !ins.words[1].contains("/") {
             let v = read_value(h, ins.words[1], mut out)
-            next = debug_value(mut h, code, pc, v, "", false, mut out)
+            next = debug_value(mut h, code, pc, v, "", .Undefined, mut out)
         }
         else if op == "pow" {
             let a = read_value(h, ins.words[2], mut out)
