@@ -176,6 +176,12 @@ def string_steps():
 
 
 if __name__ == '__main__':
+    diagnostics('array mutators distinguish a call result from a reference and a literal', b'''<?php
+        function copyOf() {global $a; return $a;}
+        function &live() {global $a; return $a;}
+        $a = [1,2,3];
+        var_dump(array_pop(copyOf()), $a, array_pop(live()), $a, array_pop(($a)), $a);
+        try {array_pop([1]);} catch (Error $e) {echo $e->getMessage();}''')
     diagnostics('binary floats preserve negative zero and round at single precision', b'''<?php
         var_dump(bin2hex(pack('GE',-0.0,-0.0)),unpack('Gsingle/Ewide',pack('GE',16777217,16777217)));''')
     diagnostics('runtime hex checks length before digits and accepts computed arguments', b'''<?php
