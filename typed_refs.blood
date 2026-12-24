@@ -125,6 +125,51 @@ priv fn check_overflow(h: Heap, cell: u64, op: str, mut out: Output) {
     }
 }
 
+// A failed binary operation leaves an undefined result. PHP still checks it
+// against a typed destination before propagating the arithmetic exception.
+priv fn failed_compound(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) {
+    if pc+1 >= code.len() { return }
+    let write = code[pc+1].words
+    if write.len() != 4 || write[0] != "copy" || write[3] != "compound" || code[pc].words.len() != 3 || write[2] != code[pc].words[1] { return }
+    let parts = write[1].split("/")
+    let cell = h.vars[variable(parts[0])]
+    if parts.len() > 1 {
+        if parts.len() != 2 || !parts[1].starts_with(".") { return }
+        let .Object(id) = h.cells[cell].value else { return }
+        let probe = output(false)
+        let name = property_name(h, parts[1][1..].clone(), mut probe)
+        let index = field_index(h, id, name, mut probe)
+        if !probe.fatal.is_empty() || probe.unsupported || index == h.tables[id].fields.len() { return }
+        let field = h.tables[id].fields[index]
+        if field.locked || field.hooks.read != 0 || field.hooks.write != 0 || !setter_visible(h, id, index) { return }
+        cell = h.tables[id].entries[index].cell
+    }
+    let result = Value.Undefined
+    for i in 0..h.cells[cell].sources.len() {
+        let field = source_field(h, h.cells[cell].sources[i])
+        let members = type_members(field.hint)
+        let value = if h.strict { Value.Undefined }
+            else if field.hint == "mixed" || members.contains("int") { Value.Int(0) }
+            else if members.contains("float") { Value.Double(0) }
+            else if members.contains("string") { Value.Binary([]) }
+            else if members.contains("bool") { Value.Bool(false) }
+            else { Value.Undefined }
+        if value == Value.Undefined {
+            if h.cells[cell].reference || h.cells[cell].owners > 1 {
+                writeback_error(mut h, code, "TypeError: Cannot assign null to reference held by ${property_label(field)}", mut out)
+            }
+            return
+        }
+        if i > 0 && result != value {
+            let first = source_field(h, h.cells[cell].sources[0])
+            writeback_error(mut h, code, "TypeError: Cannot assign null to reference held by ${property_label(first)} and ${property_label(field)}, as this would result in an inconsistent type conversion", mut out)
+            return
+        }
+        result = move value
+    }
+    if result != Value.Undefined { assign(mut h, cell, move result) }
+}
+
 priv fn store_cell(mut h: Heap, cell: u64, move value: Value, mut out: Output) {
     let strict = h.strict
     store_checked(mut h, cell, move value, strict, mut out)

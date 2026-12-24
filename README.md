@@ -59,14 +59,14 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,948 selected programs in three groups.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,955 selected programs in three groups.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,752 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 1,757 Zend programs against literal `--EXPECT--` bytes.
   They also check 344 standard extension tests (184 array, 114 string, six path, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 60 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 233 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 1,963 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 1,965 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 117 standard extension tests, 22 SPL tests and five core output tests. Six additional SPL programs and two standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
@@ -442,6 +442,8 @@ PHP checks a `callable` parameter in the receiving function’s scope. An instan
 Union declarations like `int|float` and `Text|string|null` prefer exact matches before weak conversions. Kin supports `true`, `false` and `null` as literal types. `A&B` requires both interfaces, while `(A&B)|null` also allows null. Parameters, returns and instance properties check these constraints. Invalid declarations and relative class names inside unions remain incomplete.
 
 [Shared references](typed_refs.blood) track which typed instance properties still point to the same cell. A write through an alias must satisfy all of them with the same value. Cloning an object can keep a restriction alive after the original object disappears. See [the differential tests](object_tests.py) for 54 combinations of types, binding order and write destination.
+
+In weak mode, `$o->n /= 0` throws and can still change an `int` property from 7 to 0. An untyped property keeps 7. Strict mode keeps 7 in both cases, but a strict write through an alias to the typed property throws a `TypeError` with the division error attached as its previous exception. Kin checks direct properties and variable aliases. Nested offsets and hooked properties remain gaps.
 
 Reading a fresh `public int $x;` throws even if the class defines `__get`. Calling `unset($o->x)` first lets `__get` run. PHP still checks the returned value against `int`. Kin compares both paths in weak and strict code, including after cloning. Direct writes to string properties can call `__toString`; coercion through nested offsets and references remains incomplete.
 

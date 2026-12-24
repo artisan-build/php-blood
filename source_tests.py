@@ -100,6 +100,8 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+assign_op_type_error compound_assign_with_numeric_strings div_by_zero_compound_refcounted
+assign_obj_op_cache_slot assign_array_object_property
 readonly_props/override_with_attributes readonly_props/readonly_containing_object
 property_hooks/ast_printing property_hooks/gh17101 property_hooks/final_prop_promoted_ast
 type_declarations/typed_class_constants_ast_print type_declarations/types_in_ast attributes/012_ast_export
