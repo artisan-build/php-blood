@@ -705,6 +705,18 @@ if __name__ == '__main__':
     for case in ['gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
                  'localtime_variation4', 'localtime_variation5', 'gh14383']:
         compare_source('date '+case, *fixture_parts(date_tests / (case+'.phpt')))
+    compare_source('immutable setters warn before errors and mutable setters preserve identity', b'''<?php
+$a = DateTime::createFromTimestamp(-1.125);
+$b = DateTimeImmutable::createFromMutable(object: $a);
+$c = $b->setMicrosecond(microsecond: 5);
+var_dump($a === $a->setTimestamp(1), $a, $b, $c, $b === $c, $c < $b);
+try { $b->setMicrosecond(-1); } catch (DateRangeError $e) { echo $e->getMessage(); }
+(void) $b->setTimestamp(3);
+var_dump(DateTime::createFromImmutable($b), DateTimeImmutable::createFromInterface($a));
+foreach ([DateTimeInterface::class, DateTime::class, DateTimeImmutable::class] as $class) {
+    var_dump(get_class_methods($class), method_exists($class, 'setMicrosecond'));
+}
+''')
     compare_source('timestamp factories round before comparison and preserve fixed offsets', b'''<?php
 foreach ([-0.0000005, 0.0000005, -1.9999999, PHP_INT_MIN, PHP_INT_MAX] as $t) {
     $a = DateTime::createFromTimestamp(timestamp: $t);
