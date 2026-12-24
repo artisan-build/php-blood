@@ -1819,6 +1819,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'general_functions/008', 'math/constants', 'math/acos_variation', 'math/asin_variation',
                  'math/atan_variation', 'math/log10_variation', 'serialize/004', 'serialize/bug23298', 'serialize/bug24063',
                  'general_functions/get_resource_type_basic', 'general_functions/intval_binary_prefix',
+                 'general_functions/getopt', *(f'general_functions/getopt_{i:03}' for i in range(2, 10)),
                  'strings/bug62462', 'strings/bin2hex_001',
                  'strings/gh11982', 'strings/bug65947',
                  'strings/strip_tags_array', 'strings/strip_tags_basic1', 'strings/strip_tags_basic2',

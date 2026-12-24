@@ -16,13 +16,29 @@ priv fn request(lines: Vec<str>) needs { Allocator } {
 }
 
 priv fn call_request(code: Vec<Instruction>) needs { LibMath, Entropy, WallClock } {
+    call_with_args(code, [])
+}
+
+priv fn call_with_args(code: Vec<Instruction>, move args: Vec<str>) needs { LibMath, Entropy, WallClock } {
     let h = fresh()
+    h.script_args = move args
     let out = output(false)
     let program = code.clone()
     assert interpret(mut h, mut program, mut out)
     assert h.frames.is_empty() && !out.unsupported && out.errors.is_empty()
     assert (out.data.to_str() ?? "") == "5"
     audit(h)
+}
+
+test "getopt releases repeated options and the script argument snapshot" {
+    let code = compile_php("<?php $$argv=[];$$o=getopt('a',['a'],$$i);echo count($$o['a'])+$$i;")?
+    provide { Allocator, LibMath, Entropy, WallClock } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, ["-a", "--a"])
+            assert Allocator.live() == baseline
+        }
+    }
 }
 
 test "nested heredocs share a marker without retaining embedded tokens" {

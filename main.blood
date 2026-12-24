@@ -762,6 +762,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             h.input_separators = std.bytes.of_str(args[offset+1])
             offset += 2
         }
+        if args.len() > offset && args[offset] == "--register-args" { h.register_args = true; offset += 1 }
+        if args.len() > offset && args[offset] == "--variables-order" {
+            if args.len() <= offset+1 || args[offset+1] != "GPS" { return 2 }
+            h.variables_order = args[offset+1].clone()
+            offset += 2
+        }
         let units: Vec<SourceUnit> = []
         let supplied = input.len()
         while args.len() > offset && args[offset] == "--source-unit" {
@@ -781,11 +787,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         }
         // Source identity only. Kin never opens the supplied path.
         let directory = if args.len() > offset && args[offset] == "--source-name" {
-            if args.len() != offset+2 || !args[offset+1].starts_with("/") || args[offset+1].ends_with("/") {
+            if args.len() < offset+2 || !args[offset+1].starts_with("/") || args[offset+1].ends_with("/") {
                 std.sys.Stdio.write_err_bytes("Expected an absolute source name\n")?
                 return 2
             }
             h.filename = args[offset+1].clone()
+            offset += 2
             h.source_bytes = input.view_of().to_vec()
             let path = std.bytes.of_str(h.filename)
             let end = path.len()
@@ -793,6 +800,14 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             if end > 1 { end -= 1 }
             "s${std.enc.hex_str(path[..end])}"
         } else if text.contains("__") { provide { Directory } { directory_literal() } } else { "" }
+        if offset < args.len() {
+            if args[offset] != "--" || args.len()-offset > 1025 { return 2 }
+            for i in offset+1..args.len() {
+                supplied += args[i].len()
+                if supplied > 1048576 { return 2 }
+                h.script_args.push(args[i].clone())
+            }
+        }
         let code = compile_in(text, move directory, h.filename, units, short_tags) catch {
             std.Malformed { at } => {
                 std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line $at\n")?

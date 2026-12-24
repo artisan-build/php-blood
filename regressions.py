@@ -24,6 +24,22 @@ def fixture_controls():
             raise SystemExit('Accepted an unreviewed external file')
     title = b'--TEST--\r\nmetadata\r\n'
     body = b'--FILE--\r\n<?php echo "x";\r\n--EXPECT--\r\nx\x00\r\n'
+    for invalid in [b'"two words"', b'a;b', b'$(echo x)', b'one\ntwo', b'a\0b', b'*', b'--ARGS--\na']:
+        if parse_fixture(title + b'--ARGS--\n' + invalid + b'\n' + body):
+            raise SystemExit('Accepted unsupported PHPT argument syntax')
+    args = title + b'''--ARGS--
+-aa --name=test -- --inline
+--FILE--
+<?php
+echo $argc, ':', $argv[4], ':';
+$argv = [];
+$opts = getopt('a', ['name:'], $i);
+echo count($opts['a']), ':', $opts['name'], ':', $i;
+--EXPECT--
+5:--inline:2:test:4
+'''
+    if check_fixture(Path('cli.phpt'), parse_fixture(args)) != 'pass':
+        raise SystemExit('Script arguments were lost or interpreted as interpreter options')
     metadata = b'--DESCRIPTION--\ntext\n--CREDITS--\nname\n--INI--\nprecision = 14\nserialize_precision=-1\nzend.assertions=1\ndate.timezone=UTC\nallow_url_fopen=1\nopcache.save_comments=1\n'
     if parse_fixture(title + metadata + body) != (b'EXPECT', b'<?php echo "x";\r\n', b'x\x00\r\n', None):
         raise SystemExit('PHPT metadata changed source or expectation bytes')

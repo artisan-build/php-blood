@@ -109,9 +109,17 @@ def parse_fixture(data, path=None):
     options = {}
     for index, header in enumerate(sections[1:-2], 1):
         kind = header[1]
-        if not header[2] or kind not in (b'CREDITS', b'DESCRIPTION', b'INI', b'SKIPIF', b'EXTENSIONS', b'WHITESPACE_SENSITIVE') or kind in seen:
+        if not header[2] or kind not in (b'CREDITS', b'DESCRIPTION', b'INI', b'ARGS', b'SKIPIF', b'EXTENSIONS', b'WHITESPACE_SENSITIVE') or kind in seen:
             return None
         seen.add(kind)
+        if kind == b'ARGS':
+            # Only plain words with unambiguous boundaries. Never invoke a shell.
+            words = data[header.end():sections[index+1].start()].strip()
+            if len(words) > 8192 or not re.fullmatch(rb'[-a-zA-Z0-9_./=+]+(?:[ \t]+[-a-zA-Z0-9_./=+]+)*', words):
+                return None
+            options[b'ARGS'] = words.decode('ascii').split()
+            if len(options[b'ARGS']) > 1024:
+                return None
         if kind == b'WHITESPACE_SENSITIVE' and data[header.end():sections[index+1].start()].strip():
             return None
         if kind == b'EXTENSIONS':
@@ -142,6 +150,10 @@ def parse_fixture(data, path=None):
                 directives.add(name)
                 if name == b'zend.assertions' and value in (b'0', b'-1'):
                     options[name] = int(value)
+                elif name == b'register_argc_argv' and value in (b'On', b'1', b'0'):
+                    options[name] = int(value != b'0')
+                elif name == b'variables_order' and value == b'GPS':
+                    options[name] = 'GPS'
                 elif name in (b'precision', b'serialize_precision') and value != fixture_defaults()[name]:
                     if not re.fullmatch(rb'-1|0|[1-9][0-9]{0,3}', value) or int(value) > 1075:
                         return None

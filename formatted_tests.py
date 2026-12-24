@@ -127,6 +127,7 @@ def check_fixture(path, parts):
 def check_output(kind, source, expected, options=None, *, script=None, units=()):
     # run-tests.php sets E_ALL. Unlike -1, this is observable as 30719 on 8.5.
     options = {b'error_reporting': 30719, **(options or {})}
+    arguments = options.pop(b'ARGS', [])
 
     def oracle(*settings):
         cmd = [PHP, *FLAGS]
@@ -137,7 +138,9 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
                 value = f'"{value}"'
             cmd.extend(['-d', f'{name.decode()}={value}'])
         cmd.extend(settings)
-        return run([*cmd, script], b'') if script else run(cmd, source)
+        if script:
+            return run([*cmd, script, *arguments], b'')
+        return run([*cmd, '--', *arguments] if arguments else cmd, source)
 
     if kind not in (b'EXPECT', b'EXPECTF', b'EXPECTREGEX'):
         return 'excluded'
@@ -177,10 +180,16 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
                 args.extend([flag, str(options[name])])
         if b'arg_separator.input' in options:
             args.extend(['--input-separators', options[b'arg_separator.input']])
+        if options.get(b'register_argc_argv'):
+            args.append('--register-args')
+        if b'variables_order' in options:
+            args.extend(['--variables-order', options[b'variables_order']])
         for unit in units:
             args.extend(['--source-unit', *unit])
         if script:
             args.extend(['--source-name', script])
+        if arguments:
+            args.extend(['--', *arguments])
         actual = run(['./php_blood', '--php', *args], source)
         if actual[0] is None:
             return 'timeout'

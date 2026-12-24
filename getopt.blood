@@ -1,0 +1,95 @@
+namespace php_blood
+
+priv struct CliOption { name: Vec<u8>, mode: u64 }
+
+priv fn cli_options(mut h: Heap, args: Vec<Value>, mut out: Output) -> Vec<CliOption> {
+    let options: Vec<CliOption> = []
+    if args.len() < 2 { return options }
+    let .Array(id) = args[1] else { return options }
+    for entry in h.tables[id].entries.clone() {
+        if entry.cell == 0 { continue }
+        let item = h.cells[entry.cell].value.clone()
+        let .Binary(name) = convert(mut h, item, "string", mut out) else { return options }
+        let end: u64 = 0
+        while end < name.len() && name[end] != 0 { end += 1 }
+        let mode: u64 = 0
+        while mode < 2 && mode < end && name[end-mode-1] == ':' { mode += 1 }
+        options.push(CliOption { name: name[..end-mode].to_vec(), mode })
+    }
+    options
+}
+
+// Repeating a key promotes the original scalar to element zero. Short and
+// long options share the same result table, including numeric keys.
+priv fn add_option(mut h: Heap, result: u64, move name: Vec<u8>, move value: Value) {
+    let number = numeric(name)
+    let key = if number.full && number.value is .Int(_) && !(name.len() > 1 && name[0] == '0') { number.value.clone() } else { Value.Binary(move name) }
+    let at = position(h.tables[result], key)
+    let cell = create(mut h, move value)
+    if at == h.tables[result].entries.len() { insert(mut h, result, move key, cell); return }
+    let prev = h.tables[result].entries[at].cell
+    if h.cells[prev].value is .Array(list) { append_dense(mut h, list, cell); return }
+    let list = allocate(mut h)
+    append_dense(mut h, list, prev)
+    append_dense(mut h, list, cell)
+    let root = create(mut h, .Array(list))
+    h.tables[result].entries[at].cell = root
+}
+
+priv fn cli_getopt(mut h: Heap, args: Vec<Value>, mut rest: u64, mut out: Output) -> Value {
+    let .Binary(spec) = args[0] else { assert false; return .Null }
+    let short: Vec<u64> = []
+    for _ in 0..256 { short.push(3) }
+    let i: u64 = 0
+    while i < spec.len() && (std.text.is_ascii_alpha(spec[i]) || std.text.is_ascii_digit(spec[i])) {
+        let letter = spec[i].to_u64()
+        i += 1
+        let start = i
+        while i < spec.len() && i-start < 2 && spec[i] == ':' { i += 1 }
+        if short[letter] == 3 { short[letter] = i-start }
+    }
+    let options = cli_options(mut h, args, mut out)
+    if out.unsupported { return .Null }
+    let result = allocate(mut h)
+    i = 0
+    while i < h.script_args.len() {
+        let arg = std.bytes.of_str(h.script_args[i])
+        if arg.len() < 2 || arg[0] != '-' { break }
+        i += 1
+        let long = arg[1] == '-'
+        if long && arg.len() == 2 { break }
+        let j: u64 = 1
+        while j < arg.len() {
+            let name: Vec<u8> = []
+            let mode: u64 = 3
+            if long {
+                j = 2
+                // A final '=' belongs to the name, unlike a short option's '='.
+                while j < arg.len() && (arg[j] != '=' || j+1 == arg.len()) { name.push(arg[j]); j += 1 }
+                for option in options { if option.name == name { mode = option.mode; break } }
+                if mode == 3 { break }
+                if j < arg.len() { j += 1 }
+            } else {
+                let letter = arg[j]
+                if letter == ':' { break }
+                j += 1
+                mode = short[letter.to_u64()]
+                if mode == 3 { continue }
+                name.push(letter)
+            }
+            let value = Value.Bool(false)
+            if mode != 0 && j < arg.len() {
+                if arg[j] == '=' { j += 1 }
+                value = byte_window(arg, j, arg.len())
+            } else if mode == 1 {
+                if i == h.script_args.len() { break }
+                value = .Binary(std.bytes.of_str(h.script_args[i]))
+                i += 1
+            }
+            add_option(mut h, result, move name, move value)
+            if long || mode != 0 { break }
+        }
+    }
+    rest = i+1
+    .Array(result)
+}
