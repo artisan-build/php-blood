@@ -11,6 +11,8 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+attributes/001_placement attributes/003_ast_nodes attributes/009_doctrine_annotations_example
+attributes/028_grouped attributes/gh8421
 magic_methods/constructor_args magic_methods/magic_methods_inheritance_rules magic_methods/bug34893
 inheritance/bug38772 inheritance/bug43200_2 inheritance/bug62609 inheritance/bug71414
 get_resource_id constants/halt_compiler/halt02
@@ -1197,7 +1199,13 @@ catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsStrin
         echo new ReflectionMethod(ChildType::class, 'f');
         echo (new ReflectionFunction('g'))->__toString();
         echo new ReflectionFunction(fn(int $x): int => $x);''')
-    for case in ['ReflectionClass_toString_004', 'ReflectionClass_toString_007',
+    compare_source('reflected object defaults allocate on each request', b'''<?php
+        class Item { public $n = 3; }
+        #[A(new Item)] function f($x = new Item) { return $x; }
+        $r = new ReflectionFunction('f'); $p = $r->getParameters()[0]; $a = $r->getAttributes()[0];
+        echo $p, $a; var_dump($p->isDefaultValueConstant(), $p->getDefaultValueConstantName());
+        var_dump($p->getDefaultValue(), $p->getDefaultValue(), $a->getArguments(), $a->getArguments(), f());''')
+    for case in ['ReflectionAttribute_toString', 'ReflectionClass_toString_004', 'ReflectionClass_toString_007',
                  'ReflectionProperty_toString_001', 'ReflectionClassConstant_toString_error']:
         path = reflection / (case+'.phpt')
         parts = read_fixture(path)

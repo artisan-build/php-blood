@@ -143,7 +143,7 @@ priv fn construct_parameter(mut h: Heap, code: Vec<Instruction>, id: u64, mut ar
 // Reflection reports the lexical name before namespace fallback or lookup.
 // An undefined constant can still have a perfectly valid name here.
 priv fn parameter_constant(text: str, mut out: Output) -> str {
-    if text.starts_with("[") || text.contains(" ") || text.starts_with("#;") || text.starts_with("#dim:") || text.starts_with("#coalesce:") || text.starts_with("#fresh:") || text == "#new" { return "" }
+    if text.starts_with("[") || text.contains(" ") || text.starts_with("#;") || text.starts_with("#dim:") || text.starts_with("#coalesce:") || text.starts_with("#fresh:") || text.starts_with("#object:") { return "" }
     if text.starts_with("#") { return text[1..].clone().split("|")[0].clone() }
     if !text.contains("::") { return "" }
     let parts = text.split("::")
@@ -210,6 +210,29 @@ priv fn reflected_literal(h: Heap, value: Value, mut out: Output) -> str {
     }
 }
 
+// Reflection describes unresolved arguments without looking them up or constructing objects.
+priv fn initializer_text(mut h: Heap, code: Vec<Instruction>, owner: str, fallback: str, mut out: Output) -> str {
+    if fallback.starts_with("#object:") {
+        let name = fallback[8..]
+        if name.is_empty() { out.unsupported = true; return "" }
+        if name == "self" || name == "parent" { return "new $name()" }
+        return "new \\$name()"
+    }
+    let constant = parameter_constant(fallback, mut out)
+    if !constant.is_empty() {
+        if constant.contains("::") && constant.contains("\\") { return "\\$constant" }
+        return constant
+    }
+    let expression = if fallback.starts_with("#;") { fallback[2..] } else { fallback }
+    if expression.contains("#") || expression.contains("~") || (expression.contains("::") && !expression.ends_with("::class")) { out.unsupported = true; return "" }
+    let active: Vec<str> = []
+    let value = class_default(mut h, code, owner, fallback, mut active, mut out)
+    let root = create(mut h, move value)
+    let text = reflected_literal(h, h.cells[root].value, mut out)
+    release(mut h, root)
+    text
+}
+
 priv fn parameter_text(mut h: Heap, code: Vec<Instruction>, owner: str, w: Vec<str>, index: u64, mut out: Output) -> str {
     let optional = index >= required_parameters(w)
     let kind = if optional { "optional" } else { "required" }
@@ -222,17 +245,7 @@ priv fn parameter_text(mut h: Heap, code: Vec<Instruction>, owner: str, w: Vec<s
     text.push(w[4+index*3].replace("&", ""))
     if optional && fallback != "..." {
         text.push(" = ")
-        // Reflection prints a constant's spelling without triggering lookup.
-        let constant = parameter_constant(fallback, mut out)
-        if !constant.is_empty() { text.push(constant) }
-        else if fallback.contains("#") || fallback.contains("~") { out.unsupported = true; return "" }
-        else {
-            let active: Vec<str> = []
-            let value = class_default(mut h, code, owner, fallback, mut active, mut out)
-            let root = create(mut h, move value)
-            text.push(reflected_literal(h, h.cells[root].value, mut out))
-            release(mut h, root)
-        }
+        text.push(initializer_text(mut h, code, owner, fallback, mut out))
     }
     text.push(" ]")
     text
@@ -305,7 +318,6 @@ priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
                 if constant.is_empty() { return .Null }
                 return .Binary(std.bytes.of_str(constant))
             }
-            if fallback == "#new" { out.unsupported = true; return .Null }
             let active: Vec<str> = []
             class_default(mut h, code, owner, fallback, mut active, mut out)
         },

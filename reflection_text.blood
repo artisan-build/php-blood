@@ -1,7 +1,11 @@
 namespace php_blood
 
 priv fn describes_reflector(kind: str) -> bool {
-    kind == "ReflectionMethod" || kind == "ReflectionFunction" || kind == "ReflectionClass" || kind == "ReflectionObject" || kind == "ReflectionClassConstant" || kind == "ReflectionProperty" || kind == "ReflectionEnum" || case_reflector(kind)
+    match kind {
+        "ReflectionMethod" | "ReflectionFunction" | "ReflectionClass" | "ReflectionObject" | "ReflectionClassConstant" |
+        "ReflectionProperty" | "ReflectionEnum" | "ReflectionAttribute" => true,
+        _ => case_reflector(kind),
+    }
 }
 
 priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Output) -> Value {
@@ -9,6 +13,27 @@ priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Ou
     if kind == "ReflectionParameter" { return parameter_metadata(mut h, code, id, "__tostring", mut out) }
     if !describes_reflector(kind) { out.unsupported = true; return .Null }
     let name = binary_text(detail(h, id, 0))
+    if kind == "ReflectionAttribute" {
+        let at = h.tables[id].reflected_scope
+        if at >= code.len() { out.unsupported = true; return .Null }
+        let w = code[at].words
+        let count = (w.len()-5)/2
+        let text = "Attribute [ $name ]"
+        if count != 0 {
+            text.push(" {\n  - Arguments [$count] {\n")
+            let owner = h.tables[id].attribute_scope.clone()
+            for i in 0..count {
+                let label = w[5+2*i]
+                text.push("    Argument #$i [ ")
+                if !label.is_empty() { text.push("$label = ") }
+                text.push(initializer_text(mut h, code, owner, w[6+2*i], mut out))
+                text.push(" ]\n")
+            }
+            text.push("  }\n}")
+        }
+        text.push("\n")
+        return .Binary(std.bytes.of_str(text))
+    }
     if kind == "ReflectionClass" || kind == "ReflectionObject" || kind == "ReflectionEnum" {
         let object = h.tables[id].reflected_object
         return .Binary(std.bytes.of_str(class_text(mut h, code, name, object, mut out)))
