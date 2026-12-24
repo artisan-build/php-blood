@@ -1,5 +1,69 @@
 namespace php_blood
 
+priv fn clone_input(h: Heap, args: Vec<Value>, mut out: Output) -> Option<u64> {
+    if args.is_empty() || args.len() > 2 {
+        let bound = if args.is_empty() { "at least 1 argument" } else { "at most 2 arguments" }
+        out.fatal = "ArgumentCountError: clone() expects $bound, ${args.len()} given"
+        return .None
+    }
+    let .Object(id) = args[0] else {
+        out.fatal = "TypeError: clone(): Argument #1 ($$object) must be of type object, ${given_type(h, args[0])} given"
+        return .None
+    }
+    if args.len() == 2 && !(args[1] is .Array(_)) {
+        out.fatal = "TypeError: clone(): Argument #2 ($$withProperties) must be of type array, ${given_type(h, args[1])} given"
+        return .None
+    }
+    let src = h.tables[id]
+    if inherits(src, "UnitEnum") || src.generator != 0 || src.fiber != 0 || src.weak_target is .Some(_) || src.lineage[0] == "ReflectionReference" || src.lineage[0] == "InternalIterator" || reflector_kind(src.lineage[0]) || !src.type_text.is_empty() {
+        out.fatal = "Error: Trying to clone an uncloneable object of class ${src.lineage[0]}"
+        return .None
+    }
+    .Some(id)
+}
+
+priv fn clone_header() -> Vec<str> {
+    ["function", "clone", "copy", "object", "$$object", "", "object", "$$withProperties", "[]", "array"]
+}
+
+priv fn clone_callback(mut h: Heap, code: Vec<Instruction>, pc: u64, offset: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let args: Vec<Value> = []
+    let row: u64 = 0
+    for i in offset..w.len() {
+        if w[i].starts_with("...") {
+            let .Array(id) = read_value(h, w[i][3..].clone(), mut out) else { out.unsupported = true; return pc }
+            row = id
+            let _ = order_arguments(mut h.tables[id], clone_header(), args.len())
+            for entry in h.tables[id].entries {
+                if entry.cell == 0 {
+                    out.fatal = "ArgumentCountError: clone(): Argument #1 ($$object) not passed"
+                    args.push(.Null)
+                } else { args.push(h.cells[entry.cell].value.clone()) }
+            }
+        } else { args.push(read_value(h, w[i], mut out)) }
+    }
+    if out.fatal.is_empty() && clone_input(h, args, mut out) is .Some(src) {
+        if args.len() == 2 && args[1] is .Array(updates) && live_count(h.tables[updates]) > 0 { out.unsupported = true; return pc }
+        if dormant(h.tables[src]) { return start_lazy(mut h, code, pc, src, mut out) }
+        let target = lookup_method(h, code, args[0], "__clone", "construct", mut out)
+        if out.fatal.is_empty() {
+            let copy = clone_object(mut h, src)
+            let .Object(id) = copy else { assert false; return pc }
+            if h.tables[id].closure is .Some(_) { reset_null_initializers(mut h, code, id) }
+            if target < code.len() {
+                let owner = h.tables[id].lineage[0].clone()
+                return hook_frame(mut h, code, pc, target, copy, owner, .Cloning(id), [], mut out)
+            }
+            write_slot(mut h, w[2], move copy, mut out)
+            return pc+1
+        }
+    }
+    if array_callback(w[1]) { map_error(mut h, code, pc, "clone", row, mut out) }
+    else { window_error(mut h, code, "clone", args, mut out) }
+    pc+1
+}
+
 // In clone($box)->item the parentheses group the operand. A comma or
 // named argument selects PHP 8.5's function-style clone syntax instead.
 priv fn clone_arguments(p: Parser) -> bool {
@@ -19,11 +83,13 @@ priv fn clone_arguments(p: Parser) -> bool {
     false
 }
 
-priv fn compile_clone(mut p: Parser, line: u64, move call: Vec<str>) {
+priv fn compile_clone(mut p: Parser, line: u64, move call: Vec<str>, named: bool) {
     let dst = call[1].clone()
     let updates = if call.len() == 4 { call[3].clone() } else { "" }
     let origin = p.code.len()
     emit(mut p, line, move call)
+    // Only a single positional operand skips the internal clone() frame.
+    if named || p.code[origin].words.len() != 3 { p.code[origin].target = 1 }
     let ignored = temporary(mut p)
     emit(mut p, line, ["construct", "__clone", move ignored, dst.clone()])
     if !updates.is_empty() {

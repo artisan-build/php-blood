@@ -78,6 +78,8 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let closing = h.frames[index].resume is .Generator(g) && h.generators[generator_index(h, g)].closing
         let explicit = !closing && h.frames[index].resume is .Generator(_) && caller < code.len() && code[caller].words[0] == "invoke"
         let mapping = caller < code.len() && code[caller].words[0] == "callable" && array_callback(code[caller].words[1])
+        let cloning = h.frames[index].resume is .Cloning(_) && (code[caller].words[0] == "callable" ||
+            (caller > 0 && code[caller-1].words[0] == "clone" && code[caller-1].target != 0))
         let column = if caller < code.len() {
             let w = code[caller].words
             w[0] == "export_fields" || w[0] == "column_key" || (w[0] == "isset" && w.len() == 4 && w[3] == "array_column") ||
@@ -93,7 +95,7 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             else if h.frames[index].resume is .Destructor(prior) && prior != 0 { at }
             else if closing { at }
             else if h.frames[index].resume is .ExceptionSetter(state) && state.owner.is_empty() { at }
-            else if explicit || h.frames[index].resume is .Fiber(_) || h.frames[index].resume is .ExceptionSetter(_) { 0 }
+            else if cloning || explicit || h.frames[index].resume is .Fiber(_) || h.frames[index].resume is .ExceptionSetter(_) { 0 }
             else if mapping || caller >= code.len() || column || properties || bound || reflector != 0 || h.frames[index].resume is .Autoload(_) || h.frames[index].resume is .BuiltinArgument(_) || h.frames[index].resume is .Json { dst: _, inputs: _, state: _ } || h.frames[index].resume is .Serialize { dst: _, input: _, state: _ } || h.frames[index].resume is .Restore { dst: _, inputs: _, cursor: _ } { 0 } else { at }
         let scope = h.frames[index].scope.clone()
         let name = if header[0] == "method" || header[0] == "static_method" || header[0] == "hook" {
@@ -108,6 +110,27 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             debug_item(mut h, row, "args", .Array(args))
         }
         if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
+        if cloning {
+            let wrapper = trace_row(mut h, dst, if mapping { 0 } else { at }, "clone", "", 0, options)
+            if (options & 2) == 0 {
+                let direct = code[caller].words[0] == "construct"
+                let words = code[if direct { caller-1 } else { caller }].words
+                let inputs: Vec<Value> = []
+                let start: u64 = if direct { 2 } else { 4 }
+                for j in start..words.len() {
+                    if words[j].starts_with("...") {
+                        let slot = variable(words[j][3..])
+                        if h.cells[h.frames[index].vars[slot]].value is .Array(list) {
+                            for k in 0..h.tables[list].entries.len() { inputs.push(detail(h, list, k)) }
+                        }
+                    } else { inputs.push(h.cells[h.frames[index].vars[variable(words[j])]].value.clone()) }
+                }
+                let args = trace_inputs(mut h, inputs)
+                debug_item(mut h, wrapper, "args", .Array(args))
+            }
+            if !mapping { continue }
+            if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
+        }
         if caller < code.len() && h.frames[index].resume is .Store {
             let closure = invoke_receiver(h, code[caller].words, h.frames[index].vars)
             if closure != 0 {

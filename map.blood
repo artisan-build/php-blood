@@ -214,15 +214,17 @@ priv fn map_builtin(mut h: Heap, code: Vec<Instruction>, pc: u64, name: str, mut
         result = internal_call(mut h, name, value, mut out)
         h.strict = strict
     }
-    if !out.fatal.is_empty() {
-        let .Array(inputs) = h.cells[h.vars[variable(code[pc-1].words[1])]].value else { assert false; return .Null }
-        let inner = if h.ignore_args { "" } else { trace_arguments(h, row) }
-        let outer = if h.ignore_args { "" } else { trace_arguments(h, inputs) }
-        let trace = "#0 [internal function]: $name($inner)\n#1 ${h.filename}(${out.line}): ${code[pc].words[1]}($outer)\n${numbered_trace(mut h, code, 2)}"
-        engine_error(mut h, code, mut out)
-        if h.cells[h.raised].value is .Object(id) { set_detail(mut h, id, 5, .Binary(std.bytes.of_str(trace))) }
-    }
+    if !out.fatal.is_empty() { map_error(mut h, code, pc, name, row, mut out) }
     result
+}
+
+priv fn map_error(mut h: Heap, code: Vec<Instruction>, pc: u64, name: str, row: u64, mut out: Output) {
+    let .Array(inputs) = h.cells[h.vars[variable(code[pc-1].words[1])]].value else { assert false; return }
+    let inner = if h.ignore_args { "" } else { trace_arguments(h, row) }
+    let outer = if h.ignore_args { "" } else { trace_arguments(h, inputs) }
+    let trace = "#0 [internal function]: $name($inner)\n#1 ${h.filename}(${out.line}): ${code[pc].words[1]}($outer)\n${numbered_trace(mut h, code, 2)}"
+    engine_error(mut h, code, mut out)
+    if h.cells[h.raised].value is .Object(id) { set_detail(mut h, id, 5, .Binary(std.bytes.of_str(trace))) }
 }
 
 priv fn map_row(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {

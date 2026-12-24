@@ -575,6 +575,10 @@ def setters():
 
 
 def readonly():
+    compare_source('only positional clone omits the internal trace frame', b'''<?php
+        class C {function __clone(){debug_print_backtrace();}}
+        $x=new C; clone($x); clone(object:$x); clone($x,[]);
+        $copy=clone(...); $copy($x); array_map($copy,[$x]);''')
     compare_source('parentheses choose which object receives __clone', b'''<?php
         class Item {function __clone(){echo 'item';}}
         class Box {public $v; function __construct(){$this->v=new Item;}

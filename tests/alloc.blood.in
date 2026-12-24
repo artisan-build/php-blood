@@ -873,6 +873,17 @@ test "clone updates release the failed copy and its type error" {
     }
 }
 
+test "clone callbacks release copies retained by a throwing hook trace" {
+    let code = compile_php("<?php class C{public $$n=1;function __clone(){if($$this->n==2)throw new Exception;$$this->n++;}}$$x=new C;$$f=clone(...);$$y=$$f($$x);try{array_map($$f,[$$x,$$y]);}catch(Throwable $$e){echo $$y->n+count($$e->getTrace());}")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cloned readonly slots and detached references release their objects" {
     let code = compile_php("<?php readonly class C{function __construct(public object $$v){}function __clone(){$$this->v=clone $$this->v;}}$$a=new C(new stdClass);$$r=&$$a->v;$$r->x=5;$$r=null;$$b=clone $$a;$$a->v->x=2;echo $$b->v->x;")?
     provide { Allocator, LibMath, Entropy } {

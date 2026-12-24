@@ -212,7 +212,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
             }
             magic = b.magic is .Some(_)
             opaque_magic = b.opaque_magic
-            if scope_builtin(b.builtin) { internal = b.builtin.clone() }
+            if scope_builtin(b.builtin) || b.builtin == "clone" { internal = b.builtin.clone() }
             if !b.builtin.is_empty() && class_kind(code, b.scope) == "enum" { internal = b.builtin.clone() }
             if callback && (b.builtin == "var_dump" || b.builtin == "array_multisort" || (window_builtin(b.builtin) && b.builtin != "var_export" && !array_set(b.builtin))) { internal = b.builtin.clone() }
             if !callback && window_builtin(b.builtin) && !variadic_window(b.builtin) && b.builtin != "var_export" && !replacement_call(b.builtin) { internal = b.builtin.clone() }
@@ -241,6 +241,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         else if internal.ends_with("::cases") { ["static_method", internal.clone(), "public", "array"] }
         else if internal.contains("::") { ["static_method", internal.clone(), "public", "", "$$value", "", "string|int"] }
         else if internal == "array_multisort" { ["function", internal.clone(), "copy", "bool", "&$$array", "", "", "&$$rest", "...", ""] }
+        else if internal == "clone" { clone_header() }
         else if scope_builtin(internal) { scope_header(internal) }
         else if !internal.is_empty() { window_header(internal) } else { code[target].words.clone() }
     if w[0] == "iterator_arg" {
@@ -624,6 +625,10 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     if result == 0 { return caller }
     let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
     let debug_text = std.bytes.Bytes.new()
+    if frame.resume is .Cloning(id) && code[caller].words[0] == "callable" {
+        release(mut h, result)
+        result = create(mut h, .Object(id))
+    }
     if caller < code.len() && frame.resume is .Store && reflection_invoker(h, code[caller].words, frame.vars) != 0 && std.text.ascii_lower_str(code[caller].words[1]).starts_with("newinstance") {
         let receiver = h.cells[h.vars[receiver_slot()]].value.clone()
         let .Object(id) = receiver else { out.unsupported = true; return caller }
@@ -1278,7 +1283,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         else if op == "clone" {
             execute(mut h, ins.words, mut out)
             if !out.fatal.is_empty() {
-                if ins.words.len() != 3 { builtin_error(mut h, code, pc, op, 2, mut out) }
+                if ins.target != 0 { builtin_error(mut h, code, pc, op, 2, mut out) }
             } else {
                 let result = h.cells[h.vars[variable(ins.words[1])]].value
                 if result is .Object(id) && h.tables[id].closure is .Some(_) {
