@@ -81,7 +81,7 @@ get_class_vars/bug45862
 bug24436 bug33558 call_user_functions/bug32290 clone/bug36071 objects/objects_009 objects/objects_011
 exceptions/exception_009
 traits/language005 traits/language006 traits/conflict002
-closures/closure_instantiate
+closures/closure_instantiate closures/closure_061
 traits/bug71275 traits/bugs/abstract-methods02 traits/bugs/abstract-methods03 traits/bugs/abstract-methods04
 traits/bugs/overridding-conflicting-methods traits/flattening002 traits/flattening003 traits/inheritance001 traits/inheritance002
 traits/language002 traits/language003 traits/language004 traits/language007 traits/language009 traits/property002
@@ -1687,6 +1687,13 @@ for ($i = 0; $i < 2; ++$i) {
         $s=new SplStack;$s[]=10;$s[]=null;$s[]=30;$s->rewind();$copy=clone $s;
         var_dump($copy->current(),$copy->key(),$copy[0],isset($copy[1]),$s->current());
         $copy->rewind();$copy->pop();var_dump(count($s),count($copy),$s->__debugInfo());''')
+    compare_source('a reflected stack method can operate on a queue through its declaring class', b'''<?php
+        $s=new SplStack;$q=new SplQueue;$r=new ReflectionMethod($s,"add");
+        $r->invokeArgs($q,["value"=>10,"index"=>0]);$add=$r->getClosure($q);
+        $add(index:0,value:20);$remove=$q->dequeue(...);
+        var_dump($r->class,$remove(),$remove(),count($s));
+        echo new ReflectionMethod($q,"count");
+        try{$r->invokeArgs($s,["value"=>1]);}catch(Throwable $e){echo $e;}''')
     compare_source('deleting queue iteration reuses key zero and preserves a returned object', b'''<?php
         $q=new SplQueue;$q->enqueue(new stdClass);$q->enqueue(2);$q->enqueue(3);
         $first=$q->dequeue();$q->setIteratorMode(SplQueue::IT_MODE_DELETE);

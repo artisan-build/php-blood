@@ -118,28 +118,64 @@ priv fn restore_linked(mut h: Heap, id: u64, data: u64, mut out: Output) {
     restore_spl_members(mut h, id, members, mut out)
 }
 
-priv fn linked_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, mut out: Output) {
+priv fn linked_arguments(h: Heap, src: u64, header: Vec<str>, mut args: Vec<Value>, mut out: Output) {
+    let named = false
+    for entry in h.tables[src].entries {
+        if entry.cell == 0 { continue }
+        if entry.key is .Binary(_) {
+            named = true
+            let index = named_index(header, entry.key)
+            if index == (header.len()-4)/3 { out.fatal = "Error: Unknown named parameter $$${binary_text(entry.key)}"; return }
+            if index >= args.len() {
+                args.reserve(index+1-args.len())
+                while args.len() <= index { args.push(.Undefined) }
+            }
+            if args[index] != Value.Undefined { out.fatal = "Error: Named parameter $$${binary_text(entry.key)} overwrites previous argument"; return }
+            args[index] = h.cells[entry.cell].value.clone()
+        } else if named { out.fatal = "Error: Cannot use positional argument after named argument"; return }
+        else { args.push(h.cells[entry.cell].value.clone()) }
+    }
+}
+
+priv fn linked_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, offset: u64, mut out: Output) {
     let w = code[pc].words
     if method == "__construct" || method == "__clone" { return }
+    let owner = synthetic_owner(h.tables[id].fields[0].owner, method)
+    let label = ""
+    for name in internal_methods(owner) {
+        if std.text.eq_ignore_ascii_case(name, method) { label = name.clone(); break }
+    }
+    if label.is_empty() { out.unsupported = true; return }
+    let args: Vec<Value> = []
+    for i in offset..w.len() {
+        if w[i].starts_with("...") {
+            let .Array(src) = read_value(h, w[i][3..].clone(), mut out) else { out.unsupported = true; return }
+            linked_arguments(h, src, internal_signature(owner, label), mut args, mut out)
+            if !out.fatal.is_empty() { return }
+        } else { args.push(read_value(h, w[i], mut out)) }
+    }
+    linked_apply(mut h, id, owner, label, mut args, w[2], mut out)
+    if !out.fatal.is_empty() {
+        let inputs = trace_inputs(mut h, args)
+        let receiver = create(mut h, .Object(id))
+        internal_exception(mut h, code, label, owner, receiver, inputs, mut out)
+        release(mut h, receiver)
+    }
+}
+
+priv fn linked_apply(mut h: Heap, id: u64, owner: str, label: str, mut args: Vec<Value>, dst: str, mut out: Output) {
     let src = iterator_storage(h, id)
     let size = h.tables[src].entries.len()
-    let label = match method {
-        "__debuginfo" => "__debugInfo",
-        "__serialize" | "__unserialize" => method.clone(),
-        "isempty" => "isEmpty", "getiteratormode" => "getIteratorMode", "setiteratormode" => "setIteratorMode",
-        "offsetset" => "offsetSet", "offsetget" => "offsetGet", "offsetunset" => "offsetUnset", "offsetexists" => "offsetExists",
-        "enqueue" | "dequeue" => if inherits(h.tables[id], "SplQueue") { method.clone() } else { out.unsupported = true; return },
-        "add" | "push" | "pop" | "shift" | "unshift" | "top" | "bottom" | "count" | "current" | "rewind" | "next" | "prev" | "valid" | "key" => method.clone(),
-        _ => { out.unsupported = true; return },
-    }
-    let owner = if method == "enqueue" || method == "dequeue" { "SplQueue" } else { "SplDoublyLinkedList" }
-    let argc = w.len()-4
-    let count: u64 = match method {
-        "__unserialize" => 1,
-        "add" | "offsetset" => 2, "offsetget" | "offsetexists" | "offsetunset" | "push" | "enqueue" | "unshift" | "setiteratormode" => 1, _ => 0,
-    }
+    let method = std.text.ascii_lower_str(label)
+    if method == "serialize" || method == "unserialize" { out.unsupported = true; return }
+    let argc = args.len()
+    let header = internal_signature(owner, label)
+    let count = (header.len()-4)/3
     let result = Value.Null
-    if argc != count {
+    if argc > 0 && args[0] == Value.Undefined {
+        args[0] = .Null
+        out.fatal = "ArgumentCountError: $owner::$label(): Argument #1 (${header[4]}) not passed"
+    } else if argc != count {
         let expected = if count == 1 { "1 argument" } else { "$count arguments" }
         out.fatal = "ArgumentCountError: $owner::$label() expects exactly $expected, $argc given"
     } else if method == "count" { result = .Int(size.to_i64()) }
@@ -154,14 +190,14 @@ priv fn linked_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, metho
         result = .Array(info)
     }
     else if method == "__unserialize" {
-        let arg = read_value(h, w[4], mut out)
+        let arg = args[0]
         if arg is .Array(data) { restore_linked(mut h, id, data, mut out) }
         else { out.fatal = "TypeError: $owner::$label(): Argument #1 ($$data) must be of type array, ${given_type(h, arg)} given" }
     }
     else if method == "isempty" { result = .Bool(size == 0) }
     else if method == "getiteratormode" { result = .Int(h.tables[id].spl_flags) }
     else if method == "setiteratormode" {
-        let arg = read_value(h, w[4], mut out)
+        let arg = args[0]
         let mode = spl_integer(mut h, arg, "$owner::$label", 1, "mode", mut out)
         let old = h.tables[id].spl_flags
         if out.fatal.is_empty() {
@@ -173,13 +209,13 @@ priv fn linked_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, metho
             }
         }
     } else if method == "add" || method.starts_with("offset") {
-        let key = read_value(h, w[4], mut out)
-        let value = if argc == 2 { read_value(h, w[5], mut out) } else { Value.Null }
+        let key = args[0]
+        let value = if argc == 2 { args[1].clone() } else { Value.Null }
         let cell = linked_offset(mut h, id, method, key, move value, mut out)
         if method == "offsetexists" { result = .Bool(cell != 0) }
         if method == "offsetget" && cell != 0 { result = h.cells[cell].value.clone() }
     } else if count == 1 {
-        let value = read_value(h, w[4], mut out)
+        let value = args[0].clone()
         let _ = linked_insert(mut h, id, if method == "unshift" { 0 } else { size }, move value)
     } else if method == "pop" || method == "shift" || method == "dequeue" || method == "top" || method == "bottom" {
         let action = if method == "pop" { "pop from" } else if method == "shift" || method == "dequeue" { "shift from" } else { "peek at" }
@@ -187,11 +223,10 @@ priv fn linked_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, metho
         else {
             let at = if method == "top" || method == "pop" { size-1 } else { 0 }
             result = h.cells[h.tables[src].entries[at].cell].value.clone()
-            write_slot(mut h, w[2], move result, mut out)
+            write_slot(mut h, dst, move result, mut out)
             if method != "top" && method != "bottom" { linked_remove(mut h, id, at) }
             return
         }
     } else { result = linked_step(mut h, id, method) }
-    if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "$owner->$label", 4, mut out) }
-    else { write_slot(mut h, w[2], move result, mut out) }
+    if out.fatal.is_empty() { write_slot(mut h, dst, move result, mut out) }
 }

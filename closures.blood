@@ -169,14 +169,14 @@ priv fn resolve_method(h: Heap, code: Vec<Instruction>, receiver: Value, method:
             return b
         }
     }
-    if parts.len() == 1 && reflector_kind(owner) {
+    if parts.len() == 1 && (reflector_kind(owner) || (linked_type(owner) && receiver is .Object(_))) {
         let b = binding(code.len())
         for name in internal_methods(owner) {
             if !std.text.eq_ignore_ascii_case(name, method) { continue }
-            b.scope = owner.clone()
+            b.scope = synthetic_owner(owner, name)
             b.called = owner.clone()
             b.receiver = receiver.clone()
-            b.builtin = "$owner::$name"
+            b.builtin = "${b.scope}::$name"
             return b
         }
         out.fatal = "Error: Call to undefined method $owner::$method()"
@@ -774,6 +774,12 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         call.words[0] = "bound_call"
     } else { call.words[0] = "callable" }
     let offset = argument_offset(call.words)
+    if !b.builtin.is_empty() && linked_type(b.scope) && b.receiver is .Object(id) {
+        if !linked_backed(h.tables[id]) { out.unsupported = true; return pc }
+        let name = b.builtin[b.scope.len()+2..].clone()
+        linked_call(mut h, code, pc, id, std.text.ascii_lower_str(name), offset, mut out)
+        return pc+1
+    }
     if !b.builtin.is_empty() && date_reflector(b.scope) && b.receiver is .Object(id) {
         let header = instant_method_header(b.builtin[b.scope.len()+2..], b.scope == "DateTimeZone")
         if header.is_empty() || (h.tables[id].instant is .None && h.tables[id].timezone is .None) { out.unsupported = true; return pc }
