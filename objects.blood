@@ -103,6 +103,16 @@ priv fn allocation_error(owner: str, kind: str) -> str {
     ""
 }
 
+// Constant defaults never use the caller's weak scalar conversions.
+priv fn checked_initial(mut h: Heap, field: Field, move value: Value, mut out: Output) -> Value {
+    if value == Value.Undefined || field.hint.is_empty() || !out.fatal.is_empty() { return value }
+    let checked = declared_value(mut h, value, field.hint, true, mut out)
+    if checked != Value.Undefined { return checked }
+    out.fatal = "TypeError: Cannot assign ${given_type(h, value)} to ${property_label(field)}"
+    if value is .Array(_) { let root = create(mut h, move value); release(mut h, root) }
+    .Undefined
+}
+
 priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Output) -> Value {
     if std.text.eq_ignore_ascii_case(name, "ReflectionClass") { return class_reflector(mut h, .Undefined) }
     if std.text.eq_ignore_ascii_case(name, "ReflectionObject") { return reflector(mut h, "ReflectionObject", .Undefined, "") }
@@ -193,14 +203,8 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
             let value = if field.hooks.virtual { field.hint = ""; Value.Undefined }
                 else if init.is_empty() { Value.Undefined } else { class_default(mut h, code, words[1], init, mut active, mut out) }
             if h.raised != 0 { break }
-            if value != Value.Undefined && !field.hint.is_empty() && out.fatal.is_empty() {
-                // Constant defaults never use the caller's weak scalar conversions.
-                let checked = declared_value(mut h, value, field.hint, true, mut out)
-                if checked == Value.Undefined {
-                    out.fatal = "TypeError: Cannot assign ${given_type(h, value)} to ${property_label(field)}"
-                } else { value = move checked }
-            }
-            add_field(mut h, id, move field, move value)
+            let checked = checked_initial(mut h, field, move value, mut out)
+            add_field(mut h, id, move field, move checked)
             if !out.fatal.is_empty() { break }
         }
     }
@@ -324,7 +328,7 @@ priv fn property_read(h: Heap, id: u64, name: str, mut out: Output) -> u64 {
             diagnose(mut out, "Warning: Undefined property: ${t.lineage[0]}::$$$name")
             return 0
         }
-        out.fatal = "Error: Typed property ${t.fields[i].owner}::$$$name must not be accessed before initialization"
+        out.fatal = "Error: Typed property ${display_class(t.fields[i].owner)}::$$$name must not be accessed before initialization"
         return 0
     }
     c

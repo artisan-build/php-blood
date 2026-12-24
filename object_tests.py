@@ -1491,6 +1491,9 @@ if __name__ == '__main__':
     compare_source('failed nested static default releases partial arrays', b'''<?php
         class X{public static $a=[1,[2,self::MISSING]];}
         try{var_dump(X::$a);}catch(Error $e){echo $e->getMessage();}''')
+    compare_source('static defaults widen integers but reject numeric string constants', b'''<?php
+        const TEXT="42"; class A{public static float $n=2;} class B{public static int $n=TEXT;}
+        var_dump(A::$n); try{var_dump(B::$n);}catch(TypeError $e){echo $e->getMessage();}''')
     compare_source('static array defaults resolve constants in their declaring class', b'''<?php
         class A{const K=7;const STR="a";public static array $a=[self::K=>[self::STR."b"=>self::class]];}
         class B extends A{const K=3;} $before=B::$a; B::$a[]=2;var_dump($before,A::$a);
