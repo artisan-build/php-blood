@@ -115,7 +115,7 @@ priv fn assertion_tokens(source: Vec<Token>, begin: u64, end: u64) -> Vec<Assert
     result
 }
 
-priv struct AssertionBlock { depth: u64, arms: bool, result: bool }
+priv struct AssertionBlock { depth: u64, kind: str, result: bool }
 
 // A direct single-argument call receives a second argument from the compiler.
 // A closure acquired with assert(...) never gets that extra argument.
@@ -135,9 +135,24 @@ priv fn assertion_text(source: Vec<Token>, begin: u64, finish: u64) -> Vec<u8> {
     let assignments: Vec<u64> = []
     let clones: Vec<u64> = []
     let newline = false
+    let attribute_depths: Vec<u64> = []
     for i in start..end {
         if skip[i-start] { continue }
         let s = tokens[i].text
+        let inside = !blocks.is_empty() && blocks[blocks.len()-1].depth == depth
+        let in_class = inside && (blocks[blocks.len()-1].kind == "class" || blocks[blocks.len()-1].kind == "declaration")
+        let in_hooks = inside && blocks[blocks.len()-1].kind == "hooks"
+        if prev == "class" && s == "(" && i+1 < end && tokens[i+1].text == ")" && !pending.is_empty() && pending[pending.len()-1].kind == "class" { skip[i+1] = true; continue }
+        // The AST printer omits the setter's explicit parameter list.
+        if in_hooks && prev == "set" && s == "(" {
+            let level: u64 = 1
+            for j in i+1..end {
+                skip[j] = true
+                if tokens[j].text == "(" { level += 1 }
+                if tokens[j].text == ")" { level -= 1; if level == 0 { break } }
+            }
+            continue
+        }
         if s == "," && i+1 < end && tokens[i+1].text == ")" { continue }
         let boundary = s == "," || s == ")" || s == "]" || s == ";" || s == "}"
         if boundary || precedence(s) != 0 || s == "?" || s == "??" {
@@ -152,15 +167,27 @@ priv fn assertion_text(source: Vec<Token>, begin: u64, finish: u64) -> Vec<u8> {
                 let _ = assignments.pop() ?? 0
             }
         }
-        if s == "match" || s == "function" || (s == "class" && (prev == "new" || prev == "]")) { pending.push(AssertionBlock { depth, arms: s == "match", result: false }) }
-        if s == "}" && !blocks.is_empty() && blocks[blocks.len()-1].depth == depth {
+        if s == "match" || s == "function" || ((s == "class" || s == "interface" || s == "trait" || s == "enum") && prev != "::" && prev != "->" && prev != "?->") {
+            let kind = if s == "match" { "match" } else if s == "function" { if in_class { "method" } else { "closure" } }
+                else if i+1 < end && identifier_start(tokens[i+1].text.byte(0)) && tokens[i+1].text != "extends" && tokens[i+1].text != "implements" { "declaration" } else { "class" }
+            pending.push(AssertionBlock { depth, kind: move kind, result: false })
+        }
+        let after = ""
+        if s == "}" && inside {
+            if in_hooks && prev == "{" {
+                text.push_str("\n")
+                for _ in blocks { text.push_str("    ") }
+            }
             let block = blocks.pop() catch { std.NotFound => { assert false; return [] } }
-            if block.arms && block.result { text.push_str(",") }
+            if block.kind == "match" && block.result { text.push_str(",") }
+            if block.kind == "method" || block.kind == "declaration" { after = "blank" }
+            if block.kind == "hook" || (block.kind == "hooks" && i+1 < end && tokens[i+1].text != ")" && tokens[i+1].text != ",") { after = "line" }
             newline = true
         }
         if newline {
             text.push_str("\n")
             for _ in blocks { text.push_str("    ") }
+            if in_class && (s == "const" || s == "function") { text.push_str("public ") }
             tight = true
             newline = false
         }
@@ -168,13 +195,21 @@ priv fn assertion_text(source: Vec<Token>, begin: u64, finish: u64) -> Vec<u8> {
             let block = pending.pop() catch { std.NotFound => { assert false; return [] } }
             blocks.push(move block)
             newline = true
+        } else if s == "{" && (in_hooks || in_class || (i+1 < end && !pending.is_empty() && pending[pending.len()-1].kind == "method" && depth > pending[pending.len()-1].depth)) {
+            blocks.push(AssertionBlock { depth, kind: if in_hooks { "hook" } else { "hooks" }, result: false })
+            newline = true
         } else if !blocks.is_empty() && blocks[blocks.len()-1].depth == depth {
             let top = blocks.len()-1
-            if s == "=>" && blocks[top].arms { blocks[top].result = true }
+            if s == "=>" && blocks[top].kind == "match" { blocks[top].result = true }
             if s == ";" || (s == "," && blocks[top].result) { blocks[top].result = false; newline = true }
         }
+        if s == "#[" && inside && !newline && tight { attribute_depths.push(depth) }
         if s == "(" || s == "[" || s == "#[" { depth += 1 }
         if (s == ")" || s == "]") && depth != 0 { depth -= 1 }
+        if s == "]" && !attribute_depths.is_empty() && attribute_depths[attribute_depths.len()-1] == depth {
+            let _ = attribute_depths.pop() ?? 0
+            newline = true
+        }
         let member = s == "::" || s == "->" || s == "?->"
         let operand = prev.is_empty() || precedence(prev) != 0 || prev == "(" || prev == "[" || prev == "," || prev == ":" || prev == "=>" || prev == "!"
         let attach = member || s == ")" || s == "]" || s == "," || s == ":" || s == ";" || (s == "&" && prev == "fn") ||
@@ -199,13 +234,15 @@ priv fn assertion_text(source: Vec<Token>, begin: u64, finish: u64) -> Vec<u8> {
             text.push_str("\\exit")
             if i+1 == end || tokens[i+1].text != "(" { text.push_str("()") }
         } else { text.push_str(s) }
+        if after == "blank" { text.push_str("\n") }
+        if !after.is_empty() { newline = true }
         let constructor = prev == "new" || (prev == "\\" && i >= 2 && tokens[i-2].text == "new")
         if constructor && s != "\\" && s != "class" && s != "#[" && (i+1 == end || (tokens[i+1].text != "(" && tokens[i+1].text != "::" && tokens[i+1].text != "[" && tokens[i+1].text != "->")) {
             text.push_str("()")
         }
         let cast = s == ")" && i >= start+2 && tokens[i-2].text == "(" && cast_type(canonical_cast(prev))
         tight = cast || member || s == "\\" || s == "(" || s == "[" || s == "#[" || s == "!" || s == "~" || s == "..." || (operand && (s == "-" || s == "+"))
-        if (s == "&" && prev == "fn") || (s == "?" && prev == ":") { tight = true }
+        if (s == "&" && prev == "fn") || (s == "?" && (prev == ":" || prev == "(" || prev == "," || prev == "public" || prev == "protected" || prev == "private")) { tight = true }
         prev = s.clone()
     }
     for _ in clones { text.push_str(")") }
