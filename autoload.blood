@@ -210,7 +210,14 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
     }
     if call.op == "variance" { return if code[pc+1].words[0] == "class" { code[pc].target } else { pc } }
     if call.op == "conditional_class" {
-        if kind.is_empty() { out.fatal = "Error: ${call.argument} \"${call.name}\" not found"; return code[pc].target }
+        if kind.is_empty() {
+            out.fatal = "Error: ${call.argument} \"${call.name}\" not found"
+            if code[pc].words[0] == "bound_class" {
+                engine_error(mut h, code, mut out)
+                inheritance_failure(mut h, code[pc+1].words[1], mut out)
+            }
+            return code[pc].target
+        }
         return pc
     }
     if call.op == "get_class_vars" { return visible_vars(mut h, code, pc, owner, call.inputs[0].clone(), mut out) }

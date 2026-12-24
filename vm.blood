@@ -915,14 +915,26 @@ priv fn declare_class(mut h: Heap, mut code: Vec<Instruction>, guard: u64, mut o
     reveal_declaration(mut code, guard)
     if parent < code.len() { reveal_declaration(mut code, parent) }
     // A pending declaration can prove a subtype relationship without being
-    // available to class_exists or new. Borrow its header only for this check.
+    // available to class_exists or new. Borrow only its ancestry for this check.
     let borrowed: Vec<u64> = []
+    let unresolved: Vec<str> = []
+    let dependencies: Vec<u64> = []
     for frame in h.frames {
         if frame.resume is .Autoload(active) && (active.op == "variance" || active.op == "conditional_class") {
             let pending = frame.caller+1
             if !code[pending].words[0].is_empty() { continue }
+            if borrowed.is_empty() { unresolved = variance_names(code, at) }
+            for name in unresolved {
+                if std.text.eq_ignore_ascii_case(name, code[pending].words[1]) { dependencies.push(frame.caller); break }
+            }
             code[pending].words[0] = "class"
             borrowed.push(pending)
+            for i in pending+1..code[frame.caller].target {
+                if code[frame.caller].words[i-frame.caller] == "implements" {
+                    code[i].words[0] = "implements"
+                    borrowed.push(i)
+                }
+            }
         }
     }
     if !h.loaders.is_empty() {
@@ -949,6 +961,9 @@ priv fn declare_class(mut h: Heap, mut code: Vec<Instruction>, guard: u64, mut o
     if out.fatal.is_empty() && !out.unsupported { validate_class(mut h, code, at, mut out) }
     for pending in borrowed { code[pending].words[0] = "" }
     if !out.fatal.is_empty() || out.unsupported { hide_declaration(mut code, guard); return end }
+    // Once a published signature relies on a pending type, PHP can no
+    // longer roll that type back if a loader fails.
+    for dependency in dependencies { code[dependency].words[0] = "bound_class" }
     register_scope(mut h, code[at])
     end
 }
@@ -1064,7 +1079,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         if steps > 100000 { return false }
         let next = pc+1
         if op == "yield" || op == "relay" { next = pause_generator(mut h, code, pc, mut out) }
-        else if op == "conditional_class" { next = declare_class(mut h, mut code, pc, mut out) }
+        else if op == "conditional_class" || op == "bound_class" { next = declare_class(mut h, mut code, pc, mut out) }
         else if op == "early_class" {
             check_class_name(h, code, pc+1, false, mut out)
             if out.fatal.is_empty() { validate_class(mut h, code, pc+1, mut out) }
