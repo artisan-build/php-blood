@@ -1,6 +1,7 @@
 namespace php_blood
 
 priv fn calendar_builtin(op: str) -> bool {
+    if op == "time" { return true }
     if op == "date_create_from_format" || op == "date_create_immutable_from_format" { return true }
     if op == "date_date_set" || op == "date_isodate_set" || op == "date_time_set" { return true }
     if op == "date_timezone_get" || op == "date_timezone_set" || op == "timezone_open" || op == "timezone_name_get" ||
@@ -32,7 +33,11 @@ priv fn january(y: i64) -> i64 {
     n*365+floor_div(n, 4)-floor_div(n, 100)+floor_div(n, 400)-719162
 }
 
-priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
+priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value needs { WallClock } {
+    if op == "time" {
+        let .Some(now) = current_instant(.Utc) else { out.unsupported = true; return .Null }
+        return .Int(now.seconds)
+    }
     if op == "date_create_from_format" || op == "date_create_immutable_from_format" {
         let owner = if op == "date_create_from_format" { "DateTime" } else { "DateTimeImmutable" }
         return formatted_instant(mut h, owner, op, args, mut out)
@@ -70,11 +75,11 @@ priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -
         return .Binary(std.bytes.of_str(zone_name(zone)))
     }
     if op == "strtotime" || op == "date_create" || op == "date_create_immutable" {
-        if args.is_empty() { out.unsupported = true; return .Null }
-        let .Binary(input) = args[0] else { assert false; return .Null }
+        let input: Vec<u8> = if args.is_empty() { [] } else if args[0] is .Binary(bytes) { bytes.clone() } else { out.unsupported = true; return .Null }
         if op == "strtotime" && input.is_empty() { return .Bool(false) }
+        if op == "strtotime" && args.len() > 1 && args[1] is .Int(base) && std.text.eq_ignore_ascii_case(binary_text(args[0]), "now") { return .Int(base) }
         let zone = if op == "strtotime" { DateZone.Utc } else if input_zone(h, args) is .Some(z) { z } else { out.unsupported = true; return .Null }
-        let .Some(moment) = parse_instant(mut h, input, zone, op != "strtotime") else {
+        let .Some(moment) = date_input(mut h, input, zone, op != "strtotime") else {
             if invalid_calendar_field(mut h, input, op != "strtotime") is .Some(_) { return .Bool(false) }
             out.unsupported = true
             return .Null
@@ -106,16 +111,22 @@ priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -
             }
         }
         let index: u64 = if op == "getdate" || op == "localtime" { 0 } else { 1 }
-        if args.len() <= index { out.unsupported = true; return .Null }
-        let .Int(stamp) = args[index] else { out.unsupported = true; return .Null }
+        let stamp = if args.len() > index && args[index] is .Int(n) { n }
+            else if current_instant(.Utc) is .Some(now) { now.seconds }
+            else { out.unsupported = true; return .Null }
         return utc_fields(mut h, op, args, Instant { seconds: stamp, micros: 0, zone: .Utc }, mut out)
     }
-    // Omitted components default to the wall clock, which Kin does not read.
-    if op != "checkdate" && args.len() != 6 { out.unsupported = true; return .Null }
     let n: Vec<i64> = []
-    for v in args {
-        let .Int(i) = v else { out.unsupported = true; return .Null }
-        n.push(i)
+    let defaults: Vec<i64> = []
+    if op != "checkdate" && (args.len() < 6 || args.contains(Value.Null)) {
+        let .Some(now) = current_instant(.Utc) else { out.unsupported = true; return .Null }
+        let t = civil_time(now)
+        defaults = [t.time/3600, t.time/60%60, t.time%60, t.month, t.day, t.year]
+    }
+    let count: u64 = if op == "checkdate" { 3 } else { 6 }
+    for i in 0..count {
+        if i < args.len() && args[i] is .Int(number) { n.push(number) }
+        else { n.push(defaults[i]) }
     }
     if op == "checkdate" {
         return .Bool(n[2] >= 1 && n[2] <= 32767 && n[0] >= 1 && n[0] <= 12 && n[1] >= 1 && n[1] <= month_days(n[2], n[0]))

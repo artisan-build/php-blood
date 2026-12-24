@@ -559,7 +559,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
 
 // Keep the source variable intact. The converted value must reach the normal
 // return path before finally runs, while __toString can still throw locally.
-priv fn return_snapshot(mut h: Heap, code: Vec<Instruction>, pc: u64, move value: Value, mut out: Output) -> u64 {
+priv fn return_snapshot(mut h: Heap, code: Vec<Instruction>, pc: u64, move value: Value, mut out: Output) -> u64 needs { WallClock } {
     let slot = "@${h.vars.len()-first_temp()}"
     write_slot(mut h, slot, move value, mut out)
     transfer(mut h, code, .Returning(pc), slot, mut out)
@@ -571,7 +571,7 @@ priv fn return_failure(header: Vec<str>, scope: str, kind: str, got: str) -> str
     "TypeError: $name(): Return value must be of type ${display_hint(kind)}, ${display_class(got)} returned"
 }
 
-priv fn begin_return(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+priv fn begin_return(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 needs { WallClock } {
     let src = code[pc].words[1]
     if !h.strict && !src.is_empty() && !h.frames.is_empty() {
         let target = h.frames[h.frames.len()-1].target
@@ -670,7 +670,7 @@ priv fn returned_cell(mut h: Heap, code: Vec<Instruction>, src: str, pending: bo
     }
 }
 
-priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool, mut out: Output) -> u64 {
+priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool, mut out: Output) -> u64 needs { WallClock } {
     let caller = h.frames[h.frames.len()-1].caller
     let result = returned_cell(mut h, code, src, false, mut out)
     if result == 0 { return caller }
@@ -1174,7 +1174,7 @@ priv fn declare_class(mut h: Heap, mut code: Vec<Instruction>, guard: u64, mut o
     end
 }
 
-priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> bool needs { LibMath, Entropy } {
+priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> bool needs { LibMath, Entropy, WallClock } {
     // PHP emits compile-time diagnostics even in branches that never run.
     let guards: Vec<u64> = []
     // Escape diagnostics precede compilation, even inside a deprecated interpolation.
@@ -1264,7 +1264,7 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
     execute_code(mut h, mut code, if strict { 1 } else { 0 }, mut out)
 }
 
-priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut out: Output) -> bool needs { LibMath, Entropy } {
+priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut out: Output) -> bool needs { LibMath, Entropy, WallClock } {
     let strict = h.strict
     let pc = start
     let steps: u64 = 0

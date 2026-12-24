@@ -1021,6 +1021,14 @@ if __name__ == '__main__':
         var_dump(strlen(random_bytes(length:256)),strlen($f(257)),strlen($f('513')));
         try { $f(-1); } catch (ValueError $e) { echo $e->getMessage(); }''')
     date_tests = root.parents[1] / 'ext/date/tests'
+    compare_source('current dates preserve zones and explicit epoch overrides', b'''<?php
+        $before = time();
+        $d = new DateTimeImmutable(timezone: new DateTimeZone('+05:45'));
+        $e = date_create('NOW');
+        $after = time();
+        var_dump($before <= $d->getTimestamp(), $e->getTimestamp() <= $after,
+                 $d->format('P'), strlen($d->format('u')), strtotime('now', -123),
+                 gmdate('U', 0), date('u'), gmdate('H:i:s', gmmktime(12, 34, 56)));''')
     for case in ['gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
                  'localtime_variation4', 'localtime_variation5', 'gh14383', 'gh7758',
                  'date_timestamp_get', 'timestamp-in-dst', 'bug70245', 'bug74652',
