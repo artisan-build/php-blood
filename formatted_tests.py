@@ -159,6 +159,8 @@ if __name__ == '__main__':
                            'ReflectionClass_toString_002', 'ReflectionClass_toString_003',
                            'ReflectionClass_toString_005', 'ReflectionClass_toString_006', 'ReflectionClass_toString_008',
                            'ReflectionObject___toString_basic1', 'ReflectionObject___toString_basic2',
+                           'ReflectionEnum_toString', 'ReflectionEnum_toString_unbacked',
+                           'ReflectionEnum_toString_backed_int', 'ReflectionEnum_toString_backed_string',
                            'ReflectionReference_errors',
                            'ReflectionGenerator_after_termination', 'ReflectionGenerator_getFunction',
                            'ReflectionGenerator_getTrace',

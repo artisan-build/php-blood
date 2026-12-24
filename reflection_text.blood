@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv fn describes_reflector(kind: str) -> bool {
-    kind == "ReflectionMethod" || kind == "ReflectionFunction" || kind == "ReflectionClass" || kind == "ReflectionObject" || kind == "ReflectionClassConstant" || kind == "ReflectionProperty"
+    kind == "ReflectionMethod" || kind == "ReflectionFunction" || kind == "ReflectionClass" || kind == "ReflectionObject" || kind == "ReflectionClassConstant" || kind == "ReflectionProperty" || kind == "ReflectionEnum" || case_reflector(kind)
 }
 
 priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Output) -> Value {
@@ -9,11 +9,11 @@ priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Ou
     if kind == "ReflectionParameter" { return parameter_metadata(mut h, code, id, "__tostring", mut out) }
     if !describes_reflector(kind) { out.unsupported = true; return .Null }
     let name = binary_text(detail(h, id, 0))
-    if kind == "ReflectionClass" || kind == "ReflectionObject" {
+    if kind == "ReflectionClass" || kind == "ReflectionObject" || kind == "ReflectionEnum" {
         let object = h.tables[id].reflected_object
         return .Binary(std.bytes.of_str(class_text(mut h, code, name, object, mut out)))
     }
-    if kind == "ReflectionClassConstant" {
+    if kind == "ReflectionClassConstant" || case_reflector(kind) {
         let owner = binary_text(detail(h, id, 1))
         for member in constant_members(h, code, owner) {
             if member.name == name { return .Binary(std.bytes.of_str(constant_text(mut h, code, member, mut out))) }
@@ -27,9 +27,11 @@ priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Ou
         return .Binary(std.bytes.of_str("Property [ <dynamic> public $$$name ]\n"))
     }
     let target = h.tables[id].reflected_scope
-    let text = if kind == "ReflectionMethod" && target < code.len() && code[target].words[0] == "class" {
-        let scope = code[target].words[1]
+    let text = if kind == "ReflectionMethod" {
         let owner = binary_text(detail(h, id, 1))
+        if enum_methods(code, owner).contains(name) { return .Binary(std.bytes.of_str(enum_method_text(owner, name, ""))) }
+        if target >= code.len() || code[target].words[0] != "class" { out.unsupported = true; return .Null }
+        let scope = code[target].words[1]
         for at in method_declarations(h, code, owner) {
             if std.text.eq_ignore_ascii_case(code[at].words[1], "$owner::$name") { target = at; break }
         }
@@ -129,18 +131,32 @@ priv fn constant_text(mut h: Heap, code: Vec<Instruction>, member: ReflectedCons
     let value = reflected_value(mut h, code, member, mut out)
     if !out.fatal.is_empty() || out.unsupported { return "" }
     let root = create(mut h, value.clone())
-    let hint = if w[5].is_empty() { type_name(value) } else { resolved_hint(code, member.owner, "", w[5]) }
+    let hint = if !w[5].is_empty() { resolved_hint(code, member.owner, "", w[5]) }
+        else if value is .Object(id) { h.tables[id].lineage[0].clone() } else { type_name(value) }
     let contents = if value is .Array(_) { "Array" } else if value is .Object(_) { "Object" } else { binary_text(convert(mut h, value, "string", mut out)) }
     release(mut h, root)
     let prefix = if (member.flags & 32) != 0 { "final " } else { "" }
     "Constant [ $prefix${w[4]} $hint ${member.name} ] { $contents }\n"
 }
 
+priv fn enum_method_text(owner: str, name: str, indent: str) -> str {
+    let prototype = if name == "cases" { "UnitEnum" } else { "BackedEnum" }
+    let origin = if owner == "UnitEnum" || owner == "BackedEnum" { "<internal:Core> abstract" }
+        else if owner == "PropertyHookType" { "<internal:Reflection, prototype $prototype>" }
+        else { "<internal, prototype $prototype>" }
+    let text = "${indent}Method [ $origin static public method $name ] {\n\n$indent  - Parameters ["
+    if name == "cases" { text.push("0] {\n") }
+    else { text.push("1] {\n$indent    Parameter #0 [ <required> string|int $$value ]\n") }
+    text.push("$indent  }\n$indent  - Return [ ${enum_return_type(name)} ]\n$indent}\n")
+    text
+}
+
 priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64, mut out: Output) -> str {
     let at = class_at(code, owner)
-    if at == code.len() || code[at].words[3] == "enum" { out.unsupported = true; return "" }
+    if at == code.len() { out.unsupported = true; return "" }
     let header = code[at].words
     let kind = header[3]
+    let backing = if kind == "enum" { code[at+1].words[2].clone() } else { "" }
     let properties = property_members(h, code, owner)
     let cache: Vec<InterfaceList> = []
     let interfaces = interface_order(h, code, owner, mut cache)
@@ -152,6 +168,7 @@ priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64,
     }
     let marker = if iterator { "<iterateable> " } else { "" }
     let text = match kind {
+        "enum" => if object == 0 { "Enum [ <user> enum " } else { "Object of class [ <user> enum " },
         "interface" => "Interface [ <user> ${marker}interface ", "trait" => "Trait [ <user> ${marker}trait ",
         _ => {
             let prefix = if object == 0 { "Class [ <user> $marker" } else { "Object of class [ <user> $marker" }
@@ -162,6 +179,7 @@ priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64,
         },
     }
     text.push(owner)
+    if !backing.is_empty() { text.push(": $backing") }
     if !header[2].is_empty() { text.push(" extends ${header[2]}") }
     let separator = if kind == "interface" { " extends " } else { " implements " }
     for name in interfaces {
@@ -169,8 +187,28 @@ priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64,
     }
     text.push(" ] {\n  @@ ${h.filename} ${code[at].line}-${declaration_end_line(code, at)}\n")
     let constants = constant_members(h, code, owner)
-    text.push("\n  - Constants [${constants.len()}] {\n")
+    let count_constants = constants.len()
+    if kind == "enum" {
+        let active: Vec<str> = []
+        let cases = enum_cases(mut h, code, at, "", true, mut active, mut out)
+        if !out.fatal.is_empty() || out.unsupported { return "" }
+        if !cases.is_empty() {
+            count_constants -= cases.len()
+            text.push("\n  - Enum cases [${cases.len()}] {\n")
+            for id in cases {
+                text.push("    Case ${binary_text(detail(h, id, 0))}")
+                if !backing.is_empty() {
+                    let value = detail(h, id, 1)
+                    text.push(" = ${binary_text(convert(mut h, value, "string", mut out))}")
+                }
+                text.push("\n")
+            }
+            text.push("  }\n")
+        }
+    }
+    text.push("\n  - Constants [$count_constants] {\n")
     for member in constants {
+        if member.at < code.len() && code[member.at].words[6] == "case" { continue }
         text.push("    ${constant_text(mut h, code, member, mut out)}")
         if !out.fatal.is_empty() || out.unsupported { return "" }
     }
@@ -210,6 +248,13 @@ priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64,
             if !seen.is_empty() { body.push("\n") }
             seen.push(move lower)
             body.push(callable_text(mut h, code, method, owner, parts[1], "Method", true, mut out))
+        }
+        if shared && kind == "enum" {
+            for name in enum_methods(code, owner) {
+                if !seen.is_empty() { body.push("\n") }
+                seen.push(name.clone())
+                body.push(enum_method_text(owner, name, "    "))
+            }
         }
         text.push("\n  - $functions [${seen.len()}] {\n$body  }\n")
     }

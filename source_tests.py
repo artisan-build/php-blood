@@ -1181,6 +1181,11 @@ catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsStrin
         compare_source('ReflectionFunction '+case, *fixture_parts(reflection / ('ReflectionFunction_'+case+'.phpt')))
     compare_source('reflection traits003', *fixture_parts(reflection / 'traits003.phpt'))
     compare_source('reflection enum case', *fixture_parts(reflection / 'ReflectionClassConstant_isEnumCase.phpt'))
+    compare_source('enum descriptions list duplicate values before lookup validation', b'''<?php
+        enum Choice: int { case First = 2; case Second = 2; }
+        echo new ReflectionEnum(Choice::class);
+        echo new ReflectionMethod(Choice::class, 'from');
+        try { Choice::from(2); } catch (Error $e) { echo $e->getMessage(); }''')
     compare_source('callable descriptions and class boundaries', b'''<?php
         class ParentType {
             public function f(string $a = 'hi'): string { return $a; }
