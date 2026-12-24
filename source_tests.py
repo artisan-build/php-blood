@@ -13,6 +13,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 PHPT_EXPECT = '''
 get_resource_id constants/halt_compiler/halt02
 namespaces/ns_053 namespaces/ns_093
+magic_methods/bug30394 magic_methods/bug70223
 type_coercion/settype/settype_string_nan_with_error_handler2
 type_coercion/settype/settype_bool type_coercion/settype/settype_null type_coercion/type_casts/cast_to_bool
 type_declarations/mixed/validation/mixed_property_strict_success type_declarations/mixed/validation/mixed_property_weak_success
@@ -397,6 +398,7 @@ traits/trait_constant_002 traits/trait_exists_001 traits/trait_exists_003
 traits/get_declared_traits_004
 traits/gh16198_2 traits/methods_001 traits/methods_003
 magic_methods/bug24635 magic_methods/bug36006 magic_methods/bug36759 magic_methods/bug37707
+magic_methods/bug28444 magic_methods/bug31683 namespaces/ns_064
 magic_methods/bug52879 magic_methods/bug53826 magic_methods/bug61782 magic_methods/bug69025
 magic_methods/bug74862 magic_methods/bug74862_2 magic_methods/bug75420.3 magic_methods/bug75420.6
 magic_methods/bug75420.5 magic_methods/bug75420.9 magic_methods/bug75420.10
