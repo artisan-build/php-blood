@@ -7,6 +7,17 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    compare_source('exception arguments are captured early but shortened at display time', b'''<?php
+        function capture($value) { return new Exception(); }
+        $limit = 'zend.exception_string_param_max_len';
+        $hide = 'zend.exception_ignore_args';
+        $first = capture('abcdef');
+        var_dump(ini_set($limit, '02bytes'), ini_get($limit), ini_set($hide, 'yes'));
+        $second = capture('abcdef');
+        echo $first->getTraceAsString();
+        ini_restore($limit);
+        ini_restore($hide);
+        echo $first->getTraceAsString(), $second->getTraceAsString();''')
     compare_source('failed catch binding crosses finally without chaining the caught exception', b'''<?php
         class C { public int $v = 1; }
         $c = new C; $x =& $c->v;
