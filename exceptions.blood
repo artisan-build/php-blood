@@ -201,6 +201,8 @@ priv fn continue_message(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, 
     if pc == code.len() { pc } else { pc+1 }
 }
 
+priv struct ExceptionWrite { owner: str, inputs: Vec<Value>, fields: Vec<Value>, cursor: u64, slot: u64 }
+
 priv fn exception_constructor(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let error = inherits(h.tables[id], "ErrorException")
@@ -216,7 +218,7 @@ priv fn exception_constructor(mut h: Heap, code: Vec<Instruction>, pc: u64, id: 
     out.fatal = allocation_error(owner, "class")
     if out.fatal.is_empty() && args.len() > order.len() { out.fatal = "ArgumentCountError: $owner::__construct() expects at most ${order.len()} arguments, ${args.len()} given" }
     // PHP parses the whole call before changing a previously constructed object.
-    let fields: Vec<Value> = []
+    let fields: Vec<Value> = [.Null, .Null, .Null, .Null, .Null, .Null, .Null, .Int(1)]
     for j in 0..args.len() {
         if !out.fatal.is_empty() { break }
         let index = order[j]
@@ -240,21 +242,55 @@ priv fn exception_constructor(mut h: Heap, code: Vec<Instruction>, pc: u64, id: 
         }
         // String conversion changes the trace argument. Integer parsing does not.
         if string { args[j] = value.clone() }
-        fields.push(move value)
+        fields[index] = move value
     }
     if !out.fatal.is_empty() {
         let trace = trace_inputs(mut h, args)
         internal_exception(mut h, code, "__construct", owner, h.vars[variable(w[3])], trace, mut out)
         return pc
     }
-    if error && fields.len() < 3 { set_detail(mut h, id, 7, .Int(1)) }
-    for j in 0..fields.len() {
-        let index = order[j]
-        if fields[j] == Value.Null || (index == 2 && fields[j] == Value.Int(0)) { continue }
-        if index == 3 { set_detail(mut h, id, 4, .Int(0)) }
-        set_detail(mut h, id, index, fields[j].clone())
+    if fields[3] != Value.Null && fields[4] == Value.Null { fields[4] = .Int(0) }
+    let state = ExceptionWrite { owner, inputs: move args, fields: move fields, cursor: 0, slot: 0 }
+    write_exception(mut h, code, pc, move state, mut out)
+}
+
+// Both constructors commit message, code and previous before ErrorException
+// touches severity or location. A throwing setter leaves earlier writes intact.
+priv fn write_exception(mut h: Heap, code: Vec<Instruction>, pc: u64, move state: ExceptionWrite, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let creating = w[0] == "new"
+    let slot = if creating { w[1] } else { w[3] }
+    let .Object(id) = h.cells[h.vars[variable(slot)]].value else { assert false; return pc }
+    let order: Vec<u64> = [0,2,6,7,3,4]
+    let end: u64 = if creating || state.owner == "ErrorException" { 6 } else { 3 }
+    while state.cursor < end {
+        let index = order[state.cursor]
+        state.cursor += 1
+        let value = state.fields[index].clone()
+        if value == Value.Null || (index == 2 && value == Value.Int(0)) { continue }
+        // With hooks Zend switches to named writes. Exception's private
+        // previous is then invisible on a subclass of Error.
+        if index == 6 && state.owner == "Error" {
+            let hooked = for field in h.tables[id].fields {
+                if field.hooks.read != 0 || field.hooks.write != 0 { break true }
+            } else { false }
+            if hooked {
+                let .Some(place) = property_write(mut h, id, "previous", .Assign, mut out) else { return pc+1 }
+                let cell = create(mut h, move value)
+                bind(mut h, place, cell)
+                release(mut h, cell)
+                continue
+            }
+        }
+        let target = h.tables[id].fields[index].hooks.write
+        if target != 0 && !in_hook(h, id, index) {
+            state.slot = index
+            let called = h.tables[id].lineage[0].clone()
+            return hook_frame(mut h, code, pc, target, .Object(id), called, .ExceptionSetter(move state), [move value], mut out)
+        }
+        set_detail(mut h, id, index, move value)
     }
-    write_slot(mut h, w[2], .Null, mut out)
+    if !creating { write_slot(mut h, w[2], .Null, mut out) }
     pc+1
 }
 

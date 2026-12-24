@@ -7,6 +7,33 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('unrelated hook changes the previous slot only on Error', b'''<?php
+        class A extends Error {}
+        class B extends Error { public int $x { get => 1; } }
+        class C extends Exception { public int $x { get => 1; } }
+        foreach ([A::class, B::class, C::class] as $name) {
+            $prior = new Exception;
+            $e = new $name('message', 2, $prior);
+            var_dump($e->getPrevious() === $prior, isset($e->previous));
+        }''')
+    compare_source('location setters run before and during construction', b'''<?php
+        class E extends ErrorException {
+            protected string $file { set { debug_print_backtrace(); $this->file = $value; } }
+            protected int $line { set { debug_print_backtrace(); $this->line = $value; } }
+        }
+        $e = new E('bad', 1, 2, 'other');
+        var_dump($e->getFile(), $e->getLine());''')
+    compare_source('exception arguments are captured early but shortened at display time', b'''<?php
+        function capture($value) { return new Exception(); }
+        $limit = 'zend.exception_string_param_max_len';
+        $hide = 'zend.exception_ignore_args';
+        $first = capture('abcdef');
+        var_dump(ini_set($limit, '02bytes'), ini_get($limit), ini_set($hide, 'yes'));
+        $second = capture('abcdef');
+        echo $first->getTraceAsString();
+        ini_restore($limit);
+        ini_restore($hide);
+        echo $first->getTraceAsString(), $second->getTraceAsString();''')
     compare_source('failed catch binding crosses finally without chaining the caught exception', b'''<?php
         class C { public int $v = 1; }
         $c = new C; $x =& $c->v;

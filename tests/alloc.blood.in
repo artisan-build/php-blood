@@ -389,6 +389,17 @@ test "nested output buffers release captured bytes" {
     }
 }
 
+test "a failed exception setter releases the pending previous exception and keeps earlier writes" {
+    let code = compile_php("<?php class E extends Exception {protected $$code {set {if ($$value==2) throw new Error; $$this->code=$$value;}}} $$e=new E('old',1); try {$$e->__construct('5',2,new Exception);} catch(Error){echo $$e->getMessage();}")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "a suspended exception renderer releases its chain when conversion throws" {
     let code = compile_php("<?php class M {function __toString(){throw new Error('5');}} class E extends Exception {function __construct(){$$this->message=new M;}} try {echo new Exception('next',0,new E);} catch (Error $$e){echo $$e->getMessage();}")?
     provide { Allocator, LibMath, Entropy } {

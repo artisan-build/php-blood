@@ -59,11 +59,11 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,250 selected programs in three groups, including all 47 programs in `Zend/tests/nullsafe_operator` and all 35 in `Zend/tests/match`. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,266 selected programs in three groups, including all 47 programs in `Zend/tests/nullsafe_operator` and all 35 in `Zend/tests/match`. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 1,576 Zend programs, 338 standard extension tests (184 array, 114 string, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 52 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 116 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602). PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 1,558 [selected Zend programs](formatted_cases.txt), 111 standard extension tests, 20 SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`. Six additional SPL programs use the literal PHPT rules above.
+* [Formatted tests](formatted_tests.py) run 1,574 [selected Zend programs](formatted_cases.txt), 111 standard extension tests, 20 SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`. Six additional SPL programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Some patterns require the original script basename, such as `double-start.php`, or a filename ending in `.php` (`%s.php`). The runner writes that program into a temporary directory for PHP. Kin reads the same bytes on stdin with `--php --source-name /absolute/path/double-start.php`. This sets `__FILE__`, `__DIR__`, closure names and diagnostic locations without opening the path or rewriting output. Other cases still use stdin on both sides.
@@ -77,6 +77,8 @@ The runner checks `precision`, `serialize_precision`, `zend.assertions`, `assert
 For `INI` sections with `error_reporting`, the PHPT runner parses one decimal mask up to 32767 with every fatal category enabled. It passes that number to both engines before compilation, never the raw setting. For example, `--php --error-reporting 8191` hides deprecations but still lets `error_get_last()` see them. The default remains `-1`.
 
 The runner also accepts `zend.exception_string_param_max_len` (0 to 1,000,000 bytes) and `zend.exception_ignore_args` (0, 1, On or Off). Kin reads `--trace-limit N` and `--ignore-args` in that order after the optional mask. A zero limit prints a nonempty string as `'...'` in traces, but an unmatched string becomes `of type string`. Ignoring arguments removes the `args` key from exception frames and hides even scalar match values. Explicit `debug_backtrace()` calls still follow their own options.
+
+For these two trace settings only, PHP programs can call `ini_get`, `ini_set`, `ini_alter` and `ini_restore`. PHP decides whether to keep arguments when it creates an exception. It applies the string limit later, when printing the trace. Changing the limit can reveal more of an earlier argument, but cannot recover one the exception never stored.
 
 `EXTENSIONS` requires one lowercase module name per line, already loaded in the PHP CLI. The runner excludes Core and disabled OPcache and never loads modules from the fixture. This admits 204 more files for review, including 189 URI tests and nine Zend tests. It says nothing about Kin's extension support.
 
@@ -490,6 +492,8 @@ The [expression parser](expressions.blood) accepts simple literals, nested array
 [Labels](labels.blood) belong to the current function or script. A `goto` can enter a `catch` without binding its exception variable. The associated `finally` still runs. Jumps cannot enter a loop or switch, or cross a `finally` boundary directly.
 
 [Exceptions](exceptions.blood) support `throw` expressions, nested `try`, multiple catches, `catch (A|B)` without a variable, and `finally` across returns and loop exits. Kin distinguishes `Exception` from `Error`, catches both via `Throwable`, and preserves the original location and formatted trace across rethrows.
+
+Exception constructors run property setters in PHP order. If a `code` setter throws, the new message remains but the previous exception, severity and location have not changed yet. A separate PHP 8.5.7 quirk affects `Error` subclasses with property hooks: passing a previous exception can create a public `previous` property while `getPrevious()` still returns null.
 
 Uncaught exceptions run an overridden `__toString()` before PHP reads the final location. With an empty filename and line −1, `ErrorException` shows `:-1` above the trace and `Unknown on line 4294967295` below it. The last line uses an unsigned 32-bit number. Lazy message objects and custom property hooks on exception fields remain incomplete.
 
