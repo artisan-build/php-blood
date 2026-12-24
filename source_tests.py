@@ -12,6 +12,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
 throw/001 throw/002 throw/exit_in_finally throw/leaks
+error_reporting/bug81652
 attributes/001_placement attributes/003_ast_nodes attributes/009_doctrine_annotations_example
 attributes/028_grouped attributes/029_reflect_internal_symbols attributes/gh8421
 attributes/override/001 attributes/override/018 attributes/override/gh12189
@@ -959,8 +960,18 @@ if __name__ == '__main__':
         }''')
     output = root.parents[1] / 'tests/output'
     random_tests = root.parents[1] / 'ext/random/tests/01_functions'
-    for case in ['random_bytes', 'random_bytes_error']:
+    for case in ['random_bytes', 'random_bytes_error', 'random_int', 'random_int_error']:
         compare_source('random '+case, *fixture_parts(random_tests / (case+'.phpt')))
+    compare_source('random integer intervals at signed boundaries', b'''<?php
+        $f = random_int(...);
+        foreach ([[PHP_INT_MIN, PHP_INT_MIN+4], [PHP_INT_MAX-6, PHP_INT_MAX], [-1, 1],
+                  [PHP_INT_MIN, 0], [PHP_INT_MIN, PHP_INT_MAX]] as [$lo, $hi]) {
+            for ($i=0; $i<32; $i++) {
+                $v = $f($lo, $hi);
+                if (!is_int($v) || $v < $lo || $v > $hi) echo 'out of range';
+            }
+        }
+        var_dump(random_int(max: PHP_INT_MIN, min: PHP_INT_MIN), $f('42', 42));''')
     compare_source('random bytes cross the OS request boundary through both call paths', b'''<?php
         $f=random_bytes(...);
         var_dump(strlen(random_bytes(length:256)),strlen($f(257)),strlen($f('513')));

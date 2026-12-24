@@ -18,7 +18,7 @@ priv fn class_probe(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
-    if op == "random_bytes" { return true }
+    if op == "random_bytes" || op == "random_int" { return true }
     if op == "header" || op == "header_remove" || op == "http_response_code" { return true }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return true }
     if op == "php_sapi_name" || op == "ini_parse_quantity" { return true }
@@ -73,6 +73,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "dirname" { return ["path", "levels"] }
     if op == "pathinfo" { return ["path", "flags"] }
     if op == "random_bytes" { return ["length"] }
+    if op == "random_int" { return ["min", "max"] }
     if op == "header" { return ["header", "replace", "response_code"] }
     if op == "header_remove" { return ["name"] }
     if op == "http_response_code" { return ["response_code"] }
@@ -239,8 +240,8 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
         let state = start_serialization(h, code, inputs[0], mut out)
         return serialize_call(mut h, code, pc, dst, inputs[0], move state, 0, mut out)
     }
-    if op == "random_bytes" || math_builtin(op) {
-        let value = if op == "random_bytes" { random_bytes(mut h, inputs, mut out) } else { math_call(mut h, op, inputs, mut out) }
+    if op == "random_bytes" || op == "random_int" || math_builtin(op) {
+        let value = if math_builtin(op) { math_call(mut h, op, inputs, mut out) } else { random_call(mut h, op, inputs, mut out) }
         if out.fatal.is_empty() { write_slot(mut h, dst, move value, mut out) }
         else { window_error(mut h, code, op, inputs, mut out) }
         return pc+1
