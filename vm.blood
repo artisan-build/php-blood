@@ -1014,6 +1014,10 @@ priv fn declare_class(mut h: Heap, mut code: Vec<Instruction>, guard: u64, mut o
 priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> bool needs { LibMath, Entropy } {
     // PHP emits compile-time diagnostics even in branches that never run.
     let guards: Vec<u64> = []
+    // Escape diagnostics precede compilation, even inside a deprecated interpolation.
+    for ins in code {
+        if ins.words[0] == "lex_warning" { out.line = ins.line; diagnose(mut out, ins.words[1].clone()) }
+    }
     for index in 0..code.len() {
         let ins = code[index]
         if ins.words[0] == "halt_offset" {
@@ -1284,7 +1288,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         else if op == "is_callable" { next = inspect_callable(mut h, code, pc, mut out) }
         else if op == "jump" { next = transfer(mut h, code, .Jump(ins.target), "", mut out) }
         else if op == "destination" { enter_label(mut h, code, pc, out.suppression) }
-        else if op == "switch" || op == "halt_offset" || op == "compile_warning" || op == "discard" || op == "nodiscard" || op == "deprecated" {}
+        else if op == "switch" || op == "halt_offset" || op == "lex_warning" || op == "compile_warning" || op == "discard" || op == "nodiscard" || op == "deprecated" {}
         else if op == "try" { push_region(mut h, code, pc, out.suppression) }
         else if op == "symbol" { symbol_op(mut h, ins.words, ins.target, mut out) }
         else if op == "get_object_vars" || op == "get_mangled_object_vars" || op == "export_fields" { next = object_vars(mut h, code, pc, mut out) }

@@ -9,7 +9,7 @@ priv fn after_newline(s: str, i: u64) -> u64 {
 
 // Locate the end before stripping anything: its indentation determines the
 // prefix to remove, even on lines that start with an interpolated variable.
-priv fn document_tokens(s: str, start: u64, first: u64, mut tokens: Vec<Token>, mut errors: Vec<Instruction>) -> StringEnd fails { std.Malformed } {
+priv fn document_tokens(s: str, start: u64, first: u64, nesting: u64, mut tokens: Vec<Token>, mut errors: Vec<Instruction>) -> StringEnd fails { std.Malformed } {
     let i = start
     while i < s.len() && horizontal(s.byte(i)) { i += 1 }
     if i == s.len() { fail std.Malformed { at: first } }
@@ -28,6 +28,7 @@ priv fn document_tokens(s: str, start: u64, first: u64, mut tokens: Vec<Token>, 
     let body = i
     let line = first+1
     let marker = i
+    let scanned: Vec<Embedded> = []
     loop {
         marker = i
         while i < s.len() && horizontal(s.byte(i)) { i += 1 }
@@ -35,7 +36,17 @@ priv fn document_tokens(s: str, start: u64, first: u64, mut tokens: Vec<Token>, 
             let after = i+name.len()
             if after == s.len() || !identifier_byte(s.byte(after)) { break }
         }
-        while i < s.len() && s.byte(i) != '\n' && s.byte(i) != '\r' { i += 1 }
+        // An inner document may reuse this exact label. Scan its expression
+        // once and keep its tokens so nested documents do not re-lex recursively.
+        while i < s.len() && s.byte(i) != '\n' && s.byte(i) != '\r' {
+            if quote != 39 && s.byte(i) == '\\' && i+1 < s.len() && s.byte(i+1) != '\n' && s.byte(i+1) != '\r' { i += 2 }
+            else if quote != 39 && embedded_at(s, i) {
+                let part = embedded_tokens(s, i, line, nesting)?
+                i = part.end.pos
+                line = part.end.line
+                scanned.push(move part)
+            } else { i += 1 }
+        }
         if i == s.len() {
             let interpolated = false
             let j = body
@@ -61,6 +72,7 @@ priv fn document_tokens(s: str, start: u64, first: u64, mut tokens: Vec<Token>, 
         }
     }
     let text = ""
+    let index: u64 = 0
     i = body
     line = first+1
     while i < marker {
@@ -79,7 +91,13 @@ priv fn document_tokens(s: str, start: u64, first: u64, mut tokens: Vec<Token>, 
             return end
         }
         let content = i
-        while i < marker && s.byte(i) != '\n' && s.byte(i) != '\r' { i += 1 }
+        while i < marker && s.byte(i) != '\n' && s.byte(i) != '\r' {
+            if index < scanned.len() && scanned[index].start == i {
+                i = scanned[index].end.pos
+                line = scanned[index].end.line
+                index += 1
+            } else { i += 1 }
+        }
         let next = after_newline(s, i)
         let stop = if next == marker { i } else { next }
         text.push(s[content..stop])
@@ -90,7 +108,7 @@ priv fn document_tokens(s: str, start: u64, first: u64, mut tokens: Vec<Token>, 
         let raw = text.replace("\\", "\\\\")
         tokens.push(Token { text: "'$raw'", line: first })
     } else {
-        let _ = quoted_tokens(text, 0, 0, first+1, mut tokens)?
+        let _ = quoted_tokens(text, 0, 0, first+1, nesting, scanned, mut tokens)?
     }
     end
 }
