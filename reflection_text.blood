@@ -67,6 +67,16 @@ priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Ou
         return .Binary(std.bytes.of_str("Property [ <dynamic> public $$$name ]\n"))
     }
     let target = h.tables[id].reflected_scope
+    if target == code.len() && (kind == "ReflectionFunction" || h.tables[id].invoke_snapshot) {
+        let snapshot = h.tables[id].invoke_snapshot
+        let w = native_signature(if snapshot { h.tables[id].attribute_scope.clone() } else { name.clone() })
+        if w.is_empty() { out.unsupported = true; return .Null }
+        let label = if h.tables[id].reflected_object == 0 { "Function" } else { "Closure" }
+        let text = if snapshot { "Method [ <internal> public method __invoke ] {\n" }
+            else { "$label [ <internal:${function_extension(name)}> function $name ] {\n" }
+        text.push(signature_text(mut h, code, "", w, "", false, mut out))
+        return .Binary(std.bytes.of_str(text))
+    }
     let text = if kind == "ReflectionMethod" {
         let owner = binary_text(detail(h, id, 1))
         if enum_methods(code, owner).contains(name) { return .Binary(std.bytes.of_str(enum_method_text(owner, name, ""))) }

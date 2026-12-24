@@ -382,6 +382,7 @@ priv fn resolve_callable(h: Heap, code: Vec<Instruction>, input: Value, mut out:
         let b = binding(callback_at(h, code, name))
         if b.target == code.len() {
             let lower = std.text.ascii_lower_str(name)
+            if lower == "iterator_count" || lower == "iterator_to_array" { b.builtin = lower.clone(); return b }
             if scope_builtin(lower) || lower == "clone" || lower == "debug_backtrace" || lower == "debug_print_backtrace" { b.builtin = lower.clone(); return b }
             if window_builtin(lower) || array_reader(lower) || array_mutator(lower) || array_lookup(lower) || type_predicate(lower) || lower == "strlen" || lower == "strtoupper" || lower == "strtolower" || counting(lower) || lower == "call_user_func" || lower == "chr" || lower == "ord" || lower == "bin2hex" || lower == "var_dump" || lower == "str_increment" || lower == "str_decrement" { b.builtin = lower.clone() }
             else if lower == "exit" || lower == "die" { b.builtin = "exit" }
@@ -896,6 +897,9 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         return pc+1
     }
     if counting(b.builtin) { return count_call(mut h, code, pc, b.builtin, offset, mut out) }
+    if b.builtin == "iterator_count" || b.builtin == "iterator_to_array" {
+        return consume_values(mut h, code, pc, b.builtin, w[2], offset, pc+1, mut out)
+    }
     if window_builtin(b.builtin) {
         return window_call(mut h, code, pc, b.builtin, offset, w[2], mut out)
     }

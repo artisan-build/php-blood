@@ -59,14 +59,14 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,768 selected programs in three groups.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,769 selected programs in three groups.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 in `Zend/tests/varSyntax` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 1,698 Zend programs against literal `--EXPECT--` bytes.
   They also check 344 standard extension tests (184 array, 114 string, six path, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 52 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 202 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 1,868 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 1,869 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 117 standard extension tests, 20 SPL tests and five core output tests. Six additional SPL programs and two standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
@@ -297,7 +297,7 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-Kin checks 199 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
+Kin checks 222 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
 
 `ReflectionParameter` prints a constant default by name, even if the constant is undefined. A parameter declared `iterable` prints as `Traversable|array` in this description, although casting its `ReflectionNamedType` to a string gives `iterable`. Kin handles literal arrays and scalar defaults here. Deferred arrays containing constants and object initializers remain unsupported.
 
@@ -332,6 +332,8 @@ PHP discards defaults before the last required parameter, even for [named calls]
 `getDeclaringFunction()` returns a `ReflectionMethod` for a closure with class scope, even if the class does not list that method. On a first-class callable for a private method, this reflector reports both public and private visibility. The original method stays private.
 
 `new ReflectionMethod($f, '__invoke')` keeps the signature of a user closure without keeping `$f` alive. PHP reports an internal method. An optional parameter loses access to its default. `invokeArgs($g, ['x' => 3])` can use `$f`'s parameter name to run `$g`'s body. Kin handles fixed names here; variadic forwarding between different signatures is incomplete.
+
+Native closures can keep their defaults. Reflecting `iterator_to_array(...)` through `__invoke` still exposes `true` for `$preserve_keys`. Kin supports selected [native signatures](reflection_functions.blood). The two iterator consumers accept arrays through a closure. Traversable objects still require a direct call or a direct pipe stage.
 
 `getDefaultValueConstantName()` reports the name before lookup. In namespace `Demo`, the default `PHP_INT_MAX` reports `Demo\PHP_INT_MAX` even if PHP uses the global value. Asking for the name of a missing constant also succeeds.
 

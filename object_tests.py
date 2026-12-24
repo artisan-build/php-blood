@@ -1356,6 +1356,13 @@ if __name__ == '__main__':
         foreach(['Error','ReflectionException','InvalidArgumentException'] as $name)
             var_dump((new ReflectionClass($name))->getExtension());
         enum E{case A;}var_dump((new ReflectionFunction(E::cases(...)))->getExtensionName());''')
+    compare_source('native invoke snapshots keep defaults after the closure dies', b'''<?php
+        $f = (new ReflectionFunction('iterator_to_array'))->getClosure();
+        var_dump($f(['key'=>42], false));
+        $m = new ReflectionMethod($f, '__invoke'); unset($f);
+        $p = $m->getParameters()[1]; unset($m);
+        var_dump($p->isDefaultValueAvailable(), $p->getDefaultValue());
+        echo $p->getDeclaringFunction();''')
     compare_source('generator reflection distinguishes the suspended caller from the executing child', b'''<?php
         class A{function stream($x){yield from child($x);}}
         function child($x){$x++;yield $x;}

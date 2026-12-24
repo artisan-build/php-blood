@@ -1,5 +1,34 @@
 namespace php_blood
 
+// A native closure has no user instruction to point to. Keep its canonical
+// name so an __invoke snapshot can recover the signature after it dies.
+priv fn native_signature(name: str) -> Vec<str> {
+    match name {
+        "iterator_to_array" => ["internal_function", name.clone(), "copy", "array", "$$iterator", "", "Traversable|array", "$$preserve_keys", "t", "bool"],
+        "iterator_count" => ["internal_function", name.clone(), "copy", "int", "$$iterator", "", "Traversable|array"],
+        "strlen" => ["internal_function", name.clone(), "copy", "int", "$$string", "", "string"],
+        "strtolower" | "strtoupper" | "bin2hex" => ["internal_function", name.clone(), "copy", "string", "$$string", "", "string"],
+        "ord" => ["internal_function", name.clone(), "copy", "int", "$$character", "", "string"],
+        "chr" => ["internal_function", name.clone(), "copy", "string", "$$codepoint", "", "int"],
+        "array_values" => ["internal_function", name.clone(), "copy", "array", "$$array", "", "array"],
+        "time" => ["internal_function", name.clone(), "copy", "int"],
+        _ => if type_predicate(name) { ["internal_function", name.clone(), "copy", "bool", "$$value", "", "mixed"] } else { [] },
+    }
+}
+
+priv fn native_metadata(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, cell: u64, snapshot: bool, method: str, mut out: Output) -> Value {
+    match method {
+        "getparameters" => reflected_parameters(mut h, w, code.len(), cell, snapshot),
+        "getnumberofparameters" => .Int(((w.len()-4)/3).to_i64()),
+        "getnumberofrequiredparameters" => .Int(required_parameters(w).to_i64()),
+        "hasreturntype" => .Bool(true), "getreturntype" => type_reflector(mut h, code, "", w[3]),
+        "gettentativereturntype" => .Null,
+        "getextensionname" | "getextension" => extension_result(mut h, method, if snapshot { "" } else { function_extension(w[1]) }),
+        "returnsreference" | "isvariadic" | "hastentativereturntype" => .Bool(false),
+        _ => .Undefined,
+    }
+}
+
 priv fn declaration_end_line(code: Vec<Instruction>, target: u64) -> u64 {
     let end = code[target].target
     while end > target+1 {
@@ -83,6 +112,13 @@ priv fn function_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: 
         if h.tables[obj].closure is .Some(saved) { b = saved.clone() }
     } else if b.target == code.len() { b.builtin = name.clone() }
     let target = b.target
+    if target == code.len() {
+        let w = native_signature(b.builtin)
+        if !w.is_empty() {
+            let value = native_metadata(mut h, code, w, cell, false, method, mut out)
+            if value != Value.Undefined { return value }
+        }
+    }
     if b.magic is .Some(_) {
         match method {
             "getparameters" => return reflected_parameters(mut h, trampoline_signature(b.opaque_magic), target, cell, false),

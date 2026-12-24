@@ -42,7 +42,7 @@ priv fn reflected_parameters(mut h: Heap, w: Vec<str>, target: u64, closure: u64
         if value is .Object(id) {
             h.tables[id].reflected_scope = target
             h.tables[id].invoke_snapshot = snapshot
-            if w[0] == "internal_method" { h.tables[id].attribute_scope = w[1].clone() }
+            if w[0] == "internal_method" || w[0] == "internal_function" { h.tables[id].attribute_scope = w[1].clone() }
             share_reflected_closure(mut h, id, closure)
         }
         let cell = create(mut h, move value)
@@ -56,7 +56,10 @@ priv fn parameter_target(mut h: Heap, code: Vec<Instruction>, input: Value, mut 
         let raw = binary_text(input)
         let target = callback_at(h, code, raw)
         if target == code.len() {
-            if !function_extension(std.text.ascii_lower_str(raw)).is_empty() { out.unsupported = true }
+            if !function_extension(std.text.ascii_lower_str(raw)).is_empty() {
+                internal = native_signature(std.text.ascii_lower_str(raw))
+                if internal.is_empty() { out.unsupported = true }
+            }
             else { out.fatal = "ReflectionException: Function $raw() does not exist" }
         }
         return target
@@ -65,7 +68,10 @@ priv fn parameter_target(mut h: Heap, code: Vec<Instruction>, input: Value, mut 
     let key = "__invoke"
     if input is .Object(obj) {
         if h.tables[obj].closure is .Some(b) {
-            if b.target == code.len() { out.unsupported = true }
+            if b.target == code.len() {
+                internal = native_signature(b.builtin)
+                if internal.is_empty() { out.unsupported = true }
+            }
             return b.target
         }
         raw = h.tables[obj].lineage[0].clone()
@@ -82,7 +88,11 @@ priv fn parameter_target(mut h: Heap, code: Vec<Instruction>, input: Value, mut 
         key = binary_text(method)
         if receiver is .Object(obj) {
             if std.text.eq_ignore_ascii_case(key, "__invoke") && h.tables[obj].closure is .Some(b) {
-                if b.target >= code.len() || b.magic is .Some(_) { out.unsupported = true; return code.len() }
+                if b.magic is .Some(_) { out.unsupported = true; return code.len() }
+                if b.target == code.len() {
+                    internal = native_signature(b.builtin)
+                    if internal.is_empty() { out.unsupported = true }
+                }
                 snapshot = true
                 return b.target
             }
@@ -277,11 +287,12 @@ priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
     let target = h.tables[id].reflected_scope
     let closure = h.tables[id].reflected_object
     let snapshot = h.tables[id].invoke_snapshot
-    let w = if target == code.len() && closure == 0 {
+    let w = if target == code.len() {
         let parts = h.tables[id].attribute_scope.split("::")
-        if parts.len() != 2 { out.unsupported = true; return .Null }
-        date_signature(h, code, parts[0], parts[1])
+        if parts.len() == 2 { date_signature(h, code, parts[0], parts[1]) }
+        else { native_signature(h.tables[id].attribute_scope) }
     } else { parameter_header(h, code, target, h.cells[closure].value) }
+    if w.is_empty() { out.unsupported = true; return .Null }
     let name = binary_text(detail(h, id, 0))
     let index = parameter_offset(w, name)
     let fallback = w[5+index*3]
@@ -328,14 +339,15 @@ priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
             let value = reflector(mut h, kind, .Binary(std.bytes.of_str(label)), owner)
             if value is .Object(obj) {
                 h.tables[obj].invoke_snapshot = snapshot
+                if w[0] == "internal_function" { h.tables[obj].attribute_scope = w[1].clone() }
                 h.tables[obj].reflected_scope = if method_scope && !snapshot { class_at(code, owner) } else { target }
                 share_reflected_closure(mut h, obj, closure)
             }
             value
         },
-        "isdefaultvalueavailable" => .Bool(!snapshot && optional && fallback != "..."),
+        "isdefaultvalueavailable" => .Bool((!snapshot || target == code.len()) && optional && fallback != "..."),
         "getdefaultvalue" | "isdefaultvalueconstant" | "getdefaultvalueconstantname" => {
-            if snapshot || !optional || fallback == "..." {
+            if (snapshot && target < code.len()) || !optional || fallback == "..." {
                 out.fatal = "ReflectionException: Internal error: Failed to retrieve the default value"
                 return .Null
             }
