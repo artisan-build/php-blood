@@ -25,7 +25,7 @@ priv fn window_builtin(op: str) -> bool {
     if op == "header" || op == "header_remove" || op == "http_response_code" { return true }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return true }
     if op == "php_sapi_name" || op == "ini_parse_quantity" { return true }
-    if op == "fopen" || stream_builtin(op) { return true }
+    if op == "get_resources" || op == "fopen" || stream_builtin(op) { return true }
     if autoload_builtin(op) { return true }
     if calendar_builtin(op) { return true }
     if op == "json_encode" || op == "json_decode" || op == "json_validate" || op == "json_last_error" || op == "json_last_error_msg" { return true }
@@ -41,9 +41,9 @@ priv fn window_required(op: str) -> u64 {
     if inventory_builtin(op) { return if op == "get_extension_funcs" || op == "extension_loaded" { 1 } else { 0 } }
     if path_builtin(op) { return 1 }
     if op == "header" || op == "random_bytes" { return 1 }
-    if op == "header_remove" || op == "http_response_code" { return 0 }
+    if op == "get_resources" || op == "header_remove" || op == "http_response_code" { return 0 }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return 0 }
-    if stream_builtin(op) { return if op == "fread" || op == "fseek" { 2 } else { 1 } }
+    if stream_builtin(op) { return if op == "fread" || op == "fseek" || op == "fwrite" || op == "fputs" || op == "ftruncate" { 2 } else { 1 } }
     if op == "spl_autoload_register" || op == "spl_autoload_functions" { return 0 }
     if op == "spl_autoload_unregister" || op == "spl_autoload_call" { return 1 }
     if op == "date_create_from_format" || op == "date_create_immutable_from_format" { return 2 }
@@ -146,6 +146,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "var_export" | "print_r" => ["value", "return"],
         "str_replace" | "str_ireplace" => ["search", "replace", "subject", "count"],
         "intval" => ["value", "base"],
+        "get_resources" => ["type"],
         "get_resource_id" | "get_resource_type" => ["resource"],
         "unserialize" => ["data", "options"],
         "serialize" | "get_debug_type" | "boolval" | "floatval" | "doubleval" | "strval" => ["value"],
@@ -156,8 +157,10 @@ priv fn window_labels(op: str) -> Vec<str> {
         "file_get_contents" => ["filename", "use_include_path", "context", "offset", "length"],
         "file" => ["filename", "flags", "context"],
         "fopen" => ["filename", "mode", "use_include_path", "context"],
-        "fread" => ["stream", "length"],
-        "ftell" | "feof" | "rewind" | "fclose" => ["stream"],
+        "fread" | "fgets" => ["stream", "length"],
+        "fwrite" | "fputs" => ["stream", "data", "length"],
+        "ftruncate" => ["stream", "size"],
+        "ftell" | "feof" | "rewind" | "fclose" | "fflush" | "fgetc" => ["stream"],
         "fseek" => ["stream", "offset", "whence"],
         "stream_get_contents" => ["stream", "length", "offset"],
         "base64_decode" => ["string", "strict"],
@@ -533,7 +536,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             }
             continue
         }
-        if label == "stream" && raw is .Stream(id) && stream_closed(h, id) {
+        if label == "stream" && raw is .Stream(id) && (id == 4 || stream_closed(h, id)) {
             out.fatal = "TypeError: $op(): Argument $parameter must be an open stream resource"
             return .Null
         }
@@ -586,12 +589,12 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "insertion_cost" | "replacement_cost" | "deletion_cost" => "int",
             "character" | "filename" | "timezoneId" | "shorthand" => "string", "context" => "?resource",
             "table" => "int", "encoding" => if op == "get_html_translation_table" { "string" } else { "?string" },
-            "resource" | "stream" => "resource",
+            "resource" | "stream" => "resource", "type" => "?string",
             "response_code" => "int", "header" | "constant_name" => "string",
             "extension" => "string",
             "name" => if op == "header_remove" { "?string" } else { "string" },
             "version1" | "version2" => "string", "operator" => "?string",
-            "data" => "string", "options" => "array",
+            "data" => "string", "options" => "array", "size" => "int",
             "num1" | "num2" => if op == "intdiv" { "int" } else { "float" }, "base" => "int",
             "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" => "string", "filter_value" | "value" => "mixed", "offset" | "limit" => "int",
             "string1" | "string2" | "pad_string" | "separators" => "string", "pad_type" | "flags" | "depth" => "int",
@@ -662,8 +665,9 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "http_build_query" { return build_query(h, args, mut out) }
     if op == "parse_url" { return parse_url(mut h, args, mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }
+    if op == "get_resources" { return resource_list(mut h, args, mut out) }
     if op == "file_get_contents" || op == "fopen" || op == "file" { return inline_data(mut h, op, args, mut out) }
-    if stream_builtin(op) { return read_stream(mut h, op, args, mut out) }
+    if stream_builtin(op) { return stream_operation(mut h, op, args, mut out) }
     if op == "define" { return register_constant(mut h, binary_text(args[0]), args[1], false, [], mut out) }
     if op == "constant" || op == "defined" { return .Null }
     if op == "ini_parse_quantity" && args[0] is .Binary(bytes) {
