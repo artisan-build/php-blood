@@ -262,7 +262,7 @@ type_declarations/typed_properties_044 type_declarations/typed_properties_062 ty
 type_declarations/typed_properties_075 type_declarations/typed_properties_078
 in-de-crement/decrement_001_64bit in-de-crement/increment_001_64bit
 array_unpack/already_occupied array_unpack/basic array_unpack/classes array_unpack/non_integer_keys array_unpack/string_keys
-generators/bug71980 generators/bug74606 generators/bug75396 generators/get_return_errors
+generators/bug66041 generators/bug71980 generators/bug74606 generators/bug75396 generators/get_return_errors
 generators/aborted_yield_during_nested_fcalls generators/aborted_yield_during_new generators/aborted_yield_during_switch
 generators/auto_incrementing_keys generators/bug68775 generators/bug69989_1 generators/bug72373 generators/bug72523
 generators/bug74157 generators/bug74840 generators/bug76946 generators/clone generators/dynamic_call generators/dynamic_properties
@@ -1196,7 +1196,23 @@ for ($i = 0; $i < 2; ++$i) {
     try { class_exists('Absent', 1); } catch (Exception $e) { echo $e->getMessage(); }
 }
 ''')
-    for case in ['ArrayObject/array_014', 'iterator_count_array', 'iterator_to_array_array',
+    for case in ['SplFixedArray_change_size_during_iteration', 'SplFixedArray_offsetExists_less_than_zero',
+                 'SplFixedArray_setsize_grow', 'fixedarray_014']:
+        path = spl / (case + '.phpt')
+        parts = read_fixture(path)
+        result = check_fixture(path, parts) if parts else 'excluded'
+        if result != 'pass':
+            raise SystemExit(f'SPL/{case}: {result}')
+        print('PASS SPL', case)
+    for case in ['SplFixedArray__construct_param_array', 'SplFixedArray__construct_param_string',
+                 'SplFixedArray_construct_param_SplFixedArray', 'SplFixedArray_fromarray_indexes',
+                 'SplFixedArray_fromarray_non_indexes', 'SplFixedArray_fromarray_param_multiarray',
+                 'SplFixedArray_immediate_gc', 'SplFixedArray_nested_foreach', 'SplFixedArray_offsetUnset_string',
+                 'SplFixedArray_setSize_destruct', 'SplFixedArray_setSize_filled_to_smaller',
+                 'SplFixedArray_setSize_reduce', 'SplFixedArray_setsize_001', 'SplFixedArray_setsize_shrink',
+                 'SplFixedArray_toArray_empty', 'fixedarray_001', 'fixedarray_004', 'fixedarray_010',
+                 'fixedarray_012', 'fixedarray_013', 'splfixedarray_json_encode',
+                 'ArrayObject/array_014', 'iterator_count_array', 'iterator_to_array_array',
                  'spl_autoload_called_scope', 'spl_autoload_throw_with_spl_autoloader_call_as_autoloader',
                  'class_uses_basic', 'class_uses_basic2', 'class_implements_basic', 'class_implements_basic2',
                  'ArrayObject/array_004', 'ArrayObject/array_008', 'ArrayObject/ArrayObject_illegal_offset',

@@ -1,0 +1,136 @@
+namespace php_blood
+
+// Every index has a cell, including after unset. Only resizing removes cells.
+priv fn fixed_index(h: Heap, src: u64, op: str, raw: Value, mut out: Output) -> Option<u64> {
+    let key = if raw == Value.Null { Value.Null } else { offset_key(raw.clone(), mut out) }
+    let .Int(index) = key else {
+        out.fatal = "TypeError: Cannot access offset of type ${given_type(h, raw)} on SplFixedArray"
+        return .None
+    }
+    if index < 0 || index.to_u64() >= h.tables[src].entries.len() {
+        if op != "isset" && op != "offsetexists" { out.fatal = "OutOfBoundsException: Index invalid or out of range" }
+        return .None
+    }
+    .Some(index.to_u64())
+}
+
+priv fn fixed_offset(mut h: Heap, src: u64, op: str, raw: Value, move value: Value, mut out: Output) -> u64 {
+    let .Some(index) = fixed_index(h, src, op, raw, mut out) else { return 0 }
+    let cell = h.tables[src].entries[index].cell
+    if op == "copy" || op == "offsetset" { assign(mut h, cell, move value) }
+    else if op == "unset" || op == "offsetunset" { assign(mut h, cell, .Null) }
+    cell
+}
+
+priv fn resize_fixed(mut h: Heap, src: u64, label: str, arg: Value, mut out: Output) {
+    let size = if arg == Value.Null && !h.strict {
+        diagnose(mut out, "Deprecated: SplFixedArray::$label(): Passing null to parameter #1 ($$size) of type int is deprecated")
+        Value.Int(0)
+    } else { declared_value(mut h, arg, "int", h.strict, mut out) }
+    let .Int(n) = size else {
+        out.fatal = "TypeError: SplFixedArray::$label(): Argument #1 ($$size) must be of type int, ${given_type(h, arg)} given"
+        return
+    }
+    if n < 0 { out.fatal = "ValueError: SplFixedArray::$label(): Argument #1 ($$size) must be greater than or equal to 0"; return }
+    if label == "__construct" && !h.tables[src].entries.is_empty() { return }
+    if n > 65536 { out.unsupported = true; return }
+    while h.tables[src].entries.len() > n.to_u64() {
+        let entry = h.tables[src].entries.pop() catch { std.NotFound => { assert false; return } }
+        release(mut h, entry.cell)
+    }
+    while h.tables[src].entries.len() < n.to_u64() {
+        let cell = create(mut h, .Null)
+        append_dense(mut h, src, cell)
+    }
+    h.tables[src].next = n
+}
+
+priv fn fixed_factory(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) {
+    let w = code[pc].words
+    let argc = w.len()-4
+    if argc == 0 { out.fatal = "ArgumentCountError: SplFixedArray::fromArray() expects at least 1 argument, 0 given" }
+    else if argc > 2 { out.fatal = "ArgumentCountError: SplFixedArray::fromArray() expects at most 2 arguments, $argc given" }
+    else {
+        let input = read_value(h, w[4], mut out)
+        if input is .Array(src) {
+            let preserve = true
+            if argc == 2 {
+                let flag = read_value(h, w[5], mut out)
+                if flag == Value.Null && !h.strict {
+                    diagnose(mut out, "Deprecated: SplFixedArray::fromArray(): Passing null to parameter #2 ($$preserveKeys) of type bool is deprecated")
+                    preserve = false
+                } else if declared_value(mut h, flag, "bool", h.strict, mut out) is .Bool(b) { preserve = b }
+                else {
+                    out.fatal = "TypeError: SplFixedArray::fromArray(): Argument #2 ($$preserveKeys) must be of type bool, ${given_type(h, flag)} given"
+                    builtin_error(mut h, code, pc, "SplFixedArray::fromArray", 4, mut out)
+                    return
+                }
+            }
+            let size: i64 = 0
+            for entry in h.tables[src].entries {
+                if entry.cell == 0 { continue }
+                if !preserve { size += 1; continue }
+                if entry.key is .Int(key) && key >= 0 && key < std.i64.MAX {
+                    if key >= size { size = key+1 }
+                } else {
+                    out.fatal = "InvalidArgumentException: array must contain only positive integer keys"
+                    break
+                }
+            }
+            if out.fatal.is_empty() {
+                if size > 65536 { out.unsupported = true; return }
+                let .Object(id) = array_iterator(mut h, "SplFixedArray") else { assert false; return }
+                let target = iterator_storage(h, id)
+                resize_fixed(mut h, target, "__construct", .Int(size), mut out)
+                let index: u64 = 0
+                for i in 0..h.tables[src].entries.len() {
+                    let entry = h.tables[src].entries[i]
+                    if entry.cell == 0 { continue }
+                    if preserve && entry.key is .Int(k) { index = k.to_u64() }
+                    let value = h.cells[entry.cell].value.clone()
+                    assign(mut h, h.tables[target].entries[index].cell, move value)
+                    index += 1
+                }
+                write_slot(mut h, w[2], .Object(id), mut out)
+                return
+            }
+        } else { out.fatal = "TypeError: SplFixedArray::fromArray(): Argument #1 ($$array) must be of type array, ${given_type(h, input)} given" }
+    }
+    builtin_error(mut h, code, pc, "SplFixedArray::fromArray", 4, mut out)
+}
+
+priv fn fixed_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) {
+    let w = code[pc].words
+    let method = std.text.ascii_lower_str(w[1])
+    if method == "__clone" { return }
+    if method == "fromarray" { fixed_factory(mut h, code, pc, mut out); return }
+    let label = match method {
+        "__construct" | "count" => method.clone(), "getsize" => "getSize", "setsize" => "setSize",
+        "toarray" => "toArray", "jsonserialize" => "jsonSerialize", "offsetget" => "offsetGet",
+        "offsetexists" => "offsetExists", "offsetunset" => "offsetUnset", "offsetset" => "offsetSet",
+        _ => { out.unsupported = true; return },
+    }
+    let argc = w.len()-4
+    let src = iterator_storage(h, id)
+    let result = Value.Null
+    let count: u64 = if method == "offsetset" { 2 } else if method.starts_with("offset") || method == "setsize" || method == "__construct" { 1 } else { 0 }
+    if method == "__construct" && argc == 0 { return }
+    if argc != count {
+        let expected = if method == "__construct" { "at most 1 argument" } else if count == 1 { "exactly 1 argument" } else { "exactly $count arguments" }
+        out.fatal = "ArgumentCountError: SplFixedArray::$label() expects $expected, $argc given"
+    } else if method == "__construct" || method == "setsize" {
+        let arg = read_value(h, w[4], mut out)
+        resize_fixed(mut h, src, label, arg, mut out)
+        if method == "setsize" { result = .Bool(true) }
+    } else if method == "count" || method == "getsize" { result = .Int(h.tables[src].entries.len().to_i64()) }
+    else if method == "toarray" || method == "jsonserialize" { result = .Array(duplicate(mut h, src)) }
+    else {
+        let key = read_value(h, w[4], mut out)
+        let value = if argc == 2 { read_value(h, w[5], mut out) } else { Value.Null }
+        let cell = fixed_offset(mut h, src, method, key, move value, mut out)
+        if method == "offsetexists" { result = .Bool(cell != 0 && h.cells[cell].value != Value.Null) }
+        if method == "offsetget" && cell != 0 { result = h.cells[cell].value.clone() }
+    }
+    if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "SplFixedArray->$label", 4, mut out) }
+    else if w[0] == "invoke" { write_slot(mut h, w[2], move result, mut out) }
+}

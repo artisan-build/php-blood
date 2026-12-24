@@ -161,6 +161,27 @@ priv fn walk_destination(mut h: Heap, root: Place, parts: Vec<str>, start: u64, 
             let child = allocate(mut h)
             assign(mut h, parent, .Array(child))
         }
+        if h.cells[parent].value is .Object(fixed) && h.tables[fixed].lineage[0] == "SplFixedArray" && i+1 < parts.len() {
+            if parts[i] == "+" { out.fatal = "Error: [] operator not supported for SplFixedArray"; return .None }
+            let key = raw_key(h, parts[i], mut out)
+            let src = iterator_storage(h, fixed)
+            let .Some(index) = fixed_index(h, src, "dimension", key, mut out) else { return .None }
+            let cell = h.tables[src].entries[index].cell
+            if h.cells[cell].value is .Object(_) {
+                p = .Item { table: src, index }
+                continue
+            }
+            diagnose(mut out, "Notice: Indirect modification of overloaded element of SplFixedArray has no effect")
+            // PHP still performs the nested write on a detached copy, including diagnostics.
+            let copy = h.cells[cell].value.clone()
+            let tmp = create(mut h, move copy)
+            let slot = h.vars.len()
+            h.vars.push(tmp)
+            let _ = walk_destination(mut h, .Var(slot), parts, i+1, parts.len(), mode, mut out)
+            let discarded = h.vars.pop() ?? 0
+            release(mut h, discarded)
+            return .None
+        }
         if h.cells[parent].value is .Object(map) && h.tables[map].lineage[0] == "WeakMap" {
             if parts[i] == "+" { out.fatal = "Error: Cannot append to WeakMap"; return .None }
             let key = raw_key(h, parts[i], mut out)
