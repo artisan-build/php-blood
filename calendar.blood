@@ -156,6 +156,13 @@ priv fn calendar_method(mut h: Heap, id: u64, header: Vec<str>, args: Vec<Value>
     set_calendar(mut h, id, method, parts, mut out)
 }
 
+priv fn iso_day(year: i64, week: i64, weekday: i64) -> i64 {
+    // ISO week one contains January 4, even when its Monday is in December.
+    let fourth = january(year)+3
+    let monday = fourth-((fourth+3)%7+7)%7
+    monday+7*(week-1)+weekday-1
+}
+
 priv fn set_calendar(mut h: Heap, id: u64, method: str, n: Vec<i64>, mut out: Output) -> Value {
     let .Some(time) = h.tables[id].instant else { out.unsupported = true; return .Null }
     for part in n { if part < -1000000000000 || part > 1000000000000 { out.unsupported = true; return .Null } }
@@ -169,11 +176,8 @@ priv fn set_calendar(mut h: Heap, id: u64, method: str, n: Vec<i64>, mut out: Ou
         if n.len() > 2 { clock += n[2] }
         micros = (micros%1000000+1000000)%1000000
     } else if method == "setISODate" {
-        // ISO week one contains January 4, even when its Monday is in December.
-        let fourth = january(n[0])+3
-        let monday = fourth-((fourth+3)%7+7)%7
         let weekday: i64 = if n.len() > 2 { n[2] } else { 1 }
-        days = monday+7*(n[1]-1)+weekday-1
+        days = iso_day(n[0], n[1], weekday)
     } else {
         let carry = floor_div(n[1]-1, 12)
         days = calendar_day(n[0]+carry, n[1]-carry*12, n[2])

@@ -705,8 +705,19 @@ if __name__ == '__main__':
     for case in ['gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
                  'localtime_variation4', 'localtime_variation5', 'gh14383', 'gh7758',
                  'date_timestamp_get', 'timestamp-in-dst', 'bug70245', 'bug74652',
-                 'gh11281', 'DateTimeZone_serialize_errors', 'DateTimeZone_construct_error', '012', 'bug52290']:
+                 'gh11281', 'DateTimeZone_serialize_errors', 'DateTimeZone_construct_error', '012', 'bug52290',
+                 'bug77243-001']:
         compare_source('date '+case, *fixture_parts(date_tests / (case+'.phpt')))
+    compare_source('signed years, week zero weekday and expanded timestamp round trips', b'''<?php
+foreach (['0000-00-00', '-0001-12-31', '+10000-01-01', '2020-W01-0', '2021W53', '2019W013T23:59:59Z'] as $s) {
+    $d = new DateTime($s);
+    var_dump($d->format('Y-m-d o-W-N'), unserialize(serialize($d)));
+}
+foreach ([PHP_INT_MIN, PHP_INT_MAX] as $t) {
+    $d = DateTimeImmutable::createFromTimestamp($t);
+    var_dump(unserialize(serialize($d))->getTimestamp());
+}
+''')
     compare_source('local calendar setters carry overflows without losing the offset', b'''<?php
 $d = new DateTime('2020-02-29 23:59:59.123456-03:30:01');
 $i = DateTimeImmutable::createFromMutable($d);
