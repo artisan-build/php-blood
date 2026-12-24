@@ -175,15 +175,39 @@ priv fn magic_arguments(mut h: Heap, w: Vec<str>, offset: u64, mut out: Output) 
     .Array(list)
 }
 
+priv fn magic_target(h: Heap, code: Vec<Instruction>, owner: str, receiver: Value, qualified: bool, name: str, mut out: Output) -> u64 {
+    if receiver is .Object(id) && inherits(h.tables[id], owner) {
+        let target = implementation(code, owner, "__call")
+        if target < code.len() || !qualified { return target }
+    }
+    let target = implementation(code, owner, "__callStatic")
+    if target == code.len() && reflected_abstract(code, owner, class_kind(code, owner)) {
+        for at in method_declarations(h, code, owner) {
+            let header = code[at].words
+            if header[0] != "abstract_static" { continue }
+            let parts = header[1].split("::")
+            if std.text.eq_ignore_ascii_case(parts[1], "__callStatic") {
+                out.fatal = "Error: Cannot call abstract method ${parts[0]}::$name()"
+                break
+            }
+        }
+    }
+    target
+}
+
 priv fn missing_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let parts = w[1].split("::")
     let receiver = h.cells[h.vars[variable(w[3])]].value.clone()
     let owner = if parts.len() == 2 { class_name(h, code, parts[0]) }
         else if receiver is .Object(id) { h.tables[id].lineage[0].clone() } else { return pc+1 }
-    let hook = if parts.len() == 2 && !(receiver is .Object(obj) && inherits(h.tables[obj], owner)) { "__callStatic" } else { "__call" }
-    let target = implementation(code, owner, hook)
+    if parts.len() == 2 && std.text.eq_ignore_ascii_case(parts[1], "__construct") && out.fatal.starts_with("Error: Call to undefined method ") {
+        out.fatal = "Error: Cannot call constructor"
+        return pc+1
+    }
+    let target = magic_target(h, code, owner, receiver, parts.len() == 2, parts[parts.len()-1], mut out)
     if target == code.len() { return pc+1 }
+    if code[target].words[0] == "static_method" { receiver = .Null }
     out.fatal = ""
     warn_call(mut h, code, pc, target, code[pc].line, mut out)
     if h.raised != 0 || !out.fatal.is_empty() { return pc+1 }

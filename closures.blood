@@ -173,11 +173,7 @@ priv fn resolve_method(h: Heap, code: Vec<Instruction>, receiver: Value, method:
     let target = lookup_method(h, code, receiver, method, "invoke", mut out)
     let b = binding(target)
     if target == code.len() && out.fatal.starts_with("Error: Call to ") {
-        let hook = if receiver is .Object(id) && inherits(h.tables[id], owner) { "__call" } else { "__callStatic" }
-        b.target = implementation(code, owner, hook)
-        if b.target == code.len() && parts.len() == 2 && hook == "__call" {
-            b.target = implementation(code, owner, "__callStatic")
-        }
+        b.target = magic_target(h, code, owner, receiver, parts.len() == 2, parts[parts.len()-1], mut out)
         b.magic = .Some(parts[parts.len()-1].clone())
         if b.target < code.len() { out.fatal = "" }
     }
@@ -521,7 +517,7 @@ priv fn first_class(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
             out.fatal = "Error: Method name must be a string"
             return .Null
         }
-        resolve_method(h, code, .Null, "$owner::${binary_text(method)}", mut out)
+        qualified_callback(h, code, "$owner::${binary_text(method)}", mut out)
     } else if w[1].starts_with(":") {
         let method = read_value(h, w[1][1..].clone(), mut out)
         if !(method is .Binary(_)) {
@@ -530,6 +526,11 @@ priv fn first_class(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
         }
         dynamic_method(h, code, v, binary_text(method), mut out)
     } else { resolve_method(h, code, v, w[1], mut out) }
+    if (w[1].starts_with("::") && w.len() == 5 && w[4] == "constructor") || std.text.ascii_lower_str(w[1]).ends_with("::__construct") {
+        if b.magic is .Some(_) && (out.fatal.is_empty() || out.fatal.starts_with("Error: Call to undefined method ")) {
+            out.fatal = "Error: Cannot call constructor"
+        }
+    }
     b.opaque_magic = w[1] == "Closure::fromCallable" && b.magic is .Some(_)
     if w[1] == "Closure::fromCallable" && out.fatal.starts_with("Error: Non-static method ") {
         out.fatal = out.fatal.replace("Error: Non-static method ", "TypeError: Failed to create closure from callable: non-static method ")
