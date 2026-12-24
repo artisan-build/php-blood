@@ -74,7 +74,11 @@ priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -
         let .Binary(input) = args[0] else { assert false; return .Null }
         if op == "strtotime" && input.is_empty() { return .Bool(false) }
         let zone = if op == "strtotime" { DateZone.Utc } else if input_zone(h, args) is .Some(z) { z } else { out.unsupported = true; return .Null }
-        let .Some(moment) = parse_instant(mut h, input, zone, op != "strtotime") else { out.unsupported = true; return .Null }
+        let .Some(moment) = parse_instant(mut h, input, zone, op != "strtotime") else {
+            if invalid_calendar_field(mut h, input, op != "strtotime") is .Some(_) { return .Bool(false) }
+            out.unsupported = true
+            return .Null
+        }
         if op == "strtotime" { return .Int(moment.seconds) }
         return new_instant(mut h, if op == "date_create" { "DateTime" } else { "DateTimeImmutable" }, moment)
     }

@@ -84,12 +84,38 @@ priv fn url_bytes(op: str, args: Vec<Value>, mut out: Output) -> Value {
     .Binary(move bytes)
 }
 
-priv struct DataStream { id: i64, bytes: Vec<u8>, position: u64, eof: bool }
+priv struct DataStream { id: i64, bytes: Vec<u8>, position: u64, eof: bool, closed: bool }
+
+priv fn stream_closed(h: Heap, id: i64) -> bool {
+    for stream in h.streams { if stream.id == id { return stream.closed } }
+    false
+}
+
+priv fn stream_builtin(op: str) -> bool {
+    op == "fread" || op == "ftell" || op == "feof" || op == "rewind" || op == "stream_get_contents" || op == "fseek" || op == "fclose"
+}
 
 priv fn read_stream(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Stream(id) = args[0] else { assert false; return .Null }
     let index = for i in 0..h.streams.len() { if h.streams[i].id == id { break i } } else { h.streams.len() }
     if index == h.streams.len() { out.unsupported = true; return .Null }
+    if op == "fclose" {
+        h.streams[index].closed = true
+        h.streams[index].bytes = []
+        return .Bool(true)
+    }
+    if op == "fseek" {
+        let .Int(offset) = args[1] else { assert false; return .Null }
+        let whence = if args.len() == 3 && args[2] is .Int(n) { n } else { 0 }
+        let base: i64 = match whence {
+            0 => 0, 1 => h.streams[index].position.to_i64(), 2 => h.streams[index].bytes.len().to_i64(),
+            _ => { out.unsupported = true; return .Null },
+        }
+        if offset < -base || offset > std.i64.MAX-base { return .Int(-1) }
+        h.streams[index].position = (base+offset).to_u64()
+        h.streams[index].eof = false
+        return .Int(0)
+    }
     if op == "ftell" { return .Int(h.streams[index].position.to_i64()) }
     if op == "feof" { return .Bool(h.streams[index].eof) }
     if op == "rewind" {
@@ -185,7 +211,7 @@ priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, bytes: Vec<u8>, li
     if op == "fopen" {
         h.stream_bytes += bytes.len()
         if h.stream_bytes > 1048576 { out.unsupported = true; return .Null }
-        h.streams.push(DataStream { id, bytes: bytes.clone(), position: 0, eof: false })
+        h.streams.push(DataStream { id, bytes: bytes.clone(), position: 0, eof: false, closed: false })
         return .Stream(id)
     }
     let offset = if args.len() > 3 && args[3] is .Int(n) { n } else { 0 }

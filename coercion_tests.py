@@ -247,6 +247,13 @@ if __name__ == '__main__':
         var_dump($a,$c,fread($a,3),ftell($b),feof($a),ftell($c),fread($b,1),feof($a));
         var_dump(rewind($a),feof($b),stream_get_contents($b,offset:1),ftell($a));
         try { fread($a,0); } catch (Throwable $e) { echo $e; }''')
+    diagnostics('closing a stream invalidates every alias but preserves its number', br'''<?php
+        $a=fopen('data:,abc','rb'); $b=$a;
+        var_dump(fread($a,5),feof($b),fseek($b,-2,SEEK_END),feof($a),ftell($a),fread($b,1));
+        var_dump(fseek($a,offset:-1,whence:SEEK_CUR),ftell($b),fclose($a));
+        var_dump($b,get_resource_id($b),get_resource_type($b),gettype($b),get_debug_type($b),is_resource($b));
+        try { fread($b,[]); } catch (TypeError $e) { echo $e; }
+        try { fclose($b); } catch (TypeError $e) { echo $e; }''')
     for context in ['STDOUT', '3']:
         diagnostics('invalid stream context '+context,
                     f'<?php file_get_contents("data:,abc",context:{context});'.encode(), 255)

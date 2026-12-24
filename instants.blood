@@ -300,7 +300,15 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
             h.tables[id].timezone = .Some(zone)
         } else {
             let .Some(zone) = input_zone(h, args) else { out.unsupported = true; return true }
-            let .Some(moment) = parse_instant(mut h, input, zone, true) else { out.unsupported = true; return true }
+            let .Some(moment) = parse_instant(mut h, input, zone, true) else {
+                let .Some(pos) = invalid_calendar_field(mut h, input, true) else { out.unsupported = true; return true }
+                let text = std.text.from_utf8_slice(input) ?? ""
+                let digit = date_number(input, pos, 1)
+                out.fatal = "DateMalformedStringException: Failed to parse time string ($text) at position $pos ($digit): Unexpected character"
+                let list = trace_inputs(mut h, args)
+                internal_exception(mut h, code, method, owner, receiver, list, mut out)
+                return true
+            }
             h.tables[id].instant = .Some(moment)
         }
         write_slot(mut h, w[2], .Null, mut out)

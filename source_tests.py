@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+get_resource_id constants/halt_compiler/halt02
 type_coercion/settype/settype_bool type_coercion/settype/settype_null type_coercion/type_casts/cast_to_bool
 type_declarations/mixed/validation/mixed_property_strict_success type_declarations/mixed/validation/mixed_property_weak_success
 bug71067 gc/gc_022
@@ -61,6 +62,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+exceptions/bug54043
 isset/bug62680 isset/bug63982 isset/bug68162 isset/isset_001 isset/isset_002 isset/this_in_isset
 error_reporting/bug27731 error_reporting/bug33771 error_reporting/error_reporting01 error_reporting/error_reporting02
 error_reporting/error_reporting06 error_reporting/error_reporting07 error_reporting/error_reporting10
@@ -928,6 +930,14 @@ foreach ([['!Y-m-d', '2024/02/03'], ['!Y-m-d+', '2023-02-29abc'], ['U H', '3661 
 }
 var_dump(date_create_immutable_from_format('!H:i', '01:02', new DateTimeZone('EDT')));
 try { DateTime::createFromFormat('Y', []); } catch (TypeError $e) { echo $e->getMessage(); }
+''')
+    compare_source('a calendar overflow warns but an invalid field fails to parse', b'''<?php
+foreach (['2024-02-31', '2024-02-32', '2024-13-01', '2024-00-33'] as $input) {
+    try { echo (new DateTimeImmutable($input))->format('Y-m-d'); }
+    catch (DateMalformedStringException $e) { echo $e->getMessage(); }
+    var_dump(strtotime('2024-12-99'), date_get_last_errors());
+    var_dump(date_create($input) === false, DateTime::getLastErrors());
+}
 ''')
     compare_source('date warnings count collisions and survive unrelated operations', b'''<?php
 $d = new DateTime('2023-02-29 24:00:00 gmt+5');
