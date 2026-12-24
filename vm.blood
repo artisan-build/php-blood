@@ -1310,9 +1310,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         else if op == "get_object_vars" || op == "get_mangled_object_vars" || op == "export_fields" { next = object_vars(mut h, code, pc, mut out) }
         else if op == "write_export" { export_result(mut h, ins.words, mut out) }
         else if op == "get_class_vars" { next = class_vars(mut h, code, pc, mut out) }
-        else if op == "method_exists" || op == "property_exists" || op == "get_class_methods" || op == "get_declared_traits" || op == "is_a" || op == "is_subclass_of" || op == "class_alias" {
+        else if op == "method_exists" || op == "property_exists" || op == "get_class_methods" || op == "get_parent_class" || op == "get_declared_traits" || op == "is_a" || op == "is_subclass_of" || op == "class_alias" {
             let lookup = Lookup { name: "", argument: "" }
-            let result = if op == "get_class_methods" { class_methods(mut h, code, ins.words, mut lookup, mut out) }
+            let result = if op == "get_class_methods" || op == "get_parent_class" { inspect_class(mut h, code, ins.words, mut lookup, mut out) }
                 else if op == "get_declared_traits" { declared_traits(mut h, code, ins.words.len()-2, mut out) }
                 else if op == "class_alias" { Value.Bool(class_alias(mut h, code, ins.words, mut lookup, mut out)) }
                 else if op == "is_a" || op == "is_subclass_of" { Value.Bool(class_relationship(mut h, code, ins.words, mut lookup, mut out)) }
@@ -1385,8 +1385,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 out.fatal = "Error: get_class() without arguments must be called from within a class"
             } else {
                 diagnose(mut out, "Deprecated: Calling $builtin() without arguments is deprecated")
-                let name = if builtin == "get_class" { owner.clone() } else { unalias(h, parent_name(code, owner)) }
-                let value = if name.is_empty() { Value.Bool(false) } else { Value.Binary(std.bytes.of_str(name)) }
+                let value = if builtin == "get_class" { Value.Binary(std.bytes.of_str(owner)) } else { parent_value(h, code, owner) }
                 write_slot(mut h, ins.words[1], move value, mut out)
             }
         }
@@ -1549,21 +1548,6 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 }
                 else { Value.Binary(std.bytes.of_str(name)) }
             write_slot(mut h, ins.words[1], move v, mut out)
-        }
-        else if op == "get_parent_class" {
-            let arg = read_value(h, ins.words[2], mut out)
-            let name = if arg is .Binary(b) { std.text.from_utf8_slice(b) ?? "" }
-                else if arg is .Object(id) { h.tables[id].lineage[0].clone() }
-                else { "" }
-            if name.starts_with("\\") { name = name[1..].clone() }
-            name = unalias(h, name)
-            if !(arg is .Object(_)) && class_kind(code, name).is_empty() {
-                out.fatal = "TypeError: get_parent_class(): Argument #1 ($$object_or_class) must be an object or a valid class name, ${given_type(h, arg)} given"
-                builtin_error(mut h, code, pc, op, 2, mut out)
-            }
-            let parent = unalias(h, parent_name(code, name))
-            let value = if parent.is_empty() { Value.Bool(false) } else { Value.Binary(std.bytes.of_str(parent)) }
-            write_slot(mut h, ins.words[1], move value, mut out)
         }
         else if op == "unmatched" {
             let v = read_value(h, ins.words[1], mut out)

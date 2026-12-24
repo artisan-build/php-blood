@@ -86,7 +86,7 @@ priv fn declared_member(h: Heap, code: Vec<Instruction>, owner: str, name: str, 
         ((name == "trace" || name == "previous" || name == "string") && (builtin == "Error" || builtin == "Exception") && first == code.len())
 }
 
-priv fn class_methods(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut lookup: Lookup, mut out: Output) -> Value {
+priv fn inspect_class(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut lookup: Lookup, mut out: Output) -> Value {
     if w.len() != 3 {
         out.fatal = "ArgumentCountError: get_class_methods() expects exactly 1 argument, ${w.len()-2} given"
         return .Null
@@ -96,7 +96,24 @@ priv fn class_methods(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut look
     if owner.starts_with("\\") { owner = owner[1..].clone() }
     owner = unalias(h, owner)
     if subject is .Binary(_) && defer_lookup(h, code, owner, "", mut lookup) { return .Null }
+    if w[0] == "get_parent_class" { return inspected_parent(h, code, owner, subject, mut out) }
     visible_methods(mut h, code, owner, subject, mut out)
+}
+
+priv fn inspected_parent(h: Heap, code: Vec<Instruction>, owner: str, subject: Value, mut out: Output) -> Value {
+    if !(subject is .Object(_)) && class_kind(code, owner).is_empty() {
+        out.fatal = "TypeError: get_parent_class(): Argument #1 ($$object_or_class) must be an object or a valid class name, ${given_type(h, subject)} given"
+        return .Null
+    }
+    parent_value(h, code, owner)
+}
+
+priv fn parent_value(h: Heap, code: Vec<Instruction>, owner: str) -> Value {
+    let parent = unalias(h, parent_name(code, owner))
+    if parent.is_empty() { return .Bool(false) }
+    let at = class_at(code, parent)
+    let name = if at < code.len() { code[at].words[1].clone() } else { internal_type(parent) }
+    .Binary(std.bytes.of_str(if name.is_empty() { parent } else { name }))
 }
 
 priv fn visible_methods(mut h: Heap, code: Vec<Instruction>, owner: str, subject: Value, mut out: Output) -> Value {
