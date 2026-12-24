@@ -364,7 +364,7 @@ switch/bug26281 switch/bug26696 switch/bug26801 switch/bug38623 switch/bug71756
 switch/bug72508 switch/bug80046 switch/switch_on_numeric_strings match/gh11134 try/bug70228_8
 class_name/bug66811 class_name/class_on_object offsets/null_offset_dep_promoted
 closures/closure_array_key_error closures/closure_array_offset_error nullsafe_operator/037
-illegal_offset_unset_isset_empty init_array_illegal_offset_type str_offset_005 str_offset_007 str_offset_008 bug71572
+illegal_offset_unset_isset_empty init_array_illegal_offset_type str_offset_005 str_offset_006 str_offset_007 str_offset_008 bug71572
 magic_methods/bug32596 magic_methods/bug44899_2 magic_methods/bug77339 magic_methods/call_static
 switch/bug71914 inheritance/bug66286 inheritance/update_consts_shadowed_private_prop
 exceptions/gh10695_2 match/045 try/catch_finally_001 traits/bug74922c traits/bug76539
@@ -1698,6 +1698,11 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('nested string writes separate copied arrays but preserve references', b'''<?php
         $s = 'abc'; $a = [['abc', &$s]]; $b = $a;
         var_dump($a[0][0][-1] = 'XY', $a[0][1][5] = 'Z', $a, $b, $s);''')
+    compare_source('replacing a string with identical bytes cancels a pending write', b'''<?php
+        $a = 'abc';
+        set_error_handler(function($level, $text) { echo $text; $GLOBALS['a'] = 'abc'; });
+        var_dump($a[true] = 'XY', $a, $a[1] = 'XY', $a);
+        restore_error_handler();''')
 
     compare_source('named alias', b'''<?php
         $basket = [7]; // Copies keep an active reference.

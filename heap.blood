@@ -7,7 +7,7 @@ priv enum Value {
 
 @derive(Copy)
 priv struct SourceProperty { table: u64, index: u64 }
-priv struct Cell { owners: u64, value: Value, reference: bool, was_unset: bool, sources: Vec<SourceProperty> }
+priv struct Cell { owners: u64, revision: u64, value: Value, reference: bool, was_unset: bool, sources: Vec<SourceProperty> }
 priv struct Entry { key: Value, cell: u64 }
 priv struct Table {
     instant: Option<Instant>, timezone: Option<DateZone>,
@@ -81,7 +81,7 @@ priv fn slots() -> Vec<u64> {
 
 // Slot zero is reserved for an unbound name or a deleted entry.
 priv fn fresh() -> Heap {
-    Heap { filename: "Standard input code", json_error: 0, date_issues: [], loaders: [], reference_ids: [], generators: [], fibers: [], aliases: [], deprecating: [], classes: [], vars: slots(), frames: [], cells: [Cell { owners: 0, value: .Undefined, reference: false, was_unset: false, sources: [] }], tables: [], handles: [], next_handle: 1, strict: false, pending: [], regions: [], raised: 0, callbacks: [], statics: [], constants: [], functions: [] }
+    Heap { filename: "Standard input code", json_error: 0, date_issues: [], loaders: [], reference_ids: [], generators: [], fibers: [], aliases: [], deprecating: [], classes: [], vars: slots(), frames: [], cells: [Cell { owners: 0, revision: 0, value: .Undefined, reference: false, was_unset: false, sources: [] }], tables: [], handles: [], next_handle: 1, strict: false, pending: [], regions: [], raised: 0, callbacks: [], statics: [], constants: [], functions: [] }
 }
 
 priv fn allocate(mut h: Heap) -> u64 {
@@ -98,7 +98,7 @@ priv fn retain(mut h: Heap, v: Value) {
 priv fn create(mut h: Heap, move v: Value) -> u64 {
     retain(mut h, v)
     let id = h.cells.len()
-    h.cells.push(Cell { owners: 1, value: move v, reference: false, was_unset: false, sources: [] })
+    h.cells.push(Cell { owners: 1, revision: 0, value: move v, reference: false, was_unset: false, sources: [] })
     id
 }
 
@@ -161,6 +161,7 @@ priv fn assign(mut h: Heap, cell: u64, move v: Value) {
     retain(mut h, v)
     let old = h.cells[cell].value.clone()
     h.cells[cell].was_unset = false
+    h.cells[cell].revision += 1
     h.cells[cell].value = move v
     drop_value(mut h, old)
 }
