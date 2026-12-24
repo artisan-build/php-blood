@@ -48,6 +48,8 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+generators/yield_ref_function_call_by_reference
+type_declarations/typed_properties_034 type_declarations/typed_properties_064 type_declarations/typed_properties_065
 type_declarations/typed_properties_073
 type_declarations/typed_properties_074
 type_declarations/typed_properties_076

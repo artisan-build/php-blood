@@ -253,11 +253,18 @@ priv fn pause_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         h.cells[shared].owners += 1
         h.generators[g].value = shared
         release(mut h, old)
-    } else if ref_result && !w[3].is_empty() && !w[3].starts_with("@") {
+    } else if ref_result && !w[3].is_empty() && (!w[3].starts_with("@") || h.cells[h.vars[variable(w[3])]].reference) {
         let cell = reference_cell(mut h, w[3], mut out)
+        if cell == 0 { return pc }
         h.generators[g].value = cell
         release(mut h, old)
     } else {
+        if ref_result && !w[3].is_empty() {
+            let previous = code[pc-1].words
+            if previous[0] != "constructed" || previous[1] != w[3] {
+                diagnose(mut out, "Notice: Only variable references should be yielded by reference")
+            }
+        }
         let v = if w[3].is_empty() { Value.Null } else { read_value(h, w[3], mut out) }
         if ref_result || h.generators[g].child != 0 {
             let cell = create(mut h, move v)

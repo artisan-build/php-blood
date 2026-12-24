@@ -372,8 +372,16 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
         }
         if p.returns_ref && nullsafe_result(p.code, p.code.len(), value) {
             emit(mut p, line, ["declaration_error", "Cannot take reference of a nullsafe chain"])
+        } else if p.returns_ref && !p.code.is_empty() && value.starts_with("@") {
+            // Keep the property cell, including its type sources, across suspension.
+            let last = p.code.len()-1
+            let fetch = p.code[last].words
+            if fetch[0] == "fetch" && fetch[2] == value {
+                let path = "${fetch[1]}/.${fetch[3]}"
+                p.code[last].words = ["ref", value.clone(), move path]
+            }
         }
-        emit(mut p, line, ["yield", dst.clone(), move key, move value])
+        emit(mut p, p.tokens[p.cursor-1].line, ["yield", dst.clone(), move key, move value])
         return dst
     }
     if peek(p) == "~" || peek(p) == "+" || peek(p) == "-" {
@@ -563,8 +571,6 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
             }
             emit(mut p, line, move call)
         }
-        // Argument evaluation and the constructor can both throw.
-        emit(mut p, line, ["constructed", dst.clone()])
         if anonymous {
             let owner = anonymous_name(p, class_line, serial)?
             p.code[allocation].words[2] = owner.clone()
@@ -579,6 +585,8 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
             p.temps = temps
             p.loops = move loops
         }
+        // Argument evaluation and the constructor can both throw.
+        emit(mut p, line, ["constructed", dst.clone()])
         if accept(mut p, "=") {
             emit(mut p, p.tokens[p.cursor-1].line, ["parse_error", "syntax error, unexpected token \"=\""])
             let _ = assignment_expr(mut p)?
