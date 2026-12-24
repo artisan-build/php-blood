@@ -989,9 +989,9 @@ if __name__ == '__main__':
         $name='__COMPILER_HALT_OFFSET__';
         var_dump(defined('__COMPILER_HALT_OFFSET__'),defined($name),constant($name));
         __halt_compiler();\xff''')
-    for end in [b';', b'?>\r\n']:
-        prefix = b'#!php\n<?php /* \xc3\xa9 */ echo __COMPILER_HALT_OFFSET__; __HaLt_CoMpIlEr ( )'+end
-        compare_source('halt counts source bytes '+repr(end), prefix+b'\xf0\x9f\x80', str(len(prefix)).encode())
+    for mode, end in product([b'', b'declare(ticks=1);', b'declare(strict_types=1);'], [b';', b'?>\r\n']):
+        prefix = b'#!php\n<?php '+mode+b' /* \xc3\xa9 */ echo __COMPILER_HALT_OFFSET__; __HaLt_CoMpIlEr ( )'+end
+        compare_source('halt counts source bytes '+repr((mode, end)), prefix+b'\xf0\x9f\x80', str(len(prefix)).encode())
     for fake in [b'// __halt_compiler();', b'echo "__halt_compiler();";']:
         status, output, _ = run(['./php_blood', '--php'], b'<?php echo 1;'+fake+b'\xff')
         if status != 2 or output:
