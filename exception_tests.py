@@ -27,6 +27,19 @@ def transfers():
 
 
 if __name__ == '__main__':
+    diagnostics('message conversions run newest first but print oldest first', b'''<?php
+        class M {
+            function __construct(public $n) {}
+            function __toString() {echo $this->n; return "message".$this->n;}
+        }
+        class E extends Exception {
+            function __construct($n, $prev = null) {
+                parent::__construct('', 0, $prev);
+                $this->message = new M($n);
+            }
+        }
+        $e = new E(2, new E(1));
+        var_dump($e->getMessage()); echo $e;''')
     diagnostics('chunk thresholds flush complete writes through parents', b'''<?php
         ob_start(); ob_start(null,5); echo 'a'; ob_start(null,3); echo 'bc';
         $before=ob_get_status(true); echo 'de'; $after=ob_get_status(true);

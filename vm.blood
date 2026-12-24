@@ -620,6 +620,16 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         release(mut h, local)
     }
     h.vars = move frame.vars
+    if frame.resume is .Message { root, state: _ } {
+        let .Message { root: _, state } = move frame.resume else { assert false; return caller }
+        let .Object(id) = h.cells[root].value else { assert false; return caller }
+        let message = h.cells[result].value.clone()
+        out.line = frame.line
+        let next = continue_message(mut h, code, caller, id, move state, message, mut out)
+        release(mut h, root)
+        release(mut h, result)
+        return next
+    }
     if frame.resume is .Lazy { root: _, backup: _, after: _ } {
         let .Lazy { root, backup, after } = move frame.resume else { assert false; return caller }
         out.line = frame.line
@@ -1411,7 +1421,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 let owner = h.tables[id].lineage[0].clone()
                 let target = implementation(code, owner, "__toString")
                 if target == code.len() {
-                    let text = Value.Binary(std.bytes.of_str(if !h.tables[id].type_text.is_empty() { h.tables[id].type_text.clone() } else { exception_text(mut h, id) }))
+                    let text = Value.Binary(std.bytes.of_str(if !h.tables[id].type_text.is_empty() { h.tables[id].type_text.clone() } else { exception_text(mut h, id, mut out) }))
                     let value = if a is .Object(_) { compare_values(h, op, text, b, mut out) } else { compare_values(h, op, a, text, mut out) }
                     write_slot(mut h, ins.words[1], move value, mut out)
                 } else {
@@ -1451,8 +1461,10 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if value is .Object(id) {
                 let owner = h.tables[id].lineage[0].clone()
                 let target = implementation(code, owner, "__toString")
-                if target == code.len() && (inherits(h.tables[id], "Throwable") || !h.tables[id].type_text.is_empty()) {
-                    let text = if !h.tables[id].type_text.is_empty() { h.tables[id].type_text.clone() } else { exception_text(mut h, id) }
+                if target == code.len() && inherits(h.tables[id], "Throwable") {
+                    next = read_message(mut h, code, pc, id, ins.words[2], false, mut out)
+                } else if target == code.len() && !h.tables[id].type_text.is_empty() {
+                    let text = h.tables[id].type_text.clone()
                     write_slot(mut h, ins.words[2], .Binary(std.bytes.of_str(text)), mut out)
                 } else if target == code.len() { out.fatal = "Error: Object of class $owner could not be converted to string" }
                 else { next = hook_frame(mut h, code, pc, target, value, owner, .Store, [], mut out) }
