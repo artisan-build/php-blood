@@ -1821,6 +1821,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'math/atan_variation', 'math/log10_variation', 'serialize/004', 'serialize/bug23298', 'serialize/bug24063',
                  'general_functions/get_resource_type_basic', 'general_functions/intval_binary_prefix',
                  'general_functions/getopt', *(f'general_functions/getopt_{i:03}' for i in range(2, 10)),
+                 'general_functions/getenv', 'general_functions/putenv', 'general_functions/putenv_bug75574_utf8',
                  'strings/bug62462', 'strings/bin2hex_001',
                  'strings/gh11982', 'strings/bug65947',
                  'strings/strip_tags_array', 'strings/strip_tags_basic1', 'strings/strip_tags_basic2',
