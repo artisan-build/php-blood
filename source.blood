@@ -725,8 +725,10 @@ priv fn missing_argument(mut p: Parser, start: u64) -> bool {
 priv fn dump_arguments(mut p: Parser, line: u64) fails { std.Malformed } {
     expect(mut p, "(")?
     let start = p.cursor
+    let begin = p.code.len()
     let args: Vec<str> = []
     let spread = ""
+    let spread_line = line
     if peek(p) == ")" {
         // An empty call fails at runtime, just like an empty unpack.
         spread = temporary(mut p)
@@ -739,6 +741,7 @@ priv fn dump_arguments(mut p: Parser, line: u64) fails { std.Malformed } {
                 spread = temporary(mut p)
                 emit(mut p, line, ["array", spread.clone()])
             }
+            spread_line = row(p)
             let input = expression(mut p)?
             let saved = temporary(mut p)
             emit(mut p, line, ["copy", saved.clone(), move input])
@@ -746,7 +749,19 @@ priv fn dump_arguments(mut p: Parser, line: u64) fails { std.Malformed } {
             if !accept(mut p, ",") || peek(p) == ")" { break }
             continue
         }
-        if !spread.is_empty() { fail std.Malformed { at: line } }
+        if !spread.is_empty() {
+            let at = row(p)
+            if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" { fail std.Malformed { at } }
+            loop {
+                let _ = expression(mut p)?
+                if !accept(mut p, ",") || peek(p) == ")" { break }
+                let _spread = accept(mut p, "...")
+            }
+            expect(mut p, ")")?
+            p.code.truncate(begin)
+            emit(mut p, spread_line, ["declaration_error", "Cannot use positional argument after argument unpacking"])
+            return
+        }
         let captured = temporary(mut p)
         let base = p.temps
         let path = expression(mut p)?

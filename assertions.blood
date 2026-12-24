@@ -108,6 +108,8 @@ priv fn assertion_tokens(source: Vec<Token>, begin: u64, end: u64) -> Vec<Assert
     result
 }
 
+priv struct AssertionBlock { depth: u64, arms: bool, result: bool }
+
 // A direct single-argument call receives a second argument from the compiler.
 // A closure acquired with assert(...) never gets that extra argument.
 priv fn assertion_text(source: Vec<Token>, begin: u64, finish: u64) -> Vec<u8> {
@@ -120,12 +122,40 @@ priv fn assertion_text(source: Vec<Token>, begin: u64, finish: u64) -> Vec<u8> {
     text.push_str("assert(")
     let tight = true
     let prev = ""
+    let depth: u64 = 0
+    let pending: Vec<AssertionBlock> = []
+    let blocks: Vec<AssertionBlock> = []
+    let newline = false
     for i in start..end {
         if skip[i-start] { continue }
         let s = tokens[i].text
+        if s == "match" || s == "function" { pending.push(AssertionBlock { depth, arms: s == "match", result: false }) }
+        if s == "}" && !blocks.is_empty() && blocks[blocks.len()-1].depth == depth {
+            let block = blocks.pop() catch { std.NotFound => { assert false; return [] } }
+            if block.arms && block.result { text.push_str(",") }
+            newline = true
+        }
+        if newline {
+            text.push_str("\n")
+            for _ in blocks { text.push_str("    ") }
+            tight = true
+            newline = false
+        }
+        if s == "{" && !pending.is_empty() && pending[pending.len()-1].depth == depth {
+            let block = pending.pop() catch { std.NotFound => { assert false; return [] } }
+            blocks.push(move block)
+            newline = true
+        } else if !blocks.is_empty() && blocks[blocks.len()-1].depth == depth {
+            let top = blocks.len()-1
+            if s == "=>" && blocks[top].arms { blocks[top].result = true }
+            if s == ";" || (s == "," && blocks[top].result) { blocks[top].result = false; newline = true }
+        }
+        if s == "(" || s == "[" { depth += 1 }
+        if (s == ")" || s == "]") && depth != 0 { depth -= 1 }
         let member = s == "::" || s == "->" || s == "?->"
         let operand = prev.is_empty() || precedence(prev) != 0 || prev == "(" || prev == "[" || prev == "," || prev == ":" || prev == "=>" || prev == "!"
-        let attach = member || s == ")" || s == "]" || s == "," || s == ":" || ((s == "(" || s == "[") && !operand)
+        let attach = member || s == ")" || s == "]" || s == "," || s == ":" || s == ";" || (s == "&" && prev == "fn") ||
+            ((s == "(" || s == "[") && !operand && prev != "match" && prev != "function" && prev != "return")
         if !tight && !attach { text.push_str(" ") }
         if tokens[i].value != Value.Undefined { assertion_spelling(tokens[i].value, mut text) }
         else if s == "die" || s == "exit" {
@@ -134,6 +164,7 @@ priv fn assertion_text(source: Vec<Token>, begin: u64, finish: u64) -> Vec<u8> {
         } else { text.push_str(s) }
         let cast = s == ")" && i >= start+2 && tokens[i-2].text == "(" && cast_type(canonical_cast(prev))
         tight = cast || member || s == "(" || s == "[" || s == "!" || s == "~" || s == "..." || (operand && (s == "-" || s == "+"))
+        if (s == "&" && prev == "fn") || (s == "?" && prev == ":") { tight = true }
         prev = s.clone()
     }
     text.push_str(")")
