@@ -70,7 +70,9 @@ Some patterns require the original script basename, such as `double-start.php`. 
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
 
-Both readers accept `CREDITS` and `DESCRIPTION` before `FILE`. The runner checks `precision`, `serialize_precision`, `zend.assertions`, `assert.exception`, `zend.enable_gc` and `date.timezone` against the PHP CLI defaults. It never executes setup, skip or cleanup sections.
+The runner also checks 42 [core language programs](https://github.com/php/php-src/tree/php-8.5.7/tests/lang) separately from the Zend count. Both readers accept `CREDITS`, `DESCRIPTION` and the empty `WHITESPACE_SENSITIVE` marker. `FILE` preserves every byte. For `FILEEOF`, [PHP’s runner](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L3841) removes trailing CR and LF bytes before either executable reads the program. Spaces and tabs stay intact.
+
+The runner checks `precision`, `serialize_precision`, `zend.assertions`, `assert.exception`, `zend.enable_gc` and `date.timezone` against the PHP CLI defaults. It never executes setup, skip or cleanup sections.
 
 For `INI` sections with `error_reporting`, the PHPT runner parses one decimal mask up to 32767 with every fatal category enabled. It passes that number to both engines before compilation, never the raw setting. For example, `--php --error-reporting 8191` hides deprecations but still lets `error_get_last()` see them. The default remains `-1`.
 
