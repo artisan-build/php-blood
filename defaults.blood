@@ -1,5 +1,14 @@
 namespace php_blood
 
+priv fn check_relative_scope(mut p: Parser, line: u64, name: str) {
+    let error = relative_scope_error(p, name)
+    if error.is_empty() { return }
+    // An unpatched supplied branch encloses a parameter initializer. PHP
+    // resolves that scope only when the caller omits the argument.
+    for ins in p.code { if ins.words[0] == "supplied" && ins.target == 0 { return } }
+    emit(mut p, line, ["declaration_error", move error])
+}
+
 // A trait or closure may still acquire a parent when it is composed or bound.
 priv fn relative_scope_error(p: Parser, name: str) -> str {
     if name != "parent" && name != "self" && name != "static" { return "" }
