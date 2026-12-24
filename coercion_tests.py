@@ -93,11 +93,13 @@ def diagnostics(name, source, status=0):
 
 
 def documents():
-    for quote, indent, newline, body in product(['', '"', "'"], ['', '  ', '\t'], ['\n', '\r\n'],
+    for quote, indent, newline, body in product(['', '"', "'"], ['', '  ', '\t'], ['\n', '\r\n', '\r'],
             ['', 'DOC_2', '$x and {$x}', r'''\"'\n\x41\$x''', 'end\\', '  extra']):
         source = newline.join(['<?php', '$x="Kin";', f'var_dump(<<<{quote}DOC{quote}',
                                indent+body, '', indent+'last', indent+'DOC, __LINE__);'])
         compare_source(f'document {quote!r} {indent!r} {newline!r} {body!r}', source.encode())
+    diagnostics('mixed line endings and non-ASCII marker',
+                '<?php\rvar_dump(<<<終\r  終字\r\n \r  $missing\n  終, __LINE__);'.encode())
     for quote, prefix in product(['', "'"], [' ', '\t', '  first\n', '  first\n\t', '']):
         source = f'<?php\necho "before";echo <<<{quote}E{quote}\n{prefix}$x\n  E;'
         diagnostics(f'indentation {quote!r} {prefix!r}', source.encode(), 255)
