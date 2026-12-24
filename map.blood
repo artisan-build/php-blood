@@ -4,11 +4,12 @@ priv fn walking(op: str) -> bool { op == "array_walk" || op == "array_walk_recur
 priv fn user_sort(op: str) -> bool { op == "usort" || op == "uasort" || op == "uksort" }
 
 priv fn array_callback(op: str) -> bool {
-    walking(op) || user_sort(op) || op == "array_map" || op == "array_filter" || op == "array_reduce" || op == "array_find" ||
+    walking(op) || user_sort(op) || op == "preg_replace_callback" || op == "array_map" || op == "array_filter" || op == "array_reduce" || op == "array_find" ||
         op == "array_find_key" || op == "array_any" || op == "array_all"
 }
 
 priv fn map_header(op: str) -> Vec<str> {
+    if op == "preg_replace_callback" { return ["function", op.clone(), "copy", "", "$$pattern", "", "", "$$callback", "", "callable", "$$subject", "", "", "$$limit", "i-1", "int", "&$$count", "n", "", "$$flags", "i0", "int"] }
     if user_sort(op) { return ["function", op.clone(), "copy", "true", "&$$array", "", "array", "$$callback", "", "callable"] }
     if walking(op) { return ["function", op.clone(), "copy", "true", "&$$array", "", "", "$$callback", "", "", "$$arg", "n", ""] }
     if op != "array_map" {
@@ -33,12 +34,15 @@ priv fn map_expression(mut p: Parser, line: u64, dst: str) fails { std.Malformed
     let unpack = false
     let named = false
     let first = walking(op) || user_sort(op)
+    let position: u64 = 0
     while !accept(mut p, ")") {
+        position += 1
         if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
             named = true
             let label = identifier(mut p)?
             expect(mut p, ":")?
-            let value = if (walking(op) || user_sort(op)) && label == "array" && peek(p).starts_with("$$") { reference_path(mut p, line)? } else { expression(mut p)? }
+            let ref_arg = ((walking(op) || user_sort(op)) && label == "array") || (op == "preg_replace_callback" && label == "count")
+            let value = if ref_arg && peek(p).starts_with("$$") { reference_path(mut p, line)? } else { expression(mut p)? }
             emit(mut p, line, ["spread_args", columns.clone(), move value, "map", op.clone(), move label])
         } else if named { fail std.Malformed { at: line } }
         else if accept(mut p, "...") {
@@ -52,6 +56,8 @@ priv fn map_expression(mut p: Parser, line: u64, dst: str) fails { std.Malformed
             unpack_arguments(mut p, line, ["spread_args", columns.clone(), move value, "map", op.clone(), ""], 0)
         } else if first {
             output_argument(mut p, op, "$columns/+", 1, "array")?
+        } else if op == "preg_replace_callback" && position == 5 && !unpack {
+            output_argument(mut p, op, "$columns/+", 5, "count")?
         } else {
             if unpack { fail std.Malformed { at: line } }
             let value = expression(mut p)?
@@ -72,10 +78,15 @@ priv fn map_loop(mut p: Parser, line: u64, dst: str, op: str, move columns: str)
     let begin = p.code.len()
     emit(mut p, line, ["map_init", columns.clone(), dst.clone(), callback.clone(), cursors.clone(), op.clone()])
     let step = p.code.len()
-    emit(mut p, line, [if op == "array_map" { "map_row" } else { "scan_row" }, columns.clone(), cursors.clone(), key.clone(), args.clone(), result.clone(), dst.clone(), op.clone()])
+    let row = if op == "array_map" { "map_row" } else if op == "preg_replace_callback" { "preg_row" } else { "scan_row" }
+    emit(mut p, line, [move row, columns.clone(), cursors.clone(), key.clone(), args.clone(), result.clone(), dst.clone(), op.clone()])
     emit(mut p, line, ["callable", op.clone(), result.clone(), move callback, "...$args"])
     let finish = p.code.len()
     if op == "array_map" { emit(mut p, line, ["element", "$dst/:$key", move result]) }
+    else if op == "preg_replace_callback" {
+        emit(mut p, line, ["cast", key.clone(), move result, "string", "string"])
+        emit(mut p, line, ["preg_result", move cursors, move key])
+    }
     else if walking(op) {
         emit(mut p, line, ["unset", move result])
         emit(mut p, line, ["unset", move key])
@@ -83,7 +94,7 @@ priv fn map_loop(mut p: Parser, line: u64, dst: str, op: str, move columns: str)
     else { emit(mut p, line, ["scan_result", move columns, move cursors, move result, dst.clone(), op.clone()]) }
     emit(mut p, line, ["unset", move args])
     jump(mut p, step)
-    if op != "array_map" && !walking(op) { patch_here(mut p, finish) }
+    if op != "array_map" && op != "preg_replace_callback" && !walking(op) { patch_here(mut p, finish) }
     patch_here(mut p, step)
     patch_here(mut p, begin)
 }
@@ -115,6 +126,7 @@ priv fn start_map(mut h: Heap, code: Vec<Instruction>, pc: u64, autoload: bool, 
     let w = code[pc].words
     let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
     let count = order_arguments(mut h.tables[id], map_header(w[5]), 0)
+    if w[5] == "preg_replace_callback" { return start_preg_callback(mut h, code, pc, id, count, autoload, mut out) }
     if w[5] != "array_map" { return start_scan(mut h, code, pc, id, count, autoload, mut out) }
     if count < 2 {
         out.fatal = "ArgumentCountError: array_map() expects at least 2 arguments, $count given"
@@ -212,6 +224,8 @@ priv fn map_builtin(mut h: Heap, code: Vec<Instruction>, pc: u64, name: str, mut
         }
         if pending < count || join.item is .Object(_) { out.unsupported = true }
         h.strict = strict
+    } else if counting(name) && count == 1 && detail(h, row, 0) is .Array(src) {
+        result = .Int(live_count(h.tables[src]))
     } else if array_lookup(name) || array_mutator(name) || counting(name) || name == "call_user_func" {
         out.unsupported = true
     } else if count != 1 {

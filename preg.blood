@@ -161,9 +161,11 @@ priv fn preg_search(mut h: Heap, op: str, args: Vec<Value>, dest: str, mut count
     let all = op == "preg_match_all"
     let split = op == "preg_split"
     let order = flags & 255
-    let invalid = if all { order > 2 } else { !split && order != 0 }
-    let rows = if (all && !invalid) || split || replace { text.len()*2+1 } else { 1 }
+    let callback = op == "preg_replace_callback"
+    let invalid = if all { order > 2 } else { !split && !callback && order != 0 }
+    let rows = if (all && !invalid) || split || replace || callback { text.len()*2+1 } else { 1 }
     let remaining = rows
+    if callback && args[2] is .Int(limit) && limit >= 0 { remaining = limit.to_u64() }
     if op == "preg_grep" && args[2] == Value.Int(0) { remaining = 0 }
     if replace && args.len() > 3 && args[3] is .Int(limit) && limit >= 0 { remaining = limit.to_u64() }
     if split && args.len() > 2 && args[2] is .Int(limit) {
@@ -198,6 +200,13 @@ priv fn preg_search(mut h: Heap, op: str, args: Vec<Value>, dest: str, mut count
     if invalid { out.fatal = "ValueError: $op(): Argument #4 ($$flags) must be a PREG_* constant"; return .Null }
     h.preg_error = if rc >= -1 { 0 } else if rc >= -23 { 4 } else if rc == -36 { 5 } else if rc == -47 { 2 } else if rc == -53 { 3 } else { 1 }
     if rc < -1 { return .Bool(false) }
+    if callback {
+        let matches = allocate(mut h)
+        preg_captures(mut h, matches, text, spans, names, true, (flags & 768) | 2, mut out)
+        let literals = preg_parts(mut h, text, spans, 0, mut out)
+        let pieces = allocate(mut h)
+        return .Array(trace_inputs(mut h, [.Array(matches), move literals, .Array(pieces), .Int(0)]))
+    }
     if replace {
         let .Binary(template) = args[1] else { out.unsupported = true; return .Null }
         count += spans[1].to_i64()
