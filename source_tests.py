@@ -1423,6 +1423,18 @@ for ($i = 0; $i < 2; ++$i) {
         class N {function __toString(){echo "s"; return "N";}}
         $n=new N; define(value:22,constant_name:$n);
         var_dump(constant(name:$n),defined(constant_name:$n));''')
+    compare_source('constant lookups load the owner and keep alias spelling in errors', b'''<?php
+        spl_autoload_register(function($name){
+            echo $name;
+            if ($name === 'Alias') {
+                class Target {const X=7; private const Y=3;}
+                class_alias('Target', 'Alias');
+            }
+        });
+        $probe = defined(...);
+        var_dump($probe('Unknown::X'), defined('Alias::X'), constant('Alias::X'));
+        try { constant('Alias::Y'); } catch (Error $e) { echo $e->getMessage(); }
+        try { constant('Missing::Z'); } catch (Error $e) { echo $e->getTraceAsString(); }''')
     compare_source('constant calls through first-class and array callbacks', b'''<?php
         call_user_func_array("define",["X",2]); $f=constant(...); $g=defined(...);
         var_dump($f("X"),$g("X"),array_map("constant",["X"]));''')
