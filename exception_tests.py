@@ -7,6 +7,13 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    compare_source('recursive equality guards the first operand after PHP orders the slots', b'''<?php
+        function cycle(){global $a;return $a;}
+        $a=[&$a];$b=[[]];$list=[$b];
+        var_dump($b===$a,$a===[[],0],$a===$a);
+        try {var_dump($a===$b);} catch(Error $e) {echo $e->getMessage();}
+        try {var_dump($list[0]==cycle());} catch(Error $e) {echo $e->getMessage();}
+        var_dump($b<=>$a);''')
     compare_source('key conversion freezes the offset before reading a bare right operand', b'''<?php
         $a=[];$k=1.5;$x=3;
         set_error_handler(function()use(&$k,&$x){$k=9;++$x;});

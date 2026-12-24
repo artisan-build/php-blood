@@ -331,9 +331,7 @@ priv fn path_tail(mut p: Parser, move path: str) -> str fails { std.Malformed } 
     read_path(mut p, move path, false)?
 }
 
-// PHP coerces a literal array property name while compiling, even if the
-// receiver turns out to be null. A variable inside it delays the warning.
-priv fn literal_property_array(code: Vec<Instruction>, begin: u64, slot: str) -> bool {
+priv fn constant_array_operand(code: Vec<Instruction>, begin: u64, slot: str) -> bool {
     if begin == code.len() || code[begin].words[0] != "array" || code[begin].words[1] != slot { return false }
     for i in begin+1..code.len() {
         let w = code[i].words
@@ -347,7 +345,8 @@ priv fn literal_property_array(code: Vec<Instruction>, begin: u64, slot: str) ->
 
 priv fn property_slot(mut p: Parser, line: u64, begin: u64, move slot: str) -> str {
     let dst = temporary(mut p)
-    if literal_property_array(p.code, begin, slot) {
+    // PHP converts constant names before it knows whether the receiver is null.
+    if constant_array_operand(p.code, begin, slot) {
         emit(mut p, line, ["compile_warning", "Warning: Array to string conversion"])
         emit(mut p, line, ["set", dst.clone(), "s${std.enc.hex_str("Array")}"])
     } else {
