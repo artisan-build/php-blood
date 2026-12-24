@@ -212,6 +212,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
             }
             magic = !b.magic.is_empty()
             opaque_magic = b.opaque_magic
+            if scope_builtin(b.builtin) { internal = b.builtin.clone() }
             if !b.builtin.is_empty() && class_kind(code, b.scope) == "enum" { internal = b.builtin.clone() }
             if callback && (b.builtin == "var_dump" || b.builtin == "array_multisort" || (window_builtin(b.builtin) && b.builtin != "var_export" && !array_set(b.builtin))) { internal = b.builtin.clone() }
             if !callback && window_builtin(b.builtin) && !variadic_window(b.builtin) && b.builtin != "var_export" && !replacement_call(b.builtin) { internal = b.builtin.clone() }
@@ -240,6 +241,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         else if internal.ends_with("::cases") { ["static_method", internal.clone(), "public", "array"] }
         else if internal.contains("::") { ["static_method", internal.clone(), "public", "", "$$value", "", "string|int"] }
         else if internal == "array_multisort" { ["function", internal.clone(), "copy", "bool", "&$$array", "", "", "&$$rest", "...", ""] }
+        else if scope_builtin(internal) { scope_header(internal) }
         else if !internal.is_empty() { window_header(internal) } else { code[target].words.clone() }
     if w[0] == "iterator_arg" {
         let raw = read_value(h, w[5], mut out)

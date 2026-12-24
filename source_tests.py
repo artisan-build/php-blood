@@ -177,6 +177,8 @@ call_user_functions/call_user_func_array_invalid_type
 call_user_functions/call_user_func_array_array_slice_type
 call_user_functions/call_user_func_array_array_slice_type_strict
 bug39944 dynamic_call/bug69167
+dynamic_call/dynamic_call_005 dynamic_call/dynamic_call_006
+dynamic_call/dynamic_call_007 dynamic_call/dynamic_call_008
 objects/objects_033
 bug34879
 foreach/foreach_011

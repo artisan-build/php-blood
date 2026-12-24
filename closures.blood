@@ -254,7 +254,7 @@ priv fn function_extension(key: str) -> str {
         "json_encode" | "json_decode" | "json_validate" | "json_last_error" | "json_last_error_msg" => "json",
         "iterator_count" | "iterator_to_array" | "spl_object_id" => "SPL",
         "debug_backtrace" | "debug_print_backtrace" | "get_declared_traits" | "gc_collect_cycles" |
-        "func_get_arg" | "func_get_args" | "func_num_args" | "function_exists" | "strlen" |
+        "func_get_arg" | "func_get_args" | "func_num_args" | "get_defined_vars" | "function_exists" | "strlen" |
         "strcmp" | "strncmp" | "strcasecmp" | "strncasecmp" | "get_resource_type" | "get_resource_id" |
         "is_a" | "is_subclass_of" | "class_exists" | "enum_exists" | "interface_exists" | "trait_exists" |
         "method_exists" | "property_exists" | "get_class_methods" | "get_class_vars" | "get_object_vars" |
@@ -279,6 +279,44 @@ priv fn invocation(h: Heap, code: Vec<Instruction>, input: Value, name: str, mut
     resolve_callable(h, code, input, mut out)
 }
 
+priv fn scope_builtin(name: str) -> bool {
+    match name {
+        "extract" | "compact" | "get_defined_vars" | "func_get_arg" | "func_get_args" | "func_num_args" => true,
+        _ => false,
+    }
+}
+
+priv fn scope_header(name: str) -> Vec<str> {
+    match name {
+        "extract" => ["function", "extract", "copy", "int", "&$$array", "", "array", "$$flags", "0", "int", "$$prefix", "", "string"],
+        "compact" => ["function", "compact", "copy", "array", "$$var_name", "", "", "$$var_names", "...", ""],
+        "func_get_arg" => ["function", "func_get_arg", "copy", "mixed", "$$position", "", "int"],
+        _ => ["function", name.clone(), "copy", ""],
+    }
+}
+
+// These functions are callable. PHP validates their parameters before it
+// refuses access to the caller's locals through a dynamic invocation.
+priv fn dynamic_scope(mut h: Heap, name: str, args: Vec<Value>, mut out: Output) {
+    let count = args.len()
+    if name == "extract" {
+        let flags: i64 = 0
+        let prefix = ""
+        extract_options(mut h, args, mut flags, mut prefix, mut out)
+    } else if name == "compact" {
+        if count == 0 { out.fatal = "ArgumentCountError: compact() expects at least 1 argument, 0 given" }
+    } else {
+        let single = name == "func_get_arg"
+        if count != (if single { 1 } else { 0 }) {
+            let expected = if single { "1 argument" } else { "0 arguments" }
+            out.fatal = "ArgumentCountError: $name() expects exactly $expected, $count given"
+        } else if name != "get_defined_vars" {
+            let _ = inspection_position(mut h, name, if single { args[0].clone() } else { Value.Null }, mut out)
+        }
+    }
+    if out.fatal.is_empty() { out.fatal = "Error: Cannot call $name() dynamically" }
+}
+
 priv fn resolve_callable(h: Heap, code: Vec<Instruction>, input: Value, mut out: Output) -> Binding {
     let v = closure_source(h, input)
     if v is .Object(id) {
@@ -299,7 +337,7 @@ priv fn resolve_callable(h: Heap, code: Vec<Instruction>, input: Value, mut out:
         let b = binding(callback_at(h, code, name))
         if b.target == code.len() {
             let lower = std.text.ascii_lower_str(name)
-            if lower == "debug_backtrace" || lower == "debug_print_backtrace" { b.builtin = lower.clone(); return b }
+            if scope_builtin(lower) || lower == "debug_backtrace" || lower == "debug_print_backtrace" { b.builtin = lower.clone(); return b }
             if window_builtin(lower) || array_reader(lower) || array_mutator(lower) || array_lookup(lower) || type_predicate(lower) || lower == "strlen" || lower == "strtoupper" || lower == "strtolower" || counting(lower) || lower == "call_user_func" || lower == "chr" || lower == "ord" || lower == "bin2hex" || lower == "var_dump" || lower == "str_increment" || lower == "str_decrement" { b.builtin = lower.clone() }
             else if lower == "exit" || lower == "die" { b.builtin = "exit" }
             else { out.fatal = "Error: Call to undefined function $name()" }
@@ -727,6 +765,40 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     if array_callback(w[1]) && !b.builtin.is_empty() {
         let result = map_builtin(mut h, code, pc, b.builtin, mut out)
         write_slot(mut h, w[2], move result, mut out)
+        return pc+1
+    }
+    if scope_builtin(b.builtin) {
+        let args: Vec<Value> = []
+        for i in offset..w.len() {
+            if w[i].starts_with("...") {
+                let .Array(src) = read_value(h, w[i][3..].clone(), mut out) else { out.unsupported = true; return pc }
+                let count = order_arguments(mut h.tables[src], scope_header(b.builtin), args.len())
+                if count != args.len()+h.tables[src].entries.len() {
+                    // compact's variadic parameter accepts the names at binding,
+                    // then rejects them inside the function, with keys intact.
+                    out.fatal = if count == 0 { "ArgumentCountError: compact() expects at least 1 argument, 0 given" }
+                        else { "ArgumentCountError: compact() does not accept unknown named parameters" }
+                    let trace = allocate(mut h)
+                    for arg in args {
+                        let c = create(mut h, arg.clone())
+                        append_dense(mut h, trace, c)
+                    }
+                    // Omit the empty var_name slot inserted before variadic keys.
+                    trace_spread(mut h, trace, src, if count == 0 { 1 } else { 0 })
+                    builtin_exception(mut h, code, b.builtin, trace, mut out)
+                    return pc+1
+                }
+                for entry in h.tables[src].entries {
+                    if entry.cell != 0 { args.push(h.cells[entry.cell].value.clone()) }
+                    else if args.is_empty() {
+                        out.fatal = "ArgumentCountError: extract(): Argument #1 ($$array) not passed"
+                        args.push(.Null)
+                    } else { args.push(if out.fatal.is_empty() { Value.Int(0) } else { Value.Null }) }
+                }
+            } else { args.push(read_value(h, w[i], mut out)) }
+        }
+        if out.fatal.is_empty() { dynamic_scope(mut h, b.builtin, args, mut out) }
+        window_error(mut h, code, b.builtin, args, mut out)
         return pc+1
     }
     if b.builtin == "debug_backtrace" || b.builtin == "debug_print_backtrace" {
