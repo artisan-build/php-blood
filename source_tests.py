@@ -708,6 +708,14 @@ if __name__ == '__main__':
                  'gh11281', 'DateTimeZone_serialize_errors', 'DateTimeZone_construct_error', '012', 'bug52290',
                  'bug77243-001']:
         compare_source('date '+case, *fixture_parts(date_tests / (case+'.phpt')))
+    compare_source('abbreviations fix daylight flags and distinguish zone names', b'''<?php
+foreach (['GMT', 'utc', 'EDT', 'IST', 'CEST', 'GMT+5', 'gmt+5'] as $s) {
+    $d = new DateTimeImmutable("2024-01-01 $s");
+    var_dump($d->format('c e T I Z p'), $d->getTimezone(), unserialize(serialize($d)));
+    try { var_dump(new DateTimeZone($s)); } catch (DateInvalidTimeZoneException $e) { echo $e; }
+}
+var_dump(new DateTimeZone('GMT') == new DateTimeZone('Z'), timezone_open('UTC+5'));
+''')
     compare_source('signed years, week zero weekday and expanded timestamp round trips', b'''<?php
 foreach (['0000-00-00', '-0001-12-31', '+10000-01-01', '2020-W01-0', '2021W53', '2019W013T23:59:59Z'] as $s) {
     $d = new DateTime($s);

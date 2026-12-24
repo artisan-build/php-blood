@@ -1,10 +1,35 @@
 namespace php_blood
 
 @derive(Copy)
-priv enum DateZone { Utc, Zulu, Offset(i64) }
+priv enum DateZone { Utc, Abbreviation(ZoneLabel), Offset(i64) }
+
+@derive(Copy)
+priv struct ZoneLabel { letters: [u8; 4], length: u64, seconds: i64, daylight: bool }
+
+// These are fixed clock offsets, not regional rules. For ambiguous labels
+// PHP chooses one interpretation even when the date is out of season.
+priv fn abbreviation(bytes: Vec<u8>) -> Option<DateZone> {
+    if bytes.len() > 4 { return .None }
+    let name = std.text.ascii_upper_str(std.text.from_utf8_slice(bytes) ?? "")
+    let hours: i64 = match name {
+        "HST" => -10, "PST" => -8, "MST" | "PDT" => -7, "CST" | "MDT" => -6,
+        "EST" | "CDT" => -5, "AST" | "EDT" => -4, "ADT" => -3,
+        "GMT" | "UTC" | "Z" | "WET" => 0, "CET" | "BST" | "WEST" => 1,
+        "IST" | "EET" | "CEST" => 2, "EEST" => 3, "JST" => 9,
+        "AEST" => 10, "AEDT" => 11, "NZST" => 12, "NZDT" => 13,
+        _ => return .None,
+    }
+    let daylight = match name {
+        "PDT" | "MDT" | "CDT" | "EDT" | "ADT" | "BST" | "WEST" | "CEST" | "EEST" | "AEDT" | "NZDT" => true,
+        _ => false,
+    }
+    let letters: [u8; 4] = [0, 0, 0, 0]
+    for i in 0..bytes.len() { letters[i] = bytes[i] & 223 }
+    .Some(.Abbreviation(ZoneLabel { letters, length: bytes.len(), seconds: hours*3600, daylight }))
+}
 
 priv fn zone_seconds(zone: DateZone) -> i64 {
-    match zone { .Offset(seconds) => seconds, _ => 0 }
+    match zone { .Offset(seconds) => seconds, .Abbreviation(label) => label.seconds, .Utc => 0 }
 }
 
 priv fn zone_offset(offset: i64) -> str {
@@ -15,7 +40,8 @@ priv fn zone_offset(offset: i64) -> str {
 
 priv fn zone_name(zone: DateZone) -> str {
     match zone {
-        .Utc => "UTC", .Zulu => "Z",
+        .Utc => "UTC",
+        .Abbreviation(label) => std.text.from_utf8_slice(label.letters[..label.length]) ?? "",
         .Offset(seconds) => {
             let remainder = if seconds < 0 { -(seconds%60) } else { seconds%60 }
             if remainder == 0 { zone_offset(seconds) } else { "${zone_offset(seconds)}:${date_digits(remainder, 2)}" }
@@ -24,9 +50,14 @@ priv fn zone_name(zone: DateZone) -> str {
 }
 
 priv fn parse_zone(bytes: Vec<u8>) -> Option<DateZone> {
-    if bytes == std.bytes.of_str("Z") { return .Some(.Zulu) }
     if bytes == std.bytes.of_str("UTC") { return .Some(.Utc) }
     let n = bytes.len()
+    if n > 0 && std.text.is_ascii_alpha(bytes[0]) {
+        if n > 4 && (bytes[3] == '+' || bytes[3] == '-') && bytes[..3] == std.bytes.of_str("GMT") {
+            return parse_zone(bytes[3..].to_vec())
+        }
+        return abbreviation(bytes)
+    }
     if n < 2 || n > 9 || (bytes[0] != '+' && bytes[0] != '-') { return .None }
     let hours: i64 = 0
     let minutes: i64 = 0
@@ -49,6 +80,16 @@ priv fn parse_zone(bytes: Vec<u8>) -> Option<DateZone> {
     if hours < 0 || hours > 24 || minutes < 0 || minutes > 59 || seconds < 0 || seconds > 60 { return .None }
     let offset = hours*3600+minutes*60+seconds
     .Some(.Offset(if bytes[0] == '-' { -offset } else { offset }))
+}
+
+// Only uppercase GMT introduces a numeric offset. A second zone is
+// ignored in a date string but rejected by the standalone zone constructor.
+priv fn double_zone(bytes: Vec<u8>) -> Option<DateZone> {
+    let i: u64 = 0
+    while i < bytes.len() && i < 4 && std.text.is_ascii_alpha(bytes[i]) { i += 1 }
+    if i == 0 || i >= bytes.len() || (bytes[i] != '+' && bytes[i] != '-') { return .None }
+    if parse_zone(bytes[i..].to_vec()) is .None { return .None }
+    parse_zone(bytes[..i].to_vec())
 }
 
 priv fn date_number(bytes: Vec<u8>, start: u64, width: u64) -> i64 {
@@ -188,8 +229,9 @@ priv fn parse_instant(bytes: Vec<u8>, fallback: DateZone) -> Option<Instant> {
     if pos < bytes.len() {
         let suffix: Vec<u8> = []
         suffix.push_bytes(bytes[pos..])
-        let .Some(parsed) = parse_zone(suffix) else { return .None }
-        zone = parsed
+        if parse_zone(suffix) is .Some(parsed) { zone = parsed }
+        else if double_zone(suffix) is .Some(first) { zone = first }
+        else { return .None }
     }
     .Some(Instant { seconds: calendar_seconds(day, seconds-zone_seconds(zone)), micros, zone })
 }
