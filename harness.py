@@ -61,7 +61,7 @@ def parse_fixture(data):
     if len(sections) < 3 or sections[0][1] != b'TEST' or sections[-2][1] not in (b'FILE', b'FILEEOF'):
         return None
     seen = set()
-    reporting = None
+    options = {}
     for index, header in enumerate(sections[1:-2], 1):
         kind = header[1]
         if not header[2] or kind not in (b'CREDITS', b'DESCRIPTION', b'INI', b'SKIPIF', b'EXTENSIONS', b'WHITESPACE_SENSITIVE') or kind in seen:
@@ -84,15 +84,26 @@ def parse_fixture(data):
                 if not line.strip():
                     continue
                 name, sep, value = line.partition(b'=')
-                if name.strip() == b'error_reporting':
+                name, value = name.strip(), value.strip()
+                if not sep or name in options:
+                    return None
+                if name == b'error_reporting':
                     # Only reconstruct a decimal mask with every fatal category enabled.
-                    if reporting is not None or not re.fullmatch(rb'[1-9][0-9]{0,4}', value.strip()):
+                    if not re.fullmatch(rb'[1-9][0-9]{0,4}', value):
                         return None
                     reporting = int(value)
                     if reporting > 32767 or reporting & 341 != 341:
                         return None
-                    continue
-                if not sep or fixture_defaults().get(name.strip()) != value.strip():
+                    options[name] = reporting
+                elif name == b'zend.exception_string_param_max_len':
+                    if not re.fullmatch(rb'0|[1-9][0-9]{0,6}', value) or int(value) > 1000000:
+                        return None
+                    options[name] = int(value)
+                elif name == b'zend.exception_ignore_args':
+                    if value.lower() not in (b'0', b'1', b'on', b'off'):
+                        return None
+                    options[name] = int(value.lower() in (b'1', b'on'))
+                elif fixture_defaults().get(name) != value:
                     return None
     source, expected = sections[-2:]
     if not source[2] or not expected[2]:
@@ -101,7 +112,7 @@ def parse_fixture(data):
     # run-tests.php removes only trailing line breaks from FILEEOF, before execution.
     if source[1] == b'FILEEOF':
         program = program.rstrip(b'\r\n')
-    return expected[1], program, data[expected.end():], reporting
+    return expected[1], program, data[expected.end():], options or None
 
 
 def fixture_parts(path, expectation=b'EXPECT'):

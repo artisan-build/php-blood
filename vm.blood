@@ -1411,7 +1411,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let message = read_value(h, ins.words[1], mut out)
             if message is .Binary(_) {
                 let level = read_value(h, ins.words[3], mut out)
-                out.fatal_call = "${ins.words[2]}(${trace_value(h, message)}, ${trace_value(h, level)})"
+                out.fatal_call = if h.ignore_args { "${ins.words[2]}()" } else { "${ins.words[2]}(${trace_value(h, message)}, ${trace_value(h, level)})" }
                 let line = out.line
                 report(mut out, Notice { level: 256, text: binary_text(message), line })
                 write_slot(mut h, ins.words[1], .Bool(true), mut out)
@@ -1608,8 +1608,8 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         else if op == "unmatched" {
             let v = read_value(h, ins.words[1], mut out)
-            let opaque = v is .Array(_) || (v is .Object(id) && !inherits(h.tables[id], "UnitEnum"))
-            let label = if opaque { "of type ${given_type(h, v)}" } else { trace_value(h, v) }
+            let opaque = h.ignore_args || (h.trace_limit == 0 && v is .Binary(_)) || v is .Array(_) || (v is .Object(id) && !inherits(h.tables[id], "UnitEnum"))
+            let label = if !opaque { trace_value(h, v) } else if v is .Object(_) { "of type ${given_type(h, v)}" } else { "of type ${type_name(v)}" }
             out.fatal = "UnhandledMatchError: Unhandled match case $label"
         }
         else if op == "supplied" {

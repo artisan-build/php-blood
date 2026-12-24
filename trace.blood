@@ -39,7 +39,7 @@ priv fn trace_value(h: Heap, v: Value) -> str {
             }
             "Object(${display_class(obj.lineage[0])})"
         },
-        .Binary(b) => trace_string(b, 15), .Array(_) => "Array", .Int(n) => "$n",
+        .Binary(b) => trace_string(b, h.trace_limit), .Array(_) => "Array", .Int(n) => "$n",
         .Bool(b) => if b { "true" } else { "false" },
         .Double(bits) => {
             let x = std.f64.from_bits(bits)
@@ -138,8 +138,13 @@ priv fn trace_arguments(h: Heap, id: u64) -> str {
     text.to_str() ?? ""
 }
 
+priv fn exception_frames(mut h: Heap, code: Vec<Instruction>) -> u64 {
+    let options: i64 = if h.ignore_args { 2 } else { 0 }
+    trace_array(mut h, code, options, 0)
+}
+
 priv fn numbered_trace(mut h: Heap, code: Vec<Instruction>, first: u64) -> str {
-    let frames = trace_array(mut h, code, 0, 0)
+    let frames = exception_frames(mut h, code)
     let root = create(mut h, .Array(frames))
     let text = "${render_trace(h, frames, first)}#${first+h.tables[frames].entries.len()} {main}"
     release(mut h, root)

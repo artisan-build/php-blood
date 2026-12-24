@@ -12,6 +12,8 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
 match/046
+match/048
+match/049
 jump/jump13
 generators/finally/yield_yield
 generators/yield_from_multi_tree
