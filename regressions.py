@@ -149,6 +149,7 @@ Call to undefined function strlen():0bool(true)
         if not fixture or fixture[3] != {b'precision': digits}:
             raise SystemExit(f'Lost PHPT precision: {digits}')
     for section in [b'--INI--\nopcache.optimization_level=-1', b'--INI--\nopcache.optimization_level=0;foo',
+                    b'--INI--\narg_separator.output=;', b'--INI--\narg_separator.output=&amp;',
                     b'--INI--\npcre.jit=1', b'--INI--\npcre.recursion_limit=100001', b'--INI--\npcre.backtrack_limit=1000001',
                     b'--INI--\npcre.recursion_limit=1;foo', b'--INI--\npcre.backtrack_limit=-1',
                     b'--INI--\nallow_url_fopen=0', b'--INI--\nprecision=-2', b'--INI--\nprecision=1076',
