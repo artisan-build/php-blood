@@ -156,8 +156,10 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
         "newinstancewithoutconstructor" | "newinstance" | "isinstantiable" => {
             if method != "newinstancewithoutconstructor" {
                 let ctor = implementation(code, owner, "__construct")
-                let hidden = owner == "Closure" || owner == "ReflectionReference" || (ctor < code.len() && code[ctor].words[2] != "public")
+                let hidden = owner == "Closure" || owner == "ReflectionReference" || owner == "ReflectionAttribute" || (ctor < code.len() && code[ctor].words[2] != "public")
                 if method == "isinstantiable" { return .Bool(!hidden && (kind == "class" || kind == "final")) }
+                let error = allocation_error(owner, kind)
+                if !error.is_empty() { out.fatal = move error; return .Null }
                 if hidden { out.fatal = "ReflectionException: Access to non-public constructor of class $owner"; return .Null }
                 if ctor < code.len() || (internal && owner != "stdClass") { out.unsupported = true; return .Null }
             } else if internal {
@@ -165,7 +167,8 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
                     out.fatal = "ReflectionException: Class $owner is an internal class marked as final that cannot be instantiated without invoking its constructor"
                     return .Null
                 }
-                if kind == "interface" { out.fatal = "Error: Cannot instantiate interface $owner"; return .Null }
+                let error = allocation_error(owner, kind)
+                if !error.is_empty() { out.fatal = move error; return .Null }
                 if owner != "stdClass" && !spl_array(owner) && exception_type(owner).is_empty() { out.unsupported = true; return .Null }
             }
             let value = instantiate(mut h, code, owner, mut out)

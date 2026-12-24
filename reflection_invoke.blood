@@ -149,8 +149,29 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         } else if packed && !args.is_empty() && !(args[0] is .Array(_)) {
             out.fatal = "TypeError: ReflectionClass::newInstanceArgs(): Argument #1 ($$args) must be of type array, ${given_type(h, args[0])} given"
         } else if class_at(code, owner) == code.len() && owner != "stdClass" {
-            if owner == "Closure" { out.fatal = "ReflectionException: Access to non-public constructor of class Closure" }
-            else { out.unsupported = true; return pc+1 }
+            let _ = reflection_query(mut h, code, owner, "newinstance", mut out)
+            if out.unsupported { return pc+1 }
+            if owner == "FiberError" {
+                // Unlike Generator, FiberError rejects construction inside
+                // __construct, so the trace includes both sets of arguments.
+                let outer = trace_inputs(mut h, args)
+                let values: Vec<Value> = []
+                if packed && !args.is_empty() && args[0] is .Array(src) {
+                    for entry in h.tables[src].entries {
+                        if entry.cell == 0 { continue }
+                        if entry.key is .Binary(_) {
+                            out.fatal = "Error: Unknown named parameter $$${binary_text(entry.key)}"
+                            internal_exception(mut h, code, label, kind, receiver, outer, mut out)
+                            return pc+1
+                        }
+                        values.push(h.cells[entry.cell].value.clone())
+                    }
+                } else { values = args.clone() }
+                internal_exception(mut h, code, label, kind, receiver, outer, mut out)
+                let inner = trace_inputs(mut h, values)
+                prepend_internal_frame(mut h, 0, "__construct", owner, receiver, inner)
+                return pc+1
+            }
         } else {
             let supplied = if packed && !args.is_empty() && args[0] is .Array(src) { !h.tables[src].entries.is_empty() } else { !args.is_empty() }
             let scope = if ctor < code.len() { code[ctor].words[1].split("::")[0].clone() } else { "" }

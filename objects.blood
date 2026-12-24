@@ -93,6 +93,16 @@ priv fn constructed(mut h: Heap, code: Vec<Instruction>, id: u64) {
     if target < code.len() { h.tables[id].destructor = target }
 }
 
+priv fn allocation_error(owner: str, kind: str) -> str {
+    if owner == "Closure" { return "Error: Instantiation of class Closure is not allowed" }
+    if owner == "Generator" || owner == "FiberError" {
+        return "Error: The \"$owner\" class is reserved for internal use and cannot be manually instantiated"
+    }
+    if kind == "abstract" { return "Error: Cannot instantiate abstract class $owner" }
+    if kind == "interface" || kind == "trait" || kind == "enum" { return "Error: Cannot instantiate $kind $owner" }
+    ""
+}
+
 priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Output) -> Value {
     if std.text.eq_ignore_ascii_case(name, "ReflectionClass") { return class_reflector(mut h, .Undefined) }
     if std.text.eq_ignore_ascii_case(name, "ReflectionObject") { return reflector(mut h, "ReflectionObject", .Undefined, "") }
@@ -105,14 +115,14 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     if std.text.eq_ignore_ascii_case(name, "ReflectionProperty") { return reflector(mut h, "ReflectionProperty", .Undefined, "") }
     if std.text.eq_ignore_ascii_case(name, "__PHP_Incomplete_Class") { return incomplete_object(mut h, "") }
     if std.text.eq_ignore_ascii_case(name, "WeakReference") { return weak_wrapper(mut h, .None) }
-    if std.text.eq_ignore_ascii_case(name, "ReflectionReference") {
+    let marker = internal_type(name)
+    if marker == "ReflectionReference" || marker == "ReflectionAttribute" {
         let scope = if h.frames.is_empty() { "" } else { h.frames[h.frames.len()-1].scope.clone() }
         let from = if scope.is_empty() { "global scope" } else { "scope $scope" }
-        out.fatal = "Error: Call to private ReflectionReference::__construct() from $from"
+        out.fatal = "Error: Call to private $marker::__construct() from $from"
         return .Null
     }
     if std.text.eq_ignore_ascii_case(name, "SensitiveParameterValue") { return sensitive_value(mut h, .Undefined) }
-    let marker = internal_type(name)
     if marker == "ReflectionGenerator" || marker == "Fiber" { return .Object(marker_object(mut h, marker)) }
     if marker == "ReflectionEnum" || case_reflector(marker) { return reflector(mut h, marker, .Undefined, "") }
     if internal_attribute_flags(marker) != 0 { return .Object(marker_object(mut h, marker)) }
@@ -120,9 +130,9 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     if std.text.eq_ignore_ascii_case(name, "SplObjectStorage") { return array_iterator(mut h, "SplObjectStorage") }
     if std.text.eq_ignore_ascii_case(name, "ArrayObject") { return array_iterator(mut h, "ArrayObject") }
     if std.text.eq_ignore_ascii_case(name, "ArrayIterator") { return array_iterator(mut h, "ArrayIterator") }
-    if std.text.eq_ignore_ascii_case(name, "Generator") {
-        out.fatal = "Error: The \"Generator\" class is reserved for internal use and cannot be manually instantiated"
-        return .Null
+    if !marker.is_empty() && marker != "FiberError" {
+        let error = allocation_error(marker, class_kind(code, marker))
+        if !error.is_empty() { out.fatal = move error; return .Null }
     }
     let chain: Vec<u64> = []
     let lineage: Vec<str> = []
@@ -144,8 +154,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
         let at = class_at(code, next)
         if at == code.len() { out.fatal = "Error: Class \"$next\" not found"; return .Null }
         if chain.is_empty() && code[at].words[3] != "class" && code[at].words[3] != "final" {
-            let kind = if code[at].words[3] == "abstract" { "abstract class" } else { code[at].words[3].clone() }
-            out.fatal = "Error: Cannot instantiate $kind ${code[at].words[1]}"
+            out.fatal = allocation_error(code[at].words[1], code[at].words[3])
             return .Null
         }
         if chain.contains(at) { out.unsupported = true; return .Null }
