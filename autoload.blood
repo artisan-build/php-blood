@@ -125,6 +125,27 @@ priv fn probe_kind(op: str, kind: str) -> Value {
 
 priv struct Lookup { name: str, argument: str }
 
+// Keep the declaration hidden until the parent, traits and interfaces have
+// loaded in that order. A throwing callback leaves the guard intact for retry.
+priv fn missing_dependency(h: Heap, code: Vec<Instruction>, guard: u64) -> Lookup {
+    let lookup = Lookup { name: "", argument: "" }
+    let parent = code[guard+1].words[2]
+    if !parent.is_empty() && defer_lookup(h, code, parent, "Class", mut lookup) { return lookup }
+    for kind in ["use", "implements"] {
+        let i = guard+2
+        while i < code[guard].target {
+            let op = code[guard].words[i-guard]
+            if op == kind {
+                let label = if kind == "use" { "Trait" } else { "Interface" }
+                if defer_lookup(h, code, code[i].words[2], label, mut lookup) { return lookup }
+            }
+            if (concrete(op) || op == "hook" || op == "lambda") && code[i].target > i { i = code[i].target }
+            else { i += 1 }
+        }
+    }
+    lookup
+}
+
 // Suspend only after validation. A loader can change the caller's variables,
 // so resume with the converted arguments rather than executing the call twice.
 priv fn defer_lookup(h: Heap, code: Vec<Instruction>, name: str, argument: str, mut lookup: Lookup) -> bool {
@@ -175,6 +196,10 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
         }
     }
     let owner = unalias(h, call.name)
+    if call.op == "conditional_class" {
+        if kind.is_empty() { out.fatal = "Error: ${call.argument} \"${call.name}\" not found"; return code[pc].target }
+        return pc
+    }
     if call.op == "get_class_vars" { return visible_vars(mut h, code, pc, owner, call.inputs[0].clone(), mut out) }
     let result = match call.op {
         "new" => instantiate(mut h, code, owner, mut out),

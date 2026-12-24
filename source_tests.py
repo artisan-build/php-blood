@@ -9,6 +9,7 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
+type_declarations/variance/unlinked_parent_1 type_declarations/variance/unlinked_parent_2
 type_declarations/variance/mixed_return_type
 autoload/bug78921 type_declarations/typed_properties_class_loading
 enum/enum_exists
@@ -943,6 +944,17 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
                  'isInstantiable_basic', 'isInstantiable_variation', 'isInstance_basic', 'isCloneable_002']:
         compare_source('ReflectionClass '+case, *fixture_parts(reflection / ('ReflectionClass_'+case+'.phpt')))
     spl = root.parents[1] / 'ext/spl/tests'
+    compare_source('link parents before traits and interfaces without exposing a partial class', b'''<?php
+spl_autoload_register(function($name) {
+    echo $name;
+    var_dump(class_exists('Child', false));
+    if ($name === 'Base') { class Base {} }
+    if ($name === 'Marker') { interface Marker {} }
+    if ($name === 'Helper') { trait Helper { function run() { return 7; } } }
+});
+class Child extends Base implements Marker { use Helper; }
+var_dump((new Child)->run(), class_implements('Child'));
+''')
     compare_source('member checks resume after loading only the subject class', b'''<?php
 class Base {}
 spl_autoload_register(function($name) {
