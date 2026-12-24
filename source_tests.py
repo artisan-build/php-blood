@@ -123,7 +123,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
-bug70662
+offsets/array_offset_002 bug70662 array_hash_zero loop_free_on_return live_range_phi_leak register_shutdown_function_refcount
 bug35017 bug46196 bug46241 bug63206 bug63206_1
 func_arg_fetch_optimization undef_index_to_exception modify_isref_value_return
 fe_fetch_dtor_exception bug65051 gc_053 gh14456
