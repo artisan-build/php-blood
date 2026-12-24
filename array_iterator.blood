@@ -10,6 +10,10 @@ priv fn spl_backed(t: Table) -> bool {
     !t.fields.is_empty() && spl_array(t.fields[0].owner)
 }
 
+priv fn projects_storage(t: Table) -> bool {
+    spl_backed(t) && (t.spl_flags & 1) == 0
+}
+
 priv fn array_iterator(mut h: Heap, move name: str) -> Value {
     let id = allocate(mut h)
     let number = handle(mut h)
@@ -67,11 +71,16 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mu
     let result = Value.Null
     if weak && w[0] == "construct" { return true }
     if !weak && (method == "__construct" || (method == "exchangearray" && aggregate && w.len() == 5)) {
-        if w.len() > 5 { out.unsupported = true; return true }
-        if w.len() == 5 {
+        if w.len() > 6 { out.unsupported = true; return true }
+        if w.len() == 6 {
+            let .Int(flags) = read_value(h, w[5], mut out) else { out.unsupported = true; return true }
+            h.tables[id].spl_flags = flags & 65535
+        }
+        if w.len() >= 5 {
             let arg = read_value(h, w[4], mut out)
             let backing = if arg is .Array(input) { Value.Array(duplicate(mut h, input)) }
                 else if arg is .Object(parent) && spl_backed(h.tables[parent]) && iterator_storage(h, parent) != src {
+                    if method == "__construct" && w.len() == 5 { h.tables[id].spl_flags = h.tables[parent].spl_flags }
                     let class = h.tables[id].fields[0].owner.clone()
                     let label = if method == "__construct" { "__construct" } else { "exchangeArray" }
                     diagnose(mut out, "Deprecated: $class::$label(): Using an object as a backing array for $class is deprecated, as it allows violating class constraints and invariants")
@@ -81,9 +90,15 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mu
             assign(mut h, h.tables[id].entries[0].cell, move backing)
         }
         h.tables[id].cursor = 0
+    } else if !weak && method == "setflags" && w.len() == 5 {
+        let .Int(flags) = read_value(h, w[4], mut out) else { out.unsupported = true; return true }
+        h.tables[id].spl_flags = flags & 65535
     } else if method == "getiterator" && aggregate && w.len() == 4 {
         result = array_iterator(mut h, "ArrayIterator")
-        if result is .Object(view) { assign(mut h, h.tables[view].entries[0].cell, .Object(id)) }
+        if result is .Object(view) {
+            h.tables[view].spl_flags = h.tables[id].spl_flags
+            assign(mut h, h.tables[view].entries[0].cell, .Object(id))
+        }
     } else if method == "getiteratorclass" && aggregate && w.len() == 4 {
         result = .Binary(std.bytes.of_str("ArrayIterator"))
     } else if (method == "offsetset" && w.len() == 6) || ((method == "offsetget" || method == "offsetexists" || method == "offsetunset") && w.len() == 5) {
@@ -103,7 +118,7 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mu
     } else if w.len() != 4 { out.unsupported = true }
     else if method == "getarraycopy" { result = .Array(duplicate(mut h, src)) }
     else if method == "count" { result = .Int(live_count(h.tables[src])) }
-    else if method == "getflags" { result = .Int(0) }
+    else if method == "getflags" { result = .Int(h.tables[id].spl_flags) }
     else if aggregate && method != "__clone" { out.unsupported = true }
     else if method == "rewind" || method == "__clone" { h.tables[id].cursor = 0 }
     else if method == "next" { if i < size { h.tables[id].cursor = i+1 } }

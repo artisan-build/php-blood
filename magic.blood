@@ -366,6 +366,17 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         }
     }
     let undefined = !missing && h.cells[h.tables[id].entries[index].cell].value == Value.Undefined
+    if (h.tables[id].spl_flags & 2) != 0 && (missing || inaccessible || undefined) {
+        out.fatal = ""
+        let action = if op == "fetch" { "dimension" } else { op.clone() }
+        let value = if op == "copy" { read_value(h, w[2], mut out) } else { Value.Null }
+        let cell = storage_offset(mut h, id, action, .Binary(std.bytes.of_str(name)), move value, mut out)
+        if op == "fetch" {
+            let result = if cell == 0 { Value.Null } else { h.cells[cell].value.clone() }
+            write_slot(mut h, w[2], move result, mut out)
+        } else if op == "isset" { write_slot(mut h, w[2], .Bool(cell != 0 && h.cells[cell].value != Value.Null), mut out) }
+        return pc+1
+    }
     let hook = if op == "fetch" { "__get" } else if op == "isset" { "__isset" } else if op == "unset" { "__unset" } else { "__set" }
     // A fresh typed slot suppresses overloading. Explicit unset enables it.
     if missing || inaccessible || (undefined && h.cells[h.tables[id].entries[index].cell].was_unset) {
