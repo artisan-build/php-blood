@@ -72,8 +72,9 @@ priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Ou
         let w = native_signature(if snapshot { h.tables[id].attribute_scope.clone() } else { name.clone() })
         if w.is_empty() { out.unsupported = true; return .Null }
         let label = if h.tables[id].reflected_object == 0 { "Function" } else { "Closure" }
+        let flags = if deprecated_functions().contains(name) { ", deprecated" } else { "" }
         let text = if snapshot { "Method [ <internal> public method __invoke ] {\n" }
-            else { "$label [ <internal:${function_extension(name)}> function $name ] {\n" }
+            else { "$label [ <internal$flags:${function_extension(name)}> function $name ] {\n" }
         text.push(signature_text(mut h, code, "", w, "", false, mut out))
         return .Binary(std.bytes.of_str(text))
     }
@@ -166,7 +167,7 @@ priv fn callable_text(mut h: Heap, code: Vec<Instruction>, at: u64, scope: str, 
 priv fn signature_text(mut h: Heap, code: Vec<Instruction>, owner: str, w: Vec<str>, indent: str, tentative: bool, mut out: Output) -> str {
     let text = ""
     let count = (w.len()-4)/3
-    if count > 0 || !w[3].is_empty() || w[0] == "internal_method" {
+    if count > 0 || !w[3].is_empty() || w[0] == "internal_method" || w[0] == "internal_function" {
         text.push("\n$indent  - Parameters [$count] {\n")
         for i in 0..count {
             let parameter = parameter_text(mut h, code, owner, w, i, mut out)
