@@ -381,7 +381,7 @@ constants/bug41640 property_hooks/gh15456 get_class_vars/bug29505 get_class_vars
 get_class_vars/get_class_vars_003 get_class_vars/get_class_vars_004 get_class_vars/get_class_vars_005
 get_class_vars/get_class_vars_006 get_class_vars/get_class_vars_007 get_class_vars/get_class_vars_typed_props
 exit_finally_1 exit_finally_2 exit_finally_3 magic_methods/bug32429
-exit/die_string_cast_exception exit/define_class_members_exit_die exit/exit_as_function
+exit/die_string_cast_exception exit/define_class_members_exit_die exit/exit_as_function exit/exit_string_with_buffer_output
 exit/ast_print_assert_die_const exit/ast_print_assert_die_function exit/ast_print_assert_exit_const exit/ast_print_assert_exit_function
 use_function/alias use_function/basic use_function/conflicting_use_alias use_function/conflicting_use_const_alias
 use_function/ignore_constants use_function/no_conflict_with_classes use_function/self_parent
@@ -1391,9 +1391,13 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
                  'json_encode_recursion_01', 'json_encode_recursion_02', 'json_encode_recursion_03',
                  'json_encode_recursion_04', 'json_encode_recursion_05', 'json_encode_recursion_06']:
         compare_source('JSON '+case, *fixture_parts(json_tests / (case+'.phpt')))
-    for case in ['ob_get_clean_basic_001', 'ob_get_clean_basic_002', 'ob_get_contents_basic_001',
+    for case in ['ob_010', 'ob_get_clean_basic_001', 'ob_get_clean_basic_002', 'ob_get_contents_basic_001',
                  'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321', 'gh16135']:
         compare_source('output '+case, *fixture_parts(output / (case+'.phpt')))
+    path = output / 'ob_start_basic_unerasable_001.phpt'
+    parts = read_fixture(path)
+    if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
+        raise SystemExit(f'failed {path}')
     reflection = root.parents[1] / 'ext/reflection/tests'
     compare_source('ReflectionClass autoload', *fixture_parts(reflection / 'bug26640.phpt'))
     compare_source('reflection preserves lookup inputs and distinguishes wrapped loader failures', b'''<?php

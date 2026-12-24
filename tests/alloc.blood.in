@@ -16,17 +16,17 @@ priv fn request(lines: Vec<str>) needs { Allocator } {
 }
 
 priv fn call_request(code: Vec<Instruction>) needs { LibMath, Entropy, WallClock } {
-    call_with_args(code, [])
+    call_with_args(code, [], "5")
 }
 
-priv fn call_with_args(code: Vec<Instruction>, move args: Vec<str>) needs { LibMath, Entropy, WallClock } {
+priv fn call_with_args(code: Vec<Instruction>, move args: Vec<str>, expected: str) needs { LibMath, Entropy, WallClock } {
     let h = fresh()
     h.script_args = move args
     let out = output(false)
     let program = code.clone()
     assert interpret(mut h, mut program, mut out)
     assert h.frames.is_empty() && !out.unsupported && out.errors.is_empty()
-    assert (out.data.to_str() ?? "") == "5"
+    assert (out.data.to_str() ?? "") == expected
     audit(h)
 }
 
@@ -35,7 +35,7 @@ test "getopt releases repeated options and the script argument snapshot" {
     provide { Allocator, LibMath, Entropy, WallClock } {
         let baseline = Allocator.live()
         for _ in 0..100 {
-            call_with_args(code, ["-a", "--a"])
+            call_with_args(code, ["-a", "--a"], "5")
             assert Allocator.live() == baseline
         }
     }
@@ -521,6 +521,17 @@ test "a throwing header callback releases captured state and preserves the body"
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
+test "a throwing output handler releases its capture and deferred dump writes" {
+    let code = compile_php("<?php $$o=new stdClass;ob_start(function($$s) use ($$o){throw new Exception;},1);try{var_dump('abc');}catch(Throwable){}")?
+    provide { Allocator, LibMath, Entropy, WallClock } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "string(3) \"abc\"\n")
             assert Allocator.live() == baseline
         }
     }

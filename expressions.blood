@@ -777,12 +777,12 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
         expect(mut p, "(")?
         let call: Vec<str> = ["buffer", dst.clone(), name.clone()]
         if name == "ob_start" && peek(p) != ")" {
-            if !std.text.eq_ignore_ascii_case(peek(p), "null") { fail std.Malformed { at: line } }
-            p.cursor += 1
-            call.push("")
+            let callback = expression(mut p)?
+            call.push(evaluated_operand(mut p, line, move callback))
             if peek(p) != ")" { expect(mut p, ",")? }
         }
         if (name == "ob_get_status" || name == "ob_start") && peek(p) != ")" {
+            if name == "ob_start" && peek(p) == "chunk_size" && p.tokens[p.cursor+1].text == ":" { p.cursor += 2 }
             let arg = expression(mut p)?
             call.push(evaluated_operand(mut p, line, move arg))
             if accept(mut p, ",") && name == "ob_start" && peek(p) != ")" {

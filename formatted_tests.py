@@ -484,8 +484,12 @@ if __name__ == '__main__':
             usort_object1 usort_object2 usort_variation5 usort_variation7
         '''.split()
         extensions['standard'].extend('array/sort/'+name for name in sorts)
-        for name in ['ob_clean', 'ob_end_clean', 'ob_end_flush', 'ob_flush', 'ob_get_level']:
-            result = check(ROOT.parents[1] / 'tests/output' / (name + '_basic_001.phpt'))
+        for name in ['ob_clean_basic_001', 'ob_end_clean_basic_001', 'ob_end_flush_basic_001',
+                     'ob_flush_basic_001', 'ob_get_level_basic_001', 'ob_013', 'ob_start_basic_005',
+                     'ob_start_callback_output/handler_inconsistent_echo',
+                     *(f'ob_start_basic_unerasable_{i:03}' for i in range(2, 6)),
+                     *(f'ob_start_error_{i:03}' for i in range(1, 5))]:
+            result = check(ROOT.parents[1] / 'tests/output' / (name + '.phpt'))
             print(result, 'output', name)
             if result != 'pass':
                 raise SystemExit(1)
