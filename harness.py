@@ -23,9 +23,11 @@ def pinned_cli():
 # decide eligibility, including when it follows a recognized condition.
 PLATFORM_GUARD = re.compile(
     rb'<\?php\s+if\s*\(\s*(?:PHP_INT_SIZE\s*(?:!==?\s*8|===?\s*4|<\s*8)'
+    rb'|PHP_INT_MAX\s*!==\s*9223372036854775807|\(1\s*<<\s*31\)\s*<\s*0'
     rb'|(?P<preload>getenv\((?P<envquote>[\x22\x27])SKIP_PRELOAD(?P=envquote)\))'
     rb'|(?P<windows>substr\(PHP_OS,\s*0,\s*3\)\s*===?\s*(?P<osquote>[\x22\x27])WIN(?P=osquote)))\s*\)\s*'
-    rb'(?P<brace>\{\s*)?die\s*\(\s*(?P<quote>[\x22\x27])(?i:skip)[a-zA-Z0-9 :=.-]*(?P=quote)\s*\)\s*;\s*'
+    rb'(?P<brace>\{\s*)?(?:(?P<die>die\s*\(\s*)|print\s+)'
+    rb'(?P<quote>[\x22\x27])(?i:skip)[a-zA-Z0-9_ :=.-]*(?P=quote)\s*(?(die)\)\s*);\s*'
     rb'(?(brace)\}\s*)\?>'
 )
 

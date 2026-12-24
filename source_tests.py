@@ -119,6 +119,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+bug54547 zend_signed_multiply-64bit zend_signed_multiply-64bit-2 gh19679
 self_instanceof_outside_class self_method_or_prop_outside_class indirect_property_access bind_static_exception
 strlen frameless_jmp_001 frameless_jmp_002 static_method_non_existing_class static_global_scope
 strcasecmp_basic strncmp_basic strncasecmp_basic strlen_deprecation_to_exception

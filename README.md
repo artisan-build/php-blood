@@ -59,11 +59,11 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,268 selected programs in three groups.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,272 selected programs in three groups.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,854 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 1,858 Zend programs against literal `--EXPECT--` bytes.
   They also check 400 standard extension tests (193 array, 142 string, thirteen HTTP, six path, four object, nineteen general functions, five math, three versioning, twelve serialization and three URL tests), 68 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 278 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
@@ -117,7 +117,7 @@ For these trace settings, `error_reporting` and `zend.assertions`, PHP programs 
 
 `EXTENSIONS` requires one lowercase module name per line, already loaded in the PHP CLI. The runner excludes Core and disabled OPcache and never loads modules from the fixture. This admits 204 more files for review, including 189 URI tests and nine Zend tests. It says nothing about Kin's extension support.
 
-A `SKIPIF` section qualifies only if it contains a single recognized `PHP_INT_SIZE`, Windows or `getenv('SKIP_PRELOAD')` exclusion guard that cannot trigger on the pinned CLI. The runner checks the platform and the fixed process environment itself and never executes the guard. Only selected and verified programs count toward the total.
+A `SKIPIF` section qualifies only if it contains a single recognized integer-width, Windows or `getenv('SKIP_PRELOAD')` exclusion guard that cannot trigger on the pinned CLI. The runner recognizes 64-bit checks using `PHP_INT_SIZE`, `PHP_INT_MAX` or the sign of `1 << 31`. It checks the platform and the fixed process environment itself and never executes the guard. Only selected and verified programs count toward the total.
 
 [`basename`, `dirname` and `pathinfo`](path_parts.blood) split Linux paths without touching the filesystem. `pathinfo('file', PATHINFO_EXTENSION | PATHINFO_FILENAME)` returns `file` because the extension is absent. Adding a trailing dot makes the extension present but empty, so `pathinfo('file.', PATHINFO_EXTENSION | PATHINFO_FILENAME)` returns `''`.
 
