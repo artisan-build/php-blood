@@ -357,8 +357,8 @@ list/list_keyed_evaluation_order_3 list/list_reference_007 list/list_reference_0
 list/gh11320_1 list/gh11320_2 list/list_001 list/list_002 list/list_004 list/list_keyed
 list/list_keyed_evaluation_order_2 list/list_keyed_trailing_comma list/list_mixed_nested_keyed_unkeyed
 list/list_reference_001 list/list_reference_004 list/list_reference_008 list/list_self_assign
-nullsafe_operator/002 nullsafe_operator/011 nullsafe_operator/012 nullsafe_operator/014
-nullsafe_operator/016 nullsafe_operator/027 nullsafe_operator/028 nullsafe_operator/030
+nullsafe_operator/001 nullsafe_operator/002 nullsafe_operator/011 nullsafe_operator/012 nullsafe_operator/014
+nullsafe_operator/016 nullsafe_operator/026 nullsafe_operator/027 nullsafe_operator/028 nullsafe_operator/030
 nullsafe_operator/032 nullsafe_operator/040 nullsafe_operator/bug81216
 nullsafe_operator/035 nullsafe_operator/036 nullsafe_operator/039 nullsafe_operator/bug81216_2
 nullsafe_operator/constant_propagation nullsafe_operator/gh8661

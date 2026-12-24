@@ -513,6 +513,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let serial = p.anonymous
         let readonly = class_modifiers(mut p, true)?.locked
         let anonymous = accept(mut p, "class")
+        let grouped = peek(p) == "("
         if (readonly || attributed) && !anonymous { fail std.Malformed { at: class_line } }
         let name = if anonymous { p.anonymous += 1; "" }
         else if accept(mut p, "(") {
@@ -536,7 +537,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
             } else { move scope }
         }
         // In new $obj->field(), the parentheses call the constructor.
-        if name.starts_with(":") && (peek(p) == "[" || peek(p) == "->") {
+        if !grouped && name.starts_with(":") && (peek(p) == "[" || peek(p) == "->" || peek(p) == "?->") {
             let path = read_path(mut p, name[1..].clone(), true)?
             let src = fetch_fields(mut p, line, move path, false)
             let slot = evaluated_operand(mut p, line, move src)
