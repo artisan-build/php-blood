@@ -1512,6 +1512,8 @@ for ($i = 0; $i < 2; ++$i) {
                  'ArrayObject/array_004', 'ArrayObject/array_008', 'ArrayObject/ArrayObject_illegal_offset',
                  'ArrayObject/arrayObject_clone_basic1', 'ArrayObject/arrayObject_offsetExists_nullcheck',
                  'ArrayObject/arrayObject_count_basic1',
+                 'ArrayObject/ArrayObject__serialize_saves_iterator_class',
+                 'ArrayObject/arrayObject_getIteratorClass_basic1', 'ArrayObject/arrayObject_setIteratorClass_error1',
                  'SplObjectStorage/observer_001', 'SplObjectStorage/bug53144', 'SplObjectStorage/bug61453',
                  'SplObjectStorage/SplObjectStorage_current_empty_storage',
                  'SplObjectStorage/SplObjectStorage_getInfo_empty_storage',

@@ -65,11 +65,11 @@ priv fn serialize_container(h: Heap, code: Vec<Instruction>, wrapper: u64, objec
             return
         }
         let fallback = if inherits(t, "Serializable") { "serialize" } else { "__sleep" }
-        if name == "SplObjectStorage" || implementation(code, name, "__serialize") < code.len() || implementation(code, name, fallback) < code.len() || (dormant(t) && !t.skip_serialization_init) {
+        if name == "SplObjectStorage" || array_backed(t) || implementation(code, name, "__serialize") < code.len() || implementation(code, name, fallback) < code.len() || (dormant(t) && !t.skip_serialization_init) {
             state.hook = .Some(wrapper)
             return
         }
-        if spl_array(name) || inherits(t, "Serializable") {
+        if inherits(t, "Serializable") {
             out.unsupported = true
             return
         }
@@ -252,8 +252,9 @@ priv fn serialize_continue(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: st
         let receiver = create(mut h, .Object(id))
         append_dense(mut h, roots, receiver)
         let name = h.tables[id].lineage[0].clone()
-        if name == "SplObjectStorage" {
-            let fields = storage_payload(mut h, id)
+        let target = implementation(code, name, "__serialize")
+        if name == "SplObjectStorage" || (array_backed(h.tables[id]) && target == code.len()) {
+            let fields = if name == "SplObjectStorage" { storage_payload(mut h, id) } else { array_payload(mut h, id) }
             let payload = create(mut h, .Array(fields))
             append_dense(mut h, roots, payload)
             state.text.push_str("O:${name.len()}:\"$name\":${live_count(h.tables[fields])}:{")
@@ -262,7 +263,6 @@ priv fn serialize_continue(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: st
             initial = false
             continue
         }
-        let target = implementation(code, name, "__serialize")
         if target == code.len() { target = implementation(code, name, if inherits(h.tables[id], "Serializable") { "serialize" } else { "__sleep" }) }
         if target == code.len() {
             return lazy_frame(mut h, code, pc, id, .Serialize { dst: dst.clone(), input: input.clone(), state: move state, names: 0 }, mut out)

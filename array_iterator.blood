@@ -18,6 +18,86 @@ priv fn spl_backed(t: Table) -> bool {
     !t.fields.is_empty() && spl_container(t.fields[0].owner)
 }
 
+priv fn array_backed(t: Table) -> bool {
+    !t.fields.is_empty() && spl_array(t.fields[0].owner)
+}
+
+priv fn iterator_name(t: Table) -> str {
+    if t.iterator_class.is_empty() { "ArrayIterator" } else { t.iterator_class.clone() }
+}
+
+priv fn iterator_view(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Output) -> Value {
+    let name = iterator_name(h.tables[id])
+    let result = instantiate(mut h, code, name, mut out)
+    if result is .Object(view) {
+        constructed(mut h, code, view)
+        h.tables[view].spl_flags = h.tables[id].spl_flags
+        assign(mut h, h.tables[view].entries[0].cell, .Object(id))
+    }
+    move result
+}
+
+priv fn select_iterator(mut h: Heap, code: Vec<Instruction>, id: u64, arg: Value, method: str, mut out: Output) {
+    let raw = binary_text(convert(mut h, arg, "string", mut out))
+    if !out.fatal.is_empty() { return }
+    let name = unalias(h, if raw.starts_with("\\") { raw[1..].clone() } else { raw.clone() })
+    if std.text.eq_ignore_ascii_case(name, "ArrayIterator") { h.tables[id].iterator_class = ""; return }
+    let at = class_at(code, name)
+    if at < code.len() && derives(code, name, "ArrayIterator") {
+        h.tables[id].iterator_class = code[at].words[1].clone()
+        return
+    }
+    if method == "__unserialize" {
+        let why = if class_kind(code, name).is_empty() { "no such class exists" } else { "this class does not implement the Iterator interface" }
+        out.fatal = "UnexpectedValueException: Cannot deserialize ArrayObject with iterator class '$raw'; $why"
+    } else {
+        let n: u64 = if method == "__construct" { 3 } else { 1 }
+        out.fatal = "TypeError: ArrayObject::$method(): Argument #$n ($$iteratorClass) must be a class name derived from ArrayIterator, $raw given"
+    }
+}
+
+priv fn array_payload(mut h: Heap, id: u64) -> u64 {
+    // SPL writes directly into the exported table. Ordinary PHP array writes
+    // still separate the returned array from the backing store.
+    let backing = detail(h, id, 0)
+    let members = spl_members(mut h, id)
+    let iterator = if h.tables[id].iterator_class.is_empty() { Value.Null } else { Value.Binary(std.bytes.of_str(h.tables[id].iterator_class)) }
+    trace_inputs(mut h, [.Int(h.tables[id].spl_flags), move backing, .Array(members), move iterator])
+}
+
+priv fn restore_array(mut h: Heap, code: Vec<Instruction>, id: u64, data: u64, mut out: Output) {
+    let parts: Vec<Value> = []
+    for i in 0..4 {
+        let index = position(h.tables[data], .Int(i.to_i64()))
+        parts.push(if index < h.tables[data].entries.len() { detail(h, data, index) } else if i == 3 { Value.Null } else { Value.Undefined })
+    }
+    let invalid = "UnexpectedValueException: Incomplete or ill-typed serialization data"
+    let .Int(flags) = parts[0] else { out.fatal = invalid; return }
+    let .Array(members) = parts[2] else { out.fatal = invalid; return }
+    if parts[1] == Value.Undefined || (parts[3] != Value.Null && !(parts[3] is .Binary(_))) { out.fatal = invalid; return }
+    if (flags & 16777216) != 0 { out.unsupported = true; return }
+    h.tables[id].spl_flags = flags & 65535
+    let backing = if parts[1] is .Array(src) { Value.Array(src) }
+        else if parts[1] is .Object(parent) {
+            if !array_backed(h.tables[parent]) || iterator_storage(h, parent) == iterator_storage(h, id) { out.unsupported = true; return }
+            let class = h.tables[id].fields[0].owner
+            diagnose(mut out, "Deprecated: $class::__unserialize(): Using an object as a backing array for $class is deprecated, as it allows violating class constraints and invariants")
+            Value.Object(parent)
+        } else { out.fatal = "InvalidArgumentException: Passed variable is not an array or object"; return }
+    assign(mut h, h.tables[id].entries[0].cell, move backing)
+    h.tables[id].cursor = 0
+    for i in 0..h.tables[members].entries.len() {
+        let entry = h.tables[members].entries[i].clone()
+        if entry.cell == 0 { continue }
+        let slot = decoded_property(mut h, id, entry.key, mut out)
+        if slot == 0 || slot >= h.tables[id].fields.len() || h.tables[id].entries[slot].cell == 0 { out.unsupported = true; return }
+        let value = detail(h, members, i)
+        store_property(mut h, id, slot, move value, mut out)
+        if !out.fatal.is_empty() { return }
+    }
+    if parts[3] != Value.Null { select_iterator(mut h, code, id, parts[3], "__unserialize", mut out) }
+}
+
 priv fn projects_storage(t: Table) -> bool {
     spl_backed(t) && (t.spl_flags & 1) == 0
 }
@@ -116,9 +196,21 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
     let size = h.tables[src].entries.len()
     let result = Value.Null
     if weak && w[0] == "construct" { return true }
-    if !weak && (method == "__construct" || (method == "exchangearray" && aggregate && w.len() == 5)) {
-        if w.len() > 6 { out.unsupported = true; return true }
-        if w.len() == 6 {
+    if !weak && method == "__serialize" && w.len() == 4 { result = .Array(array_payload(mut h, id)) }
+    else if !weak && method == "__unserialize" && w.len() == 5 {
+        let arg = read_value(h, w[4], mut out)
+        if arg is .Array(data) { restore_array(mut h, code, id, data, mut out) }
+        else { out.fatal = "TypeError: $native::__unserialize(): Argument #1 ($$data) must be of type array, ${given_type(h, arg)} given" }
+    } else if aggregate && method == "setiteratorclass" && w.len() == 5 {
+        let arg = read_value(h, w[4], mut out)
+        select_iterator(mut h, code, id, arg, "setIteratorClass", mut out)
+    } else if !weak && (method == "__construct" || (method == "exchangearray" && aggregate && w.len() == 5)) {
+        if w.len() == 7 && aggregate {
+            let arg = read_value(h, w[6], mut out)
+            select_iterator(mut h, code, id, arg, "__construct", mut out)
+            if !out.fatal.is_empty() { return true }
+        } else if w.len() > 6 { out.unsupported = true; return true }
+        if w.len() >= 6 {
             let .Int(flags) = read_value(h, w[5], mut out) else { out.unsupported = true; return true }
             h.tables[id].spl_flags = flags & 65535
         }
@@ -140,13 +232,9 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
         let .Int(flags) = read_value(h, w[4], mut out) else { out.unsupported = true; return true }
         h.tables[id].spl_flags = flags & 65535
     } else if method == "getiterator" && aggregate && w.len() == 4 {
-        result = array_iterator(mut h, "ArrayIterator")
-        if result is .Object(view) {
-            h.tables[view].spl_flags = h.tables[id].spl_flags
-            assign(mut h, h.tables[view].entries[0].cell, .Object(id))
-        }
+        result = iterator_view(mut h, code, id, mut out)
     } else if method == "getiteratorclass" && aggregate && w.len() == 4 {
-        result = .Binary(std.bytes.of_str("ArrayIterator"))
+        result = .Binary(std.bytes.of_str(iterator_name(h.tables[id])))
     } else if (method == "offsetset" && w.len() == 6) || ((method == "offsetget" || method == "offsetexists" || method == "offsetunset") && w.len() == 5) {
         let key = read_value(h, w[4], mut out)
         let value = if method == "offsetset" { read_value(h, w[5], mut out) } else { Value.Null }

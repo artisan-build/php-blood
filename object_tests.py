@@ -180,6 +180,24 @@ def dispatch():
         try{strlen(text:side());}catch(Error $e){echo $e->getMessage();}
         try{ord('a',character:side());}catch(Error $e){echo $e->getMessage();}
         var_dump(chr(codepoint:65),array_first(array:[3,4]),is_int(value:4));''')
+    diagnostics('SPL exported storage follows appends until the caller writes', b'''<?php
+        $a=new ArrayObject([1]);$data=$a->__serialize();$a[]=2;var_dump($data[1]);
+        $data[1][]=3;$a[]=4;var_dump($data[1],$a->getArrayCopy());
+        $a->__unserialize($data);$a[]=5;var_dump($data[1]);''')
+    diagnostics('SPL failed iterator selection keeps new storage and old iterator', b'''<?php
+        class Items extends ArrayIterator {}
+        $a=new ArrayObject([1],0,'items');
+        try{$a->__unserialize([2,[7],[],'Missing']);}catch(Throwable $e){echo $e->getMessage();}
+        var_dump($a->__serialize(),(clone $a)->getIteratorClass());''')
+    diagnostics('SPL loop releases its hidden handle after the custom view', b'''<?php
+        class Items extends ArrayIterator {
+            function __construct(){echo 'constructor';}
+            function current():mixed{return parent::current()+1;}
+            function __destruct(){echo spl_object_id($this);}
+        }
+        $a=new ArrayObject([1,2],0,Items::class);
+        foreach($a as $v){echo $v,spl_object_id(new stdClass);break;}
+        echo spl_object_id(new stdClass);''')
     diagnostics('storage restoration keeps valid pairs before a bad key', b'''<?php
         $s=new SplObjectStorage;$a=new stdClass;$s[$a]=1;
         try{$s->__unserialize([[$a,2,3,4],[]]);}catch(UnexpectedValueException $e){echo $e->getMessage();}

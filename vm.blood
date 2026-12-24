@@ -90,6 +90,17 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
             if by_ref && fixed_backed(h.tables[obj]) { out.fatal = "Error: An iterator cannot be used with foreach by reference"; return done }
             let storage = iterator_storage(h, obj)
             let shared = h.tables[obj].fields[0].owner == "ArrayIterator"
+            if !shared && !fixed_backed(h.tables[obj]) {
+                let view = iterator_view(mut h, code, obj, mut out)
+                if !out.fatal.is_empty() { return done }
+                let cell = create(mut h, move view)
+                // Zend owns a second, hidden iterator until this loop releases its view.
+                let token = handle(mut h)
+                h.cells[cell].iterator_handle = token
+                bind(mut h, .Var(variable(words[1])), cell)
+                release(mut h, cell)
+                return pc
+            }
             if shared && h.tables[obj].lineage.len() > 1 {
                 for method in collection_methods("Iterator") {
                     if implementation(code, h.tables[obj].lineage[0], method) == code.len() { continue }
