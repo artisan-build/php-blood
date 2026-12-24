@@ -417,6 +417,15 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
         }
         h.vars = move frame.vars
         out.line = frame.line
+        if frame.resume is .Warning(_) && frame.caller < code.len() && code[frame.caller].words[0] == "verify_callback" {
+            // An interrupted callback lookup has no failure reason. PHP chains the handler's exception.
+            let prior = h.raised
+            out.fatal = "TypeError: ${code[frame.caller].words[1]}(): Argument #1 ($$callback) must be a valid callback, (null)"
+            engine_error(mut h, code, mut out)
+            if h.cells[h.raised].value is .Object(error) { chain_previous(mut h, error, thrown) }
+            release(mut h, prior)
+            return frame.caller
+        }
         if frame.resume is .Autoload(load) && load.op == "is_callable" && code[frame.caller].words.len() == 5 {
             write_slot(mut h, code[frame.caller].words[4], .Binary(std.bytes.of_str(load.argument)), mut out)
         }
