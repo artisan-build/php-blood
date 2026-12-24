@@ -67,6 +67,23 @@ priv fn recount(h: Heap, mut refs: Vec<u64>, mut arrays: Vec<u64>) {
     }
 }
 
+test "repeated scalar temporary cleanup stays bounded without recycling a live alias" {
+    let h = fresh()
+    let out = output(false)
+    execute(mut h, ["set", "@0", "i17"], mut out)
+    execute(mut h, ["ref", "a", "@0"], mut out)
+    execute(mut h, ["unset", "@0"], mut out)
+    let baseline = h.cells.len()
+    for _ in 0..1000 {
+        execute(mut h, ["set", "@0", "s610062"], mut out)
+        execute(mut h, ["unset", "@0"], mut out)
+        audit(h)
+    }
+    assert !out.unsupported && out.fatal.is_empty()
+    assert read_value(h, "a", mut out) == Value.Int(17)
+    assert h.cells.len() == baseline+1
+}
+
 test "acyclic payloads are released before request reset" {
     let h = fresh()
     for _ in 0..1000 {

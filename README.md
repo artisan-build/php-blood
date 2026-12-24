@@ -215,6 +215,7 @@ The 100 curated programs cover keys, order, nested copies, references, loop alia
 ## Where to learn from the failures
 
 - [heap.blood](heap.blood) separates array owners from references to cells. Blood owns the vectors. PHP variables and entries store indices, so cycles need no host pointer tricks.
+- Kin reuses cells from discarded scalar temporaries. Without reuse, even a loop that only prints integers leaves every dead temporary in the next ownership check. References and cells with pending cleanup stay out of the pool.
 - [main.blood](main.blood) translates typed operands into writes and reads. PHP 8.5 deprecates a null offset on assignment but stays quiet on `unset`. Our first attempt missed that distinction.
 - [audit.blood](audit.blood) recounts all graph edges after each instruction. [stress.py](stress.py) exercises 12 mutual cycles per request in one process. It warms up for 1,000 requests, then samples RSS every 100 for 10,000 more. A rise above 8 MiB between the first and last ten-sample medians fails the check.
 - [Experiment notes](EXPERIMENT.md) record the initial mismatches and what changed. The [Rust port](https://github.com/francescotinti/php-rust) inspired the differential approach. PHP itself decides outcomes.
