@@ -248,11 +248,27 @@ priv fn function_extension(key: str) -> str {
     }
 }
 
+// Naming __invoke explicitly performs an ordinary visibility check. Calling
+// the object itself uses its invocation handler, even for private methods.
+priv fn invocation(h: Heap, code: Vec<Instruction>, input: Value, name: str, mut out: Output) -> Binding {
+    if name == "__invoke" && input is .Object(id) && !(h.tables[id].closure is .Some(_)) {
+        return resolve_method(h, code, input, name, mut out)
+    }
+    resolve_callable(h, code, input, mut out)
+}
+
 priv fn resolve_callable(h: Heap, code: Vec<Instruction>, input: Value, mut out: Output) -> Binding {
     let v = closure_source(h, input)
     if v is .Object(id) {
         if h.tables[id].closure is .Some(b) { return b.clone() }
-        if implementation(code, h.tables[id].lineage[0], "__invoke") < code.len() { return resolve_method(h, code, v, "__invoke", mut out) }
+        let target = implementation(code, h.tables[id].lineage[0], "__invoke")
+        if target < code.len() {
+            let b = binding(target)
+            b.scope = code[target].words[1].split("::")[0].clone()
+            b.called = h.tables[id].lineage[0].clone()
+            b.receiver = v.clone()
+            return b
+        }
         out.fatal = "Error: Object of type ${h.tables[id].lineage[0]} is not callable"
     } else if v is .Binary(bytes) {
         let name = std.text.from_utf8_slice(bytes) ?? ""
@@ -379,7 +395,7 @@ priv fn first_class(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
         }
         let source = closure_source(h, v)
         if source is .Object(id) && h.tables[id].closure is .Some(_) { return source }
-        resolve_callable(h, code, v, mut out)
+        invocation(h, code, v, w[1], mut out)
     } else if w[1].starts_with("::") {
         let method = read_value(h, w[1][2..].clone(), mut out)
         let owner = if v is .Object(id) { h.tables[id].lineage[0].clone() } else { binary_text(v) }
@@ -594,7 +610,7 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     let w = code[pc].words
     let input = read_value(h, w[3], mut out)
     let source = closure_source(h, input)
-    let b = resolve_callable(h, code, source, mut out)
+    let b = invocation(h, code, source, w[1], mut out)
     let direct = w[0] == "callable" && w[1] == "forward_static_call"
     if direct && (!out.fatal.is_empty() || scope_of(h).is_empty()) {
         out.fatal = if out.fatal.is_empty() { "Error: Cannot call forward_static_call() when no class scope is active" }

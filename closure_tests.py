@@ -20,6 +20,12 @@ def environments():
 
 
 if __name__ == '__main__':
+    diagnostics('private invocation handler and explicit method differ', b'''<?php
+        class Base {private function __invoke($x){return [static::class,$x];}}
+        class Child extends Base {}
+        $c=new Child;
+        var_dump(is_callable($c),is_callable([$c,'__invoke']),$c(x:2),($c(...))(3));
+        try {$c->__invoke(4);} catch(Error $e){echo $e->getMessage();}''')
     diagnostics('silencing a fiber switch does not silence the other stack', b'''<?php
         function pauseQuietly(){trigger_error('hidden');Fiber::suspend();trigger_error('still hidden');}
         $f=new Fiber(function(){trigger_error('inside');@pauseQuietly();trigger_error('back');});
