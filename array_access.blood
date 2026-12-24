@@ -1,5 +1,21 @@
 namespace php_blood
 
+// On a failed compound read PHP tries to write back anyway, chaining
+// the original offset exception behind the resulting Error.
+priv fn fixed_update(mut h: Heap, code: Vec<Instruction>, kind: str, mut out: Output) {
+    if out.fatal.is_empty() {
+        if kind == "step" { diagnose(mut out, "Notice: Indirect modification of overloaded element of SplFixedArray has no effect") }
+    } else if kind == "compound" {
+        engine_error(mut h, code, mut out)
+        let prior = h.raised
+        h.raised = 0
+        out.fatal = "Error: Cannot use object of type SplFixedArray as array"
+        engine_error(mut h, code, mut out)
+        if h.cells[h.raised].value is .Object(id) { chain_previous(mut h, id, h.cells[prior].value.clone()) }
+        release(mut h, prior)
+    }
+}
+
 priv fn dimension_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let path = if w[0] == "ref" { w[2].clone() } else { w[1].clone() }
@@ -43,10 +59,15 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
         if (spl_backed(h.tables[id]) && target == code.len()) || owner == "WeakMap" || owner == "SplObjectStorage" {
             if owner == "WeakMap" && parts[1] == "+" { out.fatal = "Error: Cannot append to WeakMap"; return pc }
             if owner == "SplFixedArray" && parts[1] == "+" { out.fatal = "Error: [] operator not supported for SplFixedArray"; return pc }
+            if owner == "SplFixedArray" && w[0] == "copy" && w.len() == 5 { return pc+1 }
             let op = if argument { "ref" } else if w[0] == "list_item" { "dimension" } else { w[0].clone() }
             let key = if parts[1] == "+" { Value.Null } else { raw_key(h, parts[1], mut out) }
             let value = if op == "copy" { read_value(h, w[2], mut out) } else { Value.Null }
             let cell = storage_offset(mut h, id, op, move key, move value, mut out)
+            if owner == "SplFixedArray" && op == "dimension" && w.len() == 4 {
+                fixed_update(mut h, code, w[3], mut out)
+                if h.raised != 0 { return pc }
+            }
             if !out.fatal.is_empty() || out.unsupported { return pc }
             if op == "ref" {
                 let dst = code[if argument { pc+1 } else { pc }].words[1]
@@ -102,7 +123,12 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
             execute(mut h, ["ref", code[pc+1].words[1].clone(), w[1].clone()], mut out)
             return pc+2
         } else if w.len() == 4 && (w[3] == "step" || w[3] == "compound") && (parts[1] != "+" || h.cells[root].value is .Binary(_)) {
-            let value = read_dimensions(h, parts, w[3], mut out)
+            let fixed = false
+            let value = read_dimensions(h, parts, w[3], mut fixed, mut out)
+            if fixed {
+                fixed_update(mut h, code, w[3], mut out)
+                if h.raised != 0 { return pc }
+            }
             if out.fatal.is_empty() { write_slot(mut h, w[2], move value, mut out) }
         } else if parts[1] == "+" {
             write_slot(mut h, w[2], .Null, mut out)

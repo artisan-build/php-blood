@@ -161,12 +161,18 @@ priv fn walk_destination(mut h: Heap, root: Place, parts: Vec<str>, start: u64, 
             let child = allocate(mut h)
             assign(mut h, parent, .Array(child))
         }
-        if h.cells[parent].value is .Object(fixed) && h.tables[fixed].lineage[0] == "SplFixedArray" && i+1 < parts.len() {
+        if h.cells[parent].value is .Object(fixed) && h.tables[fixed].lineage[0] == "SplFixedArray" {
             if parts[i] == "+" { out.fatal = "Error: [] operator not supported for SplFixedArray"; return .None }
             let key = raw_key(h, parts[i], mut out)
             let src = iterator_storage(h, fixed)
             let .Some(index) = fixed_index(h, src, "dimension", key, mut out) else { return .None }
             let cell = h.tables[src].entries[index].cell
+            if i+1 == parts.len() {
+                if removing { assign(mut h, cell, .Null); return .None }
+                if mode == WriteMode.Assign { return .Some(.Item { table: src, index }) }
+                out.unsupported = true
+                return .None
+            }
             if h.cells[cell].value is .Object(_) {
                 p = .Item { table: src, index }
                 continue
@@ -237,7 +243,8 @@ priv fn missing_array_key(key: Value, mut out: Output) {
 }
 
 priv fn read_value(h: Heap, path: str, mut out: Output) -> Value {
-    read_dimensions(h, path.split("/"), "", mut out)
+    let fixed = false
+    read_dimensions(h, path.split("/"), "", mut fixed, mut out)
 }
 
 priv fn array_read_cell(h: Heap, container: Value, key: Value, quiet: bool, mut out: Output) -> u64 {
@@ -258,7 +265,7 @@ priv fn array_read_cell(h: Heap, container: Value, key: Value, quiet: bool, mut 
     h.tables[id].entries[pos].cell
 }
 
-priv fn read_dimensions(h: Heap, parts: Vec<str>, update: str, mut out: Output) -> Value {
+priv fn read_dimensions(h: Heap, parts: Vec<str>, update: str, mut fixed: bool, mut out: Output) -> Value {
     let c = h.vars[variable(parts[0])]
     for i in 1..parts.len() {
         if parts[i].starts_with(".") {
@@ -268,7 +275,15 @@ priv fn read_dimensions(h: Heap, parts: Vec<str>, update: str, mut out: Output) 
             if c == 0 || !out.fatal.is_empty() { return .Null }
             continue
         }
-        if h.cells[c].value is .Object(_) { out.unsupported = true; return .Null }
+        if h.cells[c].value is .Object(id) {
+            if h.tables[id].lineage[0] != "SplFixedArray" { out.unsupported = true; return .Null }
+            fixed = i+1 == parts.len()
+            let src = iterator_storage(h, id)
+            let key = raw_key(h, parts[i], mut out)
+            let .Some(index) = fixed_index(h, src, "dimension", key, mut out) else { return .Null }
+            c = h.tables[src].entries[index].cell
+            continue
+        }
         if h.cells[c].value is .Binary(bytes) {
             if !update.is_empty() {
                 reject_string_update(h, parts[i], i+1 < parts.len(), update, mut out)
@@ -526,6 +541,10 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         let root = write_root(mut h, parts[0], .Assign)
         let .Some(parent) = walk_destination(mut h, root, parts, 1, last, .Assign, mut out) else { drop_value(mut h, v); return }
         let cell = lookup(h, parent)
+        if words.len() == 5 && h.cells[cell].value is .Object(id) && h.tables[id].lineage[0] == "SplFixedArray" {
+            drop_value(mut h, v)
+            return
+        }
         if !parts[last].starts_with(".") && h.cells[cell].value is .Binary(_) {
             let index = string_index(h, parts[last], false, mut out)
             if index is .Some(n) {
