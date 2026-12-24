@@ -183,7 +183,7 @@ priv fn import_method(mut p: Parser, start: u64, end: u64, src: u64, name: str, 
     }
 }
 
-priv fn adaptation_error(code: Vec<Instruction>, start: u64, rule: Vec<str>) -> str {
+priv fn adaptation_error(code: Vec<Instruction>, start: u64, rule: Vec<str>) -> Vec<str> {
     let first = ""
     let name = rule[2]
     let selected = if rule[0] == "exclude" { rule[3].clone() } else { rule[1].clone() }
@@ -193,7 +193,7 @@ priv fn adaptation_error(code: Vec<Instruction>, start: u64, rule: Vec<str>) -> 
     for i in class_members(code, start, code.len()) {
         let w = code[i].words
         if rule[0] == "exclude" && w[0] == "exclude" && std.text.eq_ignore_ascii_case(w[1], rule[1]) && std.text.eq_ignore_ascii_case(w[2], name) {
-            if repeated { return "Failed to evaluate a trait precedence ($name). Method of trait ${rule[1]} was defined to be excluded multiple times" }
+            if repeated { return ["collision", "Failed to evaluate a trait precedence ($name). Method of trait ${rule[1]} was defined to be excluded multiple times"] }
             repeated = true
         }
         if code[i].words[0] != "use" { continue }
@@ -203,20 +203,20 @@ priv fn adaptation_error(code: Vec<Instruction>, start: u64, rule: Vec<str>) -> 
         used = true
         if std.text.eq_ignore_ascii_case(first, origin) { continue }
         if implementation(code, origin, name) == code.len() { continue }
-        if !first.is_empty() { return "An alias was defined for method $name(), which exists in both $first and $origin. Use $first::$name or $origin::$name to resolve the ambiguity" }
+        if !first.is_empty() { return ["collision", "An alias was defined for method $name(), which exists in both $first and $origin. Use $first::$name or $origin::$name to resolve the ambiguity"] }
         first = origin.clone()
     }
+    if !used && !selected.is_empty() { return ["unused_trait", move selected] }
     if rule[0] == "exclude" {
-        if !used { return "Could not find trait $selected" }
-        if !excluded { return "Could not find trait ${rule[1]}" }
-        if first.is_empty() { return "A precedence rule was defined for $selected::$name but this method does not exist" }
-        if std.text.eq_ignore_ascii_case(selected, rule[1]) { return "Inconsistent insteadof definition. The method $name is to be used from $selected, but $selected is also on the exclude list" }
+        if first.is_empty() { return ["collision", "A precedence rule was defined for $selected::$name but this method does not exist"] }
+        if !excluded { return ["unused_trait", rule[1].clone()] }
+        if std.text.eq_ignore_ascii_case(selected, rule[1]) { return ["collision", "Inconsistent insteadof definition. The method $name is to be used from $selected, but $selected is also on the exclude list"] }
     } else if first.is_empty() {
-        if !selected.is_empty() { return "An alias was defined for $selected::$name but this method does not exist" }
-        if rule[3].is_empty() { return "The modifiers of the trait method $name() are changed, but this method does not exist. Error" }
-        return "An alias (${rule[3]}) was defined for method $name(), but this method does not exist"
+        if !selected.is_empty() { return ["collision", "An alias was defined for $selected::$name but this method does not exist"] }
+        if rule[3].is_empty() { return ["collision", "The modifiers of the trait method $name() are changed, but this method does not exist. Error"] }
+        return ["collision", "An alias (${rule[3]}) was defined for method $name(), but this method does not exist"]
     }
-    ""
+    []
 }
 
 priv fn trait_magic(mut p: Parser, start: u64) {
@@ -303,7 +303,7 @@ priv fn compose_members(mut p: Parser, start: u64, mut member_attrs: Vec<Instruc
         let error = adaptation_error(p.code, start, p.code[i].words)
         if !error.is_empty() {
             let line = p.code[start].line
-            emit(mut p, line, ["collision", move error])
+            emit(mut p, line, move error)
             return
         }
     }
