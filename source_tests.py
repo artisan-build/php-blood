@@ -1112,6 +1112,13 @@ catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsStrin
                  'isInstantiable_basic', 'isInstantiable_variation', 'isInstance_basic', 'isCloneable_002']:
         compare_source('ReflectionClass '+case, *fixture_parts(reflection / ('ReflectionClass_'+case+'.phpt')))
     spl = root.parents[1] / 'ext/spl/tests'
+    compare_source('fixed iterators share live slots but own independent positions', b'''<?php
+        $a = SplFixedArray::fromArray([2, 5]); $i = $a->getIterator(); $j = $a->getIterator();
+        $i->next(); $a->setSize(1); var_dump($i->key(), $i->valid(), $j->current());
+        try { $i->current(); } catch (OutOfBoundsException $e) { echo $e->getMessage(); }
+        $a->setSize(2); $a[1] = 9; unset($a); var_dump($i->current(), $i, $j);
+        foreach ($i as $key => $value) { var_dump($i->key(), $value); }
+        var_dump($j->key(), $i->valid());''')
     compare_source('fixed array restoration packs numeric keys and copies referenced values', b'''<?php
         $a = new SplFixedArray(); $v = 7;
         $a->__unserialize([4 => &$v, 1 => &$v]); $v = 9;
@@ -1202,7 +1209,7 @@ for ($i = 0; $i < 2; ++$i) {
 }
 ''')
     for case in ['SplFixedArray_change_size_during_iteration', 'SplFixedArray_offsetExists_less_than_zero',
-                 'SplFixedArray_setsize_grow', 'fixedarray_014']:
+                 'SplFixedArray_setsize_grow', 'fixedarray_006', 'fixedarray_007', 'fixedarray_014']:
         path = spl / (case + '.phpt')
         parts = read_fixture(path)
         result = check_fixture(path, parts) if parts else 'excluded'

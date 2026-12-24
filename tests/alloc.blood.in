@@ -1126,6 +1126,17 @@ test "ArrayAccess references outlive the object that provided them" {
     }
 }
 
+test "fixed iterators retain their owner through a cycle" {
+    let code = compile_php("<?php $$a=new SplFixedArray(6); $$i=$$a->getIterator(); $$a[5]=$$i; unset($$a); for($$n=0;$$n<5;++$$n) $$i->next(); echo $$i->current()->key();")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "fixed array clones keep their own cells across shrink and regrowth" {
     let code = compile_php("<?php $$a=SplFixedArray::fromArray([2=>new stdClass]); $$b=clone $$a; $$a->setSize(0); $$a->setSize(2); unset($$b[2]); echo count($$a)+count($$b);")?
     provide { Allocator, LibMath, Entropy } {
