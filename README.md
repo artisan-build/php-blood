@@ -332,6 +332,8 @@ Kin recognizes the date extension's classes, interfaces and exception hierarchy.
 
 The [UTC calendar](calendar.blood) supports `checkdate`, `date` and `gmdate` with explicit timestamps, and `mktime` and `gmmktime` with all six components supplied (each bounded to ±10¹²). Kin accepts only UTC as the default timezone and never reads the clock. Three upstream programs check timestamp construction and formatting. PHP can report a 29-day February in a non-leap year: `L` narrows the year to 32 bits, but `t` uses the full year.
 
+`getdate($t)` preserves the full timestamp at key `0`. `localtime($t)` counts years from 1900 and months from zero. `idate('U', $t)` returns a signed 32-bit integer even on 64-bit PHP. A result of −1 doubles as the error signal for an unknown format token, so both −1 and 4294967295 produce a warning and `false`.
+
 Three [date extension tests](https://github.com/php/php-src/tree/php-8.5.7/ext/date/tests) check the format constants on `DateTimeInterface`, `DateTime` and `DateTimeImmutable`. The RFC7231 format always prints the letters GMT, regardless of the timezone. PHP 8.5 deprecates it. Reading `DateTime::RFC7231` warns about `DateTimeInterface`, where PHP declared the constant. Reflection can inspect the value and its `Deprecated` attribute without producing the warning.
 
 [`ReflectionClassConstant`](reflection_constants.blood) exposes the declaring class, modifiers, enum case status, deprecation, type and value. `getConstants(0)` selects nothing but can still throw if an initializer fails. `getReflectionConstant('Good')->getValue()` can succeed on the same class because it resolves only the named constant. Doc comments and class constant reflector string formatting remain unsupported.

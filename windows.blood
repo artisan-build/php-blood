@@ -29,7 +29,7 @@ priv fn window_builtin(op: str) -> bool {
 
 priv fn window_required(op: str) -> u64 {
     if op == "checkdate" { return 3 }
-    if op == "date_default_timezone_get" { return 0 }
+    if op == "date_default_timezone_get" || op == "localtime" || op == "getdate" { return 0 }
     if calendar_builtin(op) { return 1 }
     if op == "json_encode" || op == "json_decode" || op == "json_validate" { return 1 }
     if op == "json_last_error" || op == "json_last_error_msg" { return 0 }
@@ -54,7 +54,9 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "date_default_timezone_get" { return [] }
     if op == "date_default_timezone_set" { return ["timezoneId"] }
     if op == "gmmktime" || op == "mktime" { return ["hour", "minute", "second", "month", "day", "year"] }
-    if op == "gmdate" || op == "date" { return ["format", "timestamp"] }
+    if op == "gmdate" || op == "date" || op == "idate" { return ["format", "timestamp"] }
+    if op == "localtime" { return ["timestamp", "associative"] }
+    if op == "getdate" { return ["timestamp"] }
     if op == "json_encode" { return ["value", "flags", "depth"] }
     if op == "json_decode" { return ["json", "associative", "depth", "flags"] }
     if op == "json_validate" { return ["json", "depth", "flags"] }
@@ -368,7 +370,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let hint = match label {
             "hour" => "int", "minute" | "second" | "timestamp" => "?int",
             "month" | "day" | "year" => if op == "checkdate" { "int" } else { "?int" },
-            "json" => "string", "associative" => "?bool",
+            "json" => "string", "associative" => if op == "localtime" { "bool" } else { "?bool" },
             "class" | "trait" | "enum" | "interface" => "string",
             "format" | "timezoneId" => "string",
             "filename" => "string", "context" => "?resource",
@@ -416,7 +418,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         return .Null
     }
-    if calendar_builtin(op) { return calendar_call(op, args, mut out) }
+    if calendar_builtin(op) { return calendar_call(mut h, op, args, mut out) }
     if class_listing(op) { return list_relations(mut h, code, op, args, mut out) }
     if class_probe(op) {
         let name = binary_text(args[0])

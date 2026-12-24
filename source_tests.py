@@ -702,8 +702,15 @@ if __name__ == '__main__':
     print(f'{len(set(ZEND_CASES))} selected Zend tests passed out of {total} files in Zend/tests')
     output = root.parents[1] / 'tests/output'
     date_tests = root.parents[1] / 'ext/date/tests'
-    for case in ['gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits']:
+    for case in ['gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
+                 'localtime_variation4', 'localtime_variation5']:
         compare_source('date '+case, *fixture_parts(date_tests / (case+'.phpt')))
+    compare_source('integer date sentinel and wide timestamp keys', b'''<?php
+foreach ([-2, -1, 0, 2147483648, 4294967295, PHP_INT_MAX] as $t) {
+    var_dump(date('U', $t), idate('U', $t), getdate($t), localtime(associative: true, timestamp: $t));
+}
+var_dump(idate('Y-m', 0), idate('Q', 0));
+''')
     compare_source('Gregorian validation and two-digit year normalization', b'''<?php
 foreach ([0, 69, 70, 100, 101, 1900, 2000, 32767, 32768] as $y) {
     var_dump(checkdate(year: $y, month: 2, day: 29), checkdate(1, 1, $y));
