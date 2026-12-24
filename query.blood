@@ -132,7 +132,7 @@ priv fn build_query(h: Heap, args: Vec<Value>, mut out: Output) -> Value {
             for b in encode_url(name, raw, mut out) { key.push(b) }
         } else {
             if at == 0 && args.len() >= 2 && args[1] is .Binary(prefix) { for b in prefix { key.push(b) } }
-            for b in number_bytes(entry.key) { key.push(b) }
+            for b in number_bytes(entry.key, h.precision) { key.push(b) }
         }
         if at != 0 { for b in std.bytes.of_str("%5D") { key.push(b) } }
         let child = match value { .Array(a) => a, .Object(o) => o, _ => h.tables.len(), }
@@ -153,7 +153,10 @@ priv fn build_query(h: Heap, args: Vec<Value>, mut out: Output) -> Value {
         result.push_byte('=')
         if value is .Bool(flag) { result.push_byte(if flag { '1' } else { '0' }) }
         else if value is .Binary(bytes) { result.push_bytes(encode_url(bytes, raw, mut out)) }
-        else { result.push_bytes(encode_url(number_bytes(value), raw, mut out)) }
+        else {
+            warn_nan(value, "string", mut out)
+            result.push_bytes(encode_url(number_bytes(value, h.precision), raw, mut out))
+        }
     }
     .Binary(result.into_vec())
 }

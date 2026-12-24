@@ -165,6 +165,10 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
             args.append('--ignore-args')
         if b'zend.assertions' in options:
             args.extend(['--assertions', str(options[b'zend.assertions'])])
+        if b'precision' in options:
+            args.extend(['--precision', str(options[b'precision'])])
+        if b'serialize_precision' in options:
+            args.extend(['--serialize-precision', str(options[b'serialize_precision'])])
         for name, flag in [(b'fatal_error_backtraces', '--fatal-backtraces'),
                            (b'ignore_repeated_errors', '--ignore-repeated-errors'),
                            (b'ignore_repeated_source', '--ignore-repeated-source'),
@@ -392,6 +396,7 @@ if __name__ == '__main__':
                          'array/array_walk/array_walk_recursive_object1',
                          'array/array_flip_variation3', 'array/array_fill_object', 'array/array_fill_variation3',
                          'array/array_push_error2', 'array/array_unshift_object',
+                         'strings/strlen', 'strings/strcmp', 'strings/strcasecmp', 'serialize/003',
                          'general_functions/head', 'general_functions/intval_variation1', 'strings/strval', 'strings/bug22224',
                          'general_functions/error_get_last', 'general_functions/error_clear_last',
                          'general_functions/get_loaded_extensions_basic',

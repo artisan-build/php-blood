@@ -113,9 +113,26 @@ priv fn significant_text(sign: str, text: str, exp: i64, precision: i64) -> str 
     "$sign${text[0..split]}.${text[split..]}"
 }
 
-priv fn number_bytes(v: Value) -> Vec<u8> {
+priv fn precision_text(x: f64, precision: i64) -> str {
+    if precision == -1 { return float_text(x, true) }
+    if !x.is_finite() {
+        // Even the sign consumes a byte of PHP's non-finite spelling.
+        let text = float_text(x, true)
+        if precision.to_u64() < text.len() { return text[..precision.to_u64()].clone() }
+        return text
+    }
+    let exp: i64 = 0
+    let digits = decimal_digits(x, mut exp)
+    let keep = if precision == 0 { 1 } else { precision.to_u64() }
+    let text = if keep >= digits.len() { move digits } else { rounded_digits(digits, keep, mut exp) }
+    let end = text.len()
+    while end > 1 && text.byte(end-1) == '0' { end -= 1 }
+    significant_text(if x.to_bits() >> 63 == 1 { "-" } else { "" }, text[..end].clone(), exp, precision)
+}
+
+priv fn number_bytes(v: Value, precision: i64) -> Vec<u8> {
     if v is .Int(n) { return std.bytes.of_str("$n") }
-    std.bytes.of_str(float_text(as_float(v), false))
+    std.bytes.of_str(precision_text(as_float(v), if precision == 0 { 1 } else { precision }))
 }
 
 priv fn integer_cast(x: f64, from_string: bool, mut out: Output) -> i64 {
@@ -374,7 +391,7 @@ priv fn convert(mut h: Heap, v: Value, kind: str, mut out: Output) -> Value {
             diagnose(mut out, "Warning: Array to string conversion")
             return .Binary(std.bytes.of_str("Array"))
         }
-        if v is .Int(_) || v is .Double(_) { return .Binary(number_bytes(v)) }
+        if v is .Int(_) || v is .Double(_) { return .Binary(number_bytes(v, h.precision)) }
         if v == Value.Bool(true) { return .Binary(['1']) }
         return .Binary([])
     }

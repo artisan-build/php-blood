@@ -36,7 +36,10 @@ priv fn inspect_value(mut h: Heap, code: Vec<Instruction>, v: Value, verbose: bo
     let active: Vec<u64> = []
     let text = std.bytes.Bytes.new()
     if verbose { dump(h, v, "", mut active, mut text) }
-    else { print_value(h, v, "", mut active, mut text) }
+    else {
+        warn_nan(v, "string", mut out)
+        print_value(h, v, "", mut active, mut text)
+    }
     for id in seen {
         let view = h.tables[id].debug_view
         if view != 0 {
@@ -80,7 +83,7 @@ priv fn print_value(h: Heap, v: Value, indent: str, mut seen: Vec<u64>, mut out:
         .Binary(b) => { out.push_bytes(b) },
         .Bool(b) => { if b { out.push_byte('1') } },
         .Double(bits) => {
-            out.push_str(float_text(std.f64.from_bits(bits), false))
+            out.push_bytes(number_bytes(.Double(bits), h.precision))
         },
         .Array(id) => {
             out.push_str("Array\n")
@@ -126,7 +129,8 @@ priv fn dump(h: Heap, v: Value, indent: str, mut seen: Vec<u64>, mut out: std.by
         },
         .Bool(b) => { out.push_str(if b { "bool(true)\n" } else { "bool(false)\n" }) },
         .Double(bits) => {
-            let text = float_text(std.f64.from_bits(bits), true)
+            let x = std.f64.from_bits(bits)
+            let text = if !x.is_finite() { float_text(x, true) } else { precision_text(x, if h.serialize_precision == 0 { 1 } else { h.serialize_precision }) }
             out.push_str("float($text)\n")
         },
         .Null => { out.push_str("NULL\n") },

@@ -64,7 +64,12 @@ def fixture_controls():
                     braced.replace(b'}', b''), braced.replace(b'=== 4', b'=== 4 || true')]:
         if parse_fixture(title + invalid + body) is not None:
             raise SystemExit(f'Accepted unsafe or inapplicable guard: {invalid!r}')
-    for section in [b'--INI--\nallow_url_fopen=0', b'--INI--\nprecision=12', b'--INI--\nserialize_precision=14', b'--INI--\nprecision=14\nauto_prepend_file=x',
+    for digits in [-1, 0, 12, 1075]:
+        fixture = parse_fixture(title + f'--INI--\nprecision={digits}\n'.encode() + body)
+        if not fixture or fixture[3] != {b'precision': digits}:
+            raise SystemExit(f'Lost PHPT precision: {digits}')
+    for section in [b'--INI--\nallow_url_fopen=0', b'--INI--\nprecision=-2', b'--INI--\nprecision=1076',
+                    b'--INI--\nprecision=01', b'--INI--\nprecision=1;foo', b'--INI--\nserialize_precision=-2', b'--INI--\nprecision=14\nauto_prepend_file=x',
                     b'--INI--\ndate.timezone=Europe/London', b'--INI--\nzend.assertions=2', b'--INI--\nzend.assertions=1\nzend.assertions=0',
                     b'--INI--\nopcache.save_comments=0', b'--INI--\nzend.assertions=-1;foo', b'--SKIPIF--', b'--CLEAN--', b'--CREDITS--\n--CREDITS--']:
         if parse_fixture(title + section + b'\n' + body) is not None:
@@ -85,6 +90,20 @@ Source identity must not rewrite user strings
 <?php echo __FILE__, "|", __DIR__, "|Standard input code";
 --EXPECTF--
 %ssource name.php|%s|Standard input code
+''')
+        (root / 'precision.phpt').write_bytes(b'''--TEST--
+Restoring precision returns to the fixture baseline, including for string comparisons
+--INI--
+precision=2
+serialize_precision=0
+--FILE--
+<?php $x=1.75; echo $x, ':', ini_set('precision', 14), ':', $x <=> '1.75abc';
+ini_restore('precision'); echo ':', $x <=> '1.75abc', ':', (string) -INF, ':', serialize($x);
+echo ':', json_encode($x), ':', var_export($x, true), ':'; var_dump($x);
+ini_alter('serialize_precision', -1); echo serialize($x); ini_restore('serialize_precision'); echo serialize($x);
+--EXPECT--
+1.8:2:-1:1:-I:d:2.0E+0;:2.0e+0:2.0:float(2)
+d:1.75;d:2.0E+0;
 ''')
         (root / 'mask.phpt').write_bytes(b'''--TEST--
 Apply the mask before compiling and preserve the source name
@@ -153,7 +172,7 @@ bool(false)
         output = StringIO()
         with redirect_stdout(output):
             status = survey(root)
-        if status != 1 or not output.getvalue().endswith('10 passed, 0 failed, 1 excluded, 1 disputed\n'):
+        if status != 1 or not output.getvalue().endswith('11 passed, 0 failed, 1 excluded, 1 disputed\n'):
             raise SystemExit(output.getvalue())
 
 

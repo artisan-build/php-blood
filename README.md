@@ -59,16 +59,16 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,315 selected programs in three groups.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,319 selected programs in three groups.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,872 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 1,874 Zend programs against literal `--EXPECT--` bytes.
   They also check 416 standard extension tests (193 array, 145 string, thirteen HTTP, six path, four file, five stream, four object, 23 general functions, five math, three versioning, twelve serialization and three URL tests), 107 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* Another 282 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
+* Another 283 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 2,161 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
-  They also check 152 standard extension tests, 40 SPL tests and five core output tests. Another 15 SPL programs and 48 standard extension programs use the literal PHPT rules above.
+* [Formatted tests](formatted_tests.py) run 2,162 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+  They also check 156 standard extension tests, 40 SPL tests and five core output tests. Another 15 SPL programs and 57 standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Some patterns require the original script basename, such as `double-start.php`, or a filename ending in `.php` (`%s.php`). Other programs read their own source through `__FILE__`. The runner writes these programs into a temporary directory for PHP. Kin reads the same bytes on stdin with `--php --source-name /absolute/path/double-start.php`. This sets `__FILE__`, `__DIR__`, closure names and diagnostic locations without opening the path or rewriting output. Other cases still use stdin on both sides.
@@ -97,7 +97,9 @@ All nine [Unicode escape fixtures](https://github.com/php/php-src/tree/php-8.5.7
 
 Both readers accept `CREDITS`, `DESCRIPTION` and the empty `WHITESPACE_SENSITIVE` marker. `FILE` preserves every byte. For `FILEEOF`, [PHP’s runner](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L3841) removes trailing CR and LF bytes before either executable reads the program. Spaces and tabs stay intact.
 
-The runner checks `precision`, `serialize_precision`, `assert.exception`, `zend.enable_gc`, `zend.multibyte`, `date.timezone`, `allow_url_fopen` and `opcache.save_comments` against the PHP CLI defaults. It never executes setup, skip or cleanup sections.
+The runner checks `assert.exception`, `zend.enable_gc`, `zend.multibyte`, `date.timezone`, `allow_url_fopen` and `opcache.save_comments` against the PHP CLI defaults. It never executes setup, skip or cleanup sections.
+
+The runner accepts `precision` and `serialize_precision` from −1 through 1075. Kin reads `--precision` then `--serialize-precision` after the assertion setting. `ini_restore()` returns to the fixture’s starting values. Changing `precision` from 14 to 0 flips `1.75 <=> "1.75abc"` from −1 to 1: PHP compares the nonnumeric string with `"2"` instead of `"1.75"`. Separately, `serialize_precision=0` gives `d:2.0E+0;` for `serialize(1.75)`, `2.0e+0` for JSON and `float(2)` for `var_dump()`.
 
 `short_open_tag` accepts 0, 1, On or Off. With `--php --short-open-tag off`, Kin prints `<? echo 1; ?>` literally and still executes `<?= 1 ?>`. The setting applies to the script and its supplied helper. `ini_get()` returns an empty string for Off and the string `"0"` for 0.
 
@@ -109,7 +111,7 @@ Twelve [core basic tests](https://github.com/php/php-src/tree/php-8.5.7/tests/ba
 
 The runner also accepts `zend.exception_string_param_max_len` (0 to 1,000,000 bytes) and `zend.exception_ignore_args` (0, 1, On or Off). Kin reads `--trace-limit N` and `--ignore-args` in that order after the optional mask. A zero limit prints a nonempty string as `'...'` in traces, but an unmatched string becomes `of type string`. Ignoring arguments removes the `args` key from exception frames and hides even scalar match values. Explicit `debug_backtrace()` calls still follow their own options.
 
-`fatal_error_backtraces` accepts `On`, `Off`, `1` and `0`. Kin takes `--fatal-backtraces 1`, `off` or `0` after the optional assertion setting. PHP exposes `Off` as an empty string and `0` as the string `"0"`. Both hide the trace for `E_USER_ERROR` but leave the trace inside an uncaught exception’s message.
+`fatal_error_backtraces` accepts `On`, `Off`, `1` and `0`. Kin takes `--fatal-backtraces 1`, `off` or `0` after the optional precision settings. PHP exposes `Off` as an empty string and `0` as the string `"0"`. Both hide the trace for `E_USER_ERROR` but leave the trace inside an uncaught exception’s message.
 
 `ignore_repeated_errors` and `ignore_repeated_source` take the same values. Kin accepts `--ignore-repeated-errors` then `--ignore-repeated-source` after the trace settings. PHP compares consecutive messages even across severity levels. With both options on, a hidden notice can suppress a visible warning on another line.
 
