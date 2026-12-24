@@ -132,8 +132,9 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         } else { header[1].clone() }
         let receiver = if index+1 == depth { h.vars[receiver_slot()] } else { h.frames[index+1].vars[receiver_slot()] }
         let row = trace_row(mut h, dst, line, name, scope, receiver, options)
-        if line != 0 && caller < h.unit_at.len() && h.unit_at[caller] != 0 {
-            let file = code[h.unit_at[caller]-1].words[1].clone()
+        let location = if attribute && h.cells[reflector].value is .Object(obj) { h.tables[obj].reflected_scope } else { caller }
+        if line != 0 && location < h.unit_at.len() && h.unit_at[location] != 0 {
+            let file = code[h.unit_at[location]-1].words[1].clone()
             set_detail(mut h, row, 0, .Binary(std.bytes.of_str(file)))
         }
         if (options & 2) == 0 {
@@ -229,7 +230,11 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
                 "invokeargs" => "invokeArgs", _ => "invoke",
             }
             if kind == "ReflectionObject" { kind = "ReflectionClass" }
-            trace_row(mut h, dst, at, label, kind, reflector, options)
+            let wrapper = trace_row(mut h, dst, at, label, kind, reflector, options)
+            if at != 0 && caller < h.unit_at.len() && h.unit_at[caller] != 0 {
+                set_detail(mut h, wrapper, 0, .Binary(std.bytes.of_str(source_file(h, code, caller))))
+            }
+            wrapper
         } else if bound {
             let words = code[caller].words
             let closure = h.frames[index].vars[variable(words[3])]

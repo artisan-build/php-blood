@@ -319,8 +319,21 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     }
     let depth = h.frames.len()
     out.line = code[b.target].line
+    // PHP checks constructor arguments as if the attribute declaration called
+    // the constructor, even when reflection runs in a different file.
+    if attribute {
+        let site = h.tables[id].reflected_scope
+        let unit = if site < h.unit_at.len() { h.unit_at[site] } else { 0 }
+        h.strict = if unit == 0 { code[0].words[0] == "strict" } else { code[unit-1].words[2] == "strict" }
+        out.file = source_file(h, code, site)
+    }
     enter_frame(mut h, code, pc, call, b.target, b.scope, b.called, b.receiver, mut out)
+    if attribute { out.file = source_file(h, code, pc) }
     if h.frames.len() == depth { release(mut h, root); return pc+1 }
+    if !out.fatal.is_empty() && !h.unit_at.is_empty() {
+        h.active_unit = h.unit_at[b.target]
+        out.file = source_file(h, code, b.target)
+    }
     install_binding(mut h, b, source, header, mut out)
     release(mut h, root)
     b.target+1
