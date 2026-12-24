@@ -20,6 +20,24 @@ def environments():
 
 
 if __name__ == '__main__':
+    compare_source('nested fiber leaves its caller running', b'''<?php
+        $f=new Fiber(function(){
+            $parent=Fiber::getCurrent();
+            $child=new Fiber(function()use($parent){
+                var_dump($parent->isRunning(),$parent->isSuspended(),Fiber::getCurrent()===$parent);
+                Fiber::suspend(3);
+            });
+            var_dump($child->start(),$child->isSuspended(),$child->resume());
+        });
+        var_dump($f->start(),$f->isTerminated());''')
+    compare_source('resuming at another depth restores handlers and extra arguments', b'''<?php
+        function pauseHere(){try{Fiber::suspend();}catch(Exception $e){echo $e->getMessage();}}
+        function inject($f){$f->throw(new Exception('injected'));}
+        $f=new Fiber(function(int $n){pauseHere();return func_get_args();});
+        $f->start('2',4,9);inject($f);var_dump($f->getReturn());''')
+    diagnostics('an exception in a resumed fiber names its latest caller', b'''<?php
+        $f=new Fiber(function($x){Fiber::suspend();throw new Exception($x);});
+        $f->start('first');$f->resume(7);''', status=255)
     environments()
     compare_source('a method attribute keeps the declaring scope but releases its receiver', b'''<?php
         class A {private const K=4; #[Tag(self::K)] public function f(){}}

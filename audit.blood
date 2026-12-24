@@ -17,6 +17,9 @@ priv fn recount(h: Heap, mut refs: Vec<u64>, mut arrays: Vec<u64>) {
     for item in h.statics { refs[item.cell] += 1 }
     for item in h.constants { refs[item.cell] += 1 }
     if h.raised != 0 { refs[h.raised] += 1 }
+    for fiber in h.fibers {
+        for c in fiber_edges(fiber) { if c != 0 { refs[c] += 1 } }
+    }
     for gen in h.generators {
         if gen.prior != 0 { refs[gen.prior] += 1 }
         if gen.factory != 0 { refs[gen.factory] += 1 }
@@ -29,6 +32,7 @@ priv fn recount(h: Heap, mut refs: Vec<u64>, mut arrays: Vec<u64>) {
     for frame in h.frames {
         if frame.resume is .Lazy { root, backup, after: _ } { refs[root] += 1; if backup != 0 { refs[backup] += 1 } }
         if frame.resume is .Generator(root) { refs[root] += 1 }
+        if frame.resume is .Fiber(root) { refs[root] += 1 }
         if frame.resume is .Destructor(root) && root != 0 { refs[root] += 1 }
         if frame.resume is .StringWrite { root, index: _ } { refs[root] += 1 }
         for c in frame.vars { if c != 0 { refs[c] += 1 } }

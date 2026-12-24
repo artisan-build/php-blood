@@ -97,7 +97,7 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
     let kind = class_kind(code, owner)
     let locked = !internal && code[at].words[4] == "readonly"
     let final_class = kind == "final" || kind == "enum" || internal_attribute_flags(owner) != 0 || match owner {
-        "Closure" | "Generator" | "WeakMap" | "WeakReference" | "ReflectionReference" | "ReflectionGenerator" | "SensitiveParameterValue" | "SensitiveParameter" | "__PHP_Incomplete_Class" => true,
+        "Closure" | "Generator" | "Fiber" | "FiberError" | "WeakMap" | "WeakReference" | "ReflectionReference" | "ReflectionGenerator" | "SensitiveParameterValue" | "SensitiveParameter" | "__PHP_Incomplete_Class" => true,
         _ => false,
     }
     match method {
@@ -130,7 +130,7 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
         "getextension" | "getextensionname" => extension_result(mut h, method, if internal { class_extension(owner) } else { "" }),
         "iscloneable" => {
             if kind != "class" && kind != "final" { return .Bool(false) }
-            if internal && (owner == "WeakReference" || owner == "Generator" || owner.starts_with("Reflection")) { return .Bool(false) }
+            if internal && (owner == "WeakReference" || owner == "Generator" || owner == "Fiber" || owner == "FiberError" || owner.starts_with("Reflection")) { return .Bool(false) }
             if derives(code, owner, "Exception") || derives(code, owner, "Error") { return .Bool(false) }
             let hook = implementation(code, owner, "__clone")
             .Bool(hook == code.len() || code[hook].words[2] == "public")
@@ -161,7 +161,7 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
                 if hidden { out.fatal = "ReflectionException: Access to non-public constructor of class $owner"; return .Null }
                 if ctor < code.len() || (internal && owner != "stdClass") { out.unsupported = true; return .Null }
             } else if internal {
-                if owner == "Closure" || owner == "Generator" || owner == "WeakReference" || owner == "ReflectionReference" || owner == "ReflectionGenerator" || owner == "WeakMap" || owner == "__PHP_Incomplete_Class" {
+                if owner == "Closure" || owner == "Generator" || owner == "Fiber" || owner == "FiberError" || owner == "WeakReference" || owner == "ReflectionReference" || owner == "ReflectionGenerator" || owner == "WeakMap" || owner == "__PHP_Incomplete_Class" {
                     out.fatal = "ReflectionException: Class $owner is an internal class marked as final that cannot be instantiated without invoking its constructor"
                     return .Null
                 }

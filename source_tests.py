@@ -9,6 +9,9 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
+fibers/get-return fibers/fast-finish-fiber fibers/catch fibers/catch-then-suspend
+fibers/resume fibers/suspend-in-nested-function fibers/unfinished-fiber fibers/return-by-ref
+fibers/gc-cycle-callback fibers/gc-cycle-result fibers/fiber-error-construct fibers/fiber-in-shutdown-function
 type_declarations/variance/class_order_autoload1 type_declarations/variance/class_order_autoload2
 type_declarations/variance/class_order_autoload3 type_declarations/variance/class_order_autoload4
 type_declarations/variance/class_order_autoload5 type_declarations/variance/class_order_autoload6

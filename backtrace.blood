@@ -88,6 +88,7 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let at = if attribute { code[caller].line } else { h.frames[index].line }
         let line = if attribute { h.frames[index].line } else if h.frames[index].resume is .Warning(notice) { notice.line }
             else if h.frames[index].resume is .Autoload(load) && load.inputs.is_empty() { at }
+            else if h.frames[index].resume is .Fiber(_) { 0 }
             else if mapping || caller >= code.len() || column || properties || bound || reflector != 0 || h.frames[index].resume is .Autoload(_) || h.frames[index].resume is .BuiltinArgument(_) || h.frames[index].resume is .Json { dst: _, inputs: _, state: _ } || h.frames[index].resume is .Serialize { dst: _, input: _, state: _ } || h.frames[index].resume is .Restore { dst: _, inputs: _, cursor: _ } { 0 } else { at }
         let scope = h.frames[index].scope.clone()
         let name = if header[0] == "method" || header[0] == "static_method" || header[0] == "hook" {
@@ -114,7 +115,11 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             }
         }
         let values: Vec<Value> = []
-        let outer = if mapping {
+        let outer = if h.frames[index].resume is .Fiber(root) {
+            let words = code[caller].words
+            for j in 4..words.len() { values.push(h.cells[h.frames[index].vars[variable(words[j])]].value.clone()) }
+            trace_row(mut h, dst, at, std.text.ascii_lower_str(words[1]), "Fiber", root, options)
+        } else if mapping {
             let slot = variable(code[caller-1].words[1])
             if h.cells[h.frames[index].vars[slot]].value is .Array(inputs) {
                 for j in 0..h.tables[inputs].entries.len() { values.push(detail(h, inputs, j)) }
