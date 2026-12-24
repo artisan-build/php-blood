@@ -38,10 +38,11 @@ def fixture_controls():
     braced = b"--SKIPIF--\n<?php\nif (PHP_INT_SIZE === 4) { die('SKIP: 64 bit test'); }\n?>\n"
     windows = braced.replace(b'PHP_INT_SIZE === 4', b'substr(PHP_OS, 0, 3) == "WIN"')
     preload = braced.replace(b'PHP_INT_SIZE === 4', b'getenv("SKIP_PRELOAD")')
+    function = braced.replace(b'PHP_INT_SIZE === 4', b'!function_exists("STRLEN")')
     maximum = braced.replace(b'PHP_INT_SIZE === 4', b'PHP_INT_MAX !== 9223372036854775807')
     shifted = b'--SKIPIF--\n<?php if ((1 << 31) < 0) print "skip 64_bit only"; ?>\n'
     extensions = b'--EXTENSIONS--\r\nstandard\r\nspl\r\n'
-    for section in [guard, braced, windows, preload, maximum, shifted, guard.replace(b'!=', b'<'), extensions, extensions + guard]:
+    for section in [guard, braced, windows, preload, function, maximum, shifted, guard.replace(b'!=', b'<'), extensions, extensions + guard]:
         if parse_fixture(title + section + metadata + body) != parse_fixture(title + body):
             raise SystemExit('Prerequisite changed the fixture')
     for invalid in [extensions * 2, b'--EXTENSIONS--\n', extensions + b'not_loaded\n',
@@ -50,6 +51,8 @@ def fixture_controls():
         if parse_fixture(title + invalid + body) is not None:
             raise SystemExit(f'Accepted invalid extension requirements: {invalid!r}')
     for invalid in [guard + guard, guard.replace(b'8', b'4'), guard.replace(b'!=', b'=='),
+                    function.replace(b'STRLEN', b'unknown_kin_function'), function.replace(b'!', b''),
+                    function.replace(b'STRLEN', b'STRLEN") || true || ("x'), function.replace(b'?>', b'echo 1; ?>'),
                     maximum.replace(b'5807', b'5806'), shifted.replace(b'< 0', b'> 0'),
                     shifted.replace(b'31', b'63'), shifted.replace(b';', b'; echo 1;'),
                     shifted.replace(b'print', b'die'), shifted.replace(b'only"', b'only")'),

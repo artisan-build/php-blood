@@ -345,7 +345,7 @@ if __name__ == '__main__':
                            'ReflectionReference_errors',
                            'ReflectionGenerator_after_termination', 'ReflectionGenerator_getFunction',
                            'ReflectionGenerator_getTrace',
-                           'ReflectionExtension_getClasses_basic', 'ReflectionExtension_getVersion_basic',
+                           'ReflectionExtension_bug66218', 'ReflectionExtension_getClasses_basic', 'ReflectionExtension_getVersion_basic',
                            'ReflectionExtension_getDependencies_variation2', 'ReflectionConstant_getExtension',
                            'ReflectionFunction_getExtension',
                            'property_hooks/bug_001',

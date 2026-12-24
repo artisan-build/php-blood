@@ -121,6 +121,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+float_prec_001
 get_defined_functions_basic
 string_offset_as_object string_offset_errors
 frameless_jmp_004 no_class_const_propagation_in_closures use_no_eval_conflict
@@ -1506,6 +1507,12 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
     for case in ['constructor_basic', 'constructor_error', 'double_construct', 'getClassNames_basic',
                  'getName_basic', 'isPersistant', 'isTemporary']:
         compare_source('ReflectionExtension '+case, *fixture_parts(reflection / ('ReflectionExtension_'+case+'.phpt')))
+    compare_source('extension reflection retains the module and deprecation flag on each function', b'''<?php
+        foreach (['Reflection','pcre','date','random'] as $name) {
+            $functions=(new ReflectionExtension($name))->getFunctions();
+            var_dump(array_keys($functions));
+            foreach ($functions as $function) var_dump($function->name,$function->getExtensionName(),$function->isDeprecated());
+        }''')
     for case in ['getAttributes_empty', 'inexistent', 'isDeprecated_userland', 'ns', 'getExtensionName']:
         compare_source('ReflectionConstant '+case, *fixture_parts(reflection / ('ReflectionConstant_'+case+'.phpt')))
     for case in ['static_properties_002', 'static_properties_with_typed_class_constants1',

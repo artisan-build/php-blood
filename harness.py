@@ -24,6 +24,7 @@ def pinned_cli():
 PLATFORM_GUARD = re.compile(
     rb'<\?php\s+if\s*\(\s*(?:PHP_INT_SIZE\s*(?:!==?\s*8|===?\s*4|<\s*8)'
     rb'|PHP_INT_MAX\s*!==\s*9223372036854775807|\(1\s*<<\s*31\)\s*<\s*0'
+    rb'|!function_exists\((?P<fnquote>[\x22\x27])(?P<function>[a-zA-Z_][a-zA-Z0-9_]*)(?P=fnquote)\)'
     rb'|(?P<preload>getenv\((?P<envquote>[\x22\x27])SKIP_PRELOAD(?P=envquote)\))'
     rb'|(?P<windows>substr\(PHP_OS,\s*0,\s*3\)\s*===?\s*(?P<osquote>[\x22\x27])WIN(?P=osquote)))\s*\)\s*'
     rb'(?P<brace>\{\s*)?(?:(?P<die>die\s*\(\s*)|print\s+)'
@@ -47,6 +48,15 @@ def fixture_defaults():
     if status or errors or len(values.splitlines()) != len(names):
         raise SystemExit('Cannot verify PHP fixture settings')
     return dict(zip(map(str.encode, names), values.splitlines()))
+
+
+@cache
+def fixture_functions():
+    query = 'echo implode("\\n", get_defined_functions()["internal"]);'
+    status, names, errors = run([PHP, *FLAGS, '-r', query], b'')
+    if status or errors or not names:
+        raise SystemExit('Cannot verify PHP functions')
+    return set(names.lower().splitlines())
 
 
 @cache
@@ -88,6 +98,8 @@ def parse_fixture(data):
             guard = data[header.end():sections[index+1].start()].strip()
             match = PLATFORM_GUARD.fullmatch(guard)
             if not match or not pinned_cli() or (match['windows'] and not windows_guard_is_false()):
+                return None
+            if match['function'] and match['function'].lower() not in fixture_functions():
                 return None
             # Both processes receive ENV instead of the host environment.
             if match['preload'] and ENV.get('SKIP_PRELOAD') not in (None, '', '0'):

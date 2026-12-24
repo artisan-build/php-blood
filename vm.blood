@@ -1242,7 +1242,7 @@ priv fn register_function(mut h: Heap, code: Vec<Instruction>, at: u64, mut out:
     let prev = callback_at(h, code, name)
     if prev < code.len() {
         out.fatal = "Fatal error: Cannot redeclare function $name() (previously declared in ${source_file(h, code, prev)}:${code[prev].line})"
-    } else if registered_function(std.text.ascii_lower_str(name)) {
+    } else if !function_extension(std.text.ascii_lower_str(name)).is_empty() {
         out.fatal = "Fatal error: Cannot redeclare function $name()"
     } else { h.functions.push(at); return }
     out.line = code[at].line
@@ -1570,7 +1570,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if !(v is .Binary(_)) { out.unsupported = true; break }
             let name = std.text.ascii_lower_str(binary_text(v))
             let key = if name.starts_with("\\") { name[1..].clone() } else { name.clone() }
-            let present = registered_function(key) || callback_at(h, code, key) < code.len()
+            let present = !function_extension(key).is_empty() || callback_at(h, code, key) < code.len()
             write_slot(mut h, ins.words[1], .Bool(present), mut out)
         }
         else if op == "skip_null" {
