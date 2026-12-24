@@ -134,6 +134,18 @@ priv fn start_consumer(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Ou
     pc+1
 }
 
+priv fn iterator_contracts(owner: str) -> Vec<str> {
+    match std.text.ascii_lower_str(owner) {
+        "seekableiterator" | "generator" | "internaliterator" | "emptyiterator" => ["Iterator", "Traversable"],
+        "weakmap" => ["ArrayAccess", "Countable", "IteratorAggregate", "Traversable"],
+        "splfixedarray" => ["IteratorAggregate", "Traversable", "ArrayAccess", "Countable", "JsonSerializable"],
+        "arrayobject" => ["IteratorAggregate", "Traversable", "ArrayAccess", "Serializable", "Countable"],
+        "arrayiterator" => ["SeekableIterator", "Traversable", "Iterator", "ArrayAccess", "Serializable", "Countable"],
+        "splobjectstorage" => ["Countable", "SeekableIterator", "Traversable", "Iterator", "Serializable", "ArrayAccess"],
+        _ => [],
+    }
+}
+
 priv fn iterator_interface(name: str) -> bool {
     std.text.eq_ignore_ascii_case(name, "Iterator") || std.text.eq_ignore_ascii_case(name, "IteratorAggregate")
 }
@@ -161,7 +173,9 @@ priv fn collection_signature(code: Vec<Instruction>, target: u64, owner: str, co
     let hint = match method {
         "next" | "rewind" | "attach" | "detach" | "notify" | "update" => "void",
         "offsetSet" | "offsetUnset" => "void",
-        "valid" | "offsetExists" => "bool", "count" | "getSize" => "int", "toArray" => "array",
+        "valid" => if contract == "EmptyIterator" { "false" } else { "bool" },
+        "current" | "key" => if contract == "EmptyIterator" { "never" } else if contract == "ArrayIterator" && method == "key" { "string|int|null" } else { "mixed" },
+        "offsetExists" => "bool", "count" | "getSize" => "int", "toArray" => "array",
         "getIterator" => if fixed { "Iterator" } else { "Traversable" },
         "jsonSerialize" => if fixed { "array" } else { "mixed" }, _ => "mixed",
     }
@@ -191,6 +205,11 @@ priv fn collection_signature(code: Vec<Instruction>, target: u64, owner: str, co
 priv fn iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, mut out: Output) -> u64 {
     let owner = h.tables[id].lineage[0].clone()
     let target = implementation(code, owner, method)
+    if target == code.len() && (inherits(h.tables[id], "EmptyIterator") || inherits(h.tables[id], "ArrayIterator")) && collection_methods("Iterator").contains(method) {
+        let value = native_step(mut h, id, method, mut out)
+        if !out.fatal.is_empty() { return pc }
+        return resume_step(mut h, code, pc, id, method, move value, mut out)
+    }
     if target == code.len() { out.unsupported = true; return pc }
     hook_frame(mut h, code, pc, target, .Object(id), owner, .Iteration(method.clone()), [], mut out)
 }
@@ -215,6 +234,11 @@ priv fn resume_iteration(mut h: Heap, code: Vec<Instruction>, pc: u64, method: s
         bind(mut h, .Var(root), result)
         return pc
     }
+    resume_step(mut h, code, pc, id, method, move value, mut out)
+}
+
+priv fn resume_step(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, move value: Value, mut out: Output) -> u64 {
+    let w = code[pc].words
     if method == "rewind" || method == "next" { return iterator_call(mut h, code, pc, id, "valid", mut out) }
     if method == "valid" {
         if !boolean(h, value, mut out) { return code[pc].target }
