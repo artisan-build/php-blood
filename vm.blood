@@ -64,6 +64,27 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let by_ref = words[0] == "next_ref"
     let id = if h.cells[root].value is .Object(obj) {
         if h.tables[obj].closure is .Some(_) { return done }
+        if linked_backed(h.tables[obj]) {
+            if by_ref { out.fatal = "Error: An iterator cannot be used with foreach by reference"; return done }
+            let src = iterator_storage(h, obj)
+            let size = h.tables[src].entries.len()
+            // A foreach owns its direction and deletion mode even if the
+            // loop body changes the object's manual iterator mode.
+            let flags = (if n == 0 { h.tables[obj].spl_flags } else { n }) & 3
+            let reverse = (flags & 2) != 0
+            let pos = if n == 0 { if reverse { size } else { 1 } } else { (n/4).to_u64() }
+            if n != 0 {
+                if pos == 0 || pos > size { return done }
+                if (flags & 1) != 0 { linked_remove(mut h, obj, pos-1) }
+                if reverse { pos -= 1 } else if (flags & 1) == 0 { pos += 1 }
+            }
+            if pos == 0 || pos > h.tables[src].entries.len() { return done }
+            let value = h.cells[h.tables[src].entries[pos-1].cell].value.clone()
+            assign(mut h, cursor, .Int(pos.to_i64()*4+flags))
+            if !words[4].is_empty() { write_slot(mut h, words[4], move value, mut out) }
+            if !words[3].is_empty() { write_slot(mut h, words[3], .Int(pos.to_i64()-1), mut out) }
+            return pc+1
+        }
         if h.tables[obj].lineage[0] == "SplObjectStorage" {
             if by_ref { out.fatal = "Error: An iterator cannot be used with foreach by reference"; return done }
             let src = iterator_storage(h, obj)

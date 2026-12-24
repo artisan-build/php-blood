@@ -1683,7 +1683,18 @@ for ($i = 0; $i < 2; ++$i) {
         }
         try { iterator_to_array(new Items, false); }
         catch (Throwable $e) { echo $e->getTraceAsString(); }''')
-    for case in ['spl_iterator_to_array_error', 'SplFixedArray_change_size_during_iteration', 'SplFixedArray_offsetExists_less_than_zero',
+    compare_source('stack clones start at the bottom even though rewind starts at the top', b'''<?php
+        $s=new SplStack;$s[]=10;$s[]=null;$s[]=30;$s->rewind();$copy=clone $s;
+        var_dump($copy->current(),$copy->key(),$copy[0],isset($copy[1]),$s->current());
+        $copy->rewind();$copy->pop();var_dump(count($s),count($copy),$s->__debugInfo());''')
+    compare_source('deleting queue iteration reuses key zero and preserves a returned object', b'''<?php
+        $q=new SplQueue;$q->enqueue(new stdClass);$q->enqueue(2);$q->enqueue(3);
+        $first=$q->dequeue();$q->setIteratorMode(SplQueue::IT_MODE_DELETE);
+        foreach($q as $k=>$v)var_dump($k,$v,count($q));var_dump($first,$q->isEmpty());''')
+    for case in ['SplDoublyLinkedList_bottom_empty', 'SplDoublyLinkedList_lifoMode',
+                 'SplDoublyLinkedList_offsetUnset_greater_than_elements', 'SplDoublyLinkedList_top_empty',
+                 'SplQueue_setIteratorMode', 'SplQueue_setIteratorMode_param_lifo', 'SplStack_setIteratorMode',
+                 'spl_iterator_to_array_error', 'SplFixedArray_change_size_during_iteration', 'SplFixedArray_offsetExists_less_than_zero',
                  'SplFixedArray_setsize_grow', 'fixedarray_006', 'fixedarray_007', 'fixedarray_014']:
         path = spl / (case + '.phpt')
         parts = read_fixture(path)
@@ -1691,7 +1702,14 @@ for ($i = 0; $i < 2; ++$i) {
         if result != 'pass':
             raise SystemExit(f'SPL/{case}: {result}')
         print('PASS SPL', case)
-    for case in ['SplFixedArray__construct_param_array', 'SplFixedArray__construct_param_string',
+    for case in ['SPLDoublyLinkedList_iterate_by_reference', 'SplDoublyLinkedList_add_invalid_offset',
+                 'SplDoublyLinkedList_add_null_offset', 'SplDoublyLinkedList_consistent_iterator_mode',
+                 'SplDoublyLinkedList_current', 'SplDoublyLinkedList_current_empty', 'SplDoublyLinkedList_debug-info',
+                 'SplDoublyLinkedList_getIteratorMode', 'SplDoublyLinkedList_isEmpty_empty', 'SplDoublyLinkedList_isEmpty_not-empty',
+                 'SplDoublyLinkedList_key', 'SplDoublyLinkedList_offsetExists_success',
+                 'SplDoublyLinkedList_offsetUnset_negative-parameter', 'SplDoublyLinkedList_offsetUnset_parameter-larger-num-elements',
+                 'SplDoublylinkedlist_offsetunset_first', 'SplDoublylinkedlist_offsetunset_first002', 'SplDoublylinkedlist_offsetunset_last',
+                 'SplFixedArray__construct_param_array', 'SplFixedArray__construct_param_string',
                  'SplFixedArray_construct_param_SplFixedArray', 'SplFixedArray_fromarray_indexes',
                  'SplFixedArray_fromarray_non_indexes', 'SplFixedArray_fromarray_param_multiarray',
                  'SplFixedArray_immediate_gc', 'SplFixedArray_nested_foreach', 'SplFixedArray_offsetUnset_string',
