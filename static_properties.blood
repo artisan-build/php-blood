@@ -12,6 +12,7 @@ priv fn fold_scope(mut p: Parser, begin: u64, path: str, line: u64) {
     if !path.starts_with("@") || path.contains("/") || p.code.len()-begin > 128 || p.cursor+2 >= p.tokens.len() { return }
     let call = p.tokens[p.cursor+2].text == "("
     let class_name = !call && std.text.eq_ignore_ascii_case(p.tokens[p.cursor+1].text, "class")
+    let constant = !class_name && !call && !p.tokens[p.cursor+1].text.starts_with("$$")
     let h = fresh()
     let out = output(false)
     for i in begin..p.code.len() {
@@ -24,7 +25,7 @@ priv fn fold_scope(mut p: Parser, begin: u64, path: str, line: u64) {
             }
             write_slot(mut h, w[1], move value, mut out)
         } else if op == "set" { execute(mut h, w, mut out) }
-        else if op == "cast" && !class_name && !call && w[2].starts_with("@") && (w[3] == "int" || w[3] == "float" || w[3] == "bool") {
+        else if op == "cast" && constant && w[2].starts_with("@") && (w[3] == "int" || w[3] == "float" || w[3] == "bool") {
             execute(mut h, w, mut out)
         }
         else if op == "stringify" {
