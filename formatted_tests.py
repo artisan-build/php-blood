@@ -41,16 +41,11 @@ def check_output(kind, source, expected, *, script=None):
         cmd = [PHP, *FLAGS, *settings]
         return run([*cmd, script], b'') if script else run(cmd, source)
 
-    if kind == b'EXPECT':
-        status = 0
-        if oracle('-d', 'display_errors=stderr') != (0, expected, b''):
-            return 'disputed'
-    elif kind in (b'EXPECTF', b'EXPECTREGEX'):
-        status, output, errors = oracle('-d', 'display_errors=1', '-d', 'fatal_error_backtraces=0')
-        if status not in (0, 255) or errors or not matches_format(expected, output, kind):
-            return 'disputed'
-    else:
+    if kind not in (b'EXPECT', b'EXPECTF', b'EXPECTREGEX'):
         return 'excluded'
+    status, output, errors = oracle('-d', 'display_errors=1', '-d', 'fatal_error_backtraces=0')
+    if status not in (0, 255) or errors or not matches_format(expected, output, kind):
+        return 'disputed'
     # Check both modes before attributing a failure to Kin. A random value
     # can repeat in the first pair even when the second pair differs.
     references = []
@@ -59,9 +54,7 @@ def check_output(kind, source, expected, *, script=None):
         reference = oracle('-d', setting)
         if reference[0] != status or reference != oracle('-d', setting):
             return 'unstable'
-        if kind == b'EXPECT' and reference != (0, expected, b''):
-            return 'unstable'
-        if kind != b'EXPECT' and status == 0 and mode == '1' and reference[1] != output:
+        if status == 0 and mode == '1' and reference[1] != output:
             return 'unstable'
         references.append((args, reference))
     for args, reference in references:
@@ -81,6 +74,9 @@ def check_output(kind, source, expected, *, script=None):
 
 def controls():
     for kind, expected, valid, invalid in [
+        (b'EXPECT', b'\nfirst\nsecond\n', b' first\r\nsecond', b'first\n second'),
+        (b'EXPECT', b'%d', b'%d\n', b'42'),
+        (b'EXPECT', b'001', b'001', b'1'),
         (b'EXPECTF', b'x%ay', b'x\n\xffy', b'xy'),
         (b'EXPECTF', b'x%Ay', b'xy', b'x'),
         (b'EXPECTF', rb'[%rfoo|bar%r]%0%r\d++%r', b'[bar]\x0012', b'bar\x0012'),

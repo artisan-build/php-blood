@@ -42,7 +42,7 @@ def survey_controls():
     with TemporaryDirectory(dir='.tools') as directory:
         root = Path(directory)
         cases = [('EXPECT', '42'), ('EXPECTF', '%d'), ('EXPECTREGEX', '[0-9]+'),
-                 ('EXPECTHEADERS', '42'), ('EXPECT', '43')]
+                 ('EXPECTHEADERS', '42'), ('EXPECT', '43'), ('EXPECT', '42\n')]
         for index, (kind, pattern) in enumerate(cases):
             path = root / f'{index}.phpt'
             path.write_bytes(f'--TEST--\nnumber\n--FILE--\n<?php echo 42;\n--{kind}--\n{pattern}'.encode())
@@ -56,7 +56,7 @@ Source identity must not rewrite user strings
         output = StringIO()
         with redirect_stdout(output):
             status = survey(root)
-        if status != 1 or not output.getvalue().endswith('4 passed, 0 failed, 1 excluded, 1 disputed\n'):
+        if status != 1 or not output.getvalue().endswith('5 passed, 0 failed, 1 excluded, 1 disputed\n'):
             raise SystemExit(output.getvalue())
 
 
