@@ -196,6 +196,7 @@ priv fn drive_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let value = if argc == 0 { Value.Null } else { read_value(h, w[4], mut out) }
     let result = Value.Null
     let shared = method == "getcurrent" || method == "suspend"
+    let tick = for frame in h.frames { if frame.resume is .Tick(_) { break true } } else { false }
     let label = if shared { "Fiber::$name" } else { "Fiber->$name" }
     let bound = match method {
         "start" => "",
@@ -208,12 +209,15 @@ priv fn drive_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         out.fatal = "TypeError: Fiber::throw(): Argument #1 ($$exception) must be of type Throwable, ${given_type(h, value)} given"
     } else if method == "__construct" && !callable_value(h, code, value) {
         out.fatal = "TypeError: Fiber::__construct(): Argument #1 ($$callback) must be a valid callback, ${loader_reason(h, code, value)}"
+    } else if tick && (method == "start" || method == "resume" || method == "throw") {
+        out.fatal = "FiberError: Cannot switch fibers in current execution context"
     } else if shared {
         let base = h.frames.len()
         while base > 0 && !(h.frames[base-1].resume is .Fiber(_)) { base -= 1 }
         if base != 0 && h.frames[base-1].resume is .Fiber(root) {
             if method == "suspend" {
                 if closing_fiber(h, root) { out.fatal = "FiberError: Cannot suspend in a force-closed fiber" }
+                else if tick { out.fatal = "FiberError: Cannot switch fibers in current execution context" }
                 else { return pause_fiber(mut h, code, pc, base-1, root, move value, mut out) }
             }
             result = h.cells[root].value.clone()

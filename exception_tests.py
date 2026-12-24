@@ -121,6 +121,15 @@ def transfers():
             @Fiber::suspend();var_dump(error_reporting(),ini_get('error_reporting'));});
         ini_set('error_reporting','010');@$f->start();var_dump(error_reporting(),ini_get('error_reporting'));
         error_reporting(0);$f->resume();var_dump(error_reporting());''')
+    diagnostics('tick callbacks can inspect a Fiber but cannot resume it through a helper', b'''<?php
+        $f=new Fiber(function(){Fiber::suspend();return 42;});$f->start();
+        function attempt($f){var_dump($f->isSuspended());try{$f->resume();}
+            catch(FiberError $e){echo $e->getMessage();}}
+        register_tick_function(function()use($f){attempt($f);});
+        declare(ticks=1){echo 'tick';}$f->resume();var_dump($f->getReturn());''')
+    diagnostics('fiber stack size accepts zero and keeps it after a rejected update', b'''<?php
+        $n='fiber.stack_size';var_dump(ini_set($n,'0'),ini_set($n,'-2K'),ini_get($n));
+        ini_restore($n);var_dump(ini_get($n));''')
     diagnostics('a suspended generator shares the live mask until an unfinished @ unwinds', b'''<?php
         function f(){try{@(yield 1);}finally{var_dump(error_reporting());}}
         $g=f();$g->current();var_dump(error_reporting());unset($g);var_dump(error_reporting());
