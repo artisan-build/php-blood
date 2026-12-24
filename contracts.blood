@@ -819,7 +819,12 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                         return
                     }
                     let error = contract_error(code, i, j, origin, false, h.aliases)
-                    if !error.is_empty() { out.line = code[j].line; out.fatal = "Fatal error: $error"; return }
+                    if !error.is_empty() {
+                        out.file = source_file(h, code, method_origin(code, j))
+                        out.line = code[j].line
+                        out.fatal = "Fatal error: $error"
+                        return
+                    }
                 }
                 if kind == "interface" && !overridden {
                     let method = w[1].split("::")[1].clone()
@@ -902,16 +907,18 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                 missing.push("__tostring")
                 continue
             }
-            if w[0] != "abstract_method" && w[0] != "abstract_static" { continue }
-            let name = w[1].split("::")[1].clone()
-            if base == at && kind != "abstract" {
+            let alias = w[0] == "alias" && code[i].target != 0
+            if !alias && w[0] != "abstract_method" && w[0] != "abstract_static" { continue }
+            let spec = if alias { code[i].target } else { i }
+            let name = if alias { w[3].clone() } else { w[1].split("::")[1].clone() }
+            if !alias && base == at && kind != "abstract" {
                 out.line = code[i].line
                 out.fatal = if kind == "enum" { "Fatal error: Enum method $owner::$name() must not be abstract" }
                     else { "Fatal error: Class $owner declares abstract method $name() and must therefore be declared abstract" }
                 return
             }
             let found = implementation(code, owner, name)
-            if found == code.len() && kind == "abstract" && from_trait {
+            if found == code.len() && kind == "abstract" && (from_trait || alias) {
                 // An explicit abstract redeclaration can expose a private
                 // requirement to subclasses, but must keep its signature.
                 for candidate in own {
@@ -922,17 +929,18 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
             }
             if found == code.len() {
                 let key = std.text.ascii_lower_str(name)
-                if kind == "abstract" && from_trait && w[2] == "private" {
+                let access = if alias && !w[4].is_empty() { w[4].clone() } else { code[spec].words[2].clone() }
+                if kind == "abstract" && (from_trait || alias) && access == "private" {
                     let full = "$owner::$name"
                     if !private_missing.contains(full) { private_missing.push(move full) }
                 }
                 if missing.contains(key) { continue }
                 if !missing.is_empty() { names.push(", ") }
-                names.push(if from_trait { "$owner::$name" } else { w[1].clone() })
+                names.push(if from_trait || alias { "$owner::$name" } else { w[1].clone() })
                 missing.push(move key)
                 continue
             }
-            let error = contract_error(code, i, found, origin, from_trait, h.aliases)
+            let error = contract_error(code, spec, found, origin, from_trait || alias, h.aliases)
             if !error.is_empty() { out.line = code[found].line; out.fatal = "Fatal error: $error"; return }
         }
     }

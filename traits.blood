@@ -225,7 +225,13 @@ priv fn adaptation_error(code: Vec<Instruction>, start: u64, rule: Vec<str>) -> 
         if !selected.is_empty() && !std.text.eq_ignore_ascii_case(origin, selected) { continue }
         used = true
         if std.text.eq_ignore_ascii_case(first, origin) { continue }
-        if implementation(code, origin, name) == code.len() { continue }
+        let trait_at = class_at(code, origin)
+        if trait_at == code.len() { continue }
+        let declared = for member in class_members(code, trait_at, code[trait_at].target) {
+            let method = code[member].words
+            if (concrete(method[0]) || method[0] == "abstract_method" || method[0] == "abstract_static") && std.text.eq_ignore_ascii_case(method[1], "$origin::$name") { break true }
+        } else { false }
+        if !declared { continue }
         if !first.is_empty() { return ["collision", "An alias was defined for method $name(), which exists in both $first and $origin. Use $first::$name or $origin::$name to resolve the ambiguity"] }
         first = origin.clone()
     }
@@ -456,7 +462,8 @@ priv fn compose_members(mut p: Parser, start: u64, mut member_attrs: Vec<Instruc
                 } else { 0 }
                 p.code.push(Instruction { words: move words, line, target })
             }
-            if !concrete(op) { continue }
+            let requirement = op == "abstract_method" || op == "abstract_static"
+            if !concrete(op) && !requirement { continue }
             let name = p.code[j].words[1].split("::")[1].clone()
             let access = ""
             let seal = false
@@ -468,9 +475,11 @@ priv fn compose_members(mut p: Parser, start: u64, mut member_attrs: Vec<Instruc
                 if !std.text.eq_ignore_ascii_case(name, rule[2]) { continue }
                 if rule[0] == "exclude" { excluded = true }
                 else if rule[3].is_empty() { access = rule[4].clone(); seal = rule[5] == "final" }
+                // An abstract alias adds a second requirement, not a body.
+                else if requirement { p.code[k].target = j }
                 else { import_method(mut p, start, end, j, rule[3], rule[4], rule[5] == "final") }
             }
-            if !excluded { import_method(mut p, start, end, j, name, access, seal) }
+            if !excluded && !requirement { import_method(mut p, start, end, j, name, access, seal) }
         }
     }
 }
