@@ -253,6 +253,7 @@ array_with_refs_identical assign_to_var_001 assign_to_var_002 bug33282 bug35163
 bug55135 bug67985 bug69376 bug69376_2 bug69893 bug71539 bug71539_2 bug71539_3
 bug71539_4 bug71539_5 bug72543_1 bug79364 constants/line_const_in_array
 foreach/foreach_reference unset/bug34518 unset/unset_cv08 unset/unset_cv11
+unset/bug33512 unset/bug39346 unset/bug62653 unset/unset_cv10 unset/unset_cv12
 array_append_by_reference assign_dim_op_same_var bug30407 bug38469 bug44913 bug80255
 foreach/bug35106 foreach/foreach gh11171 gh13178_1 gh13178_2 gh13178_5
 bug69891 bug80404 numeric_strings/explicit_cast_leading_numeric_must_work
@@ -1695,6 +1696,12 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(array_reverse(array_keys($a)), array_values($a) === [1,3]);''')
     compare_source('negative byte offset', b'''<?php
         $x = hex2bin('ff0061'); var_dump($x[-3], $x[-2], $x[-1]);''')
+    compare_source('string updates reject the operation before reading a missing byte', b'''<?php
+        $a = ['abc'];
+        try { ++$a[0][8]; } catch (Error $e) { echo $e->getMessage(); }
+        try { $a[0][false] .= 'b'; } catch (Error $e) { echo $e->getMessage(); }
+        try { unset($a[0][false]); } catch (Error $e) { echo $e->getMessage(); }
+        var_dump($a);''')
     compare_source('nested string writes separate copied arrays but preserve references', b'''<?php
         $s = 'abc'; $a = [['abc', &$s]]; $b = $a;
         var_dump($a[0][0][-1] = 'XY', $a[0][1][5] = 'Z', $a, $b, $s);''')
