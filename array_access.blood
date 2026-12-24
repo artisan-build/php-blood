@@ -1,5 +1,34 @@
 namespace php_blood
 
+// An undefined-key warning pins the table until the handler returns. A write
+// inside it separates the array. PHP then discards the compound operation,
+// while ++ and -- still compute their expression value on a detached null.
+priv fn resume_offset(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let fetch = code[pc-1]
+    let saved = h.vars[variable(fetch.words[2])]
+    let .Array(id) = h.cells[saved].value else { return pc }
+    let parts = fetch.words[1].split("/")
+    let root = h.vars[variable(parts[0])]
+    let detached = h.cells[root].value != Value.Array(id) || h.tables[id].owners != 2
+    assign(mut h, saved, .Null)
+    if !detached {
+        let key = raw_key(h, parts[1], mut out)
+        let cell = create(mut h, .Null)
+        insert(mut h, id, move key, cell)
+        return pc
+    }
+    let end = pc+fetch.target
+    let store = code[end-1].words
+    out.line = fetch.line
+    if fetch.words[3] == "step" {
+        let value = step_value(h, .Null, store[3] == "++", mut out)
+        // Postfix instructions save the old value in a separate temporary.
+        if code[pc+1].words[0] == "copy" { write_slot(mut h, code[pc+1].words[1], .Null, mut out) }
+        else { write_slot(mut h, store[2], move value, mut out) }
+    } else { write_slot(mut h, store[2], .Null, mut out) }
+    end
+}
+
 // On a failed compound read PHP tries to write back anyway, chaining
 // the original offset exception behind the resulting Error.
 priv fn fixed_update(mut h: Heap, code: Vec<Instruction>, owner: str, kind: str, mut out: Output) {
@@ -23,9 +52,44 @@ priv fn reference_dimension(h: Heap, code: Vec<Instruction>, pc: u64) -> bool {
         code[pc+1].words[2] == code[pc].words[2] && dynamic_reference(h, code, code[pc+1])
 }
 
+// Keep the converted key and the original table alive separately. The handler
+// can change the key variable, take a snapshot or replace the destination.
+priv fn converted_write(mut h: Heap, words: Vec<str>, key: str, mut out: Output) {
+    let saved = h.vars.pop() ?? 0
+    let .Array(id) = h.cells[saved].value else { assert false; return }
+    let name = words[1].split("/")[0].clone()
+    let detached = h.cells[h.vars[variable(name)]].value != Value.Array(id) || h.tables[id].owners != 2
+    release(mut h, saved)
+    if detached {
+        if words.len() == 4 { write_slot(mut h, words[2], .Null, mut out) }
+        return
+    }
+    let copy = words.clone()
+    copy[1] = "$name/$key"
+    execute(mut h, copy, mut out)
+}
+
 priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, parts: Vec<str>, mut out: Output) -> u64 {
     let w = code[pc].words
     let argument = reference_dimension(h, code, pc)
+    if w[0] == "copy" && (w.len() == 3 || (w.len() == 4 && w[3] == "expression")) && parts.len() == 2 && parts[1] != "+" && !out.handlers.is_empty() &&
+        (h.cells[root].value is .Array(_) || h.cells[root].value == Value.Null || root == 0) {
+        let raw = raw_key(h, parts[1], mut out)
+        if raw is .Double(_) || raw is .Stream(_) || raw == Value.Null {
+            let place = write_root(mut h, parts[0], .Assign)
+            let cell = lookup(h, place)
+            if h.cells[cell].value == Value.Null { initialize_array(mut h, place, parts[0].starts_with("@"), true, mut out) }
+            if !out.fatal.is_empty() { return pc }
+            let id = writable(mut h, cell)
+            let converted = offset_key(move raw, mut out)
+            let key = if converted is .Int(n) { "i$n" } else { "s" }
+            let pin = create(mut h, .Array(id))
+            h.vars.push(pin)
+            if out.notices.is_empty() { converted_write(mut h, w, key, mut out) }
+            else { out.notices[out.notices.len()-1].offset = .Converted(move key) }
+            return pc+1
+        }
+    }
     if !argument && w[0] == "dimension" && w.len() == 4 && w[3] == "append_read" {
         let stop: u64 = 1
         while stop < parts.len() && parts[stop] != "+" { stop += 1 }
@@ -195,7 +259,23 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
             return pc+2
         } else if w.len() == 4 && (w[3] == "step" || w[3] == "compound") && (parts[1] != "+" || h.cells[root].value is .Binary(_)) {
             let fixed = ""
-            let value = read_dimensions(h, parts, w[3], mut fixed, mut out)
+            let value = if parts.len() == 2 && code[pc].target != 0 && h.cells[root].value is .Array(_) {
+                let id = writable(mut h, root)
+                let key = raw_key(h, parts[1], mut out)
+                let found = array_read_cell(h, .Array(id), key.clone(), false, mut out)
+                if found != 0 { h.cells[found].value.clone() }
+                else if !out.fatal.is_empty() { return pc }
+                else if !out.notices.is_empty() {
+                    out.notices[out.notices.len()-1].offset = .Missing
+                    Value.Array(id)
+                }
+                else {
+                    // Even a subsequent division by zero leaves this key.
+                    let cell = create(mut h, .Null)
+                    insert(mut h, id, move key, cell)
+                    Value.Null
+                }
+            } else { read_dimensions(h, parts, w[3], mut fixed, mut out) }
             if !fixed.is_empty() {
                 fixed_update(mut h, code, fixed, w[3], mut out)
                 if h.raised != 0 { return pc }

@@ -938,9 +938,23 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         if h.cells[result].value == Value.Bool(false) { fallback(mut out, notice) }
         release(mut h, result)
         if out.notices.is_empty() { finish_debug(mut out) }
+        if context.origin.offset is .Converted(key) {
+            out.line = notice.line
+            let store = code[caller-1].words
+            // A bare RHS variable is read after converting the index. An
+            // expression such as $x + 0 already holds its evaluated value.
+            if store.len() == 4 && caller >= 2 {
+                let source = code[caller-2].words
+                if source[0] == "copy" && source[1] == store[2] && !source[2].starts_with("@") && !source[2].contains("/") {
+                    execute(mut h, source, mut out)
+                }
+            }
+            converted_write(mut h, store, key, mut out)
+        }
         if caller > 0 && code[caller-1].words[0] == "check_update" {
             write_slot(mut h, code[caller-1].words[1], .Null, mut out)
         }
+        if context.origin.offset is .Missing { return resume_offset(mut h, code, caller, mut out) }
         if out.notices.is_empty() && out.byte_write is .Some(pending) {
             let write = pending.clone()
             out.byte_write = .None
