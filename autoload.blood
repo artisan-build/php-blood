@@ -123,7 +123,18 @@ priv fn probe_kind(op: str, kind: str) -> Value {
     .Bool(op == "${kind}_exists")
 }
 
-priv struct AutoloadCall { op: str, dst: str, name: str, inputs: Vec<Value>, roots: Vec<u64>, cursor: u64 }
+priv struct Lookup { name: str, argument: str }
+
+// Suspend only after validation. A loader can change the caller's variables,
+// so resume with the converted arguments rather than executing the call twice.
+priv fn defer_lookup(h: Heap, code: Vec<Instruction>, name: str, argument: str, mut lookup: Lookup) -> bool {
+    if h.loaders.is_empty() || !class_kind(code, unalias(h, name)).is_empty() || !can_autoload(h, name) { return false }
+    lookup.name = name.clone()
+    lookup.argument = argument.clone()
+    true
+}
+
+priv struct AutoloadCall { op: str, dst: str, name: str, argument: str, inputs: Vec<Value>, roots: Vec<u64>, cursor: u64 }
 
 priv fn can_autoload(h: Heap, name: str) -> bool {
     if name.is_empty() { return false }
@@ -142,7 +153,7 @@ priv fn start_autoload(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: 
     let name = binary_text(call.inputs[0])
     if call.op != "spl_autoload_call" && name.starts_with("\\") { name = name[1..].clone() }
     let roots = if call.op == "spl_autoload_call" || can_autoload(h, name) { h.loaders.clone() } else { [] }
-    let state = AutoloadCall { op: move call.op, dst: move call.dst, name: move name, inputs: move call.trace, roots: move roots, cursor: 0 }
+    let state = AutoloadCall { op: move call.op, dst: move call.dst, name: move name, argument: "", inputs: move call.trace, roots: move roots, cursor: 0 }
     autoload_next(mut h, code, pc, move state, mut out)
 }
 
@@ -163,10 +174,18 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
             return callback_frame(mut h, code, pc, cell, .Autoload(move call), [move arg], mut out)
         }
     }
-    let result = if call.op == "new" {
-        let owner = unalias(h, call.name)
-        instantiate(mut h, code, owner, mut out)
-    } else if explicit { Value.Null } else { probe_kind(call.op, kind) }
+    let owner = unalias(h, call.name)
+    if call.op == "get_class_vars" { return visible_vars(mut h, code, pc, owner, call.inputs[0].clone(), mut out) }
+    let result = match call.op {
+        "new" => instantiate(mut h, code, owner, mut out),
+        "class_alias" => Value.Bool(register_alias(mut h, code, binary_text(call.inputs[0]), call.argument, mut out)),
+        "is_a" | "is_subclass_of" => Value.Bool(related_names(h, code, owner, unalias(h, call.argument), call.op == "is_subclass_of")),
+        "method_exists" | "property_exists" => Value.Bool(declared_member(h, code, owner, call.argument, call.op == "method_exists", false)),
+        "get_class_methods" => visible_methods(mut h, code, owner, call.inputs[0], mut out),
+        "spl_autoload_call" => Value.Null,
+        _ => if class_listing(call.op) { list_relations(mut h, code, call.op, call.inputs, mut out) } else { probe_kind(call.op, kind) },
+    }
+    if !out.fatal.is_empty() && call.op != "new" { builtin_error(mut h, code, pc, call.op, 2, mut out); return pc+1 }
     write_slot(mut h, call.dst, move result, mut out)
     pc+1
 }
