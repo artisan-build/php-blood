@@ -58,6 +58,42 @@ priv fn class_constant_value(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, m
     .Null
 }
 
+// Compare the declarations each direct parent exposes. A diamond can
+// reach the same declaration twice, even when the constant is final.
+priv fn inherited_constant_error(code: Vec<Instruction>, own: Vec<u64>, aliases: Vec<ClassAlias>) -> str {
+    let header = code[own[0]].words
+    let parents: Vec<str> = []
+    let local: Vec<str> = []
+    for i in own {
+        let w = code[i].words
+        if w[0] == "constant" { local.push(w[2].clone()) }
+        if (i == own[0] || w[0] == "implements") && !w[2].is_empty() { parents.push(resolve_alias(aliases, w[2])) }
+    }
+    if parents.len() < 2 { return "" }
+    let inherited: Vec<u64> = []
+    for parent in parents {
+        let seen: Vec<str> = []
+        for base in bases(code, parent, aliases) {
+            if code[base].words[3] == "trait" { continue }
+            for i in class_members(code, base, code[base].target) {
+                let w = code[i].words
+                if w[0] != "constant" || w[4] == "private" || local.contains(w[2]) || seen.contains(w[2]) { continue }
+                seen.push(w[2].clone())
+                if inherited.contains(i) { continue }
+                for j in inherited {
+                    let first = code[j].words
+                    if first[2] != w[2] { continue }
+                    if w[6] == "final" { return constant_contract(code, first, w) }
+                    let label = if header[3] == "enum" { "Enum" } else if header[3] == "interface" { "Interface" } else { "Class" }
+                    return "$label ${display_class(header[1])} inherits both ${first[1]}::${w[2]} and ${w[1]}::${w[2]}, which is ambiguous"
+                }
+                inherited.push(i)
+            }
+        }
+    }
+    ""
+}
+
 priv fn constant_contract(code: Vec<Instruction>, child: Vec<str>, base: Vec<str>) -> str {
     let name = "${child[1]}::${child[2]}"
     if base[4] == "private" { return "" }
