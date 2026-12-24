@@ -79,9 +79,7 @@ priv fn restore_array(mut h: Heap, code: Vec<Instruction>, id: u64, data: u64, m
     h.tables[id].spl_flags = flags & 65535
     let backing = if parts[1] is .Array(src) { Value.Array(src) }
         else if parts[1] is .Object(parent) {
-            if !array_backed(h.tables[parent]) || iterator_storage(h, parent) == iterator_storage(h, id) { out.unsupported = true; return }
-            let class = h.tables[id].fields[0].owner
-            diagnose(mut out, "Deprecated: $class::__unserialize(): Using an object as a backing array for $class is deprecated, as it allows violating class constraints and invariants")
+            if !object_backing(h, code, id, parent, "__unserialize", mut out) { return }
             Value.Object(parent)
         } else { out.fatal = "InvalidArgumentException: Passed variable is not an array or object"; return }
     assign(mut h, h.tables[id].entries[0].cell, move backing)
@@ -121,6 +119,26 @@ priv fn init_iterator_storage(mut h: Heap, id: u64, move name: str) {
     add_field(mut h, id, move field, .Array(empty))
 }
 
+priv fn object_backing(h: Heap, code: Vec<Instruction>, id: u64, parent: u64, method: str, mut out: Output) -> bool {
+    let class = h.tables[id].fields[0].owner
+    diagnose(mut out, "Deprecated: $class::$method(): Using an object as a backing array for $class is deprecated, as it allows violating class constraints and invariants")
+    let t = h.tables[parent]
+    if inherits(t, "UnitEnum") { out.fatal = "InvalidArgumentException: Enums are not compatible with $class"; return false }
+    if spl_backed(t) {
+        if iterator_storage(h, parent) != iterator_storage(h, id) { return true }
+    } else {
+        let base = t.lineage[t.lineage.len()-1]
+        if (base == "stdClass" || class_at(code, base) < code.len()) && !dormant(t) {
+            for field in t.fields {
+                if field.hooks.read != 0 || field.hooks.write != 0 { out.unsupported = true; return false }
+            }
+            return true
+        }
+    }
+    out.unsupported = true
+    false
+}
+
 priv fn backing_cell(h: Heap, id: u64) -> u64 {
     // A clone points to its original, even when that is itself a clone.
     let owner = id
@@ -129,13 +147,40 @@ priv fn backing_cell(h: Heap, id: u64) -> u64 {
         let value = h.cells[cell].value
         if value is .Array(_) { return cell }
         let .Object(parent) = value else { assert false; return 0 }
+        if !spl_backed(h.tables[parent]) { return cell }
         owner = parent
     }
 }
 
 priv fn iterator_storage(h: Heap, id: u64) -> u64 {
-    let .Array(src) = h.cells[backing_cell(h, id)].value else { assert false; return 0 }
-    src
+    let value = h.cells[backing_cell(h, id)].value
+    if value is .Array(src) { return src }
+    let .Object(obj) = value else { assert false; return 0 }
+    obj
+}
+
+priv fn storage_copy(mut h: Heap, src: u64) -> u64 {
+    if h.tables[src].handle == 0 { return duplicate(mut h, src) }
+    let dst = allocate(mut h)
+    append_properties(mut h, src, dst)
+    dst
+}
+
+priv fn storage_entry(h: Heap, src: u64, start: u64) -> u64 {
+    let t = h.tables[src]
+    if t.handle == 0 { return forward_entry(t, start) }
+    for i in start..t.entries.len() {
+        if t.fields[i].access == "public" && h.cells[t.entries[i].cell].value != Value.Undefined { return i }
+    }
+    t.entries.len()
+}
+
+priv fn storage_count(h: Heap, src: u64) -> i64 {
+    if h.tables[src].handle == 0 { return live_count(h.tables[src]) }
+    let count: i64 = 0
+    let i = storage_entry(h, src, 0)
+    while i < h.tables[src].entries.len() { count += 1; i = storage_entry(h, src, i+1) }
+    count
 }
 
 priv fn native_step(mut h: Heap, id: u64, method: str, mut out: Output) -> Value {
@@ -148,7 +193,7 @@ priv fn native_step(mut h: Heap, id: u64, method: str, mut out: Output) -> Value
         return .Null
     }
     let src = iterator_storage(h, id)
-    let i = forward_entry(h.tables[src], h.tables[id].cursor)
+    let i = storage_entry(h, src, h.tables[id].cursor)
     let valid = i < h.tables[src].entries.len()
     if method == "valid" { return .Bool(valid) }
     if method == "rewind" { h.tables[id].cursor = 0 }
@@ -160,10 +205,22 @@ priv fn native_step(mut h: Heap, id: u64, method: str, mut out: Output) -> Value
     .Null
 }
 
+priv fn spl_integer(mut h: Heap, arg: Value, label: str, index: u64, name: str, mut out: Output) -> i64 {
+    if arg == Value.Null && !h.strict {
+        diagnose(mut out, "Deprecated: $label(): Passing null to parameter #$index ($$$name) of type int is deprecated")
+        return 0
+    }
+    let .Int(n) = declared_value(mut h, arg, "int", h.strict, mut out) else {
+        out.fatal = "TypeError: $label(): Argument #$index ($$$name) must be of type int, ${given_type(h, arg)} given"
+        return 0
+    }
+    n
+}
+
 priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> bool {
     let w = code[pc].words
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
-    let native = h.tables[id].lineage[h.tables[id].lineage.len()-1]
+    let native = h.tables[id].lineage[h.tables[id].lineage.len()-1].clone()
     if w[0] == "invoke" && (native == "EmptyIterator" || native == "ArrayIterator") {
         let parts = w[1].split("::")
         let owner = if parts.len() == 2 { class_name(h, code, parts[0]) } else { h.tables[id].lineage[0].clone() }
@@ -208,6 +265,7 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
         else {
             let flag = if count == 1 { read_value(h, w[4], mut out) } else { Value.Undefined }
             let cell = backing_cell(h, id)
+            if h.cells[cell].value is .Object(_) { out.unsupported = true; return true }
             let sorted = sort_array(mut h, method, cell, flag, label, mut out)
             if out.fatal.is_empty() { write_slot(mut h, w[2], move sorted, mut out); return true }
         }
@@ -226,32 +284,46 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
     } else if aggregate && method == "setiteratorclass" && w.len() == 5 {
         let arg = read_value(h, w[4], mut out)
         select_iterator(mut h, code, id, arg, "setIteratorClass", mut out)
-    } else if !weak && (method == "__construct" || (method == "exchangearray" && aggregate && w.len() == 5)) {
-        if w.len() == 7 && aggregate {
-            let arg = read_value(h, w[6], mut out)
-            select_iterator(mut h, code, id, arg, "__construct", mut out)
-            if !out.fatal.is_empty() { return true }
-        } else if w.len() > 6 { out.unsupported = true; return true }
-        if w.len() >= 6 {
-            let .Int(flags) = read_value(h, w[5], mut out) else { out.unsupported = true; return true }
-            h.tables[id].spl_flags = flags & 65535
+    } else if !weak && (method == "__construct" || (method == "exchangearray" && aggregate)) {
+        let label = if method == "__construct" { "__construct" } else { "exchangeArray" }
+        let count = w.len()-4
+        let limit: u64 = if aggregate { 3 } else { 2 }
+        let arg = if count > 0 { read_value(h, w[4], mut out) } else { Value.Undefined }
+        let flags: i64 = 0
+        if method == "exchangearray" && count != 1 {
+            out.fatal = "ArgumentCountError: $native::$label() expects exactly 1 argument, $count given"
+        } else if count > limit {
+            out.fatal = "ArgumentCountError: $native::$label() expects at most $limit arguments, $count given"
+        } else if count > 0 && !(arg is .Array(_)) && !(arg is .Object(_)) {
+            out.fatal = "TypeError: $native::$label(): Argument #1 ($$array) must be of type array, ${given_type(h, arg)} given"
+        } else if count >= 2 {
+            let raw = read_value(h, w[5], mut out)
+            flags = spl_integer(mut h, raw, "$native::$label", 2, "flags", mut out)
         }
-        if w.len() >= 5 {
-            let arg = read_value(h, w[4], mut out)
+        if out.fatal.is_empty() && count == 3 {
+            let iterator = read_value(h, w[6], mut out)
+            select_iterator(mut h, code, id, iterator, "__construct", mut out)
+        }
+        if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "$native->$label", 4, mut out); return true }
+        if count >= 2 { h.tables[id].spl_flags = flags & 65535 }
+        if count > 0 {
             let backing = if arg is .Array(input) { Value.Array(duplicate(mut h, input)) }
-                else if arg is .Object(parent) && spl_backed(h.tables[parent]) && iterator_storage(h, parent) != src {
-                    if method == "__construct" && w.len() == 5 { h.tables[id].spl_flags = h.tables[parent].spl_flags }
-                    let class = h.tables[id].fields[0].owner.clone()
-                    let label = if method == "__construct" { "__construct" } else { "exchangeArray" }
-                    diagnose(mut out, "Deprecated: $class::$label(): Using an object as a backing array for $class is deprecated, as it allows violating class constraints and invariants")
+                else if arg is .Object(parent) {
+                    if !object_backing(h, code, id, parent, label, mut out) {
+                        if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "$native->$label", 4, mut out) }
+                        return true
+                    }
+                    if method == "__construct" && count == 1 { h.tables[id].spl_flags = h.tables[parent].spl_flags }
                     Value.Object(parent)
                 } else { out.unsupported = true; return true }
-            if method == "exchangearray" { result = .Array(duplicate(mut h, src)) }
+            if method == "exchangearray" { result = .Array(storage_copy(mut h, src)) }
             assign(mut h, h.tables[id].entries[0].cell, move backing)
         }
         h.tables[id].cursor = 0
     } else if !weak && method == "setflags" && w.len() == 5 {
-        let .Int(flags) = read_value(h, w[4], mut out) else { out.unsupported = true; return true }
+        let raw = read_value(h, w[4], mut out)
+        let flags = spl_integer(mut h, raw, "$native::setFlags", 1, "flags", mut out)
+        if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "$native->setFlags", 4, mut out); return true }
         h.tables[id].spl_flags = flags & 65535
     } else if method == "getiterator" && aggregate && w.len() == 4 {
         result = iterator_view(mut h, code, id, mut out)
@@ -265,15 +337,27 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
         if method == "offsetget" && cell != 0 { result = h.cells[cell].value.clone() }
     } else if weak && method != "count" { return false }
     else if method == "seek" && !aggregate && w.len() == 5 {
-        let .Int(n) = read_value(h, w[4], mut out) else { out.unsupported = true; return true }
-        if n >= 0 { h.tables[id].cursor = if n.to_u64() < size { n.to_u64() } else { size } }
-        if n < 0 || n.to_u64() >= size { out.fatal = "OutOfBoundsException: Seek position $n is out of range" }
+        let raw = read_value(h, w[4], mut out)
+        let n = spl_integer(mut h, raw, "ArrayIterator::seek", 1, "offset", mut out)
+        if out.fatal.is_empty() {
+            let i = storage_entry(h, src, 0)
+            let left = n
+            while left > 0 && i < size { i = storage_entry(h, src, i+1); left -= 1 }
+            if n >= 0 { h.tables[id].cursor = i }
+            if n < 0 || i == size { out.fatal = "OutOfBoundsException: Seek position $n is out of range" }
+        }
+        if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "ArrayIterator->seek", 4, mut out); return true }
     } else if method == "append" && w.len() == 5 {
+        if h.tables[src].handle != 0 {
+            out.fatal = "Error: Cannot append properties to objects, use $native::offsetSet() instead"
+            builtin_error(mut h, code, pc, "$native->append", 4, mut out)
+            return true
+        }
         let v = read_value(h, w[4], mut out)
         let _ = storage_offset(mut h, id, "offsetset", .Null, move v, mut out)
     } else if w.len() != 4 { out.unsupported = true }
-    else if method == "getarraycopy" { result = .Array(duplicate(mut h, src)) }
-    else if method == "count" { result = .Int(live_count(h.tables[src])) }
+    else if method == "getarraycopy" { result = .Array(storage_copy(mut h, src)) }
+    else if method == "count" { result = .Int(storage_count(h, src)) }
     else if method == "getflags" { result = .Int(h.tables[id].spl_flags) }
     else if aggregate && method != "__clone" { out.unsupported = true }
     else if method == "__clone" { h.tables[id].cursor = 0 }
