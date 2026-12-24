@@ -10,6 +10,7 @@ from harness import FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 COMPANIONS = {
+    ROOT / 'try/exceptions.inc': '5c5332f21cea299dc1abfa3fbcd2f3d39c9fe04bdce25de22661e7a86f06251c',
     ROOT / 'anon/bug77652.inc': 'a84ed18381cd4e7537c8038749935409be3bacc2ca7cfcf8a17867f0bccd009d',
     ROOT / 'constexpr/constant_expressions_exceptions.inc': 'b4471d4f130a2ec400090bfc916ae22d9ca313cef9ec99edbc493eca683b790e',
     **{ROOT / f'constants/fixtures/folder{i}/fixture.inc':

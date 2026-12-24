@@ -37,8 +37,9 @@ def fixture_controls():
     guard = b'--SKIPIF--\r\n<?php if (PHP_INT_SIZE != 8) die("skip 64-bit only"); ?>\r\n'
     braced = b"--SKIPIF--\n<?php\nif (PHP_INT_SIZE === 4) { die('SKIP: 64 bit test'); }\n?>\n"
     windows = braced.replace(b'PHP_INT_SIZE === 4', b'substr(PHP_OS, 0, 3) == "WIN"')
+    preload = braced.replace(b'PHP_INT_SIZE === 4', b'getenv("SKIP_PRELOAD")')
     extensions = b'--EXTENSIONS--\r\nstandard\r\nspl\r\n'
-    for section in [guard, braced, windows, guard.replace(b'!=', b'<'), extensions, extensions + guard]:
+    for section in [guard, braced, windows, preload, guard.replace(b'!=', b'<'), extensions, extensions + guard]:
         if parse_fixture(title + section + metadata + body) != parse_fixture(title + body):
             raise SystemExit('Prerequisite changed the fixture')
     for invalid in [extensions * 2, b'--EXTENSIONS--\n', extensions + b'not_loaded\n',
@@ -47,6 +48,8 @@ def fixture_controls():
         if parse_fixture(title + invalid + body) is not None:
             raise SystemExit(f'Accepted invalid extension requirements: {invalid!r}')
     for invalid in [guard + guard, guard.replace(b'8', b'4'), guard.replace(b'!=', b'=='),
+                    preload.replace(b'SKIP_PRELOAD', b'PATH'), preload.replace(b'getenv', b'!getenv'),
+                    preload.replace(b'getenv', b'other'), preload.replace(b'?>', b'echo 1; ?>'),
                     windows.replace(b'==', b'!='), windows.replace(b'WIN', b'Lin'), windows.replace(b'3)', b'3) || true'),
                     guard.replace(b'!=', b'<='), guard.replace(b'!= 8', b'< 9'),
                     guard.replace(b'?>', b'echo 1; ?>'), guard + b'<?php exit; ?>\n',

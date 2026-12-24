@@ -1,6 +1,15 @@
 namespace php_blood
 
 priv struct Notice { level: i64, text: Vec<u8>, line: u64 }
+priv struct PendingNotice { notice: Notice, file: str, builtin: str, inputs: Vec<Value> }
+
+// Only converted scalar arguments can outlive the instruction without heap roots.
+priv fn notice_origin(mut out: Output, first: u64, op: str, inputs: Vec<Value>) {
+    for i in first..out.notices.len() {
+        out.notices[i].builtin = op.clone()
+        out.notices[i].inputs = inputs.clone()
+    }
+}
 @derive(Copy)
 priv struct Callback { root: u64, mask: i64 }
 @derive(Copy)
@@ -62,7 +71,7 @@ priv fn report(mut out: Output, move notice: Notice) {
     if !out.handling && !out.handlers.is_empty() {
         let handler = out.handlers[out.handlers.len()-1]
         if handler.root != 0 && (handler.mask & notice.level) != 0 {
-            out.notices.push(move notice)
+            out.notices.push(PendingNotice { notice: move notice, file: out.file.clone(), builtin: "", inputs: [] })
             return
         }
     }
@@ -81,7 +90,7 @@ priv fn callback_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, cell: u64, 
     let b = resolve_callable(h, code, source, mut out)
     let target = b.target
     if target == code.len() || h.frames.len() >= 256 { out.unsupported = true; return pc }
-    let line = if resume is .Warning(notice) { notice.line } else { 0 }
+    let line = if resume is .Warning(pending) { pending.notice.line } else { 0 }
     warn_call(mut h, code, code.len(), target, line, mut out)
     if b.magic is .Some(name) {
         let list = allocate(mut h)
@@ -138,15 +147,16 @@ priv fn callback_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, cell: u64, 
 }
 
 priv fn dispatch_notice(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
-    let notice = out.notices[0].clone()
+    let pending = out.notices[0].clone()
     for i in 1..out.notices.len() { out.notices[i-1] = out.notices[i].clone() }
-    let _ = out.notices.pop() ?? Notice { level: 0, text: [], line: 0 }
+    let _ = out.notices.pop() catch { std.NotFound => { assert false; return pc } }
     let root = out.handlers[out.handlers.len()-1].root
     out.handling = true
-    let file = if notice.line == 0 { "Unknown" } else { h.filename.clone() }
+    let notice = pending.notice
+    let file = if notice.line == 0 { "Unknown" } else { pending.file.clone() }
     let args: Vec<Value> = [.Int(notice.level), .Binary(notice.text.clone()), .Binary(std.bytes.of_str(file)), .Int(notice.line.to_i64())]
     let cell = h.callbacks[root-1]
-    callback_frame(mut h, code, pc, cell, .Warning(move notice), move args, mut out)
+    callback_frame(mut h, code, pc, cell, .Warning(move pending), move args, mut out)
 }
 
 priv fn callback_stack(mut h: Heap, mut stack: Vec<Callback>, op: str, move item: Callback) -> Value {
@@ -257,7 +267,13 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Va
         }
         let line = out.line
         let .Binary(bytes) = args[0] else { assert false; return .Null }
+        let first = out.notices.len()
         report(mut out, Notice { level, text: bytes.clone(), line })
+        if first < out.notices.len() {
+            let inputs: Vec<Value> = [args[0].clone()]
+            if args.len() > 1 { inputs.push(.Int(level)) }
+            notice_origin(mut out, first, op, inputs)
+        }
         return .Bool(true)
     }
     let root: u64 = 0
