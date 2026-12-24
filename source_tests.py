@@ -948,6 +948,21 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
                  'isInstantiable_basic', 'isInstantiable_variation', 'isInstance_basic', 'isCloneable_002']:
         compare_source('ReflectionClass '+case, *fixture_parts(reflection / ('ReflectionClass_'+case+'.phpt')))
     spl = root.parents[1] / 'ext/spl/tests'
+    compare_source('static lookup order depends on how the class is spelled', b'''<?php
+function rhs() { echo 'rhs'; return 42; }
+spl_autoload_register(function($name) {
+    echo $name;
+    if ($name === 'Literal') { class Literal { public static $v; } }
+    if ($name === 'Computed') { class Computed { public static $v; } }
+    if ($name === 'Worker') { class Worker { static function run($x) { return $x; } } }
+    if ($name === 'Config') { class Config { const VALUE = 7; } }
+});
+$class = Computed::class;
+Literal::$v = rhs();
+$class::$v = rhs();
+var_dump(Worker::run(rhs()), Config::VALUE, Literal::$v, Computed::$v);
+try { var_dump(isset(Missing::$v)); } catch (Error $e) { echo $e->getMessage(); }
+''')
     compare_source('link parents before traits and interfaces without exposing a partial class', b'''<?php
 spl_autoload_register(function($name) {
     echo $name;

@@ -1151,6 +1151,16 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if static_cell(h, ins.target) != 0 { next = ins.target }
         }
         else if op == "static_local" { static_local(mut h, code, pc, ins.words, mut out) }
+        else if op == "load_scope" {
+            let scope = ins.words[1]
+            if !h.loaders.is_empty() && scope != "self" && scope != "parent" && scope != "static" {
+                let name = runtime_class(h, code, scope, mut out)
+                if out.fatal.is_empty() && class_kind(code, name).is_empty() && can_autoload(h, name) {
+                    let call = AutoloadCall { op: "load_scope", dst: "", name: move name, argument: "", inputs: [], roots: h.loaders.clone(), cursor: 0 }
+                    next = autoload_next(mut h, code, pc, move call, mut out)
+                }
+            }
+        }
         else if op == "static_access" { static_property(mut h, code, ins.words, mut out) }
         else if (op == "invoke" || op == "construct") && instant_call(mut h, code, pc, mut out) { next = pc+1 }
         else if (op == "invoke" || op == "construct") && weak_call(mut h, code, ins.words, mut out) { next = pc+1 }
