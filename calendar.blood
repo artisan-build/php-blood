@@ -44,7 +44,12 @@ priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -
     }
     if op == "timezone_open" {
         let .Binary(input) = args[0] else { assert false; return .Null }
-        let .Some(zone) = parse_zone(input) else { out.unsupported = true; return .Null }
+        let .Some(zone) = parse_zone(input) else {
+            if double_zone(input) is .None { out.unsupported = true; return .Null }
+            let text = std.text.from_utf8_slice(input) ?? ""
+            diagnose(mut out, "Warning: timezone_open(): Unknown or bad timezone ($text)")
+            return .Bool(false)
+        }
         return new_timezone(mut h, zone)
     }
     if op.starts_with("timezone_") {
@@ -315,11 +320,18 @@ priv fn utc_fields(mut h: Heap, op: str, args: Vec<Value>, moment: Instant, mut 
             'g' => "$small", 'G' => "$hour", 'h' => date_digits(small, 2), 'H' => date_digits(hour, 2),
             'i' => date_digits(minute, 2), 's' => date_digits(second, 2),
             'u' => date_digits(moment.micros, 6), 'v' => date_digits(moment.micros/1000, 3),
-            'e' => zone_name(moment.zone), 'I' => "0", 'Z' => "$offset",
+            'e' => zone_name(moment.zone), 'Z' => "$offset",
+            'I' => if moment.zone is .Abbreviation(label) && label.daylight { "1" } else { "0" },
             'O' => { text.push_str(compact); continue },
             // PHP substitutes Z after formatting the offset to whole minutes.
-            'P' | 'p' => { text.push_str(if c == 'p' && extended == "+00:00" { "Z" } else { extended }); continue },
-            'T' => match moment.zone { .Offset(_) => "GMT$compact", .Zulu => "Z", .Utc => if op == "gmdate" { "GMT" } else { "UTC" } },
+            'P' | 'p' => {
+                let zulu = match moment.zone {
+                    .Abbreviation(_) => zone_name(moment.zone) == "UTC" || zone_name(moment.zone) == "Z",
+                    _ => extended == "+00:00",
+                }
+                text.push_str(if c == 'p' && zulu { "Z" } else { extended }); continue
+            },
+            'T' => match moment.zone { .Offset(_) => "GMT$compact", .Abbreviation(_) => zone_name(moment.zone), .Utc => if op == "gmdate" { "GMT" } else { "UTC" } },
             'c' => "${date_digits(y, 4)}-${date_digits(m, 2)}-${date_digits(d, 2)}T$clock$extended",
             'r' => "${name[..3]}, ${date_digits(d, 2)} ${month[..3]} ${date_digits(y, 4)} $clock $compact",
             'U' => "$stamp", _ => { text.push_byte(c); continue },
