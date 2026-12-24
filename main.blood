@@ -558,8 +558,23 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line 1\n")?
             return 2
         }
-        let directory = if text.contains("__") { provide { Directory } { directory_literal() } } else { "" }
-        let code = compile_in(text, move directory) catch {
+        let h = fresh()
+        let inline_errors = args.len() >= 2 && args[1] == "--inline"
+        let offset: u64 = if inline_errors { 2 } else { 1 }
+        // Source identity only. Kin still reads the entire program from stdin.
+        let directory = if args.len() > offset && args[offset] == "--source-name" {
+            if args.len() != offset+2 || !args[offset+1].starts_with("/") || args[offset+1].ends_with("/") {
+                std.sys.Stdio.write_err_bytes("Expected an absolute source name\n")?
+                return 2
+            }
+            h.filename = args[offset+1].clone()
+            let path = std.bytes.of_str(h.filename)
+            let end = path.len()
+            while end > 1 && path[end-1] != 47 { end -= 1 }
+            if end > 1 { end -= 1 }
+            "s${std.enc.hex_str(path[..end])}"
+        } else if text.contains("__") { provide { Directory } { directory_literal() } } else { "" }
+        let code = compile_in(text, move directory, h.filename) catch {
             std.Malformed { at } => {
                 std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line $at\n")?
                 return 2
@@ -569,9 +584,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line 1\n")?
             return 2
         }
-        let h = fresh()
-        let inline_errors = args.len() == 2 && args[1] == "--inline"
         let result = output(inline_errors)
+        result.file = h.filename.clone()
         let finished = provide { LibMath, Entropy } { interpret(mut h, mut code, mut result) }
         if !finished {
             std.sys.Stdio.write_err_bytes("Prototype execution limit on line ${result.line}\n")?
@@ -587,15 +601,15 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             let trace = if result.parser_error { "" } else if !result.uncaught.is_empty() { "Stack trace:\n${result.uncaught}\n" }
             else if result.last is .Some(n) && n.level == 256 {
                 let arg = trace_string(std.bytes.of_str(n.text), 15)
-                "Stack trace:\n#0 Standard input code(${n.line}): trigger_error($arg, 256)\n${numbered_trace(mut h, code, 1)}\n"
+                "Stack trace:\n#0 ${h.filename}(${n.line}): trigger_error($arg, 256)\n${numbered_trace(mut h, code, 1)}\n"
             } else { "Stack trace:\n${numbered_trace(mut h, code, 0)}\n" }
             if inline_errors { result.data.push_str(trace) } else { result.errors.push_str(trace) }
         } else if !result.fatal.is_empty() {
-            let description = if result.uncaught.is_empty() { "Uncaught ${result.fatal} in Standard input code:${result.line}\nStack trace:\n${numbered_trace(mut h, code, 0)}" } else { result.uncaught.clone() }
+            let description = if result.uncaught.is_empty() { "Uncaught ${result.fatal} in ${h.filename}:${result.line}\nStack trace:\n${numbered_trace(mut h, code, 0)}" } else { result.uncaught.clone() }
             let message = "Fatal error: $description\n  thrown"
             diagnose(mut result, message)
             result.uncaught = ""
-            result.file = "Standard input code"
+            result.file = h.filename.clone()
             if h.frames.is_empty() {
                 let original = std.mem.take(mut result.fatal)
                 let end = code.len()

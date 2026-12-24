@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from harness import FLAGS, PHP, read_fixture, run
 
@@ -19,17 +20,33 @@ def check(path):
     parts = read_fixture(path)
     if parts is None or parts[0] not in (b'EXPECTF', b'EXPECTREGEX'):
         return 'excluded'
-    return check_output(*parts)
+    return check_fixture(path, parts)
 
 
-def check_output(kind, source, expected):
+def check_fixture(path, parts):
+    kind, source, expected = parts
+    name = path.with_suffix('.php').name
+    if kind not in (b'EXPECTF', b'EXPECTREGEX') or name.encode() not in expected:
+        return check_output(*parts)
+    # Some patterns require the real script basename. Keep the source isolated
+    # from the archive and use PHP's canonical filename on both sides.
+    with TemporaryDirectory(dir='.tools') as directory:
+        script = Path(directory).resolve() / name
+        script.write_bytes(source)
+        return check_output(*parts, script=script)
+
+
+def check_output(kind, source, expected, *, script=None):
+    def oracle(*settings):
+        cmd = [PHP, *FLAGS, *settings]
+        return run([*cmd, script], b'') if script else run(cmd, source)
+
     if kind == b'EXPECT':
         status = 0
-        if run([PHP, *FLAGS, '-d', 'display_errors=stderr'], source) != (0, expected, b''):
+        if oracle('-d', 'display_errors=stderr') != (0, expected, b''):
             return 'disputed'
     elif kind in (b'EXPECTF', b'EXPECTREGEX'):
-        status, output, errors = run([PHP, *FLAGS, '-d', 'display_errors=1',
-                                      '-d', 'fatal_error_backtraces=0'], source)
+        status, output, errors = oracle('-d', 'display_errors=1', '-d', 'fatal_error_backtraces=0')
         if status not in (0, 255) or errors or not matches_format(expected, output, kind):
             return 'disputed'
     else:
@@ -38,9 +55,9 @@ def check_output(kind, source, expected):
     # can repeat in the first pair even when the second pair differs.
     references = []
     for mode, args in [('stderr', []), ('1', ['--inline'])]:
-        cmd = [PHP, *FLAGS, '-d', 'display_errors=' + mode]
-        reference = run(cmd, source)
-        if reference[0] != status or reference != run(cmd, source):
+        setting = 'display_errors=' + mode
+        reference = oracle('-d', setting)
+        if reference[0] != status or reference != oracle('-d', setting):
             return 'unstable'
         if kind == b'EXPECT' and reference != (0, expected, b''):
             return 'unstable'
@@ -48,6 +65,8 @@ def check_output(kind, source, expected):
             return 'unstable'
         references.append((args, reference))
     for args, reference in references:
+        if script:
+            args.extend(['--source-name', script])
         actual = run(['./php_blood', '--php', *args], source)
         if actual[0] is None:
             return 'timeout'

@@ -418,7 +418,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
                 let required = i+1
                 while required < params && header[5+3*required].is_empty() { required += 1 }
                 let qualifier = if required == params || (rest && required+1 == params) { "exactly" } else { "at least" }
-                let site = if mapping { "" } else { " in Standard input code on line ${call.line}" }
+                let site = if mapping { "" } else { " in ${h.filename} on line ${call.line}" }
                 out.fatal = "ArgumentCountError: Too few arguments to function ${header[1]}(), $i passed$site and $qualifier $required expected"
                 break
             }
@@ -463,7 +463,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
                 }
                 let param = header[pos].replace("&", "")
                 let label = if tail { "" } else { " ($param)" }
-                let site = if mapping { "" } else { ", called in Standard input code on line ${call.line}" }
+                let site = if mapping { "" } else { ", called in ${h.filename} on line ${call.line}" }
                 out.fatal = "TypeError: ${function_label(header, scope)}(): Argument #${i+1}$label must be of type $kind, ${given_type(h, v)} given$site"
                 continue
             }
@@ -883,7 +883,7 @@ priv fn check_class_name(h: Heap, code: Vec<Instruction>, at: u64, conditional: 
     if prev < code.len() && (conditional || prev != at) {
         let kind = code[prev].words[3]
         let label = if kind == "final" || kind == "abstract" { "class" } else { kind.clone() }
-        out.fatal = "Fatal error: Cannot redeclare $label ${code[prev].words[1]} (previously declared in Standard input code:${code[prev].line})"
+        out.fatal = "Fatal error: Cannot redeclare $label ${code[prev].words[1]} (previously declared in ${h.filename}:${code[prev].line})"
         return
     }
     let builtin = internal_type(name)
@@ -1111,7 +1111,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         else if op == "conditional" {
             let prev = callback_at(h, code, ins.words[1])
             if prev < code.len() {
-                out.fatal = "Fatal error: Cannot redeclare function ${ins.words[1]}() (previously declared in Standard input code:${code[prev].line})"
+                out.fatal = "Fatal error: Cannot redeclare function ${ins.words[1]}() (previously declared in ${h.filename}:${code[prev].line})"
             } else { h.functions.push(pc) }
             next = ins.target
         }
@@ -1474,7 +1474,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let checked = if kind.is_empty() { value.clone() } else { declared_value(mut h, value, kind, true, mut out) }
             if checked == Value.Undefined {
                 let param = header[4+3*slot].replace("&", "")
-                out.fatal = "TypeError: ${function_label(header, frame.scope)}(): Argument #${slot+1} ($param) must be of type $kind, ${given_type(h, value)} given, called in Standard input code on line ${frame.line}"
+                out.fatal = "TypeError: ${function_label(header, frame.scope)}(): Argument #${slot+1} ($param) must be of type $kind, ${given_type(h, value)} given, called in ${h.filename} on line ${frame.line}"
             } else { write_slot(mut h, ins.words[1], move checked, mut out) }
         }
         else if op == "not_null" {

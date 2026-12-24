@@ -6,6 +6,7 @@ priv struct Token { text: str, line: u64 }
 priv struct Instruction { words: Vec<str>, line: u64, target: u64 }
 priv struct Parser {
     scope: NameScope,
+    filename: str,
     directory: str,
     yielding: bool, returns_ref: bool, uses_this: bool,
     tokens: Vec<Token>, cursor: u64, names: Vec<str>, code: Vec<Instruction>,
@@ -221,7 +222,7 @@ priv fn scalar(mut p: Parser) -> str fails { std.Malformed } {
         return p.directory.clone()
     }
     if token == "__NAMESPACE__" { return "s${std.enc.hex_str(p.scope.name)}" }
-    if token == "__FILE__" { return "s${std.enc.hex_str("Standard input code")}" }
+    if token == "__FILE__" { return "s${std.enc.hex_str(p.filename)}" }
     let severity = error_constant(token)
     if severity != 0 { return "i$severity" }
     if token == "PHP_EOL" { return "s0a" }
@@ -757,12 +758,12 @@ priv fn strict_declaration(mut p: Parser, leading: bool) fails { std.Malformed }
     expect(mut p, ";")?
 }
 
-priv fn compile_in(source: str, move directory: str) -> Vec<Instruction> fails { std.Malformed } {
+priv fn compile_in(source: str, move directory: str, filename: str) -> Vec<Instruction> fails { std.Malformed } {
     let errors: Vec<Instruction> = []
     let prelude: Vec<Instruction> = []
     let tokens = lex(source, mut errors, mut prelude)?
     if !errors.is_empty() { return errors }
-    let p = Parser { scope: name_scope(""), directory: move directory, yielding: false, returns_ref: false, uses_this: false, tokens: move tokens, cursor: 0, names: [], code: move prelude, temps: 0, loops: [], context: "Standard input code", anonymous: 0, static_names: [] }
+    let p = Parser { scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, tokens: move tokens, cursor: 0, names: [], code: move prelude, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
     let bracketed = false
     let inside = false
     let plain = false
