@@ -99,13 +99,36 @@ priv fn fixed_factory(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Out
     builtin_error(mut h, code, pc, "SplFixedArray::fromArray", 4, mut out)
 }
 
+// Unlike fromArray, restoration packs numeric entries in encounter order.
+priv fn restore_fixed(mut h: Heap, id: u64, data: u64, mut out: Output) {
+    let src = iterator_storage(h, id)
+    if !h.tables[src].entries.is_empty() { return }
+    for i in 0..h.tables[data].entries.len() {
+        let entry = h.tables[data].entries[i].clone()
+        if entry.cell == 0 { continue }
+        let value = h.cells[entry.cell].value.clone()
+        if entry.key is .Int(_) {
+            if h.tables[src].entries.len() >= 65536 { out.unsupported = true; return }
+            let cell = create(mut h, move value)
+            append_dense(mut h, src, cell)
+        } else {
+            let name = binary_text(entry.key)
+            if name.contains("\0") { out.unsupported = true; return }
+            let .Some(place) = property_write(mut h, id, name, .Assign, mut out) else { return }
+            let cell = create(mut h, move value)
+            bind(mut h, place, cell)
+            release(mut h, cell)
+        }
+    }
+}
+
 priv fn fixed_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) {
     let w = code[pc].words
     let method = std.text.ascii_lower_str(w[1])
     if method == "__clone" { return }
     if method == "fromarray" { fixed_factory(mut h, code, pc, mut out); return }
     let label = match method {
-        "__construct" | "count" => method.clone(), "getsize" => "getSize", "setsize" => "setSize",
+        "__construct" | "__serialize" | "__unserialize" | "count" => method.clone(), "getsize" => "getSize", "setsize" => "setSize",
         "toarray" => "toArray", "jsonserialize" => "jsonSerialize", "offsetget" => "offsetGet",
         "offsetexists" => "offsetExists", "offsetunset" => "offsetUnset", "offsetset" => "offsetSet",
         _ => { out.unsupported = true; return },
@@ -113,11 +136,16 @@ priv fn fixed_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut ou
     let argc = w.len()-4
     let src = iterator_storage(h, id)
     let result = Value.Null
-    let count: u64 = if method == "offsetset" { 2 } else if method.starts_with("offset") || method == "setsize" || method == "__construct" { 1 } else { 0 }
+    let count: u64 = if method == "offsetset" { 2 } else if method.starts_with("offset") || method == "setsize" || method == "__construct" || method == "__unserialize" { 1 } else { 0 }
     if method == "__construct" && argc == 0 { return }
     if argc != count {
         let expected = if method == "__construct" { "at most 1 argument" } else if count == 1 { "exactly 1 argument" } else { "exactly $count arguments" }
         out.fatal = "ArgumentCountError: SplFixedArray::$label() expects $expected, $argc given"
+    } else if method == "__serialize" { result = .Array(property_array(mut h, id)) }
+    else if method == "__unserialize" {
+        let arg = read_value(h, w[4], mut out)
+        if arg is .Array(data) { restore_fixed(mut h, id, data, mut out) }
+        else { out.fatal = "TypeError: SplFixedArray::__unserialize(): Argument #1 ($$data) must be of type array, ${given_type(h, arg)} given" }
     } else if method == "__construct" || method == "setsize" {
         let arg = read_value(h, w[4], mut out)
         resize_fixed(mut h, src, label, arg, mut out)
