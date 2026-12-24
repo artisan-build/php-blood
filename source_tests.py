@@ -20,7 +20,7 @@ attributes/deprecated/functions/deprecated_handler_001
 constants/gh18850 constants/halt_compiler/bug54804
 autoload/bug46665 use_no_file_conflict namespaces/ns_067 namespaces/ns_069
 early_binding_unreachable no_early_binding_if_already_declared
-exceptions/bug65254 eval_constant_resolution
+exceptions/bug65254 eval_constant_resolution bug79022
 try/try_multicatch_001 try/try_multicatch_002 try/try_multicatch_003 try/try_multicatch_004
 try/try_multicatch_005 try/try_multicatch_006 try/try_multicatch_007
 heredoc_nowdoc/flexible-heredoc-nowdoc
@@ -467,6 +467,7 @@ in-de-crement/oss-fuzz-61865_preinc_declared_property_unset_error_handler
 in-de-crement/oss-fuzz-62294_globals_unset_after_string_warning in-de-crement/post_inc_without_use
 in-de-crement/unset_globals_in_error_handler in-de-crement/unset_object_property_in_error_handler
 pow_array_leak pow_ref
+inheritance/bug71248 static_variables/static_variable_in_dynamic_function static_variables/static_variable_in_dynamic_function_2
 static_variables/static_variable static_variables/static_variable_func_call static_variables/static_variable_in_private_method
 static_variables/static_variable_in_private_trait_method static_variables/static_variables_destructor
 static_variables/static_variables_global static_variables/static_variables_global_2 static_variables/static_variables_recursive
@@ -2555,6 +2556,9 @@ for ($i = 0; $i < 2; ++$i) {
         source = f'<?php var_dump({call}("{path}"));'.encode()
         if run(['./php_blood', '--php'], source) != (2, b'', b'Unsupported PHP operands on line 1\n'):
             raise SystemExit(f'Expected {call} to reject external stream: {path}')
+    skipped = b'<?php $code="echo 1;";if(false)$code="echo 2;";eval($code);'
+    if run(['./php_blood', '--php'], skipped) != (2, b'', b'Unsupported PHP operands on line 1\n'):
+        raise SystemExit('An untaken assignment must not supply the executed eval body')
     for source in [b'<?php for (;;) {}', b'<?php function f() { f(); } f();']:
         actual = run(['./php_blood', '--php'], source)
         if actual != (2, b'', b'Prototype execution limit on line 1\n'):

@@ -59,13 +59,13 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,363 selected programs in three groups.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,367 selected programs in three groups.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,902 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 1,905 Zend programs against literal `--EXPECT--` bytes.
   They also check 416 standard extension tests (193 array, 145 string, thirteen HTTP, six path, four file, five stream, four object, 23 general functions, five math, three versioning, twelve serialization and three URL tests), 107 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* Another 284 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
+* Another 285 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 2,177 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 156 standard extension tests, 40 SPL tests and five core output tests. Another 15 SPL programs and 57 standard extension programs use the literal PHPT rules above.
@@ -79,7 +79,9 @@ Kin accepts `include`, `require` and their `_once` forms in global scope, functi
 
 Repeat `--source-unit NAME SOURCE` for up to 64 helpers within the 1 MiB budget. Use an exact relative name like `includes/foo.inc` or `__DIR__ . '/includes/foo.inc'`. Kin rejects duplicate names and empty, `.` or `..` path components. Helpers cannot load further files. Each shares variables with its caller but has its own namespace, imports, `__DIR__` and `__FILE__`.
 
-Kin compiles `eval()` of a literal string or nowdoc ahead of time. It runs the body only when execution reaches the call. PHP gives that body [a filename of its own](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/output_started_at_eval.phpt) but leaves it out of `get_included_files()`. `eval('')` returns `false`; one space changes the result to `null`. Inside a method the body shares local variables and `$this`. `self::class` can name the class even though `__CLASS__` and `__METHOD__` are empty. Computed strings, nested evals and general recovery from syntax errors remain outside this subset.
+Kin compiles `eval()` of literal strings, nowdocs and their concatenations ahead of time. It also accepts a [variable assigned a literal in the preceding statement](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/static_variables/static_variable_in_dynamic_function.phpt). Kin checks the bytes again at execution and refuses a changed value. Arbitrary computed strings, nested evals and general recovery from syntax errors remain outside this subset.
+
+PHP gives the body [a filename of its own](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/output_started_at_eval.phpt) but leaves it out of `get_included_files()`. A literal uses its opening line. Appending `. ''` can move the reported line to the closing parenthesis even though the bytes stay identical. `eval('')` returns `false`; one space changes the result to `null`. Inside a method the body shares local variables and `$this`. `self::class` can name the class even though `__CLASS__` and `__METHOD__` are empty.
 
 A private `__invoke` in an evaluated class raises a warning before the class exists. If the error handler throws, PHP skips the body but still registers the class. A handler that throws on the deprecated `(integer)` cast interrupts parsing earlier, so even unconditional function declarations in that string stay unavailable.
 
