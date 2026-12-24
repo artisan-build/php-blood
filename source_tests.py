@@ -967,6 +967,14 @@ if __name__ == '__main__':
     compare_source('cast keys keep visibility bytes outside foreach', br'''<?php
         $o=(object)["\0A\0b"=>42,"\0*\0c"=>24];var_dump($o,(array)$o,get_object_vars($o));''')
     compare_source('short tags and newline swallowing', b'A<? echo 1;?>\r\n\r\n<?= __LINE__ ?>', b'A1\r\n3')
+    compare_source('leading tick blocks preserve jumps before strict mode', b'''<?php
+        declare(ticks=1){for($i=0;$i<2;$i++) echo $i;}
+        declare(strict_types=1);
+        function f(int $i) {echo $i;}
+        try { f("3"); } catch (TypeError $e) {echo 'strict';}''', b'01strict')
+    compare_source('tick rates accept a numeric prefix in a literal string', b'''<?php
+        function t(){echo 'T';} register_tick_function('t');
+        declare(ticks="2x"); echo 'a','b','c';''', b'aTbcT')
     compare_source('nested tick rates share a counter and coalesce adjacent ticks', b'''<?php
         function t(){ echo 'T'; }
         register_tick_function('t');
@@ -981,9 +989,9 @@ if __name__ == '__main__':
         $name='__COMPILER_HALT_OFFSET__';
         var_dump(defined('__COMPILER_HALT_OFFSET__'),defined($name),constant($name));
         __halt_compiler();\xff''')
-    for end in [b';', b'?>\r\n']:
-        prefix = b'#!php\n<?php /* \xc3\xa9 */ echo __COMPILER_HALT_OFFSET__; __HaLt_CoMpIlEr ( )'+end
-        compare_source('halt counts source bytes '+repr(end), prefix+b'\xf0\x9f\x80', str(len(prefix)).encode())
+    for mode, end in product([b'', b'declare(ticks=1);', b'declare(strict_types=1);'], [b';', b'?>\r\n']):
+        prefix = b'#!php\n<?php '+mode+b' /* \xc3\xa9 */ echo __COMPILER_HALT_OFFSET__; __HaLt_CoMpIlEr ( )'+end
+        compare_source('halt counts source bytes '+repr((mode, end)), prefix+b'\xf0\x9f\x80', str(len(prefix)).encode())
     for fake in [b'// __halt_compiler();', b'echo "__halt_compiler();";']:
         status, output, _ = run(['./php_blood', '--php'], b'<?php echo 1;'+fake+b'\xff')
         if status != 2 or output:
