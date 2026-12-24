@@ -154,7 +154,7 @@ priv fn declare_field(mut p: Parser, start: u64, move field: Field, move initial
 
 priv struct ClassModifiers { kind: str, locked: bool }
 
-priv fn class_modifiers(mut p: Parser, anonymous: bool) -> ClassModifiers fails { std.Malformed } {
+priv fn class_modifiers(mut p: Parser, anonymous: bool) -> ClassModifiers {
     let mods = ClassModifiers { kind: "", locked: false }
     loop {
         let token = std.text.ascii_lower_str(peek(p).to_owned())
@@ -174,7 +174,7 @@ priv fn class_modifiers(mut p: Parser, anonymous: bool) -> ClassModifiers fails 
 
 priv fn class_decl(mut p: Parser, attrs: CallAttributes, conditional: bool) fails { std.Malformed } {
     let line = row(p)
-    let mods = class_modifiers(mut p, false)?
+    let mods = class_modifiers(mut p, false)
     let readonly = mods.locked
     let kind_line = row(p)
     let kind = std.text.ascii_lower_str(take_token(mut p)?)
@@ -460,6 +460,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         if !hooked { expect(mut p, ";")? }
     }
     compose(mut p, start, mut member_attrs)
+    emit(mut p, p.tokens[p.cursor-1].line, ["class_end"])
     for attr in member_attrs { p.code.push(attr.clone()) }
     member_attributes(mut p.code, records, owner, "1", "")
     patch_here(mut p, start)

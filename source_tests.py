@@ -1167,7 +1167,12 @@ catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsStrin
     compare_source('ReflectionProperty double construct', *fixture_parts(reflection / 'ReflectionProperty_double_construct.phpt'))
     for case in ['closures_002', 'closures_003', 'closures_004', 'parameters_001', 'ReflectionReference', 'ReflectionReference_bug78263']:
         compare_source('reflection '+case, *fixture_parts(reflection / (case+'.phpt')))
-    for case in ['getPosition_basic', 'isVariadic_basic', 'invalidMethodInConstructor',
+    compare_source('parameter descriptions preserve unresolved names and array keys', b'''<?php
+        function show(iterable $x, $a=UNKNOWN, $b=[1, 'k'=>[null, 3.0]], &...$more) {}
+        foreach ((new ReflectionFunction('show'))->getParameters() as $p) {
+            echo $p; var_dump($p == $p->__toString());
+        }''')
+    for case in ['export_basic', 'toString_basic', 'getPosition_basic', 'isVariadic_basic', 'invalidMethodInConstructor',
                  'DefaultValueConstant_basic1', 'DefaultValueConstant_basic2', 'DefaultValueConstant_error']:
         compare_source('ReflectionParameter '+case, *fixture_parts(reflection / ('ReflectionParameter_'+case+'.phpt')))
     for case in ['001', 'getExtensionName', 'isDeprecated_basic',
@@ -1176,6 +1181,24 @@ catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsStrin
         compare_source('ReflectionFunction '+case, *fixture_parts(reflection / ('ReflectionFunction_'+case+'.phpt')))
     compare_source('reflection traits003', *fixture_parts(reflection / 'traits003.phpt'))
     compare_source('reflection enum case', *fixture_parts(reflection / 'ReflectionClassConstant_isEnumCase.phpt'))
+    compare_source('callable descriptions and class boundaries', b'''<?php
+        class ParentType {
+            public function f(string $a = 'hi'): string { return $a; }
+        }
+        class ChildType extends ParentType {}
+        function g(int &$a, ...$more) {}
+        $class = new ReflectionClass(ParentType::class);
+        var_dump($class->getFileName(), $class->getStartLine(), $class->getEndLine());
+        echo new ReflectionMethod(ChildType::class, 'f');
+        echo (new ReflectionFunction('g'))->__toString();
+        echo new ReflectionFunction(fn(int $x): int => $x);''')
+    for case in ['ReflectionClass_toString_004', 'ReflectionClass_toString_007',
+                 'ReflectionProperty_toString_001', 'ReflectionClassConstant_toString_error']:
+        path = reflection / (case+'.phpt')
+        parts = read_fixture(path)
+        if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
+            raise SystemExit(f'Failed reflection PHPT: {case}')
+        print('PASS', case)
     for case in ['constructor_basic', 'constructor_error', 'double_construct', 'getClassNames_basic',
                  'getName_basic', 'isPersistant', 'isTemporary']:
         compare_source('ReflectionExtension '+case, *fixture_parts(reflection / ('ReflectionExtension_'+case+'.phpt')))

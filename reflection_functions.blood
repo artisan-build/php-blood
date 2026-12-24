@@ -1,5 +1,15 @@
 namespace php_blood
 
+priv fn declaration_end_line(code: Vec<Instruction>, target: u64) -> u64 {
+    let end = code[target].target
+    while end > target+1 {
+        let op = code[end-1].words[0]
+        if op != "generator" && op != "sensitive" && op != "parameter_lines" && op != "promoted" && op != "attribute" { break }
+        end -= 1
+    }
+    if end > target+1 { code[end-1].line } else { code[target].line }
+}
+
 priv fn signature_metadata(mut h: Heap, code: Vec<Instruction>, target: u64, owner: str, method: str, mut out: Output) -> Value {
     let w = code[target].words
     let end = code[target].target
@@ -9,14 +19,7 @@ priv fn signature_metadata(mut h: Heap, code: Vec<Instruction>, target: u64, own
         "isinternal" => .Bool(false), "isuserdefined" => .Bool(true),
         "getfilename" => .Binary(std.bytes.of_str(h.filename)),
         "getstartline" => .Int(code[target].line.to_i64()),
-        "getendline" => {
-            while end > target+1 {
-                let op = code[end-1].words[0]
-                if op != "generator" && op != "sensitive" && op != "parameter_lines" && op != "promoted" && op != "attribute" { break }
-                end -= 1
-            }
-            .Int(if end > target+1 { code[end-1].line.to_i64() } else { code[target].line.to_i64() })
-        },
+        "getendline" => .Int(declaration_end_line(code, target).to_i64()),
         "getextensionname" => .Bool(false), "getextension" => .Null,
         "returnsreference" => .Bool(returns_reference(code, target)), "isvariadic" => .Bool(variadic(w)),
         "hasreturntype" => .Bool(!w[3].is_empty()),

@@ -1,0 +1,218 @@
+namespace php_blood
+
+priv fn describes_reflector(kind: str) -> bool {
+    kind == "ReflectionMethod" || kind == "ReflectionFunction" || kind == "ReflectionClass" || kind == "ReflectionObject" || kind == "ReflectionClassConstant" || kind == "ReflectionProperty"
+}
+
+priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Output) -> Value {
+    let kind = h.tables[id].lineage[0].clone()
+    if kind == "ReflectionParameter" { return parameter_metadata(mut h, code, id, "__tostring", mut out) }
+    if !describes_reflector(kind) { out.unsupported = true; return .Null }
+    let name = binary_text(detail(h, id, 0))
+    if kind == "ReflectionClass" || kind == "ReflectionObject" {
+        let object = h.tables[id].reflected_object
+        return .Binary(std.bytes.of_str(class_text(mut h, code, name, object, mut out)))
+    }
+    if kind == "ReflectionClassConstant" {
+        let owner = binary_text(detail(h, id, 1))
+        for member in constant_members(h, code, owner) {
+            if member.name == name { return .Binary(std.bytes.of_str(constant_text(mut h, code, member, mut out))) }
+        }
+    }
+    if kind == "ReflectionProperty" {
+        let owner = binary_text(detail(h, id, 1))
+        for info in property_members(h, code, owner) {
+            if info.field.name == name { return .Binary(std.bytes.of_str(property_text(mut h, code, info, mut out))) }
+        }
+        return .Binary(std.bytes.of_str("Property [ <dynamic> public $$$name ]\n"))
+    }
+    let target = h.tables[id].reflected_scope
+    let text = if kind == "ReflectionMethod" && target < code.len() && code[target].words[0] == "class" {
+        let scope = code[target].words[1]
+        let owner = binary_text(detail(h, id, 1))
+        for at in method_declarations(h, code, owner) {
+            if std.text.eq_ignore_ascii_case(code[at].words[1], "$owner::$name") { target = at; break }
+        }
+        callable_text(mut h, code, target, scope, name, "Method", false, mut out)
+    } else if kind == "ReflectionFunction" && target < code.len() {
+        let label = if h.tables[id].reflected_object == 0 { "Function" } else { "Closure" }
+        callable_text(mut h, code, target, "", name, label, false, mut out)
+    } else { out.unsupported = true; return .Null }
+    .Binary(std.bytes.of_str(text))
+}
+
+priv fn callable_text(mut h: Heap, code: Vec<Instruction>, at: u64, scope: str, name: str, label: str, nested: bool, mut out: Output) -> str {
+    let indent = if nested { "    " } else { "" }
+    let w = code[at].words
+    let method = concrete(w[0]) || w[0] == "abstract_method" || w[0] == "abstract_static"
+    if !method && w[0] != "lambda" && w[0] != "function" { out.unsupported = true; return "" }
+    let owner = if method { w[1].split("::")[0].clone() } else { "" }
+    let text = "${indent}$label [ <user"
+    if method && !scope.is_empty() {
+        let ctor = std.text.eq_ignore_ascii_case(name, "__construct")
+        let inherited = scope != owner
+        if inherited { text.push(", inherits $owner") }
+        let overwritten = false
+        let prototype = ""
+        for base in method_declarations(h, code, scope) {
+            let other = code[base].words
+            if base == at || other[2] == "private" || !std.text.eq_ignore_ascii_case(other[1].split("::")[1], name) { continue }
+            let parent = other[1].split("::")[0].clone()
+            if !inherited && !overwritten && class_kind(code, parent) != "interface" {
+                text.push(", overwrites $parent")
+                overwritten = true
+            }
+            if !ctor || !concrete(other[0]) { prototype = move parent }
+        }
+        if !prototype.is_empty() { text.push(", prototype $prototype") }
+        if ctor { text.push(", ctor") }
+    }
+    text.push("> ")
+    if method {
+        if !concrete(w[0]) { text.push("abstract ") }
+        if final_method(code, at) { text.push("final ") }
+        if w[0] == "static_method" || w[0] == "abstract_static" { text.push("static ") }
+        text.push("${w[2]} method ")
+    } else { text.push("function ") }
+    if returns_reference(code, at) { text.push("&") }
+    text.push("$name ] {\n$indent  @@ ${h.filename} ${code[at].line} - ${declaration_end_line(code, at)}\n")
+    let count = (w.len()-4)/3
+    if count > 0 || !w[3].is_empty() {
+        text.push("\n$indent  - Parameters [$count] {\n")
+        for i in 0..count {
+            let parameter = parameter_text(mut h, code, owner, w, i, mut out)
+            text.push("$indent    $parameter\n")
+        }
+        text.push("$indent  }\n")
+        if !w[3].is_empty() { text.push("$indent  - Return [ ${resolved_hint(code, owner, "", w[3])} ]\n") }
+    }
+    text.push("$indent}\n")
+    text
+}
+
+priv fn property_text(mut h: Heap, code: Vec<Instruction>, info: PropertyInfo, mut out: Output) -> str {
+    let f = info.field
+    let text = "Property [ "
+    if (info.flags & 64) != 0 { text.push("abstract ") }
+    if (info.flags & 32) != 0 { text.push("final ") }
+    text.push("${f.access} ")
+    if !f.setter.is_empty() && f.setter != f.access { text.push("${f.setter}(set) ") }
+    if (info.flags & 16) != 0 { text.push("static ") }
+    if (info.flags & 512) != 0 { text.push("virtual ") }
+    if f.locked { text.push("readonly ") }
+    if !f.hint.is_empty() { text.push("${resolved_hint(code, f.owner, "", f.hint)} ") }
+    text.push("$$${f.name}")
+    if !info.initial.is_empty() && info.initial != "virtual" {
+        let active: Vec<str> = []
+        let value = class_default(mut h, code, f.owner, info.initial, mut active, mut out)
+        let root = create(mut h, move value)
+        text.push(" = ${reflected_literal(h, h.cells[root].value, mut out)}")
+        release(mut h, root)
+    }
+    let hooks = hook_sites(code, f.owner, f.name, true)
+    if hooks.read != 0 || hooks.write != 0 {
+        text.push(" {")
+        for at in [hooks.read, hooks.write] {
+            if at == 0 { continue }
+            if code[at].words[2].starts_with("final") { text.push(" final") }
+            text.push(if at == hooks.read { " get;" } else { " set;" })
+        }
+        text.push(" }")
+    }
+    text.push(" ]\n")
+    text
+}
+
+priv fn constant_text(mut h: Heap, code: Vec<Instruction>, member: ReflectedConstant, mut out: Output) -> str {
+    if member.at == code.len() { out.unsupported = true; return "" }
+    let w = code[member.at].words
+    let value = reflected_value(mut h, code, member, mut out)
+    if !out.fatal.is_empty() || out.unsupported { return "" }
+    let root = create(mut h, value.clone())
+    let hint = if w[5].is_empty() { type_name(value) } else { resolved_hint(code, member.owner, "", w[5]) }
+    let contents = if value is .Array(_) { "Array" } else if value is .Object(_) { "Object" } else { binary_text(convert(mut h, value, "string", mut out)) }
+    release(mut h, root)
+    let prefix = if (member.flags & 32) != 0 { "final " } else { "" }
+    "Constant [ $prefix${w[4]} $hint ${member.name} ] { $contents }\n"
+}
+
+priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64, mut out: Output) -> str {
+    let at = class_at(code, owner)
+    if at == code.len() || code[at].words[3] == "enum" { out.unsupported = true; return "" }
+    let header = code[at].words
+    let kind = header[3]
+    let properties = property_members(h, code, owner)
+    let cache: Vec<InterfaceList> = []
+    let interfaces = interface_order(h, code, owner, mut cache)
+    // Hooked properties install an iteration handler even without Traversable.
+    let iterator = interfaces.contains("Iterator") || interfaces.contains("IteratorAggregate")
+    for info in properties {
+        let hooks = hook_sites(code, info.field.owner, info.field.name, true)
+        if hooks.read != 0 || hooks.write != 0 { iterator = true; break }
+    }
+    let marker = if iterator { "<iterateable> " } else { "" }
+    let text = match kind {
+        "interface" => "Interface [ <user> ${marker}interface ", "trait" => "Trait [ <user> ${marker}trait ",
+        _ => {
+            let prefix = if object == 0 { "Class [ <user> $marker" } else { "Object of class [ <user> $marker" }
+            if kind == "final" || kind == "abstract" { prefix.push("$kind ") }
+            if header[4] == "readonly" { prefix.push("readonly ") }
+            prefix.push("class ")
+            prefix
+        },
+    }
+    text.push(owner)
+    if !header[2].is_empty() { text.push(" extends ${header[2]}") }
+    let separator = if kind == "interface" { " extends " } else { " implements " }
+    for name in interfaces {
+        text.push(separator); text.push(name); separator = ", "
+    }
+    text.push(" ] {\n  @@ ${h.filename} ${code[at].line}-${declaration_end_line(code, at)}\n")
+    let constants = constant_members(h, code, owner)
+    text.push("\n  - Constants [${constants.len()}] {\n")
+    for member in constants {
+        text.push("    ${constant_text(mut h, code, member, mut out)}")
+        if !out.fatal.is_empty() || out.unsupported { return "" }
+    }
+    text.push("  }\n")
+    let methods = method_declarations(h, code, owner)
+    for shared in [true, false] {
+        let fields = if shared { "Static properties" } else { "Properties" }
+        let functions = if shared { "Static methods" } else { "Methods" }
+        let body = ""
+        let count: u64 = 0
+        for info in properties {
+            if ((info.flags & 16) != 0) != shared { continue }
+            body.push("    ${property_text(mut h, code, info, mut out)}")
+            count += 1
+        }
+        text.push("\n  - $fields [$count] {\n$body  }\n")
+        if !shared && object != 0 && h.cells[object].value is .Object(obj) {
+            body = ""
+            count = 0
+            for i in 0..h.tables[obj].fields.len() {
+                let field = h.tables[obj].fields[i]
+                if !field.owner.is_empty() || h.tables[obj].entries[i].cell == 0 { continue }
+                body.push("    Property [ <dynamic> public $$${field.name} ]\n")
+                count += 1
+            }
+            text.push("\n  - Dynamic properties [$count] {\n$body  }\n")
+        }
+        body = ""
+        let seen: Vec<str> = []
+        for method in methods {
+            let w = code[method].words
+            if (w[0] == "static_method" || w[0] == "abstract_static") != shared { continue }
+            let parts = w[1].split("::")
+            if parts[0] != owner && w[2] == "private" { continue }
+            let lower = std.text.ascii_lower_str(parts[1])
+            if seen.contains(lower) { continue }
+            if !seen.is_empty() { body.push("\n") }
+            seen.push(move lower)
+            body.push(callable_text(mut h, code, method, owner, parts[1], "Method", true, mut out))
+        }
+        text.push("\n  - $functions [${seen.len()}] {\n$body  }\n")
+    }
+    text.push("}\n")
+    text
+}
