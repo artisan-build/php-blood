@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+type_declarations/variance/object_variance
 get_class_vars/bug45862
 bug24436 bug33558 call_user_functions/bug32290 clone/bug36071 objects/objects_009 objects/objects_011
 exceptions/exception_009
@@ -42,6 +43,37 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+type_declarations/iterable/iterable_alias_redundancy_object_1
+type_declarations/iterable/iterable_alias_redundancy_object_2
+type_declarations/iterable/iterable_alias_redundancy_object_variance
+type_declarations/mixed/inheritance/mixed_parameter_inheritance_success1
+type_declarations/mixed/inheritance/mixed_parameter_inheritance_success2
+type_declarations/mixed/inheritance/mixed_parameter_inheritance_success3
+type_declarations/mixed/inheritance/mixed_parameter_inheritance_success4
+type_declarations/mixed/inheritance/mixed_parameter_inheritance_success5
+type_declarations/mixed/inheritance/mixed_parameter_inheritance_success6
+type_declarations/mixed/inheritance/mixed_parameter_inheritance_success7
+type_declarations/mixed/inheritance/mixed_property_inheritance_success
+type_declarations/mixed/inheritance/mixed_return_inheritance_success1
+type_declarations/mixed/inheritance/mixed_return_inheritance_success2
+type_declarations/mixed/inheritance/mixed_return_inheritance_success3
+type_declarations/mixed/inheritance/mixed_return_inheritance_success4
+type_declarations/mixed/syntax/mixed_parameter_success
+type_declarations/mixed/syntax/mixed_parameter_sucess4
+type_declarations/mixed/syntax/mixed_return_success
+type_declarations/mixed/validation/mixed_parameter_strict_success
+type_declarations/mixed/validation/mixed_parameter_weak_success
+type_declarations/mixed/validation/mixed_return_strict_error
+type_declarations/mixed/validation/mixed_return_strict_success
+type_declarations/mixed/validation/mixed_return_weak_error
+type_declarations/mixed/validation/mixed_return_weak_success
+type_declarations/relative_types/relative_type_in_closures
+type_declarations/relative_types/traits/trait_parent_type_in_class_no_parent1
+type_declarations/relative_types/traits/trait_parent_type_in_class_no_parent2
+type_declarations/relative_types/traits/trait_parent_type_in_class_no_parent3
+type_declarations/relative_types/traits/trait_parent_type_in_class_no_parent4
+type_declarations/variance/internal_parent/compatible_return_type
+type_declarations/variance/suppressed_incompatible_return_type
 type_declarations/dnf_types/gh9500
 type_declarations/dnf_types/redundant_types/duplicate_class_alias_type_runtime
 type_declarations/intersection_types/redundant_types/duplicate_class_alias_type_runtime
