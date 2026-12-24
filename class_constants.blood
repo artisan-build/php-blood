@@ -45,12 +45,28 @@ priv fn class_constant_value(mut h: Heap, code: Vec<Instruction>, at: u64, mut a
         if !out.fatal.is_empty() || out.unsupported { return .Null }
         return named_constant(h, "${w[1]}::${w[2]}")
     }
+    let value = member_default(mut h, code, w[1], w[3], code[at].line, mut active, mut out)
+    if !out.fatal.is_empty() || h.raised != 0 || w[5].is_empty() { return value }
+    let hint = scoped_hint(code, w[1], w[5])
+    let checked = declared_value(mut h, value, hint, true, mut out)
+    if checked != Value.Undefined { return checked }
+    let actual = if value is .Object(_) { given_type(h, value) } else { type_name(value) }
+    out.fatal = "TypeError: Cannot assign $actual to class constant ${w[1]}::${w[2]} of type ${w[5]}"
+    if value is .Array(_) { let root = create(mut h, move value); release(mut h, root) }
+    .Null
+}
+
+priv fn compound_default(text: str) -> bool {
+    text.contains("::") || text.starts_with("#;") || text.starts_with("[") || text.contains(" ")
+}
+
+// Nested expressions report the innermost fault but share one frame
+// pointing back to the original read or object construction.
+priv fn member_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str, line: u64, mut active: Vec<str>, mut out: Output) -> Value {
     let site = out.line
-    let expression = w[3].contains("::") || w[3].starts_with("#;") || w[3].starts_with("[") || w[3].contains(" ")
-    if expression { out.line = code[at].line }
-    let value = class_default(mut h, code, w[1], w[3], mut active, mut out)
-    // Nested expressions report the innermost fault but share one frame
-    // pointing back to the original read or object construction.
+    let expression = compound_default(text)
+    if expression { out.line = line }
+    let value = class_default(mut h, code, owner, text, mut active, mut out)
     if expression && !out.fatal.is_empty() {
         if !active.is_empty() { return value }
         let fault = out.line
@@ -60,14 +76,7 @@ priv fn class_constant_value(mut h: Heap, code: Vec<Instruction>, at: u64, mut a
         if h.cells[h.raised].value is .Object(id) { set_detail(mut h, id, 4, .Int(fault.to_i64())) }
     }
     out.line = site
-    if !out.fatal.is_empty() || h.raised != 0 || w[5].is_empty() { return value }
-    let hint = scoped_hint(code, w[1], w[5])
-    let checked = declared_value(mut h, value, hint, true, mut out)
-    if checked != Value.Undefined { return checked }
-    let actual = if value is .Object(_) { given_type(h, value) } else { type_name(value) }
-    out.fatal = "TypeError: Cannot assign $actual to class constant ${w[1]}::${w[2]} of type ${w[5]}"
-    if value is .Array(_) { let root = create(mut h, move value); release(mut h, root) }
-    .Null
+    value
 }
 
 // Compare the declarations each direct parent exposes. A diamond can
