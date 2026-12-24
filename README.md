@@ -59,14 +59,14 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,193 selected programs in three groups, including all 58 in `Zend/tests/list`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,196 selected programs in three groups, including all 58 in `Zend/tests/list`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,824 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 1,826 Zend programs against literal `--EXPECT--` bytes.
   They also check 398 standard extension tests (193 array, 140 string, thirteen HTTP, six path, four object, nineteen general functions, five math, three versioning, twelve serialization and three URL tests), 68 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 276 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 2,093 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 2,094 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 143 standard extension tests, 35 SPL tests and five core output tests. Seven additional SPL programs and 42 standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
@@ -121,6 +121,8 @@ A `SKIPIF` section qualifies only if it contains a single recognized `PHP_INT_SI
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
 
 Run `python3 object_tests.py` for 108 dispatch combinations, 72 method contracts and 48 destructor order comparisons. Targeted cases cover resurrection, magic properties, callable objects, debug views and string conversion. The allocation suite includes 100 requests where a destructor reads a missing property through a cycle and invokes `__get`.
+
+If a later constructor argument throws, PHP runs destructors for temporary arguments before recycling the unfinished object's ID. For nested `new` expressions the inner arguments go first, in the order PHP received them. The unfinished objects never run their own destructors.
 
 Run `python3 exception_tests.py` for 60 combinations of control flow, catch types and `finally` blocks. Separate cases check rethrows, destructor failures, suppressed warnings, handler return values and uncaught traces. The allocation suite checks 100 requests that chain an `Error` to an `Exception` across frames.
 

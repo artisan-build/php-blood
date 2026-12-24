@@ -496,6 +496,30 @@ priv fn chain_previous(mut h: Heap, id: u64, previous: Value) {
     }
 }
 
+// Zend unwinds calls inside out, but drops each call's arguments in send
+// order. The unfinished receivers stay alive until those destructors finish.
+priv fn unwind_slots(mut h: Heap, first: u64) {
+    let receivers: Vec<u64> = []
+    let base = h.pending.len()
+    let end = h.vars.len()
+    let i = end
+    while i > first {
+        i -= 1
+        let cell = h.vars[i]
+        if !h.cells[cell].constructing { continue }
+        for j in i+1..end { bind(mut h, .Var(j), 0) }
+        receivers.push(cell)
+        h.vars[i] = 0
+        end = i
+    }
+    for j in first..end { bind(mut h, .Var(j), 0) }
+    while !receivers.is_empty() {
+        let c = receivers.pop() ?? 0
+        if h.pending.len() > base { h.pending.push(c) }
+        else { release(mut h, c) }
+    }
+}
+
 priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 needs { WallClock } {
     let thrown = h.cells[h.raised].value.clone()
     let .Object(id) = thrown else { assert false; return 0 }
@@ -510,7 +534,7 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 need
             let saved = code[h.regions[i].start].words[1]
             let slot = variable(saved)
             restore_reporting(mut out, h.regions[i].suppression)
-            for j in slot+1..h.vars.len() { bind(mut h, .Var(j), 0) }
+            unwind_slots(mut h, slot+1)
             if h.pending.len() > base { continue }
             if h.regions[i].running {
                 let block = pop_region(mut h)
@@ -595,10 +619,7 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 need
             chain_previous(mut h, id, prior)
             release(mut h, root)
         }
-        for j in 0..h.vars.len() {
-            let c = h.vars[j]
-            release(mut h, c)
-        }
+        unwind_slots(mut h, 0)
         h.vars = move frame.vars
         out.line = frame.line
         if frame.resume is .Store && frame.caller > 0 && frame.caller < code.len() && code[frame.caller].words[0] == "callable" &&

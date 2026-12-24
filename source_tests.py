@@ -117,6 +117,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+constexpr/new constexpr/new_named_params
 access_modifiers/access_modifiers_008 access_modifiers/access_modifiers_009
 access_modifiers/access_modifiers_011 access_modifiers/access_modifiers_012
 call_user_functions/call_user_func_strict_arginfo_check

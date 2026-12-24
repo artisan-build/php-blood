@@ -279,6 +279,11 @@ def dispatch():
         class Box {function __construct(public ?Item $v=new Item(n:3), public $b=0){echo func_num_args();}}
         $x=new Box; $y=new Box(b:2); $z=new Box(null);
         ++$x->v->n; var_dump($x,$y,$z);''')
+    compare_source('failed nested construction releases arguments before reusing receiver IDs', b'''<?php
+        class C {function __construct(...$args){} function __destruct(){echo 'unexpected';}}
+        class Leaf {function __destruct(){echo spl_object_id($this),':',spl_object_id(new stdClass),';';}}
+        try{new C(new Leaf,new C(new Leaf,new Leaf,[]+0));}catch(Throwable $e){echo spl_object_id($e);}
+        $items=[new stdClass,new stdClass,new stdClass];var_dump($items);''')
     diagnostics('a failed constructor prevents the body and later defaults', b'''<?php
         class Fail {function __construct(){throw new Exception('stop');}}
         class Later {function __construct(){echo 'later';}}
