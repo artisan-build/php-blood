@@ -203,7 +203,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let weak = w[3] == "invoke" && std.text.eq_ignore_ascii_case(w[4], "WeakReference::create")
     let reference = w[3] == "invoke" && std.text.eq_ignore_ascii_case(w[4], "ReflectionReference::fromArrayElement")
     let date = if w[3] == "invoke" || w[3] == "construct" { instant_header(h, code, w[4], w[6]) } else { [] }
-    let builtin = w[3] == "dump" || w[3] == "map" || weak || reference || !date.is_empty()
+    let builtin = w[3] == "dump" || w[3] == "map" || w[3] == "parent_hook" || weak || reference || !date.is_empty()
     let target = if builtin { code.len() } else if w[3] == "call" { callback_at(h, code, w[4]) } else {
         let receiver = h.cells[h.vars[variable(w[6])]].value.clone()
         if w[3] == "callable" {
@@ -243,6 +243,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     }
     let .Array(dst) = h.cells[h.vars[variable(w[1])]].value else { assert false; return }
     let header: Vec<str> = if w[3] == "dump" || internal == "var_dump" { dump_header() } else if w[3] == "map" { map_header(w[4]) }
+        else if w[3] == "parent_hook" { parent_hook_header(h, code, w[4]) }
         else if internal_attribute_flags(marker) != 0 { marker_header(marker) }
         else if no_constructor { ["method", "__construct", "public", ""] }
         else if magic || internal == "forwarded_args" { trampoline_signature(opaque_magic) }
@@ -494,7 +495,11 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
     if rest { locals[params-1] = create(mut h, .Array(packed)) }
     // A callable parameter sees the callee's visibility, late static class and $this.
     let depth = h.frames.len()
-    let resume = if call.words[0] == "parent_hook" { h.frames[depth-1].resume.clone() }
+    let resume = if call.words[0] == "parent_hook" {
+        // A parent accessor shares the storage slot, never the caller's suspension.
+        let .Some(slot) = active_accessor(h, h.frames[depth-1]) else { assert false; return }
+        Resume.Accessor(slot)
+    }
     else if call.words[0] == "construct" && call.words[1] == "__clone" && h.cells[locals[receiver_slot()]].value is .Object(id) {
         Resume.Cloning(id)
     } else { Resume.Store }
@@ -1932,7 +1937,8 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         if !h.frames.is_empty() && out.fatal.is_empty() && !out.unsupported {
             let frame = h.frames[h.frames.len()-1]
             if next == frame.target+1 && !(frame.resume is .Generator(_)) && code[frame.target].target > next && code[code[frame.target].target-1].words[0] == "generator" {
-                if frame.resume is .Store || frame.resume is .Iteration(_) { next = make_generator(mut h, code, mut out) }
+                let getter = frame.resume is .Accessor(_) && (code[pc].words[0] == "fetch" || code[pc].words[0] == "isset" || code[pc].words[0] == "parent_hook")
+                if frame.resume is .Store || frame.resume is .Iteration(_) || getter { next = make_generator(mut h, code, mut out) }
                 else { out.unsupported = true }
             }
         }

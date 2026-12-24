@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+property_hooks/isset property_hooks/gh16725
 asymmetric_visibility/ast_printing enum/ast-dumper
 throw/001 throw/002 throw/exit_in_finally throw/leaks
 error_reporting/bug81652 foreach/foreach_017 foreach/bug34065
@@ -680,6 +681,7 @@ property_hooks/parent_get_undefined_property property_hooks/parent_set property_
 property_hooks/parent_set_plain_zpp property_hooks/parent_superfluous_args property_hooks/parent_wrong_property_info
 property_hooks/override_attribute_backed property_hooks/override_attribute_plain property_hooks/override_attribute_virtual
 property_hooks/bug001 property_hooks/bug002 property_hooks/direct_hook_call property_hooks/gh15240 property_hooks/hooked_with_magic_method
+property_hooks/generator_hook property_hooks/generator_hook_002 property_hooks/explicit_iter property_hooks/gh18000 property_hooks/gh20270
 property_hooks/property_promotion property_hooks/trait_scope property_hooks/traits magic_methods/bug80037
 property_hooks/abstract_hook property_hooks/abstract_prop_hooks property_hooks/abstract_prop_plain property_hooks/bug006
 property_hooks/get_by_ref_implemented_by_plain property_hooks/gh19548 property_hooks/gh19548_002

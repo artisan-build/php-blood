@@ -36,7 +36,8 @@ priv fn hook_sites(code: Vec<Instruction>, owner: str, name: str, metadata: bool
     hooks
 }
 
-priv fn active_accessor(frame: Frame) -> Option<u64> {
+priv fn active_accessor(h: Heap, frame: Frame) -> Option<u64> {
+    if frame.resume is .Generator(root) { return h.generators[generator_index(h, root)].accessor }
     if frame.resume is .Accessor(slot) { return .Some(slot) }
     if frame.resume is .ExceptionSetter(state) { return .Some(state.slot) }
     if frame.resume is .Json { dst: _, inputs: _, state } {
@@ -48,7 +49,7 @@ priv fn active_accessor(frame: Frame) -> Option<u64> {
 
 priv fn in_hook(h: Heap, id: u64, index: u64) -> bool {
     if h.frames.is_empty() { return false }
-    let .Some(slot) = active_accessor(h.frames[h.frames.len()-1]) else { return false }
+    let .Some(slot) = active_accessor(h, h.frames[h.frames.len()-1]) else { return false }
     slot == index && h.cells[h.vars[receiver_slot()]].value == Value.Object(id)
 }
 
@@ -107,13 +108,23 @@ priv fn parent_access(mut p: Parser, line: u64, dst: str) fails { std.Malformed 
     arguments(mut p, line, ["parent_hook", field[1..].clone(), dst.clone(), "this"])?
 }
 
+priv fn parent_hook_header(h: Heap, code: Vec<Instruction>, name: str) -> Vec<str> {
+    let parent = parent_name(code, scope_of(h))
+    let hooks = resolve_hooks(code, parent, name)
+    let getter = code[h.frames[h.frames.len()-1].target].words[1].ends_with("::get")
+    let target = if getter { hooks.read } else { hooks.write }
+    if target != 0 { return code[target].words.clone() }
+    if getter { return ["hook", "$parent::$$$name::get", "public", ""] }
+    ["hook", "$parent::$$$name::set", "public", "void", "$$value", "", ""]
+}
+
 // A written parent hook is a user function. An implicit one is an internal
 // accessor with exact arity, operating on the child's actual storage.
 priv fn call_parent_hook(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let call = code[pc]
     let name = call.words[1]
     let .Object(id) = h.cells[h.vars[receiver_slot()]].value else { out.unsupported = true; return pc }
-    let .Some(_) = active_accessor(h.frames[h.frames.len()-1]) else { out.unsupported = true; return pc }
+    let .Some(_) = active_accessor(h, h.frames[h.frames.len()-1]) else { out.unsupported = true; return pc }
     let op = code[h.frames[h.frames.len()-1].target].words[1].split("::")[2].clone()
     let parent = parent_name(code, scope_of(h))
     if parent.is_empty() { out.fatal = "Error: Cannot use \"parent\" when current class scope has no parent"; return pc+1 }
@@ -135,6 +146,12 @@ priv fn call_parent_hook(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
                 return target+1
             }
             let count = call.words.len()-4
+            let last = call.words[call.words.len()-1]
+            let spread = if count > 0 && last.starts_with("...") {
+                let .Array(args) = h.cells[h.vars[variable(last[3..])]].value else { assert false; return pc }
+                count = count-1+h.tables[args].entries.len()
+                args
+            } else { 0 }
             let need: u64 = if op == "get" { 0 } else { 1 }
             if count != need {
                 let suffix = if need == 1 { "" } else { "s" }
@@ -147,7 +164,10 @@ priv fn call_parent_hook(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
                 return pc+1
             }
             if op == "set" {
-                execute(mut h, ["copy", "this/.$name", call.words[4].clone()], mut out)
+                if spread != 0 && call.words.len() == 5 {
+                    let value = h.cells[h.tables[spread].entries[0].cell].value.clone()
+                    write_slot(mut h, "this/.$name", move value, mut out)
+                } else { execute(mut h, ["copy", "this/.$name", call.words[4].clone()], mut out) }
                 if !out.fatal.is_empty() { return pc+1 }
             }
             let cell = property_read(h, id, name, mut out)
@@ -287,6 +307,10 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
         let start = p.code.len()
         emit(mut p, line, move header)
         if !attrs.deprecated.is_empty() { emit(mut p, line, ["deprecated", attrs.deprecated.clone(), attrs.since.clone()]) }
+        let outer_yield = p.yielding
+        let outer_ref = p.returns_ref
+        p.yielding = false
+        p.returns_ref = by_ref
         let begin = p.cursor
         if peek(p) == ";" { p.cursor += 1 }
         else if accept(mut p, "=>") {
@@ -311,6 +335,9 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
         member_attributes(mut p.code, attrs.records, owner, "4", "$field::$op")
         for record in records { p.code.push(record.clone()) }
         if sensitive { emit(mut p, line, ["sensitive", "0"]) }
+        if p.yielding { mark_generator(mut p, start, line) }
+        p.yielding = outer_yield
+        p.returns_ref = outer_ref
         patch_here(mut p, start)
         if from_trait { trait_magic(mut p, start) }
         link_symbols(mut p, start)
