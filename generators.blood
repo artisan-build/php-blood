@@ -43,7 +43,7 @@ priv struct Generator {
     extra: Vec<u64>, factory: u64, closing: bool, prior: u64, child: u64,
     vars: Vec<u64>, regions: Vec<Region>, target: u64, pc: u64, argc: u64,
     scope: str, called: str, key: u64, value: u64, largest: i64,
-    yields: u64, running: bool, closed: bool, result: u64
+    yields: u64, rewindable: bool, pending_relay: bool, running: bool, closed: bool, result: u64
 }
 
 priv fn release_generator(mut h: Heap, g: u64) {
@@ -86,7 +86,7 @@ priv fn make_generator(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> 
     if factory != 0 { h.cells[factory].owners += 1 }
     let gen = Generator { extra: move extra, factory, closing: false, prior: 0, child: 0, vars: std.mem.take(mut h.vars), regions: [], target: frame.target, pc: frame.target+1,
         argc: frame.argc, scope: move frame.scope, called: move frame.called, key, value, largest: -1,
-        yields: 0, running: false, closed: false, result: 0 }
+        yields: 0, rewindable: false, pending_relay: false, running: false, closed: false, result: 0 }
     h.generators.push(move gen)
     h.tables[id].generator = h.generators.len()
     h.vars = move frame.vars
@@ -167,9 +167,18 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
         out.fatal = "Exception: You can only iterate a generator by-reference if it declared that it yields by-reference"
         return pc
     }
-    if h.generators[g].running { out.fatal = "Error: Cannot resume an already running generator"; return pc }
     let input = method == "send" || method == "throw"
-    if !looped && w.len() != (if input { 5 } else { 4 }) { out.unsupported = true; return pc }
+    if !looped && !input && method != "getreturn" && method != "current" && method != "key" && method != "valid" && method != "rewind" && method != "next" {
+        out.fatal = "Error: Call to undefined method Generator::${w[1]}()"
+        return pc
+    }
+    if !looped && w.len() != (if input { 5 } else { 4 }) {
+        let label = if method == "getreturn" { "getReturn" } else { method.clone() }
+        let expected = if input { "1 argument" } else { "0 arguments" }
+        out.fatal = "ArgumentCountError: Generator::$label() expects exactly $expected, ${w.len()-4} given"
+        builtin_error(mut h, code, pc, "Generator->$label", 4, mut out)
+        return pc
+    }
     let sent = if input { read_value(h, if delegated { w[5] } else { w[4] }, mut out) } else { Value.Null }
     if method == "throw" {
         if !(sent is .Object(ex)) || !inherits(h.tables[ex], "Throwable") {
@@ -187,13 +196,34 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
         let iterator = marker_object(mut h, "InternalIterator")
         write_slot(mut h, w[2], .Object(iterator), mut out)
     }
-    if method == "rewind" && (h.generators[g].yields > 1 || h.generators[g].closed) {
+    if method == "rewind" && ((!first && !h.generators[g].rewindable) || h.generators[g].closed) {
         out.fatal = "Exception: Cannot rewind a generator that was already run"
         if !looped { builtin_error(mut h, code, pc, "Generator->rewind", 4, mut out) }
         return pc
     }
     if h.generators[g].closed || (!first && method != "next" && !input) {
         return generator_result(mut h, code, pc, g, mut out)
+    }
+    if h.generators[g].running {
+        out.fatal = "Error: Cannot resume an already running generator"
+        if !looped { builtin_error(mut h, code, pc, "Generator->$method", 4, mut out) }
+        return pc
+    }
+    // A relay entered through an outer generator hasn't been primed in its
+    // own right. Its first direct advance exposes the existing child yield.
+    if !delegated {
+        if h.generators[g].pending_relay && (method == "next" || method == "send") {
+            h.generators[g].pending_relay = false
+            if method == "send" {
+                let slot = variable(code[h.generators[g].pc-1].words[1])
+                let old = h.generators[g].vars[slot]
+                let cell = create(mut h, move sent)
+                h.generators[g].vars[slot] = cell
+                release(mut h, old)
+            }
+            return generator_result(mut h, code, pc, g, mut out)
+        }
+        h.generators[g].rewindable = first
     }
     if h.frames.len() >= 256 { out.unsupported = true; return pc }
     let root = create(mut h, .Object(id))
@@ -208,7 +238,9 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
             }
             write_slot(mut h, pause[5], .Int(2), mut out)
         }
-        write_slot(mut h, pause[1], move sent, mut out)
+        if method != "next" || pause[0] != "relay" || h.vars[variable(pause[1])] == 0 {
+            write_slot(mut h, pause[1], move sent, mut out)
+        }
     }
     next
 }
@@ -273,6 +305,8 @@ priv fn pause_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         } else { assign(mut h, old, move v) }
     }
     h.generators[g].child = tag
+    if w[0] == "relay" { bind(mut h, .Var(variable(w[1])), 0) }
+    if tag == 0 { h.generators[g].pending_relay = false }
     while !h.regions.is_empty() && h.regions[h.regions.len()-1].depth == depth {
         let block = pop_region(mut h)
         h.generators[g].regions.push(block)
@@ -284,6 +318,7 @@ priv fn pause_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     h.generators[g].pc = pc+1
     h.generators[g].yields += 1
     let call = code[frame.caller].words
+    if tag != 0 && call[0] == "delegate" && h.generators[g].yields == 1 { h.generators[g].pending_relay = true }
     let method = std.text.ascii_lower_str(call[1])
     // A fresh generator has to reach its first yield before taking input.
     let prime = h.generators[g].yields == 1 && call[0] == "invoke" && (method == "next" || method == "send" || method == "throw")
