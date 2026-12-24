@@ -469,14 +469,12 @@ priv fn statement_operand(mut p: Parser) -> str fails { std.Malformed } {
             return reference_assignment(mut p, line, move dst, false, "")?
         } else {
             let src = assignment_expr(mut p)?
-            dst = assignment_receiver(mut p, line, move dst)
             if logical_level(peek(p)) != 0 {
                 let value = temporary(mut p)
-                emit(mut p, line, ["copy", value.clone(), move src])
-                emit(mut p, line, ["copy", move dst, value.clone(), "expression"])
+                store_path(mut p, line, move dst, src, value)?
                 return value
             }
-            emit(mut p, line, ["copy", dst.clone(), move src])
+            store_path(mut p, line, dst.clone(), src, "")?
         }
         return dst
     }
@@ -538,9 +536,9 @@ priv fn void_cast(mut p: Parser) -> bool {
 }
 
 priv fn class_start(p: Parser) -> bool {
-    let token = peek(p)
+    let token = std.text.ascii_lower_str(peek(p).to_owned())
     if (token == "enum" || token == "readonly") && p.tokens[p.cursor+1].text == "(" { return false }
-    token == "#[" || std.text.eq_ignore_ascii_case(token, "class") || token == "abstract" || token == "final" || token == "trait" || token == "interface" || token == "enum" || token == "readonly"
+    token == "#[" || token == "class" || token == "abstract" || token == "final" || token == "trait" || token == "interface" || token == "enum" || token == "readonly"
 }
 
 priv fn statement(mut p: Parser) fails { std.Malformed } {

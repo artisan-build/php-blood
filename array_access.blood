@@ -83,13 +83,20 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
             let op = if argument { "ref" } else if w[0] == "list_item" { "dimension" } else { w[0].clone() }
             let key = if parts[1] == "+" { Value.Null } else { raw_key(h, parts[1], mut out) }
             let value = if op == "copy" { read_value(h, w[2], mut out) } else { Value.Null }
-            let cell = storage_offset(mut h, id, op, move key, move value, mut out)
+            let nested = op == "dimension" && w.len() == 4 && w[3] == "nested"
+            let live = nested && !fixed && owner != "SplObjectStorage"
+            let cell = storage_offset(mut h, id, if live { "nested" } else { op.clone() }, move key, move value, mut out)
             if fixed && op == "dimension" && w.len() == 4 {
                 fixed_update(mut h, code, owner, w[3], mut out)
                 if h.raised != 0 { return pc }
             }
             if !out.fatal.is_empty() || out.unsupported { return pc }
-            if op == "ref" {
+            if live {
+                // ArrayObject and WeakMap expose their storage for a write
+                // without turning the element into a PHP reference.
+                let dst = write_root(mut h, w[2], .Bind)
+                bind(mut h, dst, cell)
+            } else if op == "ref" {
                 let dst = code[if argument { pc+1 } else { pc }].words[1]
                 if owner == "SplObjectStorage" || fixed {
                     diagnose(mut out, "Notice: Indirect modification of overloaded element of $owner has no effect")
@@ -110,6 +117,9 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
                 write_slot(mut h, w[2], .Bool(yes), mut out)
             } else if op == "dimension" {
                 let result = if cell == 0 { Value.Null } else { h.cells[cell].value.clone() }
+                if nested && !(result is .Object(_)) {
+                    diagnose(mut out, "Notice: Indirect modification of overloaded element of $owner has no effect")
+                }
                 write_slot(mut h, w[2], move result, mut out)
             }
             return if argument { pc+2 } else { pc+1 }

@@ -1401,6 +1401,17 @@ test "cloned timestamp objects release debug views" {
     }
 }
 
+test "an indirect append releases the returned offset reference" {
+    let code = compile_php("<?php class A implements ArrayAccess{public $$data=[];function &offsetGet($$k):mixed{return $$this->data[];}function offsetSet($$k,$$v):void{}function offsetUnset($$k):void{}function offsetExists($$k):bool{return false;}} $$a=new A;$$a[][][0]=5;echo $$a->data[0][0][0];")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "calendar projections release keyed and dense arrays" {
     let code = compile_php("<?php $$a=getdate(0); $$b=localtime(0); $$c=localtime(4,true); echo $$a['mon']+$$b[4]+$$c['tm_sec'];")?
     provide { Allocator, LibMath, Entropy } {

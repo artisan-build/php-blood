@@ -98,7 +98,7 @@ priv fn update_operand(mut p: Parser, line: u64, mut path: str, kind: str) -> st
             emit(mut p, line, ["check_var", root.clone(), move name])
         }
         let key = temporary(mut p)
-        emit(mut p, line, ["update_key", root.clone(), parts[1].clone(), key.clone()])
+        emit(mut p, line, ["update_key", root.clone(), parts[1].clone(), key.clone(), kind.clone()])
         path = "$root/:$key"
     }
     let src = fetch_fields(mut p, line, path.clone(), true)
@@ -160,10 +160,8 @@ priv fn assign_path(mut p: Parser, line: u64, move path: str) -> str fails { std
     if path == "this" { emit(mut p, line, ["declaration_error", "Cannot re-assign $$this"]) }
     if accept(mut p, "&") { return reference_assignment(mut p, line, move path, true, "")? }
     let rhs = assignment_expr(mut p)?
-    path = assignment_receiver(mut p, line, move path)
     let result = temporary(mut p)
-    emit(mut p, line, ["copy", result.clone(), move rhs])
-    emit(mut p, line, ["copy", move path, result.clone(), "expression"])
+    store_path(mut p, line, move path, rhs, result)?
     result
 }
 
@@ -282,7 +280,7 @@ priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { s
 
 priv fn test_path(mut p: Parser, line: u64, dst: str, empty: bool, move path: str) {
     if path.contains("/+") { emit(mut p, line, ["declaration_error", "Cannot use [] for reading"]); return }
-    if path.contains("/.") {
+    if path.contains("/") {
         let parts = path.split("/")
         if parts.len() > 2 {
             let last = parts[parts.len()-1]

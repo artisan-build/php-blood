@@ -156,9 +156,11 @@ priv struct ClassModifiers { kind: str, locked: bool }
 
 priv fn class_modifiers(mut p: Parser, anonymous: bool) -> ClassModifiers fails { std.Malformed } {
     let mods = ClassModifiers { kind: "", locked: false }
-    while peek(p) == "readonly" || peek(p) == "abstract" || peek(p) == "final" {
+    loop {
+        let token = std.text.ascii_lower_str(peek(p).to_owned())
+        if token != "readonly" && token != "abstract" && token != "final" { break }
         let line = row(p)
-        let token = take_token(mut p)?
+        p.cursor += 1
         if anonymous && token != "readonly" {
             emit(mut p, line, ["modifier_error", "Cannot use the $token modifier on an anonymous class"])
         } else if (token == "readonly" && mods.locked) || token == mods.kind {
@@ -175,11 +177,11 @@ priv fn class_decl(mut p: Parser, attrs: CallAttributes, conditional: bool) fail
     let mods = class_modifiers(mut p, false)?
     let readonly = mods.locked
     let kind_line = row(p)
-    let kind = take_token(mut p)?
+    let kind = std.text.ascii_lower_str(take_token(mut p)?)
     if readonly && (kind == "interface" || kind == "enum" || kind == "trait") {
         emit(mut p, kind_line, ["parse_error", "syntax error, unexpected token \"$kind\", expecting \"abstract\" or \"final\" or \"readonly\" or \"class\""])
     }
-    if std.text.eq_ignore_ascii_case(kind, "class") { kind = if mods.kind.is_empty() { "class" } else { mods.kind.clone() } }
+    if kind == "class" { kind = if mods.kind.is_empty() { "class" } else { mods.kind.clone() } }
     else if !mods.kind.is_empty() { fail std.Malformed { at: kind_line } }
     let name_line = row(p)
     let owner = identifier(mut p)?
