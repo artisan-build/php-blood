@@ -341,6 +341,15 @@ if __name__ == '__main__':
         }
         $e = new E(2, new E(1));
         var_dump($e->getMessage()); echo $e;''')
+    compare_source('direct CLI writes bypass buffering and leave headers unsent', br'''<?php
+        header_register_callback(function(){echo 'header';fwrite(STDOUT,'!');});
+        ob_start();echo 'pending';$before=ftell(STDOUT);fwrite(STDOUT,"A\0B",2);
+        $sent=headers_sent();$after=ftell(STDOUT);$output=fopen('php://output','wb');
+        fputs($output,'more');$saved=ob_get_clean();var_dump($before,$sent,$after,$saved,ftell($output));
+        ob_start();echo 'end';fputcsv(STDOUT,['a,b',2],escape:'');ob_end_flush();''')
+    compare_source('stream copies to stderr share bytes but not cursor positions', b'''<?php
+        $f=fopen('php://stderr','w');$r=fopen('data:,abc','r');
+        var_dump(stream_copy_to_stream($r,$f),fwrite(STDERR,'!'),ftell($f),ftell(STDERR),fclose($f));''')
     diagnostics('chunk thresholds flush complete writes through parents', b'''<?php
         ob_start(); ob_start(null,5); echo 'a'; ob_start(null,3); echo 'bc';
         $before=ob_get_status(true); echo 'de'; $after=ob_get_status(true);
