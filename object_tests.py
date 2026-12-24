@@ -1320,6 +1320,13 @@ if __name__ == '__main__':
         class Original {} $name='\Child';
         spl_autoload_register(function($n){global $name; var_dump($n); $name=null; class Child extends original {}});
         var_dump(get_parent_class($name),$name,get_parent_class(new Child));''')
+    for strict in (b'0', b'1'):
+        compare_source('omitted class constant argument uses caller strictness '+strict.decode(),
+                       b'<?php declare(strict_types='+strict+b''');
+            spl_autoload_register(function($name){debug_print_backtrace();class B{const Y=9;}});
+            function f(string $x=B::Y,$y=4){var_dump($x,$y);}
+            f('given');
+            try{f(y:7);}catch(TypeError $e){echo $e->getMessage();}''')
     compare_source('static access freezes the field name before loading the default', b'''<?php
         class A { static $x=B::Y; static $y=3; }
         $field='x';$owner='A';

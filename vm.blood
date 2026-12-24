@@ -604,6 +604,9 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
                 break
             }
             if header[5+3*i].starts_with("#object:") { continue }
+            // Run unresolved class defaults inside the callee so an autoloader
+            // can suspend the lookup and see the function on its stack.
+            if !h.loaders.is_empty() && class_argument(header[5+3*i]) && !missing_scope_owner(h, code, header[5+3*i]).is_empty() { continue }
             let active: Vec<str> = []
             let value = class_default(mut h, code, scope, header[5+3*i], mut active, mut out)
             create(mut h, move value)
@@ -2135,10 +2138,12 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let header = code[frame.target].words
             let kind = resolved_hint(code, frame.scope, frame.called, header[6+3*slot])
             let value = read_value(h, ins.words[2], mut out)
-            let checked = if kind.is_empty() { value.clone() } else { declared_value(mut h, value, kind, true, mut out) }
+            let caller = if frame.caller < h.unit_at.len() { h.unit_at[frame.caller] } else { 0 }
+            let strict_arg = if caller == 0 { main_strict } else { code[caller-1].words[2] == "strict" }
+            let checked = if kind.is_empty() { value.clone() } else { declared_value(mut h, value, kind, strict_arg, mut out) }
             if checked == Value.Undefined {
                 let param = header[4+3*slot].replace("&", "")
-                out.fatal = "TypeError: ${function_label(header, frame.scope)}(): Argument #${slot+1} ($param) must be of type $kind, ${given_type(h, value)} given, called in ${h.filename} on line ${frame.line}"
+                out.fatal = "TypeError: ${function_label(header, frame.scope)}(): Argument #${slot+1} ($param) must be of type $kind, ${given_type(h, value)} given, called in ${source_file(h, code, frame.caller)} on line ${frame.line}"
             } else { write_slot(mut h, ins.words[1], move checked, mut out) }
         }
         else if op == "not_null" {

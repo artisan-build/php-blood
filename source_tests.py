@@ -258,7 +258,7 @@ type_declarations/variance/class_order_autoload5 type_declarations/variance/clas
 type_declarations/variance/enum_forward_compat type_declarations/variance/trait_success
 type_declarations/variance/unlinked_parent_1 type_declarations/variance/unlinked_parent_2
 type_declarations/variance/mixed_return_type
-autoload/bug78868 autoload/bug78921 type_declarations/typed_properties_class_loading callable_param_exception_leak traits/abstract_method_9
+autoload/bug42798 autoload/bug78868 autoload/bug78921 type_declarations/typed_properties_class_loading callable_param_exception_leak traits/abstract_method_9
 enum/enum_exists
 enum/backed-int-const-expr enum/case-attributes enum/enum-attributes enum/weak-map
 enum/no-write-properties-through-foreach-reference enum/namespaces enum/reflectionclass enum/name-property enum/final
