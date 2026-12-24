@@ -104,7 +104,12 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
             emit(mut p, line, ["declaration_error", "The (unset) cast is no longer supported"])
             p.cursor += 1
         }
-        let item = if std.text.eq_ignore_ascii_case(peek(p), "__CLASS__") { p.cursor += 1; "self::class" }
+        let item = if is_variable(p) {
+            let line = row(p)
+            emit(mut p, line, ["declaration_error", "Constant expression contains invalid operations"])
+            p.cursor += 1
+            "n"
+        } else if std.text.eq_ignore_ascii_case(peek(p), "__CLASS__") { p.cursor += 1; "self::class" }
         else if (p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "::") ||
             (peek(p) == "\\" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "::") {
             let owner = class_reference(mut p)?
@@ -118,7 +123,7 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
             } else { identifier(mut p)? }
             "$owner::$name"
         } else { initializer(mut p)? }
-        let more = match peek(p) { "+" | "-" | "*" | "/" | "%" | "|" => true, _ => false }
+        let more = match peek(p) { "+" | "-" | "*" | "/" | "%" | "|" | "&" | "^" | "<<" | ">>" => true, _ => false }
         if (more || !term.is_empty()) && item.starts_with("[") { fail std.Malformed { at: row(p) } }
         if more && term.is_empty() { term.push("#;") }
         term.push(item)
@@ -127,7 +132,7 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
             term.push(";$op;")
             continue
         }
-        if term.contains(";|;") && (!text.is_empty() || peek(p) == ".") { fail std.Malformed { at: row(p) } }
+        if (term.contains(";|;") || term.contains(";&;") || term.contains(";^;")) && (!text.is_empty() || peek(p) == ".") { fail std.Malformed { at: row(p) } }
         text.push(term)
         if !accept(mut p, ".") { break }
         term = ""
@@ -143,15 +148,10 @@ priv fn initializer_math(mut h: Heap, code: Vec<Instruction>, owner: str, mut to
     tokens.cursor += 1
     while tokens.cursor < tokens.items.len() && out.fatal.is_empty() && !out.unsupported {
         let op = tokens.items[tokens.cursor].clone()
-        let precedence: u64 = match op { "|" => 1, "+" | "-" => 2, _ => 3 }
-        if precedence < minimum { break }
+        let rank = precedence(op)
+        if rank < minimum { break }
         tokens.cursor += 1
-        let rhs = if precedence < 3 { initializer_math(mut h, code, owner, mut tokens, precedence+1, mut active, mut out) }
-            else {
-                let i = tokens.cursor
-                tokens.cursor += 1
-                class_default(mut h, code, owner, tokens.items[i], mut active, mut out)
-            }
+        let rhs = initializer_math(mut h, code, owner, mut tokens, rank+1, mut active, mut out)
         if rhs is .Array(_) {
             let root = create(mut h, move rhs)
             release(mut h, root)
@@ -160,7 +160,7 @@ priv fn initializer_math(mut h: Heap, code: Vec<Instruction>, owner: str, mut to
         }
         if value is .Array(_) { out.unsupported = true; break }
         if !out.fatal.is_empty() || out.unsupported { break }
-        value = if op == "|" { bitwise(h, op, value, rhs, mut out) } else { arithmetic(h, arithmetic_name(op), value, rhs, mut out) }
+        value = if rank < precedence("+") { bitwise(h, op, value, rhs, mut out) } else { arithmetic(h, arithmetic_name(op), value, rhs, mut out) }
     }
     value
 }
