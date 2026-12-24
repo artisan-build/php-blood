@@ -405,6 +405,13 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         let first = p.code[start].words.len()
         let hooked = false
         loop {
+            if !is_variable(p) && !peek(p).is_empty() && identifier_start(peek(p).byte(0)) {
+                let at = row(p)
+                let name = take_token(mut p)?
+                let token = reserved_token(name)
+                let unexpected = if token.is_empty() { "identifier \"$name\"" } else { "token \"$token\"" }
+                emit(mut p, at, ["parse_error", "syntax error, unexpected $unexpected, expecting variable"])
+            }
             if !is_variable(p) { fail std.Malformed { at: row(p) } }
             if kind == "enum" { emit(mut p, member_line, ["declaration_error", "Enum $owner cannot include properties"]) }
             let field = take_token(mut p)?
@@ -412,9 +419,11 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             if check_override { emit(mut p, line, ["property_override", field.clone()]) }
             if static_method && (locked || readonly) { emit(mut p, member_line, ["declaration_error", "Static property $owner::$field cannot be readonly"]) }
             let explicit = accept(mut p, "=")
+            let init_line = row(p)
             let initial = if explicit {
                 declared_initializer(mut p, true)?
             } else if hint.is_empty() { "n" } else { "" }
+            if compound_default(initial) { emit(mut p, init_line, ["property_expression", field.clone()]) }
             hooked = accept(mut p, "{")
             if static_method && !locked && !readonly {
                 if !invalid_modifiers && (hooked || prototype) { fail std.Malformed { at: member_line } }

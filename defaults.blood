@@ -311,6 +311,13 @@ priv fn spread_scalar(code: Vec<Instruction>, text: str) -> str {
     type_name(literal(item))
 }
 
+// An array can span several lines. Keep the location with each deferred
+// operand so earlier successful lookups cannot mask the failing element.
+priv fn array_operand(move item: str, line: u64) -> str {
+    if item.starts_with("[") || (!item.contains("#") && !item.contains("::") && !item.contains(";")) { return item }
+    "~$line~$item"
+}
+
 // Declaration headers hold one string per default. Scalar tokens use hex for
 // binary data, so commas and brackets can delimit nested arrays unambiguously.
 priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
@@ -332,12 +339,13 @@ priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
         if spread {
             let kind = spread_scalar(p.code, first)
             if !kind.is_empty() { emit(mut p, line, ["declaration_error", "Only arrays and Traversables can be unpacked, $kind given"]) }
-            text.push(",...,$first")
+            text.push(",...,${array_operand(move first, line)}")
         } else if accept(mut p, "=>") {
             if first.starts_with("[") { fail std.Malformed { at: row(p) } }
+            let at = row(p)
             let value = class_initializer(mut p)?
-            text.push(",$first,$value")
-        } else { text.push(",+,$first") }
+            text.push(",${array_operand(move first, line)},${array_operand(move value, at)}")
+        } else { text.push(",+,${array_operand(move first, line)}") }
         if !accept(mut p, ",") { expect(mut p, close)?; break }
     }
     text.push(",]")
@@ -346,10 +354,20 @@ priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
 
 priv struct DefaultTokens { items: Vec<str>, cursor: u64 }
 
+priv fn array_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str, mut active: Vec<str>, mut out: Output) -> Value {
+    if !text.starts_with("~") { return class_default(mut h, code, owner, text, mut active, mut out) }
+    let parts = text.split("~")
+    let site = out.line
+    out.line = std.num.parse_u64(parts[1]) ?? site
+    let value = class_default(mut h, code, owner, parts[2], mut active, mut out)
+    if out.fatal.is_empty() { out.line = site }
+    value
+}
+
 priv fn default_item(mut h: Heap, code: Vec<Instruction>, owner: str, mut tokens: DefaultTokens, mut active: Vec<str>, mut out: Output) -> Value {
     let i = tokens.cursor
     tokens.cursor += 1
-    if tokens.items[i] != "[" { return class_default(mut h, code, owner, tokens.items[i], mut active, mut out) }
+    if tokens.items[i] != "[" { return array_default(mut h, code, owner, tokens.items[i], mut active, mut out) }
     let id = allocate(mut h)
     while tokens.items[tokens.cursor] != "]" {
         let name = tokens.items[tokens.cursor]
@@ -369,7 +387,7 @@ priv fn default_item(mut h: Heap, code: Vec<Instruction>, owner: str, mut tokens
             continue
         }
         let key = if name == "+" { append_key(h.tables[id], mut out) }
-            else { class_default(mut h, code, owner, name, mut active, mut out) }
+            else { array_default(mut h, code, owner, name, mut active, mut out) }
         if !out.fatal.is_empty() || out.unsupported { return .Array(id) }
         key = offset_key(move key, mut out)
         if key is .Array(_) || key is .Object(_) {

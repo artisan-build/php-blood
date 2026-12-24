@@ -125,13 +125,26 @@ priv fn warn_trait_property(h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
     }
 }
 
+priv fn property_value_default(mut h: Heap, code: Vec<Instruction>, owner: str, name: str, text: str, mut out: Output) -> Value {
+    let line = out.line
+    if compound_default(text) {
+        let at = class_at(code, owner)
+        if at < code.len() {
+            for i in class_members(code, at, code[at].target) {
+                if code[i].words[0] == "property_expression" && code[i].words[1] == name { line = code[i].line; break }
+            }
+        }
+    }
+    let active: Vec<str> = []
+    member_default(mut h, code, owner, text, line, mut active, mut out)
+}
+
 // Reflection and direct access share the same type source and reference cell.
 priv fn static_storage(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Output) -> u64 {
     let root = named_static(h, at, at)
     if root != 0 { return root }
     let field = code[at].words
-    let active: Vec<str> = []
-    let initial = if field[5].is_empty() { Value.Undefined } else { class_default(mut h, code, field[1], field[5], mut active, mut out) }
+    let initial = if field[5].is_empty() { Value.Undefined } else { property_value_default(mut h, code, field[1], field[2], field[5], mut out) }
     if !out.fatal.is_empty() || h.raised != 0 { return 0 }
     let info = dynamic_field(field[2][1..].clone())
     info.owner = field[1].clone()
