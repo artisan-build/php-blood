@@ -670,18 +670,36 @@ priv fn coalesced_offsets(p: Parser) -> bool {
     false
 }
 
+// A following argument list makes C::$$name() a variable method call,
+// while C::$$name reads a static property using only one indirection.
+priv fn variable_method(p: Parser, begin: u64) -> bool {
+    let i = begin
+    while i < p.tokens.len() && p.tokens[i].text == "$$" { i += 1 }
+    i+1 < p.tokens.len() && p.tokens[i].text.starts_with("$$") && p.tokens[i+1].text == "("
+}
+
+priv fn method_slot(mut p: Parser, line: u64) -> str fails { std.Malformed } {
+    if peek(p) != "$$" { return name_of(mut p)? }
+    let key = symbol_key(mut p, line, false)?
+    let slot = temporary(mut p)
+    emit_symbol(mut p, line, "read", move key, slot.clone(), false)
+    slot
+}
+
 priv fn method_operand(mut p: Parser, begin: u64, qualified: bool, slot: str, dst: str, move receiver: str) {
     let line = p.tokens[begin].line
     let name = p.tokens[begin].text.clone()
     let op = if callable_placeholder(mut p) { "first" } else { "prepare_method" }
     if qualified { emit(mut p, line, ["load_scope", ":$receiver"]) }
     // A throwing warning handler runs before the method-name type check.
-    if name.starts_with("$$") && slot != "this" {
-        let check: Vec<str> = ["check_var", slot.clone(), move name]
+    if name.starts_with("$$") && name != "$$" && slot != "this" {
+        let check: Vec<str> = ["check_var", slot.clone(), name.clone()]
         if qualified { check.push(receiver.clone()) }
         emit(mut p, line, move check)
     }
-    emit(mut p, line, [move op, if qualified { "::$slot" } else { ":$slot" }, dst.clone(), move receiver])
+    let words: Vec<str> = [move op, if qualified { "::$slot" } else { ":$slot" }, dst.clone(), move receiver]
+    if qualified && std.text.eq_ignore_ascii_case(name, "__construct") { words.push("constructor") }
+    emit(mut p, line, move words)
 }
 
 priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
@@ -752,7 +770,7 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
             let variable_scope = !path.starts_with("@")
             let receiver = temporary(mut p)
             emit(mut p, line, ["copy", receiver.clone(), move path])
-            if qualified && is_variable(p) && p.tokens[p.cursor+1].text != "(" {
+            if qualified && is_variable(p) && !variable_method(p, p.cursor) {
                 let field = take_token(mut p)?
                 path = temporary(mut p)
                 emit(mut p, line, ["load_scope", ":$receiver"])
@@ -764,7 +782,7 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
                 let expr = expression(mut p)?
                 expect(mut p, "}")?
                 evaluated_operand(mut p, line, move expr)
-            } else if is_variable(p) { name_of(mut p)? } else {
+            } else if is_variable(p) { method_slot(mut p, line)? } else {
                 let method = identifier(mut p)?
                 let tmp = temporary(mut p)
                 emit(mut p, line, ["set", tmp.clone(), "s${std.enc.hex_str(method)}"])
