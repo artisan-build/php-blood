@@ -1,0 +1,126 @@
+namespace php_blood
+
+priv fn start_preg_callback(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, count: u64, autoload: bool, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let op = w[5]
+    if count < 3 || count > 6 {
+        let expected = if count < 3 { "at least 3" } else { "at most 6" }
+        out.fatal = "ArgumentCountError: $op() expects $expected arguments, $count given"
+        return pc
+    }
+    let labels = ["pattern", "callback", "subject", "limit", "count", "flags"]
+    for i in 0..count {
+        let label = labels[i]
+        let parameter = "#${i+1} ($$$label)"
+        if h.tables[id].entries[i].cell == 0 {
+            if i >= 3 { continue }
+            out.fatal = "ArgumentCountError: $op(): Argument $parameter not passed"
+            return pc
+        }
+        if i == 4 { continue }
+        let raw = detail(h, id, i)
+        if i == 1 {
+            warn_relative_callback(h, code, raw, mut out)
+            if !callable_value(h, code, raw) {
+                if autoload {
+                    if load_array_callback(mut h, code, pc, id, raw, mut out) is .Some(next) { return next }
+                }
+                out.fatal = "TypeError: $op(): Argument $parameter must be a valid callback, ${loader_reason(h, code, raw)}"
+                return pc
+            }
+            continue
+        }
+        if i < 3 && (raw is .Array(_) || (raw is .Object(obj) && inherits(h.tables[obj], "Stringable"))) { out.unsupported = true; return pc }
+        let hint = if i < 3 { "string" } else { "int" }
+        let expected = if i < 3 { "array|string" } else { "int" }
+        let value = if raw == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: $op(): Passing null to parameter $parameter of type $expected is deprecated")
+            if i < 3 { Value.Binary([]) } else { Value.Int(0) }
+        } else { declared_value(mut h, raw, hint, h.strict, mut out) }
+        if value == Value.Undefined {
+            out.fatal = "TypeError: $op(): Argument $parameter must be of type $expected, ${given_type(h, raw)} given"
+            return pc
+        }
+        if value != raw { set_detail(mut h, id, i, move value) }
+    }
+    let callback = detail(h, id, 1)
+    write_slot(mut h, w[3], move callback, mut out)
+    write_slot(mut h, w[4], .Null, mut out)
+    pc+1
+}
+
+// The ordinary callback frame can suspend, throw or run another pattern. Keep
+// only PHP values across calls: match arrays, literal gaps, results and size.
+priv fn preg_callback_row(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 needs { Regex } {
+    let w = code[pc].words
+    let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
+    let n = h.tables[id].entries.len()
+    let counter = if n > 4 { h.tables[id].entries[4].cell } else { 0 }
+    if h.cells[h.vars[variable(w[2])]].value == Value.Null {
+        let limit = if n > 3 && h.tables[id].entries[3].cell != 0 { detail(h, id, 3) } else { Value.Int(-1) }
+        let flags = if n > 5 { detail(h, id, 5) } else { Value.Int(0) }
+        let inputs: Vec<Value> = [detail(h, id, 0), detail(h, id, 2), move limit, move flags]
+        let count: i64 = 0
+        let first = out.notices.len()
+        let state = preg_search(mut h, w[7], inputs, "", mut count, mut out)
+        if out.notices.len() > first {
+            let original: Vec<Value> = []
+            for i in 0..n { original.push(detail(h, id, i)) }
+            notice_origin(mut out, first, w[7], original)
+        }
+        if !(state is .Array(_)) {
+            if counter != 0 { store_cell(mut h, counter, .Int(0), mut out) }
+            write_slot(mut h, w[6], .Null, mut out)
+            return code[pc].target
+        }
+        write_slot(mut h, w[2], move state, mut out)
+        if out.unsupported { return pc }
+    }
+    let .Array(state) = h.cells[h.vars[variable(w[2])]].value else { assert false; return pc }
+    let .Array(matches) = detail(h, state, 0) else { assert false; return pc }
+    let .Array(pieces) = detail(h, state, 2) else { assert false; return pc }
+    let index = h.tables[pieces].entries.len()
+    if index == h.tables[matches].entries.len() {
+        let .Array(literals) = detail(h, state, 1) else { assert false; return pc }
+        let result: Vec<u8> = []
+        for i in 0..index+1 {
+            let .Binary(gap) = detail(h, literals, i) else { assert false; return pc }
+            for b in gap { result.push(b) }
+            if i < index && detail(h, pieces, i) is .Binary(bytes) { for b in bytes { result.push(b) } }
+            if result.len() > 1048576 { out.unsupported = true; return pc }
+        }
+        if counter != 0 { store_cell(mut h, counter, .Int(index.to_i64()), mut out) }
+        write_slot(mut h, w[6], .Binary(move result), mut out)
+        return code[pc].target
+    }
+    let value = detail(h, matches, index)
+    let row = trace_inputs(mut h, [move value])
+    write_slot(mut h, w[4], .Array(row), mut out)
+    let binding = resolve_callable(h, code, detail(h, id, 1), mut out)
+    callback_warnings(h, code, binding, row, mut out)
+    pc+1
+}
+
+// PHP counts the match whose callback threw, but exposes the old count inside it.
+priv fn interrupted_preg_callback(mut h: Heap, w: Vec<str>, mut out: Output) {
+    let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return }
+    if h.tables[id].entries.len() <= 4 { return }
+    let counter = h.tables[id].entries[4].cell
+    if counter == 0 { return }
+    let .Array(state) = h.cells[h.vars[variable(w[2])]].value else { assert false; return }
+    let .Array(pieces) = detail(h, state, 2) else { assert false; return }
+    let count = h.tables[pieces].entries.len()+1
+    store_cell(mut h, counter, .Int(count.to_i64()), mut out)
+}
+
+priv fn preg_callback_result(mut h: Heap, w: Vec<str>, mut out: Output) {
+    let .Array(state) = h.cells[h.vars[variable(w[1])]].value else { assert false; return }
+    let .Array(pieces) = detail(h, state, 2) else { assert false; return }
+    let .Int(size) = detail(h, state, 3) else { assert false; return }
+    let .Binary(bytes) = h.cells[h.vars[variable(w[2])]].value else { out.unsupported = true; return }
+    let total = size+bytes.len().to_i64()
+    if total > 1048576 { out.unsupported = true; return }
+    let c = create(mut h, .Binary(bytes.clone()))
+    append_dense(mut h, pieces, c)
+    set_detail(mut h, state, 3, .Int(total))
+}

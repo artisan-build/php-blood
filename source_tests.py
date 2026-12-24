@@ -579,7 +579,7 @@ closures/closure_write_prop temporary_cleaning/temporary_cleaning_012
 closures/closure_const_expr/default_args
 closures/closure_compare
 closures/closure_024 closures/closure_028 closures/closure_029 closures/closure_036
-closures/closure_037 closures/closure_045 closures/closure_049 closures/closure_050
+closures/closure_037 closures/closure_045 closures/closure_047 closures/closure_048 closures/closure_049 closures/closure_050
 closures/closure_051 closures/closure_052 closures/closure_053 closures/closure_054
 closures/closure_055 closures/closure_056 closures/closure_bindTo_preserves_used_variables
 closures/closure_bug66622 closures/closure_call_bind closures/closure_extra_args
@@ -1391,11 +1391,23 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
                    bug42737 bug80866 errors02 bug20528 bug42945 bug76127 bug37800 bug53823 bug66121
                    bug70232 bug79363 pcre_count preg_replace preg_replace_basic preg_replace_edit_basic
                    preg_replace_error2 preg_filter preg_replace_variation1 bug41148
-                   grep preg_grep_basic bug44191 bug75089'''.split():
+                   grep preg_grep_basic bug44191 bug75089 preg_replace_callback_basic
+                   marks preg_replace_callback bug21758'''.split():
         path = pcre / (case+'.phpt')
         parts = read_fixture(path)
         if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
             raise SystemExit(f'failed {path}')
+    compare_source('PCRE counts the throwing callback after unwinding its frame', br'''<?php
+        $n = 9;
+        try {
+            preg_replace_callback('/./', function($m) use (&$n) {
+                var_dump($n);
+                if ($m[0] === 'b') throw new Exception('stop');
+                return preg_replace_callback('/a/', fn($x) => 'b', $m[0]);
+            }, 'abc', -1, $n);
+        } catch (Throwable $e) { var_dump($n); echo $e->getTraceAsString(); }
+        var_dump(preg_replace_callback('/./', 'count', 'aba', count: $n), $n);
+    ''')
     compare_source('PCRE grep stops on malformed UTF-8 and preserves references in the prefix', br'''<?php
         $n = 12;
         $a = preg_grep('/./u', ['first'=>&$n, 8=>1, "\xff", 2]);
