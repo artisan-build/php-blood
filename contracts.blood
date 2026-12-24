@@ -120,11 +120,12 @@ priv fn member_subtype(code: Vec<Instruction>, child: str, parent: str) -> bool 
     for base in bases(code, child, []) {
         if code[base].words[3] == "trait" { continue }
         if parent == "object" || std.text.eq_ignore_ascii_case(code[base].words[1], parent) { return true }
-        if parent == "iterable" || collection_interface(parent) {
+        if parent == "iterable" || collection_interface(parent) || std.text.eq_ignore_ascii_case(parent, "Throwable") || std.text.eq_ignore_ascii_case(parent, "Stringable") {
             for i in class_members(code, base, code[base].target) {
                 if code[i].words[0] != "implements" { continue }
                 let name = code[i].words[2]
                 if std.text.eq_ignore_ascii_case(name, parent) { return true }
+                if std.text.eq_ignore_ascii_case(name, "Throwable") && std.text.eq_ignore_ascii_case(parent, "Stringable") { return true }
                 if (parent == "iterable" || parent == "Traversable") && (iterator_interface(name) || std.text.eq_ignore_ascii_case(name, "Traversable")) { return true }
             }
         }
@@ -666,7 +667,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                 out.fatal = "Fatal error: DateTimeInterface can't be implemented by user classes"
                 return
             }
-            if kind == "enum" && key == "throwable" { out.fatal = "Fatal error: Enum $owner cannot implement interface Throwable"; return }
+            if key == "throwable" && (derives(code, owner, "Exception") || derives(code, owner, "Error")) { continue }
             if interfaces.contains(key) {
                 let label = if kind == "enum" { "Enum" } else if kind == "interface" { "Interface" } else { "Class" }
                 let declared = class_at(code, key)
@@ -676,7 +677,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
             }
             interfaces.push(move key)
         }
-        if w[0] == "implements" && std.text.eq_ignore_ascii_case(w[2], "Stringable") { continue }
+        if w[0] == "implements" && (std.text.eq_ignore_ascii_case(dependency, "Stringable") || std.text.eq_ignore_ascii_case(dependency, "Throwable")) { continue }
         if w[0] == "implements" && (std.text.eq_ignore_ascii_case(w[2], "UnitEnum") || std.text.eq_ignore_ascii_case(w[2], "BackedEnum")) {
             let builtin = if std.text.eq_ignore_ascii_case(w[2], "UnitEnum") { "UnitEnum" } else { "BackedEnum" }
             if kind == "interface" { continue }
@@ -905,6 +906,12 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                 }
             }
             if kind == "interface" { continue }
+            if w[0] == "implements" && std.text.eq_ignore_ascii_case(w[2], "Throwable") &&
+                !derives(code, owner, "Exception") && !derives(code, owner, "Error") {
+                out.fatal = if kind == "enum" { "Fatal error: Enum $owner cannot implement interface Throwable" }
+                    else { "Fatal error: Class $owner cannot implement interface Throwable, extend Exception or Error instead" }
+                return
+            }
             if w[0] == "implements" && collection_interface(w[2]) {
                 if !native_iterator.is_empty() && std.text.eq_ignore_ascii_case(w[2], "Iterator") { continue }
                 iterator = iterator || std.text.eq_ignore_ascii_case(w[2], "Iterator")

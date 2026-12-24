@@ -119,6 +119,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+bug54547 zend_signed_multiply-64bit zend_signed_multiply-64bit-2 gh19679
 self_instanceof_outside_class self_method_or_prop_outside_class indirect_property_access bind_static_exception
 strlen frameless_jmp_001 frameless_jmp_002 static_method_non_existing_class static_global_scope
 strcasecmp_basic strncmp_basic strncasecmp_basic strlen_deprecation_to_exception
@@ -2342,7 +2343,7 @@ for ($i = 0; $i < 2; ++$i) {
         print_r($a); var_dump($a);''')
     invalid = [f'function f({hint} $x) {{}}' for hint in (
         'int|INT', 'false|true', '(B&A)|(A&B)', 'A|(A&B)', 'mixed|int', 'iterable&Iterator', '?int|float', '?A&B')]
-    for suffix in [*invalid, '$a = [', 'echo "first\r\n\\u{110000!}";', 'echo "first\n\\u{110000}";']:
+    for suffix in [*invalid, 'function f() {} function F() {}', '$a = [', 'echo "first\r\n\\u{110000!}";', 'echo "first\n\\u{110000}";']:
         source = f'<?php $a = [1]; var_dump($a);\n{suffix}'.encode()
         reference = run([PHP, *FLAGS, '-d', 'display_errors=stderr'], source)
         actual = run(['./php_blood', '--php'], source)
@@ -2350,8 +2351,7 @@ for ($i = 0; $i < 2; ++$i) {
             raise SystemExit(f'{suffix} must fail before execution: {reference!r} vs {actual!r}')
     for suffix in [b'unsupported();', b"$a = 'unterminated",
                    b'function g() { yield from ; }',
-                   b'if (false) { unknown(); }', b'if (true) { function f($x) {} } else { function f(&$x) {} } $v=3; f($v);',
-                   b'function f() {} function F() {}']:
+                   b'if (false) { unknown(); }', b'if (true) { function f($x) {} } else { function f(&$x) {} } $v=3; f($v);']:
         source = b'<?php $a = [1]; var_dump($a);\n' + suffix
         status, output, error = run(['./php_blood', '--php'], source)
         if (status, output, error) != (2, b'', b'Unsupported PHP syntax on line 2\n'):
