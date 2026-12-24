@@ -706,8 +706,18 @@ if __name__ == '__main__':
                  'localtime_variation4', 'localtime_variation5', 'gh14383', 'gh7758',
                  'date_timestamp_get', 'timestamp-in-dst', 'bug70245', 'bug74652',
                  'gh11281', 'DateTimeZone_serialize_errors', 'DateTimeZone_construct_error', '012', 'bug52290',
-                 'bug77243-001', 'date_get_last_errors_basic']:
+                 'bug77243-001', 'date_get_last_errors_basic', 'date_create_from_format_basic2',
+                 'bug76770', 'bug68078', 'bug54316', 'bug79580', 'bug45554']:
         compare_source('date '+case, *fixture_parts(date_tests / (case+'.phpt')))
+    compare_source('formatted dates reset fields, replace timestamp parts and preserve diagnostic positions', b'''<?php
+foreach ([['!Y-m-d', '2024/02/03'], ['!Y-m-d+', '2023-02-29abc'], ['U H', '3661 02'],
+          ['U.u', '-1.9'], ['!Y z', '2024 060'], ['!z Y', '060 2024']] as [$f, $s]) {
+    $d = DateTimeImmutable::createFromFormat(datetime: $s, format: $f);
+    var_dump($d, date_get_last_errors());
+}
+var_dump(date_create_immutable_from_format('!H:i', '01:02', new DateTimeZone('EDT')));
+try { DateTime::createFromFormat('Y', []); } catch (TypeError $e) { echo $e->getMessage(); }
+''')
     compare_source('date warnings count collisions and survive unrelated operations', b'''<?php
 $d = new DateTime('2023-02-29 24:00:00 gmt+5');
 $errors = DateTimeImmutable::getLastErrors();
