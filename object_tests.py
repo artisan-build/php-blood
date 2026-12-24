@@ -112,6 +112,19 @@ def dispatch():
         class C{public int $x=2;public $y;}
         $r=new ReflectionClass(C::class);$p=$r->getProperty('x');$o=$r->newLazyProxy(fn()=>new C);
         var_dump($p->isInitialized($o),$p->isInitialized($o),$p->getValue($o),$p->isLazy($o));''')
+    compare_source('a reflected write can finish on the proxy after conversion starts the factory', b'''<?php
+        class C{public string $x='first';public $y='second';}
+        class V{function __construct(public $o){}function __toString(){return $this->o->y;}}
+        $r=new ReflectionClass(C::class);$p=$r->getProperty('x');$o=$r->newLazyProxy(fn()=>new C);
+        $p->setRawValueWithoutLazyInitialization($o,new V($o));$real=$r->initializeLazyObject($o);
+        var_dump($o->x,$real->x,$p->getValue($o),$p->getRawValue($o));
+        $o->x='third';var_dump($o->x,$real->x);''')
+    compare_source('isLazy follows a proxy when its real instance becomes lazy again', b'''<?php
+        class C{public int $x;}
+        $r=new ReflectionClass(C::class);$real=new C;$o=$r->newLazyProxy(fn()=>$real);
+        $r->initializeLazyObject($o);$p=$r->getProperty('x');var_dump($p->isLazy($o));
+        $r->resetAsLazyProxy($real,fn()=>new C);var_dump($p->isLazy($o));
+        $r->initializeLazyObject($real);var_dump($p->isLazy($o));''')
     compare_source('a failed ghost rolls back its properties but keeps captured state', b'''<?php
         class C{public int $x=4;}
         $r=new ReflectionClass(C::class);$n=0;

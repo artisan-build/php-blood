@@ -59,6 +59,19 @@ priv fn real_instance(h: Heap, id: u64) -> u64 {
     current
 }
 
+// A write already in progress when the factory returns can finish on the
+// wrapper. Only undefined slots forward to the next object in the chain.
+priv fn property_instance(h: Heap, id: u64, name: str) -> u64 {
+    let current = id
+    while h.tables[current].proxy && h.cells[h.tables[current].reflected_object].value is .Object(real) {
+        for i in 0..h.tables[current].fields.len() {
+            if h.tables[current].fields[i].name == name && h.cells[h.tables[current].entries[i].cell].value != Value.Undefined { return current }
+        }
+        current = real
+    }
+    current
+}
+
 priv fn lazy_method(method: str) -> str {
     match method {
         "newlazyghost" => "newLazyGhost", "newlazyproxy" => "newLazyProxy",
