@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+bug68797
 get_defined_vars
 constants/bug45910 constants/bug45910_2
 new_args_without_ctor
@@ -123,7 +124,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 ZEND_CASES = '''
 bug68887
 enum/cases-refcount enum/unserialize-refcount weakrefs/weakrefs_001
-float_prec_001
+float_prec_001 string_to_number_comparison zend_strtod
 get_defined_functions_basic
 string_offset_as_object string_offset_errors
 frameless_jmp_004 no_class_const_propagation_in_closures use_no_eval_conflict
@@ -1800,6 +1801,8 @@ for ($i = 0; $i < 2; ++$i) {
             var_dump(parse_url($u),parse_url($u, PHP_URL_PORT));
         }''')
     for case in ['url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
+                 'general_functions/008', 'math/constants', 'math/acos_variation', 'math/asin_variation',
+                 'math/atan_variation', 'math/log10_variation', 'serialize/004', 'serialize/bug23298', 'serialize/bug24063',
                  'general_functions/get_resource_type_basic', 'general_functions/intval_binary_prefix',
                  'strings/bug62462', 'strings/bin2hex_001',
                  'strings/gh11982', 'strings/bug65947',

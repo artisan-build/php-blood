@@ -55,9 +55,9 @@ priv fn json_string(mut state: JsonWriter, bytes: Vec<u8>, key: bool) {
     state.text.push_bytes(text.into_vec())
 }
 
-priv fn json_float(mut state: JsonWriter, x: f64) {
+priv fn json_float(mut state: JsonWriter, x: f64, precision: i64) {
     if !x.is_finite() { state.error = 7; state.text.push_byte('0'); return }
-    let number = float_text(x, true).replace("E", "e")
+    let number = precision_text(x, precision).replace("E", "e")
     state.text.push_str(number)
     if (state.flags & 1024) != 0 && !number.contains(".") { state.text.push_str(".0") }
 }
@@ -74,13 +74,13 @@ priv fn json_item(h: Heap, value: Value, plain: bool, mut state: JsonWriter, mut
         .Null => { state.text.push_str("null"); return },
         .Bool(b) => { state.text.push_str(if b { "true" } else { "false" }); return },
         .Int(n) => { state.text.push_i64(n); return },
-        .Double(bits) => { json_float(mut state, std.f64.from_bits(bits)); return },
+        .Double(bits) => { json_float(mut state, std.f64.from_bits(bits), h.serialize_precision); return },
         .Binary(bytes) => {
             if (flags & 32) != 0 {
                 let number = numeric(bytes)
                 if number.full {
                     if number.value is .Int(n) { state.text.push_i64(n); return }
-                    if number.decimal.is_finite() { json_float(mut state, number.decimal); return }
+                    if number.decimal.is_finite() { json_float(mut state, number.decimal, h.serialize_precision); return }
                 }
             }
             json_string(mut state, bytes, false)

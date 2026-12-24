@@ -61,6 +61,8 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
     let reporting = name == "error_reporting"
     let fatal = name == "fatal_error_backtraces"
     let setting = match name {
+        "precision" => h.precision_setting,
+        "serialize_precision" => h.serialize_setting,
         "fiber.stack_size" => h.fiber_stack_setting,
         "arg_separator.output" => h.output_separator,
         "error_reporting" => out.reporting_setting,
@@ -78,7 +80,17 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
         let .Binary(b) = convert(mut h, args[1], "string", mut out) else { assert false; return .Null }
         b.clone()
     } else { setting.initial.clone() }
-    if name == "arg_separator.output" {
+    if name == "precision" || name == "serialize_precision" {
+        let digits = ini_decimal(bytes)
+        if digits < -1 { return .Bool(false) }
+        if name == "precision" {
+            h.precision = digits
+            h.precision_setting.current = move bytes
+        } else {
+            h.serialize_precision = digits
+            h.serialize_setting.current = move bytes
+        }
+    } else if name == "arg_separator.output" {
         if bytes.is_empty() { return .Bool(false) }
         h.output_separator.current = move bytes
     } else if name == "fiber.stack_size" {

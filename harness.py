@@ -117,6 +117,10 @@ def parse_fixture(data):
                 directives.add(name)
                 if name == b'zend.assertions' and value in (b'0', b'-1'):
                     options[name] = int(value)
+                elif name in (b'precision', b'serialize_precision') and value != fixture_defaults()[name]:
+                    if not re.fullmatch(rb'-1|0|[1-9][0-9]{0,3}', value) or int(value) > 1075:
+                        return None
+                    options[name] = int(value)
                 elif name == b'arg_separator.input' and re.fullmatch(rb'"[&;/]{1,16}"', value):
                     options[name] = value[1:-1].decode('ascii')
                 elif name == b'error_reporting':
