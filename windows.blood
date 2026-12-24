@@ -18,7 +18,7 @@ priv fn class_probe(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
-    if preg_builtin(op) || op == "preg_split" || op == "preg_last_error" || op == "preg_last_error_msg" { return true }
+    if preg_call(op) || op == "preg_last_error" || op == "preg_last_error_msg" { return true }
     if op == "getenv" || op == "putenv" { return true }
     if inventory_builtin(op) { return true }
     if op == "getopt" || op == "parse_str" || op == "http_build_query" || op == "parse_url" { return true }
@@ -41,6 +41,7 @@ priv fn window_builtin(op: str) -> bool {
 
 priv fn window_required(op: str) -> u64 {
     if preg_builtin(op) || op == "preg_split" { return 2 }
+    if preg_replace_op(op) { return 3 }
     if op == "preg_last_error" || op == "preg_last_error_msg" { return 0 }
     if op == "getenv" { return 0 }
     if op == "putenv" { return 1 }
@@ -83,6 +84,7 @@ priv fn window_required(op: str) -> u64 {
 priv fn window_labels(op: str) -> Vec<str> {
     if preg_builtin(op) { return ["pattern", "subject", "matches", "flags", "offset"] }
     if op == "preg_split" { return ["pattern", "subject", "limit", "flags"] }
+    if preg_replace_op(op) { return ["pattern", "replacement", "subject", "limit", "count"] }
     if op == "preg_last_error" || op == "preg_last_error_msg" { return [] }
     if op == "getenv" { return ["name", "local_only"] }
     if op == "putenv" { return ["assignment"] }
@@ -234,7 +236,7 @@ priv struct WindowCall { op: str, dst: str, inputs: Vec<Value>, pending: u64, tr
 priv fn window_header(op: str) -> Vec<str> {
     let header: Vec<str> = ["function", op.clone(), "copy", ""]
     for label in window_labels(op) {
-        header.push(if op == "headers_sent" || label == "rest_index" || label == "matches" || (op == "parse_str" && label == "result") || (replacement_call(op) && label == "count") { "&$$$label" } else { "$$$label" })
+        header.push(if op == "headers_sent" || label == "rest_index" || label == "matches" || (op == "parse_str" && label == "result") || ((replacement_call(op) || preg_replace_op(op)) && label == "count") { "&$$$label" } else { "$$$label" })
         header.push(if label == "values" && variadic_window(op) { "..." } else { "" })
         header.push("")
     }
@@ -379,9 +381,10 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
             let option = if call.inputs.len() == 2 { result.clone() } else { Value.Undefined }
             return debug_value(mut h, code, pc, call.inputs[0], call.dst, option, mut out)
         }
-        if preg_builtin(call.op) || call.op == "preg_split" {
-            if preg_builtin(call.op) && w[w.len()-1].starts_with("...") { out.unsupported = true; return pc+1 }
-            let dest = if preg_builtin(call.op) && call.inputs.len() > 2 { w[w.len()-call.inputs.len()+2].clone() } else { "" }
+        if preg_call(call.op) {
+            if call.op != "preg_split" && w[w.len()-1].starts_with("...") { out.unsupported = true; return pc+1 }
+            let index: u64 = if preg_builtin(call.op) { 2 } else { 4 }
+            let dest = if call.inputs.len() > index { w[w.len()-call.inputs.len()+index].clone() } else { "" }
             let first = out.notices.len()
             result = preg_match(mut h, call.op, call.inputs, dest, mut out)
             notice_origin(mut out, first, call.op, call.inputs)
@@ -552,6 +555,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         if label == "callback" && autoload_builtin(op) { continue }
         if args[i] == Value.Undefined {
             if (preg_builtin(op) || op == "preg_split") && i >= 2 { args[i] = .Int(0); continue }
+            if preg_replace_op(op) && i >= 3 { args[i] = .Int(-1); continue }
             if op == "getenv" && i == 0 { args[i] = .Null; continue }
             if op == "getopt" && i > 0 { continue }
             if (op == "str_getcsv" || op == "fgetcsv") && i > 0 { continue }
@@ -615,7 +619,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             out.fatal = "TypeError: $op(): Argument $parameter must be of type object|string, ${given_type(h, raw)} given"
             return .Null
         }
-        if replacement_call(op) {
+        if preg_replace_op(op) && i == 4 { continue }
+        if replacement_call(op) || (preg_replace_op(op) && i < 3) {
             if i == 3 || raw is .Array(_) || raw is .Binary(_) { continue }
             if !h.strict && raw is .Object(id) && inherits(h.tables[id], "Stringable") { pending = i; return .Null }
             if raw == Value.Null && !h.strict {
@@ -705,7 +710,12 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         args[i] = move value
     }
-    if preg_builtin(op) || op == "preg_split" { return .Null }
+    if preg_call(op) {
+        if preg_replace_op(op) && args[0] is .Binary(_) && args[1] is .Array(_) {
+            out.fatal = "TypeError: $op(): Argument #1 ($$pattern) must be of type array when argument #2 ($$replacement) is an array, string given"
+        }
+        return .Null
+    }
     if inventory_builtin(op) { return inventory_result(mut h, code, op, args, mut out) }
     if unary_string(op) { return internal_call(mut h, op, args[0], mut out) }
     if op == "strtr" { return translate_bytes(mut h, args, mut join, mut out) }
