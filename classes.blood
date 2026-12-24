@@ -471,7 +471,13 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
     if !spread.is_empty() { call.push("...$spread") }
     if call[0] == "callable" && call.len() < 4 { fail std.Malformed { at: line } }
     if call[0] == "error_api" && (call[1] == "trigger_error" || call[1] == "user_error") && call.len() == 5 {
-        emit(mut p, line, ["check_level", call[4].clone()])
+        // Either conversion or the E_USER_ERROR deprecation can transfer control to a handler.
+        let result = call[2].clone()
+        let fatal: Vec<str> = ["user_fatal", result.clone(), call[1].clone(), call[4].clone()]
+        emit(mut p, line, move call)
+        emit(mut p, line, ["check_level", move result])
+        emit(mut p, line, move fatal)
+        return
     }
     emit(mut p, line, move call)
 }

@@ -339,6 +339,18 @@ if __name__ == '__main__':
     diagnostics('user fatal bypasses catch', b'''<?php
         function f(){trigger_error('bad',E_USER_ERROR);}
         try{f();}catch(Throwable $e){echo 'wrong';}''', 255)
+    diagnostics('validate callbacks before storing them', b'''<?php
+        class C { private static function hidden() {} }
+        try {set_error_handler(['C','hidden']);} catch(TypeError $e){echo $e->getMessage();}
+        try {set_exception_handler(null,1);} catch(ArgumentCountError $e){echo $e->getMessage();}
+        var_dump(get_error_handler(),get_exception_handler());''')
+    diagnostics('validate message before fatal deprecation and preserve raw level', b'''<?php
+        try {trigger_error([],256);} catch(TypeError $e){echo $e->getMessage();}
+        user_error(5,"256");''', 255)
+    diagnostics('a throwing deprecation handler prevents the fatal', b'''<?php
+        set_error_handler(function($n,$s){throw new Exception($s);},"8192");
+        try {trigger_error("stop", "256");} catch(Exception $e){echo $e->getMessage();}
+        echo "alive";''')
     diagnostics('handler receives both deprecation and user fatal', b'''<?php
         set_error_handler(function($n,$s){var_dump($n,$s,get_error_handler());});
         trigger_error('handled',E_USER_ERROR);echo 'after';''')
