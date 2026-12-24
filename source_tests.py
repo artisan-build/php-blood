@@ -704,8 +704,19 @@ if __name__ == '__main__':
     date_tests = root.parents[1] / 'ext/date/tests'
     for case in ['gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
                  'localtime_variation4', 'localtime_variation5', 'gh14383', 'gh7758',
-                 'date_timestamp_get', 'timestamp-in-dst', 'bug70245', 'bug74652']:
+                 'date_timestamp_get', 'timestamp-in-dst', 'bug70245', 'bug74652',
+                 'gh11281', 'DateTimeZone_serialize_errors', 'DateTimeZone_construct_error']:
         compare_source('date '+case, *fixture_parts(date_tests / (case+'.phpt')))
+    compare_source('timezone seconds survive even when the p token prints Z', b'''<?php
+foreach (['+00:00:59', '-00:00:59', '+054530', 'UTC', 'Z'] as $s) {
+    $tz = new DateTimeZone(timezone: $s);
+    $d = new DateTimeImmutable(timezone: $tz, datetime: '1970-01-01');
+    var_dump($d->format('e P p Z U'), $tz->getOffset($d), $d->getTimezone() === $tz);
+    var_dump(unserialize(serialize($tz)), DateTimeZone::__set_state((array)$tz));
+    var_dump(date_create('2000-01-01T00:00:00+03:00', $tz));
+    try { var_dump($tz <=> new DateTimeZone('+00:00')); } catch (DateException $e) { echo $e; }
+}
+''')
     compare_source('date restoration skips aliases but restores ordinary properties', b'''<?php
 class Stamp extends DateTimeImmutable { public $x=3, $y=4; }
 $d = new Stamp('1999-12-31 23:59:59.123456-03:30');

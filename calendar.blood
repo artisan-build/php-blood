@@ -30,10 +30,11 @@ priv fn january(y: i64) -> i64 {
 
 priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     if op == "strtotime" || op == "date_create" || op == "date_create_immutable" {
-        if args.is_empty() || (op != "strtotime" && args.len() == 2 && args[1] != Value.Null) { out.unsupported = true; return .Null }
+        if args.is_empty() { out.unsupported = true; return .Null }
         let .Binary(input) = args[0] else { assert false; return .Null }
         if op == "strtotime" && input.is_empty() { return .Bool(false) }
-        let .Some(moment) = parse_instant(input) else { out.unsupported = true; return .Null }
+        let zone = if op == "strtotime" { DateZone.Utc } else if input_zone(h, args) is .Some(z) { z } else { out.unsupported = true; return .Null }
+        let .Some(moment) = parse_instant(input, zone) else { out.unsupported = true; return .Null }
         if op == "strtotime" { return .Int(moment.seconds) }
         return new_instant(mut h, if op == "date_create" { "DateTime" } else { "DateTimeImmutable" }, moment)
     }
@@ -125,7 +126,7 @@ priv fn civil_time(moment: Instant) -> CivilTime {
     let d = ordinal+1
     let m: i64 = 1
     while d > month_days(y, m) { d -= month_days(y, m); m += 1 }
-    CivilTime { days, time: (local+86400)%86400, year: y, month: m, day: d }
+    CivilTime { days, time: (local%86400+86400)%86400, year: y, month: m, day: d }
 }
 
 priv fn utc_fields(mut h: Heap, op: str, args: Vec<Value>, moment: Instant, mut out: Output) -> Value {
@@ -221,7 +222,8 @@ priv fn utc_fields(mut h: Heap, op: str, args: Vec<Value>, moment: Instant, mut 
             'u' => date_digits(moment.micros, 6), 'v' => date_digits(moment.micros/1000, 3),
             'e' => zone_name(moment.zone), 'I' => "0", 'Z' => "$offset",
             'O' => { text.push_str(compact); continue },
-            'P' | 'p' => { text.push_str(if c == 'p' && offset == 0 { "Z" } else { extended }); continue },
+            // PHP substitutes Z after formatting the offset to whole minutes.
+            'P' | 'p' => { text.push_str(if c == 'p' && extended == "+00:00" { "Z" } else { extended }); continue },
             'T' => match moment.zone { .Offset(_) => "GMT$compact", .Zulu => "Z", .Utc => if op == "gmdate" { "GMT" } else { "UTC" } },
             'c' => "${date_digits(y, 4)}-${date_digits(m, 2)}-${date_digits(d, 2)}T$clock$extended",
             'r' => "${name[..3]}, ${date_digits(d, 2)} ${month[..3]} ${date_digits(y, 4)} $clock $compact",
