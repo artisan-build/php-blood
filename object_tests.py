@@ -575,6 +575,11 @@ def setters():
 
 
 def readonly():
+    compare_source('unpacked and first-class clone apply updates after the hook', b'''<?php
+        class C {public int $n=1; function __clone(){$this->n++;}}
+        $x=new C; $copy=clone(...); $args=['withProperties'=>['n'=>'7'],'object'=>$x];
+        var_dump(clone(...$args), $copy(...$args), call_user_func_array($copy,$args), $x);
+        try {$copy($x,['n'=>[]]);} catch (Throwable $e) {echo $e;}''')
     compare_source('only positional clone omits the internal trace frame', b'''<?php
         class C {function __clone(){debug_print_backtrace();}}
         $x=new C; clone($x); clone(object:$x); clone($x,[]);

@@ -219,7 +219,7 @@ PHP
 
 The first two calls return `8` and `10` because `$a` and `$b` share the same object. The clone starts with its own copy of `3`, so its call returns `8`. Nested objects and active references can still be shared after a shallow clone.
 
-PHP 8.5's [`clone($obj, $updates)`](clone.blood) runs `__clone` before applying the updates in array order. A nonempty list lets each readonly property accept one more write, subject to setter visibility. In PHP 8.5.7 an untouched property keeps that allowance even after the call returns. An empty list does not grant it. Kin supports direct calls, including named arguments. First-class `clone(...)` and string callbacks support objects without a nonempty update list. `clone($obj)` omits the internal `clone` frame in the hook's trace. `clone(object: $obj)` keeps it. Cloning a lazy proxy initializes it and clones its real instance. The clone hook runs once on that new instance.
+PHP 8.5's [`clone($obj, $updates)`](clone.blood) runs `__clone` before applying the updates in array order. A nonempty list lets each readonly property accept one more write, subject to setter visibility. In PHP 8.5.7 an untouched property keeps that allowance even after the call returns. An empty list does not grant it. Direct calls, first-class `clone(...)` and string callbacks accept updates, including unpacked arguments. Array mapping still requires an empty or omitted update list. `clone($obj)` omits the internal `clone` frame in the hook's trace. `clone(object: $obj)` keeps it. Cloning a lazy proxy initializes it and clones its real instance. The clone hook runs once on that new instance.
 
 ## Where this stops
 

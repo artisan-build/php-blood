@@ -44,7 +44,13 @@ priv fn clone_callback(mut h: Heap, code: Vec<Instruction>, pc: u64, offset: u64
         } else { args.push(read_value(h, w[i], mut out)) }
     }
     if out.fatal.is_empty() && clone_input(h, args, mut out) is .Some(src) {
-        if args.len() == 2 && args[1] is .Array(updates) && live_count(h.tables[updates]) > 0 { out.unsupported = true; return pc }
+        if args.len() == 2 && args[1] is .Array(updates) && live_count(h.tables[updates]) > 0 {
+            let target = code[pc].target
+            if target == 0 { out.unsupported = true; return pc }
+            write_slot(mut h, code[target].words[2], args[0].clone(), mut out)
+            write_slot(mut h, code[target].words[3], args[1].clone(), mut out)
+            return target
+        }
         if dormant(h.tables[src]) { return start_lazy(mut h, code, pc, src, mut out) }
         let target = lookup_method(h, code, args[0], "__clone", "construct", mut out)
         if out.fatal.is_empty() {
@@ -62,6 +68,24 @@ priv fn clone_callback(mut h: Heap, code: Vec<Instruction>, pc: u64, offset: u64
     if array_callback(w[1]) { map_error(mut h, code, pc, "clone", row, mut out) }
     else { window_error(mut h, code, "clone", args, mut out) }
     pc+1
+}
+
+// A variable call can resolve to clone only at runtime. Keep the call last
+// for reference and discard analysis, and branch back to the ordinary clone
+// sequence when a callback supplies property updates that can run user code.
+priv fn emit_callback(mut p: Parser, line: u64, move call: Vec<str>) {
+    if call.len() < 6 && !call[call.len()-1].starts_with("...") {
+        emit(mut p, line, move call)
+        return
+    }
+    let skip = p.code.len()
+    jump(mut p, 0)
+    let src = temporary(mut p)
+    let updates = temporary(mut p)
+    compile_clone(mut p, line, ["clone", call[2].clone(), move src, move updates], true)
+    jump(mut p, p.code.len()+2)
+    patch_here(mut p, skip)
+    p.code.push(Instruction { words: move call, line, target: skip+1 })
 }
 
 // In clone($box)->item the parentheses group the operand. A comma or

@@ -915,6 +915,13 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
     let count: u64 = 0
     let unpacked = false
     let named = named_lookup(p, mut count, mut unpacked)
+    if op == "clone" && unpacked {
+        p.cursor -= 1
+        let callback = temporary(mut p)
+        emit(mut p, line, ["set", callback.clone(), "s${std.enc.hex_str(op)}"])
+        arguments(mut p, line, ["callable", "", dst.clone(), move callback])?
+        return
+    }
     let fields = if op == "sprintf" && !named && !unpacked { simple_fields(p, count) } else { [] }
     let direct = !named && (op == "array_key_exists" || op == "in_array" || !fields.is_empty())
     // The bare constant opcode describes a class declaration.
@@ -961,7 +968,15 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
                 continue
             } else if index-base == labels.len() { error = "Error: Unknown named parameter $$$label" }
             else if index < call.len() && !call[index].is_empty() { error = "Error: Named parameter $$$label overwrites previous argument" }
-        } else if labeled { fail std.Malformed { at: line } }
+        } else if labeled {
+            let at = row(p)
+            let message = if accept(mut p, "...") { "Cannot use argument unpacking after named arguments" }
+                else { "Cannot use positional argument after named argument" }
+            emit(mut p, at, ["declaration_error", move message])
+            let _ = expression(mut p)?
+            if !accept(mut p, ",") { expect(mut p, ")")?; break }
+            continue
+        }
         let output = ((array_edit(op) && op != "array_multisort" || op == "settype") && index == base) || (replacement_call(op) && index == base+3)
         let spread = (variadic_window(op) || op == "array_multisort" || (array_edit(op) && index > base)) && accept(mut p, "...")
         let reference = op == "array_multisort" && !bare_globals(p) && (peek(p).starts_with("$$") || static_access(p))
@@ -1036,7 +1051,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
         let args = temporary(mut p)
         emit(mut p, line, ["array", args.clone()])
         emit(mut p, line, ["callback_args", args.clone(), call[3].clone(), "callable", op.clone(), "", call[2].clone()])
-        emit(mut p, line, ["callable", op.clone(), dst.clone(), call[2].clone(), "...$args"])
+        emit_callback(mut p, line, ["callable", op.clone(), dst.clone(), call[2].clone(), "...$args"])
         return
     }
     if op == "var_export" && call.len() >= 3 && !call[2].is_empty() {
