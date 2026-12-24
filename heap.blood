@@ -94,7 +94,7 @@ priv struct Heap {
     token_cursor: Option<u64>,
     output_separator: IniSetting,
     assertions: i64,
-    json_error: i64,
+    json_error: i64, preg_error: i64,
     date_issues: Vec<DateIssue>,
     loaders: Vec<u64>,
     reference_ids: Vec<ReferenceId>,
@@ -133,7 +133,7 @@ priv fn fresh() -> Heap {
         fiber_stack_setting: ini_setting(""), short_tag_setting: ini_setting("1"), input_separators: ['&'], output_separator: ini_setting("&"),
         script_args: [], register_args: false, variables_order: "EGPCS", token_text: [], token_cursor: .None,
         cli_names: [], environment: [],
-        disable_functions: "", disabled: [], prepend_file: "",
+        disable_functions: "", disabled: [], prepend_file: "", preg_error: 0,
         internal_encoding: ini_setting(""),
         fatal_trace: 0, json_error: 0, date_issues: [], loaders: [], reference_ids: [], generators: [], fibers: [], aliases: [], deprecating: [], classes: [], vars: slots(), frames: [], cells: [Cell { owners: 0, revision: 0, value: .Undefined, reference: false, was_unset: false, constructing: false, sources: [], iterator_handle: 0 }], tables: [], handles: [], next_handle: 1, strict: false, pending: [], regions: [], raised: 0, callbacks: [], statics: [], constants: [], functions: [] }
 }
@@ -266,7 +266,11 @@ priv fn duplicate(mut h: Heap, id: u64) -> u64 {
 }
 
 priv fn position(t: Table, key: Value) -> u64 {
-    for i in 0..t.entries.len() {
+    // Zend searches the newest bucket first. A named capture can coexist
+    // with a PCRE mark under the same key, even though both still iterate.
+    let i = t.entries.len()
+    while i > 0 {
+        i -= 1
         if t.entries[i].cell != 0 && t.entries[i].key == key { return i }
     }
     t.entries.len()
