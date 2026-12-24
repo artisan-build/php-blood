@@ -154,7 +154,7 @@ priv fn lex(source: str, mut cursor: StringEnd, nesting: u64, mut errors: Vec<In
         let doc = if ch == 'b' || ch == 'B' { i } else { start }
         if doc == i && i < source.len() && (source.byte(i) == 39 || source.byte(i) == 34) { continue }
         if (ch == '<' || doc == i) && source[doc..].starts_with("<<<") {
-            let end = document_tokens(source, doc+3, line, nesting, mut tokens, mut errors)?
+            let end = document_tokens(source, start, line, nesting, mut tokens, mut errors)?
             if !errors.is_empty() { return [] }
             i = end.pos
             line = end.line
@@ -864,25 +864,60 @@ priv fn strict_declaration(mut p: Parser, leading: bool) fails { std.Malformed }
     expect(mut p, ";")?
 }
 
-priv fn compile_in(source: str, move directory: str, filename: str) -> Vec<Instruction> fails { std.Malformed } {
-    let code = compile_program(source, directory.clone(), filename, [])?
+priv struct SourceUnit { name: str, source: str }
+
+// A leading require_once shares the global symbol table, but both lexers
+// start at line one. Only accept an explicitly supplied, self-contained unit.
+priv fn leading_unit(mut p: Parser, tokens: Vec<Token>, unit: SourceUnit) fails { std.Malformed } {
+    let start: u64 = 0
+    while start+2 < tokens.len() && std.text.eq_ignore_ascii_case(tokens[start].text, "require_once") {
+        let path = tokens[start+1].text
+        if (path != "'${unit.name}'" && path != "\"${unit.name}\"") || tokens[start+2].text != ";" { fail std.Malformed { at: tokens[start].line } }
+        start += 3
+    }
+    if start == 0 { return }
+    let cursor = StringEnd { pos: 0, line: 1 }
+    let errors: Vec<Instruction> = []
+    let prelude: Vec<Instruction> = []
+    let body = lex(unit.source, mut cursor, 0, mut errors, mut prelude)?
+    if !errors.is_empty() || !prelude.is_empty() { fail std.Malformed { at: tokens[0].line } }
+    for token in body {
+        match std.text.ascii_lower_str(token.text) {
+            "namespace" | "use" | "declare" | "return" | "__file__" | "__dir__" | "goto" => fail std.Malformed { at: token.line },
+            _ => {},
+        }
+    }
+    p.tokens = move body
+    top_level(mut p)?
+    p.cursor = start
+}
+
+priv fn compile_in(source: str, move directory: str, filename: str, unit: Option<SourceUnit>) -> Vec<Instruction> fails { std.Malformed } {
+    let code = compile_program(source, directory.clone(), filename, unit, [])?
     for i in 0..code.len() {
         if code[i].words[0] != "use" { continue }
         let src = class_at(code, code[i].words[2])
         if src > i && src < code.len() && code[src].words[3] == "trait" && code[src-1].words[0] == "early_class" {
-            return compile_program(source, move directory, filename, move code)?
+            return compile_program(source, move directory, filename, unit, move code)?
         }
     }
     move code
 }
 
-priv fn compile_program(source: str, move directory: str, filename: str, move forward: Vec<Instruction>) -> Vec<Instruction> fails { std.Malformed } {
+priv fn compile_program(source: str, move directory: str, filename: str, unit: Option<SourceUnit>, move forward: Vec<Instruction>) -> Vec<Instruction> fails { std.Malformed } {
     let errors: Vec<Instruction> = []
     let prelude: Vec<Instruction> = []
     let cursor = StringEnd { pos: 0, line: 1 }
     let tokens = lex(source, mut cursor, 0, mut errors, mut prelude)?
     if !errors.is_empty() { return errors }
-    let p = Parser { probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: move tokens, cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
+    let p = Parser { probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
+    if unit is .Some(file) { leading_unit(mut p, tokens, file)? }
+    p.tokens = move tokens
+    top_level(mut p)?
+    finish_program(move p)?
+}
+
+priv fn top_level(mut p: Parser) fails { std.Malformed } {
     let bracketed = false
     let inside = false
     let plain = false
@@ -997,6 +1032,9 @@ priv fn compile_program(source: str, move directory: str, filename: str, move fo
         else { statement(mut p)? }
     }
     if inside { fail std.Malformed { at: row(p) } }
+}
+
+priv fn finish_program(move p: Parser) -> Vec<Instruction> fails { std.Malformed } {
     for ins in p.code {
         if ins.words[0] == "parse_error" { return [ins.clone()] }
     }
