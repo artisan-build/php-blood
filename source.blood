@@ -983,10 +983,37 @@ priv fn include_unit(mut p: Parser, units: Vec<SourceUnit>, move directive: str)
     }
     if index == units.len() { fail std.Malformed { at: line } }
     let unit = units[index]
-    p.included_bytes += unit.source.len()
-    if p.included_bytes > 1048576 { fail std.Malformed { at: line } }
     if wrapped { expect(mut p, ")")? }
     if peek(p) != ";" && peek(p) != ")" && peek(p) != "," && peek(p) != "]" { fail std.Malformed { at: line } }
+    let dir = if p.directory.is_empty() { "" } else { binary_text(literal(p.directory)) }
+    let file = if dir.is_empty() { unit.name.clone() } else if dir == "/" { "/${unit.name}" } else { "$dir/${unit.name}" }
+    compile_unit(mut p, unit, line, move file, move directive)?
+}
+
+// A literal can be parsed ahead of time, but its effects and declarations
+// belong to the eval site. Never interpret a computed string as source.
+priv fn eval_literal(mut p: Parser) -> str fails { std.Malformed } {
+    p.cursor += 1
+    expect(mut p, "(")?
+    let line = row(p)
+    let token = take_token(mut p)?
+    if !token.starts_with("'") && !token.starts_with("\"") { fail std.Malformed { at: line } }
+    let bytes = quoted_bytes(mut p.code, token, line)?
+    let text = std.text.from_utf8_slice(bytes)?
+    expect(mut p, ")")?
+    if text.is_empty() {
+        let result = temporary(mut p)
+        emit(mut p, line, ["set", result.clone(), "f"])
+        return result
+    }
+    let file = "${p.filename}($line) : eval()'d code"
+    let unit = SourceUnit { name: "", source: "<?php $text", short_tags: false }
+    compile_unit(mut p, unit, line, move file, "eval")?
+}
+
+priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str, move directive: str) -> str fails { std.Malformed } {
+    p.included_bytes += unit.source.len()
+    if p.included_bytes > 1048576 { fail std.Malformed { at: line } }
     let cursor = StringEnd { pos: 0, line: 1 }
     let errors: Vec<Instruction> = []
     let prelude: Vec<Instruction> = []
@@ -994,10 +1021,8 @@ priv fn include_unit(mut p: Parser, units: Vec<SourceUnit>, move directive: str)
     let body = lex(unit.source, mut cursor, 0, unit.short_tags, mut errors, mut prelude, mut docs)?
     if !errors.is_empty() || !prelude.is_empty() { fail std.Malformed { at: line } }
     for token in body {
-        if std.text.eq_ignore_ascii_case(token.text, "goto") { fail std.Malformed { at: token.line } }
+        if std.text.eq_ignore_ascii_case(token.text, "goto") || std.text.eq_ignore_ascii_case(token.text, "eval") { fail std.Malformed { at: token.line } }
     }
-    let dir = if p.directory.is_empty() { "" } else { binary_text(literal(p.directory)) }
-    let file = if dir.is_empty() { unit.name.clone() } else if dir == "/" { "/${unit.name}" } else { "$dir/${unit.name}" }
     let directory = p.directory.clone()
     if unit.name.contains("/") {
         let path = std.bytes.of_str(file)
@@ -1020,15 +1045,32 @@ priv fn include_unit(mut p: Parser, units: Vec<SourceUnit>, move directive: str)
     p.cursor = 0
     let result = temporary(mut p)
     let boundary = "@${p.temps}"
+    let eval = directive == "eval"
     emit(mut p, line, ["include_unit", file.clone(), "weak", move directive, result.clone()])
     let first = p.code.len()
     let loops = std.mem.take(mut p.loops)
-    top_level(mut p)?
+    top_level(mut p) catch {
+        std.Malformed { at } => {
+            if eval && delimiter_error(p) is .Some(error) { p.code.push(error.clone()) }
+            else { fail std.Malformed { at } }
+        },
+    }
     p.loops = move loops
     patch_here(mut p, first-1)
     let end: u64 = first
     for i in first..p.code.len() {
         let op = p.code[i].words[0].clone()
+        // A failed eval never enters its body or registers its declarations.
+        // An untaken branch must not report the failure at all.
+        if eval && (op == "parse_error" || op == "declaration_error" || op == "modifier_error") {
+            if op == "declaration_error" && omitted_operand(p.code, i) { continue }
+            let kind = if op == "parse_error" { "ParseError" } else { "Fatal error" }
+            let message = "$kind: ${p.code[i].words[1]}"
+            let at = p.code[i].line
+            p.code.truncate(first-1)
+            emit(mut p, at, ["eval_failure", file.clone(), move message])
+            break
+        }
         // Link calls statically, but publish the helper's functions together
         // only when execution reaches the include, before its first statement.
         if op == "function" {
@@ -1175,6 +1217,7 @@ priv fn top_level(mut p: Parser) fails { std.Malformed } {
                 }
                 let name = declaration_name(mut p, line, "const", local)
                 expect(mut p, "=")?
+                let base = p.temps
                 let value = if closure_start(p) {
                     let target = constant_closure(mut p)?
                     let dst = temporary(mut p)
@@ -1183,10 +1226,17 @@ priv fn top_level(mut p: Parser) fails { std.Malformed } {
                 } else {
                     let begin = p.code.len()
                     let result = expression(mut p)?
+                    // Folded literals leave the constant evaluator's line alone.
+                    // A runtime lookup moves it, even for later array keys.
+                    let diagnostic_line = line
                     let i = begin
                     while i < p.code.len() {
                         if p.code[i].words[0] == "lambda" { i = p.code[i].target; continue }
                         if p.code[i].words[0] == "spread" { p.code[i].words[0] = "constant_spread" }
+                        if p.code[i].words[0] == "lookup_const" && builtin_constant(p.code[i].words[2]) == Value.Undefined {
+                            diagnostic_line = p.code[i].line
+                        }
+                        if p.code[i].words[0] == "element" { p.code[i].line = diagnostic_line }
                         if p.code[i].words[0] == "fetch" { p.code[i].words[0] = "constant_fetch" }
                         if p.code[i].words[0] == "first" { constant_callable(mut p, begin, i, line) }
                         let op = p.code[i].words[0]
@@ -1208,7 +1258,7 @@ priv fn top_level(mut p: Parser) fails { std.Malformed } {
                 emit(mut p, line, ["declare_const", "", move name, move value, attrs.deprecated.clone(), attrs.since.clone()])
                 member_attributes(mut p.code, attrs.records, "", "64", "")
                 patch_here(mut p, site)
-                cleanup(mut p, 0, line)
+                cleanup(mut p, base, line)
                 if !accept(mut p, ",") { break }
                 if !attrs.records.is_empty() {
                     emit(mut p, line, ["declaration_error", "Cannot apply attributes to multiple constants at once"])

@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+heredoc_nowdoc/flexible-heredoc-nowdoc
 anon/bug77652
 use_const/shadow_core use_const/shadow_global use_function/shadow_core use_function/shadow_global
 lsb/lsb_014 lsb/lsb_023 traits/bug55424 traits/bug55355 traits/bug74922b
@@ -110,6 +111,8 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+constants/class_constant_to_reference_cached constants/class_constants_005 constants/class_constants_006 constants/class_constants_007
+type_declarations/typed_properties_052 type_declarations/typed_properties_084 method_static_var
 zend_ini/gh16892
 bug50174 bug55156
 anon/011 anon/anon_class_name
