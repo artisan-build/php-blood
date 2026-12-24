@@ -1412,9 +1412,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         else if op == "is_callable" { next = inspect_callable(mut h, code, pc, mut out) }
         else if op == "jump" { next = transfer(mut h, code, .Jump(ins.target), "", mut out) }
-        else if op == "destination" { enter_label(mut h, code, pc, out.suppression) }
+        else if op == "destination" { enter_label(mut h, code, pc, out.suppression.len()) }
         else if op == "switch" || op == "halt_offset" || op == "lex_warning" || op == "compile_warning" || op == "discard" || op == "nodiscard" || op == "deprecated" {}
-        else if op == "try" { push_region(mut h, code, pc, out.suppression) }
+        else if op == "try" { push_region(mut h, code, pc, out.suppression.len()) }
         else if op == "symbol" { symbol_op(mut h, ins.words, ins.target, mut out) }
         else if op == "get_object_vars" || op == "get_mangled_object_vars" || op == "export_fields" { next = object_vars(mut h, code, pc, mut out) }
         else if op == "write_export" { export_result(mut h, ins.words, mut out) }
@@ -1463,8 +1463,8 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let value = read_value(h, ins.words[1], mut out)
             if out.fatal.is_empty() { raise_value(mut h, move value, mut out) }
         }
-        else if op == "suppress" { out.suppression += 1 }
-        else if op == "restore" { out.suppression -= 1 }
+        else if op == "suppress" { out.suppression.push(out.reporting); out.reporting = out.reporting & 4437 }
+        else if op == "restore" && !out.suppression.is_empty() { restore_reporting(mut out, out.suppression.len()-1) }
         else if op == "check_level" {
             if read_value(h, ins.words[1], mut out) is .Binary(_) {
                 diagnose(mut out, "Deprecated: Passing E_USER_ERROR to trigger_error() is deprecated since 8.4, throw an exception or call exit with a string message instead")

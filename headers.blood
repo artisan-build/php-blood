@@ -1,7 +1,6 @@
 namespace php_blood
 
-// CLI discards the fields themselves, but keeps the signed C int status.
-priv fn response_int(value: i64) -> i64 {
+priv fn signed_int32(value: i64) -> i64 {
     let low = value & 4294967295
     if low >= 2147483648 { low-4294967296 } else { low }
 }
@@ -18,7 +17,7 @@ priv fn cli_header(op: str, args: Vec<Value>, mut out: Output) -> Value {
         }
         if out.status_line { diagnose(mut out, "Warning: http_response_code(): Calling http_response_code() after header('HTTP/...') has no effect") }
         let .Int(value) = args[0] else { assert false; return .Null }
-        out.response_code = response_int(value)
+        out.response_code = signed_int32(value)
         return if old == 0 { .Bool(true) } else { .Int(old) }
     }
     if out.sent_line != 0 {
@@ -47,10 +46,10 @@ priv fn cli_header(op: str, args: Vec<Value>, mut out: Output) -> Value {
     let name = std.text.ascii_lower_str(std.text.from_utf8_slice(bytes[0..colon]) ?? "")
     if name.starts_with("http/") {
         out.status_line = true
-        out.response_code = if space == end { 200 } else { response_int(based_integer(bytes[space+1..end].to_vec(), 10)) }
+        out.response_code = if space == end { 200 } else { signed_int32(based_integer(bytes[space+1..end].to_vec(), 10)) }
         return .Null
     }
-    let code = if args.len() == 3 && args[2] is .Int(n) { response_int(n) } else { 0 }
+    let code = if args.len() == 3 && args[2] is .Int(n) { signed_int32(n) } else { 0 }
     if code == 0 && colon != end {
         if name == "location" && old != 201 && (old < 300 || old >= 400) { code = 302 }
         if name == "www-authenticate" { code = 401 }

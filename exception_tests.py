@@ -7,6 +7,19 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('the live mask can outlast its INI value after suppression', b'''<?php
+        @error_reporting(0);var_dump(error_reporting(),ini_get('error_reporting'));
+        error_reporting(4294967298);var_dump(error_reporting(),ini_get('error_reporting'));
+        ini_restore('error_reporting');var_dump(error_reporting(),ini_get('error_reporting'));''')
+    diagnostics('a Fiber reads the INI mask at start and preserves its own live mask', b'''<?php
+        $f=new Fiber(function(){var_dump(error_reporting());error_reporting(2);
+            @Fiber::suspend();var_dump(error_reporting(),ini_get('error_reporting'));});
+        ini_set('error_reporting','010');@$f->start();var_dump(error_reporting(),ini_get('error_reporting'));
+        error_reporting(0);$f->resume();var_dump(error_reporting());''')
+    diagnostics('a suspended generator shares the live mask until an unfinished @ unwinds', b'''<?php
+        function f(){try{@(yield 1);}finally{var_dump(error_reporting());}}
+        $g=f();$g->current();var_dump(error_reporting());unset($g);var_dump(error_reporting());
+        $g=f();@$g->current();$g->next();var_dump(error_reporting());''')
     diagnostics('CLI redirects preserve 201, authentication overrides it and late status changes warn', b'''<?php
         $initial=http_response_code(201);header('Location: /a');$created=http_response_code();
         header('WWW-Authenticate: Basic');$auth=http_response_code();header('Location: /b');

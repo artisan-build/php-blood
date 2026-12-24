@@ -4,7 +4,7 @@ priv fn needs_cleanup(h: Heap, id: u64) -> bool {
     let fiber = h.tables[id].fiber
     if fiber != 0 && !h.fibers[fiber-1].regions.is_empty() { return true }
     let tag = h.tables[id].generator
-    h.tables[id].destructor != 0 || (tag != 0 && !h.generators[tag-1].regions.is_empty())
+    h.tables[id].destructor != 0 || (tag != 0 && (!h.generators[tag-1].regions.is_empty() || !h.generators[tag-1].suppression.is_empty()))
 }
 
 // Zend first drops singly owned objects from the global symbol table in
@@ -60,7 +60,11 @@ priv fn enter_destructor(mut h: Heap, code: Vec<Instruction>, caller: u64, base:
         h.generators[g].closing = true
         h.generators[g].prior = h.raised
         h.raised = 0
-        restore_generator(mut h, g, root, caller, out.line)
+        restore_generator(mut h, g, root, caller, mut out)
+        restore_reporting(mut out, h.generators[g].suppression_base)
+        if h.regions.is_empty() || h.regions[h.regions.len()-1].depth != h.frames.len() {
+            return transfer(mut h, code, .Returning(false), "", mut out)
+        }
         // Discard temporaries created inside the try before entering finally.
         let start = h.regions[h.regions.len()-1].start
         let first = variable(code[start].words[1])+1
