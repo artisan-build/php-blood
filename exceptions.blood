@@ -105,11 +105,11 @@ priv fn throwable_field(owner: str, name: str) -> Field {
     Field { name: name.clone(), owner: if name == "severity" { "ErrorException" } else { owner.clone() }, access, hint, setter: "", locked: false, hooks: no_hooks() }
 }
 
-priv fn exception_fields(mut h: Heap, id: u64, code: Vec<Instruction>, line: u64) {
+priv fn exception_fields(mut h: Heap, id: u64, code: Vec<Instruction>, line: u64, file: str) {
     let owner = if inherits(h.tables[id], "Exception") { "Exception" } else { "Error" }
     let trace = exception_frames(mut h, code)
     let names: Vec<str> = ["message", "string", "code", "file", "line", "trace", "previous", "severity"]
-    let defaults: Vec<Value> = [.Binary([]), .Binary([]), .Int(0), .Binary(std.bytes.of_str(h.filename)), .Int(line.to_i64()), .Array(trace), .Null, .Int(1)]
+    let defaults: Vec<Value> = [.Binary([]), .Binary([]), .Int(0), .Binary(std.bytes.of_str(file)), .Int(line.to_i64()), .Array(trace), .Null, .Int(1)]
     for i in 0..names.len() {
         if names[i] == "severity" && !inherits(h.tables[id], "ErrorException") { continue }
         add_field(mut h, id, throwable_field(owner, names[i]), defaults[i].clone())
