@@ -801,6 +801,7 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         release(mut h, result)
         return caller
     }
+    if frame.resume is .Header { finish_headers(mut h, mut out); release(mut h, result); return caller }
     if frame.resume is .Shutdown || frame.resume is .Uncaught { release(mut h, result); return caller }
     if frame.resume is .Autoload(_) {
         let .Autoload(call) = move frame.resume else { assert false; return caller }
@@ -1190,6 +1191,15 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
     let refs: Vec<u64> = []
     let arrays: Vec<u64> = []
     while !out.unsupported && out.fatal.is_empty() {
+        // var_dump finishes its arguments even if the header callback throws.
+        if out.sent_line == 0 && !(pc < code.len() && code[pc].words[0] == "dump" && code[pc].target > 1) &&
+            (if out.buffers.is_empty() { out.data.len() > 0 } else { out.buffers[0].parent.len() > 0 }) {
+            if out.header_root != 0 && out.sending is .None && h.raised == 0 {
+                pc = send_headers(mut h, code, pc, mut out)
+                continue
+            }
+            out.sent_line = if out.sending is .Some(saved) { saved.line } else { out.line }
+        }
         if h.raised != 0 {
             pc = unwind(mut h, code, mut out)
             continue
@@ -1200,7 +1210,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         let base = if h.frames.is_empty() { 0 } else { h.frames[h.frames.len()-1].pending_base }
         let shutdown = pc == code.len() && h.pending.is_empty()
-        if shutdown && out.shutdown_index < out.shutdown.len() {
+        if shutdown && !out.final_headers && out.shutdown_index < out.shutdown.len() {
             let target = out.shutdown[out.shutdown_index]
             out.shutdown_index += 1
             let cell = h.callbacks[target.first]
@@ -1209,7 +1219,12 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             pc = callback_frame(mut h, code, pc, cell, .Shutdown, move args, mut out)
             continue
         }
-        if shutdown && !shutdown_object(mut h) { break }
+        if shutdown && !shutdown_object(mut h) {
+            if out.sent_line != 0 || out.header_root == 0 { break }
+            out.final_headers = true
+            pc = send_headers(mut h, code, pc, mut out)
+            continue
+        }
         if h.pending.len() > base {
             if h.frames.len() >= 256 { return false }
             pc = enter_destructor(mut h, code, pc, base, shutdown, mut out)

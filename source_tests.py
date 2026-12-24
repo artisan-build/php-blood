@@ -877,7 +877,7 @@ if __name__ == '__main__':
                    array_shortcut_001 array_shortcut_002 array_shortcut_003 array_shortcut_005
                    bison1 bug18872 bug19943 bug21094 bug21600 bug21669 bug21820 bug21849 bug22510'''.split()
     basic = '''001 006 007 008 009 010 array_key_exists_null_deprecation array_null_offset_deprecation
-               ini_parse_quantity_basic ini_parse_quantity_warnings'''.split()
+               ini_parse_quantity_basic ini_parse_quantity_warnings header_register_callback header_register_callback_after_output'''.split()
     core = ['lang/' + case for case in language] + ['basic/' + case for case in basic]
     for case in core:
         path = root.parents[1] / 'tests' / (case + '.phpt')
@@ -1278,6 +1278,11 @@ for ($i = 0; $i < 2; ++$i) {
                  'SplObjectStorage/SplObjectStorage_seek']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
+    late = standard / 'general_functions/bug71891.phpt'
+    parts = read_fixture(late)
+    if not parts or check_fixture(late, parts) != 'pass':
+        raise SystemExit('Header callback registered shutdown work after shutdown finished')
+    print('PASS', late.name)
     cases = '''
         url/base64_encode_basic_002
         strings/htmlspecialchars strings/htmlspecialchars_basic

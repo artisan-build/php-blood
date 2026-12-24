@@ -378,6 +378,17 @@ test "a getter hands its temporary receiver to offsetSet" {
     }
 }
 
+test "a throwing header callback releases captured state and preserves the body" {
+    let code = compile_php("<?php $$o=new stdClass;header_register_callback(function() use ($$o){throw new Exception;});ob_start();echo 5;try{ob_end_flush();}catch(Exception){}")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "nested output buffers release captured bytes" {
     let code = compile_php("<?php ob_start();echo 'ab';ob_start();echo 'cd';ob_flush();echo 'e';ob_end_flush();echo strlen(ob_get_clean());")?
     provide { Allocator, LibMath, Entropy } {

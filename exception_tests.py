@@ -7,6 +7,17 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('CLI redirects preserve 201, authentication overrides it and late status changes warn', b'''<?php
+        $initial=http_response_code(201);header('Location: /a');$created=http_response_code();
+        header('WWW-Authenticate: Basic');$auth=http_response_code();header('Location: /b');
+        var_dump($initial,$created,$auth,http_response_code(),headers_list());
+        var_dump(http_response_code(500),headers_sent($same,$same),$same);''')
+    diagnostics('header callback writes reuse the chunk that caused the flush', b'''<?php
+        ob_start(null,2);header_register_callback(function(){echo 'H';});
+        echo 'body';ob_end_flush();var_dump(headers_sent($f,$l),$f,$l);''')
+    diagnostics('a throwing header callback preserves all dump arguments', b'''<?php
+        header_register_callback(function(){echo 'header';throw new Exception;});
+        try{var_dump(42,'body');}catch(Exception $e){echo $e;}''')
     diagnostics('INI quantities preserve raw values and use the last multiplier', b'''<?php
         foreach (['0b11K','-0o11','0x2m','09','1MB','2.5m','9223372036854775808','-9223372036854775808'] as $q) {
             var_dump(ini_parse_quantity($q));
