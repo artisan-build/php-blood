@@ -137,6 +137,16 @@ def dispatch():
         $r=new ReflectionClass(C::class);$o=$r->newLazyProxy(fn()=>new C);
         $o->x=3;$real=$r->initializeLazyObject($o);var_dump($real===$o,$real->x);
         $real->x=9;var_dump($o->x,$r->markLazyObjectAsInitialized($o)===$real);''')
+    compare_source('recursive walks initialize the proxy once and update its real array', b'''<?php
+        class C{public $x=[4,7];}
+        $r=new ReflectionClass(C::class);$p=$r->newLazyProxy(function(){echo 'init';return new C;});
+        array_walk_recursive($p,function(&$v,$k){$v+=$k+1;});
+        var_dump($r->initializeLazyObject($p)->x);''')
+    compare_source('an inherited magic method sees the proxy class while protected access names it', b'''<?php
+        class A{protected $x;function __set($k,$v){echo $this::class;}}
+        class B extends A{}$r=new ReflectionClass(B::class);$p=$r->newLazyProxy(fn()=>new A);
+        $r->initializeLazyObject($p);$p->y=2;
+        try{echo $p->x;}catch(Error $e){echo $e->getMessage();}''')
     compare_source('a class without stored fields never becomes lazy', b'''<?php
         class C{function __destruct(){echo "released";}}
         $r=new ReflectionClass(C::class);$o=$r->newLazyGhost(fn()=>print "initialized");
