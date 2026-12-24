@@ -1225,6 +1225,17 @@ test "fixed array clones keep their own cells across shrink and regrowth" {
     }
 }
 
+test "custom array views release restored storage on early loop exit" {
+    let code = compile_php("<?php class Items extends ArrayIterator {} $$a=new ArrayObject([5],0,Items::class); $$b=unserialize(serialize($$a)); foreach($$b as $$v){echo $$v;break;}")?
+    provide { Allocator, LibMath, Entropy, WallClock } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "an iterator owns its backing object across array exchange" {
     let code = compile_php("<?php $$a=new ArrayObject([1]); $$i=$$a->getIterator(); $$b=clone $$a; $$a->exchangeArray([4]); unset($$a); $$r=&$$i[0]; ++$$r; echo $$i->current();")?
     provide { Allocator, LibMath, Entropy, WallClock } {

@@ -191,7 +191,6 @@ priv fn decode_object(mut h: Heap, code: Vec<Instruction>, name: str, filter: Va
             return .Null
         }
     }
-    if spl_array(owner) { out.unsupported = true; return .Null }
     let result = instantiate(mut h, code, owner, mut out)
     if result is .Object(id) {
         constructed(mut h, code, id)
@@ -288,7 +287,7 @@ priv fn decode_tree(mut h: Heap, code: Vec<Instruction>, data: Vec<u8>, root: u6
                     }
                     // References still point at the instance, even when the
                     // serialized entries belong to a separate argument array.
-                    else if name == "SplObjectStorage" || implementation(code, name, "__unserialize") < code.len() || fixed_backed(h.tables[obj]) || inherits(h.tables[obj], "DateTimeInterface") || inherits(h.tables[obj], "DateTimeZone") {
+                    else if name == "SplObjectStorage" || implementation(code, name, "__unserialize") < code.len() || spl_backed(h.tables[obj]) || inherits(h.tables[obj], "DateTimeInterface") || inherits(h.tables[obj], "DateTimeZone") {
                         id = allocate(mut h)
                         payload = create(mut h, .Array(id))
                         receiver = .Some(obj)
@@ -474,6 +473,7 @@ priv fn restore_next(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, mov
         }
         let .Array(data) = args[0] else { assert false; return pc }
         if fixed_backed(h.tables[id]) { restore_fixed(mut h, id, data, mut out) }
+        else if array_backed(h.tables[id]) { restore_array(mut h, code, id, data, mut out) }
         else if name == "SplObjectStorage" { restore_storage(mut h, id, data, mut out) }
         else { restore_instant(mut h, id, data, mut out) }
         if out.unsupported { return pc }
@@ -481,7 +481,7 @@ priv fn restore_next(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, mov
             window_error(mut h, code, "unserialize", inputs, mut out)
             let receiver = h.tables[roots].entries[cursor].cell
             let list = trace_inputs(mut h, args)
-            let owner = if fixed_backed(h.tables[id]) { "SplFixedArray" } else if name == "SplObjectStorage" { name.clone() } else { calendar_owner(h.tables[id]) }
+            let owner = if spl_backed(h.tables[id]) { h.tables[id].fields[0].owner.clone() } else if name == "SplObjectStorage" { name.clone() } else { calendar_owner(h.tables[id]) }
             prepend_internal_frame(mut h, 0, "__unserialize", owner, receiver, list)
             return pc+1
         }
