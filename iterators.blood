@@ -53,7 +53,13 @@ priv fn consumer_loop(mut p: Parser, line: u64, move setup: Vec<str>) {
     let count = setup[0] == "iterator_count"
     let spread = setup[0] == "spread"
     let dst = setup[1].clone()
-    let root = setup[2].clone()
+    // The walk can replace an aggregate with its iterator. The builtin frame
+    // still owns the original argument and exposes it in backtraces.
+    let root = if spread { setup[2].clone() } else {
+        let walk = temporary(mut p)
+        emit(mut p, line, ["copy", walk.clone(), setup[2].clone()])
+        move walk
+    }
     let begin = p.code.len()
     let flag_slot = if setup.len() == 4 { setup[3].clone() } else { "" }
     emit(mut p, line, move setup)
@@ -72,6 +78,12 @@ priv fn consumer_loop(mut p: Parser, line: u64, move setup: Vec<str>) {
     jump(mut p, step)
     patch_here(mut p, step)
     patch_here(mut p, begin)
+}
+
+priv fn iterator_consumer(code: Vec<Instruction>, pc: u64) -> bool {
+    if pc < 2 || pc >= code.len() || code[pc].words[0] != "next" || code[pc].words.len() != 6 { return false }
+    let op = code[pc-2].words[0]
+    op == "iterator_count" || op == "iterator_to_array"
 }
 
 priv fn discard_keys(h: Heap, flag: str) -> bool {
@@ -238,7 +250,12 @@ priv fn resume_iteration(mut h: Heap, code: Vec<Instruction>, pc: u64, method: s
     let value = h.cells[result].value.clone()
     if method == "getIterator" {
         if !(value is .Object(other)) || other == id || !inherits(h.tables[other], "Traversable") {
+            // getIterator returned normally. Its consumer rejects the value.
+            out.line = code[pc].line
+            h.active_unit = if pc < h.unit_at.len() { h.unit_at[pc] } else { 0 }
+            out.file = source_file(h, code, pc)
             out.fatal = "Exception: Objects returned by ${h.tables[id].lineage[0]}::getIterator() must be traversable or implement interface Iterator"
+            if iterator_consumer(code, pc) { builtin_error(mut h, code, pc-2, code[pc-2].words[0], 2, mut out) }
             return pc
         }
         bind(mut h, .Var(root), result)

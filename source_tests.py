@@ -1058,6 +1058,10 @@ if __name__ == '__main__':
     language.extend(f'func_{name}.{i:03}' for name in ('get_args', 'num_args') for i in range(1, 5))
     language.extend(f'engine_assignExecutionOrder_{i:03}' for i in range(1, 10))
     language.extend(f'passByReference_{i:03}' for i in (*range(1, 11), 12))
+    language.extend(f'foreachLoop.{i:03}' for i in (1, 2, 3, 4, 5, 6, 9, 10, 11, 16, 17))
+    for group, count in [('Iterator', 2), ('IteratorAggregate', 4), ('Objects', 6)]:
+        language.extend(f'foreachLoop{group}.{i:03}' for i in range(1, count+1))
+    language.append('foreach_with_references_001')
     basic = '''001 006 007 008 009 010 array_key_exists_null_deprecation array_null_offset_deprecation
                ini_parse_quantity_basic ini_parse_quantity_warnings header_register_callback header_register_callback_after_output'''.split()
     core = ['lang/' + case for case in language] + ['basic/' + case for case in basic]
@@ -1541,7 +1545,14 @@ for ($i = 0; $i < 2; ++$i) {
     try { class_exists('Absent', 1); } catch (Exception $e) { echo $e->getMessage(); }
 }
 ''')
-    for case in ['SplFixedArray_change_size_during_iteration', 'SplFixedArray_offsetExists_less_than_zero',
+    compare_source('iterator consumers retain the aggregate in the trace after handoff', b'''<?php
+        function items() { yield 1; throw new Exception(); }
+        class Items implements IteratorAggregate {
+            function getIterator(): Traversable { return items(); }
+        }
+        try { iterator_to_array(new Items, false); }
+        catch (Throwable $e) { echo $e->getTraceAsString(); }''')
+    for case in ['spl_iterator_to_array_error', 'SplFixedArray_change_size_during_iteration', 'SplFixedArray_offsetExists_less_than_zero',
                  'SplFixedArray_setsize_grow', 'fixedarray_006', 'fixedarray_007', 'fixedarray_014']:
         path = spl / (case + '.phpt')
         parts = read_fixture(path)

@@ -89,7 +89,12 @@ priv fn foreach_write(mut p: Parser, line: u64, src: str, reference: bool) fails
 priv fn iterator_start(mut p: Parser, line: u64) -> u64 fails { std.Malformed } {
     let array = temporary(mut p)
     let base = p.temps
+    let begin = p.cursor
     let source = expression(mut p)?
+    // FE_RESET uses the iterable's last operand, before the loop targets.
+    let end = p.cursor-1
+    while end > begin && (p.tokens[end].text == ")" || p.tokens[end].text == "(" || p.tokens[end].text == "]" || p.tokens[end].text == ",") { end -= 1 }
+    let reset_line = p.tokens[end].line
     let detached = nullsafe_result(p.code, p.code.len(), source)
     let source_end = p.temps
     if !std.text.eq_ignore_ascii_case(peek(p), "as") { fail std.Malformed { at: row(p) } }
@@ -114,7 +119,7 @@ priv fn iterator_start(mut p: Parser, line: u64) -> u64 fails { std.Malformed } 
     let index = temporary(mut p)
     emit(mut p, line, ["set", index.clone(), "i0"])
     let start = p.code.len()
-    emit(mut p, line, [if by_ref { "next_ref" } else { "next" }, move array, move index, key.clone(), value.clone()])
+    emit(mut p, reset_line, [if by_ref { "next_ref" } else { "next" }, move array, move index, key.clone(), value.clone()])
     let keep = p.temps
     if unpack { unpack_into(mut p, line, items, value)? }
     else if complex { foreach_write(mut p, line, value, by_ref)? }
