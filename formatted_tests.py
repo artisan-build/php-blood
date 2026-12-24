@@ -10,6 +10,10 @@ from harness import FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 COMPANIONS = {
+    ROOT / 'namespaces/ns_022.inc': '836295ae507426bf23e158f551b58992288d3a909b85692fd139bbd2428807b8',
+    ROOT / 'namespaces/ns_027.inc': 'eb34d5df792f97b958f70a947c0a2f783b280bed0079eb9daaaad7dee2c7969f',
+    ROOT / 'namespaces/ns_028.inc': '5212c0c2abf14e2c1666f1b6ae701fa9bb6a67ea7e9012a8b3f0564467c3674b',
+    ROOT / 'namespaces/ns_065.inc': '961ceec78cb3af988e211851333bff6af61c6030e94b4c79317964c13fabcbf3',
     ROOT / 'class_alias/bug76451.inc': '0ff2c9669f468d8276b6b77c8944f673228caee49436cb185395e485ba70b9a9',
     ROOT / 'class_alias/bug76451_2.inc': '104f3c314b19d6ea2f125b6c70839bf4a5ec99e355861f73c984970878dcbd9d',
     ROOT / 'get_included_files_basic.inc': 'be6beba0385cb45cdb278f67d6ba8b9e982b6a78196533c32b9310071426a9ce',
@@ -47,12 +51,12 @@ def check_fixture(path, parts):
     unit = None
     for helper, digest in COMPANIONS.items():
         directives = (f"require_once '{helper.name}';", f'require_once "{helper.name}";',
-                      f"require '{helper.name}';", f"include __DIR__ . '/{helper.name}';",
+                      f"require '{helper.name}';", f'require "{helper.name}";', f"include __DIR__ . '/{helper.name}';",
                       f"require __DIR__ . '/{helper.name}';", f'require __DIR__ . "/{helper.name}";',
                       f'include(__DIR__."/{helper.name}");')
         if path.parent == helper.parent and any(d.encode() in source for d in directives):
             data = helper.read_bytes()
-            if sha256(data).hexdigest() != digest:
+            if unit or sha256(data).hexdigest() != digest:
                 return 'excluded'
             unit = (helper.name, data)
     if not (needs_filename or reads_source or needs_directory or unit):
@@ -161,6 +165,11 @@ def controls():
     result = run(['./php_blood', '--php', '--source-unit', 'defs.inc', unit, '--source-name', '/app/main.php'], source)
     if result != (0, b'bool(false)\nbool(false)\nbool(true)\n/app/defs.inc/app/defs.inc', b''):
         raise SystemExit(f'Incorrect helper declaration timing or origin: {result}')
+    source = br'<?php namespace Main { use Outer\A as X; $v=1; require "lib.inc"; echo __NAMESPACE__, X::class, $v; }'
+    unit = br'<?php namespace Lib; use Inside\B as X; echo __NAMESPACE__, X::class, ++$v;'
+    result = run(['./php_blood', '--php', '--source-unit', 'lib.inc', unit], source)
+    if result != (0, br'LibInside\B2MainOuter\A2', b''):
+        raise SystemExit(f'Includes share variables but not namespace imports: {result}')
     for path, status in [('/defs.inc', 0), ('/../defs.inc', 2), ('/other.inc', 2)]:
         source = f"<?php include __DIR__ . '{path}';\ntry {{ new C; }} catch (Error $e) {{ echo $e->getFile(), ':', $e->getLine(); }}"
         unit = b'<?php class C { const VALUE =\n Missing::KEY; }'
