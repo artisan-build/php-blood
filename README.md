@@ -64,9 +64,9 @@ These include all 47 programs in `Zend/tests/nullsafe_operator`, all 35 in `Zend
 
 * [Literal tests](source_tests.py) compare 1,747 Zend programs against literal `--EXPECT--` bytes.
   They also check 344 standard extension tests (184 array, 114 string, six path, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 52 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* Another 231 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
+* Another 232 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 1,964 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 1,963 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 117 standard extension tests, 20 SPL tests and five core output tests. Six additional SPL programs and two standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
