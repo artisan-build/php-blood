@@ -544,6 +544,13 @@ if __name__ == '__main__':
         function h($n,$s){echo $s;trigger_error('inner');}
         set_error_handler('h');$a=[];echo $a[5];restore_error_handler();
         $old=error_reporting(0);trigger_error('hidden');var_dump(error_get_last());error_reporting($old);''')
+    diagnostics('a hidden notice can suppress a visible warning', b'''<?php
+        ini_set('ignore_repeated_errors','1');
+        @trigger_error('same');trigger_error('same',E_USER_WARNING);var_dump(error_get_last());
+        ini_set('ignore_repeated_source','1');
+        set_error_handler(function(){echo 'handled';return false;});
+        trigger_error('same');error_clear_last();trigger_error('same');
+        ini_restore('ignore_repeated_errors');trigger_error('same');var_dump(error_get_last());''')
     diagnostics('undefined variable and missing offset', b'''<?php
         var_dump($missing);echo $absent[0];var_dump(@$muted,error_get_last());''')
     diagnostics('user fatal bypasses catch', b'''<?php

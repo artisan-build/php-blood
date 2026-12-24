@@ -1,6 +1,7 @@
 namespace php_blood
 
 priv struct Output {
+    ignore_repeated_errors: IniSetting, ignore_repeated_source: IniSetting, last_file: str,
     response_code: i64, status_line: bool, final_headers: bool,
     header_root: u64, sent_line: u64, sending: Option<HeaderWrite>,
     pending_debug: Vec<u8>,
@@ -14,6 +15,7 @@ priv struct Output {
 
 priv fn output(inline_errors: bool) -> Output {
     Output { response_code: 0, status_line: false, final_headers: false,
+        ignore_repeated_errors: ini_setting("0"), ignore_repeated_source: ini_setting("0"), last_file: "",
         header_root: 0, sent_line: 0, sending: .None, pending_debug: [], byte_write: .None, buffers: [], data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1, unsupported: false, fatal: "",
         uncaught: "", file: "Standard input code", reporting: -1, reporting_setting: ini_setting("-1"), suppression: [], handling: false, handlers: [], exceptions: [], notices: [], last: .None,
         shutdown: [], shutdown_index: 0, parser_error: false, status: 0, fatal_call: "", fatal_args: [], uncaught_file: "" }
@@ -689,12 +691,18 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             h.assertions = ini_decimal(h.assertion_setting.current)
             offset += 2
         }
-        if args.len() > offset && args[offset] == "--fatal-backtraces" {
+        let result = output(inline_errors)
+        let switches: Vec<str> = ["--fatal-backtraces", "--ignore-repeated-errors", "--ignore-repeated-source"]
+        for flag in switches {
+            if args.len() <= offset || args[offset] != flag { continue }
             if args.len() <= offset+1 { return 2 }
-            h.fatal_setting = match args[offset+1] {
+            let setting = match args[offset+1] {
                 "1" => ini_setting("1"), "0" => ini_setting("0"), "off" => ini_setting(""),
                 _ => return 2,
             }
+            if flag == "--fatal-backtraces" { h.fatal_setting = move setting }
+            else if flag == "--ignore-repeated-errors" { result.ignore_repeated_errors = move setting }
+            else { result.ignore_repeated_source = move setting }
             offset += 2
         }
         let unit: Option<SourceUnit> = .None
@@ -732,7 +740,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line 1\n")?
             return 2
         }
-        let result = output(inline_errors)
         result.reporting = signed_int32(reporting)
         result.reporting_setting = ini_setting("$reporting")
         result.file = h.filename.clone()

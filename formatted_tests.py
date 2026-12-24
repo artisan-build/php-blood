@@ -98,8 +98,11 @@ def check_output(kind, source, expected, options=None, *, script=None, unit=None
             args.append('--ignore-args')
         if b'zend.assertions' in options:
             args.extend(['--assertions', str(options[b'zend.assertions'])])
-        if b'fatal_error_backtraces' in options:
-            args.extend(['--fatal-backtraces', str(options[b'fatal_error_backtraces'])])
+        for name, flag in [(b'fatal_error_backtraces', '--fatal-backtraces'),
+                           (b'ignore_repeated_errors', '--ignore-repeated-errors'),
+                           (b'ignore_repeated_source', '--ignore-repeated-source')]:
+            if name in options:
+                args.extend([flag, str(options[name])])
         if unit:
             args.extend(['--source-unit', *unit])
         if script:

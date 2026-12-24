@@ -115,8 +115,8 @@ def parse_fixture(data):
                     if value.lower() not in (b'0', b'1', b'on', b'off'):
                         return None
                     options[name] = int(value.lower() in (b'1', b'on'))
-                elif name == b'fatal_error_backtraces':
-                    # Off and 0 both disable traces but ini_get distinguishes them.
+                elif name in (b'fatal_error_backtraces', b'ignore_repeated_errors', b'ignore_repeated_source'):
+                    # Off and 0 both disable the option but ini_get distinguishes them.
                     if value.lower() not in (b'0', b'1', b'on', b'off'):
                         return None
                     options[name] = 'off' if value.lower() == b'off' else int(value != b'0')

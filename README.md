@@ -59,14 +59,14 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,012 selected programs in three groups.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,023 selected programs in three groups.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,781 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 1,784 Zend programs against literal `--EXPECT--` bytes.
   They also check 344 standard extension tests (184 array, 114 string, six path, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 62 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 234 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 1,997 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 2,005 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 117 standard extension tests, 31 SPL tests and five core output tests. Six additional SPL programs and two standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
@@ -91,6 +91,8 @@ Twelve [core basic tests](https://github.com/php/php-src/tree/php-8.5.7/tests/ba
 The runner also accepts `zend.exception_string_param_max_len` (0 to 1,000,000 bytes) and `zend.exception_ignore_args` (0, 1, On or Off). Kin reads `--trace-limit N` and `--ignore-args` in that order after the optional mask. A zero limit prints a nonempty string as `'...'` in traces, but an unmatched string becomes `of type string`. Ignoring arguments removes the `args` key from exception frames and hides even scalar match values. Explicit `debug_backtrace()` calls still follow their own options.
 
 `fatal_error_backtraces` accepts `On`, `Off`, `1` and `0`. Kin takes `--fatal-backtraces 1`, `off` or `0` after the optional assertion setting. PHP exposes `Off` as an empty string and `0` as the string `"0"`. Both hide the trace for `E_USER_ERROR` but leave the trace inside an uncaught exception’s message.
+
+`ignore_repeated_errors` and `ignore_repeated_source` take the same values. Kin accepts `--ignore-repeated-errors` then `--ignore-repeated-source` after the trace settings. PHP compares consecutive messages even across severity levels. With both options on, a hidden notice can suppress a visible warning on another line.
 
 For these trace settings, `error_reporting` and `zend.assertions`, PHP programs can call `ini_get`, `ini_set`, `ini_alter` and `ini_restore`. PHP decides whether to keep arguments when it creates an exception. It applies the string limit later, when printing the trace. Changing the limit can reveal more of an earlier argument, but cannot recover one the exception never stored.
 
