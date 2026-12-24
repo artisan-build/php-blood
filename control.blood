@@ -487,7 +487,7 @@ priv fn check_returns(mut p: Parser, start: u64, arrow: bool) {
 
 priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: bool, attrs: CallAttributes) fails { std.Malformed } {
     let owner = if class_index == std.u64.MAX { "" } else { p.code[class_index].words[1].clone() }
-    let line = row(p)
+    let line = if owner.is_empty() { row(p) } else { p.tokens[p.cursor-1].line }
     let marker_error = validate_markers(attrs.records, 0, if owner.is_empty() { 2 } else { 4 }, false)
     if !marker_error.is_empty() { emit(mut p, line, ["declaration_error", move marker_error]) }
     let by_ref = accept(mut p, "&")
@@ -631,7 +631,12 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         if header[pos+1].is_empty() { continue }
         let at = if params-i < locations.len() { std.num.parse_u64(locations[locations.len()-(params-i)]) ?? line } else { line }
         let param = header[pos].replace("&", "")
-        if implicit_null.contains(i) {
+        let hint = header[pos+2]
+        let invalid = incompatible_default(p.code, hint, header[pos+1])
+        if !invalid.is_empty() {
+            let label = resolved_hint(p.code, owner, "", hint)
+            emit(mut p, at, ["declaration_error", "Cannot use $invalid as default value for parameter $param of type $label"])
+        } else if implicit_null.contains(i) {
             emit(mut p, at, ["compile_warning", "Deprecated: ${header[1]}(): Implicitly marking parameter $param as nullable is deprecated, the explicit nullable type must be used instead"])
         } else if i < required {
             let last = header[4+3*(required-1)].replace("&", "")
@@ -682,7 +687,11 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     emit(mut p, line, move header)
     if !attrs.deprecated.is_empty() { emit(mut p, line, ["deprecated", attrs.deprecated.clone(), attrs.since.clone()]) }
     if !attrs.discard.is_empty() { mark_discard(mut p, start, attrs.discard) }
-    if prototype && accept(mut p, ";") {
+    if !owner.is_empty() && accept(mut p, ";") {
+        if !prototype {
+            let full = "${display_class(owner)}::${p.code[start].words[1].split("::")[1]}"
+            emit(mut p, line, ["declaration_error", "Non-abstract method $full() must contain body"])
+        }
         p.code[start].words[0] = "abstract_method"
         p.names = move globals
         p.context = move context

@@ -65,6 +65,18 @@ priv fn object_initializer(mut p: Parser) fails { std.Malformed } {
     if accept(mut p, ".") || accept(mut p, "<") || accept(mut p, ">") { let _ = class_initializer(mut p)? }
 }
 
+// Check only values known at declaration time. Constants, objects and
+// expressions that still need evaluation belong to the call site.
+priv fn incompatible_default(code: Vec<Instruction>, hint: str, text: str) -> str {
+    if hint.is_empty() || hint == "mixed" || text == "..." || text.contains("#") { return "" }
+    if text.contains("::") && !text.ends_with("::class") { return "" }
+    let kind = if text.starts_with("[") { "array" } else { spread_scalar(code, text) }
+    let types = type_members(hint)
+    if types.contains(kind) || (kind == "int" && types.contains("float")) || (kind == "array" && types.contains("iterable")) { return "" }
+    if kind == "true" || kind == "false" { return if types.contains("bool") { "" } else { "bool" } }
+    kind
+}
+
 priv fn declared_initializer(mut p: Parser, shared: bool) -> str fails { std.Malformed } {
     if shared && peek(p) == "new" {
         let line = row(p)
