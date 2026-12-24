@@ -1463,6 +1463,13 @@ if __name__ == '__main__':
         class B{function __construct(){throw new Exception;} function __destruct(){echo 'B';}}
         foreach(['A','B'] as $c){try{(new ReflectionClass($c))->newInstance();}
             catch(Throwable $e){echo get_class($e);}}''')
+    compare_source('reflected constructor traces keep names before argument binding', b'''<?php
+        class Pair { function __construct($a=1, $b=2, ...$more) {
+            var_dump(func_get_args(), debug_backtrace()[1]['args']);
+        }}
+        $r = new ReflectionClass(Pair::class);
+        $r->newInstance(b: 4, extra: 5);
+        try { $r->newInstance(6, a: 7); } catch (Error $e) { var_dump($e->getTrace()[0]['args']); }''')
     compare_source('reflected constructors bind named references in the inherited scope', b'''<?php
         class A{function __construct(public int $x,&$n){$n+=$x;echo static::class;}}
         class B extends A{} $n=2; $r=new ReflectionClass('B');

@@ -4,6 +4,10 @@ priv fn array_edit(op: str) -> bool {
     op == "array_push" || op == "array_unshift" || op == "array_splice" || op == "array_multisort" || array_sort(op)
 }
 
+priv fn multisort_header() -> Vec<str> {
+    ["function", "array_multisort", "copy", "bool", "&$$array", "", "", "&$$rest", "...", ""]
+}
+
 priv fn edit_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) {
     let w = code[pc].words
     let extras = w[0] == "named_lookup" && code[pc].target != 0
@@ -18,6 +22,18 @@ priv fn edit_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u
             if op == "array_multisort" {
                 let cell = h.vars[variable(w[i][3..])]
                 id = writable(mut h, cell)
+                if w[0] == "callable" && array_forwarder(w[1]) {
+                    let count = order_arguments(mut h.tables[id], multisort_header(), 0)
+                    if count < h.tables[id].entries.len() {
+                        out.fatal = if count == 0 { "ArgumentCountError: $op() expects at least 1 argument, 0 given" }
+                            else { "ArgumentCountError: $op() does not accept unknown named parameters" }
+                        let trace = allocate(mut h)
+                        // A named variadic tail doesn't supply the first positional argument.
+                        trace_spread(mut h, trace, id, if count == 0 { 1 } else { 0 })
+                        builtin_exception(mut h, code, op, trace, mut out)
+                        return
+                    }
+                }
             }
             for entry in h.tables[id].entries {
                 if entry.cell == 0 { continue }

@@ -910,9 +910,23 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         for i in 0..w.len()-offset {
             if w[offset+i].starts_with("...") {
                 let .Array(id) = h.cells[h.vars[variable(w[offset+i][3..])]].value else { assert false; return pc }
+                let positional = i
                 for j in 0..h.tables[id].entries.len() {
                     let key = h.tables[id].entries[j].key
                     let slot = if key is .Int(_) { i+j } else { named_index(header, key) }
+                    if key is .Int(_) { positional += 1 }
+                    else if call.words[0] == "bound_call" {
+                        // The forwarding wrapper accepted every name. Validate against
+                        // the rebound target before reordering its argument table.
+                        if slot == (header.len()-4)/3 && !variadic(header) {
+                            out.fatal = "Error: Unknown named parameter $$${binary_text(key)}"
+                            return pc+1
+                        }
+                        if slot < positional && slot < (header.len()-4)/3 {
+                            out.fatal = "Error: Named parameter $$${binary_text(key)} overwrites previous argument"
+                            return pc+1
+                        }
+                    }
                     if reference_parameter(header, slot) {
                         let number = if key is .Binary(_) && slot == (header.len()-4)/3 { slot-1 } else { slot }
                         warn_reference_argument(header, name, number, mut out)

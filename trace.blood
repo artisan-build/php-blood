@@ -83,10 +83,13 @@ priv fn caller_argument(h: Heap, words: Vec<str>, frame: Frame, j: u64) -> u64 {
     }
     let last = words[words.len()-1]
     if last.starts_with("...") {
-        let offset = argument_offset(words)
+        let method = reflector != 0 && h.cells[reflector].value is .Object(obj) && h.tables[obj].lineage[0] == "ReflectionMethod"
+        let bound = words[0] == "invoke" && words[1] == "call" && h.cells[frame.vars[variable(words[3])]].value is .Object(id) && h.tables[id].closure is .Some(_)
+        let offset = if method || bound { 5 } else { argument_offset(words) }
         let fixed = words.len()-offset-1
         if j < fixed { return frame.vars[variable(words[offset+j])] }
-        let .Array(id) = h.cells[frame.vars[variable(last[3..])]].value else { assert false; return 0 }
+        let slot = if reflector != 0 { variable(words[2]) } else { variable(last[3..]) }
+        let .Array(id) = h.cells[frame.vars[slot]].value else { assert false; return 0 }
         return h.tables[id].entries[j-fixed].cell
     }
     frame.vars[variable(words[words.len()-frame.argc+j])]
