@@ -157,7 +157,12 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             values = load.inputs.clone()
             let op = load.op.clone()
             // The frameless class_exists shortcut inserts its function first.
-            if code[caller].words[0] == "class_exists" {
+            if op == "reflect" {
+                let factory = code[caller].words[1] != "__construct"
+                let receiver = if factory { 0 } else { h.frames[index].vars[variable(code[caller].words[3])] }
+                let kind = load.argument.clone()
+                trace_row(mut h, dst, at, if factory { "createFromMethodName" } else { "__construct" }, kind, receiver, options)
+            } else if code[caller].words[0] == "class_exists" {
                 let row = trace_row(mut h, dst, 0, op, "", 0, options)
                 debug_item(mut h, row, "file", .Binary(std.bytes.of_str("Standard input code")))
                 debug_item(mut h, row, "line", .Int(at.to_i64()))
