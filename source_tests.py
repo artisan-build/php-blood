@@ -83,7 +83,7 @@ ctor_promotion/ctor_promotion_untyped_default
 named_params/gh17216 named_params/bug80096
 named_params/internal class_exists_basic interface_exists_basic
 class_exists_001 class_exists_002 class_exists_003 class_properties_static
-get_called_class_001 get_error_handler get_exception_handler
+get_called_class_001 get_error_handler get_exception_handler get_mangled_object_vars
 list/list_keyed_ArrayAccess list/list_keyed_non_literals
 constants/dynamic_class_const_fetch_cache_slot constants/dynamic_class_const_fetch_const_expr
 constants/dynamic_class_const_fetch_order
@@ -1142,6 +1142,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'class_uses_basic', 'class_uses_basic2', 'class_implements_basic', 'class_implements_basic2',
                  'ArrayObject/array_004', 'ArrayObject/array_008', 'ArrayObject/ArrayObject_illegal_offset',
                  'ArrayObject/arrayObject_clone_basic1', 'ArrayObject/arrayObject_offsetExists_nullcheck',
+                 'ArrayObject/arrayObject_count_basic1',
                  'SplObjectStorage/observer_001', 'SplObjectStorage/bug53144', 'SplObjectStorage/bug61453',
                  'SplObjectStorage/SplObjectStorage_current_empty_storage',
                  'SplObjectStorage/SplObjectStorage_getInfo_empty_storage',

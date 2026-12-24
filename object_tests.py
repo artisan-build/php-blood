@@ -1086,6 +1086,21 @@ if __name__ == '__main__':
         $a=new ArrayObject([1,2]);$b=clone $a;$i=$a->getIterator();$i->next();
         $old=$a->exchangeArray([7,8]);$i[0]=9;var_dump($old,$b,$i->current(),$a);
         unset($a);var_dump($i->getArrayCopy());''')
+    compare_source('SPL subclasses keep property and storage views separate', b'''<?php
+        class Items extends ArrayIterator {
+            public $label='outside';
+            function __construct(){parent::__construct(['label'=>'inside']);}
+            function offsetGet(mixed $offset):mixed{return 'override';}
+        }
+        $a=new Items; $b=clone $a; $b[]=5;
+        var_dump($a['label'],get_object_vars($a),(array)$a,json_encode($a),iterator_to_array($a));''')
+    compare_source('inherited SPL flags respect shadowing', b'''<?php
+        class A extends ArrayObject {const int STD_PROP_LIST=7;} class B extends A {}
+        var_dump(B::ARRAY_AS_PROPS,B::STD_PROP_LIST,constant('B::STD_PROP_LIST'),defined('B::ARRAY_AS_PROPS'));''')
+    diagnostics('an integer value alone cannot replace a typed SPL flag', b'''<?php
+        class A extends ArrayObject {
+            const STD_PROP_LIST=7;
+        }''', 255)
     compare_source('SPL offset membership includes null while isset excludes it', b'''<?php
         $a=new ArrayObject(['x'=>null]);$a[null]=2;$a->offsetSet(null,3);
         var_dump($a->offsetExists('x'),isset($a['x']),count($a),(array)$a,

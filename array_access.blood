@@ -36,7 +36,11 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
     }
     if parts.len() == 2 && h.cells[root].value is .Object(id) {
         let owner = h.tables[id].lineage[0].clone()
-        if spl_array(owner) || owner == "WeakMap" || owner == "SplObjectStorage" {
+        let method = match w[0] {
+            "copy" => "offsetSet", "unset" => "offsetUnset", "isset" => "offsetExists", _ => "offsetGet",
+        }
+        let target = implementation(code, owner, method)
+        if (spl_backed(h.tables[id]) && target == code.len()) || owner == "WeakMap" || owner == "SplObjectStorage" {
             if owner == "WeakMap" && parts[1] == "+" { out.fatal = "Error: Cannot append to WeakMap"; return pc }
             let op = if argument { "ref" } else if w[0] == "list_item" { "dimension" } else { w[0].clone() }
             let key = if parts[1] == "+" { Value.Null } else { raw_key(h, parts[1], mut out) }
@@ -72,10 +76,6 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
             write_slot(mut h, w[4], move value, mut out)
             return pc+1
         }
-        let method = match w[0] {
-            "copy" => "offsetSet", "unset" => "offsetUnset", "isset" => "offsetExists", _ => "offsetGet",
-        }
-        let target = implementation(code, owner, method)
         if target == code.len() { out.unsupported = true; return pc }
         // User methods see the original key, even for decimal strings and objects.
         let key = if parts[1] == "+" { Value.Null } else { raw_key(h, parts[1], mut out) }
