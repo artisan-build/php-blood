@@ -91,15 +91,31 @@ priv fn caller_argument(h: Heap, words: Vec<str>, frame: Frame, j: u64) -> u64 {
 }
 
 priv fn inspect_arguments(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> Value {
-    if h.frames.is_empty() { out.fatal = "Error: ${w[0]}() cannot be called from the global scope"; return .Null }
+    let position: u64 = 0
+    if w[0] == "func_get_arg" {
+        let raw = read_value(h, w[2], mut out)
+        let value = if raw == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: func_get_arg(): Passing null to parameter #1 ($$position) of type int is deprecated")
+            Value.Int(0)
+        } else { declared_value(mut h, raw, "int", h.strict, mut out) }
+        let .Int(pos) = value else {
+            out.fatal = "TypeError: func_get_arg(): Argument #1 ($$position) must be of type int, ${given_type(h, raw)} given"
+            return .Null
+        }
+        if pos < 0 { out.fatal = "ValueError: func_get_arg(): Argument #1 ($$position) must be greater than or equal to 0"; return .Null }
+        position = pos.to_u64()
+    }
+    if h.frames.is_empty() {
+        out.fatal = if w[0] == "func_num_args" { "Error: func_num_args() must be called from a function context" }
+            else { "Error: ${w[0]}() cannot be called from the global scope" }
+        return .Null
+    }
     let index = h.frames.len()-1
     let count = h.frames[index].argc
     if w[0] == "func_num_args" { return .Int(count.to_i64()) }
     if w[0] == "func_get_arg" {
-        let .Int(pos) = read_value(h, w[2], mut out) else { out.unsupported = true; return .Null }
-        if pos < 0 { out.fatal = "ValueError: func_get_arg(): Argument #1 ($$position) must be greater than or equal to 0"; return .Null }
-        if pos >= count.to_i64() { out.fatal = "ValueError: func_get_arg(): Argument #1 ($$position) must be less than the number of the arguments passed to the currently executed function"; return .Null }
-        let c = argument_cell(h, code, index, pos.to_u64())
+        if position >= count { out.fatal = "ValueError: func_get_arg(): Argument #1 ($$position) must be less than the number of the arguments passed to the currently executed function"; return .Null }
+        let c = argument_cell(h, code, index, position)
         return if c == 0 { .Null } else { h.cells[c].value.clone() }
     }
     let id = allocate(mut h)

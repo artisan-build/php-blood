@@ -1184,8 +1184,17 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if collect_cycles(mut h, deferred) is .Some(count) { write_slot(mut h, ins.words[1], .Int(count), mut out) }
             else { next = pc }
         }
+        else if op == "inspection_error" {
+            out.fatal = ins.words[1].clone()
+            builtin_error(mut h, code, pc, ins.words[2], 3, mut out)
+        }
+        else if op == "named_get_class" {
+            execute(mut h, ins.words, mut out)
+            if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "get_class", 2, mut out) }
+        }
         else if op == "func_get_args" || op == "func_get_arg" || op == "func_num_args" {
             let result = inspect_arguments(mut h, code, ins.words, mut out)
+            if !out.fatal.is_empty() { builtin_error(mut h, code, pc, op, 2, mut out) }
             write_slot(mut h, ins.words[1], move result, mut out)
         }
         else if op == "function_exists" {
@@ -1545,9 +1554,13 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let arg = read_value(h, ins.words[2], mut out)
             let name = if arg is .Binary(b) { std.text.from_utf8_slice(b) ?? "" }
                 else if arg is .Object(id) { h.tables[id].lineage[0].clone() }
-                else { out.unsupported = true; break }
+                else { "" }
             if name.starts_with("\\") { name = name[1..].clone() }
             name = unalias(h, name)
+            if !(arg is .Object(_)) && class_kind(code, name).is_empty() {
+                out.fatal = "TypeError: get_parent_class(): Argument #1 ($$object_or_class) must be an object or a valid class name, ${given_type(h, arg)} given"
+                builtin_error(mut h, code, pc, op, 2, mut out)
+            }
             let parent = unalias(h, parent_name(code, name))
             let value = if parent.is_empty() { Value.Bool(false) } else { Value.Binary(std.bytes.of_str(parent)) }
             write_slot(mut h, ins.words[1], move value, mut out)

@@ -7,6 +7,11 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    for arg in [b'false', b'object: false']:
+        diagnostics(f'get_class frame for {arg!r}', b'<?php get_class(' + arg + b');', 255)
+    diagnostics('arity captures each argument before the next', b'<?php $a=1; func_num_args($a, $a=2);', 255)
+    diagnostics('unknown name still evaluates its argument',
+                b'<?php function side(){echo 1;} get_class(wrong:side());', 255)
     for scope in [b'self', b'parent']:
         diagnostics(f'global constant resolves {scope!r}', b'<?php echo 1; const X=' + scope + b'::class;', 255)
     diagnostics('invalid call before execution', b'<?php echo 1; const X=unknown(1);', 255)
