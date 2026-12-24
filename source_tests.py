@@ -1167,7 +1167,12 @@ catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsStrin
     compare_source('ReflectionProperty double construct', *fixture_parts(reflection / 'ReflectionProperty_double_construct.phpt'))
     for case in ['closures_002', 'closures_003', 'closures_004', 'parameters_001', 'ReflectionReference', 'ReflectionReference_bug78263']:
         compare_source('reflection '+case, *fixture_parts(reflection / (case+'.phpt')))
-    for case in ['getPosition_basic', 'isVariadic_basic', 'invalidMethodInConstructor',
+    compare_source('parameter descriptions preserve unresolved names and array keys', b'''<?php
+        function show(iterable $x, $a=UNKNOWN, $b=[1, 'k'=>[null, 3.0]], &...$more) {}
+        foreach ((new ReflectionFunction('show'))->getParameters() as $p) {
+            echo $p; var_dump($p == $p->__toString());
+        }''')
+    for case in ['export_basic', 'toString_basic', 'getPosition_basic', 'isVariadic_basic', 'invalidMethodInConstructor',
                  'DefaultValueConstant_basic1', 'DefaultValueConstant_basic2', 'DefaultValueConstant_error']:
         compare_source('ReflectionParameter '+case, *fixture_parts(reflection / ('ReflectionParameter_'+case+'.phpt')))
     for case in ['001', 'getExtensionName', 'isDeprecated_basic',

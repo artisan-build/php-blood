@@ -297,7 +297,9 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-Kin checks 197 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
+Kin checks 199 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
+
+`ReflectionParameter` prints a constant default by name, even if the constant is undefined. A parameter declared `iterable` prints as `Traversable|array` in this description, although casting its `ReflectionNamedType` to a string gives `iterable`. Kin handles literal arrays and scalar defaults here. Deferred arrays containing constants and object initializers remain unsupported.
 
 Class, method, property, class constant and enum reflectors can autoload class names passed as strings. A throwing loader reaches `ReflectionMethod` callers directly. `ReflectionProperty` wraps the same failure in a `ReflectionException` and keeps the loader exception in `getPrevious()`. The deprecated single-argument method constructor does not yet autoload in Kin.
 

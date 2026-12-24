@@ -1589,7 +1589,10 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 let owner = h.tables[id].lineage[0].clone()
                 let target = implementation(code, owner, "__toString")
                 if target == code.len() {
-                    let text = Value.Binary(std.bytes.of_str(if !h.tables[id].type_text.is_empty() { h.tables[id].type_text.clone() } else { exception_text(mut h, id, mut out) }))
+                    let text = if owner == "ReflectionParameter" { parameter_metadata(mut h, code, id, "__tostring", mut out) }
+                        else if !h.tables[id].type_text.is_empty() { Value.Binary(std.bytes.of_str(h.tables[id].type_text)) }
+                        else if inherits(h.tables[id], "Throwable") { Value.Binary(std.bytes.of_str(exception_text(mut h, id, mut out))) }
+                        else { out.unsupported = true; Value.Null }
                     let value = if a is .Object(_) { compare_values(h, op, text, b, mut out) } else { compare_values(h, op, a, text, mut out) }
                     write_slot(mut h, ins.words[1], move value, mut out)
                 } else {
@@ -1642,6 +1645,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 let target = implementation(code, owner, "__toString")
                 if target == code.len() && inherits(h.tables[id], "Throwable") {
                     next = read_message(mut h, code, pc, id, ins.words[2], false, mut out)
+                } else if target == code.len() && owner == "ReflectionParameter" {
+                    let text = parameter_metadata(mut h, code, id, "__tostring", mut out)
+                    write_slot(mut h, ins.words[2], move text, mut out)
                 } else if target == code.len() && !h.tables[id].type_text.is_empty() {
                     let text = h.tables[id].type_text.clone()
                     write_slot(mut h, ins.words[2], .Binary(std.bytes.of_str(text)), mut out)

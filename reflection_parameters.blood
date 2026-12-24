@@ -184,6 +184,60 @@ priv fn parameter_class(mut h: Heap, code: Vec<Instruction>, owner: str, hint: s
     declaring_reflector(mut h, code, resolved)
 }
 
+priv fn reflected_literal(h: Heap, value: Value, mut out: Output) -> str {
+    match value {
+        .Null => "NULL",
+        .Bool(b) => if b { "true" } else { "false" },
+        .Int(n) => "$n",
+        .Double(bits) => {
+            let number = std.f64.from_bits(bits)
+            let text = float_text(number, false)
+            if number.is_finite() && !text.contains(".") { "$text.0" } else { move text }
+        },
+        .Binary(bytes) => trace_string(bytes, bytes.len()),
+        .Array(id) => {
+            let list = array_read(h, "array_is_list", value, mut out) == Value.Bool(true)
+            let text = "["
+            for entry in h.tables[id].entries {
+                if text.len() > 1 { text.push(", ") }
+                if !list { text.push(reflected_literal(h, entry.key, mut out)); text.push(" => ") }
+                text.push(reflected_literal(h, h.cells[entry.cell].value, mut out))
+            }
+            text.push("]")
+            text
+        },
+        _ => { out.unsupported = true; "" },
+    }
+}
+
+priv fn parameter_text(mut h: Heap, code: Vec<Instruction>, owner: str, w: Vec<str>, index: u64, mut out: Output) -> str {
+    let optional = index >= required_parameters(w)
+    let kind = if optional { "optional" } else { "required" }
+    let text = "Parameter #$index [ <$kind> "
+    let hint = w[6+index*3]
+    if !hint.is_empty() { text.push(resolved_hint(code, owner, "", hint)); text.push(" ") }
+    let fallback = w[5+index*3]
+    if reference_parameter(w, index) { text.push("&") }
+    if fallback == "..." { text.push("...") }
+    text.push(w[4+index*3].replace("&", ""))
+    if optional && fallback != "..." {
+        text.push(" = ")
+        // Reflection prints a constant's spelling without triggering lookup.
+        let constant = parameter_constant(fallback, mut out)
+        if !constant.is_empty() { text.push(constant) }
+        else if fallback.contains("#") || fallback.contains("~") { out.unsupported = true; return "" }
+        else {
+            let active: Vec<str> = []
+            let value = class_default(mut h, code, owner, fallback, mut active, mut out)
+            let root = create(mut h, move value)
+            text.push(reflected_literal(h, h.cells[root].value, mut out))
+            release(mut h, root)
+        }
+    }
+    text.push(" ]")
+    text
+}
+
 priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
     let target = h.tables[id].reflected_scope
     let closure = h.tables[id].reflected_object
@@ -200,6 +254,7 @@ priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
         if h.tables[obj].closure is .Some(b) { owner = b.scope.clone() }
     }
     match method {
+        "__tostring" => .Binary(std.bytes.of_str(parameter_text(mut h, code, owner, w, index, mut out))),
         "getname" => .Binary(std.bytes.of_str(name)), "getposition" => .Int(index.to_i64()),
         "ispassedbyreference" => .Bool(reference_parameter(w, index)),
         "canbepassedbyvalue" => .Bool(!reference_parameter(w, index)),
