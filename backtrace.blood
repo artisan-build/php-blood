@@ -135,7 +135,7 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             else if h.frames[index].resume is .Autoload(load) && load.inputs.is_empty() && reflector == 0 { at }
             else if h.frames[index].resume is .Destructor(_) || closing { at }
             else if h.frames[index].resume is .ExceptionSetter(state) && state.owner.is_empty() { at }
-            else if cloning || explicit || h.frames[index].resume is .Fiber(_) || h.frames[index].resume is .ExceptionSetter(_) { 0 }
+            else if cloning || explicit || h.frames[index].resume is .Fiber(_) || h.frames[index].resume is .ExceptionSetter(_) || h.frames[index].resume is .StringSort(_) { 0 }
             else if mapping || caller >= code.len() || column || properties || bound || reflector != 0 || h.frames[index].resume is .Autoload(_) || h.frames[index].resume is .BuiltinArgument(_) || h.frames[index].resume is .Json { dst: _, inputs: _, state: _ } || h.frames[index].resume is .Serialize { dst: _, input: _, state: _ } || h.frames[index].resume is .Restore { dst: _, inputs: _, cursor: _ } { 0 } else { at }
         let scope = h.frames[index].scope.clone()
         let name = if header[0] == "method" || header[0] == "static_method" || header[0] == "hook" {
@@ -299,6 +299,10 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             values = state.inputs.clone()
             let owner = state.owner.clone()
             trace_row(mut h, dst, at, "__construct", owner, receiver, options)
+        } else if h.frames[index].resume is .StringSort(call) {
+            values = call.inputs.clone()
+            let op = call.op.clone()
+            trace_row(mut h, dst, at, op, "", 0, options)
         } else if h.frames[index].resume is .BuiltinArgument(call) {
             if inline_length { continue }
             values = call.trace.clone()

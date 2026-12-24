@@ -502,7 +502,8 @@ if __name__ == '__main__':
         }
         sorts = '''
             arsort_variation11 arsort_variation3 asort_object1 asort_object2 asort_variation11 asort_variation3
-            krsort_object krsort_variation8 ksort_object ksort_variation8 natcasesort_variation9
+            krsort_object krsort_variation8 ksort_object ksort_variation8
+            natcasesort_object1 natcasesort_object2 natcasesort_variation9
             rsort_object1 rsort_object2 rsort_variation11 sort_object1 sort_object2 sort_variation3 sort_variation11
             uasort_object2 uasort_variation3 uasort_variation5 uasort_variation7
             usort_object1 usort_object2 usort_variation5 usort_variation7
