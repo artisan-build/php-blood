@@ -189,7 +189,9 @@ priv fn scoped_method(h: Heap, code: Vec<Instruction>, obj: Value, method: str, 
             // A class-qualified callback starts from the named class instead.
             if parts.len() == 1 && owner == scope && header[2] == "private" && op != "construct" { target = i }
             if target == code.len() { target = i }
-            if header[2] != "private" { prototype = owner.clone() }
+            // A concrete parent constructor supplies no prototype for its
+            // replacement. An abstract constructor still enforces its scope.
+            if header[2] != "private" && (target == i || !std.text.eq_ignore_ascii_case(name, "__construct")) { prototype = owner.clone() }
         }
         owner = unalias(h, parent_name(code, owner))
     }
@@ -202,7 +204,7 @@ priv fn scoped_method(h: Heap, code: Vec<Instruction>, obj: Value, method: str, 
     let declaring = header[1].split("::")[0].clone()
     if (header[2] == "private" && scope != declaring) || (header[2] == "protected" && !derives(code, scope, prototype) && !derives(code, prototype, scope)) {
         let from = if scope.is_empty() { "global scope" } else { "scope $scope" }
-        let label = if name == "__construct" { "" } else { "method " }
+        let label = if op == "construct" { "" } else { "method " }
         out.fatal = "Error: Call to ${header[2]} $label${header[1]}() from $from"
         return code.len()
     }
