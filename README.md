@@ -332,6 +332,8 @@ Kin recognizes the date extension's classes, interfaces and exception hierarchy.
 
 [`DateTime::createFromTimestamp` and its immutable counterpart](instants.blood) support signed seconds, fractional rounding, formatting, timestamp and microsecond reads, cloning, comparisons and debug output. Their timezone is a fixed offset (`+00:00`), so `format('T')` returns `GMT+0000`. Constructors, date string parsing, subclass factories and date serialization remain unsupported.
 
+`createFromMutable`, `createFromImmutable` and `createFromInterface` copy the instant. `setTimestamp` clears microseconds, while `setMicrosecond` preserves the second. Both setters return the original `DateTime` or a new `DateTimeImmutable`. PHP 8.5 warns when an immutable result goes unused, even when the call then throws `DateRangeError`. An explicit `(void)` cast suppresses only the warning.
+
 The [UTC calendar](calendar.blood) supports `checkdate`, `date` and `gmdate` with explicit timestamps, and `mktime` and `gmmktime` with all six components supplied (each bounded to ±10¹²). Kin accepts only UTC as the default timezone and never reads the clock. Three upstream programs check timestamp construction and formatting. PHP can report a 29-day February in a non-leap year: `L` narrows the year to 32 bits, but `t` uses the full year.
 
 `getdate($t)` preserves the full timestamp at key `0`. `localtime($t)` counts years from 1900 and months from zero. `idate('U', $t)` returns a signed 32-bit integer even on 64-bit PHP. A result of −1 doubles as the error signal for an unknown format token, so both −1 and 4294967295 produce a warning and `false`.

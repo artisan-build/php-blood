@@ -32,48 +32,78 @@ priv fn timestamp_object(mut h: Heap, owner: str, value: Value, mut out: Output)
         if micros < 0 { seconds -= 1; micros += 1000000 }
         if micros == 1000000 { seconds += 1; micros = 0 }
     }
+    new_instant(mut h, owner, Instant { seconds, micros })
+}
+
+priv fn new_instant(mut h: Heap, owner: str, moment: Instant) -> Value {
     let id = allocate(mut h)
     let number = handle(mut h)
     h.tables[id].handle = number
     h.tables[id].lineage.push(owner.clone())
     h.tables[id].interfaces.push("DateTimeInterface")
-    h.tables[id].instant = .Some(Instant { seconds, micros })
+    h.tables[id].instant = .Some(moment)
     .Object(id)
 }
 
-priv fn instant_factory(name: str) -> str {
-    if std.text.eq_ignore_ascii_case(name, "DateTime::createFromTimestamp") { return "DateTime" }
-    if std.text.eq_ignore_ascii_case(name, "DateTimeImmutable::createFromTimestamp") { return "DateTimeImmutable" }
-    ""
-}
-
 priv fn instant_header(h: Heap, name: str, slot: str) -> Vec<str> {
-    let owner = instant_factory(name)
-    if !owner.is_empty() { return ["static_method", "$owner::createFromTimestamp", "public", "static", "$$timestamp", "", "int|float"] }
+    if name.contains("::") {
+        let pair = name.split("::")
+        let owner = match std.text.ascii_lower_str(pair[0]) {
+            "datetime" => "DateTime", "datetimeimmutable" => "DateTimeImmutable", _ => return [],
+        }
+        let hint = match std.text.ascii_lower_str(pair[1]) {
+            "createfromtimestamp" => return ["static_method", "$owner::createFromTimestamp", "public", "static", "$$timestamp", "", "int|float"],
+            "createfrominterface" => "DateTimeInterface",
+            "createfromimmutable" => if owner == "DateTime" { "DateTimeImmutable" } else { return [] },
+            "createfrommutable" => if owner == "DateTimeImmutable" { "DateTime" } else { return [] },
+            _ => return [],
+        }
+        let suffix = match hint { "DateTimeInterface" => "Interface", "DateTime" => "Mutable", _ => "Immutable" }
+        return ["static_method", "$owner::createFrom$suffix", "public", "static", "$$object", "", hint.clone()]
+    }
     let .Object(id) = h.cells[h.vars[variable(slot)]].value else { return [] }
     if h.tables[id].instant is .None { return [] }
     match std.text.ascii_lower_str(name) {
         "format" => ["method", "format", "public", "string", "$$format", "", "string"],
-        "gettimestamp" | "getmicrosecond" | "getoffset" => ["method", name.clone(), "public", "int"],
+        "settimestamp" => ["method", "setTimestamp", "public", "static", "$$timestamp", "", "int"],
+        "setmicrosecond" => ["method", "setMicrosecond", "public", "static", "$$microsecond", "", "int"],
+        "gettimestamp" => ["method", "getTimestamp", "public", "int"],
+        "getmicrosecond" => ["method", "getMicrosecond", "public", "int"],
+        "getoffset" => ["method", "getOffset", "public", "int"],
         _ => [],
     }
 }
 
-priv fn instant_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
-    let owner = instant_factory(w[1])
-    let factory = !owner.is_empty()
-    let receiver = if factory { 0 } else { h.vars[variable(w[3])] }
-    let moment = Instant { seconds: 0, micros: 0 }
-    let method = if factory { "createFromTimestamp" } else {
-        let .Object(id) = h.cells[receiver].value else { return false }
-        let .Some(time) = h.tables[id].instant else { return false }
-        moment = time
-        owner = h.tables[id].lineage[0].clone()
-        match std.text.ascii_lower_str(w[1]) {
-            "gettimestamp" => "getTimestamp", "getmicrosecond" => "getMicrosecond",
-            "getoffset" => "getOffset", "format" => "format", _ => return false,
+priv fn update_instant(mut h: Heap, receiver: u64, owner: str, method: str, value: Value, mut out: Output) -> Value {
+    let .Int(n) = value else { assert false; return .Null }
+    let .Object(id) = h.cells[receiver].value else { assert false; return .Null }
+    let .Some(time) = h.tables[id].instant else { assert false; return .Null }
+    let updated = if method == "setTimestamp" { Instant { seconds: n, micros: 0 } } else {
+        if n < 0 || n > 999999 {
+            out.fatal = "DateRangeError: $owner::setMicrosecond(): Argument #1 ($$microsecond) must be between 0 and 999999, $n given"
+            return .Null
         }
+        Instant { seconds: time.seconds, micros: n }
     }
+    let target = if owner == "DateTime" { id } else {
+        let .Object(copy) = clone_object(mut h, id) else { assert false; return .Null }
+        copy
+    }
+    h.tables[target].instant = .Some(updated)
+    .Object(target)
+}
+
+priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> bool {
+    let w = code[pc].words
+    let header = instant_header(h, w[1], w[3])
+    if header.is_empty() { return false }
+    let factory = header[0] == "static_method"
+    let receiver = if factory { 0 } else { h.vars[variable(w[3])] }
+    let owner = if factory { header[1].split("::")[0].clone() } else {
+        let .Object(id) = h.cells[receiver].value else { return false }
+        h.tables[id].lineage[0].clone()
+    }
+    let method = if factory { header[1].split("::")[1].clone() } else { header[1].clone() }
     let args: Vec<Value> = []
     for i in 4..w.len() {
         if w[i].starts_with("...") {
@@ -81,28 +111,45 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: 
             for entry in h.tables[src].entries { args.push(h.cells[entry.cell].value.clone()) }
         } else { args.push(read_value(h, w[i], mut out)) }
     }
-    let result = if factory || method == "format" {
-        let hint = if factory { "int|float" } else { "string" }
-        let label = if factory { "timestamp" } else { "format" }
+    let setter = method == "setMicrosecond" || method == "setTimestamp"
+    if setter && owner == "DateTimeImmutable" && pc+1 < code.len() && code[pc+1].words[0] == "discard" {
+        warn_discard("method", "$owner::$method", "as $owner::$method() does not modify the object itself", out.line, mut out)
+    }
+    let result = if header.len() > 4 {
+        let hint = header[6]
+        let label = header[4][1..]
         let call = "$owner::$method()"
         if args.len() != 1 {
             out.fatal = "ArgumentCountError: $call expects exactly 1 argument, ${args.len()} given"
             Value.Null
         } else {
-            let v = if args[0] == Value.Null && !h.strict {
+            let v = if args[0] == Value.Null && !h.strict && label != "object" {
                 diagnose(mut out, "Deprecated: $call: Passing null to parameter #1 ($$$label) of type $hint is deprecated")
-                if factory { Value.Int(0) } else { Value.Binary([]) }
+                if method == "format" { Value.Binary([]) } else { Value.Int(0) }
             } else { declared_value(mut h, args[0], hint, h.strict, mut out) }
             if v == Value.Undefined {
                 out.fatal = "TypeError: $call: Argument #1 ($$$label) must be of type $hint, ${given_type(h, args[0])} given"
                 Value.Null
+            } else if label == "object" {
+                let .Object(src) = v else { assert false; return true }
+                let .Some(time) = h.tables[src].instant else { out.unsupported = true; return true }
+                new_instant(mut h, owner, time)
             } else if factory { timestamp_object(mut h, owner, v, mut out) }
-            else { utc_fields(mut h, "format", [move v], moment, mut out) }
+            else if setter { update_instant(mut h, receiver, owner, method, v, mut out) }
+            else {
+                let .Object(id) = h.cells[receiver].value else { assert false; return true }
+                let .Some(moment) = h.tables[id].instant else { assert false; return true }
+                utc_fields(mut h, "format", [move v], moment, mut out)
+            }
         }
     } else if !args.is_empty() {
         out.fatal = "ArgumentCountError: $owner::$method() expects exactly 0 arguments, ${args.len()} given"
         Value.Null
-    } else { Value.Int(match method { "getTimestamp" => moment.seconds, "getMicrosecond" => moment.micros, _ => 0 }) }
+    } else {
+        let .Object(id) = h.cells[receiver].value else { assert false; return true }
+        let .Some(moment) = h.tables[id].instant else { assert false; return true }
+        Value.Int(match method { "getTimestamp" => moment.seconds, "getMicrosecond" => moment.micros, _ => 0 })
+    }
     if out.fatal.is_empty() { write_slot(mut h, w[2], move result, mut out) }
     else {
         let list = trace_inputs(mut h, args)
