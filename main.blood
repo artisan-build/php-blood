@@ -211,7 +211,10 @@ priv fn walk_destination(mut h: Heap, root: Place, parts: Vec<str>, start: u64, 
             p = .Item { table: src, index: position(h.tables[src], key) }
             continue
         }
-        if !(h.cells[parent].value is .Array(_)) {
+        let id = if h.cells[parent].value is .Array(_) { writable(mut h, parent) }
+        else if h.cells[parent].value is .Object(container) && array_backed(h.tables[container]) {
+            iterator_storage(h, container)
+        } else {
             if h.cells[parent].value is .Binary(_) {
                 reject_string_update(h, parts[i], i+1 < parts.len(), if removing { "unset" } else { "reference" }, mut out)
                 return .None
@@ -221,7 +224,6 @@ priv fn walk_destination(mut h: Heap, root: Place, parts: Vec<str>, start: u64, 
                 else { "Error: Cannot use a scalar value as an array" }
             return .None
         }
-        let id = writable(mut h, parent)
         let key = if parts[i] == "+" {
             let append = append_key(h.tables[id], mut out)
             if !out.fatal.is_empty() { return .None }

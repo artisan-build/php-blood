@@ -689,6 +689,12 @@ def setters():
 
 
 def readonly():
+    diagnostics('readonly step errors keep the operand failure as the previous exception', b'''<?php
+        class Box { function __construct(public readonly mixed $item){} }
+        $a=new Box(new stdClass);$b=new Box([]);
+        try{$a->item++;}catch(Throwable $e){echo $e;}
+        try{--$b->item;}catch(Throwable $e){echo $e;}
+        try{$a->item+=1;}catch(Throwable $e){var_dump($e->getMessage(),$e->getPrevious());}''')
     compare_source('unpacked and first-class clone apply updates after the hook', b'''<?php
         class C {public int $n=1; function __clone(){$this->n++;}}
         $x=new C; $copy=clone(...); $args=['withProperties'=>['n'=>'7'],'object'=>$x];
