@@ -133,6 +133,23 @@ priv fn write_root(mut h: Heap, name: str, mode: WriteMode) -> Place {
     p
 }
 
+priv fn initialize_array(mut h: Heap, p: Place, temporary: bool, mut out: Output) {
+    let parent = lookup(h, p)
+    for src in h.cells[parent].sources {
+        let f = source_field(h, src)
+        let members = type_members(f.hint)
+        if f.hint == "mixed" || members.contains("array") || members.contains("iterable") { continue }
+        let direct = (p is .Item { table, index } && table == src.table && index == src.index) ||
+            (p is .Var(_) && temporary && h.tables[src.table].handle == 0)
+        let prefix = if direct { "" } else { "a reference held by " }
+        out.fatal = "TypeError: Cannot auto-initialize an array inside $prefix${property_label(f)}"
+        return
+    }
+    if h.cells[parent].value == Value.Bool(false) { diagnose(mut out, "Deprecated: Automatic conversion of false to array is deprecated") }
+    let child = allocate(mut h)
+    assign(mut h, parent, .Array(child))
+}
+
 priv fn walk_destination(mut h: Heap, root: Place, parts: Vec<str>, start: u64, end: u64, mode: WriteMode, mut out: Output) -> Option<Place> {
     let removing = mode == WriteMode.Remove
     let p = root
@@ -151,19 +168,8 @@ priv fn walk_destination(mut h: Heap, root: Place, parts: Vec<str>, start: u64, 
                 if h.cells[parent].value == Value.Bool(false) { diagnose(mut out, "Deprecated: Automatic conversion of false to array is deprecated") }
                 return .None
             }
-            for src in h.cells[parent].sources {
-                let f = source_field(h, src)
-                let members = type_members(f.hint)
-                if f.hint == "mixed" || members.contains("array") || members.contains("iterable") { continue }
-                let direct = (p is .Item { table, index } && table == src.table && index == src.index) ||
-                    (p is .Var(_) && parts[0].starts_with("@") && h.tables[src.table].handle == 0)
-                let prefix = if direct { "" } else { "a reference held by " }
-                out.fatal = "TypeError: Cannot auto-initialize an array inside $prefix${property_label(f)}"
-                return .None
-            }
-            if h.cells[parent].value == Value.Bool(false) { diagnose(mut out, "Deprecated: Automatic conversion of false to array is deprecated") }
-            let child = allocate(mut h)
-            assign(mut h, parent, .Array(child))
+            initialize_array(mut h, p, parts[0].starts_with("@"), mut out)
+            if !out.fatal.is_empty() { return .None }
         }
         if h.cells[parent].value is .Object(fixed) && fixed_backed(h.tables[fixed]) {
             if parts[i] == "+" { out.fatal = "Error: [] operator not supported for SplFixedArray"; return .None }

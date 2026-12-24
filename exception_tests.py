@@ -13,6 +13,11 @@ def transfers():
             $i=0;var_dump(isset($a?->values()[$i++][0]),empty($a?->values()[$i++][0]),$i);
         }
         var_dump(isset(error_get_last()['trace']),empty(1+2),isset(($missing)));''')
+    diagnostics('an offset update holds its key across a deprecation handler', b'''<?php
+        $a=[10,20,30]; $k=1.5;
+        set_error_handler(function($level,$msg) use (&$k) {echo $msg; $k=2;});
+        var_dump($a[$k]++, $k, $a);
+        $k=null; $a[$k]+=2; var_dump($k, $a);''')
     diagnostics('only an array normalizes the offset key', b'''<?php
         foreach ([false,null,1,[]] as $v) {
             var_dump($v[null]);try{var_dump($v[[]]);}catch(TypeError $e){echo $e->getMessage();}

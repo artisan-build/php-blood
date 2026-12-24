@@ -84,7 +84,23 @@ priv fn array_literal(mut p: Parser, line: u64, close: str) -> str fails { std.M
     target
 }
 
-priv fn update_operand(mut p: Parser, line: u64, path: str, kind: str) -> str {
+priv fn single_offset(path: str) -> bool {
+    path.contains("/") && !path.contains("/.") && !path.contains("/+") && path.split("/").len() == 2
+}
+
+priv fn update_operand(mut p: Parser, line: u64, mut path: str, kind: str) -> str {
+    // A read-modify-write must reuse the key even if its warning handler changes the index.
+    if single_offset(path) {
+        let parts = path.split("/")
+        let root = parts[0].clone()
+        if root != "this" && !root.starts_with("@") {
+            let name = p.names[variable(root)].clone()
+            emit(mut p, line, ["check_var", root.clone(), move name])
+        }
+        let key = temporary(mut p)
+        emit(mut p, line, ["update_key", root.clone(), parts[1].clone(), key.clone()])
+        path = "$root/:$key"
+    }
     let src = fetch_fields(mut p, line, path.clone(), true)
     if src.contains("/") && !src.contains("/+") {
         let dst = temporary(mut p)
@@ -102,7 +118,8 @@ priv fn increment(mut p: Parser, line: u64, path: str, op: str, postfix: bool) -
         let name = p.names[variable(path)].clone()
         emit(mut p, line, ["check_var", path.clone(), move name])
     }
-    let src = update_operand(mut p, line, path, "step")
+    let target = path.clone()
+    let src = update_operand(mut p, line, mut target, "step")
     let offset = if !p.code.is_empty() && p.code[p.code.len()-1].words[0] == "dimension" && p.code[p.code.len()-1].words[2] == src {
         src.clone()
     } else { "" }
@@ -111,7 +128,7 @@ priv fn increment(mut p: Parser, line: u64, path: str, op: str, postfix: bool) -
     let old = if postfix { temporary(mut p) } else { "" }
     if postfix { emit(mut p, line, ["copy", old.clone(), result.clone()]) }
     emit(mut p, line, [op.clone(), result.clone()])
-    emit(mut p, line, ["copy", path.clone(), result.clone(), op.clone()])
+    emit(mut p, line, ["copy", move target, result.clone(), op.clone()])
     if !offset.is_empty() { p.code[p.code.len()-1].words.push(move offset) }
     if postfix { old } else { result }
 }
@@ -304,7 +321,8 @@ priv fn path_operand(mut p: Parser, line: u64, move path: str, move name: str) -
         return quiet_read(mut p, line, "$path/.$field")
     }
     let step = peek(p) == "++" || peek(p) == "--"
-    if !name.is_empty() && name != "$$this" && (step || !path.contains("/+")) { emit(mut p, line, ["check_var", path.clone(), move name]) }
+    let check = if step { !single_offset(path) } else { !path.contains("/+") }
+    if !name.is_empty() && name != "$$this" && check { emit(mut p, line, ["check_var", path.clone(), move name]) }
     if !step { return members(mut p, move path)? }
     let op = take_token(mut p)?
     increment(mut p, line, path, op, true)
