@@ -1,0 +1,60 @@
+namespace php_blood
+
+// CLI discards the fields themselves, but keeps the signed C int status.
+priv fn response_int(value: i64) -> i64 {
+    let low = value & 4294967295
+    if low >= 2147483648 { low-4294967296 } else { low }
+}
+
+priv fn cli_header(op: str, args: Vec<Value>, mut out: Output) -> Value {
+    // Argument conversion itself may have printed an inline deprecation.
+    if out.sent_line == 0 && out.buffers.is_empty() && out.data.len() != 0 && out.header_root == 0 { out.sent_line = out.line }
+    let old = out.response_code
+    if op == "http_response_code" {
+        if args.is_empty() || args[0] == Value.Int(0) { return if old == 0 { .Bool(false) } else { .Int(old) } }
+        if out.sent_line != 0 {
+            diagnose(mut out, "Warning: http_response_code(): Cannot set response code - headers already sent (output started at ${out.file}:${out.sent_line})")
+            return .Bool(false)
+        }
+        if out.status_line { diagnose(mut out, "Warning: http_response_code(): Calling http_response_code() after header('HTTP/...') has no effect") }
+        let .Int(value) = args[0] else { assert false; return .Null }
+        out.response_code = response_int(value)
+        return if old == 0 { .Bool(true) } else { .Int(old) }
+    }
+    if out.sent_line != 0 {
+        diagnose(mut out, "Warning: Cannot modify header information - headers already sent by (output started at ${out.file}:${out.sent_line})")
+        return .Null
+    }
+    if op == "header_remove" {
+        if !args.is_empty() && binary_text(args[0]).contains(":") { diagnose(mut out, "Warning: Header to delete may not contain colon.") }
+        return .Null
+    }
+    let .Binary(bytes) = args[0] else { assert false; return .Null }
+    if bytes.is_empty() { return .Null }
+    let end = bytes.len()
+    while end > 0 && numeric_space(bytes[end-1]) { end -= 1 }
+    let colon = end
+    let space = end
+    for i in 0..end {
+        if bytes[i] == 0 { diagnose(mut out, "Warning: Header may not contain NUL bytes"); return .Null }
+        if bytes[i] == 10 || bytes[i] == 13 {
+            diagnose(mut out, "Warning: Header may not contain more than a single header, new line detected")
+            return .Null
+        }
+        if bytes[i] == ':' && colon == end { colon = i }
+        if bytes[i] == ' ' && space == end { space = i }
+    }
+    let name = std.text.ascii_lower_str(std.text.from_utf8_slice(bytes[0..colon]) ?? "")
+    if name.starts_with("http/") {
+        out.status_line = true
+        out.response_code = if space == end { 200 } else { response_int(based_integer(bytes[space+1..end].to_vec(), 10)) }
+        return .Null
+    }
+    let code = if args.len() == 3 && args[2] is .Int(n) { response_int(n) } else { 0 }
+    if code == 0 && colon != end {
+        if name == "location" && old != 201 && (old < 300 || old >= 400) { code = 302 }
+        if name == "www-authenticate" { code = 401 }
+    }
+    if code != 0 && old != code { out.status_line = false; out.response_code = code }
+    .Null
+}

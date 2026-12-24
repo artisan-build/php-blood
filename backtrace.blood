@@ -90,7 +90,8 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let reflector = if caller < code.len() { reflection_invoker(h, code[caller].words, h.frames[index].vars) } else { 0 }
         let attribute = attribute_invoker(h, reflector)
         let at = if attribute { code[caller].line } else { h.frames[index].line }
-        let line = if attribute { h.frames[index].line } else if h.frames[index].resume is .Warning(notice) { notice.line }
+        let dumping = h.frames[index].resume is .Header && caller > 0 && code[caller-1].words[0] == "dump" && code[caller-1].target > 0
+        let line = if dumping { 0 } else if attribute { h.frames[index].line } else if h.frames[index].resume is .Warning(notice) { notice.line }
             else if h.frames[index].resume is .Autoload(load) && load.inputs.is_empty() { at }
             else if h.frames[index].resume is .Destructor(prior) && prior != 0 { at }
             else if closing { at }
@@ -146,7 +147,13 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let driver = if explicit && h.frames[index].resume is .Generator(root) { root }
             else if h.frames[index].resume is .Fiber(root) { if closing_fiber(h, root) { continue }; root }
             else { 0 }
-        let outer = if driver != 0 {
+        let outer = if dumping {
+            for j in caller-code[caller-1].target..caller {
+                let arg = code[j].words[1]
+                values.push(h.cells[h.frames[index].vars[variable(arg)]].value.clone())
+            }
+            trace_row(mut h, dst, at, "var_dump", "", 0, options)
+        } else if driver != 0 {
             let words = code[caller].words
             for j in 4..words.len() { values.push(h.cells[h.frames[index].vars[variable(words[j])]].value.clone()) }
             trace_row(mut h, dst, at, std.text.ascii_lower_str(words[1]), if explicit { "Generator" } else { "Fiber" }, driver, options)
