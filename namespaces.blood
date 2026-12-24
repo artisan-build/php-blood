@@ -139,7 +139,12 @@ priv fn resolve_name(scope: NameScope, name: str, kind: str) -> str {
     if parts.len() == 1 {
         if kind == "function" && !scope.functions.contains(std.text.ascii_lower_str(name)) { return name.clone() }
         // Only unqualified constants fall back to a global of the same spelling.
-        if kind == "const" && !scope.name.is_empty() { return "${qualified(scope, name)}|$name" }
+        if kind == "const" && !scope.name.is_empty() {
+            // Imports win above, but a namespaced define cannot shadow a bare literal.
+            let lower = std.text.ascii_lower_str(name)
+            if lower == "true" || lower == "false" || lower == "null" { return name.clone() }
+            return "${qualified(scope, name)}|$name"
+        }
         if kind == "class" && (name == "self" || name == "parent" || name == "static") { return name.clone() }
     }
     qualified(scope, name)

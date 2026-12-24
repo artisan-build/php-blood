@@ -367,7 +367,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
 
 priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malformed } {
     let line = row(p)
-    if std.text.eq_ignore_ascii_case(peek(p), "eval") && p.context == p.filename {
+    if std.text.eq_ignore_ascii_case(peek(p), "eval") {
         let units = std.mem.take(mut p.units)
         let result = eval_literal(mut p)?
         p.units = move units
@@ -610,7 +610,9 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
         emit(mut p, line, ["set", dst.clone(), move item])
     } else if magic == "__CLASS__" || magic == "__METHOD__" || magic == "__FUNCTION__" || magic == "__TRAIT__" || magic == "__PROPERTY__" {
         p.cursor += 1
-        emit(mut p, line, ["magic", dst.clone(), move magic])
+        // An eval body inherits the receiver but has no lexical method.
+        if p.context == p.filename { emit(mut p, line, ["set", dst.clone(), "s"]) }
+        else { emit(mut p, line, ["magic", dst.clone(), move magic]) }
     } else if accept(mut p, "new") {
         let previous = if p.cursor >= 2 { p.tokens[p.cursor-2].text.clone() } else { "" }
         if std.text.eq_ignore_ascii_case(peek(p), "namespace") {

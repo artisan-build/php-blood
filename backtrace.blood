@@ -75,6 +75,14 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let index = depth-i-1
         let caller = h.frames[index].caller
         let header = code[h.frames[index].target].words
+        // Local eval shares the caller's variable slots. Insert its trace row
+        // between the code it called and the function that entered it.
+        let site = if index+1 == depth { h.active_unit }
+            else if h.frames[index+1].caller < h.unit_at.len() { h.unit_at[h.frames[index+1].caller] } else { 0 }
+        if site != 0 && code[site-1].words[3] == "eval" && h.unit_at[h.frames[index].target] != site {
+            let _ = trace_row(mut h, dst, code[site-1].line, "eval", "", 0, options)
+            if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
+        }
         let closing = h.frames[index].resume is .Generator(g) && h.generators[generator_index(h, g)].closing
         let consuming = !closing && iterator_consumer(code, caller) && (h.frames[index].resume is .Generator(_) || h.frames[index].resume is .Iteration(_))
         let explicit = !closing && h.frames[index].resume is .Generator(_) && caller < code.len() && code[caller].words[0] == "invoke"
