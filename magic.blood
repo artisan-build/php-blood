@@ -189,7 +189,10 @@ priv fn missing_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
     if h.raised != 0 || !out.fatal.is_empty() { return pc+1 }
     let list = magic_arguments(mut h, w, 4, mut out)
     let args: Vec<Value> = [.Binary(std.bytes.of_str(parts[parts.len()-1])), move list]
-    hook_frame(mut h, code, pc, target, receiver, owner, .Store, move args, mut out)
+    let called = if parts.len() == 2 && (parts[0] == "parent" || parts[0] == "self") && !h.frames.is_empty() {
+        h.frames[h.frames.len()-1].called.clone()
+    } else { move owner }
+    hook_frame(mut h, code, pc, target, receiver, called, .Store, move args, mut out)
 }
 
 priv fn is_set(h: Heap, path: str, mut out: Output) -> bool {
