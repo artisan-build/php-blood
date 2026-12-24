@@ -703,8 +703,16 @@ if __name__ == '__main__':
     output = root.parents[1] / 'tests/output'
     date_tests = root.parents[1] / 'ext/date/tests'
     for case in ['gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
-                 'localtime_variation4', 'localtime_variation5', 'gh14383']:
+                 'localtime_variation4', 'localtime_variation5', 'gh14383', 'gh7758']:
         compare_source('date '+case, *fixture_parts(date_tests / (case+'.phpt')))
+    compare_source('equal instants retain distinct timezone representations', b'''<?php
+$a = new DateTime('@-0.125');
+foreach (['1969-12-31 23:59:59.875 UTC', '1969-12-31T23:59:59.875Z',
+          '1970-01-01T05:44:59.875+05:45', '1969-12-31 20:29:59.875-03:30'] as $s) {
+    $b = new DateTimeImmutable(datetime: $s);
+    var_dump($a == $b, $b, $b->getOffset(), $b->format('c r e T p B U.u'), $b->setTimestamp(0));
+}
+''')
     compare_source('immutable setters warn before errors and mutable setters preserve identity', b'''<?php
 $a = DateTime::createFromTimestamp(-1.125);
 $b = DateTimeImmutable::createFromMutable(object: $a);

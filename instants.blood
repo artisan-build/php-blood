@@ -1,15 +1,15 @@
 namespace php_blood
 
 @derive(Copy)
-priv struct Instant { seconds: i64, micros: i64 }
+priv struct Instant { seconds: i64, micros: i64, zone: DateZone }
 
 priv fn instant_view(mut h: Heap, moment: Instant, mut out: Output) -> u64 {
     let args: Vec<Value> = [.Binary(std.bytes.of_str("x-m-d H:i:s.u"))]
     let date = utc_fields(mut h, "format", args, moment, mut out)
     let table = allocate(mut h)
     debug_item(mut h, table, "date", move date)
-    debug_item(mut h, table, "timezone_type", .Int(1))
-    debug_item(mut h, table, "timezone", .Binary(std.bytes.of_str("+00:00")))
+    debug_item(mut h, table, "timezone_type", .Int(match moment.zone { .Offset(_) => 1, .Zulu => 2, .Utc => 3 }))
+    debug_item(mut h, table, "timezone", .Binary(std.bytes.of_str(zone_name(moment.zone))))
     table
 }
 
@@ -32,7 +32,7 @@ priv fn timestamp_object(mut h: Heap, owner: str, value: Value, mut out: Output)
         if micros < 0 { seconds -= 1; micros += 1000000 }
         if micros == 1000000 { seconds += 1; micros = 0 }
     }
-    new_instant(mut h, owner, Instant { seconds, micros })
+    new_instant(mut h, owner, Instant { seconds, micros, zone: .Offset(0) })
 }
 
 priv fn new_instant(mut h: Heap, owner: str, moment: Instant) -> Value {
@@ -45,7 +45,7 @@ priv fn new_instant(mut h: Heap, owner: str, moment: Instant) -> Value {
     .Object(id)
 }
 
-priv fn instant_header(h: Heap, name: str, slot: str) -> Vec<str> {
+priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) -> Vec<str> {
     if name.contains("::") {
         let pair = name.split("::")
         let owner = match std.text.ascii_lower_str(pair[0]) {
@@ -62,6 +62,9 @@ priv fn instant_header(h: Heap, name: str, slot: str) -> Vec<str> {
         return ["static_method", "$owner::createFrom$suffix", "public", "static", "$$object", "", hint.clone()]
     }
     let .Object(id) = h.cells[h.vars[variable(slot)]].value else { return [] }
+    if !inherits(h.tables[id], "DateTimeInterface") { return [] }
+    if h.tables[id].lineage.len() > 1 && implementation(code, h.tables[id].lineage[0], name) < code.len() { return [] }
+    if std.text.eq_ignore_ascii_case(name, "__construct") { return ["method", "__construct", "public", "", "$$datetime", "", "string"] }
     if h.tables[id].instant is .None { return [] }
     match std.text.ascii_lower_str(name) {
         "format" => ["method", "format", "public", "string", "$$format", "", "string"],
@@ -78,12 +81,12 @@ priv fn update_instant(mut h: Heap, receiver: u64, owner: str, method: str, valu
     let .Int(n) = value else { assert false; return .Null }
     let .Object(id) = h.cells[receiver].value else { assert false; return .Null }
     let .Some(time) = h.tables[id].instant else { assert false; return .Null }
-    let updated = if method == "setTimestamp" { Instant { seconds: n, micros: 0 } } else {
+    let updated = if method == "setTimestamp" { Instant { seconds: n, micros: 0, zone: time.zone } } else {
         if n < 0 || n > 999999 {
             out.fatal = "DateRangeError: $owner::setMicrosecond(): Argument #1 ($$microsecond) must be between 0 and 999999, $n given"
             return .Null
         }
-        Instant { seconds: time.seconds, micros: n }
+        Instant { seconds: time.seconds, micros: n, zone: time.zone }
     }
     let target = if owner == "DateTime" { id } else {
         let .Object(copy) = clone_object(mut h, id) else { assert false; return .Null }
@@ -95,13 +98,13 @@ priv fn update_instant(mut h: Heap, receiver: u64, owner: str, method: str, valu
 
 priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> bool {
     let w = code[pc].words
-    let header = instant_header(h, w[1], w[3])
+    let header = instant_header(h, code, w[1], w[3])
     if header.is_empty() { return false }
     let factory = header[0] == "static_method"
     let receiver = if factory { 0 } else { h.vars[variable(w[3])] }
     let owner = if factory { header[1].split("::")[0].clone() } else {
         let .Object(id) = h.cells[receiver].value else { return false }
-        h.tables[id].lineage[0].clone()
+        if inherits(h.tables[id], "DateTimeImmutable") { "DateTimeImmutable" } else { "DateTime" }
     }
     let method = if factory { header[1].split("::")[1].clone() } else { header[1].clone() }
     let args: Vec<Value> = []
@@ -114,6 +117,15 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
     let setter = method == "setMicrosecond" || method == "setTimestamp"
     if setter && owner == "DateTimeImmutable" && pc+1 < code.len() && code[pc+1].words[0] == "discard" {
         warn_discard("method", "$owner::$method", "as $owner::$method() does not modify the object itself", out.line, mut out)
+    }
+    if method == "__construct" {
+        if args.len() != 1 { out.unsupported = true; return true }
+        let .Object(id) = h.cells[receiver].value else { assert false; return true }
+        let .Binary(input) = args[0] else { out.unsupported = true; return true }
+        let .Some(moment) = parse_instant(input) else { out.unsupported = true; return true }
+        h.tables[id].instant = .Some(moment)
+        write_slot(mut h, w[2], .Null, mut out)
+        return true
     }
     let result = if header.len() > 4 {
         let hint = header[6]
@@ -148,7 +160,7 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
     } else {
         let .Object(id) = h.cells[receiver].value else { assert false; return true }
         let .Some(moment) = h.tables[id].instant else { assert false; return true }
-        Value.Int(match method { "getTimestamp" => moment.seconds, "getMicrosecond" => moment.micros, _ => 0 })
+        Value.Int(match method { "getTimestamp" => moment.seconds, "getMicrosecond" => moment.micros, _ => zone_seconds(moment.zone) })
     }
     if out.fatal.is_empty() { write_slot(mut h, w[2], move result, mut out) }
     else {

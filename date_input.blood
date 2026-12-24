@@ -1,0 +1,97 @@
+namespace php_blood
+
+@derive(Copy)
+priv enum DateZone { Utc, Zulu, Offset(i64) }
+
+priv fn zone_seconds(zone: DateZone) -> i64 {
+    match zone { .Offset(seconds) => seconds, _ => 0 }
+}
+
+priv fn zone_offset(offset: i64) -> str {
+    let sign = if offset < 0 { "-" } else { "+" }
+    let minutes = if offset < 0 { -offset/60 } else { offset/60 }
+    "$sign${date_digits(minutes/60, 2)}:${date_digits(minutes%60, 2)}"
+}
+
+priv fn zone_name(zone: DateZone) -> str {
+    match zone { .Utc => "UTC", .Zulu => "Z", .Offset(seconds) => zone_offset(seconds) }
+}
+
+priv fn date_number(bytes: Vec<u8>, start: u64, width: u64) -> i64 {
+    if start+width > bytes.len() { return -1 }
+    let n: i64 = 0
+    for i in start..start+width {
+        if bytes[i] < '0' || bytes[i] > '9' { return -1 }
+        n = n*10+bytes[i].to_i64()-48
+    }
+    n
+}
+
+// Textual fractions are decimal digits, unlike the rounded float factory.
+priv fn date_fraction(bytes: Vec<u8>, mut pos: u64) -> i64 {
+    if pos >= bytes.len() || bytes[pos] != '.' { return 0 }
+    pos += 1
+    let first = pos
+    while pos < bytes.len() && bytes[pos] >= '0' && bytes[pos] <= '9' { pos += 1 }
+    if pos == first || pos-first > 6 { return -1 }
+    let micros = date_number(bytes, first, pos-first)
+    for _ in (pos-first)..6 { micros *= 10 }
+    micros
+}
+
+priv fn parse_instant(bytes: Vec<u8>) -> Option<Instant> {
+    if bytes.is_empty() || bytes.len() > 40 { return .None }
+    if bytes[0] == '@' {
+        let negative = bytes.len() > 1 && bytes[1] == '-'
+        let pos: u64 = if negative { 2 } else { 1 }
+        let first = pos
+        while pos < bytes.len() && bytes[pos] >= '0' && bytes[pos] <= '9' { pos += 1 }
+        if pos == first { return .None }
+        let seconds = std.num.parse_i64_bytes(bytes[1..pos]) catch {
+            std.Overflow => return .None,
+            std.Malformed { .. } => return .None,
+        }
+        let micros = date_fraction(bytes, mut pos)
+        if pos != bytes.len() || micros < 0 { return .None }
+        if negative && micros != 0 {
+            if seconds == std.i64.MIN { return .None }
+            seconds -= 1
+            micros = 1000000-micros
+        }
+        return .Some(Instant { seconds, micros, zone: .Offset(0) })
+    }
+    if bytes.len() < 10 || bytes[4] != '-' || bytes[7] != '-' { return .None }
+    let y = date_number(bytes, 0, 4)
+    let m = date_number(bytes, 5, 2)
+    let d = date_number(bytes, 8, 2)
+    if y < 0 || m < 1 || m > 12 || d < 1 || d > 31 { return .None }
+    let seconds = calendar_day(y, m, d)*86400
+    let pos: u64 = 10
+    if bytes.len() >= 16 && (bytes[10] == 'T' || bytes[10] == ' ') && bytes[13] == ':' {
+        let hour = date_number(bytes, 11, 2)
+        let minute = date_number(bytes, 14, 2)
+        if hour < 0 || hour > 24 || minute < 0 || minute > 59 { return .None }
+        seconds += hour*3600+minute*60
+        pos = 16
+        if pos < bytes.len() && bytes[pos] == ':' {
+            let second = date_number(bytes, 17, 2)
+            if second < 0 || second > 60 { return .None }
+            seconds += second
+            pos = 19
+        }
+    }
+    let micros = if pos == 19 { date_fraction(bytes, mut pos) } else { 0 }
+    if micros < 0 { return .None }
+    if pos < bytes.len() && bytes[pos] == ' ' { pos += 1 }
+    let zone = DateZone.Utc
+    if pos < bytes.len() {
+        if bytes[pos] == 'Z' && pos+1 == bytes.len() { zone = .Zulu }
+        else if (bytes[pos] == '+' || bytes[pos] == '-') && pos+6 == bytes.len() && bytes[pos+3] == ':' {
+            let hours = date_number(bytes, pos+1, 2)
+            let minutes = date_number(bytes, pos+4, 2)
+            if hours < 0 || hours > 23 || minutes < 0 || minutes > 59 { return .None }
+            zone = .Offset((hours*60+minutes)*if bytes[pos] == '-' { -60 } else { 60 })
+        } else if pos+3 != bytes.len() || bytes[pos] != 'U' || bytes[pos+1] != 'T' || bytes[pos+2] != 'C' { return .None }
+    }
+    .Some(Instant { seconds: seconds-zone_seconds(zone), micros, zone })
+}
