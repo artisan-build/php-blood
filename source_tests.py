@@ -833,6 +833,10 @@ if __name__ == '__main__':
         if directory == 'array_map':
             raise SystemExit(survey(root.parents[1] / 'ext/standard/tests/array', 'array_map*.phpt'))
         raise SystemExit(survey(root / directory))
+    compare_source('nested writes to native array storage separate the original array', b'''<?php
+        $key=new stdClass; $initial=[4]; $map=new WeakMap; $map[$key]=$initial;
+        $map[$key][]=3; $a=new ArrayObject; $a[0][2]??=5;
+        var_dump($map[$key],$initial,$a[0]);''')
     compare_source('false through a reference warns only at the final write', b'''<?php
         $a=false;$alias=&$a;$a[0][1]=5;var_dump($alias);
         $a=false;$a[0]=5;var_dump($alias);

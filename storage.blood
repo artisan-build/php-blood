@@ -9,7 +9,7 @@ priv fn storage_offset(mut h: Heap, id: u64, op: str, move raw: Value, move valu
     if h.tables[id].lineage[0] == "WeakMap" { return weak_offset(mut h, src, op, raw, move value, mut out) }
     let write = op == "copy" || op == "offsetset"
     let remove = op == "unset" || op == "offsetunset"
-    let append = write && raw == Value.Null
+    let append = (write || op == "nested") && raw == Value.Null
     let key = if append {
         let next = h.tables[src].next
         Value.Int(if next == std.i64.MIN { 0 } else { next })
@@ -22,7 +22,7 @@ priv fn storage_offset(mut h: Heap, id: u64, op: str, move raw: Value, move valu
     }
     let pos = position(h.tables[src], key)
     if pos == h.tables[src].entries.len() {
-        if write || op == "ref" {
+        if write || op == "ref" || op == "nested" {
             let cell = create(mut h, move value)
             insert(mut h, src, move key, cell)
             return cell
