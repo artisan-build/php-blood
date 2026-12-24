@@ -1320,6 +1320,13 @@ if __name__ == '__main__':
         class Original {} $name='\Child';
         spl_autoload_register(function($n){global $name; var_dump($n); $name=null; class Child extends original {}});
         var_dump(get_parent_class($name),$name,get_parent_class(new Child));''')
+    compare_source('initializer autoload preserves the requested class and retries after an exception', b'''<?php
+        class Target { public static $v = Source::VALUE; } $name='Target';
+        spl_autoload_register(function($n){global $name; echo $n; $name='stdClass';
+            static $first=true; if($first){$first=false; throw new Exception('first');}
+            class Source {const VALUE=17;}});
+        try {new Target;} catch(Exception $e){echo $e->getMessage();}
+        $name='Target'; var_dump(new $name,Target::$v,$name);''')
     compare_source('array object iterators follow exchanged storage but clones keep their own', b'''<?php
         $a=new ArrayObject([1,2]);$b=clone $a;$i=$a->getIterator();$i->next();
         $old=$a->exchangeArray([7,8]);$i[0]=9;var_dump($old,$b,$i->current(),$a);

@@ -181,6 +181,38 @@ priv fn missing_scope_owner(h: Heap, code: Vec<Instruction>, label: str) -> str 
 
 priv struct AutoloadCall { op: str, dst: str, name: str, argument: str, inputs: Vec<Value>, roots: Vec<u64>, cursor: u64 }
 
+// A loader may itself construct the class. Resolve the first deferred
+// operand before allocating an object or reserving its handle. Don't scan
+// past another expression: it might throw before this lookup is reached.
+priv fn construction_dependency(h: Heap, code: Vec<Instruction>, owner: str) -> str {
+    let at = class_at(code, owner)
+    if at == code.len() { return "" }
+    let header = code[at].words
+    if header[3] != "class" && header[3] != "final" { return "" }
+    let members = class_members(code, at, code[at].target)
+    for kind in ["constant", "static_field"] {
+        for i in members {
+            let w = code[i].words
+            if w[0] != kind { continue }
+            let text = if kind == "constant" { w[3].clone() } else { w[5].clone() }
+            if text.contains("#") || text.contains("::") { return initializer_dependency(h, code, text) }
+        }
+    }
+    for i in field_slots(header) {
+        let text = header[i+3]
+        if text.contains("#") || text.contains("::") { return initializer_dependency(h, code, text) }
+    }
+    ""
+}
+
+priv fn initializer_dependency(h: Heap, code: Vec<Instruction>, text: str) -> str {
+    for part in text.split(" ") {
+        if part.starts_with("#") || part.starts_with("[") { break }
+        if part.contains("::") && !part.ends_with("::class") { return missing_scope_owner(h, code, part) }
+    }
+    ""
+}
+
 priv fn can_autoload(h: Heap, name: str) -> bool {
     if name.is_empty() { return false }
     for i in 0..name.len() {
@@ -263,6 +295,20 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
         return pc
     }
     if call.op == "get_class_vars" { return visible_vars(mut h, code, pc, owner, call.inputs[0].clone(), mut out) }
+    if call.op == "new" {
+        let dependency = construction_dependency(h, code, owner)
+        if !dependency.is_empty() {
+            call.op = "initializer"
+            call.argument = move owner
+            call.name = move dependency
+            call.roots = h.loaders.clone()
+            call.cursor = 0
+            return autoload_next(mut h, code, pc, move call, mut out)
+        }
+    } else if call.op == "initializer" {
+        owner = call.argument.clone()
+        call.op = "new"
+    }
     let result = match call.op {
         "is_callable" => {
             let label = Value.Binary(std.bytes.of_str(call.argument))
