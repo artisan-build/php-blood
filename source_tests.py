@@ -118,6 +118,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+strlen frameless_jmp_001 frameless_jmp_002 static_method_non_existing_class static_global_scope
 strcasecmp_basic strncmp_basic strncasecmp_basic strlen_deprecation_to_exception
 ast/ast_serialize_floats ast/zend-pow-assign functions/007 class_alias/bug54624
 exceptions/exception_handler/bug47714
@@ -1708,7 +1709,7 @@ for ($i = 0; $i < 2; ++$i) {
             var_dump(parse_url($u),parse_url($u, PHP_URL_PORT));
         }''')
     for case in ['url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,10)),
-                 'strings/bug62462',
+                 'strings/bug62462', 'strings/bin2hex_001',
                  'strings/strtr_basic', *(f'strings/strtr_variation{i}' for i in (1, 2, 3, 4, 8)),
                  *(f'strings/{op}_{suffix}' for op in ('strspn', 'strcspn')
                    for suffix in ('basic', 'variation6', 'variation10', 'variation11', 'variation12')),
@@ -1797,6 +1798,7 @@ for ($i = 0; $i < 2; ++$i) {
         strings/ucwords_variation3 strings/ucwords_variation4
         strings/addslashes_basic strings/stripslashes_variation3 strings/stripslashes_variation4
         strings/quotemeta_basic strings/quotemeta_basic_1
+        strings/ord_basic strings/strlen_basic
         strings/bin2hex strings/bin2hex_basic strings/str_increment_basic strings/str_increment_errors
         strings/str_decrement_basic strings/str_decrement_errors strings/str_decrement_underflow
         array/array_first_last_errors array/current_basic array/current_variation3 array/current_variation4
