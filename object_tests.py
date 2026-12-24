@@ -1075,6 +1075,13 @@ if __name__ == '__main__':
     diagnostics('reserved names include the last namespace component', br'''<?php class_alias('stdClass','Foo\Int');''', 255)
     diagnostics('no implicit class at global scope', b'<?php get_class();', 255)
     diagnostics('no implicit parent at global scope', b'<?php var_dump(get_parent_class());')
+    diagnostics('implicit parent uses the spelling of the declaration', b'''<?php
+        class Original {} class Child extends original {function name(){var_dump(get_parent_class());}}
+        (new Child)->name();''')
+    compare_source('parent lookup keeps the requested class across autoload', br'''<?php
+        class Original {} $name='\Child';
+        spl_autoload_register(function($n){global $name; var_dump($n); $name=null; class Child extends original {}});
+        var_dump(get_parent_class($name),$name,get_parent_class(new Child));''')
     compare_source('array object iterators follow exchanged storage but clones keep their own', b'''<?php
         $a=new ArrayObject([1,2]);$b=clone $a;$i=$a->getIterator();$i->next();
         $old=$a->exchangeArray([7,8]);$i[0]=9;var_dump($old,$b,$i->current(),$a);
