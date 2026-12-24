@@ -189,6 +189,16 @@ priv fn lex(source: str, mut cursor: StringEnd, nesting: u64, short_tags: bool, 
                 i += 2
                 while i < source.len() && identifier_byte(source.byte(i)) { i += 1 }
             }
+            // A space or comment before (set) starts a grouped type instead.
+            if i+5 <= source.len() && source.byte(i) == '(' && source.byte(i+4) == ')' && std.text.eq_ignore_ascii_case(source[i..i+5], "(set)") {
+                let access = std.text.ascii_lower_str(source[start..i].clone())
+                if access == "private" || access == "public" || access == "protected" {
+                    tokens.push(Token { text: move access, line })
+                    tokens.push(Token { text: "(set)", line })
+                    i += 5
+                    continue
+                }
+            }
         } else if std.text.is_ascii_digit(ch) || (ch == '.' && i < source.len() && std.text.is_ascii_digit(source.byte(i))) {
             i = number_end(source, start, line, tokens, mut errors)
             if !errors.is_empty() { return [] }

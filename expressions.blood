@@ -589,6 +589,12 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
         emit(mut p, line, ["magic", dst.clone(), move magic])
     } else if accept(mut p, "new") {
         let previous = if p.cursor >= 2 { p.tokens[p.cursor-2].text.clone() } else { "" }
+        if std.text.eq_ignore_ascii_case(peek(p), "namespace") {
+            // At the start of an argument, `new` can still be a label.
+            let argument = (previous == "(" || previous == ",") && expression_expectation(p.tokens, p.cursor-1) == ", expecting \")\""
+            let expected = if argument { ":" } else { "class" }
+            emit(mut p, row(p), ["parse_error", "syntax error, unexpected token \"namespace\", expecting \"$expected\""])
+        }
         let attributed = peek(p) == "#["
         let attrs = declaration_attributes(mut p)?
         let class_line = row(p)
