@@ -111,6 +111,7 @@ type_declarations/self_on_closure_in_method type_declarations/standalone_null
 type_declarations/static_type_in_final_class type_declarations/internal_function_strict_mode
 magic_methods/bug46409 inheritance/argument_restriction_004 inheritance/bug62609_2
 ArrayAccess/ArrayAccess_indirect_append ArrayAccess/bug71731
+iterator_key_by_ref throwing_overloaded_compound_assign_op
 dereference/dereference_005 dereference/dereference_006 dereference/dereference_008
 dereference/dereference_009 dereference/dereference_012 magic_methods/overloaded_prop_assign_op_refs
 gh10168/assign gh10168/assign_with_prop_ref gh10168/assign_ref gh10168/assign_ref_with_prop_ref
@@ -1512,6 +1513,8 @@ for ($i = 0; $i < 2; ++$i) {
                  'ArrayObject/array_004', 'ArrayObject/array_008', 'ArrayObject/ArrayObject_illegal_offset',
                  'ArrayObject/arrayObject_clone_basic1', 'ArrayObject/arrayObject_offsetExists_nullcheck',
                  'ArrayObject/arrayObject_count_basic1',
+                 'ArrayObject/arrayIterator_ksort_basic1', 'ArrayObject/arrayObject_natsort_basic1',
+                 'ArrayObject/arrayObject_natcasesort_basic1',
                  'ArrayObject/ArrayObject__serialize_saves_iterator_class',
                  'ArrayObject/arrayObject_getIteratorClass_basic1', 'ArrayObject/arrayObject_setIteratorClass_error1',
                  'SplObjectStorage/observer_001', 'SplObjectStorage/bug53144', 'SplObjectStorage/bug61453',
