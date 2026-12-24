@@ -178,32 +178,32 @@ priv fn symbol_place(mut h: Heap, w: Vec<str>, start: u64, end: u64, key: Value,
     .Some(.Item { table, index })
 }
 
+// A supplied environment key keeps its position when the CLI overwrites it.
+priv fn server_item(mut h: Heap, table: u64, key: str, move value: Value) {
+    let cell = create(mut h, move value)
+    replace_entry(mut h, table, .Binary(std.bytes.of_str(key)), cell)
+}
+
 priv fn cli_array(mut h: Heap, name: str, args: u64) -> Value needs { WallClock } {
     let table = allocate(mut h)
     if name == "_SERVER" && !h.variables_order.contains("S") && !h.variables_order.contains("s") { return .Array(table) }
     if name == "_SERVER" || (name == "_ENV" && (h.variables_order.contains("E") || h.variables_order.contains("e"))) {
-        let i: u64 = 0
-        while i < h.environment.len() {
-            let key = h.environment[i].clone()
-            let value = std.bytes.of_str(h.environment[i+1])
-            debug_item(mut h, table, key, .Binary(move value))
-            i += 2
-        }
+        import_environment(mut h, table)
     }
     if name == "_SERVER" {
         let file = h.filename.clone()
         let path = if file == "Standard input code" { "" } else { file.clone() }
-        for key in ["PHP_SELF", "SCRIPT_NAME"] { debug_item(mut h, table, key, .Binary(std.bytes.of_str(file))) }
-        for key in ["SCRIPT_FILENAME", "PATH_TRANSLATED"] { debug_item(mut h, table, key, .Binary(std.bytes.of_str(path))) }
-        debug_item(mut h, table, "DOCUMENT_ROOT", .Binary([]))
+        for key in ["PHP_SELF", "SCRIPT_NAME"] { server_item(mut h, table, key, .Binary(std.bytes.of_str(file))) }
+        for key in ["SCRIPT_FILENAME", "PATH_TRANSLATED"] { server_item(mut h, table, key, .Binary(std.bytes.of_str(path))) }
+        server_item(mut h, table, "DOCUMENT_ROOT", .Binary([]))
         if current_instant(.Utc) is .Some(now) {
             let time = now.seconds.to_f64()+now.micros.to_f64()/1000000.0
-            debug_item(mut h, table, "REQUEST_TIME_FLOAT", .Double(time.to_bits()))
-            debug_item(mut h, table, "REQUEST_TIME", .Int(now.seconds))
+            server_item(mut h, table, "REQUEST_TIME_FLOAT", .Double(time.to_bits()))
+            server_item(mut h, table, "REQUEST_TIME", .Int(now.seconds))
         }
         let count = h.script_args.len().to_i64()+1
-        debug_item(mut h, table, "argv", .Array(args))
-        debug_item(mut h, table, "argc", .Int(count))
+        server_item(mut h, table, "argv", .Array(args))
+        server_item(mut h, table, "argc", .Int(count))
     }
     .Array(table)
 }

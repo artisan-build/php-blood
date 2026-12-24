@@ -109,9 +109,23 @@ def parse_fixture(data, path=None):
     options = {}
     for index, header in enumerate(sections[1:-2], 1):
         kind = header[1]
-        if not header[2] or kind not in (b'CREDITS', b'DESCRIPTION', b'INI', b'ARGS', b'SKIPIF', b'EXTENSIONS', b'WHITESPACE_SENSITIVE') or kind in seen:
+        if not header[2] or kind not in (b'CREDITS', b'DESCRIPTION', b'INI', b'ARGS', b'ENV', b'SKIPIF', b'EXTENSIONS', b'WHITESPACE_SENSITIVE') or kind in seen:
             return None
         seen.add(kind)
+        if kind == b'ENV':
+            # Never allow fixture data to configure the loader, PHP, or SKIPIF.
+            lines = data[header.end():sections[index+1].start()].splitlines()
+            if not 1 <= len(lines) <= 16:
+                return None
+            entries = {}
+            for line in lines:
+                name, sep, value = line.partition(b'=')
+                if not sep or not re.fullmatch(rb'FOO|BAR|(?:TEST|ENSURE)_[A-Z0-9_]{1,64}', name):
+                    return None
+                if name.decode() in entries or not re.fullmatch(rb'[ -~]{0,256}', value):
+                    return None
+                entries[name.decode()] = value.decode()
+            options[b'ENV'] = entries
         if kind == b'ARGS':
             # Only plain words with unambiguous boundaries. Never invoke a shell.
             words = data[header.end():sections[index+1].start()].strip()
@@ -154,6 +168,8 @@ def parse_fixture(data, path=None):
                     options[name] = int(value != b'0')
                 elif name == b'variables_order' and re.fullmatch(rb'(?i)[egpcs]{1,5}|"[egpcs]{1,5}"', value):
                     options[name] = value.strip(b'"').decode('ascii')
+                elif name == b'internal_encoding' and value.lower() == b'utf-8':
+                    options[name] = value.decode('ascii')
                 elif name in (b'precision', b'serialize_precision') and value != fixture_defaults()[name]:
                     if not re.fullmatch(rb'-1|0|[1-9][0-9]{0,3}', value) or int(value) > 1075:
                         return None
@@ -252,9 +268,9 @@ def translate(line, source_mode=False):
     }[op]
 
 
-def run(cmd, data):
+def run(cmd, data, *, env=ENV):
     try:
-        p = subprocess.run(cmd, input=data, capture_output=True, env=ENV, timeout=2)
+        p = subprocess.run(cmd, input=data, capture_output=True, env=env, timeout=2)
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired as e:
         return None, e.stdout or b'', e.stderr or b''

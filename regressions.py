@@ -29,6 +29,24 @@ def fixture_controls():
             raise SystemExit('Accepted an unreviewed external file')
     title = b'--TEST--\r\nmetadata\r\n'
     body = b'--FILE--\r\n<?php echo "x";\r\n--EXPECT--\r\nx\x00\r\n'
+    for invalid in [b'LD_PRELOAD=x', b'PHPRC=x', b'SKIP_PRELOAD=1', b'TZ=x', b'FOO=a\nFOO=b', b'FOO=a\0b', b'FOO']:
+        if parse_fixture(title + b'--ENV--\n' + invalid + b'\n' + body):
+            raise SystemExit('Accepted unsafe or ambiguous PHPT environment')
+    env = title + b'''--ENV--
+TEST_VALUE=a=b
+BAR=
+--FILE--
+<?php
+putenv('TEST_VALUE=changed');
+var_dump($_ENV['TEST_VALUE'], $_SERVER['TEST_VALUE'], getenv('TEST_VALUE'), getenv('BAR'));
+--EXPECT--
+string(3) "a=b"
+string(3) "a=b"
+string(7) "changed"
+string(0) ""
+'''
+    if check_fixture(Path('env.phpt'), parse_fixture(env)) != 'pass':
+        raise SystemExit('Environment snapshots changed after putenv')
     for invalid in [b'"two words"', b'a;b', b'$(echo x)', b'one\ntwo', b'a\0b', b'*', b'--ARGS--\na']:
         if parse_fixture(title + b'--ARGS--\n' + invalid + b'\n' + body):
             raise SystemExit('Accepted unsupported PHPT argument syntax')

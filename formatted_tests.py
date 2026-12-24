@@ -6,7 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from harness import FLAGS, PHP, read_fixture, run
+from harness import ENV, FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 COMPANIONS = {
@@ -129,6 +129,7 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
     # run-tests.php sets E_ALL. Unlike -1, this is observable as 30719 on 8.5.
     options = {b'error_reporting': 30719, **(options or {})}
     arguments = options.pop(b'ARGS', [])
+    environment = options.pop(b'ENV', {})
 
     def oracle(*settings):
         cmd = [PHP, *FLAGS]
@@ -140,8 +141,8 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
             cmd.extend(['-d', f'{name.decode()}={value}'])
         cmd.extend(settings)
         if script:
-            return run([*cmd, script, *arguments], b'')
-        return run([*cmd, '--', *arguments] if arguments else cmd, source)
+            return run([*cmd, script, *arguments], b'', env=ENV | environment)
+        return run([*cmd, '--', *arguments] if arguments else cmd, source, env=ENV | environment)
 
     if kind not in (b'EXPECT', b'EXPECTF', b'EXPECTREGEX'):
         return 'excluded'
@@ -185,6 +186,10 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
             args.append('--register-args')
         if b'variables_order' in options:
             args.extend(['--variables-order', options[b'variables_order']])
+        if b'internal_encoding' in options:
+            args.extend(['--internal-encoding', options[b'internal_encoding']])
+        for name, value in environment.items():
+            args.extend(['--env', name, value])
         for unit in units:
             args.extend(['--source-unit', *unit])
         if script:

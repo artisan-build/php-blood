@@ -18,6 +18,7 @@ priv fn class_probe(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
+    if op == "getenv" || op == "putenv" { return true }
     if inventory_builtin(op) { return true }
     if op == "getopt" || op == "parse_str" || op == "http_build_query" || op == "parse_url" { return true }
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return true }
@@ -38,6 +39,8 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if op == "getenv" { return 0 }
+    if op == "putenv" { return 1 }
     if inventory_builtin(op) { return if op == "get_extension_funcs" || op == "extension_loaded" { 1 } else { 0 } }
     if op == "getopt" || op == "str_getcsv" || path_builtin(op) { return 1 }
     if op == "header" || op == "random_bytes" { return 1 }
@@ -75,6 +78,8 @@ priv fn window_required(op: str) -> u64 {
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if op == "getenv" { return ["name", "local_only"] }
+    if op == "putenv" { return ["assignment"] }
     if op == "str_getcsv" { return ["string", "separator", "enclosure", "escape"] }
     if op == "fgetcsv" { return ["stream", "length", "separator", "enclosure", "escape"] }
     if op == "fputcsv" { return ["stream", "fields", "separator", "enclosure", "escape", "eol"] }
@@ -531,6 +536,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let parameter = "#${i+1} ($$$label)"
         if label == "callback" && autoload_builtin(op) { continue }
         if args[i] == Value.Undefined {
+            if op == "getenv" && i == 0 { args[i] = .Null; continue }
             if op == "getopt" && i > 0 { continue }
             if (op == "str_getcsv" || op == "fgetcsv") && i > 0 { continue }
             if op == "fputcsv" && i >= 2 {
@@ -641,8 +647,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "table" => "int", "encoding" => if op == "get_html_translation_table" { "string" } else { "?string" },
             "resource" | "stream" => "resource", "type" => "?string", "ending" => "string",
             "response_code" => "int", "header" | "constant_name" => "string",
-            "extension" => "string",
-            "name" => if op == "header_remove" { "?string" } else { "string" },
+            "extension" | "assignment" => "string",
+            "name" => if op == "header_remove" || op == "getenv" { "?string" } else { "string" },
             "version1" | "version2" => "string", "operator" => "?string",
             "data" | "enclosure" | "escape" => "string", "options" | "fields" => "array", "size" => "int", "eol" => "?string",
             "num1" | "num2" => if op == "intdiv" { "int" } else { "float" }, "base" => "int",
@@ -707,6 +713,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         return probe_kind(op, if kind.is_empty() { registered_kind(resolved) } else { move kind })
     }
     if op == "unpack" { return unpack_bytes(mut h, args, mut out) }
+    if op == "getenv" || op == "putenv" { return environment_call(mut h, op, args, mut out) }
     // Dispatch after binding so a nested jsonSerialize() can suspend the call.
     if op == "header" || op == "header_remove" || op == "http_response_code" { return cli_header(op, args, mut out) }
     if op == "json_encode" || op == "getopt" { return .Null }

@@ -693,8 +693,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         // Do not pass arbitrary host credentials to interpreted code.
         for key in ["LC_ALL", "TZ"] {
             let value = std.os.env(key) catch { std.NotFound { .. } => continue }
-            h.environment.push(key.clone())
-            h.environment.push(move value)
+            h.environment.push(EnvEntry { key: std.bytes.of_str(key), value: std.bytes.of_str(value), original: true })
         }
         let inline_errors = args.len() >= 2 && args[1] == "--inline"
         let offset: u64 = if inline_errors { 2 } else { 1 }
@@ -776,6 +775,18 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             }
             h.variables_order = args[offset+1].clone()
             offset += 2
+        }
+        if args.len() > offset && args[offset] == "--internal-encoding" {
+            if offset+1 >= args.len() || !std.text.eq_ignore_ascii_case(args[offset+1], "utf-8") { return 2 }
+            h.internal_encoding = ini_setting(args[offset+1])
+            offset += 2
+        }
+        while args.len() > offset && args[offset] == "--env" {
+            if offset+2 >= args.len() || args[offset+1].is_empty() || args[offset+1].contains("=") { return 2 }
+            let key = std.bytes.of_str(args[offset+1])
+            for entry in h.environment { if entry.key == key { return 2 } }
+            h.environment.push(EnvEntry { key: move key, value: std.bytes.of_str(args[offset+2]), original: true })
+            offset += 3
         }
         let units: Vec<SourceUnit> = []
         let supplied = input.len()
