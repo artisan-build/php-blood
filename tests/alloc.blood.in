@@ -707,6 +707,17 @@ test "clones and self-referential objects release their request storage" {
     }
 }
 
+test "trait default comparison releases both evaluated arrays" {
+    let code = compile_php("<?php const V=[2,3];trait L{public $$x=V;}trait R{public $$x=[2,3];}class C{use L,R;}echo array_sum((new C)->x);")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "trait aliases and cloned interface memberships release request storage" {
     let code = compile_php("<?php interface I { function f(): int; } trait T { private int $$x=5; function read(): int {return $$this->x;} } abstract class A implements I {} class C extends A { use T {read as f;} } $$a=new C; $$b=clone $$a; if ($$b instanceof I) echo $$b->f();")?
     provide { Allocator, LibMath, Entropy } {
