@@ -7,6 +7,14 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    diagnostics('a fixed array reference expression detaches from the prior alias', b'''<?php
+        $a=new SplFixedArray(1); $a[0]=2; $old=8; $x=&$old;
+        var_dump($x=&$a[0]); $x=5; var_dump($a[0],$x,$old);''')
+    diagnostics('destructors can change a reference result but not a value return', b'''<?php
+        class A { function __destruct(){global $a; $a=null;} }
+        function f(){return 1;}
+        $a=new A; $b=2; var_dump($a=&$b,$b);
+        unset($a); $a=new A; var_dump($a=&f(),$a);''')
     diagnostics('an instance slot can shadow static storage without changing it', b'''<?php
         class A { public static $x=10; }
         $a=new A;
