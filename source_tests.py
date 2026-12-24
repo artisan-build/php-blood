@@ -1220,6 +1220,11 @@ catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsStrin
         $r = new ReflectionFunction('f'); $p = $r->getParameters()[0]; $a = $r->getAttributes()[0];
         echo $p, $a; var_dump($p->isDefaultValueConstant(), $p->getDefaultValueConstantName());
         var_dump($p->getDefaultValue(), $p->getDefaultValue(), $a->getArguments(), $a->getArguments(), f());''')
+    compare_source('dynamic reference checks follow index evaluation', b'''<?php
+        function indexOf() { echo 'key'; return 0; }
+        foreach ([function ($v) { echo $v; }, function (&$v) { $v = 1; }] as $f) {
+            try { $f([[2]][0][indexOf()]); } catch (Error $e) { echo $e->getMessage(); }
+        }''')
     compare_source('script return frees the iterator before the result and shutdown', b'''<?php
         class Marker {
             function __construct(public $name) {}

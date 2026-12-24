@@ -7,6 +7,10 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('direct reference rejects a literal offset before execution', b'''<?php
+        echo 'before';
+        function change(&$v) { $v = 1; }
+        try { change([2][0]); } catch (Error $e) { echo 'caught'; }''', 255)
     diagnostics('a nullsafe probe skips the entire offset chain and its side effects', b'''<?php
         class A { function values(){return [[0]];} }
         foreach ([null,new A] as $a) {
