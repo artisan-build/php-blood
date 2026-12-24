@@ -7,6 +7,12 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    compare_source('retaining the array in a warning handler can cancel even division by zero', b'''<?php
+        $a=[];
+        set_error_handler(function()use(&$a){$GLOBALS['snapshot']=$a;});
+        var_dump($a[1]/=0,++$a[2],$a,$snapshot);
+        restore_error_handler();
+        try {@$a[3]/=0;} catch(DivisionByZeroError $e) {var_dump($a);}''')
     compare_source('a replacement survives the throwing handler that installed it', b'''<?php
         function inner(){var_dump(get_error_handler());}
         set_error_handler(function(){
