@@ -553,6 +553,49 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
     }
 }
 
+// Keep the source variable intact. The converted value must reach the normal
+// return path before finally runs, while __toString can still throw locally.
+priv fn return_snapshot(mut h: Heap, code: Vec<Instruction>, pc: u64, move value: Value, mut out: Output) -> u64 {
+    let slot = "@${h.vars.len()-first_temp()}"
+    write_slot(mut h, slot, move value, mut out)
+    transfer(mut h, code, .Returning(pc), slot, mut out)
+}
+
+priv fn return_failure(header: Vec<str>, scope: str, kind: str, got: str) -> str {
+    let name = function_label(header, scope)
+    if scope.contains("\0") { name = name.replace(scope, display_class(scope)) }
+    "TypeError: $name(): Return value must be of type ${display_hint(kind)}, ${display_class(got)} returned"
+}
+
+priv fn begin_return(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let src = code[pc].words[1]
+    if !h.strict && !src.is_empty() && !h.frames.is_empty() {
+        let target = h.frames[h.frames.len()-1].target
+        let hint = code[target].words[3]
+        if type_members(hint).contains("string") && !returns_reference(code, target) && !(h.frames[h.frames.len()-1].resume is .Generator(_)) {
+            let nested = src.contains("/")
+            let value = if nested { read_value(h, src, mut out) }
+                else if variable(src) < h.vars.len() { h.cells[h.vars[variable(src)]].value.clone() } else { Value.Undefined }
+            if !out.fatal.is_empty() { return pc }
+            let kind = resolved_hint(code, scope_of(h), h.frames[h.frames.len()-1].called, hint)
+            if value is .Object(id) && signature_value(mut h, code, value, kind, false, mut out) == Value.Undefined {
+                let owner = h.tables[id].lineage[0].clone()
+                let method = implementation(code, owner, "__toString")
+                if method < code.len() {
+                    let failure = return_failure(code[target].words, scope_of(h), kind, given_type(h, value))
+                    return hook_frame(mut h, code, pc, method, value, owner, .StringReturn(move failure), [], mut out)
+                }
+                if inherits(h.tables[id], "Throwable") {
+                    let text = exception_text(mut h, id, mut out)
+                    return return_snapshot(mut h, code, pc, .Binary(std.bytes.of_str(text)), mut out)
+                }
+            }
+            if nested { return return_snapshot(mut h, code, pc, move value, mut out) }
+        }
+    }
+    transfer(mut h, code, .Returning(pc), src, mut out)
+}
+
 priv fn returned_cell(mut h: Heap, code: Vec<Instruction>, src: str, pending: bool, mut out: Output) -> u64 {
     let caller = h.frames[h.frames.len()-1].caller
     let strict = h.strict
@@ -588,10 +631,7 @@ priv fn returned_cell(mut h: Heap, code: Vec<Instruction>, src: str, pending: bo
         let constrained = cell != 0 && !h.cells[cell].sources.is_empty() && result_value != value
         if constrained || result_value == Value.Undefined || (src.is_empty() && !hint.is_empty() && hint != "void") {
             let got = if src.is_empty() { "none" } else { given_type(h, value) }
-            let scope = scope_of(h)
-            let name = function_label(header, scope)
-            if scope.contains("\0") { name = name.replace(scope, display_class(scope)) }
-            out.fatal = "TypeError: $name(): Return value must be of type ${display_hint(kind)}, ${display_class(got)} returned"
+            out.fatal = return_failure(header, scope_of(h), kind, got)
             release(mut h, cell)
             return 0
         }
@@ -833,6 +873,12 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         out.line = frame.line
         release(mut h, result)
         return caller
+    }
+    if frame.resume is .StringReturn(_) {
+        let text = h.cells[result].value.clone()
+        release(mut h, result)
+        out.line = frame.line
+        return return_snapshot(mut h, code, caller, move text, mut out)
     }
     if frame.resume is .ReferenceWrite { cell, failure: _ } {
         let text = h.cells[result].value.clone()
@@ -1858,7 +1904,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 }
             } else if !exception_call(mut h, code, pc, mut next, mut out) && op == "invoke" && out.fatal.starts_with("Error: Call to ") { next = missing_call(mut h, code, pc, mut out) }
         } else if op == "leave" {
-            next = transfer(mut h, code, .Returning(pc), ins.words[1], mut out)
+            next = begin_return(mut h, code, pc, mut out)
         } else { execute(mut h, ins.words, mut out) }
         if !h.frames.is_empty() && out.fatal.is_empty() && !out.unsupported {
             let frame = h.frames[h.frames.len()-1]

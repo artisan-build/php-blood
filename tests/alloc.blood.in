@@ -37,6 +37,17 @@ test "nested heredocs share a marker without retaining embedded tokens" {
     }
 }
 
+test "a failed string return retains its cause through a local catch" {
+    let code = compile_php("<?php class S{function __toString(){throw new Exception('5');}} function f():string{try{return new S;}catch(TypeError $$e){return $$e->getPrevious()->getMessage();}}echo f();")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "dropping a suspended generator restores its saved reporting mask" {
     let code = compile_php("<?php function f(){@(yield 1);}error_reporting(5+2);$$g=f();$$g->current();unset($$g);echo error_reporting()-2;")?
     provide { Allocator, LibMath, Entropy } {
