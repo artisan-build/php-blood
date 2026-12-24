@@ -338,15 +338,42 @@ priv fn redundant_arm(previous: str, current: str) -> str {
     "Type $right is redundant as it is more restrictive than type $left"
 }
 
+priv fn warn_confusable_type(mut p: Parser, line: u64, name: str, resolved: str) {
+    // PHP treats Integer as intentional, but warns about lowercase integer.
+    let suggestion = match name {
+        "integer" => "int", "boolean" => "bool", "double" => "float", "resource" => "",
+        _ => { return },
+    }
+    for item in p.scope.imports {
+        if item.kind == "class" && std.text.eq_ignore_ascii_case(item.alias, name) { return }
+    }
+    let extra = if p.scope.name.is_empty() { "" } else { " or import the class with \"use\"" }
+    let reason = if suggestion.is_empty() { "is not a supported builtin type and will be interpreted as a class name." }
+        else { "will be interpreted as a class name. Did you mean \"$suggestion\"?" }
+    emit(mut p, line, ["compile_warning", "Warning: \"$name\" $reason Write \"\\$resolved\"$extra to suppress this warning"])
+}
+
 priv fn type_atom(mut p: Parser, scope: u64, line: u64, intersecting: bool) -> str fails { std.Malformed } {
     let absolute = peek(p) == "\\"
     let name = identifier(mut p)?
-    let kind = std.text.ascii_lower_str(name)
+    let lower = std.text.ascii_lower_str(name)
+    let relative = !absolute && lower.starts_with("namespace\\")
+    let kind = if relative { lower[10..].clone() } else { move lower }
     if kind != "self" && kind != "parent" && kind != "static" {
-        let builtin: Vec<str> = ["callable", "object", "array", "string", "int", "float", "bool", "true", "false", "null", "iterable", "mixed", "void", "never"]
-        if absolute || builtin.contains(kind) { return name }
-        return resolve_name(p.scope, name, "class")
+        if reflected_builtin(kind) {
+            if !absolute && !relative { return kind }
+            if kind != "array" && kind != "callable" {
+                emit(mut p, line, ["declaration_error", "Type declaration '$kind' must be unqualified"])
+                return kind
+            }
+        }
+        let resolved = if absolute { name.clone() } else { resolve_name(p.scope, name, "class") }
+        if reserved_class_name(resolved) {
+            emit(mut p, line, ["declaration_error", "Cannot use \"$resolved\" as a type name as it is reserved"])
+        } else if !absolute { warn_confusable_type(mut p, line, name, resolved) }
+        return resolved
     }
+    if absolute { check_base_name(mut p, line, "class") }
     if scope == std.u64.MAX {
         if !p.context.starts_with("{closure:") { emit(mut p, line, ["declaration_error", "Cannot use \"$kind\" when no class scope is active"]) }
     } else if p.code[scope].words[3] == "trait" {
