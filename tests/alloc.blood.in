@@ -884,6 +884,17 @@ test "case lists and static defaults share request-local enum objects" {
     }
 }
 
+test "selected subarrays outlive temporary constant operands" {
+    let code = compile_php("<?php class T{const X=[[2]][0];public $$x=null ?? [][0] ?? [[3]][0];} $$a=T::X; $$a[0]=0; echo T::X[0]+(new T)->x[0];")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "class constant errors release temporary arrays" {
     let code = compile_php("<?php class T{const int X=INPUT;const array Y=[[1],2];}define('INPUT',[1]);try{new T;}catch(TypeError $$e){$$a=T::Y;$$a[0][0]=4;echo $$a[0][0]+T::Y[0][0];}")?
     provide { Allocator, LibMath, Entropy } {

@@ -192,6 +192,17 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
             emit(mut p, at, ["declaration_error", "(expression)::class cannot be used in constant expressions"])
             p.cursor += 2
         }
+        if peek(p) == "[" {
+            let path = "#dim:${std.enc.hex_str(item)}"
+            while accept(mut p, "[") {
+                if accept(mut p, "]") { emit(mut p, at, ["declaration_error", "Cannot use [] for reading"]); break }
+                let key = class_initializer(mut p)?
+                expect(mut p, "]")?
+                if key.len() > 65536 { fail std.Malformed { at } }
+                path.push(":${std.enc.hex_str(key)}")
+            }
+            item = move path
+        }
         let more = match peek(p) { "+" | "-" | "*" | "/" | "%" | "|" | "&" | "^" | "<<" | ">>" => true, _ => false }
         if (more || !term.is_empty()) && item.starts_with("[") { fail std.Malformed { at: row(p) } }
         if more && term.is_empty() { term.push("#;") }
@@ -207,7 +218,45 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
         term = ""
         text.push(" ")
     }
+    if accept(mut p, "??") {
+        let other = class_initializer(mut p)?
+        if other.starts_with("#coalesce:") { return "#coalesce:${std.enc.hex_str(text)}:${other[10..]}" }
+        return "#coalesce:${std.enc.hex_str(text)}:${std.enc.hex_str(other)}"
+    }
     text
+}
+
+// Keep the root alive until the final offset has been read. A selected
+// subarray must survive even when its only owner is a temporary literal.
+priv fn default_dimensions(mut h: Heap, code: Vec<Instruction>, owner: str, text: str, quiet: bool, mut active: Vec<str>, mut out: Output) -> Value {
+    let parts = text.split(":")
+    let value = class_default(mut h, code, owner, binary_text(literal("s${parts[1]}")), mut active, mut out)
+    let root = create(mut h, value.clone())
+    for i in 2..parts.len() {
+        if !out.fatal.is_empty() || out.unsupported { break }
+        let key = class_default(mut h, code, owner, binary_text(literal("s${parts[i]}")), mut active, mut out)
+        if !out.fatal.is_empty() || out.unsupported { break }
+        let index = create(mut h, key.clone())
+        if value is .Binary(bytes) {
+            let pos = string_key_index(h, key, quiet, mut out)
+            value = if pos is .Some(n) {
+                let offset = if n < 0 { bytes.len().to_i64()+n } else { n }
+                if offset >= 0 && offset.to_u64() < bytes.len() { Value.Binary([bytes[offset.to_u64()]]) }
+                else if quiet { Value.Null }
+                else { diagnose(mut out, "Warning: Uninitialized string offset $n"); Value.Binary([]) }
+            } else { Value.Null }
+        } else if value is .Object(_) { out.unsupported = true }
+        else {
+            let normalized = offset_key(move key, mut out)
+            let cell = array_read_cell(h, value, normalized, quiet, mut out)
+            value = if cell == 0 { Value.Null } else { h.cells[cell].value.clone() }
+        }
+        release(mut h, index)
+    }
+    if !out.fatal.is_empty() || out.unsupported { value = .Null }
+    else if value is .Array(id) { value = .Array(duplicate(mut h, id)) }
+    release(mut h, root)
+    value
 }
 
 // Resolve each product before adding it to the running sum. Keep operands
@@ -237,6 +286,17 @@ priv fn initializer_math(mut h: Heap, code: Vec<Instruction>, owner: str, mut to
 // self and parent resolve in the declaring class, even when a child reads
 // an inherited constant or overrides the name it refers to.
 priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str, mut active: Vec<str>, mut out: Output) -> Value {
+    if text.starts_with("#coalesce:") {
+        let parts = text.split(":")
+        for i in 1..parts.len() {
+            let term = binary_text(literal("s${parts[i]}"))
+            let value = if term.starts_with("#dim:") && !term.contains(" ") {
+                default_dimensions(mut h, code, owner, term, i+1 < parts.len(), mut active, mut out)
+            } else { class_default(mut h, code, owner, term, mut active, mut out) }
+            if value != Value.Null || !out.fatal.is_empty() || out.unsupported { return value }
+        }
+        return .Null
+    }
     // Class defaults retain one closure. Omitted arguments get a new one.
     if text.starts_with("#shared:") || text.starts_with("#fresh:") {
         let shared = text.starts_with("#shared:")
@@ -294,6 +354,8 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
         let value = if item.starts_with("[") {
             let tokens = DefaultTokens { items: item.split(","), cursor: 0 }
             default_item(mut h, code, owner, mut tokens, mut active, mut out)
+        } else if item.starts_with("#dim:") {
+            default_dimensions(mut h, code, owner, item, false, mut active, mut out)
         } else if item.starts_with("#;") {
             // Resolve names at use time. Addition and subtraction bind more
             // tightly than concatenation and associate to the left.
