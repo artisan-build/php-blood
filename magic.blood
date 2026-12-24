@@ -446,11 +446,27 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
             }
             return hook_frame(mut h, code, pc, target, obj, owner, .Property { guard: move key, check: move check, indirect: .None }, move args, mut out)
         }
+        // A coalescing read can call __get alone. The final isset or empty
+        // test needs a successful __isset before it can consult a getter.
+        if op == "isset" && w.len() == 4 && target == code.len() && implementation(code, owner, "__get") < code.len() {
+            out.fatal = ""
+            write_slot(mut h, w[2], .Bool(true), mut out)
+            return pc+1
+        }
     }
     // Magic methods and virtual hooks can answer without touching storage.
     if !inaccessible && needs_initializer(h, id, index) { return start_lazy(mut h, code, pc, id, mut out) }
     let writeback = op == "copy" && w.len() > 3 && (w[3] == "++" || w[3] == "--" || w[3] == "compound")
     let quiet = op == "isset" || (op == "fetch" && w.len() > 4 && w[4] == "quiet")
+    if !quiet && !name.is_empty() && name.byte(0) == 0 {
+        out.fatal = "Error: Cannot access property starting with \"\\0\""
+        return pc+1
+    }
+    if op == "fetch" && quiet && (missing || inaccessible || undefined) {
+        out.fatal = ""
+        write_slot(mut h, w[2], .Null, mut out)
+        return pc+1
+    }
     if !quiet && !writeback && (missing || h.tables[id].fields[index].owner.is_empty()) {
         static_collision(h, code, owner, name, mut out)
         if !out.fatal.is_empty() { return pc+1 }
