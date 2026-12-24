@@ -25,7 +25,7 @@ priv fn window_builtin(op: str) -> bool {
     if op == "header" || op == "header_remove" || op == "http_response_code" { return true }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return true }
     if op == "php_sapi_name" || op == "ini_parse_quantity" { return true }
-    if op == "get_resources" || op == "fopen" || stream_builtin(op) { return true }
+    if op == "str_getcsv" || op == "get_resources" || op == "fopen" || stream_builtin(op) { return true }
     if autoload_builtin(op) { return true }
     if calendar_builtin(op) { return true }
     if op == "json_encode" || op == "json_decode" || op == "json_validate" || op == "json_last_error" || op == "json_last_error_msg" { return true }
@@ -39,11 +39,11 @@ priv fn window_builtin(op: str) -> bool {
 
 priv fn window_required(op: str) -> u64 {
     if inventory_builtin(op) { return if op == "get_extension_funcs" || op == "extension_loaded" { 1 } else { 0 } }
-    if path_builtin(op) { return 1 }
+    if op == "str_getcsv" || path_builtin(op) { return 1 }
     if op == "header" || op == "random_bytes" { return 1 }
     if op == "get_resources" || op == "header_remove" || op == "http_response_code" { return 0 }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return 0 }
-    if stream_builtin(op) { return if op == "fread" || op == "fseek" || op == "fwrite" || op == "fputs" || op == "ftruncate" { 2 } else { 1 } }
+    if stream_builtin(op) { return if op == "fread" || op == "fseek" || op == "fwrite" || op == "fputs" || op == "ftruncate" || op == "fputcsv" { 2 } else { 1 } }
     if op == "spl_autoload_register" || op == "spl_autoload_functions" { return 0 }
     if op == "spl_autoload_unregister" || op == "spl_autoload_call" { return 1 }
     if op == "date_create_from_format" || op == "date_create_immutable_from_format" { return 2 }
@@ -74,6 +74,9 @@ priv fn window_required(op: str) -> u64 {
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if op == "str_getcsv" { return ["string", "separator", "enclosure", "escape"] }
+    if op == "fgetcsv" { return ["stream", "length", "separator", "enclosure", "escape"] }
+    if op == "fputcsv" { return ["stream", "fields", "separator", "enclosure", "escape", "eol"] }
     if op == "get_defined_constants" { return ["categorize"] }
     if op == "get_loaded_extensions" { return ["zend_extensions"] }
     if op == "get_defined_functions" { return ["exclude_disabled"] }
@@ -299,6 +302,7 @@ priv fn native_string(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Out
 }
 
 priv fn resume_elements(mut h: Heap, mut call: WindowCall, mut out: Output) -> Value {
+    if call.op == "fputcsv" { return csv_write(mut h, call.inputs, mut call.join, mut out) }
     if call.op == "strtr" { return translate_bytes(mut h, call.inputs, mut call.join, mut out) }
     if formatting(call.op) { return format_values(mut h, call.op, call.inputs, mut call.join, mut out) }
     if replacement_call(call.op) { return replace_next(mut h, call.inputs, call.op == "str_ireplace", mut call.replace, mut call.join.item, mut out) }
@@ -491,6 +495,11 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let parameter = "#${i+1} ($$$label)"
         if label == "callback" && autoload_builtin(op) { continue }
         if args[i] == Value.Undefined {
+            if (op == "str_getcsv" || op == "fgetcsv") && i > 0 { continue }
+            if op == "fputcsv" && i >= 2 {
+                if i == 4 { args[i] = .Binary(['\\']) }
+                continue
+            }
             if op == "http_build_query" && i == 1 { args[i] = .Binary([]); continue }
             if op == "http_build_query" && i == 2 { args[i] = .Null; continue }
             if (op == "mktime" || op == "gmmktime") && i > 0 { args[i] = .Null; continue }
@@ -594,7 +603,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "extension" => "string",
             "name" => if op == "header_remove" { "?string" } else { "string" },
             "version1" | "version2" => "string", "operator" => "?string",
-            "data" => "string", "options" => "array", "size" => "int",
+            "data" | "enclosure" | "escape" => "string", "options" | "fields" => "array", "size" => "int", "eol" => "?string",
             "num1" | "num2" => if op == "intdiv" { "int" } else { "float" }, "base" => "int",
             "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" => "string", "filter_value" | "value" => "mixed", "offset" | "limit" => "int",
             "string1" | "string2" | "pad_string" | "separators" => "string", "pad_type" | "flags" | "depth" => "int",
@@ -636,6 +645,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if inventory_builtin(op) { return inventory_result(mut h, code, op, args, mut out) }
     if unary_string(op) { return internal_call(mut h, op, args[0], mut out) }
     if op == "strtr" { return translate_bytes(mut h, args, mut join, mut out) }
+    if op == "fputcsv" { return csv_write(mut h, args, mut join, mut out) }
     if replacement_call(op) {
         if args[0] is .Binary(_) && args[1] is .Array(_) {
             out.fatal = "TypeError: $op(): Argument #2 ($$replace) must be of type string when argument #1 ($$search) is a string"
@@ -665,6 +675,11 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "http_build_query" { return build_query(h, args, mut out) }
     if op == "parse_url" { return parse_url(mut h, args, mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }
+    if op == "str_getcsv" && args[0] is .Binary(bytes) {
+        let dialect = csv_dialect(op, args, mut out)
+        if !out.fatal.is_empty() { return .Null }
+        return csv_record(mut h, bytes.clone(), dialect, std.u64.MAX)
+    }
     if op == "get_resources" { return resource_list(mut h, args, mut out) }
     if op == "file_get_contents" || op == "fopen" || op == "file" { return inline_data(mut h, op, args, mut out) }
     if stream_builtin(op) { return stream_operation(mut h, op, args, mut out) }

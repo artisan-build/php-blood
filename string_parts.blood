@@ -35,11 +35,12 @@ priv fn explode_bytes(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
 }
 
 priv struct JoinState {
+    csv: Option<CsvDialect>,
     src: u64, cursor: u64, glue: Vec<u8>, bytes: Vec<u8>, separate: bool, item: Value, keys: Vec<Value>, field: Option<StringField>
 }
 
 priv fn empty_join() -> JoinState {
-    JoinState { src: 0, cursor: 0, glue: [], bytes: [], separate: false, item: .Undefined, keys: [], field: .None }
+    JoinState { csv: .None, src: 0, cursor: 0, glue: [], bytes: [], separate: false, item: .Undefined, keys: [], field: .None }
 }
 
 priv fn implode_bytes(mut h: Heap, op: str, mut args: Vec<Value>, direct: bool, mut join: JoinState, mut out: Output) -> Value {
@@ -94,14 +95,18 @@ priv fn join_next(mut h: Heap, mut join: JoinState, mut out: Output) -> Value {
             join.cursor += 1
             if cell == 0 { continue }
             join.item = h.cells[cell].value.clone()
-            if join.item is .Object(id) && inherits(h.tables[id], "Stringable") { return .Null }
+            if join.item is .Object(id) {
+                if join.csv is .Some(_) && (h.raised != 0 || !out.fatal.is_empty()) { join.item = .Binary([]) }
+                else if inherits(h.tables[id], "Stringable") { return .Null }
+            }
         }
         let .Binary(bytes) = convert(mut h, join.item, "string", mut out) else { assert false; return .Null }
-        if !out.fatal.is_empty() { return .Null }
+        if !out.fatal.is_empty() && join.csv is .None { return .Null }
         let extra = bytes.len() + if join.separate { join.glue.len() } else { 0 }
         if join.bytes.len()+extra > 1048576 { out.unsupported = true; return .Null }
         if join.separate { for b in join.glue { join.bytes.push(b) } }
-        for b in bytes { join.bytes.push(b) }
+        if join.csv is .Some(dialect) { csv_field(mut join.bytes, bytes, dialect) }
+        else { for b in bytes { join.bytes.push(b) } }
         join.item = .Undefined
         join.separate = true
     }

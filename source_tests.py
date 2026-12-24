@@ -1763,6 +1763,7 @@ for ($i = 0; $i < 2; ++$i) {
     for case in ['url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
                  'general_functions/get_resource_type_basic', 'general_functions/intval_binary_prefix',
                  'strings/bug62462', 'strings/bin2hex_001',
+                 'strings/gh11982', 'strings/bug65947',
                  'strings/strtr_basic', *(f'strings/strtr_variation{i}' for i in (1, 2, 3, 4, 8)),
                  *(f'strings/{op}_{suffix}' for op in ('strspn', 'strcspn')
                    for suffix in ('basic', 'variation6', 'variation10', 'variation11', 'variation12')),
@@ -1838,6 +1839,8 @@ for ($i = 0; $i < 2; ++$i) {
         strings/substr_count_basic strings/stristr2 strings/stristr_basic strings/strrchr strings/strstr2 strings/strstr_variation1
         strings/strspn strings/strcspn strings/strpbrk_basic strings/strpbrk_error
         strings/strtr strings/strtr_with_reference
+        strings/str_getcsv_002 strings/str_getcsv_errors strings/bug55674
+        file/fputcsv_variation16 file/fgetcsv_variation32 file/fgetcsv_variation33
         strings/quoted_printable_decode_basic strings/quoted_printable_encode_001 strings/convert_uudecode_basic
         strings/substr_int_min
         strings/explode_variation4 strings/explode_variation5 strings/explode_variation6
@@ -2142,6 +2145,25 @@ for ($i = 0; $i < 2; ++$i) {
         $f=fopen('php://memory','w+');$alias=$f;fwrite($f,'Hello');ftruncate($alias,2);
         var_dump(ftell($f),fputs($alias,"World\n!",6),ftell($alias));rewind($f);
         var_dump(fgets($f,1),fgets($alias),feof($f),fgetc($f),feof($alias));''')
+    compare_source('quoted CSV fields read past the first line limit', br'''<?php
+        $f=fopen('php://memory','w+');fwrite($f,"\"ab\ncd\",z\r\n\n");rewind($f);
+        for($i=0;$i<3;$i++)var_dump(fgetcsv($f,2,escape:''),ftell($f),feof($f));
+        try{fgetcsv($f,-1,escape:'');}catch(ValueError $e){echo $e->getMessage();}''')
+    compare_source('CSV conversion reads later references after Stringable callbacks', br'''<?php
+        class Field {function __toString(){global $v;$v='new value';return 'a,b';}}
+        $v='old';$f=fopen('php://temp','w+');
+        var_dump(fputcsv($f,[new Field,&$v,false,null,42],eol:"\r\n"));
+        var_dump(fputcsv($f,[]),fputcsv($f,["\\\\\"", "\x00"],escape:''));
+        rewind($f);var_dump(stream_get_contents($f));''')
+    compare_source('CSV rows survive failed string conversions', b'''<?php
+        class Bad {function __toString(){throw new Exception('bad');}}
+        class Later {function __toString(){echo 'called';return 'later';}}
+        $f=fopen('php://memory','w+');
+        foreach([new Bad,new stdClass] as $v){
+            try{fputcsv($f,['one',$v,'two three',new Later,4],escape:'');}
+            catch(Throwable $e){echo $e->getMessage();var_dump(ftell($f));}
+        }
+        rewind($f);var_dump(stream_get_contents($f));''')
     compare_source('constant snapshots keep CLI order and separate user arrays', b'''<?php
         var_dump(array_keys(get_defined_constants()),array_keys(get_defined_constants(true)));
         define('Values',[5]);$groups=get_defined_constants(categorize:true);

@@ -669,7 +669,12 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 need
             release(mut h, prior)
             return frame.caller
         }
-        if frame.resume is .BuiltinArgument(call) && call.join.field is .Some(_) {
+        if frame.resume is .BuiltinArgument(call) && call.join.csv is .Some(_) {
+            // fputcsv writes the row before propagating the failed conversion.
+            let .BuiltinArgument(saved) = move frame.resume else { assert false; return 0 }
+            saved.join.item = .Binary([])
+            let _ = csv_write(mut h, saved.inputs, mut saved.join, mut out)
+        } else if frame.resume is .BuiltinArgument(call) && call.join.field is .Some(_) {
             // PHP finishes the format with empty conversions while the exception
             // is pending. A later invalid field can replace it with a ValueError.
             let .BuiltinArgument(saved) = move frame.resume else { assert false; return 0 }
