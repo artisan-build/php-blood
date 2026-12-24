@@ -37,6 +37,14 @@ priv fn restore_reporting(mut out: Output, depth: u64) {
 }
 
 priv fn fallback(mut out: Output, notice: Notice) {
+    // Compare the message before applying the reporting mask. A silenced
+    // notice can suppress a later warning with the same text.
+    if notice.level != 256 && ini_enabled(out.ignore_repeated_errors.current) {
+        if out.last is .Some(previous) && previous.text == notice.text {
+            if (previous.line == notice.line && out.last_file == out.file) || ini_enabled(out.ignore_repeated_source.current) { return }
+        }
+    }
+    out.last_file = out.file.clone()
     out.last = .Some(notice.clone())
     if notice.level == 256 {
         out.line = notice.line
@@ -196,7 +204,7 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Va
         let .Some(n) = out.last else { return .Null }
         let id = allocate(mut h)
         let keys: Vec<str> = ["type", "message", "file", "line"]
-        let file = if n.level == 1 { out.uncaught_file.clone() } else { h.filename.clone() }
+        let file = if n.level == 1 { out.uncaught_file.clone() } else { out.last_file.clone() }
         let values: Vec<Value> = [.Int(n.level), .Binary(std.bytes.of_str(n.text)), .Binary(std.bytes.of_str(file)), .Int(n.line.to_i64())]
         for i in 0..keys.len() {
             let c = create(mut h, values[i].clone())

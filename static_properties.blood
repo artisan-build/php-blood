@@ -6,19 +6,54 @@ priv fn static_access(p: Parser) -> bool {
         p.tokens[i+2].text.starts_with("$$") && !(p.tokens[i].text == "parent" && p.tokens[i+3].text == "::") && !variable_method(p, i+2)
 }
 
+// Only a literal receiver fails before execution. A variable containing
+// the same array must still run its side effects and throw at runtime.
+priv fn literal_scope(mut p: Parser, path: str, class_name: bool) -> bool {
+    if !path.starts_with("@") { return false }
+    let i = p.code.len()
+    while i > 0 {
+        i -= 1
+        let w = p.code[i].words
+        let kind = if w[0] == "element" {
+            if !w[2].starts_with("@") || (!w[1].ends_with("/+") && !w[1].contains("/:@")) { return false }
+            continue
+        } else if w[0] == "array" {
+            if w[1] != path { continue }
+            "array"
+        } else if w[0] == "lookup_const" {
+            let name = std.text.ascii_lower_str(w[2])
+            if name != "true" && name != "false" && name != "null" { return false }
+            if w[1] != path { continue }
+            move name
+        } else if w[0] == "set" {
+            if w[1] != path { continue }
+            if w[2].starts_with("s") {
+                let name = binary_text(literal(w[2]))
+                let absolute = name.starts_with("\\")
+                if absolute { name = name[1..].clone() }
+                let lower = std.text.ascii_lower_str(name)
+                if lower == "self" || lower == "parent" || lower == "static" {
+                    if absolute || !class_name { emit(mut p, p.code[i].line, ["declaration_error", "'\\$name' is an invalid class name"]) }
+                    else { p.code[i].words = ["class_name", path.clone(), move lower] }
+                } else if absolute && class_name { p.code[i].words[2] = "s${std.enc.hex_str(name)}" }
+                return true
+            }
+            ""
+        } else { return false }
+        if class_name && !kind.is_empty() {
+            emit(mut p, p.code[i].line, ["declaration_error", "Cannot use \"::class\" on $kind", "object_class"])
+        } else { emit(mut p, p.code[i].line, ["declaration_error", "Illegal class name"]) }
+        return true
+    }
+    false
+}
+
 // new and instanceof accept a variable path as the class. Parentheses
 // after a field belong to the constructor, not a method on the receiver.
 priv fn class_operand(mut p: Parser, line: u64) -> str fails { std.Malformed } {
     if peek(p) == "(" {
-        let start = p.code.len()
         let value = branch_subject(mut p, line)?
-        if p.code.len() == start+1 {
-            let w = p.code[start].words
-            let key = if w[0] == "lookup_const" { std.text.ascii_lower_str(w[2]) } else { "" }
-            if w[0] == "array" || (w[0] == "set" && !w[2].starts_with("s")) || key == "true" || key == "false" || key == "null" {
-                emit(mut p, line, ["declaration_error", "Illegal class name"])
-            }
-        }
+        let _ = literal_scope(mut p, value, false)
         return ":$value"
     }
     let scope = if is_variable(p) {
@@ -54,6 +89,7 @@ priv fn static_scope(mut p: Parser, line: u64) -> str fails { std.Malformed } {
         let literal = scalar(mut p)?
         let slot = temporary(mut p)
         emit(mut p, line, ["set", slot.clone(), move literal])
+        let _ = literal_scope(mut p, slot, false)
         return ":$slot"
     }
     if !is_variable(p) { return class_reference(mut p)? }

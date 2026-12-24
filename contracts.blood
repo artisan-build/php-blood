@@ -21,6 +21,27 @@ priv fn bases(code: Vec<Instruction>, name: str, aliases: Vec<ClassAlias>) -> Ve
     pending
 }
 
+// Finish each parent's inherited methods before examining its siblings.
+priv fn interface_contracts(code: Vec<Instruction>, at: u64, aliases: Vec<ClassAlias>) -> Vec<u64> {
+    let stack: Vec<u64> = [at]
+    let order: Vec<u64> = []
+    while !stack.is_empty() {
+        let current = stack.pop() catch { std.NotFound => { break } }
+        if order.contains(current) { continue }
+        order.push(current)
+        let members = class_members(code, current, code[current].target)
+        let i = members.len()
+        while i > 0 {
+            i -= 1
+            let w = code[members[i]].words
+            if w[0] != "implements" { continue }
+            let base = class_at(code, resolve_alias(aliases, w[2]))
+            if base < code.len() { stack.push(base) }
+        }
+    }
+    order
+}
+
 priv fn override_target(code: Vec<Instruction>, ancestors: Vec<u64>, attr: Vec<str>) -> bool {
     let property = attr[0] == "property_override"
     let name = attr[1]
@@ -363,8 +384,12 @@ priv fn contract_error(code: Vec<Instruction>, parent: u64, child: u64, origin: 
     let impl = code[child].words
     let was_static = spec[0] == "abstract_static" || spec[0] == "static_method"
     let now_static = impl[0] == "abstract_static" || impl[0] == "static_method"
-    if was_static && !now_static { return "Cannot make static method ${spec[1]}() non static in class ${impl[1].split("::")[0]}" }
-    if !was_static && now_static { return "Cannot make non static method ${spec[1]}() static in class ${impl[1].split("::")[0]}" }
+    if was_static != now_static {
+        let parts = impl[1].split("::")
+        let method = "${spec[1].split("::")[0]}::${parts[1]}"
+        if was_static { return "Cannot make static method $method() non static in class ${parts[0]}" }
+        return "Cannot make non static method $method() static in class ${parts[0]}"
+    }
     if concrete(spec[0]) && std.text.eq_ignore_ascii_case(spec[1].split("::")[1], "__construct") { return "" }
     // PHP checks a trait requirement's signature but permits a private implementation.
     if !from_trait && spec[2] != impl[2] && (spec[2] == "public" || impl[2] == "private") {
@@ -583,6 +608,13 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
         }
         if w[0] == "implements" && collection_interface(dependency) { continue }
         let base = class_at(code, dependency)
+        if w[0] == "implements" && base == code.len() {
+            let builtin = class_kind(code, dependency)
+            if !builtin.is_empty() && builtin != "interface" {
+                out.fatal = "Fatal error: $owner cannot implement ${w[2]} - it is not an interface"
+                return
+            }
+        }
         if w[0] == "use" && base != at {
             let origin = if base == code.len() { internal_type(dependency) }
                 else if code[base].words[3] != "trait" { code[base].words[1].clone() } else { "" }
@@ -618,7 +650,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     let missing: Vec<str> = []
     let private_missing: Vec<str> = []
     let names = ""
-    let ancestors = bases(code, owner, h.aliases)
+    let ancestors = if kind == "interface" { interface_contracts(code, at, h.aliases) } else { bases(code, owner, h.aliases) }
     let native_iterator = if derives(code, owner, "ArrayIterator") { "ArrayIterator" } else if derives(code, owner, "EmptyIterator") { "EmptyIterator" } else { "" }
     let iterator = !native_iterator.is_empty()
     let aggregate = false
@@ -706,6 +738,9 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
             return
         }
     }
+    // An interface keeps the first inherited declaration when it does not
+    // supply its own. Each later parent checks that declaration as the child.
+    let inherited_methods: Vec<u64> = []
     for base in ancestors {
         let origin = code[base].words[1]
         let from_trait = code[base].words[3] == "trait"
@@ -759,10 +794,12 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                 let sealed = concrete(w[0]) && final_method(code, i)
                 if w[2] == "private" && !(sealed && std.text.eq_ignore_ascii_case(w[1], "$origin::__construct")) { continue }
                 let full = "$owner::${w[1].split("::")[1]}"
+                let overridden = false
                 for j in own {
                     let impl = code[j].words
                     if !concrete(impl[0]) && impl[0] != "abstract_method" && impl[0] != "abstract_static" { continue }
                     if !std.text.eq_ignore_ascii_case(impl[1], full) { continue }
+                    overridden = true
                     if sealed {
                         out.line = code[j].line
                         out.fatal = "Fatal error: Cannot override final method $origin::${impl[1].split("::")[1]}()"
@@ -770,6 +807,17 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                     }
                     let error = contract_error(code, i, j, origin, false)
                     if !error.is_empty() { out.line = code[j].line; out.fatal = "Fatal error: $error"; return }
+                }
+                if kind == "interface" && !overridden {
+                    let method = w[1].split("::")[1].clone()
+                    let prior = for j in inherited_methods {
+                        if std.text.eq_ignore_ascii_case(code[j].words[1].split("::")[1], method) { break j }
+                    } else { i }
+                    if prior == i { inherited_methods.push(i) }
+                    else {
+                        let error = contract_error(code, i, prior, origin, false)
+                        if !error.is_empty() { out.line = code[prior].line; out.fatal = "Fatal error: $error"; return }
+                    }
                 }
             }
             if kind == "interface" { continue }
