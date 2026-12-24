@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+constants/bug45910 constants/bug45910_2
 new_args_without_ctor
 attributes/deprecated/functions/deprecated_handler_001
 constants/gh18850 constants/halt_compiler/bug54804
@@ -119,6 +120,9 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+string_offset_as_object string_offset_errors
+frameless_jmp_004 no_class_const_propagation_in_closures use_no_eval_conflict
+constants/gh10709 constants/gh10709_2 unary_minus_const_expr_consistency
 bug54547 zend_signed_multiply-64bit zend_signed_multiply-64bit-2 gh19679
 self_instanceof_outside_class self_method_or_prop_outside_class indirect_property_access bind_static_exception
 strlen frameless_jmp_001 frameless_jmp_002 static_method_non_existing_class static_global_scope
@@ -1059,6 +1063,16 @@ if __name__ == '__main__':
         namespace A { $f='strlen'; var_dump(strlen('abc'), $f('abc'), \strlen('abc')); }
         namespace B { var_dump(strlen('abc')); }
         namespace A { function strlen($s) {return 99;} }''', b'int(99)\nint(3)\nint(3)\nint(3)\n')
+    compare_source('namespace fallback sticks to the call site after a nested declaration', br'''<?php
+        namespace N;
+        function run(){var_dump(strlen('abc'));}
+        function install(){function strlen($s){return 77;} return 'xx';}
+        run(); var_dump(strlen(install())); run(); var_dump(strlen('abc'));''',
+        b'int(3)\nint(2)\nint(3)\nint(77)\n')
+    compare_source('failed namespace lookup neither evaluates arguments nor caches the failure', br'''<?php
+        namespace N;
+        function run(){try {probe(print 1);} catch(\Throwable $e){echo $e->getMessage();}}
+        run(); if(true){function probe($arg){echo $arg;}} run();''', br'Call to undefined function N\probe()11')
     compare_source('group imports in types and dynamic construction', br'''<?php
         namespace B; class X{} function test(){return 2;} const C=3;
         namespace A; use B\{X as Y, function test as t, const C};

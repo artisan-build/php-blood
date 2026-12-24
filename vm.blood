@@ -1516,6 +1516,18 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if unit == 0 || !code[unit-1].words.contains("$pc") { register_function(mut h, code, pc, mut out) }
             next = ins.target
         }
+        else if op == "namespace_callback" {
+            // PHP caches the first successful resolution per call site.
+            let index = if ins.target != 0 { ins.target }
+                else if callback_at(h, code, ins.words[2]) < code.len() { 2 }
+                else if callback_at(h, code, ins.words[3]) < code.len() || !function_extension(std.text.ascii_lower_str(ins.words[3])).is_empty() { 3 }
+                else { 0 }
+            if index == 0 { out.fatal = "Error: Call to undefined function ${ins.words[2]}()" }
+            else {
+                write_slot(mut h, ins.words[1], .Binary(std.bytes.of_str(ins.words[index])), mut out)
+                code[pc].target = index
+            }
+        }
         else if op == "resolve" {
             if code[ins.target].words[0] == "conditional" && callback_at(h, code, ins.words[1]) == code.len() {
                 out.fatal = "Error: Call to undefined function ${ins.words[1]}()"

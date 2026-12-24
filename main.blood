@@ -133,7 +133,14 @@ priv fn write_root(mut h: Heap, name: str, mode: WriteMode) -> Place {
     }
     let p = Place.Var(slot)
     if mode != WriteMode.Remove && lookup(h, p) == 0 {
-        let c = create(mut h, .Null)
+        let c = if slot >= first_temp() && !h.spare_temps.is_empty() {
+            let id = h.spare_temps.pop() ?? 0
+            assert id != 0 && h.cells[id].owners == 0 && h.cells[id].value is .Undefined
+            h.cells[id].owners = 1
+            h.cells[id].revision += 1
+            h.cells[id].value = .Null
+            id
+        } else { create(mut h, .Null) }
         h.vars[slot] = c
     }
     p
@@ -224,7 +231,8 @@ priv fn walk_destination(mut h: Heap, root: Place, parts: Vec<str>, start: u64, 
             storage
         } else {
             if h.cells[parent].value is .Binary(_) {
-                reject_string_update(h, parts[i], i+1 < parts.len(), if removing { "unset" } else { "reference" }, mut out)
+                let next = if i+1 < parts.len() { parts[i+1].clone() } else { "" }
+                reject_string_update(h, parts[i], next, if removing { "unset" } else { "reference" }, mut out)
                 return .None
             }
             out.fatal = if h.cells[parent].value is .Object(obj) { "Error: Cannot use object of type ${h.tables[obj].lineage[0]} as array" }
@@ -312,7 +320,8 @@ priv fn read_dimensions(h: Heap, parts: Vec<str>, update: str, mut fixed: str, m
         }
         if h.cells[c].value is .Binary(bytes) {
             if !update.is_empty() {
-                reject_string_update(h, parts[i], i+1 < parts.len(), update, mut out)
+                let next = if i+1 < parts.len() { parts[i+1].clone() } else if update == "property" || update == "unset" { "." } else { "" }
+                reject_string_update(h, parts[i], next, update, mut out)
                 return .Null
             }
             let result = bytes.clone()
@@ -426,6 +435,18 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
     }
     if op == "unset" {
         if destination(mut h, path, .Remove, mut out) is .Some(p) {
+            // Reuse only detached scalar temporaries. References, iterators
+            // and objects can leave identity or cleanup work behind.
+            if p is .Var(slot) && slot >= first_temp() {
+                let id = h.vars[slot]
+                let cell = h.cells[id]
+                if cell.owners == 1 && !cell.reference && !cell.constructing && !cell.was_unset && cell.iterator_handle == 0 && cell.sources.is_empty() &&
+                    (cell.value is .Int(_) || cell.value is .Double(_) || cell.value is .Bool(_) || cell.value is .Binary(_) || cell.value == Value.Null) {
+                    bind(mut h, p, 0)
+                    h.spare_temps.push(id)
+                    return
+                }
+            }
             if p is .Item { table, index } && h.tables[table].handle != 0 && !h.tables[table].fields[index].owner.is_empty() {
                 let empty = create(mut h, .Undefined)
                 h.cells[empty].was_unset = true

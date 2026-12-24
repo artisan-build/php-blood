@@ -385,7 +385,12 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     }
     let field = if op == "fetch" { w[3].clone() } else { parts[1].clone() }
     let name = property_name(h, field, mut out)
-    let obj = read_value(h, parts[0], mut out)
+    let updating = op == "copy" || op == "unset" || (op == "fetch" && w.len() > 4 && w[4] == "update")
+    let obj = if updating && parts[0].contains("/") {
+        let fixed = ""
+        read_dimensions(h, parts[0].split("/"), if op == "unset" { "unset" } else { "property" }, mut fixed, mut out)
+    } else { read_value(h, parts[0], mut out) }
+    if !out.fatal.is_empty() { return pc+1 }
     let .Object(wrapper) = obj else {
         if op == "isset" { write_slot(mut h, w[2], .Bool(false), mut out) }
         else if receiver_fetch(w) {

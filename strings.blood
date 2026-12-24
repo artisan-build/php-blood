@@ -130,11 +130,11 @@ priv fn string_key_index(h: Heap, value: Value, quiet: bool, mut out: Output) ->
     .None
 }
 
-priv fn reject_string_update(h: Heap, key: str, nested: bool, kind: str, mut out: Output) {
+priv fn reject_string_update(h: Heap, key: str, next: str, kind: str, mut out: Output) {
     if kind == "unset" {
         // A final unset rejects the container without coercing its subscript.
         out.fatal = "Error: Cannot unset string offsets"
-        if !nested { return }
+        if next.is_empty() { return }
         let value = raw_key(h, key, mut out)
         if value is .Binary(bytes) {
             if !(numeric(bytes).value is .Int(_)) { return }
@@ -142,7 +142,8 @@ priv fn reject_string_update(h: Heap, key: str, nested: bool, kind: str, mut out
             diagnose(mut out, "Warning: String offset cast occurred")
         } else if !(value is .Int(_)) { return }
     } else if string_index(h, key, false, mut out) is .None { return }
-    out.fatal = if nested { "Error: Cannot use string offset as an array" }
+    out.fatal = if next.starts_with(".") { "Error: Cannot use string offset as an object" }
+        else if !next.is_empty() { "Error: Cannot use string offset as an array" }
         else if kind == "step" { "Error: Cannot increment/decrement string offsets" }
         else if kind == "compound" { "Error: Cannot use assign-op operators with string offsets" }
         else { "Error: Cannot create references to/from string offsets" }
