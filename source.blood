@@ -887,6 +887,16 @@ priv fn compile_program(source: str, move directory: str, filename: str, move fo
                         if p.code[i].words[0] == "lambda" { i = p.code[i].target; continue }
                         if p.code[i].words[0] == "spread" { p.code[i].words[0] = "constant_spread" }
                         if p.code[i].words[0] == "first" { constant_callable(mut p, begin, i, line) }
+                        let op = p.code[i].words[0]
+                        let error = if op == "object_class" { "(expression)::class cannot be used in constant expressions" }
+                            else if op == "new" && p.code[i].words[2] == "static" { "\"static\" is not allowed in compile-time constants" }
+                            else if op == "invoke" || op == "call" || op == "resolve" || op == "send" { "Constant expression contains invalid operations" }
+                            else if op == "class_name" { constant_scope_error(p.code[i].words[2], "class") }
+                            else if op == "class_const" && p.code[i].words.len() > 5 { "Dynamic class names are not allowed in compile-time class constant references" }
+                            else if op == "class_const" { constant_scope_error(p.code[i].words[2], p.code[i].words[3]) }
+                            else { "" }
+                        if !error.is_empty() { p.code[i].words = ["declaration_error", move error]; p.code[i].line = line }
+                        else if op == "class_name" && (p.code[i].words[2] == "parent" || p.code[i].words[2] == "self") { p.code[i].words.push("constant") }
                         i += 1
                     }
                     move result

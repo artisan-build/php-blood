@@ -1,5 +1,35 @@
 namespace php_blood
 
+// A trait or closure may still acquire a parent when it is composed or bound.
+priv fn relative_scope_error(p: Parser, name: str) -> str {
+    if name != "parent" && name != "self" && name != "static" { return "" }
+    if p.context.starts_with("{closure:") { return "" }
+    if p.context != p.filename && !p.context.contains("::") { return "Cannot use \"$name\" when no class scope is active" }
+    if name == "parent" {
+        let i = p.code.len()
+        while i > 0 {
+            i -= 1
+            if p.code[i].words[0] != "class" || p.code[i].target != 0 { continue }
+            if p.code[i].words[3] != "trait" && p.code[i].words[2].is_empty() { return "Cannot use \"parent\" when current class scope has no parent" }
+            break
+        }
+    }
+    ""
+}
+
+priv fn constant_scope_error(scope: str, member: str) -> str {
+    let class_name = std.text.eq_ignore_ascii_case(member, "class")
+    if scope.starts_with("$$") {
+        if class_name { return "(expression)::class cannot be used in constant expressions" }
+        return "Dynamic class names are not allowed in compile-time class constant references"
+    }
+    if std.text.eq_ignore_ascii_case(scope, "static") {
+        if class_name { return "static::class cannot be used for compile-time class name resolution" }
+        return "\"static::\" is not allowed in compile-time constants"
+    }
+    ""
+}
+
 // A literal string is a legal function name, but even a constant containing
 // that same string is a dynamic expression. Validate before executing code.
 priv fn constant_callable(mut p: Parser, begin: u64, i: u64, line: u64) {
@@ -78,10 +108,15 @@ priv fn incompatible_default(code: Vec<Instruction>, hint: str, text: str) -> st
 }
 
 priv fn declared_initializer(mut p: Parser, shared: bool) -> str fails { std.Malformed } {
+    if shared && p.cursor+2 < p.tokens.len() && peek(p) == "(" && std.text.eq_ignore_ascii_case(p.tokens[p.cursor+1].text, "object") && p.tokens[p.cursor+2].text == ")" {
+        let at = row(p)
+        emit(mut p, at, ["declaration_error", "Object casts are not supported in this context"])
+        p.cursor += 3
+    }
     if shared && peek(p) == "new" {
         let line = row(p)
-        object_initializer(mut p)?
         emit(mut p, line, ["declaration_error", "New expressions are not supported in this context"])
+        object_initializer(mut p)?
         return "n"
     }
     let start = p.cursor
@@ -116,7 +151,13 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
             emit(mut p, line, ["declaration_error", "The (unset) cast is no longer supported"])
             p.cursor += 1
         }
-        let item = if is_variable(p) {
+        let at = row(p)
+        let item = if is_variable(p) && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "::" {
+            let error = constant_scope_error(peek(p), p.tokens[p.cursor+2].text)
+            emit(mut p, at, ["declaration_error", move error])
+            p.cursor += 3
+            "n"
+        } else if is_variable(p) {
             let line = row(p)
             emit(mut p, line, ["declaration_error", "Constant expression contains invalid operations"])
             p.cursor += 1
@@ -134,8 +175,23 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
                 "@${std.enc.hex_str(key)}"
             } else { identifier(mut p)? }
             if std.text.eq_ignore_ascii_case(name, "class") { name = "class" }
+            let error = if name == "class" { relative_scope_error(p, owner) } else { "" }
+            if error.is_empty() { error = constant_scope_error(owner, name) }
+            if !error.is_empty() { emit(mut p, at, ["declaration_error", move error]) }
             "$owner::$name"
         } else { initializer(mut p)? }
+        if peek(p) == "(" {
+            emit(mut p, at, ["declaration_error", "Constant expression contains invalid operations"])
+            p.cursor += 1
+            while !accept(mut p, ")") {
+                let _ = class_initializer(mut p)?
+                if !accept(mut p, ",") { expect(mut p, ")")?; break }
+            }
+        }
+        if peek(p) == "::" && p.cursor+1 < p.tokens.len() && std.text.eq_ignore_ascii_case(p.tokens[p.cursor+1].text, "class") {
+            emit(mut p, at, ["declaration_error", "(expression)::class cannot be used in constant expressions"])
+            p.cursor += 2
+        }
         let more = match peek(p) { "+" | "-" | "*" | "/" | "%" | "|" | "&" | "^" | "<<" | ">>" => true, _ => false }
         if (more || !term.is_empty()) && item.starts_with("[") { fail std.Malformed { at: row(p) } }
         if more && term.is_empty() { term.push("#;") }

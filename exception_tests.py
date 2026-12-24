@@ -7,6 +7,9 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    for scope in [b'self', b'parent']:
+        diagnostics(f'global constant resolves {scope!r}', b'<?php echo 1; const X=' + scope + b'::class;', 255)
+    diagnostics('invalid call before execution', b'<?php echo 1; const X=unknown(1);', 255)
     for gap in [b' ', b'\n']:
         diagnostics(f'constant expression trace with separator {gap!r}',
                     b'<?php class A {const X=self::MISSING;}' + gap + b'echo A::X;', 255)
