@@ -91,7 +91,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 ZEND_CASES = '''
 type_declarations/add_return_type type_declarations/closure_with_variadic
 type_declarations/self_on_closure_in_method type_declarations/standalone_null
-type_declarations/static_type_in_final_class
+type_declarations/static_type_in_final_class type_declarations/internal_function_strict_mode
 magic_methods/bug46409 inheritance/argument_restriction_004 inheritance/bug62609_2
 ArrayAccess/ArrayAccess_indirect_append ArrayAccess/bug71731
 dereference/dereference_005 dereference/dereference_006 dereference/dereference_008
@@ -875,6 +875,16 @@ if __name__ == '__main__':
         $a=[[2]];$before=$a;$x=5;
         try { snapshot()[0][0] =& $x; } catch (Error $e) { echo $e->getMessage(); }
         live()[0][0] =& $x; $x++; var_dump($a,$before);''')
+    compare_source('string returns convert before finally and chain conversion failures', b'''<?php
+        class S { function __toString() { echo 'cast'; return 'ok'; } }
+        class Bad { function __toString() { throw new Exception('original'); } }
+        function text($value): string {
+            try { return $value; }
+            catch (TypeError $e) { echo $e->getMessage(), $e->getPrevious()->getMessage(); return 'caught'; }
+            finally { echo get_class($value); }
+        }
+        function keep($value): string|S { return $value; }
+        $s = new S; var_dump(text($s), text(new Bad), keep($s) === $s);''')
     compare_source('tentative returns can be suppressed without weakening parameter checks', b'''<?php
         class Clock extends DateTime {
             #[ReturnTypeWillChange] public function format($pattern) { return $pattern; }

@@ -550,10 +550,12 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
         }
         h.vars = move frame.vars
         out.line = frame.line
-        if frame.resume is .ReferenceWrite { cell, failure } {
-            release(mut h, cell)
+        if frame.resume is .ReferenceWrite { cell: _, failure: _ } || frame.resume is .StringReturn(_) {
             let prior = h.raised
-            out.fatal = failure.clone()
+            if frame.resume is .ReferenceWrite { cell, failure } {
+                release(mut h, cell)
+                out.fatal = failure.clone()
+            } else if frame.resume is .StringReturn(failure) { out.fatal = failure.clone() }
             engine_error(mut h, code, mut out)
             if h.cells[h.raised].value is .Object(error) { chain_previous(mut h, error, thrown) }
             release(mut h, prior)
