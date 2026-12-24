@@ -1613,6 +1613,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 write_slot(mut h, ins.words[1], move v, mut out)
             }
         }
+        else if literal_fetch(ins) && next < code.len() && code[next].words[0] == "dynamic_arg" && code[next].words[2] == ins.words[2] && dynamic_reference(h, code, code[next]) {
+            out.fatal = "Error: Cannot use temporary expression in write context"
+        }
         else if op == "ref" && ins.words[2].contains("/.") {
             next = property_reference(mut h, code, pc, ins.words[1], ins.words[2], mut out)
         }
@@ -1850,7 +1853,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 }
             } else if !exception_call(mut h, code, pc, mut next, mut out) && op == "invoke" && out.fatal.starts_with("Error: Call to ") { next = missing_call(mut h, code, pc, mut out) }
         } else if op == "leave" {
-            next = transfer(mut h, code, .Returning(!ins.words[1].is_empty()), ins.words[1], mut out)
+            next = transfer(mut h, code, .Returning(pc), ins.words[1], mut out)
         } else { execute(mut h, ins.words, mut out) }
         if !h.frames.is_empty() && out.fatal.is_empty() && !out.unsupported {
             let frame = h.frames[h.frames.len()-1]

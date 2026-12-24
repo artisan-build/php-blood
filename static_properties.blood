@@ -3,10 +3,59 @@ namespace php_blood
 priv fn static_access(p: Parser) -> bool {
     let i = if peek(p) == "\\" { p.cursor+1 } else { p.cursor }
     i+3 < p.tokens.len() && p.tokens[i+1].text == "::" &&
-        p.tokens[i+2].text.starts_with("$$") && p.tokens[i+3].text != "::" && !variable_method(p, i+2)
+        p.tokens[i+2].text.starts_with("$$") && !(p.tokens[i].text == "parent" && p.tokens[i+3].text == "::") && !variable_method(p, i+2)
+}
+
+// new and instanceof accept a variable path as the class. Parentheses
+// after a field belong to the constructor, not a method on the receiver.
+priv fn class_operand(mut p: Parser, line: u64) -> str fails { std.Malformed } {
+    if peek(p) == "(" {
+        let start = p.code.len()
+        let value = branch_subject(mut p, line)?
+        if p.code.len() == start+1 {
+            let w = p.code[start].words
+            let key = if w[0] == "lookup_const" { std.text.ascii_lower_str(w[2]) } else { "" }
+            if w[0] == "array" || (w[0] == "set" && !w[2].starts_with("s")) || key == "true" || key == "false" || key == "null" {
+                emit(mut p, line, ["declaration_error", "Illegal class name"])
+            }
+        }
+        return ":$value"
+    }
+    let scope = if is_variable(p) {
+        let name = peek(p).to_owned()
+        let slot = name_of(mut p)?
+        if slot != "this" { emit(mut p, line, ["check_var", slot.clone(), move name]) }
+        ":$slot"
+    } else { class_reference(mut p)? }
+    loop {
+        if scope.starts_with(":") && (peek(p) == "[" || peek(p) == "->" || peek(p) == "?->") {
+            let path = read_path(mut p, scope[1..].clone(), true)?
+            let src = fetch_fields(mut p, line, move path, false)
+            scope = ":${evaluated_operand(mut p, line, move src)}"
+        }
+        if !accept(mut p, "::") { break }
+        let at = row(p)
+        if !is_variable(p) {
+            let field = take_token(mut p)?
+            emit(mut p, at, ["parse_error", "syntax error, unexpected identifier \"$field\", expecting variable or \"$$\""])
+            break
+        }
+        let field = static_field_name(mut p)?
+        let value = temporary(mut p)
+        emit(mut p, line, ["load_scope", scope.clone()])
+        emit(mut p, line, ["static_access", move scope, move field, "read", value.clone()])
+        scope = ":$value"
+    }
+    scope
 }
 
 priv fn static_scope(mut p: Parser, line: u64) -> str fails { std.Malformed } {
+    if peek(p).byte(0) == 39 || peek(p).byte(0) == 34 {
+        let literal = scalar(mut p)?
+        let slot = temporary(mut p)
+        emit(mut p, line, ["set", slot.clone(), move literal])
+        return ":$slot"
+    }
     if !is_variable(p) { return class_reference(mut p)? }
     let name = peek(p).to_owned()
     let slot = name_of(mut p)?

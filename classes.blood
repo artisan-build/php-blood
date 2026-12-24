@@ -706,6 +706,21 @@ priv fn method_operand(mut p: Parser, begin: u64, qualified: bool, slot: str, ds
     emit(mut p, line, move words)
 }
 
+priv fn literal_fetch(ins: Instruction) -> bool {
+    ins.target == std.u64.MAX && (ins.words[0] == "fetch" || ins.words[0] == "dimension")
+}
+
+// A temporary slot alone says nothing about writability: call results and
+// variable lookups also use them. Propagate literal origins across offsets.
+priv fn literal_receiver(code: Vec<Instruction>, path: str) -> bool {
+    if !path.starts_with("@") || code.is_empty() { return false }
+    let last = code[code.len()-1]
+    let w = last.words
+    if literal_fetch(last) { return w[2] == path }
+    if w[0] == "element" || w[0] == "ref" { return w[1].starts_with("$path/") }
+    (w[0] == "array" || w[0] == "set") && w[1] == path
+}
+
 priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
     let first = row(p)
     let inherited = peek(p) == "->" && nullsafe_result(p.code, p.code.len(), path)
@@ -713,6 +728,7 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
     let skips: Vec<u64> = []
     while peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" || peek(p) == "[" {
         let line = row(p)
+        let literal = skips.is_empty() && (peek(p) == "[" || peek(p) == "->") && literal_receiver(p.code, path)
         // A returned object can be written through. Keep the property path
         // intact until we know whether the operation needs to fetch it.
         if skips.is_empty() && peek(p) == "->" && !p.code.is_empty() {
@@ -743,8 +759,9 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
             let after = p.tokens[end].text
             if skips.is_empty() && before > 0 && (after == "??=" || after == "=" || compound_operator(after) || after == "++" || after == "--") {
                 let op = p.code[before-1].words[0].clone()
-                if !call_result(p.code, before, path) && op != "strlen" && !counting(op) && op != "type_test" { fail std.Malformed { at: line } }
-                if op == "invoke" {
+                if literal { emit(mut p, line, ["declaration_error", "Cannot use temporary expression in write context"]) }
+                else if !call_result(p.code, before, path) && op != "strlen" && !counting(op) && op != "type_test" { fail std.Malformed { at: line } }
+                else if op == "invoke" {
                     // Method dispatch is dynamic, so target can point to the
                     // consuming expression instead of a function declaration.
                     p.code[before-1].target = p.code.len()
@@ -768,6 +785,7 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
             expect(mut p, "]")?
             let dst = temporary(mut p)
             emit(mut p, line, ["dimension", "$path/$key", dst.clone()])
+            if literal { p.code[p.code.len()-1].target = std.u64.MAX }
             path = move dst
             continue
         }
@@ -820,7 +838,10 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
                     emit(mut p, line, ["class_const", path.clone(), ":$receiver", ":$slot", if folded { "literal" } else { "dynamic" }])
                     if variable_scope { p.code[p.code.len()-1].words.push("variable_scope") }
                 }
-                else { emit(mut p, line, ["fetch", move receiver, path.clone(), ":$slot"]) }
+                else {
+                    emit(mut p, line, ["fetch", move receiver, path.clone(), ":$slot"])
+                    if literal { p.code[p.code.len()-1].target = std.u64.MAX }
+                }
                 continue
             }
             method_operand(mut p, begin, qualified, slot, path, move receiver)
@@ -828,7 +849,11 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
         }
         let method_line = row(p)
         let name = if direct { "" } else { identifier(mut p)? }
-        if peek(p) != "(" { path = fetch_fields(mut p, line, "$path/.$name", false); continue }
+        if peek(p) != "(" {
+            path = fetch_fields(mut p, line, "$path/.$name", false)
+            if literal { p.code[p.code.len()-1].target = std.u64.MAX }
+            continue
+        }
         if (inherited || !skips.is_empty()) && callable_placeholder(mut p) {
             emit(mut p, line, ["declaration_error", "Cannot combine nullsafe operator with Closure creation"])
             continue
@@ -846,7 +871,9 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
     }
     if peek(p) == "=" || peek(p) == "??=" || compound_operator(peek(p)) || peek(p) == "++" || peek(p) == "--" {
         let at = if p.code.is_empty() { first } else { p.code[p.code.len()-1].line }
-        if !reject_call_write(mut p, path, at) {
+        if literal_receiver(p.code, path) && p.code[p.code.len()-1].words[0] == "fetch" {
+            emit(mut p, at, ["declaration_error", "Cannot use temporary expression in write context"])
+        } else if !reject_call_write(mut p, path, at) {
             if skips.is_empty() { return path }
             emit(mut p, first, ["declaration_error", "Can't use nullsafe operator in write context"])
         }
