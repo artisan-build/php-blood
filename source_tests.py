@@ -131,6 +131,7 @@ bug20242 bug22836 bug26802 bug27304 bug27669 bug28072 bug29104 bug29210 bug32427
 bug34137 bug34678 bug35163_2 bug35509 bug37811 bug38287 bug39018_2 bug43053 bug44653
 bug45180 bug45744 bug48899 bug50255 bug51176 bug52355 bug53971 bug54039 bug60833
 bug64979 bug65108 bug66608 bug67169 bug67922 bug68191 bug69825 bug69871 bug70478
+bug70332 bug71529 bug71622 bug72543 bug72543_3 bug72543_4 bug72543_5 gh13178_3
 recursive_array_comparison bug69756
 offsets/array_offset_002 bug70662 array_hash_zero loop_free_on_return live_range_phi_leak register_shutdown_function_refcount
 bug35017 bug46196 bug46241 bug63206 bug63206_1 bug63206_2
@@ -2628,6 +2629,22 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('nested functions skip deleted keys', b'''<?php
         $a = ['x' => 1, 7 => 2, 'y' => 3]; unset($a[7]);
         var_dump(array_reverse(array_keys($a)), array_values($a) === [1,3]);''')
+    compare_source('receiver references detach while ordinary variables remain aliases', b'''<?php
+        class Receiver {
+            public $n=1;
+            function run() {
+                $v=$this; $a=[&$this,&$v]; $a[0]->n=2; $a[0]=3; $a[1]=4;
+                var_dump($this,$v,$a);
+                $ref=&$this; $ref=null; var_dump($this);
+            }
+        }
+        (new Receiver)->run();''')
+    compare_source('array_values preserves packed list cursors but resets sparse ones', b'''<?php
+        foreach ([[1,2,3],[0=>1,2=>2,3=>3],['x'=>1,2,3]] as $a) {
+            next($a); $b=array_values($a); var_dump(key($a),key($b));
+            next($b); $b[0]=9; var_dump(key($a),key($b),$a,$b);
+        }
+        $a=[1,2,3];next($a);unset($a[2]);$b=array_values($a);$b[]=9;var_dump(key($b),$b);''')
     compare_source('negative byte offset', b'''<?php
         $x = hex2bin('ff0061'); var_dump($x[-3], $x[-2], $x[-1]);''')
     compare_source('a property reached through a returned object is writable', b'''<?php
