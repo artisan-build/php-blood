@@ -938,16 +938,15 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, skip: bool, move directive
     let body = lex(unit.source, mut cursor, 0, mut errors, mut prelude)?
     if !errors.is_empty() || !prelude.is_empty() { fail std.Malformed { at: line } }
     for token in body {
-        match std.text.ascii_lower_str(token.text) {
-            "namespace" | "use" | "goto" => fail std.Malformed { at: token.line },
-            _ => {},
-        }
+        if std.text.eq_ignore_ascii_case(token.text, "goto") { fail std.Malformed { at: token.line } }
     }
     let dir = if p.directory.is_empty() { "" } else { binary_text(literal(p.directory)) }
     let file = if dir.is_empty() { unit.name.clone() } else if dir == "/" { "/${unit.name}" } else { "$dir/${unit.name}" }
     let saved = std.mem.take(mut p.tokens)
     let resume = p.cursor
     let caller = std.mem.take(mut p.filename)
+    let caller_scope = p.scope.clone()
+    p.scope = name_scope("")
     let caller_ticks = p.ticks
     p.ticks = 0
     p.filename = file.clone()
@@ -975,6 +974,7 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, skip: bool, move directive
     p.cursor = resume
     p.context = caller.clone()
     p.filename = move caller
+    p.scope = move caller_scope
     p.ticks = caller_ticks
     tick_point(mut p, line)
 }
@@ -1023,7 +1023,7 @@ priv fn top_level(mut p: Parser, unit: Option<SourceUnit>) fails { std.Malformed
     while !peek(p).is_empty() {
         if accept(mut p, ";") { continue }
         if (!bracketed || inside) && parse_label(mut p) { continue }
-        if unit is .Some(file) && !bracketed && !plain {
+        if unit is .Some(file) && (!bracketed || inside) {
             let token = peek(p).to_owned()
             let op = std.text.ascii_lower_str(token)
             if op == "include" || op == "require" || op == "include_once" || op == "require_once" {
