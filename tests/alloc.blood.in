@@ -25,6 +25,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath, Entropy } {
     audit(h)
 }
 
+test "failed property reflection retains the loader exception until the wrapper dies" {
+    let code = compile_php("<?php spl_autoload_register(function($$n){throw new Exception($$n);});try{new ReflectionProperty('Ghost','x');}catch(ReflectionException $$e){echo strlen($$e->getPrevious()->getMessage());}")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "recursive variance linking releases suspended declarations" {
     let code = compile_php("<?php class A{function f():B{}}spl_autoload_register(function($$name){if($$name==='B'){class B extends A{function f():C{return new C;}}}else{class C extends B{public $$x=5;}}});echo (new B)->f()->x;")?
     provide { Allocator, LibMath, Entropy } {

@@ -106,7 +106,7 @@ if __name__ == '__main__':
                      'date_time_fractions_create_from_format', 'bug75232', 'bug73426', 'gh11854'],
             'json': ['001', '003', '004', 'bug50224', 'bug73991', 'pass003', 'json_encode_exceptions',
                      'json_decode_basic', 'json_decode_exceptions', 'json_validate_003', 'json_validate_005'],
-            'reflection': ['ReflectionClass_getParentClass', 'ReflectionClass_getConstant_basic',
+            'reflection': ['007', 'ReflectionClass_getParentClass', 'ReflectionClass_getConstant_basic',
                            'ReflectionReference_errors',
                            'ReflectionGenerator_after_termination', 'ReflectionGenerator_getFunction',
                            'ReflectionGenerator_getTrace',

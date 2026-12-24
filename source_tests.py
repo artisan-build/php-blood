@@ -900,6 +900,20 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
                  'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321', 'gh16135']:
         compare_source('output '+case, *fixture_parts(output / (case+'.phpt')))
     reflection = root.parents[1] / 'ext/reflection/tests'
+    compare_source('ReflectionClass autoload', *fixture_parts(reflection / 'bug26640.phpt'))
+    compare_source('reflection preserves lookup inputs and distinguishes wrapped loader failures', b'''<?php
+$key = 'x';
+spl_autoload_register(function($name) use (&$key) {
+    $key = 'changed';
+    if ($name === 'Item') { class Item { public $x; } return; }
+    throw new Exception($name);
+});
+var_dump((new ReflectionProperty('Item', $key))->getName());
+try { new ReflectionProperty('Missing', 'x'); }
+catch (ReflectionException $e) { echo $e->getMessage(), $e->getPrevious()->getMessage(), $e->getTraceAsString(); }
+try { new ReflectionMethod('Other', 'run'); }
+catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsString(); }
+''')
     for case in ['construct', 'getBackingType', 'getCase', 'getCases', 'hasCase', 'isBacked',
                  'UnitCase_construct', 'UnitCase_getValue', 'BackedCase_getBackingValue', 'BackedCase_getBackingValue_002']:
         prefix = 'ReflectionEnum' if case.startswith(('UnitCase', 'BackedCase')) else 'ReflectionEnum_'

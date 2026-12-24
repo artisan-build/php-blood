@@ -28,7 +28,7 @@ priv fn reflector(mut h: Heap, kind: str, move name: Value, owner: str) -> Value
     add_field(mut h, id, field.clone(), move name)
     if reflector_has_class(kind) {
         field.name = "class"
-        add_field(mut h, id, move field, .Binary(std.bytes.of_str(owner)))
+        add_field(mut h, id, move field, if owner.is_empty() { .Undefined } else { .Binary(std.bytes.of_str(owner)) })
     }
     .Object(id)
 }
@@ -176,6 +176,37 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
     }
 }
 
+priv fn reflection_loader(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> Option<u64> {
+    let w = code[pc].words
+    let factory = std.text.eq_ignore_ascii_case(w[1], "ReflectionMethod::createFromMethodName")
+    let kind = if factory { "ReflectionMethod" } else {
+        if w[1] != "__construct" { return .None }
+        let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return .None }
+        h.tables[id].lineage[0].clone()
+    }
+    let single = factory || kind == "ReflectionClass" || kind == "ReflectionEnum"
+    if !single && !reflector_has_class(kind) { return .None }
+    if w.len() != (if single { 5 } else { 6 }) { return .None }
+    let first = read_value(h, w[4], mut out)
+    if !(first is .Binary(_)) { return .None }
+    let name = binary_text(first)
+    if factory {
+        let parts = name.split("::")
+        if parts.len() != 2 { return .None }
+        name = parts[0].clone()
+    }
+    if name.starts_with("\\") { name = name[1..].clone() }
+    if !reflected_name(h, code, name).is_empty() || !can_autoload(h, name) { return .None }
+    let inputs: Vec<Value> = [move first]
+    if !single {
+        let key = read_value(h, w[5], mut out)
+        if !(key is .Binary(_)) { return .None }
+        inputs.push(move key)
+    }
+    let call = AutoloadCall { op: "reflect", dst: "", name: move name, argument: move kind, inputs: move inputs, roots: h.loaders.clone(), cursor: 0 }
+    .Some(autoload_next(mut h, code, pc, move call, mut out))
+}
+
 priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
     let factory = std.text.eq_ignore_ascii_case(w[1], "ReflectionMethod::createFromMethodName")
     let receiver = if factory { 0 } else { h.vars[variable(w[3])] }
@@ -192,14 +223,19 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
         return true
     }
     if !reflector_kind(kind) { return false }
+    let actual: Vec<Value> = []
+    for i in 4..w.len() { actual.push(read_value(h, w[i], mut out)) }
+    reflection_values(mut h, code, w, receiver, factory, move kind, move actual, mut out)
+}
+
+priv fn reflection_values(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, receiver: u64, factory: bool, move kind: str, move actual: Vec<Value>, mut out: Output) -> bool {
+    let id = if factory { 0 } else if h.cells[receiver].value is .Object(obj) { obj } else { return false }
     let method = std.text.ascii_lower_str(w[1])
     let inspected = Value.Null
     if kind == "ReflectionObject" && method != "__construct" {
         kind = "ReflectionClass"
         inspected = h.cells[h.tables[id].reflected_object].value.clone()
     }
-    let actual: Vec<Value> = []
-    for i in 4..w.len() { actual.push(read_value(h, w[i], mut out)) }
     let raw_hook: u64 = 0
     let result = Value.Null
     let label = match method {
@@ -436,12 +472,7 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
         result = reflection_query(mut h, code, owner, method, mut out)
     } else { out.unsupported = true }
     if !out.fatal.is_empty() {
-        let args = allocate(mut h)
-        for value in actual {
-            let cell = create(mut h, value.clone())
-            append_dense(mut h, args, cell)
-        }
-        internal_exception(mut h, code, label, kind, receiver, args, mut out)
+        reflection_error(mut h, code, label, kind, receiver, actual, mut out)
         if raw_hook != 0 {
             let header = code[raw_hook].words[1]
             let owner = header.split("::")[0].clone()
@@ -451,4 +482,13 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
         }
     } else { write_slot(mut h, w[2], move result, mut out) }
     true
+}
+
+priv fn reflection_error(mut h: Heap, code: Vec<Instruction>, label: str, kind: str, receiver: u64, actual: Vec<Value>, mut out: Output) {
+    let args = allocate(mut h)
+    for value in actual {
+        let cell = create(mut h, value.clone())
+        append_dense(mut h, args, cell)
+    }
+    internal_exception(mut h, code, label, kind, receiver, args, mut out)
 }
