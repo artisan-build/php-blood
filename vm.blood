@@ -219,11 +219,15 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
             }
             magic = b.magic is .Some(_)
             opaque_magic = b.opaque_magic
+            if b.builtin == "call_user_func" && ins.target > 0 { internal = "forwarded_args" }
             if scope_builtin(b.builtin) || b.builtin == "clone" { internal = b.builtin.clone() }
             if !b.builtin.is_empty() && class_kind(code, b.scope) == "enum" { internal = b.builtin.clone() }
             if callback && (b.builtin == "var_dump" || b.builtin == "array_multisort" || (window_builtin(b.builtin) && b.builtin != "var_export" && !array_set(b.builtin))) { internal = b.builtin.clone() }
             if !callback && window_builtin(b.builtin) && !variadic_window(b.builtin) && b.builtin != "var_export" && !replacement_call(b.builtin) { internal = b.builtin.clone() }
             b.target
+        } else if w[3] == "invoke" && receiver is .Object(obj) && forwards_arguments(h.tables[obj], w[4], ins.target) {
+            internal = "forwarded_args"
+            code.len()
         } else if w[3] == "invoke" {
             let b = resolve_method(h, code, receiver, w[4], mut out)
             magic = b.magic is .Some(_)
@@ -241,7 +245,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let header: Vec<str> = if w[3] == "dump" || internal == "var_dump" { dump_header() } else if w[3] == "map" { map_header(w[4]) }
         else if internal_attribute_flags(marker) != 0 { marker_header(marker) }
         else if no_constructor { ["method", "__construct", "public", ""] }
-        else if magic { trampoline_signature(opaque_magic) }
+        else if magic || internal == "forwarded_args" { trampoline_signature(opaque_magic) }
         else if weak { ["function", "WeakReference::create", "copy", "WeakReference", "$$object", "", ""] }
         else if reference { reference_header() }
         else if !date.is_empty() { move date }

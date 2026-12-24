@@ -144,6 +144,7 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             }
         }
         let values: Vec<Value> = []
+        let forwarded: u64 = 0
         let driver = if explicit && h.frames[index].resume is .Generator(root) { root }
             else if h.frames[index].resume is .Fiber(root) { if closing_fiber(h, root) { continue }; root }
             else { 0 }
@@ -171,7 +172,12 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             trace_row(mut h, dst, at, words[0], "", 0, options)
         } else if reflector != 0 && h.cells[reflector].value is .Object(id) {
             let words = code[caller].words
-            for j in 4..words.len() { values.push(h.cells[h.frames[index].vars[variable(words[j])]].value.clone()) }
+            for j in 4..words.len() {
+                if words[j].starts_with("...") {
+                    let .Array(list) = h.cells[h.frames[index].vars[variable(words[j][3..])]].value else { assert false; return dst }
+                    forwarded = list
+                } else { values.push(h.cells[h.frames[index].vars[variable(words[j])]].value.clone()) }
+            }
             let kind = h.tables[id].lineage[0].clone()
             let label = match std.text.ascii_lower_str(words[1]) {
                 "newinstanceargs" => "newInstanceArgs", "newinstance" => "newInstance",
@@ -227,6 +233,7 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
                 let item = create(mut h, if value == Value.Undefined { Value.Null } else { value.clone() })
                 append_dense(mut h, args, item)
             }
+            if forwarded != 0 { trace_spread(mut h, args, forwarded, 0) }
             debug_item(mut h, outer, "args", .Array(args))
         }
     }

@@ -54,6 +54,16 @@ priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label
     b
 }
 
+priv fn forwards_arguments(receiver: Table, method: str, fixed: u64) -> bool {
+    match receiver.lineage[0] {
+        "Closure" => fixed > 0 && method == "call",
+        "ReflectionFunction" => std.text.eq_ignore_ascii_case(method, "invoke"),
+        "ReflectionMethod" => fixed > 0 && std.text.eq_ignore_ascii_case(method, "invoke"),
+        "ReflectionClass" | "ReflectionObject" => std.text.eq_ignore_ascii_case(method, "newInstance"),
+        _ => false,
+    }
+}
+
 priv fn reflection_invoker(h: Heap, words: Vec<str>, vars: Vec<u64>) -> u64 {
     if words[0] != "invoke" { return 0 }
     let c = vars[variable(words[3])]
@@ -82,12 +92,14 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let constructing = kind == "ReflectionClass" || kind == "ReflectionObject"
     let packed = attribute || std.text.eq_ignore_ascii_case(w[1], "invokeArgs") || std.text.eq_ignore_ascii_case(w[1], "newInstanceArgs")
     let label = if attribute { "newInstance" } else if constructing { if packed { "newInstanceArgs" } else { "newInstance" } } else if packed { "invokeArgs" } else { "invoke" }
-    if w[w.len()-1].starts_with("...") { out.unsupported = true; return pc }
+    let spread = w[w.len()-1].starts_with("...")
+    if spread && (packed || kind == "ReflectionProperty" || (method && w.len() < 6)) { out.unsupported = true; return pc }
     let source = Value.Null
     let root: u64 = 0
     let b = binding(h.tables[id].reflected_scope)
     let args: Vec<Value> = []
-    for i in 4..w.len() { args.push(read_value(h, w[i], mut out)) }
+    let end = if spread { w.len()-1 } else { w.len() }
+    for i in 4..end { args.push(read_value(h, w[i], mut out)) }
     let input: u64 = 0
     if attribute {
         if !args.is_empty() { out.fatal = "ArgumentCountError: ReflectionAttribute::newInstance() expects exactly 0 arguments, ${args.len()} given" }
@@ -173,7 +185,9 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
                 return pc+1
             }
         } else {
-            let supplied = if packed && !args.is_empty() && args[0] is .Array(src) { !h.tables[src].entries.is_empty() } else { !args.is_empty() }
+            let supplied = if packed && !args.is_empty() && args[0] is .Array(src) { !h.tables[src].entries.is_empty() }
+                else if spread && h.cells[h.vars[variable(w[end][3..])]].value is .Array(list) { !args.is_empty() || !h.tables[list].entries.is_empty() }
+                else { !args.is_empty() }
             let scope = if ctor < code.len() { code[ctor].words[1].split("::")[0].clone() } else { "" }
             let inherited_private = ctor < code.len() && code[ctor].words[2] == "private" && scope != owner
             // PHP allocates before rejecting a missing or inaccessible constructor.
@@ -266,8 +280,9 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     // signature, but executes the closure supplied at invocation time.
     let snapshot = h.tables[id].invoke_snapshot
     let signature = if snapshot { h.tables[id].reflected_scope } else { b.target }
-    if packed && (input != 0 || !args.is_empty()) && out.fatal.is_empty() {
-        let values = if input != 0 { h.cells[input].value.clone() } else { args[args.len()-1].clone() }
+    if (spread || (packed && (input != 0 || !args.is_empty()))) && out.fatal.is_empty() {
+        let values = if spread { h.cells[h.vars[variable(w[end][3..])]].value.clone() }
+            else if input != 0 { h.cells[input].value.clone() } else { args[args.len()-1].clone() }
         let .Array(src) = values else { assert false; return pc }
         // Preserve the caller's array for traces. The working list occupies the
         // result temporary until the callee returns, including variadic extras.
@@ -275,21 +290,25 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         write_slot(mut h, w[2], .Array(dst), mut out)
         let params = code[signature].words.clone()
         if snapshot { params[1] = "Closure::__invoke" }
-        spread_entries(mut h, src, dst, params, 0, true, false, false, "", mut out)
-        if snapshot && !variadic(params) { order_arguments(mut h.tables[dst], params, 0) }
+        let fixed = if spread { end-argument_offset(call.words) } else { 0 }
+        spread_entries(mut h, src, dst, params, fixed, true, false, false, "", mut out)
+        if snapshot && !variadic(params) { order_arguments(mut h.tables[dst], params, fixed) }
         let last = call.words.len()-1
         call.words[last] = "...${w[2]}"
     }
     release(mut h, input)
     if !out.fatal.is_empty() {
         let list = trace_inputs(mut h, args)
+        if spread && h.cells[h.vars[variable(w[end][3..])]].value is .Array(src) {
+            trace_spread(mut h, list, src, 0)
+        }
         internal_exception(mut h, code, label, kind, receiver, list, mut out)
         release(mut h, root)
         return pc+1
     }
     let header = code[b.target].words
     if !packed {
-        for i in 0..w.len()-argument_offset(call.words) {
+        for i in 0..end-argument_offset(call.words) {
             let params = code[signature].words
             if reference_parameter(params, i) { warn_reference_argument(params, if snapshot { "Closure::__invoke" } else { params[1].clone() }, i, mut out) }
         }
