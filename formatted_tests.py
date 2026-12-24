@@ -346,6 +346,7 @@ if __name__ == '__main__':
                          'strings/addslashes_variation2', 'strings/stripslashes_basic', 'strings/stripslashes_variation2',
                          'strings/sprintf_f_2', 'strings/vprintf_variation15_64bit'],
             'spl': ['SplFixedArray__construct_param_null', 'SplFixedArray_setSize_param_null',
+                    'iterator_count', 'iterator_count_exception', 'iterator_to_array', 'iterator_to_array_nonscalar_keys',
                     'SplFixedArray_indirect_modification', 'SplFixedArray_serialize', 'fixedarray_016', 'fixedarray_021',
                     'ArrayObject/array_001', 'ArrayObject/array_002', 'ArrayObject/array_010',
                     'spl_autoload_013', 'spl_autoload_unregister_without_registrations',

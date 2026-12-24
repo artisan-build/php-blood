@@ -76,6 +76,7 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let caller = h.frames[index].caller
         let header = code[h.frames[index].target].words
         let closing = h.frames[index].resume is .Generator(g) && h.generators[generator_index(h, g)].closing
+        let consuming = !closing && iterator_consumer(code, caller) && (h.frames[index].resume is .Generator(_) || h.frames[index].resume is .Iteration(_))
         let explicit = !closing && h.frames[index].resume is .Generator(_) && caller < code.len() && code[caller].words[0] == "invoke"
         let mapping = caller < code.len() && code[caller].words[0] == "callable" && array_callback(code[caller].words[1])
         let cloning = h.frames[index].resume is .Cloning(_) && (code[caller].words[0] == "callable" ||
@@ -91,7 +92,7 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let attribute = attribute_invoker(h, reflector)
         let at = if attribute { code[caller].line } else { h.frames[index].line }
         let dumping = h.frames[index].resume is .Header && caller > 0 && code[caller-1].words[0] == "dump" && code[caller-1].target > 0
-        let line = if dumping { 0 } else if attribute { h.frames[index].line } else if h.frames[index].resume is .Warning(notice) { notice.line }
+        let line = if dumping || consuming { 0 } else if attribute { h.frames[index].line } else if h.frames[index].resume is .Warning(notice) { notice.line }
             else if h.frames[index].resume is .Autoload(load) && load.inputs.is_empty() { at }
             else if h.frames[index].resume is .Destructor(prior) && prior != 0 { at }
             else if closing { at }
@@ -168,12 +169,16 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
                 for j in 0..h.tables[inputs].entries.len() { values.push(detail(h, inputs, j)) }
             }
             trace_row(mut h, dst, at, code[caller].words[1], "", 0, options)
-        } else if properties || column {
-            let origin = if properties { caller } else { code[caller].target }
+        } else if properties || column || consuming {
+            let origin = if consuming { caller-2 } else if properties { caller } else { code[caller].target }
             let words = code[origin].words
             let end = if properties { 3 } else { words.len() }
             for j in 2..end { values.push(h.cells[h.frames[index].vars[variable(words[j])]].value.clone()) }
-            trace_row(mut h, dst, at, words[0], "", 0, options)
+            let row = trace_row(mut h, dst, if consuming { code[origin].line } else { at }, words[0], "", 0, options)
+            if consuming && caller < h.unit_at.len() && h.unit_at[caller] != 0 {
+                set_detail(mut h, row, 0, .Binary(std.bytes.of_str(source_file(h, code, caller))))
+            }
+            row
         } else if reflector != 0 && h.cells[reflector].value is .Object(id) {
             let words = code[caller].words
             for j in 4..words.len() {
