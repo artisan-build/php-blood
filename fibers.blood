@@ -1,0 +1,199 @@
+namespace php_blood
+
+// Saved frames are in pop order. Their last frame is the callback, with
+// the resumer's variables and the VM's strong reference removed.
+priv struct Fiber {
+    callback: u64, started: bool, finished: bool, result: u64,
+    pc: u64, vars: Vec<u64>, frames: Vec<Frame>, regions: Vec<Region>
+}
+
+priv fn fiber_edges(f: Fiber) -> Vec<u64> {
+    let cells = [f.callback, f.result]
+    for c in f.vars { cells.push(c) }
+    for frame in f.frames { for c in frame.vars { cells.push(c) } }
+    cells
+}
+
+priv fn release_fiber(mut h: Heap, id: u64) {
+    let i = h.tables[id].fiber-1
+    h.tables[id].fiber = 0
+    let edges = fiber_edges(h.fibers[i])
+    h.fibers[i].callback = 0
+    h.fibers[i].result = 0
+    h.fibers[i].vars = []
+    h.fibers[i].frames = []
+    h.fibers[i].regions = []
+    for c in edges { release(mut h, c) }
+}
+
+priv fn finish_fiber(mut h: Heap, root: u64, result: u64) {
+    let .Object(id) = h.cells[root].value else { assert false; return }
+    let i = h.tables[id].fiber-1
+    h.fibers[i].finished = true
+    h.fibers[i].result = result
+    let callback = h.fibers[i].callback
+    h.fibers[i].callback = 0
+    release(mut h, callback)
+    release(mut h, root)
+}
+
+priv fn fiber_call(h: Heap, w: Vec<str>) -> bool {
+    if std.text.eq_ignore_ascii_case(w[1], "Fiber::getCurrent") || std.text.eq_ignore_ascii_case(w[1], "Fiber::suspend") { return true }
+    h.cells[h.vars[variable(w[3])]].value is .Object(id) && h.tables[id].lineage[0] == "Fiber"
+}
+
+priv fn pause_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, base: u64, root: u64, move value: Value, mut out: Output) -> u64 {
+    let .Object(id) = h.cells[root].value else { assert false; return pc }
+    let i = h.tables[id].fiber-1
+    for j in base+1..h.frames.len() {
+        if !(h.frames[j].resume is .Store) { out.unsupported = true; return pc }
+    }
+    while !h.regions.is_empty() && h.regions[h.regions.len()-1].depth > base {
+        let block = pop_region(mut h)
+        block.depth -= base
+        h.fibers[i].regions.push(move block)
+    }
+    let caller = h.frames[base].caller
+    h.fibers[i].pc = pc
+    h.fibers[i].vars = std.mem.take(mut h.vars)
+    h.vars = std.mem.take(mut h.frames[base].vars)
+    h.frames[base].resume = .Fiber(0)
+    while h.frames.len() > base {
+        let frame = h.frames.pop() catch { std.NotFound => { assert false; return pc } }
+        h.fibers[i].frames.push(move frame)
+    }
+    write_slot(mut h, code[caller].words[2], move value, mut out)
+    release(mut h, root)
+    caller+1
+}
+
+priv fn resume_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, throwing: bool, move value: Value, mut out: Output) -> u64 {
+    let i = h.tables[id].fiber-1
+    let base = h.frames.len()
+    if base+h.fibers[i].frames.len() > 256 { out.unsupported = true; return pc }
+    let root = create(mut h, .Object(id))
+    while !h.fibers[i].frames.is_empty() {
+        let frame = h.fibers[i].frames.pop() catch { std.NotFound => { assert false; return pc } }
+        if h.frames.len() == base {
+            frame.vars = std.mem.take(mut h.vars)
+            frame.resume = .Fiber(root)
+            frame.line = out.line
+            frame.caller = pc
+        }
+        frame.pending_base = h.pending.len()
+        h.frames.push(move frame)
+    }
+    while !h.fibers[i].regions.is_empty() {
+        let block = h.fibers[i].regions.pop() catch { std.NotFound => { assert false; return pc } }
+        block.depth += base
+        h.regions.push(move block)
+    }
+    h.vars = std.mem.take(mut h.fibers[i].vars)
+    let suspended = h.fibers[i].pc
+    if throwing { raise_value(mut h, move value, mut out) }
+    else { write_slot(mut h, code[suspended].words[2], move value, mut out) }
+    suspended+1
+}
+
+priv fn start_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) -> u64 {
+    let i = h.tables[id].fiber-1
+    let source = closure_source(h, h.cells[h.fibers[i].callback].value)
+    let b = resolve_callable(h, code, source, mut out)
+    let depth = h.frames.len()
+    if b.target == code.len() || !b.magic.is_empty() || depth >= 256 { out.unsupported = true; return pc }
+    let call = code[pc].clone()
+    call.words[0] = "fiber_start"
+    out.line = code[b.target].line
+    enter_frame(mut h, code, pc, call, b.target, b.scope, b.called, mut out)
+    if h.frames.len() == depth { return pc }
+    install_binding(mut h, b, source, code[b.target].words, mut out)
+    // The next resume replaces the caller, so preserve extra positional arguments now.
+    let header = code[b.target].words
+    let fixed = (header.len()-4)/3 - (if variadic(header) { 1 } else { 0 })
+    if h.frames[depth].argc > fixed {
+        let extra = allocate(mut h)
+        for j in fixed..h.frames[depth].argc {
+            let c = h.frames[depth].vars[variable(call.words[j+4])]
+            h.cells[c].owners += 1
+            append_dense(mut h, extra, c)
+        }
+        h.vars[callback_extras_slot()] = create(mut h, .Array(extra))
+    }
+    let root = create(mut h, .Object(id))
+    h.frames[depth].resume = .Fiber(root)
+    h.fibers[i].started = true
+    b.target+1
+}
+
+priv fn drive_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let parts = w[1].split("::")
+    let method = std.text.ascii_lower_str(parts[parts.len()-1])
+    let name = ""
+    for candidate in internal_methods("Fiber") { if std.text.eq_ignore_ascii_case(candidate, method) { name = candidate.clone(); break } }
+    if name.is_empty() { out.fatal = "Error: Call to undefined method Fiber::${w[1]}()"; return pc }
+    let argc = w.len()-4
+    for j in 4..w.len() {
+        if w[j].starts_with("...") { out.unsupported = true; return pc }
+    }
+    let value = if argc == 0 { Value.Null } else { read_value(h, w[4], mut out) }
+    let result = Value.Null
+    let shared = method == "getcurrent" || method == "suspend"
+    let label = if shared { "Fiber::$name" } else { "Fiber->$name" }
+    let bound = match method {
+        "start" => "",
+        "resume" | "suspend" => if argc > 1 { "at most 1 argument" } else { "" },
+        "throw" | "__construct" => if argc != 1 { "exactly 1 argument" } else { "" },
+        _ => if argc != 0 { "exactly 0 arguments" } else { "" },
+    }
+    if !bound.is_empty() { out.fatal = "ArgumentCountError: Fiber::$name() expects $bound, $argc given" }
+    else if method == "throw" && (!(value is .Object(ex)) || !inherits(h.tables[ex], "Throwable")) {
+        out.fatal = "TypeError: Fiber::throw(): Argument #1 ($$exception) must be of type Throwable, ${given_type(h, value)} given"
+    } else if method == "__construct" && !callable_value(h, code, value) {
+        out.fatal = "TypeError: Fiber::__construct(): Argument #1 ($$callback) must be a valid callback, ${loader_reason(h, code, value)}"
+    } else if shared {
+        let base = h.frames.len()
+        while base > 0 && !(h.frames[base-1].resume is .Fiber(_)) { base -= 1 }
+        if base != 0 && h.frames[base-1].resume is .Fiber(root) {
+            if method == "suspend" { return pause_fiber(mut h, code, pc, base-1, root, move value, mut out) }
+            result = h.cells[root].value.clone()
+        } else if method == "suspend" {
+            out.fatal = "FiberError: Cannot suspend outside of a fiber"
+        }
+    } else {
+        let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { assert false; return pc }
+        if h.tables[id].fiber == 0 {
+            if method != "__construct" { out.unsupported = true; return pc }
+            let callback = create(mut h, move value)
+            h.fibers.push(Fiber { callback, started: false, finished: false, result: 0, pc: 0, vars: [], frames: [], regions: [] })
+            h.tables[id].fiber = h.fibers.len()
+            return pc+1
+        }
+        let i = h.tables[id].fiber-1
+        let started = h.fibers[i].started
+        let finished = h.fibers[i].finished
+        let paused = !h.fibers[i].frames.is_empty()
+        if method == "__construct" { out.fatal = "FiberError: Cannot call constructor twice" }
+        else if method == "start" {
+            if started { out.fatal = "FiberError: Cannot start a fiber that has already been started" }
+            else { return start_fiber(mut h, code, pc, id, mut out) }
+        } else if method == "resume" || method == "throw" {
+            if !paused { out.fatal = "FiberError: Cannot resume a fiber that is not suspended" }
+            else { return resume_fiber(mut h, code, pc, id, method == "throw", move value, mut out) }
+        } else if method == "getreturn" {
+            let cell = h.fibers[i].result
+            if cell != 0 { result = h.cells[cell].value.clone() }
+            else {
+                let reason = if !started { "has not been started" } else if finished { "threw an exception" } else { "has not returned" }
+                out.fatal = "FiberError: Cannot get fiber return value: The fiber $reason"
+            }
+        } else if method == "isstarted" { result = .Bool(started) }
+        else if method == "isrunning" { result = .Bool(started && !finished && !paused) }
+        else if method == "issuspended" { result = .Bool(paused) }
+        else if method == "isterminated" { result = .Bool(finished) }
+        else { out.unsupported = true; return pc }
+    }
+    if !out.fatal.is_empty() { builtin_error(mut h, code, pc, label, 4, mut out); return pc }
+    write_slot(mut h, w[2], move result, mut out)
+    pc+1
+}

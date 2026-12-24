@@ -12,7 +12,7 @@ priv struct Entry { key: Value, cell: u64 }
 priv struct Table {
     instant: Option<Instant>, timezone: Option<DateZone>,
     lazy: u64, proxy: bool, initializing: bool, skip_serialization_init: bool,
-    generator: u64, weak_target: Option<u64>, weak_maps: Vec<u64>, internal_storage: bool,
+    fiber: u64, generator: u64, weak_target: Option<u64>, weak_maps: Vec<u64>, internal_storage: bool,
     owners: u64, next: i64, cursor: u64, packed_capacity: i64, entries: Vec<Entry>,
     handle: u64, lineage: Vec<str>, interfaces: Vec<str>, fields: Vec<Field>, materialized: bool,
     readonly_class: bool, allow_dynamic: bool, cloned_with: bool, clone_writes: Vec<u64>,
@@ -26,6 +26,7 @@ priv enum LazyReturn {
 priv enum Resume {
     Lazy { root: u64, backup: u64, after: LazyReturn },
     Generator(u64),
+    Fiber(u64),
     Cloning(u64),
     Iteration(str),
     Accessor(u64),
@@ -51,6 +52,7 @@ priv struct Heap {
     loaders: Vec<u64>,
     reference_ids: Vec<ReferenceId>,
     generators: Vec<Generator>,
+    fibers: Vec<Fiber>,
     aliases: Vec<ClassAlias>,
     deprecating: Vec<str>,
     classes: Vec<ClassScope>,
@@ -77,12 +79,12 @@ priv fn slots() -> Vec<u64> {
 
 // Slot zero is reserved for an unbound name or a deleted entry.
 priv fn fresh() -> Heap {
-    Heap { json_error: 0, date_issues: [], loaders: [], reference_ids: [], generators: [], aliases: [], deprecating: [], classes: [], vars: slots(), frames: [], cells: [Cell { owners: 0, value: .Undefined, reference: false, was_unset: false, sources: [] }], tables: [], handles: [], next_handle: 1, strict: false, pending: [], regions: [], raised: 0, callbacks: [], statics: [], constants: [], functions: [] }
+    Heap { json_error: 0, date_issues: [], loaders: [], reference_ids: [], generators: [], fibers: [], aliases: [], deprecating: [], classes: [], vars: slots(), frames: [], cells: [Cell { owners: 0, value: .Undefined, reference: false, was_unset: false, sources: [] }], tables: [], handles: [], next_handle: 1, strict: false, pending: [], regions: [], raised: 0, callbacks: [], statics: [], constants: [], functions: [] }
 }
 
 priv fn allocate(mut h: Heap) -> u64 {
     let id = h.tables.len()
-    h.tables.push(Table { instant: .None, timezone: .None, lazy: 0, proxy: false, initializing: false, skip_serialization_init: false, generator: 0, weak_target: .None, weak_maps: [], internal_storage: false, owners: 0, next: std.i64.MIN, cursor: 0, packed_capacity: 8, entries: [], handle: 0, lineage: [], interfaces: [], fields: [], materialized: false, readonly_class: false, allow_dynamic: false, cloned_with: false, clone_writes: [], destructor: 0, finalized: false, closure: .None, debug_view: 0, reflected_scope: 0, type_text: "", reflected_object: 0, invoke_snapshot: false, attribute_scope: "" })
+    h.tables.push(Table { instant: .None, timezone: .None, lazy: 0, proxy: false, initializing: false, skip_serialization_init: false, fiber: 0, generator: 0, weak_target: .None, weak_maps: [], internal_storage: false, owners: 0, next: std.i64.MIN, cursor: 0, packed_capacity: 8, entries: [], handle: 0, lineage: [], interfaces: [], fields: [], materialized: false, readonly_class: false, allow_dynamic: false, cloned_with: false, clone_writes: [], destructor: 0, finalized: false, closure: .None, debug_view: 0, reflected_scope: 0, type_text: "", reflected_object: 0, invoke_snapshot: false, attribute_scope: "" })
     id
 }
 
@@ -114,6 +116,7 @@ priv fn release_table(mut h: Heap, id: u64) {
     release(mut h, reflected)
     if !h.tables[id].weak_maps.is_empty() { expire_key(mut h, id) }
     if h.tables[id].generator != 0 { release_generator(mut h, h.tables[id].generator-1) }
+    if h.tables[id].fiber != 0 { release_fiber(mut h, id) }
     let count = h.tables[id].entries.len()
     for i in 0..count {
         let child = h.tables[id].entries[i].cell

@@ -29,6 +29,9 @@ priv fn reachable_tables(h: Heap) -> Vec<bool> {
         if t.lazy != 0 { roots[t.lazy] -= 1 }
         if t.reflected_object != 0 { roots[t.reflected_object] -= 1 }
         for e in t.entries { if e.cell != 0 { roots[e.cell] -= 1 } }
+        if t.fiber != 0 {
+            for c in fiber_edges(h.fibers[t.fiber-1]) { if c != 0 { roots[c] -= 1 } }
+        }
         if t.generator != 0 && t.owners != 0 {
             for c in generator_edges(h.generators[t.generator-1]) { if c != 0 { roots[c] -= 1 } }
         }
@@ -40,6 +43,9 @@ priv fn reachable_tables(h: Heap) -> Vec<bool> {
         let id = queue.pop() ?? std.u64.MAX
         mark_cell(h, h.tables[id].lazy, mut live, mut queue)
         mark_cell(h, h.tables[id].reflected_object, mut live, mut queue)
+        if h.tables[id].fiber != 0 {
+            for c in fiber_edges(h.fibers[h.tables[id].fiber-1]) { mark_cell(h, c, mut live, mut queue) }
+        }
         let tag = h.tables[id].generator
         if tag != 0 {
             for c in generator_edges(h.generators[tag-1]) { mark_cell(h, c, mut live, mut queue) }
@@ -87,6 +93,7 @@ priv fn collect_cycles(mut h: Heap, deferred: u64) -> Option<i64> {
     for id in dead { if !h.tables[id].weak_maps.is_empty() { expire_key(mut h, id) } }
     for id in dead {
         clear_lazy(mut h, id)
+        if h.tables[id].fiber != 0 { release_fiber(mut h, id) }
         let reflected = h.tables[id].reflected_object
         h.tables[id].reflected_object = 0
         release(mut h, reflected)

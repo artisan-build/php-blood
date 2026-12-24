@@ -25,6 +25,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath, Entropy } {
     audit(h)
 }
 
+test "suspended fibers own their frames until resumed or discarded" {
+    let code = compile_php("<?php function pauseHere(){return Fiber::suspend(2);} $$f=new Fiber(function($$x){return $$x+pauseHere();});$$f->start(3);$$f->resume(2);echo $$f->getReturn();$$g=new Fiber(fn()=>pauseHere());$$g->start();unset($$g);")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "failed property reflection retains the loader exception until the wrapper dies" {
     let code = compile_php("<?php spl_autoload_register(function($$n){throw new Exception($$n);});try{new ReflectionProperty('Ghost','x');}catch(ReflectionException $$e){echo strlen($$e->getPrevious()->getMessage());}")?
     provide { Allocator, LibMath, Entropy } {

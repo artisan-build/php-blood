@@ -363,7 +363,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
     let locals = slots()
     let reflector = reflection_invoker(h, code[caller].words, h.vars)
     let reflected = reflector != 0
-    let wrapped = invoke_receiver(h, call.words, h.vars) != 0 || reflected
+    let wrapped = call.words[0] == "fiber_start" || invoke_receiver(h, call.words, h.vars) != 0 || reflected
     // Attribute constructors inherit the declaration's strictness and line.
     let attribute = attribute_invoker(h, reflector)
     let mapping = (wrapped && !attribute) || (call.words[0] == "callable" && array_callback(call.words[1])) || (call.words[0] == "bound_call" && call.words[1] == "call")
@@ -633,6 +633,11 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         let value = debug_result(capture, move debug_text, mut out)
         if !dst.is_empty() { write_slot(mut h, dst, move value, mut out) }
         release(mut h, result)
+        return caller+1
+    }
+    if frame.resume is .Fiber(root) {
+        finish_fiber(mut h, root, result)
+        write_slot(mut h, code[caller].words[2], .Null, mut out)
         return caller+1
     }
     if frame.resume is .Generator(root) {
@@ -1177,6 +1182,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             }
         }
         else if op == "static_access" { static_property(mut h, code, ins.words, mut out) }
+        else if (op == "invoke" || op == "construct") && fiber_call(h, ins.words) { next = drive_fiber(mut h, code, pc, mut out) }
         else if (op == "invoke" || op == "construct") && instant_call(mut h, code, pc, mut out) { next = pc+1 }
         else if (op == "invoke" || op == "construct") && weak_call(mut h, code, ins.words, mut out) { next = pc+1 }
         else if op == "invoke" && reference_call(mut h, code, ins.words, mut out) { next = pc+1 }
@@ -1414,6 +1420,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if name.is_empty() && out.fatal.is_empty() { out.unsupported = true; break }
             let v = if op == "new" {
                 if ins.target != 0 { validate_class(mut h, code, ins.target, mut out) }
+                if std.text.eq_ignore_ascii_case(name, "FiberError") { out.fatal = "Error: The \"FiberError\" class is reserved for internal use and cannot be manually instantiated" }
                 if out.fatal.is_empty() { instantiate(mut h, code, name, mut out) } else { Value.Null }
             }
                 else if op == "class_const" {
