@@ -4,6 +4,52 @@ priv fn autoload_builtin(op: str) -> bool {
     op == "spl_autoload_register" || op == "spl_autoload_unregister" || op == "spl_autoload_functions" || op == "spl_autoload_call"
 }
 
+priv fn loader_reason(h: Heap, code: Vec<Instruction>, raw: Value) -> str {
+    let class = ""
+    let method = ""
+    let instance = false
+    if raw is .Binary(_) && binary_text(raw).contains("::") {
+        let parts = binary_text(raw).split("::")
+        class = parts[0].clone()
+        method = parts[1].clone()
+    } else if raw is .Array(id) && live_count(h.tables[id]) == 2 {
+        let x = position(h.tables[id], .Int(0))
+        let y = position(h.tables[id], .Int(1))
+        if x == h.tables[id].entries.len() || y == h.tables[id].entries.len() { return "array callback has to contain indices 0 and 1" }
+        let receiver = detail(h, id, x)
+        if receiver is .Object(obj) { instance = true; class = h.tables[obj].lineage[0].clone() }
+        else if receiver is .Binary(_) { class = binary_text(receiver) }
+        else { return "first array member is not a valid class name or object" }
+        if !(detail(h, id, y) is .Binary(_)) { return "second array member is not a valid method" }
+        method = binary_text(detail(h, id, y))
+    } else { return callback_reason(h, raw) }
+    let owner = reflected_name(h, code, class)
+    if owner.is_empty() { return "class \"$class\" not found" }
+    let at = implementation(code, owner, method)
+    if at == code.len() { return "class $owner does not have a method \"$method\"" }
+    let header = code[at].words
+    let name = header[1].split("::")[1]
+    if !instance && header[0] == "method" { return "non-static method $owner::$name() cannot be called statically" }
+    "cannot access ${header[2]} method $owner::$name()"
+}
+
+// A string and an array naming the same static method share a registration.
+// Preserve the called class for inherited methods and the receiver for instance methods.
+priv fn loader_value(mut h: Heap, code: Vec<Instruction>, raw: Value, b: Binding) -> Value {
+    if raw is .Object(_) { return raw.clone() }
+    if b.target == code.len() { return .Binary(std.bytes.of_str(b.builtin)) }
+    let header = code[b.target].words
+    if header[0] != "method" && header[0] != "static_method" { return .Binary(std.bytes.of_str(header[1])) }
+    let owner = if b.receiver is .Object(_) { b.receiver.clone() } else { Value.Binary(std.bytes.of_str(reflected_name(h, code, b.called))) }
+    let name = if b.magic.is_empty() { header[1].split("::")[1].clone() } else { b.magic.clone() }
+    let pair = allocate(mut h)
+    let first = create(mut h, move owner)
+    let second = create(mut h, .Binary(std.bytes.of_str(name)))
+    append_dense(mut h, pair, first)
+    append_dense(mut h, pair, second)
+    .Array(pair)
+}
+
 priv fn loader_registry(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
     if op == "spl_autoload_call" { return .Null }
     if op == "spl_autoload_functions" {
@@ -21,40 +67,38 @@ priv fn loader_registry(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<
         out.unsupported = true
         return .Null
     }
-    if !callable_value(h, code, args[0]) {
+    let probe = output(false)
+    let b = resolve_callable(h, code, args[0], mut probe)
+    if b.target == code.len() && b.builtin.is_empty() {
         let nullable = if register { " or null" } else { "" }
-        out.fatal = "TypeError: $op(): Argument #1 ($$callback) must be a valid callback$nullable, ${callback_reason(h, args[0])}"
+        out.fatal = "TypeError: $op(): Argument #1 ($$callback) must be a valid callback$nullable, ${loader_reason(h, code, args[0])}"
         return .Null
     }
     if args.len() > 1 && args[1] == Value.Bool(false) {
         diagnose(mut out, "Notice: spl_autoload_register(): Argument #2 ($$do_throw) has been ignored, spl_autoload_register() will always throw")
     }
-    let callback = args[0].clone()
-    if callback is .Binary(_) {
-        let name = binary_text(callback)
-        if name.starts_with("\\") { name = name[1..].clone() }
-        if std.text.eq_ignore_ascii_case(name, "spl_autoload_call") {
-            if register {
-                out.fatal = "ValueError: spl_autoload_register(): Argument #1 ($$callback) must not be the spl_autoload_call() function"
-                return .Null
-            }
-            diagnose(mut out, "Deprecated: spl_autoload_unregister(): Using spl_autoload_call() as a callback for spl_autoload_unregister() is deprecated, to remove all registered autoloaders, call spl_autoload_unregister() for all values returned from spl_autoload_functions()")
-            for root in h.loaders {
-                let cell = h.callbacks[root]
-                h.callbacks[root] = 0
-                release(mut h, cell)
-            }
-            h.loaders = []
-            return .Bool(true)
+    if b.builtin == "spl_autoload_call" {
+        if register {
+            out.fatal = "ValueError: spl_autoload_register(): Argument #1 ($$callback) must not be the spl_autoload_call() function"
+            return .Null
         }
-        let at = callback_at(h, code, name)
-        if at < code.len() { callback = .Binary(std.bytes.of_str(code[at].words[1])) }
+        diagnose(mut out, "Deprecated: spl_autoload_unregister(): Using spl_autoload_call() as a callback for spl_autoload_unregister() is deprecated, to remove all registered autoloaders, call spl_autoload_unregister() for all values returned from spl_autoload_functions()")
+        for root in h.loaders {
+            let cell = h.callbacks[root]
+            h.callbacks[root] = 0
+            release(mut h, cell)
+        }
+        h.loaders = []
+        return .Bool(true)
     }
+    let callback = loader_value(mut h, code, args[0], b)
+    let candidate = create(mut h, move callback)
     for i in 0..h.loaders.len() {
         let root = h.loaders[i]
         let cell = h.callbacks[root]
         let seen: Vec<u64> = []
-        if !identical(h, callback, h.cells[cell].value, mut seen) { continue }
+        if !identical(h, h.cells[candidate].value, h.cells[cell].value, mut seen) { continue }
+        release(mut h, candidate)
         if register { return .Bool(true) }
         for j in i+1..h.loaders.len() { h.loaders[j-1] = h.loaders[j] }
         let _ = h.loaders.pop() ?? 0
@@ -62,10 +106,9 @@ priv fn loader_registry(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<
         release(mut h, cell)
         return .Bool(true)
     }
-    if !register { return .Bool(false) }
-    let cell = create(mut h, move callback)
+    if !register { release(mut h, candidate); return .Bool(false) }
     let root = h.callbacks.len()
-    h.callbacks.push(cell)
+    h.callbacks.push(candidate)
     h.loaders.push(root)
     if args.len() == 3 && args[2] == Value.Bool(true) {
         let i = h.loaders.len()-1

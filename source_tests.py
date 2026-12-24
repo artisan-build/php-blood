@@ -9,6 +9,7 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
+autoload/bug78921 type_declarations/typed_properties_class_loading
 enum/enum_exists
 enum/backed-int-const-expr enum/case-attributes enum/enum-attributes enum/weak-map
 enum/no-write-properties-through-foreach-reference enum/namespaces enum/reflectionclass enum/name-property enum/final
@@ -941,6 +942,21 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
                  'isInstantiable_basic', 'isInstantiable_variation', 'isInstance_basic', 'isCloneable_002']:
         compare_source('ReflectionClass '+case, *fixture_parts(reflection / ('ReflectionClass_'+case+'.phpt')))
     spl = root.parents[1] / 'ext/spl/tests'
+    compare_source('SPL identifies inherited static callbacks by the called class', b'''<?php
+class ParentLoader {
+    static function Load($name) { echo static::class, $name; }
+    private function hidden($name) {}
+}
+class ChildLoader extends ParentLoader {}
+$o = new ChildLoader;
+foreach (['childloader::LOAD', [$o, 'load'], 'ParentLoader::Load', [$o, 'hidden'],
+          'ChildLoader::hidden', [1 => 'ChildLoader', 2 => 'load']] as $callback) {
+    try { spl_autoload_register($callback); } catch (TypeError $e) { echo $e->getMessage(); }
+}
+var_dump(spl_autoload_functions());
+spl_autoload_call('Missing');
+var_dump(spl_autoload_unregister([$o, 'Load']), spl_autoload_functions());
+''')
     compare_source('autoload follows additions, suppresses recursive probes and stops on declaration', b'''<?php
 function finish($name) { class Ready { function __construct($x) { echo $x; } } }
 $calls = 0;
