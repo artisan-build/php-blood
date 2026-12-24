@@ -1320,6 +1320,15 @@ if __name__ == '__main__':
         class Original {} $name='\Child';
         spl_autoload_register(function($n){global $name; var_dump($n); $name=null; class Child extends original {}});
         var_dump(get_parent_class($name),$name,get_parent_class(new Child));''')
+    compare_source('static access freezes the field name before loading the default', b'''<?php
+        class A { static $x=B::Y; static $y=3; }
+        $field='x';$owner='A';
+        spl_autoload_register(function($c){global $field,$owner;$field='y';$owner='Other';class B{const Y=9;}});
+        var_dump($owner::$$field,$owner,$field);''')
+    compare_source('reflection warns before loading the default it will overwrite', b'''<?php
+        class A {static $x=B::Y;}
+        spl_autoload_register(function($c){debug_print_backtrace();class B{const Y=9;}});
+        $p=new ReflectionProperty(A::class,'x');$p->setValue(3);var_dump($p->getValue());''')
     compare_source('initializer autoload preserves the requested class and retries after an exception', b'''<?php
         class Target { public static $v = Source::VALUE; } $name='Target';
         spl_autoload_register(function($n){global $name; echo $n; $name='stdClass';

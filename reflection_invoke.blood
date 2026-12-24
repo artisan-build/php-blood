@@ -222,8 +222,24 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         let owner = binary_text(detail(h, id, 1))
         let name = binary_text(detail(h, id, 0))
         let target: u64 = 0
+        let p = reflected_field(h, code, owner, name)
+        // Even overwriting a static property resolves its default first.
+        let valid = if read { args.is_empty() || (args.len() == 1 && (args[0] == Value.Null || args[0] is .Object(_))) }
+            else { args.len() == 1 || args.len() == 2 }
+        if valid && (p.flags & 16) != 0 {
+            if !read {
+                if args.len() == 1 { diagnose(mut out, "Deprecated: Calling ReflectionProperty::setValue() with a single argument is deprecated") }
+                else if args[0] != Value.Null && !(args[0] is .Object(_)) {
+                    diagnose(mut out, "Deprecated: Calling ReflectionProperty::setValue() with a 1st argument which is not null or an object is deprecated")
+                }
+            }
+            let dependency = static_dependency(h, code, p.at)
+            if !dependency.is_empty() {
+                let load = AutoloadCall { op: "reflect_static", dst: "", name: move dependency, argument: move kind, inputs: move args, roots: h.loaders.clone(), cursor: 0 }
+                return autoload_next(mut h, code, pc, move load, mut out)
+            }
+        }
         if args.len() == (if read { 1 } else { 2 }) && args[0] is .Object(obj) && inherits(h.tables[obj], owner) {
-            let p = reflected_field(h, code, owner, name)
             let slot = reflected_slot(h, obj, p, owner)
             if slot < h.tables[obj].fields.len() && (p.flags & 16) == 0 {
                 let hooks = h.tables[obj].fields[slot].hooks

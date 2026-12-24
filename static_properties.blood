@@ -318,7 +318,12 @@ priv fn static_visible(code: Vec<Instruction>, field: Vec<str>, scope: str) -> b
     field[3] == "public" || scope == field[1] || (field[3] == "protected" && (derives(code, scope, field[1]) || derives(code, field[1], scope)))
 }
 
-priv fn static_property(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: u64, mut out: Output) {
+priv fn static_dependency(h: Heap, code: Vec<Instruction>, at: u64) -> str {
+    if h.loaders.is_empty() || at >= code.len() || named_static(h, at, at) != 0 { return "" }
+    initializer_dependency(h, code, code[at].words[5])
+}
+
+priv fn static_property(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: u64, move field_name: str, mut out: Output) {
     let w = code[pc].words
     let name = runtime_class(h, code, w[1], mut out)
     if !out.fatal.is_empty() { return }
@@ -326,7 +331,8 @@ priv fn static_property(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: 
     let canonical = if declaration < code.len() { code[declaration].words[1].clone() } else { internal_type(name) }
     if canonical.is_empty() { out.fatal = "Error: Class \"$name\" not found"; return }
     name = canonical.clone()
-    let field_name = if w[2].starts_with(":") { "$$${property_name(h, w[2], mut out)}" } else { w[2].clone() }
+    let load = field_name.is_empty()
+    if load { field_name = if w[2].starts_with(":") { "$$${property_name(h, w[2], mut out)}" } else { w[2].clone() } }
     if w[3] == "unset" { out.fatal = "Error: Attempt to unset static property $name::$field_name"; return }
     let scope = scope_of(h)
     let quiet = w[3] == "quiet" || w[3] == "isset" || w[3] == "empty"
@@ -343,6 +349,14 @@ priv fn static_property(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: 
         if !static_visible(code, field, scope) {
             if !quiet { out.fatal = "Error: Cannot access $access property $name::$field_name"; return }
         } else {
+            if load {
+                let dependency = static_dependency(h, code, at)
+                if !dependency.is_empty() {
+                    let call = AutoloadCall { op: "static_access", dst: "", name: move dependency, argument: move field_name, inputs: [], roots: h.loaders.clone(), cursor: 0 }
+                    next = autoload_next(mut h, code, pc, move call, mut out)
+                    return
+                }
+            }
             let root = static_storage(mut h, code, at, mut out)
             if root == 0 { return }
             let .Array(table) = h.cells[root].value else { assert false; return }
