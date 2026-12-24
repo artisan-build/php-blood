@@ -1459,7 +1459,19 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
     for case in ['static_properties_002', 'static_properties_with_typed_class_constants1',
                  'bug32981', 'bug63614', 'ReflectionMethod_getStaticVariables_basic_extra_bleed']:
         compare_source('reflection '+case, *fixture_parts(reflection / (case+'.phpt')))
-    for case in ['constructor_basic', 'constructor_error2', 'getPrototype_basic', 'hasPrototype_basic',
+    compare_source('abstract method metadata ends at its semicolon', b'''<?php
+        interface Contract {
+            /** method */ #[A] public function &get(
+                #[B] string $name
+            ): string;
+        }
+        $m = new ReflectionMethod(Contract::class, 'get');
+        var_dump($m->getDocComment(), $m->getEndLine(), $m->returnsReference(),
+            $m->getAttributes()[0]->getName(), $m->getParameters()[0]->getAttributes()[0]->getName());''')
+    compare_source('private reflection constructors keep an empty parameter section', b'''<?php
+        echo (new ReflectionClass(ReflectionReference::class))->getConstructor();
+        echo new ReflectionParameter([ReflectionMethod::class, '__construct'], 1);''')
+    for case in ['basic1', 'basic3', 'constructor_basic', 'constructor_error2', 'getPrototype_basic', 'hasPrototype_basic',
                  'returnsReference_basic', 'getClosure_basic', 'getClosure_error', 'invoke_error1',
                  'invoke_on_abstract_method_after_setAccessible', 'invokeArgs_error2']:
         compare_source('ReflectionMethod '+case, *fixture_parts(reflection / ('ReflectionMethod_'+case+'.phpt')))
@@ -1637,6 +1649,9 @@ for ($i = 0; $i < 2; ++$i) {
                 if ($p->isOptional()) var_dump($p->getDefaultValueConstantName(),$p->getDefaultValue());
             }
         }''')
+    compare_source('word boundaries depend on punctuation at the input edges', br'''<?php
+        var_dump(str_word_count('-'), str_word_count(' - '), str_word_count('1 a', characters:'0..9'));
+        var_dump(count_chars("\xff\0\xff", mode:1), wordwrap('xa',1,'a',true), wordwrap('abc',2,cut_long_words:true));''')
     compare_source('query names and values have different byte rules', b'''<?php
         parse_str('a.b[c.d]=x%00y&a+b[+]=2&z%00x=3', $result); var_dump($result);
         $input='a[b]=x'; parse_str(result:$input,string:$input); var_dump($input);''')
@@ -1728,6 +1743,8 @@ for ($i = 0; $i < 2; ++$i) {
         strings/implode_error strings/join_basic strings/join_error
         strings/chop_variation5 strings/ltrim_basic strings/rtrim_basic strings/trim strings/trim_basic
         strings/str_split_basic strings/str_split_variation6 strings/str_split_variation7
+        strings/count_chars strings/count_chars_basic strings/str_word_count
+        strings/wordwrap strings/wordwrap_basic strings/wordwrap_error strings/wordwrap_variation5
         strings/str_rot13_basic strings/ucwords_basic strings/ucwords_variation2
         strings/ucwords_variation3 strings/ucwords_variation4
         strings/addslashes_basic strings/stripslashes_variation3 strings/stripslashes_variation4

@@ -164,6 +164,9 @@ priv fn window_labels(op: str) -> Vec<str> {
         "str_repeat" => ["string", "times"],
         "str_pad" => ["string", "length", "pad_string", "pad_type"],
         "str_split" => ["string", "length"],
+        "count_chars" => ["string", "mode"],
+        "str_word_count" => ["string", "format", "characters"],
+        "wordwrap" => ["string", "width", "break", "cut_long_words"],
         "chunk_split" => ["string", "length", "separator"],
         "implode" | "join" => ["separator", "array"],
         "explode" => ["separator", "string", "limit"],
@@ -484,6 +487,9 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             if op == "timezone_transitions_get" && i == 1 { args[i] = .Int(std.i64.MIN); continue }
             if op == "date_time_set" && i == 3 { args[i] = .Int(0); continue }
             if op == "chunk_split" && i == 1 { args[i] = .Int(76); continue }
+            if op == "str_word_count" && i == 1 { args[i] = .Int(0); continue }
+            if op == "wordwrap" && i == 1 { args[i] = .Int(75); continue }
+            if op == "wordwrap" && i == 2 { args[i] = .Binary([10]); continue }
             if op == "str_pad" && i == 2 { args[i] = .Binary([32]); continue }
             if op == "substr_count" && i == 2 { args[i] = .Int(0); continue }
             if slice && i == 2 { args[i] = .Null; continue }
@@ -538,8 +544,11 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "month" | "day" | "year" | "minute" | "second" => if op == "gmmktime" || op == "mktime" { "?int" } else { "int" },
             "json" => "string", "associative" => if op == "localtime" { "bool" } else { "?bool" },
             "class" | "trait" | "enum" | "interface" => "string",
-            "format" | "timezoneId" | "shorthand" => "string",
-            "filename" | "mode" => "string", "context" => "?resource",
+            "format" => if op == "str_word_count" { "int" } else { "string" },
+            "mode" => if op == "count_chars" { "int" } else { "string" },
+            "characters" => if op == "str_word_count" { "?string" } else { "string" },
+            "break" => "string", "width" => "int",
+            "filename" | "timezoneId" | "shorthand" => "string", "context" => "?resource",
             "table" => "int", "encoding" => if op == "get_html_translation_table" { "string" } else { "?string" },
             "resource" | "stream" => "resource",
             "response_code" => "int", "header" | "constant_name" => "string",
@@ -547,7 +556,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "version1" | "version2" => "string", "operator" => "?string",
             "data" => "string", "options" => "array",
             "num1" | "num2" => if op == "intdiv" { "int" } else { "float" }, "base" => "int",
-            "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" | "characters" => "string", "filter_value" | "value" => "mixed", "offset" | "limit" => "int",
+            "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" => "string", "filter_value" | "value" => "mixed", "offset" | "limit" => "int",
             "string1" | "string2" | "pad_string" | "separators" => "string", "pad_type" | "flags" | "depth" => "int",
             "num" | "times" | "start_index" | "case" | "count" => "int", "length" => if chunk || op == "fread" || op == "array_pad" || byte_transform(op) || byte_comparison(op) { "int" } else { "?int" }, _ => "bool",
         }

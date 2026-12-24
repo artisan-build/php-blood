@@ -1,6 +1,7 @@
 namespace php_blood
 
 priv fn byte_transform(op: str) -> bool {
+    if op == "count_chars" || op == "str_word_count" || op == "wordwrap" { return true }
     op == "str_split" || op == "chunk_split" || op == "strrev" || op == "str_repeat" || op == "str_pad" || trimming(op) ||
         op == "hex2bin" || op == "lcfirst" || op == "ucfirst" || op == "ucwords" || op == "str_rot13" ||
         op == "addslashes" || op == "addcslashes" || op == "stripslashes" || op == "stripcslashes" || op == "quotemeta"
@@ -33,8 +34,120 @@ priv fn character_mask(op: str, chars: Vec<u8>, mut out: Output) -> Vec<bool> {
     mask
 }
 
+priv fn count_bytes(mut h: Heap, text: Vec<u8>, mode: i64, mut out: Output) -> Value {
+    if mode < 0 || mode > 4 {
+        out.fatal = "ValueError: count_chars(): Argument #2 ($$mode) must be between 0 and 4 (inclusive)"
+        return .Null
+    }
+    let counts: Vec<i64> = []
+    for _ in 0..256 { counts.push(0) }
+    for b in text { counts[b.to_u64()] += 1 }
+    let dst = if mode < 3 { allocate(mut h) } else { 0 }
+    let bytes: Vec<u8> = []
+    for i in 0..256 {
+        if mode != 0 && (counts[i] == 0) != (mode == 2 || mode == 4) { continue }
+        if mode >= 3 { bytes.push(i.to_u8()); continue }
+        let cell = create(mut h, .Int(counts[i]))
+        if mode == 0 { append_dense(mut h, dst, cell) }
+        else { insert(mut h, dst, .Int(i.to_i64()), cell) }
+    }
+    if mode >= 3 { .Binary(move bytes) } else { .Array(dst) }
+}
+
+priv fn count_words(mut h: Heap, text: Vec<u8>, format: i64, args: Vec<Value>, mut out: Output) -> Value {
+    if format < 0 || format > 2 {
+        out.fatal = "ValueError: str_word_count(): Argument #2 ($$format) must be a valid format value"
+        return .Null
+    }
+    if text.is_empty() { return if format == 0 { .Int(0) } else { .Array(allocate(mut h)) } }
+    let chars = if args.len() == 3 && args[2] is .Binary(b) { b.clone() } else { std.bytes.of_str("") }
+    let mask = character_mask("str_word_count", chars, mut out)
+    // PHP strips punctuation at the edges of the whole input, not each word.
+    let i: u64 = 0
+    let end = text.len()
+    if (text[0] == 39 || text[0] == 45) && !mask[text[0].to_u64()] { i += 1 }
+    if text[end-1] == 45 && !mask[45] { end -= 1 }
+    mask[39] = true
+    mask[45] = true
+    let dst = if format == 0 { 0 } else { allocate(mut h) }
+    let count: i64 = 0
+    while i < end {
+        let start = i
+        while i < end && (std.text.is_ascii_alpha(text[i]) || mask[text[i].to_u64()]) { i += 1 }
+        if i > start {
+            count += 1
+            if format != 0 {
+                if count > 100000 {
+                    let root = create(mut h, .Array(dst))
+                    release(mut h, root)
+                    out.unsupported = true
+                    return .Null
+                }
+                let cell = create(mut h, byte_window(text, start, i))
+                if format == 1 { append_dense(mut h, dst, cell) }
+                else { insert(mut h, dst, .Int(start.to_i64()), cell) }
+            }
+        }
+        i += 1
+    }
+    if format == 0 { .Int(count) } else { .Array(dst) }
+}
+
+priv fn wrap_bytes(text: Vec<u8>, args: Vec<Value>, mut out: Output) -> Value {
+    if text.is_empty() { return .Binary([]) }
+    let width = if args.len() > 1 && args[1] is .Int(n) { n } else { 75 }
+    let sep: Vec<u8> = if args.len() > 2 && args[2] is .Binary(b) { b.clone() } else { [10] }
+    let cut = args.len() > 3 && args[3] == Value.Bool(true)
+    if sep.is_empty() { out.fatal = "ValueError: wordwrap(): Argument #3 ($$break) must not be empty"; return .Null }
+    if width == 0 && cut {
+        out.fatal = "ValueError: wordwrap(): Argument #4 ($$cut_long_words) cannot be true when argument #2 ($$width) is 0"
+        return .Null
+    }
+    // Existing breaks reset the column, even when the break contains spaces.
+    let prefix = byte_prefix(sep, false)
+    let matched: u64 = 0
+    let start: u64 = 0
+    let result = std.bytes.Bytes.new()
+    for pos in 0..(text.len()+1) {
+        if pos < text.len() {
+            while matched > 0 && text[pos] != sep[matched] { matched = prefix[matched-1] }
+            if text[pos] == sep[matched] { matched += 1 }
+            if matched < sep.len() { continue }
+            // PHP's expanding path only recognizes a break if another byte follows.
+            if pos+1 == text.len() && (cut || sep.len() > 1) { continue }
+        }
+        let end = if pos == text.len() { pos } else { pos+1-matched }
+        let space = start
+        for i in start..end {
+            if (i-start).to_i64() < width {
+                if text[i] == 32 { space = i }
+                continue
+            }
+            if text[i] == 32 { space = i }
+            let split = if text[i] == 32 || space > start { space } else if cut { i } else { continue }
+            if result.len()+split-start+sep.len() > 1048576 { out.unsupported = true; return .Null }
+            result.push_bytes(text[start..split])
+            result.push_bytes(sep)
+            start = if text[split] == 32 { split+1 } else { split }
+            space = start
+        }
+        let stop = if pos == text.len() { pos } else { pos+1 }
+        if result.len()+stop-start > 1048576 { out.unsupported = true; return .Null }
+        result.push_bytes(text[start..stop])
+        start = stop
+        matched = 0
+    }
+    .Binary(result.into_vec())
+}
+
 priv fn transform_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(text) = args[0] else { assert false; return .Null }
+    if op == "wordwrap" { return wrap_bytes(text, args, mut out) }
+    if op == "count_chars" || op == "str_word_count" {
+        let mode = if args.len() > 1 && args[1] is .Int(n) { n } else { 0 }
+        if op == "count_chars" { return count_bytes(mut h, text, mode, mut out) }
+        return count_words(mut h, text, mode, args, mut out)
+    }
     if op == "hex2bin" {
         if text.len()%2 != 0 {
             diagnose(mut out, "Warning: hex2bin(): Hexadecimal input string must have an even length")

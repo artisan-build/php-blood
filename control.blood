@@ -535,6 +535,15 @@ priv fn check_returns(mut p: Parser, start: u64, arrow: bool) {
     }
 }
 
+priv fn callable_records(mut p: Parser, docs: Vec<Instruction>, records: Vec<Instruction>, move promotions: Vec<str>, move sensitive: Vec<str>, move locations: Vec<str>, line: u64) {
+    for doc in docs { p.code.push(doc.clone()) }
+    for record in records { p.code.push(record.clone()) }
+    if promotions.len() > 1 { emit(mut p, line, move promotions) }
+    if sensitive.len() > 1 { emit(mut p, line, move sensitive) }
+    // Parameters on the declaration line form a prefix. Store only the rest.
+    if locations.len() > 1 { emit(mut p, line, move locations) }
+}
+
 priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: bool, attrs: CallAttributes) fails { std.Malformed } {
     let owner = if class_index == std.u64.MAX { "" } else { p.code[class_index].words[1].clone() }
     let line = if owner.is_empty() { row(p) } else { p.tokens[p.cursor-1].line }
@@ -783,6 +792,10 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
             emit(mut p, line, ["declaration_error", "Non-abstract method $full() must contain body"])
         }
         p.code[start].words[0] = "abstract_method"
+        let end = p.tokens[p.cursor-1].line
+        if end != line { emit(mut p, end, ["abstract_end"]) }
+        callable_records(mut p, docs, records, [], move sensitive, move locations, line)
+        patch_here(mut p, start)
         p.names = move globals
         p.context = move context
         return
@@ -839,13 +852,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     }
     link_labels(mut p, start+1)
     check_returns(mut p, start, access == "fn")
-    for doc in docs { p.code.push(doc.clone()) }
-    for record in records { p.code.push(record.clone()) }
-    if promotions.len() > 1 { emit(mut p, line, move promotions) }
-    if sensitive.len() > 1 { emit(mut p, line, move sensitive) }
-    // Parameters on the declaration line form a prefix. Store only the
-    // remaining locations after the implicit return, outside executable code.
-    if locations.len() > 1 { emit(mut p, line, move locations) }
+    callable_records(mut p, docs, records, move promotions, move sensitive, move locations, line)
     if p.yielding { mark_generator(mut p, start, line) }
     p.yielding = outer_yield
     p.returns_ref = outer_ref
