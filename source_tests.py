@@ -353,6 +353,7 @@ inheritance/bug72496 inheritance/bug22725 inheritance/bug33277 objects/objects_0
 inheritance/bug48215 inheritance/bug70997 inheritance/grandparent_prototype
 clone/ast clone/bug27268 clone/bug42817 clone/bug42818 clone/bug68262 clone/bug69996
 clone/clone_001 clone/clone_002 clone/clone_with_005 clone/clone_with_006 clone/clone_with_011
+debug_info/recursive_debug_info
 type_declarations/typed_properties_011 type_declarations/typed_properties_016
 type_declarations/typed_properties_027 type_declarations/typed_properties_028
 type_declarations/typed_properties_031 type_declarations/typed_properties_032 type_declarations/typed_properties_041

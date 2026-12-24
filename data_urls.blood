@@ -84,19 +84,60 @@ priv fn url_bytes(op: str, args: Vec<Value>, mut out: Output) -> Value {
     .Binary(move bytes)
 }
 
+priv struct DataStream { id: i64, bytes: Vec<u8>, position: u64, eof: bool }
+
+priv fn read_stream(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    let .Stream(id) = args[0] else { assert false; return .Null }
+    let index = for i in 0..h.streams.len() { if h.streams[i].id == id { break i } } else { h.streams.len() }
+    if index == h.streams.len() { out.unsupported = true; return .Null }
+    if op == "ftell" { return .Int(h.streams[index].position.to_i64()) }
+    if op == "feof" { return .Bool(h.streams[index].eof) }
+    if op == "rewind" {
+        h.streams[index].position = 0
+        h.streams[index].eof = false
+        return .Bool(true)
+    }
+    let limit = if args.len() > 1 && args[1] is .Int(n) { n } else { -1 }
+    if (op == "fread" && limit <= 0) || limit < -1 {
+        let bound = if op == "fread" { "greater than 0" } else { "greater than or equal to -1" }
+        out.fatal = "ValueError: $op(): Argument #2 ($$length) must be $bound"
+        return .Null
+    }
+    if args.len() > 2 && args[2] is .Int(offset) && offset >= 0 {
+        h.streams[index].position = offset.to_u64()
+        h.streams[index].eof = false
+    }
+    let start = h.streams[index].position
+    let size = h.streams[index].bytes.len()
+    let available = if start < size { size-start } else { 0 }
+    // Reading exactly the remaining bytes does not observe the end yet.
+    let short = limit < 0 || limit.to_u64() > available
+    let count = if short { available } else { limit.to_u64() }
+    if short { h.streams[index].eof = true }
+    h.streams[index].position += count
+    let bytes: Vec<u8> = []
+    for i in 0..count { bytes.push(h.streams[index].bytes[start+i]) }
+    .Binary(move bytes)
+}
+
 // Only inline content is readable. No path, network or wrapper fallback.
-priv fn inline_data(args: Vec<Value>, mut out: Output) -> Value {
+priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(input) = args[0] else { assert false; return .Null }
     if input.contains(0) {
-        out.fatal = "ValueError: file_get_contents(): Argument #1 ($$filename) must not contain any null bytes"
+        out.fatal = "ValueError: $op(): Argument #1 ($$filename) must not contain any null bytes"
         return .Null
     }
     let comma = for i in 0..input.len() { if input[i] == ',' { break i } } else { input.len() }
     let prefix = std.text.from_utf8_slice(input[0..comma]) ?? ""
     if !prefix.starts_with("data:") { out.unsupported = true; return .Null }
-    if args.len() > 2 && args[2] != Value.Null {
-        out.fatal = "TypeError: file_get_contents(): supplied resource is not a valid Stream-Context resource"
+    let context: u64 = if op == "fopen" { 3 } else { 2 }
+    if args.len() > context && args[context] != Value.Null {
+        out.fatal = "TypeError: $op(): supplied resource is not a valid Stream-Context resource"
         return .Null
+    }
+    if op == "fopen" {
+        let mode = binary_text(args[1])
+        if mode != "r" && mode != "rb" && mode != "rt" { out.unsupported = true; return .Null }
     }
     let limit = if args.len() > 4 && args[4] is .Int(n) { n } else { std.i64.MAX }
     if limit < 0 {
@@ -126,8 +167,17 @@ priv fn inline_data(args: Vec<Value>, mut out: Output) -> Value {
         let url = binary_text(args[0])
         if url.is_empty() { out.unsupported = true; return .Null }
         if error.is_empty() { error = "unable to decode" }
-        diagnose(mut out, "Warning: file_get_contents($url): Failed to open stream: rfc2397: $error")
+        diagnose(mut out, "Warning: $op($url): Failed to open stream: rfc2397: $error")
         return .Bool(false)
+    }
+    // PHP opens an inner memory stream and its wrapper even for a one-shot read.
+    h.last_resource += 2
+    if op == "fopen" {
+        h.stream_bytes += bytes.len()
+        if h.stream_bytes > 1048576 { out.unsupported = true; return .Null }
+        let id = h.last_resource
+        h.streams.push(DataStream { id, bytes: bytes.clone(), position: 0, eof: false })
+        return .Stream(id)
     }
     let offset = if args.len() > 3 && args[3] is .Int(n) { n } else { 0 }
     let size = bytes.len().to_i64()

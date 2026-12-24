@@ -241,6 +241,12 @@ if __name__ == '__main__':
         var_dump(file_get_contents('data:text/plain,a+b%2B%00%FF',offset:-3,length:2),
             file_get_contents('data://text/plain;base64,YQ=='),file_get_contents("data:,\xff"),
             file_get_contents('data:;base64,!!'),file_get_contents('data:,a',offset:-2));''')
+    diagnostics('stream aliases share the position and only a short read sees EOF', br'''<?php
+        file_get_contents('data:,first');
+        $a=fopen('data:;base64,QQBC','rb'); $b=$a; $c=fopen('data:,ABC','r');
+        var_dump($a,$c,fread($a,3),ftell($b),feof($a),ftell($c),fread($b,1),feof($a));
+        var_dump(rewind($a),feof($b),stream_get_contents($b,offset:1),ftell($a));
+        try { fread($a,0); } catch (Throwable $e) { echo $e; }''')
     for context in ['STDOUT', '3']:
         diagnostics('invalid stream context '+context,
                     f'<?php file_get_contents("data:,abc",context:{context});'.encode(), 255)

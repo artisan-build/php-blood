@@ -17,6 +17,7 @@ priv fn class_probe(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
+    if op == "fopen" || op == "fread" || op == "ftell" || op == "feof" || op == "rewind" || op == "stream_get_contents" { return true }
     if autoload_builtin(op) { return true }
     if calendar_builtin(op) { return true }
     if op == "json_encode" || op == "json_decode" || op == "json_validate" || op == "json_last_error" || op == "json_last_error_msg" { return true }
@@ -29,6 +30,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if op == "ftell" || op == "feof" || op == "rewind" || op == "stream_get_contents" { return 1 }
     if op == "spl_autoload_register" || op == "spl_autoload_functions" { return 0 }
     if op == "spl_autoload_unregister" || op == "spl_autoload_call" { return 1 }
     if op == "date_create_from_format" || op == "date_create_immutable_from_format" { return 2 }
@@ -116,6 +118,10 @@ priv fn window_labels(op: str) -> Vec<str> {
         "strncmp" | "strncasecmp" => ["string1", "string2", "length"],
         "decbin" | "decoct" | "dechex" => ["num"],
         "file_get_contents" => ["filename", "use_include_path", "context", "offset", "length"],
+        "fopen" => ["filename", "mode", "use_include_path", "context"],
+        "fread" => ["stream", "length"],
+        "ftell" | "feof" | "rewind" => ["stream"],
+        "stream_get_contents" => ["stream", "length", "offset"],
         "base64_decode" => ["string", "strict"],
         "htmlspecialchars_decode" => ["string", "flags"],
         "html_entity_decode" => ["string", "flags", "encoding"],
@@ -275,7 +281,8 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
             return start_autoload(mut h, code, pc, move call, mut out)
         }
         if call.op == "print_r" {
-            return debug_value(mut h, code, pc, call.inputs[0], call.dst, result == Value.Bool(true), mut out)
+            let option = if call.inputs.len() == 2 { result.clone() } else { Value.Undefined }
+            return debug_value(mut h, code, pc, call.inputs[0], call.dst, option, mut out)
         }
         write_slot(mut h, call.dst, move result, mut out)
         if replacement_call(call.op) && call.inputs.len() == 4 && !out.unsupported {
@@ -367,6 +374,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let parameter = "#${i+1} ($$$label)"
         if label == "callback" && autoload_builtin(op) { continue }
         if args[i] == Value.Undefined {
+            if op == "fopen" && i == 2 { args[i] = .Bool(false); continue }
+            if op == "stream_get_contents" && i == 1 { args[i] = .Null; continue }
             if op == "spl_autoload_register" && i == 1 { args[i] = .Bool(true); continue }
             if op == "json_encode" && i == 1 { args[i] = .Int(0); continue }
             if label == "associative" { args[i] = .Null; continue }
@@ -423,16 +432,16 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "json" => "string", "associative" => if op == "localtime" { "bool" } else { "?bool" },
             "class" | "trait" | "enum" | "interface" => "string",
             "format" | "timezoneId" => "string",
-            "filename" => "string", "context" => "?resource",
+            "filename" | "mode" => "string", "context" => "?resource",
             "table" => "int", "encoding" => if op == "get_html_translation_table" { "string" } else { "?string" },
-            "resource" => "resource",
+            "resource" | "stream" => "resource",
             "constant_name" | "name" => "string",
             "version1" | "version2" => "string", "operator" => "?string",
             "data" => "string", "options" => "array",
             "num1" | "num2" => if op == "intdiv" { "int" } else { "float" }, "base" => "int",
             "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" | "characters" => "string", "filter_value" | "value" => "mixed", "offset" | "limit" => "int",
             "string1" | "string2" | "pad_string" | "separators" => "string", "pad_type" | "flags" | "depth" => "int",
-            "num" | "times" | "start_index" | "case" | "count" => "int", "length" => if chunk || op == "array_pad" || byte_transform(op) || byte_comparison(op) { "int" } else { "?int" }, _ => "bool",
+            "num" | "times" | "start_index" | "case" | "count" => "int", "length" => if chunk || op == "fread" || op == "array_pad" || byte_transform(op) || byte_comparison(op) { "int" } else { "?int" }, _ => "bool",
         }
         if (((hint == "string" || hint == "?string") && !h.strict) || op == "strval") && raw is .Object(id) && inherits(h.tables[id], "Stringable") {
             pending = i
@@ -485,7 +494,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "json_decode" || op == "json_validate" { return read_json(mut h, code, op, args, mut out) }
     if html_codec(op) { return html_bytes(mut h, op, args, mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }
-    if op == "file_get_contents" { return inline_data(args, mut out) }
+    if op == "file_get_contents" || op == "fopen" { return inline_data(mut h, op, args, mut out) }
+    if op == "fread" || op == "ftell" || op == "feof" || op == "rewind" || op == "stream_get_contents" { return read_stream(mut h, op, args, mut out) }
     if op == "define" { return register_constant(mut h, binary_text(args[0]), args[1], false, [], mut out) }
     if op == "constant" || op == "defined" { return .Null }
     if op == "unserialize" { return unserialize_value(mut h, code, args, mut hooks, mut out) }

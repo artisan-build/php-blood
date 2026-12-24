@@ -31,7 +31,7 @@ PLATFORM_GUARD = re.compile(
 @cache
 def fixture_defaults():
     # Compare these settings to the pinned CLI without forwarding fixture text.
-    names = ['precision', 'serialize_precision', 'zend.assertions', 'assert.exception', 'zend.enable_gc', 'date.timezone']
+    names = ['precision', 'serialize_precision', 'zend.assertions', 'assert.exception', 'zend.enable_gc', 'date.timezone', 'allow_url_fopen']
     query = 'foreach (array_slice($argv, 1) as $key) echo ini_get($key), "\\n";'
     status, values, errors = run([PHP, *FLAGS, '-r', query, '--', *names], b'')
     if status or errors or len(values.splitlines()) != len(names):
