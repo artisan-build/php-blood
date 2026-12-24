@@ -3,14 +3,56 @@ namespace php_blood
 @derive(Copy)
 priv struct Instant { seconds: i64, micros: i64, zone: DateZone }
 
-priv fn instant_view(mut h: Heap, moment: Instant, mut out: Output) -> u64 {
-    let args: Vec<Value> = [.Binary(std.bytes.of_str("x-m-d H:i:s.u"))]
-    let date = utc_fields(mut h, "format", args, moment, mut out)
-    let table = allocate(mut h)
-    debug_item(mut h, table, "date", move date)
-    debug_item(mut h, table, "timezone_type", .Int(match moment.zone { .Offset(_) => 1, .Zulu => 2, .Utc => 3 }))
-    debug_item(mut h, table, "timezone", .Binary(std.bytes.of_str(zone_name(moment.zone))))
-    table
+priv struct InstantField { name: str, value: Value }
+
+priv fn instant_fields(moment: Instant) -> Vec<InstantField> {
+    let t = civil_time(moment)
+    let y = if t.year < 0 { "-${date_digits(-t.year, 4)}" } else if t.year >= 10000 { "+${t.year}" } else { date_digits(t.year, 4) }
+    let date = "$y-${date_digits(t.month, 2)}-${date_digits(t.day, 2)}"
+    let clock = "${date_digits(t.time/3600, 2)}:${date_digits(t.time/60%60, 2)}:${date_digits(t.time%60, 2)}.${date_digits(moment.micros, 6)}"
+    let kind: i64 = match moment.zone { .Offset(_) => 1, .Zulu => 2, .Utc => 3 }
+    [InstantField { name: "date", value: .Binary(std.bytes.of_str("$date $clock")) },
+     InstantField { name: "timezone_type", value: .Int(kind) },
+     InstantField { name: "timezone", value: .Binary(std.bytes.of_str(zone_name(moment.zone))) }]
+}
+
+// Date fields shadow public slots in place, but never change the object.
+priv fn instant_slot(t: Table, i: u64) -> bool {
+    if t.instant is .None || t.fields[i].access != "public" { return false }
+    let name = t.fields[i].name
+    name == "date" || name == "timezone" || name == "timezone_type"
+}
+
+priv fn instant_value(t: Table, i: u64) -> Option<Value> {
+    if instant_slot(t, i) && t.instant is .Some(time) {
+        for field in instant_fields(time) { if field.name == t.fields[i].name { return .Some(field.value.clone()) } }
+    }
+    .None
+}
+
+priv fn extra_instant_fields(h: Heap, t: Table) -> Vec<InstantField> {
+    let .Some(time) = t.instant else { return [] }
+    let extra: Vec<InstantField> = []
+    for field in instant_fields(time) {
+        let found = for i in 0..t.fields.len() {
+            let c = t.entries[i].cell
+            if c != 0 && h.cells[c].value != Value.Undefined && instant_slot(t, i) && t.fields[i].name == field.name { break true }
+        } else { false }
+        if !found { extra.push(InstantField { name: field.name.clone(), value: field.value.clone() }) }
+    }
+    extra
+}
+
+priv fn append_instant(mut h: Heap, table: u64, moment: Instant) {
+    for field in instant_fields(moment) {
+        let index = position(h.tables[table], .Binary(std.bytes.of_str(field.name)))
+        if index == h.tables[table].entries.len() { debug_item(mut h, table, field.name, field.value.clone()) }
+        else {
+            let c = create(mut h, field.value.clone())
+            bind(mut h, .Item { table, index }, c)
+            release(mut h, c)
+        }
+    }
 }
 
 priv fn timestamp_object(mut h: Heap, owner: str, value: Value, mut out: Output) -> Value {
@@ -73,6 +115,7 @@ priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) ->
         "gettimestamp" => ["method", "getTimestamp", "public", "int"],
         "getmicrosecond" => ["method", "getMicrosecond", "public", "int"],
         "getoffset" => ["method", "getOffset", "public", "int"],
+        "__serialize" => ["method", "__serialize", "public", "array"],
         _ => [],
     }
 }
@@ -159,7 +202,18 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
     } else {
         let .Object(id) = h.cells[receiver].value else { assert false; return true }
         let .Some(moment) = h.tables[id].instant else { assert false; return true }
-        Value.Int(match method { "getTimestamp" => moment.seconds, "getMicrosecond" => moment.micros, _ => zone_seconds(moment.zone) })
+        if method == "__serialize" {
+            let view = allocate(mut h)
+            append_instant(mut h, view, moment)
+            for i in 0..h.tables[id].entries.len() {
+                let c = h.tables[id].entries[i].cell
+                if c == 0 || h.cells[c].value == Value.Undefined { continue }
+                if instant_slot(h.tables[id], i) { continue }
+                let key = property_key(h.tables[id].fields[i])
+                copy_property(mut h, view, move key, c)
+            }
+            Value.Array(view)
+        } else { Value.Int(match method { "getTimestamp" => moment.seconds, "getMicrosecond" => moment.micros, _ => zone_seconds(moment.zone) }) }
     }
     if out.fatal.is_empty() { write_slot(mut h, w[2], move result, mut out) }
     else {

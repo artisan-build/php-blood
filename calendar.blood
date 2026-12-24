@@ -108,17 +108,12 @@ priv fn date_digits(value: i64, width: u64) -> str {
     if value < 0 { "-$zeros${digits[1..]}" } else { "$zeros$digits" }
 }
 
-priv fn utc_fields(mut h: Heap, op: str, args: Vec<Value>, moment: Instant, mut out: Output) -> Value {
-    let stamp = moment.seconds
-    let offset = zone_seconds(moment.zone)
-    let utc = (stamp%86400+86400)%86400
-    let days = floor_div(stamp, 86400)+floor_div(utc+offset, 86400)
-    let time = (utc+offset+86400)%86400
-    let hour = time/3600
-    let minute = time/60%60
-    let second = time%60
-    let small = (hour+11)%12+1
-    let weekday = ((days+3)%7+7)%7+1
+@derive(Copy)
+priv struct CivilTime { days: i64, time: i64, year: i64, month: i64, day: i64 }
+
+priv fn civil_time(moment: Instant) -> CivilTime {
+    let local = (moment.seconds%86400+86400)%86400+zone_seconds(moment.zone)
+    let days = floor_div(moment.seconds, 86400)+floor_div(local, 86400)
     // One Gregorian cycle spans 146097 days, including 97 leap days.
     let y = floor_div(days, 146097)*400+1970
     let end = y+400
@@ -130,6 +125,24 @@ priv fn utc_fields(mut h: Heap, op: str, args: Vec<Value>, moment: Instant, mut 
     let d = ordinal+1
     let m: i64 = 1
     while d > month_days(y, m) { d -= month_days(y, m); m += 1 }
+    CivilTime { days, time: (local+86400)%86400, year: y, month: m, day: d }
+}
+
+priv fn utc_fields(mut h: Heap, op: str, args: Vec<Value>, moment: Instant, mut out: Output) -> Value {
+    let stamp = moment.seconds
+    let offset = zone_seconds(moment.zone)
+    let utc = (stamp%86400+86400)%86400
+    let civil = civil_time(moment)
+    let days = civil.days
+    let y = civil.year
+    let m = civil.month
+    let d = civil.day
+    let ordinal = days-january(y)
+    let hour = civil.time/3600
+    let minute = civil.time/60%60
+    let second = civil.time%60
+    let small = (hour+11)%12+1
+    let weekday = ((days+3)%7+7)%7+1
     let months: Vec<str> = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
     let names: Vec<str> = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
     let month = months[m.to_u64()-1]
