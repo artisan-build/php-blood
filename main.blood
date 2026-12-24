@@ -561,6 +561,17 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         let h = fresh()
         let inline_errors = args.len() >= 2 && args[1] == "--inline"
         let offset: u64 = if inline_errors { 2 } else { 1 }
+        let reporting: i64 = -1
+        if args.len() > offset && args[offset] == "--error-reporting" {
+            let mask = if args.len() > offset+1 { std.num.parse_i64(args[offset+1]) ?? -1 } else { -1 }
+            // The prototype does not yet mask fatal diagnostics.
+            if mask < 0 || mask > 32767 || (mask & 341) != 341 {
+                std.sys.Stdio.write_err_bytes("Unsupported error reporting mask\n")?
+                return 2
+            }
+            reporting = mask
+            offset += 2
+        }
         // Source identity only. Kin still reads the entire program from stdin.
         let directory = if args.len() > offset && args[offset] == "--source-name" {
             if args.len() != offset+2 || !args[offset+1].starts_with("/") || args[offset+1].ends_with("/") {
@@ -585,6 +596,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             return 2
         }
         let result = output(inline_errors)
+        result.reporting = reporting
         result.file = h.filename.clone()
         let finished = provide { LibMath, Entropy } { interpret(mut h, mut code, mut result) }
         if !finished {

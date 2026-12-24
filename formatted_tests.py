@@ -24,7 +24,7 @@ def check(path):
 
 
 def check_fixture(path, parts):
-    kind, source, expected = parts
+    kind, source, expected, _ = parts
     name = path.with_suffix('.php').name
     if kind not in (b'EXPECTF', b'EXPECTREGEX') or name.encode() not in expected:
         return check_output(*parts)
@@ -36,9 +36,12 @@ def check_fixture(path, parts):
         return check_output(*parts, script=script)
 
 
-def check_output(kind, source, expected, *, script=None):
+def check_output(kind, source, expected, reporting=None, *, script=None):
     def oracle(*settings):
-        cmd = [PHP, *FLAGS, *settings]
+        cmd = [PHP, *FLAGS]
+        if reporting is not None:
+            cmd.extend(['-d', f'error_reporting={reporting}'])
+        cmd.extend(settings)
         return run([*cmd, script], b'') if script else run(cmd, source)
 
     if kind not in (b'EXPECT', b'EXPECTF', b'EXPECTREGEX'):
@@ -58,6 +61,8 @@ def check_output(kind, source, expected, *, script=None):
             return 'unstable'
         references.append((args, reference))
     for args, reference in references:
+        if reporting is not None:
+            args.extend(['--error-reporting', str(reporting)])
         if script:
             args.extend(['--source-name', script])
         actual = run(['./php_blood', '--php', *args], source)
