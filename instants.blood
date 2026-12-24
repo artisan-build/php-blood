@@ -3,6 +3,27 @@ namespace php_blood
 @derive(Copy)
 priv struct Instant { seconds: i64, micros: i64, zone: DateZone }
 
+// Blood's Clock measures elapsed time. PHP dates need the Unix epoch.
+priv extern service WallClock {
+    fn read(@ptr mut values: [i64], base: i32) -> i32 = "timespec_get"
+}
+
+priv fn current_instant(zone: DateZone) -> Option<Instant> needs { WallClock } {
+    // Linux x86-64 timespec: seconds and nanoseconds, both signed longs.
+    let values: Vec<i64> = [0, 0]
+    let base = WallClock.read(mut values, 1)
+    if base != 1 { return .None }
+    .Some(Instant { seconds: values[0], micros: values[1]/1000, zone })
+}
+
+priv fn date_input(mut h: Heap, input: Vec<u8>, zone: DateZone, remember: bool) -> Option<Instant> needs { WallClock } {
+    if input.is_empty() || (input.len() == 3 && std.text.eq_ignore_ascii_case(std.text.from_utf8_slice(input) ?? "", "now")) {
+        if remember { h.date_issues = [] }
+        return current_instant(zone)
+    }
+    parse_instant(mut h, input, zone, remember)
+}
+
 priv struct InstantField { name: str, value: Value }
 
 priv fn instant_date(moment: Instant) -> Value {
@@ -255,7 +276,7 @@ priv fn store_instant(mut h: Heap, id: u64, updated: Instant) -> Value {
     .Object(target)
 }
 
-priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> bool {
+priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> bool needs { WallClock } {
     let w = code[pc].words
     let header = instant_header(h, code, w[1], w[3])
     if header.is_empty() { return false }
@@ -289,7 +310,8 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
             internal_exception(mut h, code, method, owner, receiver, list, mut out)
             return true
         }
-        if args.is_empty() { out.unsupported = true; return true }
+        if args.is_empty() { args.push(.Binary([])) }
+        if args[0] == Value.Undefined { args[0] = .Binary([]) }
         let .Object(id) = h.cells[receiver].value else { assert false; return true }
         let .Binary(input) = args[0] else { out.unsupported = true; return true }
         if owner == "DateTimeZone" {
@@ -304,7 +326,7 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
             h.tables[id].timezone = .Some(zone)
         } else {
             let .Some(zone) = input_zone(h, args) else { out.unsupported = true; return true }
-            let .Some(moment) = parse_instant(mut h, input, zone, true) else {
+            let .Some(moment) = date_input(mut h, input, zone, true) else {
                 let .Some(pos) = invalid_calendar_field(mut h, input, true) else { out.unsupported = true; return true }
                 let text = std.text.from_utf8_slice(input) ?? ""
                 let digit = date_number(input, pos, 1)

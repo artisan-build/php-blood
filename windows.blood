@@ -47,7 +47,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "date_time_set" || op == "date_isodate_set" { return 3 }
     if op == "checkdate" { return 3 }
     if op == "date_format" || op == "date_timestamp_set" || op == "date_timezone_set" || op == "timezone_offset_get" { return 2 }
-    if op == "date_create" || op == "date_create_immutable" { return 0 }
+    if op == "time" || op == "date_create" || op == "date_create_immutable" { return 0 }
     if op == "date_default_timezone_get" || op == "date_get_last_errors" || op == "localtime" || op == "getdate" { return 0 }
     if calendar_builtin(op) { return 1 }
     if op == "json_encode" || op == "json_decode" || op == "json_validate" { return 1 }
@@ -98,7 +98,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "timezone_transitions_get" { return ["object", "timestampBegin", "timestampEnd"] }
     if op == "date_timezone_get" || op == "timezone_name_get" || op == "timezone_location_get" { return ["object"] }
     if op == "date_timestamp_get" || op == "date_offset_get" { return ["object"] }
-    if op == "date_default_timezone_get" || op == "date_get_last_errors" { return [] }
+    if op == "time" || op == "date_default_timezone_get" || op == "date_get_last_errors" { return [] }
     if op == "date_default_timezone_set" { return ["timezoneId"] }
     if op == "gmmktime" || op == "mktime" { return ["hour", "minute", "second", "month", "day", "year"] }
     if op == "gmdate" || op == "date" || op == "idate" { return ["format", "timestamp"] }
@@ -191,7 +191,7 @@ priv fn window_header(op: str) -> Vec<str> {
     header
 }
 
-priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 needs { LibMath, Entropy } {
+priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 needs { LibMath, Entropy, WallClock } {
     let w = code[pc].words
     if w[0] == "named_lookup" && variadic_window(op) && code[pc].target != 0 {
         out.fatal = if (op == "array_diff" || op == "array_replace" || op == "array_replace_recursive" || op == "min" || op == "max") && code[pc].target == base { "ArgumentCountError: $op() expects at least 1 argument, 0 given" }
@@ -267,7 +267,7 @@ priv fn resume_elements(mut h: Heap, mut call: WindowCall, mut out: Output) -> V
     join_next(mut h, mut call.join, mut out)
 }
 
-priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, mut out: Output) -> u64 {
+priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, mut out: Output) -> u64 needs { WallClock } {
     let w = code[pc].words
     let pending = call.inputs.len()
     let hooks: Vec<u64> = []
@@ -382,7 +382,7 @@ priv fn window_arity(op: str, labels: Vec<str>, argc: u64, mut out: Output) -> b
     true
 }
 
-priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut join: JoinState, mut hooks: Vec<u64>, mut out: Output) -> Value {
+priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut join: JoinState, mut hooks: Vec<u64>, mut out: Output) -> Value needs { WallClock } {
     if op == "assert" && h.assertions <= 0 { return .Bool(true) }
     if array_set(op) { return array_set_result(mut h, op, args, mut out) }
     if op == "min" || op == "max" { return extremum(h, op, args, direct, mut out) }
@@ -412,6 +412,9 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let parameter = "#${i+1} ($$$label)"
         if label == "callback" && autoload_builtin(op) { continue }
         if args[i] == Value.Undefined {
+            if (op == "mktime" || op == "gmmktime") && i > 0 { args[i] = .Null; continue }
+            if op == "localtime" && i == 0 { args[i] = .Null; continue }
+            if (op == "date_create" || op == "date_create_immutable") && i == 0 { args[i] = .Binary([]); continue }
             if op == "header" && i == 1 { args[i] = .Bool(true); continue }
             if op == "fopen" && i == 2 { args[i] = .Bool(false); continue }
             if op == "file" && i == 1 { args[i] = .Int(0); continue }
