@@ -284,8 +284,8 @@ priv fn switch_statement(mut p: Parser, line: u64) fails { std.Malformed } {
         // A fallthrough enters the next body without evaluating its label.
         let fallthrough = p.code.len()
         if miss != std.u64.MAX { jump(mut p, 0); patch_here(mut p, miss) }
+        let duplicate = peek(p) == "default" && fallback != std.u64.MAX
         if accept(mut p, "default") {
-            if fallback != std.u64.MAX { fail std.Malformed { at } }
             miss = p.code.len()
             jump(mut p, 0)
             fallback = p.code.len()
@@ -297,11 +297,12 @@ priv fn switch_statement(mut p: Parser, line: u64) fails { std.Malformed } {
             miss = p.code.len()
             emit(mut p, at, ["unless", move equal])
         }
+        let separator = row(p)
         if !accept(mut p, ":") {
-            let separator = row(p)
             expect(mut p, ";")?
             p.code[labels].words.push("$separator")
         }
+        if duplicate { p.code[labels].words.push("duplicate:$separator") }
         if fallthrough != body { patch_here(mut p, fallthrough) }
         while peek(p) != end && peek(p) != "case" && peek(p) != "default" { statement(mut p)? }
     }
