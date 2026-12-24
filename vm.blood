@@ -883,19 +883,27 @@ priv fn check_class_name(h: Heap, code: Vec<Instruction>, at: u64, conditional: 
     if !builtin.is_empty() { out.fatal = "Fatal error: Cannot redeclare ${class_kind([], builtin)} $builtin" }
 }
 
-priv fn declare_class(mut h: Heap, mut code: Vec<Instruction>, guard: u64, mut out: Output) {
+priv fn declare_class(mut h: Heap, mut code: Vec<Instruction>, guard: u64, mut out: Output) -> u64 {
     let at = guard+1
-    check_class_name(h, code, at, true, mut out)
-    if !out.fatal.is_empty() { return }
     let end = code[guard].target
+    check_class_name(h, code, at, true, mut out)
+    if !out.fatal.is_empty() { return end }
+    if !h.loaders.is_empty() {
+        let dependency = missing_dependency(h, code, guard)
+        if !dependency.name.is_empty() {
+            let call = AutoloadCall { op: "conditional_class", dst: "", name: move dependency.name, argument: move dependency.argument, inputs: [], roots: h.loaders.clone(), cursor: 0 }
+            return autoload_next(mut h, code, guard, move call, mut out)
+        }
+    }
     for i in at..end {
         let op = std.mem.take(mut code[guard].words[i-guard])
         code[i].words[0] = move op
     }
     code[guard].words.truncate(1)
     validate_class(mut h, code, at, mut out)
-    if !out.fatal.is_empty() || out.unsupported { hide_declaration(mut code, guard); return }
+    if !out.fatal.is_empty() || out.unsupported { hide_declaration(mut code, guard); return end }
     register_scope(mut h, code[at])
+    end
 }
 
 priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> bool needs { LibMath, Entropy } {
@@ -1002,7 +1010,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         if steps > 100000 { return false }
         let next = pc+1
         if op == "yield" || op == "relay" { next = pause_generator(mut h, code, pc, mut out) }
-        else if op == "conditional_class" { next = ins.target; declare_class(mut h, mut code, pc, mut out) }
+        else if op == "conditional_class" { next = declare_class(mut h, mut code, pc, mut out) }
         else if op == "early_class" {
             check_class_name(h, code, pc+1, false, mut out)
             if out.fatal.is_empty() { validate_class(mut h, code, pc+1, mut out) }
