@@ -1793,6 +1793,10 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('word boundaries depend on punctuation at the input edges', br'''<?php
         var_dump(str_word_count('-'), str_word_count(' - '), str_word_count('1 a', characters:'0..9'));
         var_dump(count_chars("\xff\0\xff", mode:1), wordwrap('xa',1,'a',true), wordwrap('abc',2,cut_long_words:true));''')
+    compare_source('allowed tags retain attributes but lose quoted angles', br'''<?php
+        var_dump(strip_tags(allowed_tags:['b'], string:"<B title='a<b>c'>x\0</B>"));
+        var_dump(strip_tags("<? echo \"'\" ?>after"), strip_tags('<!DOCTYPE html [<!ELEMENT abc ANY>]>after'));
+        var_dump(nl2br("a\n\r\0\r\nb", use_xhtml:false));''')
     compare_source('query names and values have different byte rules', b'''<?php
         parse_str('a.b[c.d]=x%00y&a+b[+]=2&z%00x=3', $result); var_dump($result);
         $input='a[b]=x'; parse_str(result:$input,string:$input); var_dump($input);''')
@@ -1816,6 +1820,9 @@ for ($i = 0; $i < 2; ++$i) {
                  'general_functions/get_resource_type_basic', 'general_functions/intval_binary_prefix',
                  'strings/bug62462', 'strings/bin2hex_001',
                  'strings/gh11982', 'strings/bug65947',
+                 'strings/strip_tags_array', 'strings/strip_tags_basic1', 'strings/strip_tags_basic2',
+                 *(f'strings/strip_tags_variation{i}' for i in (2, 4, 6, 7, 8, 9, 10, 11)),
+                 'strings/nl2br', *(f'strings/nl2br_variation{i}' for i in range(1, 5)),
                  'strings/strtr_basic', *(f'strings/strtr_variation{i}' for i in (1, 2, 3, 4, 8)),
                  *(f'strings/{op}_{suffix}' for op in ('strspn', 'strcspn')
                    for suffix in ('basic', 'variation6', 'variation10', 'variation11', 'variation12')),
@@ -1905,6 +1912,7 @@ for ($i = 0; $i < 2; ++$i) {
         strings/levenshtein strings/levenshtein_bug_16473 strings/levenshtein_bug_6562
         strings/levenshtein_bug_7368 strings/levenshtein_error_conditions
         strings/wordwrap strings/wordwrap_basic strings/wordwrap_error strings/wordwrap_variation5
+        strings/strip_tags strings/strip_tags_variation5
         strings/str_rot13_basic strings/ucwords_basic strings/ucwords_variation2
         strings/ucwords_variation3 strings/ucwords_variation4
         strings/addslashes_basic strings/stripslashes_variation3 strings/stripslashes_variation4
