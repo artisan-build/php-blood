@@ -648,11 +648,10 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
                 }
             } else {
                 let name = peek(p).to_owned()
-                let dst = path_of(mut p)?
-                reject_nullsafe(mut p, line, dst, "Can't use nullsafe operator in write context")?
+                let dst = write_target(mut p)?
                 if dst == "this" { emit(mut p, line, ["declaration_error", "Cannot unset $$this"]) }
                 if dst.contains("/+") { emit(mut p, line, ["declaration_error", "Cannot use [] for unsetting"]) }
-                if dst.contains("/") && name != "$$this" { emit(mut p, line, ["check_var", dst.clone(), move name]) }
+                if dst.contains("/") && !dst.starts_with("@") && name != "$$this" { emit(mut p, line, ["check_var", dst.clone(), move name]) }
                 emit(mut p, line, ["unset", move dst])
             }
             if !accept(mut p, ",") || peek(p) == ")" { break }
@@ -899,6 +898,12 @@ priv fn compile_program(source: str, move directory: str, filename: str, move fo
     if inside { fail std.Malformed { at: row(p) } }
     for ins in p.code {
         if ins.words[0] == "parse_error" { return [ins.clone()] }
+    }
+    // A call in an invalid write position never needs a resolved function.
+    for ins in p.code {
+        if ins.words[0] == "write_error" {
+            return [Instruction { line: ins.line, target: 0, words: ["declaration_error", ins.words[1].clone()] }]
+        }
     }
     link_labels(mut p, 0)
     if !p.forward.is_empty() { link_trait_bodies(mut p)? }

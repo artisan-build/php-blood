@@ -132,16 +132,41 @@ priv fn assign_path(mut p: Parser, line: u64, move path: str) -> str fails { std
     result
 }
 
+priv fn write_target(mut p: Parser) -> str fails { std.Malformed } {
+    let at = row(p)
+    let result = if is_variable(p) {
+        let path = path_of(mut p)?
+        if peek(p) != "(" && peek(p) != "->" && peek(p) != "?->" && peek(p) != "::" { return path }
+        members(mut p, move path)?
+    } else {
+        if p.cursor+1 >= p.tokens.len() || (p.tokens[p.cursor+1].text != "(" && p.tokens[p.cursor+1].text != "::") { fail std.Malformed { at } }
+        primary(mut p)?
+    }
+    if reject_call_write(mut p, result, at) { return result }
+    if nullsafe_result(p.code, p.code.len(), result) {
+        emit(mut p, at, ["declaration_error", "Can't use nullsafe operator in write context"])
+        return result
+    }
+    if final_address(mut p, result, at)? is .Some(path) { return path.clone() }
+    fail std.Malformed { at }
+}
+
 // A probe on a temporary needs the final address, not the value that an
 // ordinary read would have obtained by calling offsetGet or __get.
-priv fn new_target(mut p: Parser, action: str) -> str fails { std.Malformed } {
-    let line = row(p)
-    let value = primary(mut p)?
+priv fn final_address(mut p: Parser, value: str, line: u64) -> Option<str> fails { std.Malformed } {
+    if p.code.is_empty() { return .None }
     let last = p.code[p.code.len()-1].words.clone()
     if (last[0] == "dimension" || last[0] == "fetch") && last[2] == value {
         let _ = p.code.pop() catch { _ => fail std.Malformed { at: line } }
-        return if last[0] == "dimension" { last[1].clone() } else { "${last[1]}/.${last[3]}" }
+        return .Some(if last[0] == "dimension" { last[1].clone() } else { "${last[1]}/.${last[3]}" })
     }
+    .None
+}
+
+priv fn new_target(mut p: Parser, action: str) -> str fails { std.Malformed } {
+    let line = row(p)
+    let value = primary(mut p)?
+    if final_address(mut p, value, line)? is .Some(path) { return path.clone() }
     if action == "unset" {
         emit(mut p, row(p), ["parse_error", "syntax error, unexpected token \")\", expecting \"->\" or \"?->\" or \"[\""])
     } else if action == "isset" {
@@ -397,8 +422,7 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
             let key = symbol_key(mut p, line, false)?
             return symbol_expr(mut p, line, move key, global, move op)?
         }
-        let path = path_of(mut p)?
-        reject_nullsafe(mut p, line, path, "Can't use nullsafe operator in write context")?
+        let path = write_target(mut p)?
         return increment(mut p, line, path, op, false)
     }
     if static_access(p) { return static_expression(mut p, line, "")? }
