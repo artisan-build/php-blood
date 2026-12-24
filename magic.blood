@@ -394,7 +394,9 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let .Object(wrapper) = obj else {
         if op == "isset" { write_slot(mut h, w[2], .Bool(false), mut out) }
         else if op == "unset" { return pc+1 }
-        else if receiver_fetch(w) {
+        // A compound update reads intermediate objects before writing. Only
+        // a non-object receiver fails here with the indirect-write diagnostic.
+        else if receiver_fetch(w) || (op == "fetch" && w.len() > 4 && w[4] == "nested_update") {
             out.fatal = "Error: Attempt to modify property \"$name\" on ${given_type(h, obj)}"
         }
         else if updating {
