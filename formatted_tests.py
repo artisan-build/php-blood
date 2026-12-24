@@ -49,7 +49,8 @@ def check_output(kind, source, expected, options=None, *, script=None):
 
     if kind not in (b'EXPECT', b'EXPECTF', b'EXPECTREGEX'):
         return 'excluded'
-    status, output, errors = oracle('-d', 'display_errors=1', '-d', 'fatal_error_backtraces=0')
+    defaults = [] if b'fatal_error_backtraces' in options else ['-d', 'fatal_error_backtraces=Off']
+    status, output, errors = oracle('-d', 'display_errors=1', *defaults)
     if status not in (0, 255) or errors or not matches_format(expected, output, kind):
         return 'disputed'
     # Check both modes before attributing a failure to Kin. A random value
@@ -72,6 +73,8 @@ def check_output(kind, source, expected, options=None, *, script=None):
             args.append('--ignore-args')
         if b'zend.assertions' in options:
             args.extend(['--assertions', str(options[b'zend.assertions'])])
+        if b'fatal_error_backtraces' in options:
+            args.extend(['--fatal-backtraces', str(options[b'fatal_error_backtraces'])])
         if script:
             args.extend(['--source-name', script])
         actual = run(['./php_blood', '--php', *args], source)
