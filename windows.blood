@@ -18,6 +18,7 @@ priv fn class_probe(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
+    if op == "parse_str" { return true }
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return true }
     if op == "random_bytes" || op == "random_int" { return true }
     if op == "header" || op == "header_remove" || op == "http_response_code" { return true }
@@ -71,6 +72,7 @@ priv fn window_required(op: str) -> u64 {
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if op == "parse_str" { return ["string", "result"] }
     if op == "basename" { return ["path", "suffix"] }
     if op == "dirname" { return ["path", "levels"] }
     if op == "pathinfo" { return ["path", "flags"] }
@@ -187,7 +189,7 @@ priv struct WindowCall { op: str, dst: str, inputs: Vec<Value>, pending: u64, tr
 priv fn window_header(op: str) -> Vec<str> {
     let header: Vec<str> = ["function", op.clone(), "copy", ""]
     for label in window_labels(op) {
-        header.push(if op == "headers_sent" || (replacement_call(op) && label == "count") { "&$$$label" } else { "$$$label" })
+        header.push(if op == "headers_sent" || (op == "parse_str" && label == "result") || (replacement_call(op) && label == "count") { "&$$$label" } else { "$$$label" })
         header.push(if label == "values" && variadic_window(op) { "..." } else { "" })
         header.push("")
     }
@@ -330,6 +332,23 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
             let option = if call.inputs.len() == 2 { result.clone() } else { Value.Undefined }
             return debug_value(mut h, code, pc, call.inputs[0], call.dst, option, mut out)
         }
+        if call.op == "parse_str" && !out.unsupported {
+            let last = w[w.len()-1]
+            // A typed destination can reject the new array. Keep a root until
+            // the write succeeds or all of its nested cells can be released.
+            let root = create(mut h, result.clone())
+            if last.starts_with("...") {
+                let .Array(id) = h.cells[h.vars[variable(last[3..])]].value else { assert false; return pc }
+                let count = h.tables[id].entries.len()
+                if count == 0 { out.unsupported = true }
+                else {
+                    let cell = h.tables[id].entries[count-1].cell
+                    store_cell(mut h, cell, move result, mut out)
+                }
+            } else { write_slot(mut h, last, move result, mut out) }
+            release(mut h, root)
+            result = .Null
+        }
         write_slot(mut h, call.dst, move result, mut out)
         if replacement_call(call.op) && call.inputs.len() == 4 && !out.unsupported {
             if w[0] == "callable" && array_forwarder(w[1]) {
@@ -469,6 +488,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             return .Null
         }
         let raw = args[i]
+        if op == "parse_str" && i == 1 { continue }
         if label == "stream" && raw is .Stream(id) && stream_closed(h, id) {
             out.fatal = "TypeError: $op(): Argument $parameter must be an open stream resource"
             return .Null
@@ -576,6 +596,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "json_encode" { return .Null }
     if op == "json_decode" || op == "json_validate" { return read_json(mut h, code, op, args, mut out) }
     if html_codec(op) { return html_bytes(mut h, op, args, mut out) }
+    if op == "parse_str" { return parse_query(mut h, args[0], mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }
     if op == "file_get_contents" || op == "fopen" || op == "file" { return inline_data(mut h, op, args, mut out) }
     if stream_builtin(op) { return read_stream(mut h, op, args, mut out) }

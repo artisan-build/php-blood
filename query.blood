@@ -1,0 +1,90 @@
+namespace php_blood
+
+// PHP treats the decoded name as a C string, but keeps every value byte.
+// Only the top-level key has spaces and dots replaced by underscores.
+priv fn query_path(name: Vec<u8>) -> Vec<Value> {
+    let keys: Vec<Value> = []
+    let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
+    let i: u64 = 0
+    while i < end && name[i] == ' ' { i += 1 }
+    let root: Vec<u8> = []
+    while i < end && name[i] != '[' {
+        root.push(if name[i] == ' ' || name[i] == '.' { '_' } else { name[i] })
+        i += 1
+    }
+    if root.is_empty() { return keys }
+    keys.push(string_key(root))
+    while i < end && name[i] == '[' {
+        let start = i
+        i += 1
+        let part: Vec<u8> = []
+        while i < end && name[i] != ']' { part.push(name[i]); i += 1 }
+        if i == end {
+            if keys.len() == 1 {
+                for j in start..end {
+                    root.push(if name[j] == '[' || name[j] == ' ' || name[j] == '.' { '_' } else { name[j] })
+                }
+                keys[0] = string_key(root)
+            }
+            break
+        }
+        let append = part.is_empty() || (part.len() == 1 && (part[0] == 32 || (part[0] >= 9 && part[0] <= 13)))
+        keys.push(if append { Value.Null } else { string_key(part) })
+        if keys.len() > 65 { break }
+        i += 1
+    }
+    keys
+}
+
+priv fn query_field(mut h: Heap, table: u64, keys: Vec<Value>, move value: Value) {
+    let id = table
+    for i in 0..keys.len() {
+        let key = if keys[i] == Value.Null {
+            let n = h.tables[id].next
+            Value.Int(if n == std.i64.MIN { 0 } else { n })
+        } else { keys[i].clone() }
+        let pos = position(h.tables[id], key)
+        let cell = if pos < h.tables[id].entries.len() {
+            if keys[i] == Value.Null { return }
+            h.tables[id].entries[pos].cell
+        } else {
+            let c = create(mut h, .Null)
+            insert(mut h, id, move key, c)
+            c
+        }
+        if i+1 == keys.len() { assign(mut h, cell, move value); return }
+        if h.cells[cell].value is .Array(child) { id = child }
+        else { id = allocate(mut h); assign(mut h, cell, .Array(id)) }
+    }
+}
+
+priv fn parse_query(mut h: Heap, input: Value, mut out: Output) -> Value {
+    let .Binary(bytes) = input else { assert false; return .Null }
+    let id = allocate(mut h)
+    let i: u64 = 0
+    let count: u64 = 0
+    while i < bytes.len() && bytes[i] != 0 {
+        if h.input_separators.contains(bytes[i]) { i += 1; continue }
+        count += 1
+        if count > 1000 {
+            diagnose(mut out, "Warning: parse_str(): Input variables exceeded 1000. To increase the limit change max_input_vars in php.ini.")
+            break
+        }
+        let key: Vec<u8> = []
+        let data: Vec<u8> = []
+        while i < bytes.len() && bytes[i] != 0 && !h.input_separators.contains(bytes[i]) && bytes[i] != '=' { key.push(bytes[i]); i += 1 }
+        if i < bytes.len() && bytes[i] == '=' {
+            i += 1
+            while i < bytes.len() && bytes[i] != 0 && !h.input_separators.contains(bytes[i]) { data.push(bytes[i]); i += 1 }
+        }
+        let .Binary(name) = decode_url(key, false) else { assert false; return .Null }
+        let path = query_path(name)
+        if path.len() > 65 {
+            let index = position(h.tables[id], path[0])
+            if index < h.tables[id].entries.len() { bind(mut h, .Item { table: id, index }, 0) }
+            continue
+        }
+        query_field(mut h, id, path, decode_url(data, false))
+    }
+    .Array(id)
+}

@@ -99,6 +99,8 @@ def parse_fixture(data):
                 directives.add(name)
                 if name == b'zend.assertions' and value in (b'0', b'-1'):
                     options[name] = int(value)
+                elif name == b'arg_separator.input' and re.fullmatch(rb'"[&;/]{1,16}"', value):
+                    options[name] = value[1:-1].decode('ascii')
                 elif name == b'error_reporting':
                     # PHP 8.5 excludes E_STRICT from E_ALL. Never evaluate fixture expressions.
                     value = {b'E_ALL': b'30719', b'E_ALL ^ E_WARNING': b'30717'}.get(value, value)
