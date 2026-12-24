@@ -200,7 +200,16 @@ priv fn test_expression(mut p: Parser, move value: str, line: u64, dst: str, emp
     let end = p.code.len()
     let nullsafe = nullsafe_result(p.code, end, value)
     if final_address(mut p, value, line)? is .Some(path) {
-        test_path(mut p, line, dst, empty, path.clone())
+        // A temporary receiver can have several property reads. Probe the
+        // whole contiguous chain quietly, without suppressing its expression.
+        let address = path.clone()
+        while !nullsafe && address.starts_with("@") && !p.code.is_empty() {
+            let last = p.code[p.code.len()-1].words
+            if last[0] != "fetch" || !address.starts_with("${last[2]}/") { break }
+            address = "${last[1]}/.${last[3]}${address[last[2].len()..]}"
+            let _ = p.code.pop() catch { _ => fail std.Malformed { at: line } }
+        }
+        test_path(mut p, line, dst, empty, move address)
         if nullsafe {
             // A null receiver skips both the computed keys and their probe.
             let done = p.code.len()
@@ -567,36 +576,8 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
         let serial = p.anonymous
         let readonly = class_modifiers(mut p, true).locked
         let anonymous = accept(mut p, "class")
-        let grouped = peek(p) == "("
         if (readonly || attributed) && !anonymous { fail std.Malformed { at: class_line } }
-        let name = if anonymous { p.anonymous += 1; "" }
-        else if accept(mut p, "(") {
-            let expr = expression(mut p)?
-            expect(mut p, ")")?
-            let value = evaluated_operand(mut p, line, move expr)
-            ":$value"
-        } else {
-            let scope = static_scope(mut p, line)?
-            // Without a constructor argument list, ::$field supplies the
-            // class name. With one, it reads a field on the new object.
-            if accept(mut p, "::") {
-                let at = row(p)
-                let field = take_token(mut p)?
-                if !field.starts_with("$$") {
-                    emit(mut p, at, ["parse_error", "syntax error, unexpected identifier \"$field\", expecting variable or \"$$\""])
-                }
-                let value = temporary(mut p)
-                emit(mut p, line, ["static_access", move scope, move field, "read", value.clone()])
-                ":$value"
-            } else { move scope }
-        }
-        // In new $obj->field(), the parentheses call the constructor.
-        if !grouped && name.starts_with(":") && (peek(p) == "[" || peek(p) == "->" || peek(p) == "?->") {
-            let path = read_path(mut p, name[1..].clone(), true)?
-            let src = fetch_fields(mut p, line, move path, false)
-            let slot = evaluated_operand(mut p, line, move src)
-            name = ":$slot"
-        }
+        let name = if anonymous { p.anonymous += 1; "" } else { class_operand(mut p, line)? }
         let allocation = p.code.len()
         emit(mut p, line, ["new", dst.clone(), move name])
         let ignored = temporary(mut p)
@@ -1164,7 +1145,7 @@ priv fn binary_tail(mut p: Parser, move lhs: str, minimum: u64, start: u64) -> s
         let level = precedence(op)
         let dst = temporary(mut p)
         if op == "instanceof" {
-            let name = if is_variable(p) { ":${name_of(mut p)?}" } else { class_reference(mut p)? }
+            let name = class_operand(mut p, line)?
             emit(mut p, line, ["instanceof", dst.clone(), move lhs, move name])
         } else if op == "|>" {
             // The callable expression can mutate the variable on the left.
