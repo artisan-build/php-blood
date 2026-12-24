@@ -5,11 +5,23 @@ from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from harness import check, parse_fixture
+from formatted_tests import check_fixture
+from harness import ARCHIVE, check, parse_fixture, read_fixture
 from source_tests import survey
 
 
 def fixture_controls():
+    for number, kind in [(11, b'EXPECT'), (12, b'EXPECTF'), (13, b'EXPECTREGEX')]:
+        path = ARCHIVE / f'tests/run-test/test{number:03}.phpt'
+        parts = read_fixture(path)
+        if not parts or parts[0] != kind or check_fixture(path, parts) != 'pass':
+            raise SystemExit(f'Failed external expectation: {path}')
+    path = ARCHIVE / 'Zend/tests/php_tag_only.phpt'
+    if read_fixture(path) != (b'EXPECT', b'<?php', b'', None):
+        raise SystemExit('External program gained a trailing newline')
+    for name in [b'../php_tag_only.inc', b'other.inc', b'php_tag_only.inc\nextra']:
+        if parse_fixture(path.read_bytes().replace(b'php_tag_only.inc', name), path) is not None:
+            raise SystemExit('Accepted an unreviewed external file')
     title = b'--TEST--\r\nmetadata\r\n'
     body = b'--FILE--\r\n<?php echo "x";\r\n--EXPECT--\r\nx\x00\r\n'
     metadata = b'--DESCRIPTION--\ntext\n--CREDITS--\nname\n--INI--\nprecision = 14\nserialize_precision=-1\nzend.assertions=1\ndate.timezone=UTC\nallow_url_fopen=1\nopcache.save_comments=1\n'

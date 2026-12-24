@@ -59,11 +59,11 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,375 selected programs in three groups.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,376 selected programs in three groups.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,910 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 1,911 Zend programs against literal `--EXPECT--` bytes.
   They also check 418 standard extension tests (193 array, 147 string, thirteen HTTP, six path, four file, five stream, four object, 23 general functions, five math, three versioning, twelve serialization and three URL tests), 107 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 285 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
@@ -98,6 +98,8 @@ The runner also checks 200 [core language programs](https://github.com/php/php-s
 All nine [Unicode escape fixtures](https://github.com/php/php-src/tree/php-8.5.7/tests/lang/string) run as byte comparisons. PHP accepts surrogate halves individually: `"\u{D801}\u{DC00}"` produces six bytes, unlike the four bytes of `"\u{10400}"`. A complete `\u{110000}` is too large. An extra character before the closing brace makes the escape malformed before PHP checks its size.
 
 Both readers accept `CREDITS`, `DESCRIPTION` and the empty `WHITESPACE_SENSITIVE` marker. `FILE` preserves every byte. For `FILEEOF`, [PHP’s runner](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L3841) removes trailing CR and LF bytes before either executable reads the program. Spaces and tabs stay intact.
+
+`FILE_EXTERNAL`, `EXPECT_EXTERNAL`, `EXPECTF_EXTERNAL` and `EXPECTREGEX_EXTERNAL` read reviewed sibling files only. The [reader](harness.py) checks each filename and SHA-256 digest before using the bytes. PHP accepts a file containing just `<?php` with no final newline. Three upstream `tests/run-test` controls exercise external expectations separately from the Zend count.
 
 The runner checks `assert.exception`, `zend.enable_gc`, `zend.multibyte`, `date.timezone`, `allow_url_fopen` and `opcache.save_comments` against the PHP CLI defaults. It never executes setup, skip or cleanup sections.
 
