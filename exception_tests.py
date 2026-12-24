@@ -419,6 +419,15 @@ if __name__ == '__main__':
         f();
         $keep = new A;
         new A;''')
+    diagnostics('handled native shutdown errors allow later callbacks', b'''<?php
+        set_exception_handler(function($e){echo $e->getFile(),$e->getLine(),$e->getTraceAsString();});
+        register_shutdown_function('strlen', []);
+        register_shutdown_function('var_dump', 'after');''')
+    diagnostics('uncaught shutdown errors skip later callbacks but retain destructors', b'''<?php
+        class Cleanup {function __destruct(){echo 'destruct';}}
+        $x = new Cleanup;
+        register_shutdown_function(fn() => throw new Exception('stop'));
+        register_shutdown_function('var_dump', 'unexpected');''', 255)
     diagnostics('shutdown snapshots arrays and retains live objects', b'''<?php
         $a=[1];$o=new stdClass;$o->x=2;
         register_shutdown_function(function($a,$o){var_dump($a,$o->x);},$a,$o);
