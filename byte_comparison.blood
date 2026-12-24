@@ -2,7 +2,7 @@ namespace php_blood
 
 priv fn byte_comparison(op: str) -> bool {
     match op {
-        "levenshtein" => true,
+        "levenshtein" | "similar_text" => true,
         "strcmp" | "strcasecmp" | "strncmp" | "strncasecmp" | "strnatcmp" | "strnatcasecmp" => true,
         _ => false,
     }
@@ -39,9 +39,47 @@ priv fn edit_distance(a: Vec<u8>, b: Vec<u8>, add: i64, replace: i64, drop_cost:
     row[b.len()]
 }
 
+@derive(Copy)
+priv struct SimilarRegion { x: u64, end_x: u64, y: u64, end_y: u64 }
+
+// Pick the earliest longest contiguous match in the first string, then
+// the second. Swapping the inputs to save space would change tie breaks.
+priv fn similar_bytes(a: Vec<u8>, b: Vec<u8>, mut out: Output) -> Value {
+    if a.is_empty() || b.is_empty() { return .Int(0) }
+    let pending: Vec<SimilarRegion> = [SimilarRegion { x: 0, end_x: a.len(), y: 0, end_y: b.len() }]
+    let score: u64 = 0
+    let budget: u64 = 1000000
+    while !pending.is_empty() {
+        let r = pending.pop() catch { std.NotFound => { break } }
+        let width = r.end_y-r.y
+        if r.end_x-r.x > budget/width { out.unsupported = true; return .Null }
+        budget -= (r.end_x-r.x)*width
+        let row: Vec<u64> = []
+        for _ in 0..width { row.push(0) }
+        let best: u64 = 0
+        let x: u64 = 0
+        let y: u64 = 0
+        for i in r.x..r.end_x {
+            let prev: u64 = 0
+            for j in 0..width {
+                let saved = row[j]
+                row[j] = if a[i] == b[r.y+j] { prev+1 } else { 0 }
+                prev = saved
+                if row[j] > best { best = row[j]; x = i+1; y = r.y+j+1 }
+            }
+        }
+        if best == 0 { continue }
+        score += best
+        if x-best > r.x && y-best > r.y { pending.push(SimilarRegion { x: r.x, end_x: x-best, y: r.y, end_y: y-best }) }
+        if x < r.end_x && y < r.end_y { pending.push(SimilarRegion { x, end_x: r.end_x, y, end_y: r.end_y }) }
+    }
+    .Int(score.to_i64())
+}
+
 priv fn compare_bytes(op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(a) = args[0] else { assert false; return .Null }
     let .Binary(b) = args[1] else { assert false; return .Null }
+    if op == "similar_text" { return similar_bytes(a, b, mut out) }
     if op == "levenshtein" {
         if a.len()*b.len() > 1000000 { out.unsupported = true; return .Null }
         let add = if args.len() > 2 && args[2] is .Int(n) { n } else { 1 }

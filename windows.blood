@@ -170,6 +170,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "unserialize" => ["data", "options"],
         "serialize" | "get_debug_type" | "boolval" | "floatval" | "doubleval" | "strval" => ["value"],
         "strcmp" | "strcasecmp" | "strnatcmp" | "strnatcasecmp" => ["string1", "string2"],
+        "similar_text" => ["string1", "string2", "percent"],
         "levenshtein" => ["string1", "string2", "insertion_cost", "replacement_cost", "deletion_cost"],
         "strncmp" | "strncasecmp" => ["string1", "string2", "length"],
         "decbin" | "decoct" | "dechex" => ["num"],
@@ -237,7 +238,7 @@ priv struct WindowCall { op: str, dst: str, inputs: Vec<Value>, pending: u64, tr
 priv fn window_header(op: str) -> Vec<str> {
     let header: Vec<str> = ["function", op.clone(), "copy", ""]
     for label in window_labels(op) {
-        header.push(if op == "headers_sent" || label == "rest_index" || label == "matches" || (op == "parse_str" && label == "result") || ((replacement_call(op) || preg_replace_op(op)) && label == "count") { "&$$$label" } else { "$$$label" })
+        header.push(if op == "headers_sent" || label == "rest_index" || label == "matches" || label == "percent" || (op == "parse_str" && label == "result") || ((replacement_call(op) || preg_replace_op(op)) && label == "count") { "&$$$label" } else { "$$$label" })
         header.push(if label == "values" && variadic_window(op) { "..." } else { "" })
         header.push("")
     }
@@ -407,18 +408,25 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
             release(mut h, root)
             result = .Null
         }
+        let cell: u64 = 0
+        if (call.op == "getopt" || call.op == "similar_text") && call.inputs.len() == 3 {
+            let last = w[w.len()-1]
+            if last.starts_with("...") {
+                let .Array(id) = h.cells[h.vars[variable(last[3..])]].value else { assert false; return pc }
+                let size = h.tables[id].entries.len()
+                if size > 0 { cell = h.tables[id].entries[size-1].cell }
+            } else { cell = h.vars[variable(last)] }
+            if cell == 0 { out.unsupported = true; return pc+1 }
+        }
+        if call.op == "similar_text" && cell != 0 && result is .Int(score) && call.inputs[0] is .Binary(a) && call.inputs[1] is .Binary(b) {
+            let total = a.len()+b.len()
+            let percent = if total == 0 { 0.0 } else { score.to_f64()*200.0/total.to_i64().to_f64() }
+            store_cell(mut h, cell, .Double(percent.to_bits()), mut out)
+        }
         if call.op == "getopt" {
             let rest: u64 = 1
-            let cell: u64 = 0
-            let last = w[w.len()-1]
             let prior: u64 = 0
-            if call.inputs.len() == 3 {
-                if last.starts_with("...") {
-                    let .Array(id) = h.cells[h.vars[variable(last[3..])]].value else { assert false; return pc }
-                    let size = h.tables[id].entries.len()
-                    if size > 0 { cell = h.tables[id].entries[size-1].cell }
-                } else { cell = h.vars[variable(last)] }
-                if cell == 0 { out.unsupported = true; return pc+1 }
+            if cell != 0 {
                 // PHP initializes the reference before converting long option
                 // names. Even a failed initialization gets a final write.
                 store_cell(mut h, cell, .Int(1), mut out)
@@ -602,7 +610,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             return .Null
         }
         let raw = args[i]
-        if (op == "parse_str" && i == 1) || label == "rest_index" || label == "matches" { continue }
+        if (op == "parse_str" && i == 1) || label == "rest_index" || label == "matches" || label == "percent" { continue }
         if op == "http_build_query" && i == 0 {
             if !(raw is .Object(_)) && !(raw is .Array(_)) {
                 out.fatal = "TypeError: $op(): Argument $parameter must be of type array, ${given_type(h, raw)} given"

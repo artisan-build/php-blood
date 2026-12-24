@@ -131,7 +131,7 @@ bug20242 bug22836 bug26802 bug27304 bug27669 bug28072 bug29104 bug29210 bug32427
 bug34137 bug34678 bug35163_2 bug35509 bug37811 bug38287 bug39018_2 bug43053 bug44653
 bug45180 bug45744 bug48899 bug50255 bug51176 bug52355 bug53971 bug54039 bug60833
 bug64979 bug65108 bug66608 bug67169 bug67922 bug68191 bug69825 bug69871 bug70478
-bug70332 bug71529 bug71622 bug72543 bug72543_3 bug72543_4 bug72543_5 gh13178_3
+bug70332 bug71529 bug71622 bug72543 bug72543_3 bug72543_4 bug72543_5 bug78154 gh13178_3
 recursive_array_comparison bug69756
 offsets/array_offset_002 bug70662 array_hash_zero loop_free_on_return live_range_phi_leak register_shutdown_function_refcount
 bug35017 bug46196 bug46241 bug63206 bug63206_1 bug63206_2
@@ -1894,6 +1894,13 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('token delimiters can change across calls and Soundex skips nonletters', br'''<?php
         var_dump(strtok('a:b,c', ':'), strtok(',', null), strtok(''), strtok(','));
         var_dump(soundex('b-b'), soundex('bhb'), soundex("b\0b"));''')
+    compare_source('similar_text breaks ties in argument order and writes a percentage', br'''<?php
+        $f=similar_text(...);
+        foreach ([['bafoobar','barfoo'],['barfoo','bafoobar'],['',''],["a\0b","\0b\xff"]] as [$a,$b]) {
+            var_dump(similar_text(percent:$p,string2:$b,string1:$a),$p);
+            $args=[$a,$b,&$q];var_dump($f(...$args),$q);
+        }
+        try {similar_text('a','b',$p=9);} catch (Error $e) {echo $e->getMessage();}var_dump($p);''')
     compare_source('edit costs can reward deleting and reinserting an identical byte', br'''<?php
         var_dump(levenshtein('a','a',-1,1,-1), levenshtein("a\0b",'a',deletion_cost:5),
                  levenshtein('', 'ab', PHP_INT_MAX), levenshtein('ab', '', deletion_cost:PHP_INT_MIN));''')
@@ -2020,7 +2027,7 @@ for ($i = 0; $i < 2; ++$i) {
         strings/str_split_basic strings/str_split_variation6 strings/str_split_variation7
         strings/count_chars strings/count_chars_basic strings/str_word_count
         strings/strtok_basic strings/strtok_variation7 strings/soundex strings/soundex_basic
-        strings/levenshtein strings/levenshtein_bug_16473 strings/levenshtein_bug_6562
+        strings/similar_text_basic strings/levenshtein strings/levenshtein_bug_16473 strings/levenshtein_bug_6562
         strings/levenshtein_bug_7368 strings/levenshtein_error_conditions
         strings/wordwrap strings/wordwrap_basic strings/wordwrap_error strings/wordwrap_variation5
         strings/strip_tags strings/strip_tags_variation5
