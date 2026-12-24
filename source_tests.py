@@ -89,6 +89,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+constants/gh17222 property_hooks/explicit_set_value_parameter_type
 constants/bug45742 constants/bug50816 constants/bug63976 constants/bug76430 constants/class_constants_004
 prop_const_expr/basic prop_const_expr/class_const prop_const_expr/default_args
 prop_const_expr/enum_initializer prop_const_expr/non_enums_rhs prop_const_expr/property_initializer

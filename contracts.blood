@@ -331,6 +331,13 @@ priv fn variance_names(code: Vec<Instruction>, at: u64) -> Vec<str> {
         }
         for i in class_members(code, base, code[base].target) {
             let spec = code[i].words
+            if !trait && (spec[0] == "hook" || spec[0] == "abstract_hook") {
+                let parts = spec[1].split("::")
+                let sites = hook_sites(code, owner, parts[1][1..], true)
+                let target = if parts[2] == "get" { sites.read } else { sites.write }
+                if target != 0 && target != i { signature_dependencies(code, spec, code[target].words, false, mut names) }
+                continue
+            }
             if !trait && spec[0] == "constant" && spec[4] != "private" && !spec[5].is_empty() {
                 for j in class_members(code, at, code[at].target) {
                     let child = code[j].words
@@ -668,6 +675,11 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     }
     for i in own {
         let w = code[i].words
+        if w[0] == "setter_contract" && !subtype(code, property_type(h.aliases, w[1]), property_type(h.aliases, w[2])) {
+            out.line = code[at].line
+            out.fatal = "Fatal error: ${w[3]}"
+            return
+        }
         if w[0] == "constant" {
             let base = spl_constant_owner(h, code, unalias(h, code[at].words[2]), w[2])
             if !base.is_empty() {
@@ -697,6 +709,23 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
         let origin = code[base].words[1]
         let from_trait = code[base].words[3] == "trait"
         if base != at && !from_trait {
+            // An explicit hook can accept a wider type than its property.
+            // Compare the two callable signatures before the storage types.
+            for j in own {
+                let child = code[j].words
+                if child[0] != "hook" && child[0] != "abstract_hook" { continue }
+                let parts = child[1].split("::")
+                if !hook_spec(code, base, parts[1][1..], parts[2]) { continue }
+                let sites = hook_sites(code, origin, parts[1][1..], true)
+                let k = if parts[2] == "get" { sites.read } else { sites.write }
+                if k == 0 || code[k].words[2].starts_with("final") { continue }
+                let error = contract_error(code, k, j, origin, false)
+                if !error.is_empty() {
+                    out.line = code[j].line
+                    out.fatal = "Fatal error: $error"
+                    return
+                }
+            }
             let error = property_contract(code, contract_fields(code, at), contract_fields(code, base), h.aliases)
             if !error.is_empty() { out.fatal = "Fatal error: $error"; return }
         }
@@ -781,7 +810,17 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                     }
                     let hooks = resolve_hooks(code, owner, name)
                     let target = if op == "get" { hooks.read } else { hooks.write }
+                    if target == 0 && !hooks.virtual && op == "set" {
+                        for j in field_slots(header) {
+                            if header[j] != name || subtype(code, w[6], header[j+2]) { continue }
+                            let required = resolved_hint(code, origin, "", w[6])
+                            let label = if code[base].words[3] == "interface" { "interface" } else { "class" }
+                            out.fatal = "Fatal error: Set type of $owner::$$$name must be supertype of $required (as in $label $origin)"
+                            return
+                        }
+                    }
                     if target != 0 && w[2] == "ref" && !code[target].words[2].ends_with("ref") {
+                        out.line = code[target].line
                         out.fatal = "Fatal error: Declaration of ${signature(code, code[target].words)} must be compatible with & ${signature(code, w)}"
                         return
                     }

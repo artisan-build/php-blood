@@ -197,6 +197,13 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
             p.cursor += 1
             "n"
         } else if std.text.eq_ignore_ascii_case(peek(p), "__CLASS__") { p.cursor += 1; "self::class" }
+        else if std.text.eq_ignore_ascii_case(peek(p), "__PROPERTY__") {
+            p.cursor += 1
+            let parts = p.context.split("::")
+            if parts.len() == 3 && parts[1].starts_with("$$") && !p.context.starts_with("{closure:") {
+                "s${std.enc.hex_str(parts[1][1..])}"
+            } else { "#@property" }
+        }
         else if std.text.eq_ignore_ascii_case(peek(p), "__FUNCTION__") || std.text.eq_ignore_ascii_case(peek(p), "__METHOD__") || std.text.eq_ignore_ascii_case(peek(p), "__TRAIT__") {
             let token = std.text.ascii_upper_str(take_token(mut p)?)
             "s${std.enc.hex_str(lexical_magic(p, token))}"
@@ -477,7 +484,8 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
                 let _ = active.pop() ?? ""
                 move v
             }
-        } else if item.starts_with("#") { read_global_constant(mut h, code, item[1..].clone().split("|"), mut out) }
+        } else if item == "#@property" { Value.Binary([]) }
+        else if item.starts_with("#") { read_global_constant(mut h, code, item[1..].clone().split("|"), mut out) }
         else { literal(item) }
         if !out.fatal.is_empty() || out.unsupported {
             if value is .Array(_) { let root = create(mut h, move value); release(mut h, root) }
