@@ -25,6 +25,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath, Entropy } {
     audit(h)
 }
 
+test "forced fiber close unwinds nested finally blocks without returning" {
+    let code = compile_php("<?php function step($$n):int{try{if($$n)return step($$n-1);return Fiber::suspend();}finally{if(!$$n)echo 5;}}$$f=new Fiber(fn()=>step(3));$$f->start();unset($$f);")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "suspended fibers own their frames until resumed or discarded" {
     let code = compile_php("<?php function pauseHere(){return Fiber::suspend(2);} $$f=new Fiber(function($$x){return $$x+pauseHere();});$$f->start(3);$$f->resume(2);echo $$f->getReturn();$$g=new Fiber(fn()=>pauseHere());$$g->start();unset($$g);")?
     provide { Allocator, LibMath, Entropy } {

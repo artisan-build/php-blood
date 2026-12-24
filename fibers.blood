@@ -3,12 +3,12 @@ namespace php_blood
 // Saved frames are in pop order. Their last frame is the callback, with
 // the resumer's variables and the VM's strong reference removed.
 priv struct Fiber {
-    callback: u64, started: bool, finished: bool, result: u64,
+    callback: u64, started: bool, finished: bool, result: u64, prior: u64, suppression: u64,
     pc: u64, vars: Vec<u64>, frames: Vec<Frame>, regions: Vec<Region>
 }
 
 priv fn fiber_edges(f: Fiber) -> Vec<u64> {
-    let cells = [f.callback, f.result]
+    let cells = [f.callback, f.result, f.prior]
     for c in f.vars { cells.push(c) }
     for frame in f.frames { for c in frame.vars { cells.push(c) } }
     cells
@@ -26,10 +26,26 @@ priv fn release_fiber(mut h: Heap, id: u64) {
     for c in edges { release(mut h, c) }
 }
 
-priv fn finish_fiber(mut h: Heap, root: u64, result: u64) {
+// @ belongs to the stack that evaluated it. The error_reporting mask is shared.
+priv fn switch_suppression(mut h: Heap, i: u64, mut out: Output) {
+    let saved = h.fibers[i].suppression
+    h.fibers[i].suppression = out.suppression
+    out.suppression = saved
+}
+
+priv fn finish_fiber(mut h: Heap, root: u64, result: u64, mut out: Output) {
     let .Object(id) = h.cells[root].value else { assert false; return }
     let i = h.tables[id].fiber-1
     h.fibers[i].finished = true
+    switch_suppression(mut h, i, mut out)
+    let prior = h.fibers[i].prior
+    h.fibers[i].prior = 0
+    if prior != 0 {
+        if h.raised != 0 && h.cells[h.raised].value is .Object(error) {
+            chain_previous(mut h, error, h.cells[prior].value.clone())
+            release(mut h, prior)
+        } else { h.raised = prior }
+    }
     h.fibers[i].result = result
     let callback = h.fibers[i].callback
     h.fibers[i].callback = 0
@@ -46,6 +62,7 @@ priv fn pause_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, base: u64, roo
     let .Object(id) = h.cells[root].value else { assert false; return pc }
     let i = h.tables[id].fiber-1
     for j in base+1..h.frames.len() {
+        if h.frames[j].resume is .Destructor(prior) && prior == 0 { continue }
         if !(h.frames[j].resume is .Store) { out.unsupported = true; return pc }
     }
     while !h.regions.is_empty() && h.regions[h.regions.len()-1].depth > base {
@@ -55,6 +72,7 @@ priv fn pause_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, base: u64, roo
     }
     let caller = h.frames[base].caller
     h.fibers[i].pc = pc
+    switch_suppression(mut h, i, mut out)
     h.fibers[i].vars = std.mem.take(mut h.vars)
     h.vars = std.mem.take(mut h.frames[base].vars)
     h.frames[base].resume = .Fiber(0)
@@ -65,6 +83,37 @@ priv fn pause_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, base: u64, roo
     write_slot(mut h, code[caller].words[2], move value, mut out)
     release(mut h, root)
     caller+1
+}
+
+priv fn closing_fiber(h: Heap, root: u64) -> bool {
+    h.cells[root].value is .Object(id) && h.tables[id].finalized
+}
+
+// Forced closure bypasses catch blocks and return type checks. Only a
+// real exception thrown by a finally block can enter an outer catch.
+priv fn close_fiber_frames(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
+    while !h.frames.is_empty() {
+        while !h.regions.is_empty() && h.regions[h.regions.len()-1].depth == h.frames.len() {
+            let j = h.regions.len()-1
+            if h.regions[j].running { let _ = pop_region(mut h); continue }
+            h.regions[j].running = true
+            h.regions[j].exit = .Closing
+            out.suppression = h.regions[j].suppression
+            let first = variable(code[h.regions[j].start].words[1])+1
+            release_temporaries(mut h, first)
+            return h.regions[j].cleanup+1
+        }
+        let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
+        let locals = std.mem.take(mut h.vars)
+        for c in locals { release(mut h, c) }
+        h.vars = move frame.vars
+        if frame.resume is .Fiber(root) {
+            finish_fiber(mut h, root, 0, mut out)
+            return frame.caller
+        }
+    }
+    assert false
+    0
 }
 
 priv fn resume_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, throwing: bool, move value: Value, mut out: Output) -> u64 {
@@ -89,6 +138,8 @@ priv fn resume_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, thro
         h.regions.push(move block)
     }
     h.vars = std.mem.take(mut h.fibers[i].vars)
+    switch_suppression(mut h, i, mut out)
+    if h.tables[id].finalized { return close_fiber_frames(mut h, code, mut out) }
     let suspended = h.fibers[i].pc
     if throwing { raise_value(mut h, move value, mut out) }
     else { write_slot(mut h, code[suspended].words[2], move value, mut out) }
@@ -122,6 +173,7 @@ priv fn start_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut o
     let root = create(mut h, .Object(id))
     h.frames[depth].resume = .Fiber(root)
     h.fibers[i].started = true
+    switch_suppression(mut h, i, mut out)
     b.target+1
 }
 
@@ -155,7 +207,10 @@ priv fn drive_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         let base = h.frames.len()
         while base > 0 && !(h.frames[base-1].resume is .Fiber(_)) { base -= 1 }
         if base != 0 && h.frames[base-1].resume is .Fiber(root) {
-            if method == "suspend" { return pause_fiber(mut h, code, pc, base-1, root, move value, mut out) }
+            if method == "suspend" {
+                if closing_fiber(h, root) { out.fatal = "FiberError: Cannot suspend in a force-closed fiber" }
+                else { return pause_fiber(mut h, code, pc, base-1, root, move value, mut out) }
+            }
             result = h.cells[root].value.clone()
         } else if method == "suspend" {
             out.fatal = "FiberError: Cannot suspend outside of a fiber"
@@ -165,7 +220,7 @@ priv fn drive_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         if h.tables[id].fiber == 0 {
             if method != "__construct" { out.unsupported = true; return pc }
             let callback = create(mut h, move value)
-            h.fibers.push(Fiber { callback, started: false, finished: false, result: 0, pc: 0, vars: [], frames: [], regions: [] })
+            h.fibers.push(Fiber { callback, started: false, finished: false, result: 0, prior: 0, suppression: 0, pc: 0, vars: [], frames: [], regions: [] })
             h.tables[id].fiber = h.fibers.len()
             return pc+1
         }
