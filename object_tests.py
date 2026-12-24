@@ -575,6 +575,12 @@ def setters():
 
 
 def readonly():
+    compare_source('parentheses choose which object receives __clone', b'''<?php
+        class Item {function __clone(){echo 'item';}}
+        class Box {public $v; function __construct(){$this->v=new Item;}
+            function __clone(){echo 'box';} function __destruct(){echo 'drop';}}
+        $a=clone (new Box)->v; echo ':'; $b=(clone (new Box))->v; echo '!';''',
+        b'dropitem:boxdropdrop!')
     compare_source('clone snapshots its updates and assigns weakly even in strict mode', b'''<?php
         declare(strict_types=1);
         class X { function __construct(public public(set) readonly int $n){}
