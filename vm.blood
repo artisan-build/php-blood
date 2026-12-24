@@ -840,6 +840,12 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         out.line = frame.line
         return continue_window(mut h, code, caller, move call, mut out)
     }
+    if frame.resume is .ExceptionSetter(_) {
+        let .ExceptionSetter(state) = move frame.resume else { assert false; return caller }
+        release(mut h, result)
+        out.line = frame.line
+        return write_exception(mut h, code, caller, move state, mut out)
+    }
     if frame.resume is .Argument(slot) {
         bind(mut h, .Var(slot), result)
         release(mut h, result)
@@ -1604,7 +1610,14 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                     } else { constant_value(mut h, code, name, key, scope, mut active, mut out) }
                 }
                 else { Value.Binary(std.bytes.of_str(name)) }
+            let location = op == "new" && v is .Object(id) && (inherits(h.tables[id], "Exception") || inherits(h.tables[id], "Error")) &&
+                (h.tables[id].fields[3].hooks.write != 0 || h.tables[id].fields[4].hooks.write != 0)
             write_slot(mut h, ins.words[1], move v, mut out)
+            if location {
+                let fields: Vec<Value> = [.Null, .Null, .Null, .Binary(std.bytes.of_str(h.filename)), .Int(out.line.to_i64())]
+                let state = ExceptionWrite { owner: "", inputs: [], fields: move fields, cursor: 4, slot: 0 }
+                next = write_exception(mut h, code, pc, move state, mut out)
+            }
         }
         else if op == "unmatched" {
             let v = read_value(h, ins.words[1], mut out)

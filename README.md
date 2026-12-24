@@ -59,11 +59,11 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,264 selected programs in three groups, including all 47 programs in `Zend/tests/nullsafe_operator` and all 35 in `Zend/tests/match`. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,266 selected programs in three groups, including all 47 programs in `Zend/tests/nullsafe_operator` and all 35 in `Zend/tests/match`. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 1,576 Zend programs, 338 standard extension tests (184 array, 114 string, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 52 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 116 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602). PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 1,572 [selected Zend programs](formatted_cases.txt), 111 standard extension tests, 20 SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`. Six additional SPL programs use the literal PHPT rules above.
+* [Formatted tests](formatted_tests.py) run 1,574 [selected Zend programs](formatted_cases.txt), 111 standard extension tests, 20 SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`. Six additional SPL programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Some patterns require the original script basename, such as `double-start.php`, or a filename ending in `.php` (`%s.php`). The runner writes that program into a temporary directory for PHP. Kin reads the same bytes on stdin with `--php --source-name /absolute/path/double-start.php`. This sets `__FILE__`, `__DIR__`, closure names and diagnostic locations without opening the path or rewriting output. Other cases still use stdin on both sides.
@@ -492,6 +492,8 @@ The [expression parser](expressions.blood) accepts simple literals, nested array
 [Labels](labels.blood) belong to the current function or script. A `goto` can enter a `catch` without binding its exception variable. The associated `finally` still runs. Jumps cannot enter a loop or switch, or cross a `finally` boundary directly.
 
 [Exceptions](exceptions.blood) support `throw` expressions, nested `try`, multiple catches, `catch (A|B)` without a variable, and `finally` across returns and loop exits. Kin distinguishes `Exception` from `Error`, catches both via `Throwable`, and preserves the original location and formatted trace across rethrows.
+
+Exception constructors run property setters in PHP order. If a `code` setter throws, the new message remains but the previous exception, severity and location have not changed yet. A separate PHP 8.5.7 quirk affects `Error` subclasses with property hooks: passing a previous exception can create a public `previous` property while `getPrevious()` still returns null.
 
 Uncaught exceptions run an overridden `__toString()` before PHP reads the final location. With an empty filename and line −1, `ErrorException` shows `:-1` above the trace and `Unknown on line 4294967295` below it. The last line uses an unsigned 32-bit number. Lazy message objects and custom property hooks on exception fields remain incomplete.
 
