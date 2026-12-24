@@ -293,6 +293,7 @@ if __name__ == '__main__':
                          'serialize/typed_property_ref_assignment_failure',
                          'serialize/incomplete_class', 'serialize/unserialize_classes', 'serialize/unserialize_subclasses',
                          'class_object/get_declared_traits_basic_001',
+                         'class_object/get_declared_classes_basic_001', 'class_object/get_declared_interfaces_basic_001',
                          'class_object/forward_static_call_001', 'class_object/forward_static_call_002',
                          'class_object/forward_static_call_003',
                          'strings/htmlspecialchars_decode_variation6',

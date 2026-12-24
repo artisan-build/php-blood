@@ -47,6 +47,21 @@ priv fn class_extension(owner: str) -> str {
     ""
 }
 
+// Existence probes also see registered types without a Kin implementation.
+priv fn registered_kind(name: str) -> str {
+    for extension in extension_names() {
+        for canonical in extension_classes(extension) {
+            if !std.text.eq_ignore_ascii_case(name, canonical) { continue }
+            if internal_interface(canonical) { return "interface" }
+            match canonical {
+                "Random\\IntervalBoundary" | "PropertyHookType" | "Uri\\UriComparisonMode" | "Uri\\WhatWg\\UrlValidationErrorType" | "RoundingMode" => return "enum",
+                _ => return "class",
+            }
+        }
+    }
+    ""
+}
+
 priv fn extension_result(mut h: Heap, method: str, name: str) -> Value {
     if method == "getextensionname" { return if name.is_empty() { .Bool(false) } else { .Binary(std.bytes.of_str(name)) } }
     if name.is_empty() { return .Null }

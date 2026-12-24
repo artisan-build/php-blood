@@ -59,15 +59,15 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,041 selected programs in three groups, including all 58 in `Zend/tests/list`, all 18 in `Zend/tests/ctor_promotion` and all 10 in `Zend/tests/line_numbers`.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,043 selected programs in three groups, including all 58 in `Zend/tests/list`, all 18 in `Zend/tests/ctor_promotion` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,785 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 1,786 Zend programs against literal `--EXPECT--` bytes.
   They also check 353 standard extension tests (193 array, 114 string, six path, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 68 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 240 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 2,016 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
-  They also check 125 standard extension tests, 31 SPL tests and five core output tests. Six additional SPL programs and nine standard extension programs use the literal PHPT rules above.
+* [Formatted tests](formatted_tests.py) run 2,017 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+  They also check 127 standard extension tests, 31 SPL tests and five core output tests. Six additional SPL programs and nine standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Some patterns require the original script basename, such as `double-start.php`, or a filename ending in `.php` (`%s.php`). Other programs read their own source through `__FILE__`. The runner writes these programs into a temporary directory for PHP. Kin reads the same bytes on stdin with `--php --source-name /absolute/path/double-start.php`. This sets `__FILE__`, `__DIR__`, closure names and diagnostic locations without opening the path or rewriting output. Other cases still use stdin on both sides.
@@ -77,6 +77,8 @@ Nineteen heredoc and nowdoc programs share [one helper](https://github.com/php/p
 Kin accepts straight-line top-level `include`, `require` and their `_once` forms for one supplied basename or `__DIR__ . '/name'`. The helper shares global variables with the script and has its own `__FILE__`. [Repeated includes](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/get_included_files_basic.phpt) can execute the same code twice, but `get_included_files()` and `get_required_files()` list the helper once. Both omit stdin.
 
 Inside a helper, `debug_backtrace()` shows the include without arguments. Call it from a function inside that helper and the include frame gains a path argument, even with `DEBUG_BACKTRACE_IGNORE_ARGS`. Kin also tracks calling and declaring files for scalar argument errors. General includes, arbitrary cross-file diagnostics and filesystem access remain outside this subset.
+
+`get_declared_classes()` and `get_declared_interfaces()` start with the [pinned CLI’s registered types](reflection_extension.blood). A positive existence check does not mean Kin implements the class. User declarations preserve source order within each file. Aliases appear in lowercase, even when the original class keeps its mixed-case name.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
 

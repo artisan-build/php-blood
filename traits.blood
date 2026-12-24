@@ -1,24 +1,47 @@
 namespace php_blood
 
-priv fn declared_traits(mut h: Heap, code: Vec<Instruction>, argc: u64, mut out: Output) -> Value {
-    if argc != 0 {
-        out.fatal = "ArgumentCountError: get_declared_traits() expects exactly 0 arguments, $argc given"
-        return .Null
-    }
+priv fn declared_listing(op: str) -> bool {
+    op == "get_declared_classes" || op == "get_declared_interfaces" || op == "get_declared_traits"
+}
+
+priv fn listed_kind(op: str, kind: str) -> bool {
+    if kind == "trait" { return op == "get_declared_traits" }
+    if kind == "interface" { return op == "get_declared_interfaces" }
+    op == "get_declared_classes"
+}
+
+priv fn declared_types(mut h: Heap, code: Vec<Instruction>, op: str) -> Value {
     let id = allocate(mut h)
-    for ins in code {
-        if ins.words[0] == "class" && ins.words[3] == "trait" {
+    if op != "get_declared_traits" {
+        for extension in extension_names() {
+            for name in extension_classes(extension) {
+                let interface = internal_interface(name)
+                if interface != (op == "get_declared_interfaces") { continue }
+                let cell = create(mut h, .Binary(std.bytes.of_str(name)))
+                append_dense(mut h, id, cell)
+            }
+        }
+    }
+    // PHP reserves slots in compilation order, even for classes whose
+    // conditional declarations only become visible later.
+    let start: u64 = 0
+    for helper in [false, true] {
+        if helper && h.included_unit.is_empty() { break }
+        for at in 0..code.len() {
+            let ins = code[at]
+            if ins.words[0] != "class" || !listed_kind(op, ins.words[3]) { continue }
+            if helper != (at < h.unit_at.len() && h.unit_at[at] != 0) { continue }
             let cell = create(mut h, .Binary(std.bytes.of_str(ins.words[1])))
             append_dense(mut h, id, cell)
         }
-    }
-    // Aliases enter the runtime class table under their folded lookup key.
-    for i in 0..h.aliases.len() {
-        if class_kind(code, h.aliases[i].original) == "trait" {
+        let end = if helper || h.included_unit.is_empty() { h.aliases.len() } else { h.aliases_before_unit }
+        for i in start..end {
+            if !listed_kind(op, class_kind(code, h.aliases[i].original)) { continue }
             let name = std.text.ascii_lower_str(h.aliases[i].name)
             let cell = create(mut h, .Binary(std.bytes.of_str(name)))
             append_dense(mut h, id, cell)
         }
+        start = end
     }
     .Array(id)
 }
