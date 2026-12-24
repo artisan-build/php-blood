@@ -301,6 +301,7 @@ if __name__ == '__main__':
             arsort_variation11 arsort_variation3 asort_object1 asort_object2 asort_variation11 asort_variation3
             krsort_object krsort_variation8 ksort_object ksort_variation8 natcasesort_variation9
             rsort_object1 rsort_object2 rsort_variation11 sort_object1 sort_object2 sort_variation3 sort_variation11
+            usort_variation7 uasort_variation7
         '''.split()
         extensions['standard'].extend('array/sort/'+name for name in sorts)
         for name in ['ob_clean', 'ob_end_clean', 'ob_end_flush', 'ob_flush', 'ob_get_level']:

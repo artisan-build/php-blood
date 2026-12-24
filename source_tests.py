@@ -476,6 +476,7 @@ exceptions/bug70012 exceptions/exception_during_property_assign_op
 bug20240 lsb/lsb_010
 traits/gh_17728 traits/bug55086
 methods-on-non-objects-call-user-func call_user_functions/call_user_func_001
+methods-on-non-objects-usort
 exceptions/exception_handler/exception_handler_004
 exceptions/exception_handler/exception_handler_001 exceptions/exception_handler/exception_handler_005
 exceptions/exception_handler/exception_handler_006 exceptions/gh10695_1 exceptions/gh10695_5
@@ -1539,7 +1540,8 @@ for ($i = 0; $i < 2; ++$i) {
                  'SplObjectStorage/SplObjectStorage_seek']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
-    for case in ['general_functions/bug71891', 'array/bug43505']:
+    for case in ['general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic2',
+                 'array/sort/uasort_variation8', 'array/sort/uasort_variation10']:
         path = standard / (case + '.phpt')
         parts = read_fixture(path)
         if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
@@ -1659,6 +1661,7 @@ for ($i = 0; $i < 2; ++$i) {
         natsort_basic rsort_variation5 rsort_variation_escape_sequences sort_basic sort_variation10
         sort_variation4 sort_variation5 sort_variation6 sort_variation7 sort_variation8 sort_variation9
         sort_variation_escape_sequences
+        usort_basic uksort_basic usort_variation8 usort_variation9 usort_variation10
     '''.split()
     cases.extend('array/sort/'+name for name in sorts)
     for case in cases:

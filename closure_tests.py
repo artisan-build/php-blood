@@ -300,6 +300,16 @@ if __name__ == '__main__':
         $v=2;$a=['x'=>&$v,5=>1,6=>0,7=>'0',8=>3];unset($a[5]);
         $b=array_filter($a);$b['x']=7;var_dump($a,$v,$b,array_filter($a,fn($k)=>$k===6,ARRAY_FILTER_USE_KEY),
             array_filter($a,fn($v,$k)=>$v&&$k!==8,ARRAY_FILTER_USE_BOTH));''')
+    compare_source('sort callback order across the partition boundary', b'''<?php
+        $a=[8,5,7,5,1,4,2,9,3,4,0,2,6,8,5,3,7];$copy=$a;
+        uasort($a,function($x,$y){echo $x,':',$y,';';return $x<=>$y;});var_dump($a,$copy);''')
+    compare_source('a throwing comparator still replaces the input', b'''<?php
+        $a=[7=>3,2=>1,0=>2];$copy=$a;
+        try{usort($a,function($x,$y){static $n=0;if(++$n==3)throw new Exception;return $x<=>$y;});}
+        catch(Exception $e){var_dump($a,$copy);}''')
+    diagnostics('false repeats the comparison with swapped keys', b'''<?php
+        $a=[2=>'a',4=>'b',1=>'c'];
+        uksort($a,function($x,$y){echo $x,$y;return $x>$y;});var_dump($a);''')
     compare_source('named inputs and omitted callback', b'''<?php
         var_dump(array_map(array:[1,2],callback:fn($v)=>2*$v),array_filter([0,1],mode:2),
             array_reduce(initial:10,array:[1,2],callback:fn($sum,$v)=>$sum-$v));''')

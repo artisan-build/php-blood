@@ -1,0 +1,190 @@
+namespace php_blood
+
+// Keep a permutation while the PHP callback runs. The snapshot itself is
+// rooted by the scan frame, so nested calls can sort the same variable.
+@derive(Copy)
+priv enum SortStep { First, ReverseThird, Third, LastPair, FirstPair, Insert, Gap, Front, ScanLeft, ScanRight, Done }
+@derive(Copy)
+priv struct SortRange { start: u64, end: u64 }
+priv struct UserSort {
+    order: Vec<u64>, step: SortStep, left: u64, right: u64, item: u64,
+    pending: Vec<SortRange>, run: SortRange, low: u64, high: u64,
+    retry: bool, warned: bool
+}
+
+priv fn start_user_sort(count: u64) -> UserSort {
+    let order: Vec<u64> = []
+    for i in 0..count { order.push(i) }
+    let run = SortRange { start: 0, end: count }
+    let state = UserSort { order: move order, step: .Done, left: 0, right: 1, item: 1, retry: false, warned: false,
+        pending: [run], run, low: 0, high: 0 }
+    next_sort_range(mut state)
+    state
+}
+
+priv fn next_sort_range(mut s: UserSort) {
+    while !s.pending.is_empty() {
+        let run = s.pending.pop() catch { std.NotFound => { break } }
+        let size = run.end-run.start
+        if size < 2 { continue }
+        s.run = run
+        s.left = run.start
+        s.item = run.start+1
+        s.right = if size > 16 { run.start+size/2 } else { s.item }
+        s.step = if size > 16 || (size >= 3 && size <= 5) { SortStep.First } else { SortStep.Insert }
+        return
+    }
+    s.step = .Done
+}
+
+priv fn finish_partition(mut s: UserSort) {
+    exchange(mut s.order, s.run.start+1, s.low-1)
+    let a = SortRange { start: s.run.start, end: s.low-1 }
+    let b = SortRange { start: s.low, end: s.run.end }
+    if a.end-a.start < b.end-b.start { s.pending.push(b); s.pending.push(a) }
+    else { s.pending.push(a); s.pending.push(b) }
+    next_sort_range(mut s)
+}
+
+priv fn insert_at(mut s: UserSort, pos: u64) {
+    let value = s.order[s.item]
+    let j = s.item
+    while j > pos { s.order[j] = s.order[j-1]; j -= 1 }
+    s.order[pos] = value
+    s.item += 1
+    if s.item == s.run.end { next_sort_range(mut s); return }
+    s.left = s.item-1
+    s.right = s.item
+    s.step = .Insert
+}
+
+// The order of comparisons is observable even when every call returns 0.
+priv fn advance_sort(mut s: UserSort, after: bool) {
+    let start = s.run.start
+    let size = s.run.end-start
+    let mid = if size > 16 { start+size/2 } else { start+1 }
+    let last = if size > 16 { s.run.end-1 } else { start+2 }
+    match s.step {
+        .First => {
+            if after { s.step = .ReverseThird; s.left = last; s.right = mid }
+            else { s.step = .Third; s.left = mid; s.right = last }
+            return
+        },
+        .ReverseThird => {
+            if after { exchange(mut s.order, start, mid); s.step = .LastPair; s.left = mid; s.right = last; return }
+            exchange(mut s.order, start, last)
+        },
+        .Third => {
+            if after { exchange(mut s.order, mid, last); s.step = .FirstPair; s.left = start; s.right = mid; return }
+        },
+        .FirstPair | .LastPair => { if after { exchange(mut s.order, s.left, s.right) } },
+        .Insert => {
+            if !after {
+                if s.item-start >= 6 && s.left+1 < s.item { s.step = .Gap; s.left += 1; return }
+                insert_at(mut s, s.left+1)
+            } else if s.left == start { insert_at(mut s, start) }
+            else if s.item-start < 6 { s.left -= 1 }
+            else if s.left == start+1 { s.step = .Front; s.left = s.item; s.right = start }
+            else { s.left -= 2 }
+            return
+        },
+        .Gap => { insert_at(mut s, if after { s.left } else { s.left+1 }); return },
+        .Front => { insert_at(mut s, if after { start+1 } else { start }); return },
+        .ScanLeft => {
+            if after {
+                s.low += 1
+                if s.low >= s.high { finish_partition(mut s) } else { s.right = s.low }
+            } else {
+                s.high -= 1
+                if s.low >= s.high { finish_partition(mut s) }
+                else { s.step = .ScanRight; s.left = s.high; s.right = start+1 }
+            }
+            return
+        },
+        .ScanRight => {
+            if after {
+                s.high -= 1
+                if s.low >= s.high { finish_partition(mut s) } else { s.left = s.high }
+            } else {
+                exchange(mut s.order, s.low, s.high)
+                s.low += 1
+                if s.low >= s.high { finish_partition(mut s) }
+                else { s.step = .ScanLeft; s.left = start+1; s.right = s.low }
+            }
+            return
+        },
+        .Done => { return },
+    }
+    if size > 16 {
+        exchange(mut s.order, start+1, mid)
+        s.low = start+2
+        s.high = last
+        s.step = .ScanLeft
+        s.left = start+1
+        s.right = s.low
+    } else {
+        s.item = last
+        insert_at(mut s, last)
+    }
+}
+
+priv fn commit_sort(mut h: Heap, w: Vec<str>) {
+    let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return }
+    let .Int(index) = h.cells[h.vars[variable(w[2])]].value else { assert false; return }
+    let .Array(src) = h.cells[h.vars[variable(w[3])]].value else { assert false; return }
+    // An escaping exception stops calls into PHP, but the sort still finishes
+    // with ties resolved by original position and writes the snapshot back.
+    let i = index.to_u64()
+    while !(h.sorts[i].step is .Done) {
+        let state = h.sorts[i]
+        let after = state.order[state.left] > state.order[state.right]
+        advance_sort(mut h.sorts[i], after)
+    }
+    let order = std.mem.take(mut h.sorts[i].order)
+    let positions: Vec<u64> = []
+    for j in 0..order.len() { positions.push(j) }
+    reorder(mut h, src, positions, order, w[7] == "usort", false)
+    let cell = h.tables[id].entries[0].cell
+    assign(mut h, cell, .Array(src))
+}
+
+priv fn sort_row(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let .Int(index) = h.cells[h.vars[variable(w[2])]].value else { assert false; return pc }
+    let .Array(src) = h.cells[h.vars[variable(w[3])]].value else { assert false; return pc }
+    let state = h.sorts[index.to_u64()]
+    if state.step is .Done {
+        commit_sort(mut h, w)
+        write_slot(mut h, w[6], .Bool(true), mut out)
+        return code[pc].target
+    }
+    let a = state.order[state.left]
+    let b = state.order[state.right]
+    let pair: Vec<u64> = if state.retry { [b,a] } else { [a,b] }
+    let row = allocate(mut h)
+    for pos in pair {
+        let value = if w[7] == "uksort" { h.tables[src].entries[pos].key.clone() } else { detail(h, src, pos) }
+        let cell = create(mut h, move value)
+        append_dense(mut h, row, cell)
+    }
+    write_slot(mut h, w[4], .Array(row), mut out)
+    let binding = resolve_callable(h, code, detail(h, id, 1), mut out)
+    callback_warnings(h, code, binding, row, mut out)
+    pc+1
+}
+
+priv fn sort_result(mut h: Heap, index: u64, op: str, result: Value, mut out: Output) {
+    let retry = h.sorts[index].retry
+    if !retry && result is .Bool(value) {
+        if !h.sorts[index].warned {
+            diagnose(mut out, "Deprecated: $op(): Returning bool from comparison function is deprecated, return an integer less than, equal to, or greater than zero")
+            h.sorts[index].warned = true
+        }
+        if !value { h.sorts[index].retry = true; return }
+    }
+    let .Int(n) = convert(mut h, result, "int", mut out) else { out.unsupported = true; return }
+    let s = h.sorts[index]
+    let after = if n == 0 { s.order[s.left] > s.order[s.right] } else if retry { n < 0 } else { n > 0 }
+    h.sorts[index].retry = false
+    advance_sort(mut h.sorts[index], after)
+}

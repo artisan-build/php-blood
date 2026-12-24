@@ -1060,6 +1060,17 @@ test "sorting moves cells without splitting aliases or leaking deleted entries" 
     }
 }
 
+test "throwing sort callbacks release their snapshot and preserve aliases" {
+    let code = compile_php("<?php $$x=1;$$a=[7=>&$$x,2=>3];$$copy=$$a;try{usort($$a,function($$u,$$v){throw new Exception;});}catch(Exception $$e){$$x=5;echo $$a[0];}")?
+    provide { Allocator, LibMath, Entropy, WallClock } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "splice keeps nested arrays and shared replacement cells alive" {
     let code = compile_php("<?php $$x=1; $$a=[&$$x]; array_push($$a,$$a); array_unshift($$a,0); $$r=array_splice($$a,1,2,[&$$x]); $$x=5; echo $$r[1][0];")?
     provide { Allocator, LibMath, Entropy, WallClock } {
