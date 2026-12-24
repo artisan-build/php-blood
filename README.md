@@ -59,15 +59,15 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,376 selected programs in three groups.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,382 selected programs in three groups.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,911 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 1,913 Zend programs against literal `--EXPECT--` bytes.
   They also check 418 standard extension tests (193 array, 147 string, thirteen HTTP, six path, four file, five stream, four object, 23 general functions, five math, three versioning, twelve serialization and three URL tests), 107 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 285 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 2,180 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 2,184 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 156 standard extension tests, 40 SPL tests and five core output tests. Another 15 SPL programs and 82 standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
@@ -293,11 +293,13 @@ The same throwing handler leaves `$x` set to 3 after `$x += 3` or `${'x'} += 3`.
 
 Moving `function take($x) {}` across a call to `take($a[])` changes whether a catch block can run. PHP rejects the read during compilation if it already knows the parameter takes a value. A forward or recursive call checks it at runtime instead. A reference parameter can append a new element.
 
-The CLI sets `$argv[0]` to `Standard input code` or the supplied absolute source name. Pass up to 1,024 script arguments after `--`. `$argc` includes the script name. These are ordinary globals, so a function must import them or use `$GLOBALS`. Kin never passes its own options or companion sources to the script. Full snapshots still lack PHP's request superglobals, and insertion order after unsetting a variable can differ.
+The CLI sets `$argv[0]` to `Standard input code` or the supplied absolute source name. Pass up to 1,024 script arguments after `--`. `$argc` includes the script name. These are ordinary globals, so a function must import them or use `$GLOBALS`. Kin never passes its own options or companion sources to the script.
 
-[`getopt()`](getopt.blood) reads the original arguments even if the script replaces `$argv`. Repeated short and long options with the same key share a list. A required argument can consume the next word, even `--`, but an optional value must be attached. The PHPT reader accepts plain `ARGS` words without shell expansion, `register_argc_argv` (`On`, `1`, `0`) and `variables_order=GPS`.
+CLI superglobals share storage across functions and methods. `$_SERVER['argv']` keeps its own snapshot. A direct mention of `$_ENV` or `$_REQUEST` in the main source activates it during compilation, even inside an uncalled function. Kin exposes only `LC_ALL` and `TZ` from the host. It does not process HTTP requests. Lazy activation in included code and insertion order after unsetting a variable can differ.
 
-[compact](compact.blood) reads positional names and nested arrays in the caller's scope. It copies values in first-seen order and rejects recursive input. Kin does not populate PHP's CLI superglobals.
+[`getopt()`](getopt.blood) reads the original arguments even if the script replaces `$argv`. Repeated short and long options with the same key share a list. A required argument can consume the next word, even `--`, but an optional value must be attached. The PHPT reader accepts plain `ARGS` words without shell expansion, `register_argc_argv` (`On`, `1`, `0`) and one to five `variables_order` letters from `EGPCS` in either case.
+
+[compact](compact.blood) reads positional names and nested arrays in the caller's scope. It copies values in first-seen order and rejects recursive input.
 
 [extract](extract.blood) imports array entries into that scope with all seven collision modes. `EXTR_REFS` can link variables to elements of a named array. References through nested input paths and named arguments remain outside this slice.
 

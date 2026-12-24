@@ -189,6 +189,7 @@ error_reporting/bug27731 error_reporting/bug33771 error_reporting/error_reportin
 error_reporting/error_reporting06 error_reporting/error_reporting07 error_reporting/error_reporting10
 assert/bug70528 assert/expect_001 assert/expect_003 assert/expect_004 assert/expect_005 assert/expect_012 assert/expect_018
 assert/expect_020 php_tag_only
+array_self_add_globals generators/finally/run_on_dtor
 bug55247 dynamic_call/bug69124 dynamic_call/dynamic_call_to_ref_returning_function
 magic_methods/call_static_002 magic_methods/call_static_007 exceptions/exception_before_fatal
 generators/generator_with_nonscalar_keys
@@ -2258,6 +2259,13 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('function lists include conditional definitions only after registration', b'''<?php
         namespace Test; function Alpha(){} var_dump(get_defined_functions()['user']);
         if(true){function Beta(){}} function Gamma(){} var_dump(get_defined_functions()['user']);''')
+    compare_source('lazy CLI globals activate before an uncalled function runs', b'''<?php
+        var_dump(array_keys($GLOBALS)); function never_called(){return [$_REQUEST,$_ENV];}
+        $argv[0]='changed';var_dump($_SERVER['argv'],$_ENV,$_REQUEST);
+        var_dump((int)$_SERVER['REQUEST_TIME_FLOAT'] === $_SERVER['REQUEST_TIME']);''')
+    compare_source('superglobals share writes across scopes but not variable variables', b'''<?php
+        function change(){$_GET['x']=42;$name='_GET';var_dump(isset($$name));}
+        change();var_dump($_GET,$GLOBALS['_GET']);''')
     compare_source('CLI arguments are ordinary globals and snapshots separate argv', b'''<?php
         $before=get_defined_vars(); $alias=&$argc;
         function change(){global $argc; $argc++; $GLOBALS['argv'][0]='edited';}

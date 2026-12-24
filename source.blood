@@ -468,8 +468,8 @@ priv fn reference_path(mut p: Parser, line: u64) -> str fails { std.Malformed } 
         let path = path_tail(mut p, root.clone())?
         emit(mut p, line, ["static_access", move scope, move field, if path == root { "reference" } else { "nested" }, move root])
         move path
-    } else if peek(p) == "$$" || peek(p) == "$$GLOBALS" {
-        let global = peek(p) == "$$GLOBALS"
+    } else if peek(p) == "$$" || global_operand(p) {
+        let global = global_operand(p)
         let key = symbol_key(mut p, line, false)?
         let root = temporary(mut p)
         let path = path_tail(mut p, root.clone())?
@@ -498,7 +498,7 @@ priv fn reference_assignment(mut p: Parser, line: u64, move dst: str, expression
         p.cursor += 1
         emit(mut p, line, ["declaration_error", "Cannot acquire reference to $$GLOBALS"])
         temporary(mut p)
-    } else if static_access(p) || peek(p) == "$$" || peek(p) == "$$GLOBALS" {
+    } else if static_access(p) || peek(p) == "$$" || global_operand(p) {
         reference_path(mut p, line)?
     } else if is_variable(p) && p.tokens[p.cursor+1].text != "(" {
         let path = path_of(mut p)?
@@ -549,7 +549,7 @@ priv fn reference_assignment(mut p: Parser, line: u64, move dst: str, expression
 
 priv fn statement_operand(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
-    if !is_variable(p) || static_access(p) || peek(p) == "$$" || peek(p) == "$$GLOBALS" || p.tokens[p.cursor+1].text == "?->" {
+    if !is_variable(p) || static_access(p) || peek(p) == "$$" || global_operand(p) || p.tokens[p.cursor+1].text == "?->" {
         return assignment_expr(mut p)?
     }
     if peek(p) == "$$this" { emit(mut p, line, ["check_this"]) }
@@ -814,8 +814,8 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
             } else if peek(p) == "$$GLOBALS" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "]" {
                 p.cursor += 3
                 emit(mut p, line, ["declaration_error", "Cannot use [] for unsetting"])
-            } else if peek(p) == "$$" || peek(p) == "$$GLOBALS" {
-                let global = peek(p) == "$$GLOBALS"
+            } else if peek(p) == "$$" || global_operand(p) {
+                let global = global_operand(p)
                 let key = symbol_key(mut p, line, false)?
                 let root = temporary(mut p)
                 let path = path_tail(mut p, root.clone())?
@@ -1403,7 +1403,14 @@ priv fn finish_program(move p: Parser) -> Vec<Instruction> fails { std.Malformed
     if arguments {
         let names: Vec<str> = ["cli_arguments"]
         for name in p.names { names.push(name.clone()) }
-        emit(mut p, 1, move names)
+        let end = names.len()
+        // PHP activates lazy globals in first-use order during compilation.
+        for token in p.tokens {
+            if token.text != "$$_ENV" && token.text != "$$_REQUEST" { continue }
+            let key = token.text[1..].clone()
+            if !names.contains(key) { names.push(move key) }
+        }
+        p.code.push(Instruction { words: move names, line: 1, target: end })
     }
     move p.code
 }

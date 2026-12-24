@@ -11,6 +11,11 @@ from source_tests import survey
 
 
 def fixture_controls():
+    for name in ['012', '012_register_argc_argv_disabled', 'bug29971']:
+        path = ARCHIVE / f'tests/basic/{name}.phpt'
+        parts = read_fixture(path)
+        if not parts or check_fixture(path, parts) != 'pass':
+            raise SystemExit(f'Failed CLI superglobal fixture: {path}')
     for number, kind in [(11, b'EXPECT'), (12, b'EXPECTF'), (13, b'EXPECTREGEX')]:
         path = ARCHIVE / f'tests/run-test/test{number:03}.phpt'
         parts = read_fixture(path)
