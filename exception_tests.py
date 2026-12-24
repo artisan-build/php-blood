@@ -7,6 +7,11 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('getopt initializes the rest index and attempts the final write even after rejection', b'''<?php
+        class Options { public array $index = []; }
+        $o = new Options;
+        try { getopt('a', [], $o->index); } catch (TypeError $e) { echo $e, $e->getPrevious()->getMessage(); }
+        try { getopt('a', [new stdClass], $index); } catch (Error $e) { var_dump($index, $e->getTrace()); }''')
     compare_source('recursive equality guards the first operand after PHP orders the slots', b'''<?php
         function cycle(){global $a;return $a;}
         $a=[&$a];$b=[[]];$list=[$b];

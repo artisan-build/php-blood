@@ -165,17 +165,21 @@ priv fn symbol_place(mut h: Heap, w: Vec<str>, start: u64, end: u64, key: Value,
     .Some(.Item { table, index })
 }
 
-// Kin accepts one script and no script arguments. Never expose the host
-// process's flags or the source text of supplied companion units.
+// Keep the CLI snapshot separate: changing $argv does not affect getopt().
 priv fn seed_arguments(mut h: Heap, names: Vec<str>) {
     let args = allocate(mut h)
     let file = Value.Binary(std.bytes.of_str(h.filename))
     let first = create(mut h, move file)
     append_dense(mut h, args, first)
+    for i in 0..h.script_args.len() {
+        let bytes = std.bytes.of_str(h.script_args[i])
+        let cell = create(mut h, .Binary(move bytes))
+        append_dense(mut h, args, cell)
+    }
     for name in ["argv", "argc"] {
         let key = Value.Binary(std.bytes.of_str(name))
         let .Some(place) = symbol_place(mut h, names, 1, names.len(), key, true, false) else { assert false; return }
-        let value = if name == "argv" { Value.Array(args) } else { Value.Int(1) }
+        let value = if name == "argv" { Value.Array(args) } else { Value.Int(h.script_args.len().to_i64()+1) }
         if place is .Var(slot) {
             let cell = create(mut h, move value)
             h.vars[slot] = cell

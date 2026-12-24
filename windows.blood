@@ -19,7 +19,7 @@ priv fn class_probe(op: str) -> bool {
 
 priv fn window_builtin(op: str) -> bool {
     if inventory_builtin(op) { return true }
-    if op == "parse_str" || op == "http_build_query" || op == "parse_url" { return true }
+    if op == "getopt" || op == "parse_str" || op == "http_build_query" || op == "parse_url" { return true }
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return true }
     if op == "random_bytes" || op == "random_int" { return true }
     if op == "header" || op == "header_remove" || op == "http_response_code" { return true }
@@ -39,7 +39,7 @@ priv fn window_builtin(op: str) -> bool {
 
 priv fn window_required(op: str) -> u64 {
     if inventory_builtin(op) { return if op == "get_extension_funcs" || op == "extension_loaded" { 1 } else { 0 } }
-    if op == "str_getcsv" || path_builtin(op) { return 1 }
+    if op == "getopt" || op == "str_getcsv" || path_builtin(op) { return 1 }
     if op == "header" || op == "random_bytes" { return 1 }
     if op == "get_resources" || op == "header_remove" || op == "http_response_code" { return 0 }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return 0 }
@@ -85,6 +85,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "ord" { return ["character"] }
     if unary_string(op) { return ["string"] }
     if op == "parse_str" { return ["string", "result"] }
+    if op == "getopt" { return ["short_options", "long_options", "rest_index"] }
     if op == "parse_url" { return ["url", "component"] }
     if op == "http_build_query" { return ["data", "numeric_prefix", "arg_separator", "encoding_type"] }
     if op == "basename" { return ["path", "suffix"] }
@@ -222,7 +223,7 @@ priv struct WindowCall { op: str, dst: str, inputs: Vec<Value>, pending: u64, tr
 priv fn window_header(op: str) -> Vec<str> {
     let header: Vec<str> = ["function", op.clone(), "copy", ""]
     for label in window_labels(op) {
-        header.push(if op == "headers_sent" || (op == "parse_str" && label == "result") || (replacement_call(op) && label == "count") { "&$$$label" } else { "$$$label" })
+        header.push(if op == "headers_sent" || label == "rest_index" || (op == "parse_str" && label == "result") || (replacement_call(op) && label == "count") { "&$$$label" } else { "$$$label" })
         header.push(if label == "values" && variadic_window(op) { "..." } else { "" })
         header.push("")
     }
@@ -384,6 +385,36 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
             release(mut h, root)
             result = .Null
         }
+        if call.op == "getopt" {
+            let rest: u64 = 1
+            let cell: u64 = 0
+            let last = w[w.len()-1]
+            let prior: u64 = 0
+            if call.inputs.len() == 3 {
+                if last.starts_with("...") {
+                    let .Array(id) = h.cells[h.vars[variable(last[3..])]].value else { assert false; return pc }
+                    let size = h.tables[id].entries.len()
+                    if size > 0 { cell = h.tables[id].entries[size-1].cell }
+                } else { cell = h.vars[variable(last)] }
+                if cell == 0 { out.unsupported = true; return pc+1 }
+                // PHP initializes the reference before converting long option
+                // names. Even a failed initialization gets a final write.
+                store_cell(mut h, cell, .Int(1), mut out)
+                call.inputs[2] = h.cells[cell].value.clone()
+                if !out.fatal.is_empty() {
+                    callback_error(mut h, code, pc, call.op, call.inputs, mut out)
+                    prior = h.raised
+                    h.raised = 0
+                }
+            }
+            result = cli_getopt(mut h, call.inputs, mut rest, mut out)
+            if cell != 0 { store_cell(mut h, cell, .Int(rest.to_i64()), mut out) }
+            if prior != 0 {
+                callback_error(mut h, code, pc, call.op, call.inputs, mut out)
+                if h.cells[h.raised].value is .Object(error) { chain_previous(mut h, error, h.cells[prior].value.clone()) }
+                release(mut h, prior)
+            }
+        }
         write_slot(mut h, call.dst, move result, mut out)
         if replacement_call(call.op) && call.inputs.len() == 4 && !out.unsupported {
             if w[0] == "callable" && array_forwarder(w[1]) {
@@ -500,6 +531,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let parameter = "#${i+1} ($$$label)"
         if label == "callback" && autoload_builtin(op) { continue }
         if args[i] == Value.Undefined {
+            if op == "getopt" && i > 0 { continue }
             if (op == "str_getcsv" || op == "fgetcsv") && i > 0 { continue }
             if op == "fputcsv" && i >= 2 {
                 if i == 4 { args[i] = .Binary(['\\']) }
@@ -543,7 +575,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             return .Null
         }
         let raw = args[i]
-        if op == "parse_str" && i == 1 { continue }
+        if (op == "parse_str" && i == 1) || label == "rest_index" { continue }
         if op == "http_build_query" && i == 0 {
             if !(raw is .Object(_)) && !(raw is .Array(_)) {
                 out.fatal = "TypeError: $op(): Argument $parameter must be of type array, ${given_type(h, raw)} given"
@@ -585,6 +617,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         let hint = match label {
             "allowed_tags" => "array|string|null",
+            "short_options" => "string", "long_options" => "array",
             "from" | "to" => if stream { "resource" } else if label == "from" && argc == 2 { "array" } else { "string" },
             "numeric_prefix" => "string", "arg_separator" => "?string", "encoding_type" => "int",
             "url" => "string", "component" => "int",
@@ -676,7 +709,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "unpack" { return unpack_bytes(mut h, args, mut out) }
     // Dispatch after binding so a nested jsonSerialize() can suspend the call.
     if op == "header" || op == "header_remove" || op == "http_response_code" { return cli_header(op, args, mut out) }
-    if op == "json_encode" { return .Null }
+    if op == "json_encode" || op == "getopt" { return .Null }
     if op == "json_decode" || op == "json_validate" { return read_json(mut h, code, op, args, mut out) }
     if html_codec(op) { return html_bytes(mut h, op, args, mut out) }
     if op == "parse_str" { return parse_query(mut h, args[0], mut out) }
