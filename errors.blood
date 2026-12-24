@@ -109,12 +109,29 @@ priv fn callback_stack(mut h: Heap, mut stack: Vec<Callback>, op: str, move item
     if old == 0 { .Null } else { h.cells[h.callbacks[old-1]].value.clone() }
 }
 
-priv fn error_api(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> Value {
-    let op = w[1]
-    let arg = if w.len() > 3 { read_value(h, w[3], mut out) } else { Value.Null }
+priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Value>, mut out: Output) -> Value {
+    let trigger = op == "trigger_error" || op == "user_error"
+    let shutdown = op == "register_shutdown_function"
+    let required: u64 = if trigger || shutdown || op.starts_with("set") { 1 } else { 0 }
+    let maximum: u64 = if shutdown { std.u64.MAX } else if trigger || op == "set_error_handler" { 2 }
+        else if op == "error_reporting" { 1 } else { required }
+    if args.len() < required || args.len() > maximum {
+        let expected = if maximum == 0 { "exactly 0 arguments" } else if maximum == required { "exactly 1 argument" }
+            else if args.is_empty() { "at least 1 argument" } else if maximum == 1 { "at most 1 argument" } else { "at most 2 arguments" }
+        out.fatal = "ArgumentCountError: $op() expects $expected, ${args.len()} given"
+        return .Null
+    }
+    let arg = if args.is_empty() { Value.Null } else { args[0].clone() }
+    let strict = h.strict
     if op == "error_reporting" {
         let old = if out.suppression == 0 { out.reporting } else { out.reporting & 4437 }
-        if arg is .Int(mask) { out.reporting = mask }
+        if arg != Value.Null {
+            let .Int(mask) = declared_value(mut h, arg, "int", strict, mut out) else {
+                out.fatal = "TypeError: error_reporting(): Argument #1 ($$error_level) must be of type ?int, ${given_type(h, arg)} given"
+                return .Null
+            }
+            out.reporting = mask
+        }
         return .Int(old)
     }
     if op == "error_clear_last" { out.last = .None; return .Null }
@@ -129,35 +146,55 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Out
         }
         return .Array(id)
     }
-    let trigger = op == "trigger_error" || op == "user_error"
-    let level: i64 = if trigger { 1024 } else { 30719 }
-    if w.len() > 4 {
-        let .Int(mask) = read_value(h, w[4], mut out) else { out.unsupported = true; return .Null }
-        level = mask
-    }
-    let name = binary_text(arg)
     if trigger {
-        if level != 256 && level != 512 && level != 1024 && level != 16384 {
+        if arg == Value.Null && !strict {
+            diagnose(mut out, "Deprecated: $op(): Passing null to parameter #1 ($$message) of type string is deprecated")
+            args[0] = .Binary([])
+        } else {
+            let text = declared_value(mut h, arg, "string", strict, mut out)
+            if text == Value.Undefined {
+                out.fatal = "TypeError: $op(): Argument #1 ($$message) must be of type string, ${given_type(h, arg)} given"
+                return .Null
+            }
+            args[0] = move text
+        }
+    } else if (shutdown || arg != Value.Null) && !callable_value(h, code, arg) {
+        let nullable = if shutdown { "" } else { " or null" }
+        out.fatal = "TypeError: $op(): Argument #1 ($$callback) must be a valid callback$nullable, ${loader_reason(h, code, arg)}"
+        return .Null
+    }
+    let level: i64 = if trigger { 1024 } else { 30719 }
+    if args.len() > 1 && !shutdown {
+        let label = if trigger { "error_level" } else { "error_levels" }
+        if args[1] == Value.Null && !strict {
+            diagnose(mut out, "Deprecated: $op(): Passing null to parameter #2 ($$$label) of type int is deprecated")
+            level = 0
+        } else {
+            let .Int(mask) = declared_value(mut h, args[1], "int", strict, mut out) else {
+                out.fatal = "TypeError: $op(): Argument #2 ($$$label) must be of type int, ${given_type(h, args[1])} given"
+                return .Null
+            }
+            level = mask
+        }
+    }
+    if trigger {
+        if level == 256 { return args[0].clone() }
+        if level != 512 && level != 1024 && level != 16384 {
             out.fatal = "ValueError: $op(): Argument #2 ($$error_level) must be one of E_USER_ERROR, E_USER_WARNING, E_USER_NOTICE, or E_USER_DEPRECATED"
             return .Null
         }
         let line = out.line
-        report(mut out, Notice { level, text: move name, line })
+        report(mut out, Notice { level, text: binary_text(args[0]), line })
         return .Bool(true)
     }
-    if arg != Value.Null && !callable_value(h, code, arg) {
-        if arg is .Binary(_) { out.fatal = "TypeError: $op(): Argument #1 ($$callback) must be a valid callback or null, function \"$name\" not found or invalid function name" }
-        else { out.unsupported = true }
-        return .Null
-    }
     let root: u64 = 0
-    if arg != Value.Null && (op.starts_with("set") || op == "register_shutdown_function") {
+    if arg != Value.Null && (op.starts_with("set") || shutdown) {
         let c = create(mut h, move arg)
         h.callbacks.push(c)
         root = h.callbacks.len()
     }
-    if op == "register_shutdown_function" {
-        if w.len() != 4 || root == 0 { out.unsupported = true; return .Null }
+    if shutdown {
+        if args.len() != 1 { out.unsupported = true; return .Null }
         out.shutdown.push(root)
         return .Null
     }

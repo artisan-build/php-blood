@@ -292,6 +292,7 @@ magic_methods/bug26166 magic_methods/bug29368 magic_methods/bug29368_1 magic_met
 magic_methods/bug38234 magic_methods/bug43175 traits/flattening001 traits/gh14009_001 traits/gh14009_004
 exceptions/bug26698 exceptions/bug30161 exceptions/bug30707 exceptions/bug33802 exceptions/bug47771
 exceptions/bug70012 exceptions/exception_during_property_assign_op
+exceptions/exception_handler/exception_handler_004
 exceptions/exception_handler/exception_handler_001 exceptions/exception_handler/exception_handler_005
 exceptions/exception_handler/exception_handler_006 exceptions/gh10695_1 exceptions/gh10695_5
 exceptions/gh10695_7 exceptions/gh13446_1 exceptions/gh13446_3 exceptions/gh13446_4

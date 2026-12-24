@@ -1279,12 +1279,28 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         else if op == "suppress" { out.suppression += 1 }
         else if op == "restore" { out.suppression -= 1 }
         else if op == "check_level" {
-            if read_value(h, ins.words[1], mut out) == Value.Int(256) {
+            if read_value(h, ins.words[1], mut out) is .Binary(_) {
                 diagnose(mut out, "Deprecated: Passing E_USER_ERROR to trigger_error() is deprecated since 8.4, throw an exception or call exit with a string message instead")
             }
         }
+        else if op == "user_fatal" {
+            let message = read_value(h, ins.words[1], mut out)
+            if message is .Binary(_) {
+                let level = read_value(h, ins.words[3], mut out)
+                out.fatal_call = "${ins.words[2]}(${trace_value(h, message)}, ${trace_value(h, level)})"
+                let line = out.line
+                report(mut out, Notice { level: 256, text: binary_text(message), line })
+                write_slot(mut h, ins.words[1], .Bool(true), mut out)
+            }
+        }
         else if op == "error_api" {
-            let value = error_api(mut h, code, ins.words, mut out)
+            let args: Vec<Value> = []
+            for i in 3..ins.words.len() {
+                if ins.words[i].starts_with("...") { out.unsupported = true; return false }
+                args.push(read_value(h, ins.words[i], mut out))
+            }
+            let value = error_api(mut h, code, ins.words[1], mut args, mut out)
+            if !out.fatal.is_empty() && !out.fatal.starts_with("Fatal error:") { window_error(mut h, code, ins.words[1], args, mut out) }
             write_slot(mut h, ins.words[2], move value, mut out)
         }
         else if op == "html" { out.data.push_str(ins.words[1]) }
