@@ -95,7 +95,7 @@ priv fn caller_argument(h: Heap, words: Vec<str>, frame: Frame, j: u64) -> u64 {
     frame.vars[variable(words[words.len()-frame.argc+j])]
 }
 
-priv fn inspection_position(mut h: Heap, name: str, raw: Value, mut out: Output) -> u64 {
+priv fn inspection_position(mut h: Heap, name: str, raw: Value, global_scope: bool, mut out: Output) -> u64 {
     let position: u64 = 0
     if name == "func_get_arg" {
         let value = if raw == Value.Null && !h.strict {
@@ -109,7 +109,7 @@ priv fn inspection_position(mut h: Heap, name: str, raw: Value, mut out: Output)
         if pos < 0 { out.fatal = "ValueError: func_get_arg(): Argument #1 ($$position) must be greater than or equal to 0"; return 0 }
         position = pos.to_u64()
     }
-    if h.frames.is_empty() {
+    if global_scope {
         out.fatal = if name == "func_num_args" { "Error: func_num_args() must be called from a function context" }
             else { "Error: $name() cannot be called from the global scope" }
     }
@@ -118,7 +118,8 @@ priv fn inspection_position(mut h: Heap, name: str, raw: Value, mut out: Output)
 
 priv fn inspect_arguments(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> Value {
     let raw = if w[0] == "func_get_arg" { read_value(h, w[2], mut out) } else { Value.Null }
-    let position = inspection_position(mut h, w[0], raw, mut out)
+    let global_scope = h.frames.is_empty()
+    let position = inspection_position(mut h, w[0], raw, global_scope, mut out)
     if !out.fatal.is_empty() { return .Null }
     let index = h.frames.len()-1
     let count = h.frames[index].argc

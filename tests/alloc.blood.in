@@ -812,6 +812,17 @@ test "string offset warnings release suspended writes on return and throw" {
     }
 }
 
+test "native shutdown callbacks release discarded arrays and trace arguments" {
+    let code = compile_php("<?php set_exception_handler(function($$e){echo 5;});register_shutdown_function('explode',',','a,b');register_shutdown_function('strlen',[1,2]);")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "exit releases live frames and drains shutdown callbacks" {
     let code = compile_php("<?php function f(){ $$a=[1,2]; try{exit(7);}finally{echo 1;} } register_shutdown_function(function(){echo 5;}); f();")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex } {

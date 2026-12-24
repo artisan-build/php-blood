@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+bug51827
 exit/bug79948
 exit/disabling_die exit/disabling_exit assert/disable_assert_function errmsg/errmsg_020 bug69315 bug79382
 bug62763
@@ -127,7 +128,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 ZEND_CASES = '''
 recursive_array_comparison bug69756
 offsets/array_offset_002 bug70662 array_hash_zero loop_free_on_return live_range_phi_leak register_shutdown_function_refcount
-bug35017 bug46196 bug46241 bug63206 bug63206_1
+bug35017 bug46196 bug46241 bug63206 bug63206_1 bug63206_2
 func_arg_fetch_optimization undef_index_to_exception modify_isref_value_return
 fe_fetch_dtor_exception bug65051 gc_053 gh14456
 invalid_parent_const_ref_leak bug66252 inheritance/bug39721
@@ -545,7 +546,7 @@ methods-on-non-objects-usort
 exceptions/exception_handler/exception_handler_004
 exceptions/exception_handler/exception_handler_001 exceptions/exception_handler/exception_handler_005
 exceptions/exception_handler/exception_handler_006 exceptions/gh10695_1 exceptions/gh10695_5
-exceptions/gh10695_7 exceptions/gh13446_1 exceptions/gh13446_3 exceptions/gh13446_4
+exceptions/gh10695_6 exceptions/gh10695_7 exceptions/gh13446_1 exceptions/gh13446_3 exceptions/gh13446_4
 try/bug70228_2 try/bug70228_3 try/bug70228_4 try/bug72213 try/bug72215 try/bug72215_1
 try/bug72215_2 try/bug72215_3 try/bug72216 try/bug72629 try/bug73337 try/catch_002 try/catch_003
 try/catch_004 try/catch_finally_002 try/catch_finally_003 try/catch_finally_004 try/catch_finally_006
@@ -1919,6 +1920,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'math/atan_variation', 'math/log10_variation', 'serialize/004', 'serialize/bug23298', 'serialize/bug24063',
                  'general_functions/get_resource_type_basic', 'general_functions/intval_binary_prefix',
                  'general_functions/getopt', *(f'general_functions/getopt_{i:03}' for i in range(2, 10)),
+                 *(f'general_functions/register_shutdown_functions_without_previous_call_frame_{i:02}' for i in range(1, 5)),
                  'general_functions/getenv', 'general_functions/putenv', 'general_functions/putenv_bug75574_utf8',
                  'strings/bug62462', 'strings/bin2hex_001',
                  'strings/gh11982', 'strings/bug65947',

@@ -323,7 +323,7 @@ priv fn scope_header(name: str) -> Vec<str> {
 
 // These functions are callable. PHP validates their parameters before it
 // refuses access to the caller's locals through a dynamic invocation.
-priv fn dynamic_scope(mut h: Heap, name: str, args: Vec<Value>, mut out: Output) {
+priv fn dynamic_scope(mut h: Heap, name: str, args: Vec<Value>, global_scope: bool, mut out: Output) {
     let count = args.len()
     if name == "extract" {
         let flags: i64 = 0
@@ -337,7 +337,7 @@ priv fn dynamic_scope(mut h: Heap, name: str, args: Vec<Value>, mut out: Output)
             let expected = if single { "1 argument" } else { "0 arguments" }
             out.fatal = "ArgumentCountError: $name() expects exactly $expected, $count given"
         } else if name != "get_defined_vars" {
-            let _ = inspection_position(mut h, name, if single { args[0].clone() } else { Value.Null }, mut out)
+            let _ = inspection_position(mut h, name, if single { args[0].clone() } else { Value.Null }, global_scope, mut out)
         }
     }
     if out.fatal.is_empty() { out.fatal = "Error: Cannot call $name() dynamically" }
@@ -739,6 +739,11 @@ priv fn warn_relative_callback(h: Heap, code: Vec<Instruction>, input: Value, mu
     }
 }
 
+priv fn forward_error(h: Heap, code: Vec<Instruction>, input: Value, mut out: Output) {
+    out.fatal = if out.fatal.is_empty() { "Error: Cannot call forward_static_call() when no class scope is active" }
+        else { "TypeError: forward_static_call(): Argument #1 ($$callback) must be a valid callback, ${loader_reason(h, code, input)}" }
+}
+
 priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 needs { LibMath, Entropy, WallClock, Regex } {
     let call = code[pc].clone()
     let w = code[pc].words
@@ -749,8 +754,7 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     let direct = w[0] == "callable" && w[1] == "forward_static_call"
     if direct || w[1] == "forward_static_call_array" { warn_relative_callback(h, code, input, mut out) }
     if direct && (!out.fatal.is_empty() || scope_of(h).is_empty()) {
-        out.fatal = if out.fatal.is_empty() { "Error: Cannot call forward_static_call() when no class scope is active" }
-            else { "TypeError: forward_static_call(): Argument #1 ($$callback) must be a valid callback, ${loader_reason(h, code, input)}" }
+        forward_error(h, code, input, mut out)
         builtin_error(mut h, code, pc, w[1], 3, mut out)
         return pc+1
     }
@@ -844,7 +848,8 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
                 }
             } else { args.push(read_value(h, w[i], mut out)) }
         }
-        if out.fatal.is_empty() { dynamic_scope(mut h, b.builtin, args, mut out) }
+        let global_scope = h.frames.is_empty()
+        if out.fatal.is_empty() { dynamic_scope(mut h, b.builtin, args, global_scope, mut out) }
         window_error(mut h, code, b.builtin, args, mut out)
         return pc+1
     }
