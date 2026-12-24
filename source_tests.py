@@ -1690,6 +1690,9 @@ for ($i = 0; $i < 2; ++$i) {
             var_dump(parse_url($u),parse_url($u, PHP_URL_PORT));
         }''')
     for case in ['url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,10)),
+                 'strings/strtr_basic', *(f'strings/strtr_variation{i}' for i in (1, 2, 3, 4, 8)),
+                 *(f'strings/{op}_{suffix}' for op in ('strspn', 'strcspn')
+                   for suffix in ('basic', 'variation6', 'variation10', 'variation11', 'variation12')),
                  query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
                  'strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',
@@ -1758,6 +1761,8 @@ for ($i = 0; $i < 2; ++$i) {
         strings/strripos_variation3 strings/strripos_variation4 strings/strripos_variation5 strings/strripos_variation6
         strings/strrpos strings/strrpos_negative_offset strings/strrpos_offset strings/strrpos_variation14
         strings/substr_count_basic strings/stristr2 strings/stristr_basic strings/strrchr strings/strstr2 strings/strstr_variation1
+        strings/strspn strings/strcspn strings/strpbrk_basic strings/strpbrk_error
+        strings/strtr strings/strtr_with_reference
         strings/substr_int_min
         strings/explode_variation4 strings/explode_variation5 strings/explode_variation6
         strings/implode_error strings/join_basic strings/join_error

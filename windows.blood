@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv fn string_window(op: str) -> bool {
-    if path_builtin(op) { return true }
+    if path_builtin(op) || op == "strtr" { return true }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" { return true }
     byte_search(op) || byte_transform(op) || byte_comparison(op) || base_string(op) || op == "implode" || op == "join" || op == "explode" || op == "substr" || op == "version_compare"
 }
@@ -177,6 +177,9 @@ priv fn window_labels(op: str) -> Vec<str> {
         "strstr" | "stristr" | "strchr" | "strrchr" => ["haystack", "needle", "before_needle"],
         "strpos" | "stripos" | "strrpos" | "strripos" => ["haystack", "needle", "offset"],
         "substr_count" => ["haystack", "needle", "offset", "length"],
+        "strspn" | "strcspn" => ["string", "characters", "offset", "length"],
+        "strpbrk" => ["string", "characters"],
+        "strtr" => ["string", "from", "to"],
         "substr" => ["string", "offset", "length"],
         "array_slice" => ["array", "offset", "length", "preserve_keys"],
         "array_chunk" => ["array", "length", "preserve_keys"],
@@ -268,7 +271,7 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
 // in a stack trace. Ordinary calls expose each conversion as it happens.
 priv fn shortcut_trace(op: str) -> bool {
     match op {
-        "dirname" | "fdiv" | "trim" | "implode" | "strstr" | "str_contains" | "str_starts_with" | "strpos" | "substr" => true,
+        "dirname" | "fdiv" | "trim" | "implode" | "strstr" | "str_contains" | "str_starts_with" | "strpos" | "substr" | "strtr" => true,
         _ => false,
     }
 }
@@ -282,6 +285,7 @@ priv fn native_string(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Out
 }
 
 priv fn resume_elements(mut h: Heap, mut call: WindowCall, mut out: Output) -> Value {
+    if call.op == "strtr" { return translate_bytes(mut h, call.inputs, mut call.join, mut out) }
     if formatting(call.op) { return format_values(mut h, call.op, call.inputs, mut call.join, mut out) }
     if replacement_call(call.op) { return replace_next(mut h, call.inputs, call.op == "str_ireplace", mut call.replace, mut call.join.item, mut out) }
     if rekeys_array(call.op) { return rekey_array(mut h, call.op, call.inputs, mut call.join, mut out) }
@@ -414,6 +418,11 @@ priv fn window_error(mut h: Heap, code: Vec<Instruction>, op: str, inputs: Vec<V
 priv fn window_arity(op: str, labels: Vec<str>, argc: u64, mut out: Output) -> bool {
     let required = window_required(op)
     if argc < required || argc > labels.len() {
+        if op == "strtr" {
+            let n: u64 = if argc < required { 2 } else { 3 }
+            out.fatal = "ArgumentCountError: strtr() expects exactly $n arguments, $argc given"
+            return false
+        }
         let expected = if labels.len() == 1 { if required == 0 { "at most 1 argument" } else { "exactly 1 argument" } } else if labels.len() == required { "exactly $required arguments" } else if argc > labels.len() { "at most ${labels.len()} arguments" }
             else if required == 1 { "at least 1 argument" } else { "at least $required arguments" }
         out.fatal = "ArgumentCountError: $op() expects $expected, $argc given"
@@ -497,7 +506,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             if op == "wordwrap" && i == 1 { args[i] = .Int(75); continue }
             if op == "wordwrap" && i == 2 { args[i] = .Binary([10]); continue }
             if op == "str_pad" && i == 2 { args[i] = .Binary([32]); continue }
-            if op == "substr_count" && i == 2 { args[i] = .Int(0); continue }
+            if (op == "substr_count" || op == "strspn" || op == "strcspn") && i == 2 { args[i] = .Int(0); continue }
             if slice && i == 2 { args[i] = .Null; continue }
             let reason = if label == "filter_value" { "must be passed explicitly, because the default value is not known" } else { "not passed" }
             out.fatal = "ArgumentCountError: $op(): Argument $parameter $reason"
@@ -537,7 +546,14 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             }
             continue
         }
+        if op == "strtr" && i > 0 && argc == 3 && raw == Value.Null && !h.strict {
+            let type_name = if i == 1 { "array|string" } else { "?string" }
+            diagnose(mut out, "Deprecated: strtr(): Passing null to parameter $parameter of type $type_name is deprecated")
+            args[i] = .Binary([])
+            continue
+        }
         let hint = match label {
+            "from" => if argc == 2 { "array" } else { "string" }, "to" => "string",
             "numeric_prefix" => "string", "arg_separator" => "?string", "encoding_type" => "int",
             "url" => "string", "component" => "int",
             "path" | "suffix" => "string", "levels" => "int",
@@ -601,6 +617,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         args[i] = move value
     }
+    if op == "strtr" { return translate_bytes(mut h, args, mut join, mut out) }
     if replacement_call(op) {
         if args[0] is .Binary(_) && args[1] is .Array(_) {
             out.fatal = "TypeError: $op(): Argument #2 ($$replace) must be of type string when argument #1 ($$search) is a string"
