@@ -400,6 +400,10 @@ if __name__ == '__main__':
         register_shutdown_function(function(int ...$a){$a[]=5;var_dump($a,func_get_args());
             register_shutdown_function('lastOne');},'42',true);
         register_shutdown_function('lastOne',7);''')
+    diagnostics('assertion strings distinguish interpolation from explicit concatenation', br'''<?php
+        try{assert(false && "{$x}[] $x[01] $x[1] {$x['1']} {$x->f()}\x7f");}catch(AssertionError $e){echo $e->getMessage();}
+        try{assert(false && ("" . $x . "a"));}catch(AssertionError $e){echo $e->getMessage();}
+        try{assert(false && "{$x}\x7f\x00\n\xff");}catch(AssertionError $e){echo $e->getMessage();}''')
     diagnostics('assertions fold literal concatenation before execution', br'''<?php
         try{assert(false && (0xff . (2 . 'z')));}catch(AssertionError $e){echo $e->getMessage();}
         try{assert(false && 1 . 2 + 3);}catch(AssertionError $e){echo $e->getMessage();}

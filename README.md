@@ -59,11 +59,11 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,374 selected programs in three groups.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,375 selected programs in three groups.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,909 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 1,910 Zend programs against literal `--EXPECT--` bytes.
   They also check 418 standard extension tests (193 array, 147 string, thirteen HTTP, six path, four file, five stream, four object, 23 general functions, five math, three versioning, twelve serialization and three URL tests), 107 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 285 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
@@ -619,7 +619,7 @@ Uncaught exceptions run an overridden `__toString()` before PHP reads the final 
 
 Masking belongs to one call frame. If a function passes a sensitive array to `array_chunk($data, 0)`, the `ValueError` trace contains the original array in the `array_chunk` frame and a wrapper in the caller. Even the presence of a frame can depend on syntax: `count(9)` throws without a `count` frame, while `count(value: 9)` includes one.
 
-[Assertions](assertions.blood) run with the pinned CLI's enabled assertions. A direct `assert(false)` generates a description. Calling `$check = assert(...); $check(false);` leaves the message empty. Kin follows operator precedence and folds literal concatenation even in skipped branches: `assert(false && (1 . 2))` reports `assert(false && '12')`. It formats tokens, so interpolated strings and complex declarations can differ from PHP's syntax tree printer. Passing a throwable as the description preserves its identity and original trace.
+[Assertions](assertions.blood) run with the pinned CLI's enabled assertions. A direct `assert(false)` generates a description. Calling `$check = assert(...); $check(false);` leaves the message empty. Kin follows operator precedence and folds literal concatenation even in skipped branches: `assert(false && (1 . 2))` reports `assert(false && '12')`. In interpolated strings PHP prints `$x[1]` as `{$x[1]}` but `$x[01]` as `{$x['01']}`. Kin formats tokens, so complex declarations can still differ from PHP's syntax tree printer. Passing a throwable as the description preserves its identity and original trace.
 
 `intdiv` divides signed integers directly. On the pinned 64-bit CLI, `intdiv(PHP_INT_MAX, 3)` is 170 larger than `(int)(PHP_INT_MAX / 3)` because `/` rounds the quotient to a float before the cast.
 
