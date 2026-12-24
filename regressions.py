@@ -46,10 +46,17 @@ def survey_controls():
         for index, (kind, pattern) in enumerate(cases):
             path = root / f'{index}.phpt'
             path.write_bytes(f'--TEST--\nnumber\n--FILE--\n<?php echo 42;\n--{kind}--\n{pattern}'.encode())
+        (root / 'source name.phpt').write_bytes(b'''--TEST--
+Source identity must not rewrite user strings
+--FILE--
+<?php echo __FILE__, "|", __DIR__, "|Standard input code";
+--EXPECTF--
+%ssource name.php|%s|Standard input code
+''')
         output = StringIO()
         with redirect_stdout(output):
             status = survey(root)
-        if status != 1 or not output.getvalue().endswith('3 passed, 0 failed, 1 excluded, 1 disputed\n'):
+        if status != 1 or not output.getvalue().endswith('4 passed, 0 failed, 1 excluded, 1 disputed\n'):
             raise SystemExit(output.getvalue())
 
 

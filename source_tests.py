@@ -5,7 +5,7 @@ from collections import Counter
 from itertools import product
 from pathlib import Path
 
-from formatted_tests import check_output
+from formatted_tests import check_fixture
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
@@ -606,7 +606,7 @@ def survey(directory, pattern='*.phpt'):
     counts = Counter()
     for path in sorted(directory.rglob(pattern)):
         parts = read_fixture(path)
-        result = check_output(*parts) if parts else 'excluded'
+        result = check_fixture(path, parts) if parts else 'excluded'
         verdict = {'pass': 'PASS', 'excluded': 'EXCLUDED', 'disputed': 'DISPUTED',
                    'unstable': 'DISPUTED'}.get(result, 'FAIL')
         counts[verdict] += 1

@@ -52,7 +52,7 @@ priv fn trace_row(mut h: Heap, dst: u64, line: u64, name: str, scope: str, recei
     let cell = create(mut h, .Array(row))
     append_dense(mut h, dst, cell)
     if line != 0 {
-        debug_item(mut h, row, "file", .Binary(std.bytes.of_str("Standard input code")))
+        debug_item(mut h, row, "file", .Binary(std.bytes.of_str(h.filename)))
         debug_item(mut h, row, "line", .Int(line.to_i64()))
     }
     debug_item(mut h, row, "function", .Binary(std.bytes.of_str(name)))
@@ -170,7 +170,7 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
                 trace_row(mut h, dst, at, if factory { "createFromMethodName" } else { "__construct" }, kind, receiver, options)
             } else if code[caller].words[0] == "class_exists" {
                 let row = trace_row(mut h, dst, 0, op, "", 0, options)
-                debug_item(mut h, row, "file", .Binary(std.bytes.of_str("Standard input code")))
+                debug_item(mut h, row, "file", .Binary(std.bytes.of_str(h.filename)))
                 debug_item(mut h, row, "line", .Int(at.to_i64()))
                 row
             } else { trace_row(mut h, dst, at, op, "", 0, options) }
@@ -239,7 +239,7 @@ priv fn render_trace(h: Heap, dst: u64, first: u64) -> str {
         for entry in h.tables[row].entries {
             let value = h.cells[entry.cell].value
             match binary_text(entry.key) {
-                "line" => if value is .Int(n) { site = "Standard input code($n)" },
+                "line" => if value is .Int(n) { site = "${h.filename}($n)" },
                 "function" => { name = binary_text(value) },
                 "class" => { owner.push(display_class(binary_text(value))) },
                 "type" => { owner.push(binary_text(value)) },
