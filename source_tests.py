@@ -239,6 +239,10 @@ get_class_vars/get_class_vars_003 get_class_vars/get_class_vars_004 get_class_va
 get_class_vars/get_class_vars_006 get_class_vars/get_class_vars_007 get_class_vars/get_class_vars_typed_props
 exit_finally_1 exit_finally_2 exit_finally_3 magic_methods/bug32429
 exit/die_string_cast_exception exit/define_class_members_exit_die exit/exit_as_function
+exit/ast_print_assert_die_const exit/ast_print_assert_die_function exit/ast_print_assert_exit_const exit/ast_print_assert_exit_function
+use_function/alias use_function/basic use_function/conflicting_use_alias use_function/conflicting_use_const_alias
+use_function/ignore_constants use_function/no_conflict_with_classes use_function/self_parent
+use_const/alias use_const/basic use_const/case_sensivity use_const/conflicting_use_alias use_const/self_parent
 attributes/deprecated/class_constants/deprecated_constant_as_message_002 attributes/deprecated/class_constants/error_code_001
 attributes/deprecated/constants/deprecated_constant_as_message_002 attributes/deprecated/constants/error_code
 attributes/deprecated/functions/error_code_001
@@ -845,6 +849,9 @@ if __name__ == '__main__':
         function f(Y $x): Y {return $x;} $n=Y::class; var_dump(f(new $n) instanceof Y,t(),C);''')
     compare_source('constant fallback changes after runtime definition', br'''<?php
         namespace { const C=1; } namespace A { var_dump(C); const C=2; var_dump(C,\C); }''')
+    compare_source('later constant imports fold only the namespace in the conflict check', br'''<?php
+        namespace other { const Key=2; }
+        namespace Mixed { const Key=1; use const other\Key; echo Key; }''', b'2')
     for case in ZEND_CASES:
         name = case + '.phpt'
         parts = fixture_parts(root / name)
