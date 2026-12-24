@@ -716,7 +716,8 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     } else if array_mutator(peek(p)) {
         let op = take_token(mut p)?
         expect(mut p, "(")?
-        let arg = path_of(mut p)?
+        let arg = temporary(mut p)
+        output_argument(mut p, op, arg, 1, "array")?
         expect(mut p, ")")?
         emit(mut p, line, ["array_mutate", dst.clone(), move arg, move op])
     } else if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" {
@@ -786,6 +787,36 @@ priv fn named_lookup(p: Parser, mut count: u64, mut unpacked: bool) -> bool {
     false
 }
 
+priv fn output_argument(mut p: Parser, op: str, dst: str, position: u64, label: str) fails { std.Malformed } {
+    // Parentheses around the entire argument preserve a writable path.
+    if peek(p) == "(" {
+        let depth: u64 = 1
+        let end = p.cursor+1
+        while end < p.tokens.len() && depth > 0 {
+            if p.tokens[end].text == "(" { depth += 1 }
+            if p.tokens[end].text == ")" { depth -= 1 }
+            end += 1
+        }
+        if end < p.tokens.len() && (p.tokens[end].text == "," || p.tokens[end].text == ")") {
+            p.cursor += 1
+            output_argument(mut p, op, dst, position, label)?
+            expect(mut p, ")")?
+            return
+        }
+    }
+    let at = row(p)
+    let path = !bare_globals(p) && (peek(p).starts_with("$$") || static_access(p))
+    let value = if path { reference_path(mut p, at)? } else { expression(mut p)? }
+    if path && (peek(p) == "->" || peek(p) == "(" || peek(p) == "::") {
+        value = members(mut p, move value)?
+        path = false
+    }
+    if path { emit(mut p, at, ["ref", dst.clone(), move value]) }
+    else if call_result(p.code, p.code.len(), value) {
+        emit(mut p, at, ["send_result", dst.clone(), move value, op.clone()])
+    } else { emit(mut p, at, ["argument_error", "Error: $op(): Argument #$position ($$$label) could not be passed by reference"]) }
+}
+
 priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malformed } {
     let op = take_token(mut p)?
     let first_arg = p.temps
@@ -840,18 +871,22 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             } else if index-base == labels.len() { error = "Error: Unknown named parameter $$$label" }
             else if index < call.len() && !call[index].is_empty() { error = "Error: Named parameter $$$label overwrites previous argument" }
         } else if labeled { fail std.Malformed { at: line } }
-        let output = ((array_edit(op) || op == "settype") && index == base) || (replacement_call(op) && index == base+3)
+        let output = ((array_edit(op) && op != "array_multisort" || op == "settype") && index == base) || (replacement_call(op) && index == base+3)
         let spread = (variadic_window(op) || op == "array_multisort" || (array_edit(op) && index > base)) && accept(mut p, "...")
-        let reference = (output || op == "array_multisort") && !bare_globals(p) && (peek(p).starts_with("$$") || static_access(p))
-        let arg = if reference { reference_path(mut p, line)? } else { expression(mut p)? }
+        let reference = op == "array_multisort" && !bare_globals(p) && (peek(p).starts_with("$$") || static_access(p))
+        let arg = if output {
+            let saved = temporary(mut p)
+            output_argument(mut p, op, saved, index-base+1, labels[index-base])?
+            move saved
+        } else if reference { reference_path(mut p, line)? } else { expression(mut p)? }
         if !error.is_empty() { emit(mut p, line, ["argument_error", move error]) }
         if index >= call.len() {
             call.reserve(index+1-call.len())
             while call.len() <= index { call.push("") }
         }
-        if spread || array_edit(op) || op == "settype" || replacement_call(op) {
+        if output { call[index] = move arg }
+        else if spread || array_edit(op) || op == "settype" || replacement_call(op) {
             let saved = temporary(mut p)
-            if output && !reference && op != "array_multisort" { emit(mut p, line, ["argument_error", "Error: $op(): Argument #${index-base+1} ($$${labels[index-base]}) could not be passed by reference"]) }
             emit(mut p, line, [if reference { "ref" } else { "copy" }, saved.clone(), move arg])
             call[index] = if spread { "...$saved" } else { move saved }
         } else if op == "clone" || op == "array_column" || op == "range" || op == "var_export" || array_forwarder(op) || string_window(op) || rekeys_array(op) || (!direct && peek(p) == ",") {
