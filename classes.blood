@@ -666,6 +666,20 @@ priv fn coalesced_offsets(p: Parser) -> bool {
     false
 }
 
+priv fn method_operand(mut p: Parser, begin: u64, qualified: bool, slot: str, dst: str, move receiver: str) {
+    let line = p.tokens[begin].line
+    let name = p.tokens[begin].text.clone()
+    let op = if callable_placeholder(mut p) { "first" } else { "prepare_method" }
+    if qualified { emit(mut p, line, ["load_scope", ":$receiver"]) }
+    // A throwing warning handler runs before the method-name type check.
+    if name.starts_with("$$") && slot != "this" {
+        let check: Vec<str> = ["check_var", slot.clone(), move name]
+        if qualified { check.push(receiver.clone()) }
+        emit(mut p, line, move check)
+    }
+    emit(mut p, line, [move op, if qualified { "::$slot" } else { ":$slot" }, dst.clone(), move receiver])
+}
+
 priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
     let first = row(p)
     let inherited = peek(p) == "->" && nullsafe_result(p.code, p.code.len(), path)
@@ -768,9 +782,7 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
                 else { emit(mut p, line, ["fetch", move receiver, path.clone(), ":$slot"]) }
                 continue
             }
-            let op = if callable_placeholder(mut p) { "first" } else { "prepare_method" }
-            if qualified { emit(mut p, line, ["load_scope", ":$receiver"]) }
-            emit(mut p, line, [move op, if qualified { "::$slot" } else { ":$slot" }, path.clone(), move receiver])
+            method_operand(mut p, begin, qualified, slot, path, move receiver)
             continue
         }
         let method_line = row(p)

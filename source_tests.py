@@ -56,6 +56,8 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+bug55247 dynamic_call/bug69124 dynamic_call/dynamic_call_to_ref_returning_function
+magic_methods/call_static_002 magic_methods/call_static_007 exceptions/exception_before_fatal
 generators/generator_with_nonscalar_keys
 generators/send_returns_current
 generators/yield_ref_function_call_by_reference

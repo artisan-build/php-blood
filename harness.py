@@ -89,7 +89,7 @@ def parse_fixture(data):
                     return None
                 if name == b'error_reporting':
                     # Only reconstruct a decimal mask with every fatal category enabled.
-                    if not re.fullmatch(rb'[1-9][0-9]{0,4}', value):
+                    if not re.fullmatch(rb'-1|[1-9][0-9]{0,4}', value):
                         return None
                     reporting = int(value)
                     if reporting > 32767 or reporting & 341 != 341:

@@ -1393,11 +1393,16 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         else if op == "check_var" {
             if h.vars[variable(ins.words[1])] == 0 {
+                // An unresolved static receiver fails before reading the method variable.
+                let resolved = if ins.words.len() == 4 {
+                    let receiver = h.cells[h.vars[variable(ins.words[3])]].value
+                    receiver is .Object(_) || (receiver is .Binary(_) && !reflected_name(h, code, binary_text(receiver)).is_empty())
+                } else { true }
                 let by_ref = next < code.len() && (code[next].words[0] == "ref" ||
                     (code[next].words[0] == "dynamic_arg" && dynamic_reference(h, code, code[next])) ||
                     (code[next].words[0] == "leave" && !h.frames.is_empty() && returns_reference(code, h.frames[h.frames.len()-1].target) &&
                         (ins.words[1].contains("/") || code[h.frames[h.frames.len()-1].target].words[3].is_empty())))
-                if !by_ref { diagnose(mut out, "Warning: Undefined variable ${ins.words[2]}") }
+                if resolved && !by_ref { diagnose(mut out, "Warning: Undefined variable ${ins.words[2]}") }
             }
         }
         else if op == "complete" { next = transfer(mut h, code, .Normal, "", mut out) }
