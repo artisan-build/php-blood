@@ -13,6 +13,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 PHPT_EXPECT = '''
 throw/001 throw/002 throw/exit_in_finally throw/leaks
 error_reporting/bug81652 foreach/foreach_017 foreach/bug34065
+in-de-crement/overloaded_access
 attributes/001_placement attributes/003_ast_nodes attributes/009_doctrine_annotations_example
 attributes/028_grouped attributes/029_reflect_internal_symbols attributes/gh8421
 attributes/override/001 attributes/override/018 attributes/override/gh12189
