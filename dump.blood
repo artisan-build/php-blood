@@ -1,5 +1,11 @@
 namespace php_blood
 
+priv fn finish_debug(mut out: Output) {
+    if out.pending_debug.is_empty() { return }
+    out.data.push_bytes(out.pending_debug)
+    out.pending_debug = []
+}
+
 priv fn debug_result(capture: bool, move text: std.bytes.Bytes, mut out: Output) -> Value {
     if capture { return .Binary(text.into_vec()) }
     out.data.push_bytes(text.into_vec())
@@ -148,6 +154,26 @@ priv fn display_class(name: str) -> str {
     name.clone()
 }
 
+priv fn debug_key(key: Vec<u8>, quote: str, mut out: std.bytes.Bytes) {
+    out.push_str(quote)
+    if key.len() > 2 && key[0] == 0 && key[1] != 0 {
+        for i in 2..key.len() {
+            if key[i] != 0 { continue }
+            out.push_bytes(key[i+1..])
+            out.push_str(quote)
+            if i == 2 && key[1] == '*' { out.push_str(":protected") }
+            else {
+                out.push_str(":$quote")
+                out.push_bytes(key[1..i])
+                out.push_str("$quote:private")
+            }
+            return
+        }
+    }
+    out.push_bytes(key)
+    out.push_str(quote)
+}
+
 priv fn display_object(h: Heap, id: u64, properties: u64, indent: str, mut seen: Vec<u64>, mut out: std.bytes.Bytes, verbose: bool) {
     let obj = h.tables[id]
     let view = if obj.debug_view == 0 { properties } else { obj.debug_view }
@@ -216,7 +242,7 @@ priv fn display_object(h: Heap, id: u64, properties: u64, indent: str, mut seen:
         } else {
             out.push_str("$pad[")
             if t.entries[i].key is .Int(n) { out.push_i64(n) }
-            else if t.entries[i].key is .Binary(key) { out.push_str(quote); out.push_bytes(key); out.push_str(quote) }
+            else if t.entries[i].key is .Binary(key) { debug_key(key, quote, mut out) }
         }
         if verbose {
             out.push_str("]=>\n$pad")
