@@ -180,7 +180,8 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let opaque_magic = false
     let weak = w[3] == "invoke" && std.text.eq_ignore_ascii_case(w[4], "WeakReference::create")
     let reference = w[3] == "invoke" && std.text.eq_ignore_ascii_case(w[4], "ReflectionReference::fromArrayElement")
-    let builtin = w[3] == "dump" || w[3] == "map" || weak || reference
+    let date = if w[3] == "invoke" { instant_header(h, w[4], w[6]) } else { [] }
+    let builtin = w[3] == "dump" || w[3] == "map" || weak || reference || !date.is_empty()
     let target = if builtin { code.len() } else if w[3] == "call" { callback_at(h, code, w[4]) } else {
         let receiver = h.cells[h.vars[variable(w[6])]].value
         if w[3] == "callable" {
@@ -215,6 +216,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         else if magic { trampoline_signature(opaque_magic) }
         else if weak { ["function", "WeakReference::create", "copy", "WeakReference", "$$object", "", ""] }
         else if reference { reference_header() }
+        else if !date.is_empty() { move date }
         else if internal.ends_with("::cases") { ["static_method", internal.clone(), "public", "array"] }
         else if internal.contains("::") { ["static_method", internal.clone(), "public", "", "$$value", "", "string|int"] }
         else if internal == "array_multisort" { ["function", internal.clone(), "copy", "bool", "&$$array", "", "", "&$$rest", "...", ""] }
@@ -1082,6 +1084,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         else if op == "static_local" { static_local(mut h, code, pc, ins.words, mut out) }
         else if op == "static_access" { static_property(mut h, code, ins.words, mut out) }
+        else if op == "invoke" && instant_call(mut h, code, ins.words, mut out) { next = pc+1 }
         else if (op == "invoke" || op == "construct") && weak_call(mut h, code, ins.words, mut out) { next = pc+1 }
         else if op == "invoke" && reference_call(mut h, code, ins.words, mut out) { next = pc+1 }
         else if op == "invoke" && ins.words[1] == "Closure::getCurrent" && ins.words.len() == 4 {

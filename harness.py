@@ -31,7 +31,7 @@ PLATFORM_GUARD = re.compile(
 @cache
 def fixture_defaults():
     # Never pass configuration supplied by a fixture to the PHP process.
-    names = ['precision', 'serialize_precision', 'zend.assertions', 'assert.exception', 'zend.enable_gc']
+    names = ['precision', 'serialize_precision', 'zend.assertions', 'assert.exception', 'zend.enable_gc', 'date.timezone']
     query = 'foreach (array_slice($argv, 1) as $key) echo ini_get($key), "\\n";'
     status, values, errors = run([PHP, *FLAGS, '-r', query, '--', *names], b'')
     if status or errors or len(values.splitlines()) != len(names):

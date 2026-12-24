@@ -1180,6 +1180,17 @@ test "forward a typed method result into a reference parameter" {
     }
 }
 
+test "cloned timestamp objects release debug views" {
+    let code = compile_php("<?php $$a=DateTime::createFromTimestamp(-0.999995); $$b=clone $$a; $$s=print_r($$b,true); echo $$b->getMicrosecond();")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "calendar projections release keyed and dense arrays" {
     let code = compile_php("<?php $$a=getdate(0); $$b=localtime(0); $$c=localtime(4,true); echo $$a['mon']+$$b[4]+$$c['tm_sec'];")?
     provide { Allocator, LibMath, Entropy } {

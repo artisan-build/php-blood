@@ -43,7 +43,7 @@ priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -
         let index: u64 = if op == "getdate" || op == "localtime" { 0 } else { 1 }
         if args.len() <= index { out.unsupported = true; return .Null }
         let .Int(stamp) = args[index] else { out.unsupported = true; return .Null }
-        return utc_fields(mut h, op, args, stamp, mut out)
+        return utc_fields(mut h, op, args, Instant { seconds: stamp, micros: 0 }, mut out)
     }
     // Omitted components default to the wall clock, which Kin does not read.
     if op != "checkdate" && args.len() != 6 { out.unsupported = true; return .Null }
@@ -85,7 +85,8 @@ priv fn date_digits(value: i64, width: u64) -> str {
     if value < 0 { "-$zeros${digits[1..]}" } else { "$zeros$digits" }
 }
 
-priv fn utc_fields(mut h: Heap, op: str, args: Vec<Value>, stamp: i64, mut out: Output) -> Value {
+priv fn utc_fields(mut h: Heap, op: str, args: Vec<Value>, moment: Instant, mut out: Output) -> Value {
+    let stamp = moment.seconds
     let days = floor_div(stamp, 86400)
     let time = (stamp%86400+86400)%86400
     let hour = time/3600
@@ -176,8 +177,10 @@ priv fn utc_fields(mut h: Heap, op: str, args: Vec<Value>, stamp: i64, mut out: 
             'a' => if hour < 12 { "am" } else { "pm" }, 'A' => if hour < 12 { "AM" } else { "PM" },
             'B' => date_digits(beat, 3),
             'g' => "$small", 'G' => "$hour", 'h' => date_digits(small, 2), 'H' => date_digits(hour, 2),
-            'i' => date_digits(minute, 2), 's' => date_digits(second, 2), 'u' => "000000", 'v' => "000",
-            'e' => "UTC", 'I' | 'Z' => "0", 'O' => "+0000", 'P' => "+00:00", 'p' => "Z", 'T' => if op == "gmdate" { "GMT" } else { "UTC" },
+            'i' => date_digits(minute, 2), 's' => date_digits(second, 2),
+            'u' => date_digits(moment.micros, 6), 'v' => date_digits(moment.micros/1000, 3),
+            'e' => if op == "format" { "+00:00" } else { "UTC" }, 'I' | 'Z' => "0", 'O' => "+0000", 'P' => "+00:00", 'p' => "Z",
+            'T' => match op { "format" => "GMT+0000", "gmdate" => "GMT", _ => "UTC" },
             'c' => "${date_digits(y, 4)}-${date_digits(m, 2)}-${date_digits(d, 2)}T$clock+00:00",
             'r' => "${name[..3]}, ${date_digits(d, 2)} ${month[..3]} ${date_digits(y, 4)} $clock +0000",
             'U' => "$stamp", _ => { text.push_byte(c); continue },

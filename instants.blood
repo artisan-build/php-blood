@@ -1,0 +1,112 @@
+namespace php_blood
+
+@derive(Copy)
+priv struct Instant { seconds: i64, micros: i64 }
+
+priv fn instant_view(mut h: Heap, moment: Instant, mut out: Output) -> u64 {
+    let args: Vec<Value> = [.Binary(std.bytes.of_str("x-m-d H:i:s.u"))]
+    let date = utc_fields(mut h, "format", args, moment, mut out)
+    let table = allocate(mut h)
+    debug_item(mut h, table, "date", move date)
+    debug_item(mut h, table, "timezone_type", .Int(1))
+    debug_item(mut h, table, "timezone", .Binary(std.bytes.of_str("+00:00")))
+    table
+}
+
+priv fn timestamp_object(mut h: Heap, owner: str, value: Value, mut out: Output) -> Value {
+    let seconds: i64 = 0
+    let micros: i64 = 0
+    if value is .Int(n) { seconds = n } else {
+        let x = as_float(value)
+        if !x.is_finite() || x < -9223372036854775808.0 || x >= 9223372036854775808.0 {
+            let given = if x.is_finite() { binary_text(.Binary(float_field(x, 'g', false, 6))) } else { float_text(x, false) }
+            out.fatal = "DateRangeError: $owner::createFromTimestamp(): Argument #1 ($$timestamp) must be a finite number between -9223372036854775808 and 9223372036854775807.999999, $given given"
+            return .Null
+        }
+        seconds = x.trunc().to_i64()
+        // Round the signed fraction before borrowing a second for negative dates.
+        let fraction = (x-x.trunc())*1000000.0
+        micros = fraction.to_i64()
+        let remainder = fraction-micros.to_f64()
+        if remainder >= 0.5 { micros += 1 } else if remainder <= -0.5 { micros -= 1 }
+        if micros < 0 { seconds -= 1; micros += 1000000 }
+        if micros == 1000000 { seconds += 1; micros = 0 }
+    }
+    let id = allocate(mut h)
+    let number = handle(mut h)
+    h.tables[id].handle = number
+    h.tables[id].lineage.push(owner.clone())
+    h.tables[id].interfaces.push("DateTimeInterface")
+    h.tables[id].instant = .Some(Instant { seconds, micros })
+    .Object(id)
+}
+
+priv fn instant_factory(name: str) -> str {
+    if std.text.eq_ignore_ascii_case(name, "DateTime::createFromTimestamp") { return "DateTime" }
+    if std.text.eq_ignore_ascii_case(name, "DateTimeImmutable::createFromTimestamp") { return "DateTimeImmutable" }
+    ""
+}
+
+priv fn instant_header(h: Heap, name: str, slot: str) -> Vec<str> {
+    let owner = instant_factory(name)
+    if !owner.is_empty() { return ["static_method", "$owner::createFromTimestamp", "public", "static", "$$timestamp", "", "int|float"] }
+    let .Object(id) = h.cells[h.vars[variable(slot)]].value else { return [] }
+    if h.tables[id].instant is .None { return [] }
+    match std.text.ascii_lower_str(name) {
+        "format" => ["method", "format", "public", "string", "$$format", "", "string"],
+        "gettimestamp" | "getmicrosecond" | "getoffset" => ["method", name.clone(), "public", "int"],
+        _ => [],
+    }
+}
+
+priv fn instant_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
+    let owner = instant_factory(w[1])
+    let factory = !owner.is_empty()
+    let receiver = if factory { 0 } else { h.vars[variable(w[3])] }
+    let moment = Instant { seconds: 0, micros: 0 }
+    let method = if factory { "createFromTimestamp" } else {
+        let .Object(id) = h.cells[receiver].value else { return false }
+        let .Some(time) = h.tables[id].instant else { return false }
+        moment = time
+        owner = h.tables[id].lineage[0].clone()
+        match std.text.ascii_lower_str(w[1]) {
+            "gettimestamp" => "getTimestamp", "getmicrosecond" => "getMicrosecond",
+            "getoffset" => "getOffset", "format" => "format", _ => return false,
+        }
+    }
+    let args: Vec<Value> = []
+    for i in 4..w.len() {
+        if w[i].starts_with("...") {
+            let .Array(src) = read_value(h, w[i][3..].clone(), mut out) else { out.unsupported = true; return true }
+            for entry in h.tables[src].entries { args.push(h.cells[entry.cell].value.clone()) }
+        } else { args.push(read_value(h, w[i], mut out)) }
+    }
+    let result = if factory || method == "format" {
+        let hint = if factory { "int|float" } else { "string" }
+        let label = if factory { "timestamp" } else { "format" }
+        let call = "$owner::$method()"
+        if args.len() != 1 {
+            out.fatal = "ArgumentCountError: $call expects exactly 1 argument, ${args.len()} given"
+            Value.Null
+        } else {
+            let v = if args[0] == Value.Null && !h.strict {
+                diagnose(mut out, "Deprecated: $call: Passing null to parameter #1 ($$$label) of type $hint is deprecated")
+                if factory { Value.Int(0) } else { Value.Binary([]) }
+            } else { declared_value(mut h, args[0], hint, h.strict, mut out) }
+            if v == Value.Undefined {
+                out.fatal = "TypeError: $call: Argument #1 ($$$label) must be of type $hint, ${given_type(h, args[0])} given"
+                Value.Null
+            } else if factory { timestamp_object(mut h, owner, v, mut out) }
+            else { utc_fields(mut h, "format", [move v], moment, mut out) }
+        }
+    } else if !args.is_empty() {
+        out.fatal = "ArgumentCountError: $owner::$method() expects exactly 0 arguments, ${args.len()} given"
+        Value.Null
+    } else { Value.Int(match method { "getTimestamp" => moment.seconds, "getMicrosecond" => moment.micros, _ => 0 }) }
+    if out.fatal.is_empty() { write_slot(mut h, w[2], move result, mut out) }
+    else {
+        let list = trace_inputs(mut h, args)
+        internal_exception(mut h, code, method, owner, receiver, list, mut out)
+    }
+    true
+}

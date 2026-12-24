@@ -703,8 +703,20 @@ if __name__ == '__main__':
     output = root.parents[1] / 'tests/output'
     date_tests = root.parents[1] / 'ext/date/tests'
     for case in ['gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
-                 'localtime_variation4', 'localtime_variation5']:
+                 'localtime_variation4', 'localtime_variation5', 'gh14383']:
         compare_source('date '+case, *fixture_parts(date_tests / (case+'.phpt')))
+    compare_source('timestamp factories round before comparison and preserve fixed offsets', b'''<?php
+foreach ([-0.0000005, 0.0000005, -1.9999999, PHP_INT_MIN, PHP_INT_MAX] as $t) {
+    $a = DateTime::createFromTimestamp(timestamp: $t);
+    $b = DateTimeImmutable::createFromTimestamp(...[$t]);
+    $c = clone $a;
+    var_dump($a, $a == $b, $c === $a, $c <=> $b, $b->getTimestamp(), $a->getMicrosecond(),
+             $c->format(format: 'e T p U.u'), $c instanceof DateTimeInterface, get_object_vars($c));
+}
+foreach ([INF, -INF, NAN, 1e20, []] as $t) {
+    try { DateTime::createFromTimestamp($t); } catch (Throwable $e) { echo $e::class, $e->getMessage(); }
+}
+''')
     compare_source('integer date sentinel and wide timestamp keys', b'''<?php
 foreach ([-2, -1, 0, 2147483648, 4294967295, PHP_INT_MAX] as $t) {
     var_dump(date('U', $t), idate('U', $t), getdate($t), localtime(associative: true, timestamp: $t));
