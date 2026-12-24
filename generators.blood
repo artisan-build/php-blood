@@ -279,6 +279,30 @@ priv fn restore_generator(mut h: Heap, g: u64, root: u64, pc: u64, mut out: Outp
     }
 }
 
+// Closing skips the rest of a suspended finally. Completing a nested
+// finally, even an empty one, resumes the pending exception instead.
+priv fn close_generator_regions(mut h: Heap, code: Vec<Instruction>, resumed: bool, mut out: Output) -> u64 {
+    while !h.regions.is_empty() {
+        let i = h.regions.len()-1
+        if h.regions[i].depth != h.frames.len() { break }
+        let end = h.regions[i].cleanup
+        let slot = variable(code[h.regions[i].start].words[1])
+        if !h.regions[i].running && code[end].words.len() > 1 {
+            release_temporaries(mut h, slot+1)
+            h.regions[i].running = true
+            h.regions[i].exit = .ClosingGenerator
+            return end+1
+        }
+        let block = pop_region(mut h)
+        if resumed && block.exit is .Raising {
+            h.raised = h.vars[slot]
+            h.vars[slot] = 0
+            return end
+        }
+    }
+    transfer(mut h, code, .Returning(false), "", mut out)
+}
+
 priv fn generator_index(h: Heap, root: u64) -> u64 {
     let .Object(id) = h.cells[root].value else { assert false; return 0 }
     h.tables[id].generator-1
