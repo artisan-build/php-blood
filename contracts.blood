@@ -408,7 +408,26 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     let interfaces: Vec<str> = []
     for i in class_members(code, at, code[at].target) {
         let w = code[i].words
-        if w[0] == "collision" { out.fatal = "Fatal error: ${w[1]}"; return }
+        if w[0] == "collision" {
+            // A constant name and a literal can denote the same default.
+            // Compare values only after all declaration modifiers agree.
+            if w.len() == 4 {
+                let active: Vec<str> = []
+                let left = class_default(mut h, code, owner, w[2], mut active, mut out)
+                if h.raised != 0 || !out.fatal.is_empty() || out.unsupported { return }
+                let a = create(mut h, move left)
+                let right = class_default(mut h, code, owner, w[3], mut active, mut out)
+                let b = create(mut h, move right)
+                let seen: Vec<u64> = []
+                let same = identical(h, h.cells[a].value, h.cells[b].value, mut seen)
+                release(mut h, b)
+                release(mut h, a)
+                if h.raised != 0 || !out.fatal.is_empty() || out.unsupported { return }
+                if same { continue }
+            }
+            out.fatal = "Fatal error: ${w[1]}"
+            return
+        }
         if i != at && w[0] != "implements" && w[0] != "use" { continue }
         if w[2].is_empty() { continue }
         let dependency = unalias(h, w[2])

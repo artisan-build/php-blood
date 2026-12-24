@@ -135,6 +135,15 @@ priv fn final_method(code: Vec<Instruction>, method: u64) -> bool {
     after < code.len() && code[after].words[0] == "final_method"
 }
 
+priv fn method_origin(code: Vec<Instruction>, method: u64) -> u64 {
+    let site = method
+    for _ in code {
+        if !concrete(code[site].words[0]) || code[site].target != 0 || site+1 >= code.len() || code[site+1].words[0] != "jump" || code[site+1].target == 0 { break }
+        site = code[site+1].target-1
+    }
+    site
+}
+
 // The consuming class owns the call frame. The body stays at its original
 // address so branches and lexical magic constants survive aliasing.
 priv fn import_method(mut p: Parser, start: u64, end: u64, src: u64, name: str, access: str, seal: bool) {
@@ -147,7 +156,10 @@ priv fn import_method(mut p: Parser, start: u64, end: u64, src: u64, name: str, 
         if !concrete(p.code[i].words[0]) || !std.text.eq_ignore_ascii_case(p.code[i].words[1], full) { continue }
         if i < end { return }
         let previous = p.code[i+1].target-1
-        if previous == src { return }
+        // Two paths to the same body may differ in finality. Visibility
+        // must agree, and PHP keeps the first path's modifiers.
+        let visibility = if access.is_empty() { p.code[src].words[2].clone() } else { access.clone() }
+        if p.code[i].words[2] == visibility && method_origin(p.code, previous) == method_origin(p.code, src) { return }
         let prior = p.code[previous].words[1].split("::")[0].clone()
         let alias = p.code[i].words[1].split("::")[1].clone()
         let message = "Trait method ${p.code[src].words[1]} has not been applied as $full, because of collision with $prior::$alias"
@@ -329,12 +341,14 @@ priv fn compose_members(mut p: Parser, start: u64, mut member_attrs: Vec<Instruc
                     break
                 }
                 // PHP ignores finality when comparing duplicate trait fields.
-                for offset in 1..6 {
+                for offset in [1u64,2,4,5,3] {
                     if p.code[start].words[k+offset] == p.code[src].words[j+offset] { continue }
                     let line = p.code[start].line
                     let first = origins[(k-5)/7]
                     let error = conflicting_property(p.code[start], first, origin, "$$$name")
-                    emit(mut p, line, ["collision", move error])
+                    let left = p.code[start].words[k+offset].clone()
+                    let right = p.code[src].words[j+offset].clone()
+                    trait_conflict(mut p, line, move error, offset == 3, left, right)
                     break
                 }
             }
@@ -388,12 +402,14 @@ priv fn compose_members(mut p: Parser, start: u64, mut member_attrs: Vec<Instruc
                         emit(mut p, line, ["collision", "Cannot use trait $origin, because $origin::${words[2]} conflicts with enum case $owner::${words[2]}"])
                         continue
                     }
-                    for k in 3..width {
+                    let order: Vec<u64> = if op == "constant" { [4,5,6,3] } else { [3,4,6,5] }
+                    for k in order {
                         if prior[k] == words[k] { continue }
                         let first = prior[if prior.len() > width { width } else { 1 }]
                         let kind = if op == "constant" { "constant" } else { "property" }
                         let line = p.code[start].line
-                        emit(mut p, line, ["collision", "$first and $origin define the same $kind (${words[2]}) in the composition of $owner. However, the definition differs and is considered incompatible. Class was composed"])
+                        let error = "$first and $origin define the same $kind (${words[2]}) in the composition of $owner. However, the definition differs and is considered incompatible. Class was composed"
+                        trait_conflict(mut p, line, move error, k == order[3], prior[k], words[k])
                         break
                     }
                     continue
@@ -430,4 +446,10 @@ priv fn compose_members(mut p: Parser, start: u64, mut member_attrs: Vec<Instruc
             if !excluded { import_method(mut p, start, end, j, name, access, seal) }
         }
     }
+}
+
+priv fn trait_conflict(mut p: Parser, line: u64, move error: str, initial: bool, left: str, right: str) {
+    if initial && !left.is_empty() && !right.is_empty() {
+        emit(mut p, line, ["collision", move error, left.clone(), right.clone()])
+    } else { emit(mut p, line, ["collision", move error]) }
 }
