@@ -7,6 +7,13 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('duplicate default stops label checks before switch bodies', b'''<?php
+        switch (1) {
+            default: continue;
+            default
+            ; break;
+            case 2; break;
+        }''', 255)
     diagnostics('direct reference rejects a literal offset before execution', b'''<?php
         echo 'before';
         function change(&$v) { $v = 1; }

@@ -59,14 +59,14 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,662 selected programs in three groups.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,676 selected programs in three groups.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 35 in `Zend/tests/match`, all 20 in `Zend/tests/varSyntax` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 1,684 Zend programs against literal `--EXPECT--` bytes.
   They also check 344 standard extension tests (184 array, 114 string, six path, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 52 SPL tests, two random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* Another 191 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
+* Another 195 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 1,787 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 1,797 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 117 standard extension tests, 20 SPL tests and five core output tests. Six additional SPL programs and two standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
@@ -80,7 +80,7 @@ The runner checks `precision`, `serialize_precision`, `assert.exception`, `zend.
 
 `zend.assertions` accepts the CLI default `1`, `0` or `-1`. With `--php --assertions 0`, `assert(++$i)` leaves `$i` alone, but calling through `$f = 'assert'; $f(++$i)` increments it. Both return true. At `-1`, PHP also prevents re-enabling assertions during the request. Kin still parses and guards the code in both modes, so a `yield` inside a skipped assertion still marks the function as a generator.
 
-For `INI` sections with `error_reporting`, the PHPT runner accepts the default `-1` or a decimal mask from 0 to 32767 with the error, parse, core error, compile error and user error bits either all on or all off. It also recognizes `E_ALL` (30719) and `E_ALL ^ E_WARNING` (30717). It applies that number to both engines before compilation, never the raw setting. With `--php --error-reporting 0`, an uncaught exception prints nothing but still exits with status 255. A shutdown callback can read its message through `error_get_last()`.
+The PHPT matcher uses [PHP's default `E_ALL`](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L274) (30719). The raw CLI comparisons use `-1`. Both enable every current error level, but `error_reporting()` returns different integers. An `INI` section can specify `-1`, `E_ALL`, `E_ALL ^ E_WARNING` (30717), or a decimal mask from 0 to 32767 with the error, parse, core error, compile error and user error bits either all on or all off. The runner applies that number to both engines before compilation, never the raw setting. With `--php --error-reporting 0`, an uncaught exception prints nothing but still exits with status 255. A shutdown callback can read its message through `error_get_last()`.
 
 Twelve [core basic tests](https://github.com/php/php-src/tree/php-8.5.7/tests/basic) run outside the Zend count. Two check `ini_parse_quantity()`: `1MB` warns and returns 1, while `1BM` warns and returns 1048576. Only the last character determines the multiplier.
 

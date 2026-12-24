@@ -44,7 +44,8 @@ def check_fixture(path, parts):
 
 
 def check_output(kind, source, expected, options=None, *, script=None):
-    options = options or {}
+    # run-tests.php sets E_ALL. Unlike -1, this is observable as 30719 on 8.5.
+    options = {b'error_reporting': 30719, **(options or {})}
 
     def oracle(*settings):
         cmd = [PHP, *FLAGS]
@@ -71,7 +72,7 @@ def check_output(kind, source, expected, options=None, *, script=None):
             return 'unstable'
         references.append((args, reference))
     for args, reference in references:
-        if options.get(b'error_reporting', -1) != -1:
+        if options[b'error_reporting'] != -1:
             args.extend(['--error-reporting', str(options[b'error_reporting'])])
         if b'zend.exception_string_param_max_len' in options:
             args.extend(['--trace-limit', str(options[b'zend.exception_string_param_max_len'])])
@@ -96,6 +97,9 @@ def check_output(kind, source, expected, options=None, *, script=None):
 
 
 def controls():
+    for options, expected in [({}, b'30719'), ({b'error_reporting': -1}, b'-1')]:
+        if check_output(b'EXPECT', b'<?php echo error_reporting();', expected, options) != 'pass':
+            raise SystemExit(f'Incorrect PHPT error reporting for {options}')
     source = (b'<?php $f=fopen(__FILE__,"rb"); echo fread($f,5), ":", '
               b'get_resource_id($f), ":", get_resource_id(fopen("data:,x","r")), ":", '
               b'get_resource_id(fopen(__FILE__,"r")), ":", file_get_contents(__FILE__,offset:-3);'
