@@ -1902,6 +1902,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             write_slot(mut h, ins.words[1], .Binary(std.bytes.of_str(name)), mut out)
         } else if op == "constructed" {
             let .Object(id) = read_value(h, ins.words[1], mut out) else { out.unsupported = true; break }
+            h.cells[h.vars[variable(ins.words[1])]].constructing = false
             constructed(mut h, code, id)
         } else if op == "new" && !h.loaders.is_empty() && ins.target == 0 && ins.words[2] != "self" && ins.words[2] != "parent" && ins.words[2] != "static" {
             let name = runtime_class(h, code, ins.words[2], mut out)
@@ -1957,6 +1958,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let location = op == "new" && v is .Object(id) && (inherits(h.tables[id], "Exception") || inherits(h.tables[id], "Error")) &&
                 (h.tables[id].fields[3].hooks.write != 0 || h.tables[id].fields[4].hooks.write != 0)
             write_slot(mut h, ins.words[1], move v, mut out)
+            if op == "new" && out.fatal.is_empty() { h.cells[h.vars[variable(ins.words[1])]].constructing = true }
             if location {
                 let fields: Vec<Value> = [.Null, .Null, .Null, .Binary(std.bytes.of_str(h.filename)), .Int(out.line.to_i64())]
                 let state = ExceptionWrite { owner: "", inputs: [], fields: move fields, cursor: 4, slot: 0 }
