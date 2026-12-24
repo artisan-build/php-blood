@@ -475,7 +475,7 @@ priv fn compound_assignment(mut p: Parser, line: u64, move dst: str, op: str) ->
         emit(mut p, line, ["check_var", dst.clone(), move name])
     }
     let result = temporary(mut p)
-    let src = fetch_fields(mut p, line, dst.clone(), true)
+    let src = update_operand(mut p, line, dst, "compound")
     if op == ".=" {
         let left = if src.ends_with("/+") {
             let empty = temporary(mut p)
@@ -647,10 +647,12 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
                     unset_nested(mut p, line, move root, move path)
                 }
             } else {
+                let name = peek(p).to_owned()
                 let dst = path_of(mut p)?
                 reject_nullsafe(mut p, line, dst, "Can't use nullsafe operator in write context")?
                 if dst == "this" { emit(mut p, line, ["declaration_error", "Cannot unset $$this"]) }
                 if dst.contains("/+") { emit(mut p, line, ["declaration_error", "Cannot use [] for unsetting"]) }
+                if dst.contains("/") && name != "$$this" { emit(mut p, line, ["check_var", dst.clone(), move name]) }
                 emit(mut p, line, ["unset", move dst])
             }
             if !accept(mut p, ",") || peek(p) == ")" { break }

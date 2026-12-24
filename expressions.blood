@@ -84,14 +84,26 @@ priv fn array_literal(mut p: Parser, line: u64, close: str) -> str fails { std.M
     target
 }
 
+priv fn update_operand(mut p: Parser, line: u64, path: str, kind: str) -> str {
+    let src = fetch_fields(mut p, line, path.clone(), true)
+    if src.contains("/") && !src.contains("/+") {
+        let dst = temporary(mut p)
+        emit(mut p, line, ["dimension", move src, dst.clone(), kind.clone()])
+        return dst
+    }
+    if !p.code.is_empty() && p.code[p.code.len()-1].words[0] == "dimension" && p.code[p.code.len()-1].words[2] == src {
+        p.code[p.code.len()-1].words.push(kind.clone())
+    }
+    src
+}
+
 priv fn increment(mut p: Parser, line: u64, path: str, op: str, postfix: bool) -> str {
     if !postfix && path != "this" && !path.starts_with("@") && !path.contains("/") {
         let name = p.names[variable(path)].clone()
         emit(mut p, line, ["check_var", path.clone(), move name])
     }
-    let src = fetch_fields(mut p, line, path.clone(), true)
+    let src = update_operand(mut p, line, path, "step")
     let offset = if !p.code.is_empty() && p.code[p.code.len()-1].words[0] == "dimension" && p.code[p.code.len()-1].words[2] == src {
-        p.code[p.code.len()-1].words.push("step")
         src.clone()
     } else { "" }
     let result = temporary(mut p)

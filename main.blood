@@ -143,7 +143,10 @@ priv fn walk_destination(mut h: Heap, root: Place, parts: Vec<str>, start: u64, 
             continue
         }
         if h.cells[parent].value == Value.Null || h.cells[parent].value == Value.Bool(false) || h.cells[parent].value == Value.Undefined {
-            if removing { return .None }
+            if removing {
+                if h.cells[parent].value == Value.Bool(false) { diagnose(mut out, "Deprecated: Automatic conversion of false to array is deprecated") }
+                return .None
+            }
             for src in h.cells[parent].sources {
                 let f = source_field(h, src)
                 let members = type_members(f.hint)
@@ -167,9 +170,12 @@ priv fn walk_destination(mut h: Heap, root: Place, parts: Vec<str>, start: u64, 
             continue
         }
         if !(h.cells[parent].value is .Array(_)) {
-            if removing { return .None }
+            if h.cells[parent].value is .Binary(_) {
+                reject_string_update(h, parts[i], i+1 < parts.len(), if removing { "unset" } else { "reference" }, mut out)
+                return .None
+            }
             out.fatal = if h.cells[parent].value is .Object(obj) { "Error: Cannot use object of type ${h.tables[obj].lineage[0]} as array" }
-                else if h.cells[parent].value is .Binary(_) { "Error: Cannot create references to/from string offsets" }
+                else if removing { "Error: Cannot unset offset in a non-array variable" }
                 else { "Error: Cannot use a scalar value as an array" }
             return .None
         }
@@ -210,7 +216,10 @@ priv fn missing_array_key(key: Value, mut out: Output) {
 }
 
 priv fn read_value(h: Heap, path: str, mut out: Output) -> Value {
-    let parts = path.split("/")
+    read_dimensions(h, path.split("/"), "", mut out)
+}
+
+priv fn read_dimensions(h: Heap, parts: Vec<str>, update: str, mut out: Output) -> Value {
     let c = h.vars[variable(parts[0])]
     for i in 1..parts.len() {
         if parts[i].starts_with(".") {
@@ -222,6 +231,10 @@ priv fn read_value(h: Heap, path: str, mut out: Output) -> Value {
         }
         if h.cells[c].value is .Object(_) { out.unsupported = true; return .Null }
         if h.cells[c].value is .Binary(bytes) {
+            if !update.is_empty() {
+                reject_string_update(h, parts[i], i+1 < parts.len(), update, mut out)
+                return .Null
+            }
             let result = bytes.clone()
             for j in i..parts.len() {
                 let .Some(n) = string_index(h, parts[j], false, mut out) else { return .Null }
