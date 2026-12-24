@@ -55,6 +55,51 @@ priv fn append_instant(mut h: Heap, table: u64, moment: Instant) {
     }
 }
 
+priv fn serialized_instant(h: Heap, data: u64, owner: str, mut out: Output) -> Option<Instant> {
+    out.fatal = "Error: Invalid serialization data for $owner object"
+    let parts: Vec<Value> = []
+    for key in ["date", "timezone_type", "timezone"] {
+        let i = position(h.tables[data], .Binary(std.bytes.of_str(key)))
+        if i == h.tables[data].entries.len() { return .None }
+        let c = h.tables[data].entries[i].cell
+        if h.cells[c].reference || h.cells[c].owners > 1 { return .None }
+        parts.push(detail(h, data, i))
+    }
+    let .Binary(date) = parts[0] else { return .None }
+    let .Int(kind) = parts[1] else { return .None }
+    let .Binary(zone) = parts[2] else { return .None }
+    if kind < 1 || kind > 3 || zone.is_empty() || date.is_empty() { return .None }
+    // Types 1 and 2 reparse the suffix, even when its spelling changes type.
+    if kind == 3 && (zone[0] == '+' || zone[0] == '-' || zone == std.bytes.of_str("Z")) { return .None }
+    out.fatal = ""
+    let input = date.clone()
+    input.push(32)
+    input.push_bytes(zone)
+    let .Some(time) = parse_instant(input) else { out.unsupported = true; return .None }
+    .Some(time)
+}
+
+priv fn restore_instant(mut h: Heap, id: u64, data: u64, mut out: Output) {
+    let owner = if inherits(h.tables[id], "DateTimeImmutable") { "DateTimeImmutable" } else { "DateTime" }
+    let .Some(time) = serialized_instant(h, data, owner, mut out) else { return }
+    h.tables[id].instant = .Some(time)
+    for i in 0..h.tables[data].entries.len() {
+        let c = h.tables[data].entries[i].cell
+        // PHP skips reference-valued custom fields, leaving their defaults.
+        if c == 0 || h.cells[c].reference || h.cells[c].owners > 1 || h.tables[data].entries[i].key is .Int(_) { continue }
+        let key = h.tables[data].entries[i].key.clone()
+        let label = binary_text(key)
+        if label == "date" || label == "timezone_type" || label == "timezone" { continue }
+        let index = decoded_property(mut h, id, key, mut out)
+        if index >= h.tables[id].entries.len() || !out.fatal.is_empty() || out.unsupported { return }
+        let value = h.cells[c].value.clone()
+        let copy = create(mut h, move value)
+        bind_checked(mut h, .Item { table: id, index }, copy, true, mut out)
+        release(mut h, copy)
+        if !out.fatal.is_empty() { return }
+    }
+}
+
 priv fn timestamp_object(mut h: Heap, owner: str, value: Value, mut out: Output) -> Value {
     let seconds: i64 = 0
     let micros: i64 = 0
@@ -94,6 +139,7 @@ priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) ->
             "datetime" => "DateTime", "datetimeimmutable" => "DateTimeImmutable", _ => return [],
         }
         let hint = match std.text.ascii_lower_str(pair[1]) {
+            "__set_state" => return ["static_method", "$owner::__set_state", "public", owner.clone(), "$$array", "", "array"],
             "createfromtimestamp" => return ["static_method", "$owner::createFromTimestamp", "public", "static", "$$timestamp", "", "int|float"],
             "createfrominterface" => "DateTimeInterface",
             "createfromimmutable" => if owner == "DateTime" { "DateTimeImmutable" } else { return [] },
@@ -107,6 +153,7 @@ priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) ->
     if !inherits(h.tables[id], "DateTimeInterface") { return [] }
     if h.tables[id].lineage.len() > 1 && implementation(code, h.tables[id].lineage[0], name) < code.len() { return [] }
     if std.text.eq_ignore_ascii_case(name, "__construct") { return ["method", "__construct", "public", "", "$$datetime", "", "string"] }
+    if std.text.eq_ignore_ascii_case(name, "__unserialize") { return ["method", "__unserialize", "public", "void", "$$data", "", "array"] }
     if h.tables[id].instant is .None { return [] }
     match std.text.ascii_lower_str(name) {
         "format" => ["method", "format", "public", "string", "$$format", "", "string"],
@@ -177,7 +224,7 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
             out.fatal = "ArgumentCountError: $call expects exactly 1 argument, ${args.len()} given"
             Value.Null
         } else {
-            let v = if args[0] == Value.Null && !h.strict && label != "object" {
+            let v = if args[0] == Value.Null && !h.strict && label != "object" && hint != "array" {
                 diagnose(mut out, "Deprecated: $call: Passing null to parameter #1 ($$$label) of type $hint is deprecated")
                 if method == "format" { Value.Binary([]) } else { Value.Int(0) }
             } else { declared_value(mut h, args[0], hint, h.strict, mut out) }
@@ -188,6 +235,14 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
                 let .Object(src) = v else { assert false; return true }
                 let .Some(time) = h.tables[src].instant else { out.unsupported = true; return true }
                 new_instant(mut h, owner, time)
+            } else if method == "__set_state" {
+                let .Array(data) = v else { assert false; return true }
+                if serialized_instant(h, data, owner, mut out) is .Some(time) { new_instant(mut h, owner, time) } else { Value.Null }
+            } else if method == "__unserialize" {
+                let .Object(id) = h.cells[receiver].value else { assert false; return true }
+                let .Array(data) = v else { assert false; return true }
+                restore_instant(mut h, id, data, mut out)
+                Value.Null
             } else if factory { timestamp_object(mut h, owner, v, mut out) }
             else {
                 let .Object(id) = h.cells[receiver].value else { assert false; return true }

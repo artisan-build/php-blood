@@ -332,9 +332,11 @@ Kin recognizes the date extension's classes, interfaces and exception hierarchy.
 
 [`DateTime::createFromTimestamp` and its immutable counterpart](instants.blood) support signed seconds, fractional rounding, formatting, timestamp and microsecond reads, cloning, comparisons and debug output. Their timezone is a fixed offset (`+00:00`), so `format('T')` returns `GMT+0000`.
 
-Both [date constructors](date_input.blood) accept `@` timestamps and four-digit `YYYY-MM-DD` dates with optional time, up to six fractional digits and a numeric `±HH:MM` offset, `Z` or `UTC`. PHP keeps `Z`, `UTC` and `+00:00` distinct even when the dates compare equal. Relative dates, regional timezone rules, general parse diagnostics, subclass factories and date restoration remain unsupported.
+Both [date constructors](date_input.blood) accept `@` timestamps and four-digit `YYYY-MM-DD` dates with optional time, up to six fractional digits and a numeric `±HH:MM` offset, `Z` or `UTC`. PHP keeps `Z`, `UTC` and `+00:00` distinct even when the dates compare equal. Relative dates, regional timezone rules, general parse diagnostics and subclass factories remain unsupported.
 
 Array casts, JSON, dumps and exports show `date`, `timezone_type` and `timezone` without creating those properties. A subclass can store a different value under the same public name. `serialize` and `__serialize` put the three date fields first, ahead of other subclass properties.
+
+`unserialize`, `__unserialize` and `__set_state` restore four-digit dates in the supported zones. PHP skips reference-valued subclass properties during restoration even when it serialized the reference. Ordinary properties survive the round trip.
 
 `date_create`, `date_create_immutable` and `strtotime` share this parser. It also reads `YYYY-MM`, ordinal dates like `2024.060`, and `MM/DD/YY` or `MM/DD/YYYY` with compact times like `0045`. `date_format`, `date_offset_get` and `date_timestamp_get` read either kind of object. `date_timestamp_set` takes only a mutable date.
 

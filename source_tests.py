@@ -706,6 +706,19 @@ if __name__ == '__main__':
                  'localtime_variation4', 'localtime_variation5', 'gh14383', 'gh7758',
                  'date_timestamp_get', 'timestamp-in-dst', 'bug70245', 'bug74652']:
         compare_source('date '+case, *fixture_parts(date_tests / (case+'.phpt')))
+    compare_source('date restoration skips aliases but restores ordinary properties', b'''<?php
+class Stamp extends DateTimeImmutable { public $x=3, $y=4; }
+$d = new Stamp('1999-12-31 23:59:59.123456-03:30');
+$a = 9; $d->x = &$a; $d->y = 12;
+$v = unserialize(serialize([$d, &$a, $d, new DateTime('@-1')]));
+$v[1] = 42;
+var_dump($v, $v[0] === $v[2], $v[0]->getTimestamp());
+$data = $d->__serialize();
+$data['timezone_type'] = 2;
+$d->__unserialize(data: $data);
+var_dump($d, DateTime::__set_state(array: $data));
+try { unserialize('O:5:"Stamp":0:{}'); } catch (Error $e) { echo $e; }
+''')
     compare_source('date views shadow public names without changing the stored fields', b'''<?php
 class Stamp extends DateTime { public $timezone=7, $tag=2, $date=4; private $timezone_type=0; }
 $d = new Stamp('2001-12-31 23:59:59.125+05:45');
