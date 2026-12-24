@@ -610,7 +610,7 @@ priv fn internal_call(mut h: Heap, name: str, arg: Value, mut out: Output) -> Va
     if array_reader(name) { return read_array_argument(mut h, name, arg, mut out) }
     if type_predicate(name) { return .Bool(test_type(h, name, arg)) }
     if name == "chr" || name == "ord" { return byte_conversion(mut h, name, arg, mut out) }
-    if name == "strlen" || name == "bin2hex" || name == "str_increment" || name == "str_decrement" {
+    if unary_string(name) {
         if arg is .Binary(bytes) { return string_builtin(name, bytes, mut out) }
         let strict = h.strict
         let value = if arg == Value.Null && !strict {
@@ -620,16 +620,6 @@ priv fn internal_call(mut h: Heap, name: str, arg: Value, mut out: Output) -> Va
         if value is .Binary(bytes) { return string_builtin(name, bytes, mut out) }
         out.fatal = "TypeError: $name(): Argument #1 ($$string) must be of type string, ${given_type(h, arg)} given"
         return .Null
-    }
-    if arg is .Binary(bytes) {
-        if name == "strtolower" || name == "strtoupper" {
-            let result = bytes.clone()
-            for i in 0..result.len() {
-                if name == "strtolower" && result[i] >= 'A' && result[i] <= 'Z' { result[i] += 32 }
-                if name == "strtoupper" && result[i] >= 'a' && result[i] <= 'z' { result[i] -= 32 }
-            }
-            return .Binary(move result)
-        }
     }
     out.unsupported = true
     .Null
@@ -912,7 +902,7 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     if b.builtin == "iterator_count" || b.builtin == "iterator_to_array" {
         return consume_values(mut h, code, pc, b.builtin, w[2], offset, pc+1, mut out)
     }
-    if window_builtin(b.builtin) {
+    if window_builtin(b.builtin) || unary_string(b.builtin) {
         return window_call(mut h, code, pc, b.builtin, offset, w[2], mut out)
     }
     if array_total(b.builtin) {

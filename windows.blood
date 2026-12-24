@@ -67,11 +67,13 @@ priv fn window_required(op: str) -> u64 {
     if op == "array_merge" || op == "array_merge_recursive" { return 0 }
     if op == "array_fill" || op == "array_pad" || op == "strncmp" || op == "strncasecmp" { return 3 }
     if op == "array_flip" || op == "array_count_values" || op == "array_change_key_case" || op == "array_unique" { return 1 }
-    if base_string(op) || (byte_transform(op) && op != "str_repeat" && op != "str_pad") { return 1 }
+    if unary_string(op) || base_string(op) || (byte_transform(op) && op != "str_repeat" && op != "str_pad") { return 1 }
     if variadic_window(op) || op == "implode" || op == "join" || op == "array_keys" || op == "array_values" || op == "array_reverse" { 1 } else { 2 }
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if op == "ord" { return ["character"] }
+    if unary_string(op) { return ["string"] }
     if op == "parse_str" { return ["string", "result"] }
     if op == "parse_url" { return ["url", "component"] }
     if op == "http_build_query" { return ["data", "numeric_prefix", "arg_separator", "encoding_type"] }
@@ -397,6 +399,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         out.unsupported = true
         return pc
     }
+    if w[0] == "strlen" { return pc+1 }
     let assertion = out.fatal.starts_with("AssertionError:")
     callback_error(mut h, code, pc, call.op, call.trace, mut out)
     // PHP's exception message stops at NUL, but its trace holds every byte.
@@ -575,7 +578,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "break" => "string", "width" => "int",
             "str" => "string", "token" | "delimiter" => "?string",
             "insertion_cost" | "replacement_cost" | "deletion_cost" => "int",
-            "filename" | "timezoneId" | "shorthand" => "string", "context" => "?resource",
+            "character" | "filename" | "timezoneId" | "shorthand" => "string", "context" => "?resource",
             "table" => "int", "encoding" => if op == "get_html_translation_table" { "string" } else { "?string" },
             "resource" | "stream" => "resource",
             "response_code" => "int", "header" | "constant_name" => "string",
@@ -620,6 +623,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         args[i] = move value
     }
+    if unary_string(op) { return internal_call(mut h, op, args[0], mut out) }
     if op == "strtr" { return translate_bytes(mut h, args, mut join, mut out) }
     if replacement_call(op) {
         if args[0] is .Binary(_) && args[1] is .Array(_) {

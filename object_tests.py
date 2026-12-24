@@ -1102,6 +1102,11 @@ def magic():
     diagnostics('strict builtin skips Stringable', b'''<?php declare(strict_types=1);
         class X {function __toString(){echo 'unexpected';return 'x';}}
         trim(new X);''', 255)
+    compare_source('only direct strlen omits its frame during string conversion', br'''<?php
+        class X {function __toString(){debug_print_backtrace();return "a\0Z";}}
+        $x=new X; $length='strlen';
+        var_dump(strlen($x),$length($x),strtoupper($x),bin2hex($x));
+        try {str_increment(false);} catch(ValueError $e){echo $e->getTraceAsString();}''')
     compare_source('implicit Stringable and weak argument conversion', b'''<?php
         class X {function __toString(){return 123;}}
         function f(string $s, Stringable $x){var_dump($s,$x instanceof Stringable);}

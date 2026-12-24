@@ -23,9 +23,24 @@ priv fn advance_string(bytes: Vec<u8>) -> Value {
     .Binary(move longer)
 }
 
+priv fn unary_string(name: str) -> bool {
+    match name {
+        "strlen" | "bin2hex" | "str_increment" | "str_decrement" | "strtolower" | "strtoupper" | "ord" => true,
+        _ => false,
+    }
+}
+
 priv fn string_builtin(name: str, bytes: Vec<u8>, mut out: Output) -> Value {
     if name == "strlen" { return .Int(bytes.len().to_i64()) }
     if name == "bin2hex" { return .Binary(std.bytes.of_str(std.enc.hex_str(bytes))) }
+    if name == "strtolower" || name == "strtoupper" {
+        let result = bytes.clone()
+        for byte in mut result {
+            if name == "strtolower" && byte >= 'A' && byte <= 'Z' { byte += 32 }
+            if name == "strtoupper" && byte >= 'a' && byte <= 'z' { byte -= 32 }
+        }
+        return .Binary(move result)
+    }
     let label = "ValueError: $name(): Argument #1 ($$string)"
     if bytes.is_empty() { out.fatal = "$label must not be empty"; return .Null }
     for b in bytes {
