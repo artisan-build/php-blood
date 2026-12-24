@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+jump/jump13
 generators/finally/yield_yield
 generators/yield_from_multi_tree
 generators/yield_from_multi_tree_single_nodes
@@ -188,6 +189,7 @@ array_literal_next_element_error
 array_merge_recursive_next_key_overflow
 generators/yield_precedence type_coercion/type_casts/cast_to_void_destructor
 type_declarations/scalar_strict_declaration_placement_004 type_declarations/scalar_strict_declaration_placement_005
+group_use/ns_trailing_comma_01 group_use/ns_trailing_comma_02
 jump/jump01 jump/jump02 jump/jump03 jump/jump04 jump/jump05 jump/jump11
 jump/jump14 jump/jump15 jump/jump16 jump/jump17 try/try_finally_018 try/try_finally_019
 ArrayAccess/bug30346 ArrayAccess/bug33710 ArrayAccess/bug39297 ArrayAccess/bug64417 ArrayAccess/bug68896
