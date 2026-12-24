@@ -52,13 +52,14 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
         let .Binary(b) = convert(mut h, args[1], "string", mut out) else { assert false; return .Null }
         b.clone()
     } else if assertions { h.assertion_setting.initial.clone() } else if limit { h.limit_setting.initial.clone() } else { h.ignore_setting.initial.clone() }
-    let value = ini_decimal(bytes)
+    let value = if assertions { ini_quantity(bytes, name, mut out) } else { ini_decimal(bytes) }
     if assertions {
-        let previous = ini_decimal(old)
+        let previous = h.assertions
         if value != previous && (value < 0 || previous < 0) {
             diagnose(mut out, "Warning: zend.assertions may be completely enabled or disabled only in php.ini")
             return .Bool(false)
         }
+        h.assertions = value
         h.assertion_setting.current = move bytes
     } else if limit {
         if value < 0 || value > 1000000 { return .Bool(false) }

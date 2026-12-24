@@ -22,7 +22,7 @@ def fixture_controls():
     for extra in [b'--FILE--\n', b'--FILEEOF--\n', marker * 2, marker + b'bad\n', b'--FILE_EXTERNAL--\nx.php\n']:
         if parse_fixture(title + extra + eof) is not None:
             raise SystemExit('Accepted conflicting PHPT sections')
-    for invalid in [b'0', b'08191', b'8191;foo', b'65535', b'8191\nerror_reporting=4095', b'E_ALL', b'8191\x00']:
+    for invalid in [b'0', b'08191', b'8191;foo', b'65535', b'8191\nerror_reporting=4095', b'E_ALL ^ E_ERROR', b'E_ALL;foo', b'8191\x00']:
         if parse_fixture(title + b'--INI--\nerror_reporting=' + invalid + b'\n' + body) is not None:
             raise SystemExit(f'Accepted unsafe or unsupported reporting mask: {invalid!r}')
     for invalid in [b'ignore_args=2', b'ignore_args=on;foo', b'ignore_args=0\nzend.exception_ignore_args=1',

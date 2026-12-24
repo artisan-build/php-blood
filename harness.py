@@ -92,7 +92,8 @@ def parse_fixture(data):
                 if name == b'zend.assertions' and value in (b'0', b'-1'):
                     options[name] = int(value)
                 elif name == b'error_reporting':
-                    # Only reconstruct a decimal mask with every fatal category enabled.
+                    # PHP 8.5 excludes E_STRICT from E_ALL. Never evaluate fixture expressions.
+                    value = {b'E_ALL': b'30719', b'E_ALL ^ E_WARNING': b'30717'}.get(value, value)
                     if not re.fullmatch(rb'-1|[1-9][0-9]{0,4}', value):
                         return None
                     reporting = int(value)

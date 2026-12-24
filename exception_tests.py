@@ -7,6 +7,14 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('INI quantities preserve raw values and use the last multiplier', b'''<?php
+        foreach (['0b11K','-0o11','0x2m','09','1MB','2.5m','9223372036854775808','-9223372036854775808'] as $q) {
+            var_dump(ini_parse_quantity($q));
+        }
+        $i=0;
+        foreach (['off','0x10','-1'] as $q) {
+            var_dump(ini_set('zend.assertions',$q),ini_get('zend.assertions'),assert(++$i),$i);
+        }''')
     diagnostics('disabled direct assertions skip argument side effects, callbacks do not', b'''<?php
         $i=0; $name='assert'; $callback=assert(...);
         var_dump(ini_set('zend.assertions',0));
