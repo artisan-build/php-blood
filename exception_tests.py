@@ -7,6 +7,17 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    compare_source('local eval shares references but has its own lexical names', b'''<?php
+        class C { function f(&$n){
+            $trace=eval('$n++; var_dump(__CLASS__,self::class,__METHOD__); return debug_backtrace(2);');
+            var_dump(__METHOD__,$trace);
+        }}
+        $n=4;(new C)->f($n);var_dump($n);''')
+    for kind in ('ParseError', 'CompileError', 'Child'):
+        diagnostics('uncaught compiler diagnostic '+kind, br'''<?php
+            class Child extends ParseError {}
+            register_shutdown_function(function(){var_dump(error_get_last());});
+            throw new '''+kind.encode()+br'''("a\0b");''', 255)
     compare_source('handlers report native calls and restore eval origins', b'''<?php
         set_error_handler(function($level,$message,$file,$line){
             var_dump($file,$line,debug_backtrace(),debug_backtrace(2,1));

@@ -614,18 +614,19 @@ priv fn run(lines: Vec<str>) -> Output {
 }
 
 priv fn report_uncaught(mut h: Heap, code: Vec<Instruction>, mut result: Output) {
+    let level: i64 = if result.fatal == "ParseError" { 4 } else if result.fatal == "CompileError" { 64 } else { 1 }
     let description = if result.uncaught.is_empty() { "Uncaught ${result.fatal} in ${h.filename}:${result.line}\nStack trace:\n${numbered_trace(mut h, code, 0)}" } else { result.uncaught.clone() }
     let text = std.bytes.Bytes.new()
-    text.push_str(description)
+    if level == 1 { text.push_str(description) }
     text.push_bytes(result.uncaught_detail)
-    text.push_str("\n  thrown")
+    if level == 1 { text.push_str("\n  thrown") }
     result.uncaught_detail = []
     let detail = text.into_vec()
     result.uncaught_file = result.file.clone()
-    if (result.reporting & 1) != 0 {
-        display_error(mut result, "Fatal error: ", detail, result.line)
+    if (result.reporting & level) != 0 {
+        display_error(mut result, if level == 4 { "Parse error: " } else { "Fatal error: " }, detail, result.line)
     }
-    result.last = .Some(Notice { level: 1, text: move detail, line: result.line })
+    result.last = .Some(Notice { level, text: move detail, line: result.line })
     result.uncaught = ""
     result.file = h.filename.clone()
 }
