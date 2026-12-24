@@ -14,10 +14,6 @@ priv fn inspect_value(mut h: Heap, code: Vec<Instruction>, v: Value, verbose: bo
             let view = weak_map_view(mut h, id)
             retain(mut h, .Array(view))
             h.tables[id].debug_view = view
-        } else if h.tables[id].instant is .Some(instant) {
-            let view = instant_view(mut h, instant, mut out)
-            retain(mut h, .Array(view))
-            h.tables[id].debug_view = view
         } else if h.tables[id].generator != 0 {
             let target = h.generators[h.tables[id].generator-1].target
             let view = allocate(mut h)
@@ -188,6 +184,7 @@ priv fn display_object(h: Heap, id: u64, properties: u64, indent: str, mut seen:
         let count: u64 = if obj.weak_target is .Some(_) { 1 } else { 0 }
         if dormant(obj) || obj.reflected_object != 0 && obj.proxy { out.push_str(if obj.proxy { "lazy proxy " } else { "lazy ghost " }) }
         count += visible_field_count(h, view)
+        if t.instant is .Some(_) { count += extra_instant_fields(h, t).len() }
         out.push_str("object($label)#${obj.handle} ($count) {\n")
     } else { out.push_str("$indent(\n") }
     if obj.weak_target is .Some(target) {
@@ -224,11 +221,25 @@ priv fn display_object(h: Heap, id: u64, properties: u64, indent: str, mut seen:
         if verbose {
             out.push_str("]=>\n$pad")
             if undefined { out.push_str("uninitialized(${t.fields[i].hint})\n"); continue }
-            dump_cell(h, c, pad, mut seen, mut out)
+            if instant_value(t, i) is .Some(projected) { dump(h, projected, pad, mut seen, mut out) }
+            else { dump_cell(h, c, pad, mut seen, mut out) }
         } else {
             out.push_str("] => ")
-            print_value(h, v, "$pad    ", mut seen, mut out)
+            if instant_value(t, i) is .Some(projected) { print_value(h, projected, "$pad    ", mut seen, mut out) }
+            else { print_value(h, v, "$pad    ", mut seen, mut out) }
             out.push_str("\n")
+        }
+    }
+    if t.instant is .Some(_) {
+        for field in extra_instant_fields(h, t) {
+            if verbose {
+                out.push_str("$pad[\"${field.name}\"]=>\n$pad")
+                dump(h, field.value, pad, mut seen, mut out)
+            } else {
+                out.push_str("$pad[${field.name}] => ")
+                print_value(h, field.value, "$pad    ", mut seen, mut out)
+                out.push_byte(10)
+            }
         }
     }
     out.push_str(if verbose { "$indent}\n" } else { "$indent)\n" })

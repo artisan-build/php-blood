@@ -63,9 +63,17 @@ priv fn export_value(h: Heap, v: Value, view: u64, indent: str, mut seen: Vec<u6
         } else if e.key is .Int(n) { text.push_i64(n) }
         else if e.key is .Binary(bytes) { export_string(bytes, mut text) }
         text.push_str(" => ")
-        export_value(h, h.cells[e.cell].value, 0, pad, mut seen, mut text, mut out)
+        if instant_value(t, i) is .Some(projected) { export_value(h, projected, 0, pad, mut seen, mut text, mut out) }
+        else { export_value(h, h.cells[e.cell].value, 0, pad, mut seen, mut text, mut out) }
         if out.unsupported { return }
         text.push_str(",\n")
+    }
+    if t.instant is .Some(_) {
+        for field in extra_instant_fields(h, t) {
+            text.push_str("$pad '${field.name}' => ")
+            export_value(h, field.value, 0, pad, mut seen, mut text, mut out)
+            text.push_str(",\n")
+        }
     }
     let _ = seen.pop() ?? std.u64.MAX
     text.push_str("$indent)")

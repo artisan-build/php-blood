@@ -136,9 +136,20 @@ priv fn json_more(h: Heap, mut state: JsonWriter, mut out: Output) {
         if cursor.custom || i >= t.entries.len() {
             let _ = state.path.pop() ?? cursor
             if cursor.custom { continue }
+            let first = cursor.first
+            if t.instant is .Some(_) {
+                for field in extra_instant_fields(h, t) {
+                    if !first { state.text.push_byte(',') }
+                    first = false
+                    if pretty { state.text.push_byte(10); state.text.push_str(std.text.repeat("    ", state.level)) }
+                    json_string(mut state, std.bytes.of_str(field.name), true)
+                    state.text.push_str(if pretty { ": " } else { ":" })
+                    json_item(h, field.value, false, mut state, mut out)
+                }
+            }
             if state.level.to_i64() > state.depth { state.error = 1 }
             state.level -= 1
-            if pretty && !cursor.first { state.text.push_byte(10); state.text.push_str(std.text.repeat("    ", state.level)) }
+            if pretty && !first { state.text.push_byte(10); state.text.push_str(std.text.repeat("    ", state.level)) }
             state.text.push_byte(if cursor.list { ']' } else { '}' })
             continue
         }
@@ -160,7 +171,8 @@ priv fn json_more(h: Heap, mut state: JsonWriter, mut out: Output) {
         if state.error != 0 && state.error != 7 && !partial { return }
         if getter { state.hook = .Some(cursor.table); return }
         if missing { state.text.push_str("null"); continue }
-        json_item(h, h.cells[e.cell].value, false, mut state, mut out)
+        if instant_value(t, i) is .Some(projected) { json_item(h, projected, false, mut state, mut out) }
+        else { json_item(h, h.cells[e.cell].value, false, mut state, mut out) }
     }
 }
 
