@@ -172,6 +172,7 @@ priv fn lexical_magic(p: Parser, token: str) -> str {
 }
 
 priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
+    let first_line = row(p)
     let text = ""
     let term = ""
     loop {
@@ -261,6 +262,7 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
         let more = match peek(p) { "+" | "-" | "*" | "/" | "%" | "|" | "&" | "^" | "<<" | ">>" => true, _ => false }
         if (more || !term.is_empty()) && item.starts_with("[") { fail std.Malformed { at: row(p) } }
         if more && term.is_empty() { term.push("#;") }
+        if !term.is_empty() && at != first_line && item.contains("::") { term.push("@$at:") }
         term.push(item)
         if more {
             let op = take_token(mut p)?
@@ -344,7 +346,16 @@ priv fn default_dimensions(mut h: Heap, code: Vec<Instruction>, owner: str, text
 // Resolve each product before adding it to the running sum. Keep operands
 // lazy: a failing division must not resolve a later undefined constant.
 priv fn initializer_math(mut h: Heap, code: Vec<Instruction>, owner: str, mut tokens: DefaultTokens, minimum: u64, mut active: Vec<str>, mut out: Output) -> Value {
-    let value = class_default(mut h, code, owner, tokens.items[tokens.cursor], mut active, mut out)
+    let site = out.line
+    let item = tokens.items[tokens.cursor]
+    let start: u64 = 0
+    if item.starts_with("@") {
+        while start < item.len() && item.byte(start) != ':' { start += 1 }
+        out.line = std.num.parse_u64(item[1..start]) ?? site
+        start += 1
+    }
+    let value = class_default(mut h, code, owner, item[start..].clone(), mut active, mut out)
+    if out.fatal.is_empty() { out.line = site }
     tokens.cursor += 1
     while tokens.cursor < tokens.items.len() && out.fatal.is_empty() && !out.unsupported {
         let op = tokens.items[tokens.cursor].clone()
