@@ -210,7 +210,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
                 }
                 return
             }
-            magic = !b.magic.is_empty()
+            magic = b.magic is .Some(_)
             opaque_magic = b.opaque_magic
             if scope_builtin(b.builtin) { internal = b.builtin.clone() }
             if !b.builtin.is_empty() && class_kind(code, b.scope) == "enum" { internal = b.builtin.clone() }
@@ -219,7 +219,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
             b.target
         } else if w[3] == "invoke" {
             let b = resolve_method(h, code, receiver, w[4], mut out)
-            magic = !b.magic.is_empty()
+            magic = b.magic is .Some(_)
             if !b.builtin.is_empty() && class_kind(code, b.scope) == "enum" { internal = b.builtin.clone() }
             b.target
         } else { lookup_method(h, code, receiver, w[4], w[3], mut out) }
@@ -1289,7 +1289,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         else if op == "static_local" { static_local(mut h, code, pc, ins.words, mut out) }
         else if op == "prepare_callback" {
             let input = read_value(h, ins.words[1], mut out)
-            warn_relative_callback(h, code, input, mut out)
+            if ins.words.len() == 2 { warn_relative_callback(h, code, input, mut out) }
             let name = missing_callback_owner(h, code, input)
             if !name.is_empty() {
                 let call = AutoloadCall { op: "prepare_callback", dst: "", name: move name, argument: "", inputs: [], roots: h.loaders.clone(), cursor: 0 }
@@ -1298,7 +1298,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         else if op == "verify_callback" {
             let input = read_value(h, ins.words[2], mut out)
-            if !callable_value(h, code, input) {
+            if ins.words[1].is_empty() {
+                let _ = invocation(h, code, input, "", mut out)
+            } else if !callable_value(h, code, input) {
                 out.fatal = "TypeError: ${ins.words[1]}(): Argument #1 ($$callback) must be a valid callback, ${loader_reason(h, code, input)}"
             }
         }

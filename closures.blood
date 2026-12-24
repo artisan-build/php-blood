@@ -3,12 +3,12 @@ namespace php_blood
 // The binding describes dispatch. Object entries own the receiver and captures
 // so closures participate in the same lifetime checks as arrays and objects.
 priv struct Binding {
-    target: u64, receiver: Value, scope: str, called: str, builtin: str, magic: str,
+    target: u64, receiver: Value, scope: str, called: str, builtin: str, magic: Option<str>,
     literal: bool, unbound: bool, uses_this: bool, opaque_magic: bool, refs: Vec<bool>
 }
 
 priv fn binding(target: u64) -> Binding {
-    Binding { target, receiver: .Null, scope: "", called: "", builtin: "", magic: "", literal: false, unbound: false, uses_this: false, opaque_magic: false, refs: [] }
+    Binding { target, receiver: .Null, scope: "", called: "", builtin: "", magic: .None, literal: false, unbound: false, uses_this: false, opaque_magic: false, refs: [] }
 }
 
 priv fn closure_object(mut h: Heap, move b: Binding) -> Value {
@@ -137,7 +137,7 @@ priv fn dynamic_method(h: Heap, code: Vec<Instruction>, receiver: Value, method:
         let b = binding(implementation(code, owner, "__call"))
         if b.target == code.len() { out.fatal = "Error: Call to undefined method $owner::$method()" }
         else {
-            b.magic = method.clone()
+            b.magic = .Some(method.clone())
             b.receiver = receiver.clone()
             b.scope = code[b.target].words[1].split("::")[0].clone()
             b.called = owner.clone()
@@ -178,7 +178,7 @@ priv fn resolve_method(h: Heap, code: Vec<Instruction>, receiver: Value, method:
         if b.target == code.len() && parts.len() == 2 && hook == "__call" {
             b.target = implementation(code, owner, "__callStatic")
         }
-        b.magic = parts[parts.len()-1].clone()
+        b.magic = .Some(parts[parts.len()-1].clone())
         if b.target < code.len() { out.fatal = "" }
     }
     if b.target < code.len() {
@@ -276,7 +276,44 @@ priv fn invocation(h: Heap, code: Vec<Instruction>, input: Value, name: str, mut
     if name == "__invoke" && input is .Object(id) && !(h.tables[id].closure is .Some(_)) {
         return resolve_method(h, code, input, name, mut out)
     }
+    // A variable call takes class names literally. Unlike call_user_func,
+    // it cannot borrow the caller's $this for a non-static target.
+    if name.is_empty() {
+        if input is .Binary(_) && binary_text(input).contains("::") {
+            let parts = binary_text(input).split("::")
+            if parts.len() == 2 { return variable_static(h, code, parts[0], parts[1], mut out) }
+        } else if input is .Array(id) {
+            let x = position(h.tables[id], .Int(0))
+            let y = position(h.tables[id], .Int(1))
+            if live_count(h.tables[id]) != 2 { out.fatal = "Error: Array callback must have exactly two elements" }
+            else if x == h.tables[id].entries.len() || y == h.tables[id].entries.len() { out.fatal = "Error: Array callback has to contain indices 0 and 1" }
+            else {
+                let receiver = detail(h, id, x)
+                let member = detail(h, id, y)
+                if !(receiver is .Binary(_)) && !(receiver is .Object(_)) { out.fatal = "Error: First array member is not a valid class name or object" }
+                else if !(member is .Binary(_)) { out.fatal = "Error: Second array member is not a valid method" }
+                else if receiver is .Binary(_) { return variable_static(h, code, binary_text(receiver), binary_text(member), mut out) }
+                else if binary_text(member).contains("::") { return dynamic_method(h, code, receiver, binary_text(member), mut out) }
+            }
+            if !out.fatal.is_empty() { return binding(code.len()) }
+        }
+    }
     resolve_callable(h, code, input, mut out)
+}
+
+priv fn variable_static(h: Heap, code: Vec<Instruction>, raw: str, member: str, mut out: Output) -> Binding {
+    let owner = reflected_name(h, code, raw)
+    if owner.is_empty() {
+        out.fatal = "Error: Class \"$raw\" not found"
+        return binding(code.len())
+    }
+    let b = qualified_callback(h, code, "$owner::$member", mut out)
+    if b.receiver is .Object(_) {
+        let label = if b.magic is .Some(_) { "$owner::$member" } else { code[b.target].words[1].clone() }
+        out.fatal = "Error: Non-static method $label() cannot be called statically"
+        return binding(code.len())
+    }
+    b
 }
 
 priv fn scope_builtin(name: str) -> bool {
@@ -493,7 +530,7 @@ priv fn first_class(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
         }
         dynamic_method(h, code, v, binary_text(method), mut out)
     } else { resolve_method(h, code, v, w[1], mut out) }
-    b.opaque_magic = w[1] == "Closure::fromCallable" && !b.magic.is_empty()
+    b.opaque_magic = w[1] == "Closure::fromCallable" && b.magic is .Some(_)
     if w[1] == "Closure::fromCallable" && out.fatal.starts_with("Error: Non-static method ") {
         out.fatal = out.fatal.replace("Error: Non-static method ", "TypeError: Failed to create closure from callable: non-static method ")
     }
@@ -891,13 +928,13 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         out.fatal = "Error: ${header[1]}(): Argument #1$label could not be passed by reference"
         return pc+1
     }
-    if !b.magic.is_empty() {
+    if b.magic is .Some(name) {
         if array_forwarder(w[1]) {
             let arguments = read_value(h, w[4][3..].clone(), mut out)
-            return hook_frame(mut h, code, pc, b.target, b.receiver, b.called, .Store, [.Binary(std.bytes.of_str(b.magic)), move arguments], mut out)
+            return hook_frame(mut h, code, pc, b.target, b.receiver, b.called, .Store, [.Binary(std.bytes.of_str(name)), move arguments], mut out)
         }
         let list = magic_arguments(mut h, w, offset, mut out)
-        let args: Vec<Value> = [.Binary(std.bytes.of_str(b.magic)), move list]
+        let args: Vec<Value> = [.Binary(std.bytes.of_str(name)), move list]
         return hook_frame(mut h, code, pc, b.target, b.receiver, b.called, .Store, move args, mut out)
     }
     if !h.strict {

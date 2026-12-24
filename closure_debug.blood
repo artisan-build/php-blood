@@ -2,7 +2,7 @@ namespace php_blood
 
 priv fn closure_name(code: Vec<Instruction>, b: Binding) -> str {
     if !b.builtin.is_empty() { return b.builtin.clone() }
-    if !b.magic.is_empty() { return "${b.scope}::${b.magic}" }
+    if b.magic is .Some(name) { return "${b.scope}::$name" }
     code[b.target].words[1].clone()
 }
 
@@ -34,7 +34,7 @@ priv fn captured_variables(mut h: Heap, id: u64, b: Binding, vars: u64, reflect:
 
 // An unevaluated dynamic initializer appears as null. Never run the body here.
 priv fn static_variables(mut h: Heap, code: Vec<Instruction>, id: u64, b: Binding, vars: u64, mut out: Output) {
-    if !b.builtin.is_empty() || !b.magic.is_empty() { return }
+    if !b.builtin.is_empty() || b.magic is .Some(_) { return }
     let pc = b.target+1
     while pc < code[b.target].target {
         let w = code[pc].words
@@ -111,7 +111,7 @@ priv fn closure_view(mut h: Heap, code: Vec<Instruction>, id: u64, b: Binding, m
             if !b.builtin.ends_with("::cases") { debug_param(mut h, params, "$$value", true) }
         } else if !reflector_kind(b.scope) { debug_param(mut h, params, "$$string", true) }
     }
-    else if !b.magic.is_empty() {
+    else if b.magic is .Some(_) {
         if !b.opaque_magic { debug_param(mut h, params, "$$arguments", false) }
     }
     else {
