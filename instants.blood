@@ -194,6 +194,11 @@ priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) ->
     let zone = inherits(h.tables[id], "DateTimeZone")
     if !zone && !inherits(h.tables[id], "DateTimeInterface") { return [] }
     if h.tables[id].lineage.len() > 1 && implementation(code, h.tables[id].lineage[0], name) < code.len() { return [] }
+    if !zone && h.tables[id].instant is .None && !std.text.eq_ignore_ascii_case(name, "__construct") && !std.text.eq_ignore_ascii_case(name, "__unserialize") { return [] }
+    instant_method_header(name, zone)
+}
+
+priv fn instant_method_header(name: str, zone: bool) -> Vec<str> {
     if zone {
         return match std.text.ascii_lower_str(name) {
             "__construct" => ["method", "__construct", "public", "", "$$timezone", "", "string"],
@@ -208,7 +213,6 @@ priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) ->
     }
     if std.text.eq_ignore_ascii_case(name, "__construct") { return ["method", "__construct", "public", "", "$$datetime", "", "string", "$$timezone", "", "?DateTimeZone"] }
     if std.text.eq_ignore_ascii_case(name, "__unserialize") { return ["method", "__unserialize", "public", "void", "$$data", "", "array"] }
-    if h.tables[id].instant is .None { return [] }
     match std.text.ascii_lower_str(name) {
         "format" => ["method", "format", "public", "string", "$$format", "", "string"],
         "settimestamp" => ["method", "setTimestamp", "public", "static", "$$timestamp", "", "int"],
