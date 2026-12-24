@@ -69,10 +69,7 @@ priv fn capture(mut h: Heap, ins: Instruction, mut out: Output) -> Value {
 // shares a cell across invocations and with the defining scope.
 priv fn install_binding(mut h: Heap, b: Binding, source: Value, header: Vec<str>, mut out: Output) {
     let index = h.frames.len()-1
-    h.frames[index].scope = b.scope.clone()
-    h.frames[index].called = b.called.clone()
     if b.receiver is .Object(obj) {
-        h.vars[receiver_slot()] = create(mut h, b.receiver.clone())
         if header[0] == "hook" && h.frames[index].resume is .Store {
             let slot = field_index(h, obj, header[1].split("::")[1][1..], mut out)
             h.frames[index].resume = .Accessor(slot)
@@ -820,7 +817,7 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     }
     out.line = code[b.target].line
     let depth = h.frames.len()
-    enter_frame(mut h, code, pc, call, b.target, b.scope, b.called, mut out)
+    enter_frame(mut h, code, pc, call, b.target, b.scope, b.called, b.receiver, mut out)
     // A parameter error still needs the bound receiver in its trace. Only
     // errors raised before frame creation leave us in the caller's scope.
     if h.frames.len() == depth { return pc+1 }

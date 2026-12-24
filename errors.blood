@@ -73,14 +73,18 @@ priv fn callback_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, cell: u64, 
     }
     let header = code[target].words
     let count = fixed_parameters(header)
-    let locals = slots()
     let saved = out.line
+    let frame = Frame { vars: std.mem.take(mut h.vars), caller: pc, target, scope: b.scope.clone(), called: b.called.clone(),
+        resume: move resume, argc: args.len(), line: saved, pending_base: h.pending.len() }
+    h.frames.push(move frame)
+    h.vars = slots()
+    if b.receiver is .Object(_) { h.vars[receiver_slot()] = create(mut h, b.receiver.clone()) }
     out.line = code[target].line
     for i in 0..count {
         if i < args.len() {
             let c = create(mut h, args[i].clone())
             check_parameter(mut h, code, target, b.scope, b.called, i, c, false, 0, mut out)
-            locals[i] = c
+            h.vars[i] = c
             continue
         }
         let default = header[5+3*i]
@@ -94,7 +98,7 @@ priv fn callback_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, cell: u64, 
         if default == "#new" { continue }
         let active: Vec<str> = []
         let value = class_default(mut h, code, b.scope, default, mut active, mut out)
-        locals[i] = create(mut h, move value)
+        h.vars[i] = create(mut h, move value)
     }
     // Engine callbacks have no PHP argument operands to read back later.
     if count < args.len() || variadic(header) {
@@ -104,13 +108,9 @@ priv fn callback_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, cell: u64, 
             if variadic(header) { check_parameter(mut h, code, target, b.scope, b.called, i, argument, false, 0, mut out) }
             append_dense(mut h, extra, argument)
         }
-        locals[callback_extras_slot()] = create(mut h, .Array(extra))
-        if variadic(header) { locals[count] = create(mut h, .Array(extra)) }
+        h.vars[callback_extras_slot()] = create(mut h, .Array(extra))
+        if variadic(header) { h.vars[count] = create(mut h, .Array(extra)) }
     }
-    let frame = Frame { vars: std.mem.take(mut h.vars), caller: pc, target, scope: "", called: "",
-        resume: move resume, argc: args.len(), line: saved, pending_base: h.pending.len() }
-    h.frames.push(move frame)
-    h.vars = move locals
     install_binding(mut h, b, source, code[target].words, mut out)
     if !out.fatal.is_empty() { engine_error(mut h, code, mut out) }
     out.line = saved

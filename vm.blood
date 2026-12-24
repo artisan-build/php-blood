@@ -373,10 +373,7 @@ priv fn check_parameter(mut h: Heap, code: Vec<Instruction>, target: u64, scope:
         out.fatal = missing_scope(h, scope, kind, v)
         if !out.fatal.is_empty() { return }
     }
-    let coerced = if type_members(kind).contains("callable") && callable_value(h, code, v) {
-        warn_relative_callback(h, code, v, mut out)
-        v.clone()
-    } else { declared_value(mut h, v, kind, strict, mut out) }
+    let coerced = signature_value(mut h, code, v, kind, strict, mut out)
     if coerced == Value.Undefined || (coerced != v && !h.cells[c].sources.is_empty()) {
         let end = code[target].target
         if end > target+1 {
@@ -396,7 +393,17 @@ priv fn check_parameter(mut h: Heap, code: Vec<Instruction>, target: u64, scope:
     assign(mut h, c, move coerced)
 }
 
-priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Instruction, target: u64, bound_scope: str, bound_class: str, mut out: Output) {
+priv fn signature_value(mut h: Heap, code: Vec<Instruction>, v: Value, kind: str, strict: bool, mut out: Output) -> Value {
+    let members = type_members(kind)
+    if members.contains("callable") {
+        for arm in members { if exact_type(h, v, arm) { return v.clone() } }
+        warn_relative_callback(h, code, v, mut out)
+        if callable_value(h, code, v) { return v.clone() }
+    }
+    declared_value(mut h, v, kind, strict, mut out)
+}
+
+priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Instruction, target: u64, bound_scope: str, bound_class: str, bound_receiver: Value, mut out: Output) {
     warn_call(mut h, code, caller, target, code[caller].line, mut out)
     if h.raised != 0 || !out.fatal.is_empty() { return }
     let header = code[target].words
@@ -427,6 +434,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
         if header[0] == "method" || header[0] == "hook" { locals[receiver_slot()] = create(mut h, move receiver) }
         scope = header[1].split("::")[0].clone()
     }
+    if bound_receiver is .Object(_) { locals[receiver_slot()] = create(mut h, bound_receiver.clone()) }
     let params = (header.len()-4)/3
     let fixed = call.words.len()-offset
     let argc = fixed
@@ -443,6 +451,15 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
     let total = if rest && supplied > params { supplied } else { params }
     let packed = if rest { allocate(mut h) } else { 0 }
     if rest { locals[params-1] = create(mut h, .Array(packed)) }
+    // A callable parameter sees the callee's visibility, late static class and $this.
+    let depth = h.frames.len()
+    let resume = if call.words[0] == "parent_hook" { h.frames[depth-1].resume.clone() }
+    else if call.words[0] == "construct" && call.words[1] == "__clone" && h.cells[locals[receiver_slot()]].value is .Object(id) {
+        Resume.Cloning(id)
+    } else { Resume.Store }
+    h.frames.push(Frame { vars: std.mem.take(mut h.vars), caller, target, scope: scope.clone(), called: called.clone(),
+        resume: move resume, argc, line: call.line, pending_base: h.pending.len() })
+    h.vars = move locals
     for i in 0..total {
         let pos = parameter_index(header, i)
         let tail = header[pos+1] == "..."
@@ -467,7 +484,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
             let value = class_default(mut h, code, scope, header[5+3*i], mut active, mut out)
             create(mut h, move value)
         } else {
-            let cell = if i >= fixed { h.tables[spread].entries[i-fixed].cell } else { h.vars[variable(call.words[i+offset])] }
+            let cell = if i >= fixed { h.tables[spread].entries[i-fixed].cell } else { h.frames[depth].vars[variable(call.words[i+offset])] }
             // Internal invocation wrappers retain the original arguments for their trace.
             if wrapped && !tail && ((reflected && spread == 0) || !reference_parameter(header, i)) {
                 let value = h.cells[cell].value.clone()
@@ -475,12 +492,12 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
             } else {
                 if !tail {
                     if i >= fixed { h.tables[spread].entries[i-fixed].cell = 0 }
-                    else { h.vars[variable(call.words[i+offset])] = 0 }
+                    else { h.frames[depth].vars[variable(call.words[i+offset])] = 0 }
                 }
                 cell
             }
         }
-        if !tail { locals[i] = c }
+        if !tail { h.vars[i] = c }
         check_parameter(mut h, code, target, scope, called, i, c, strict, if mapping { 0 } else { call.line }, mut out)
         if tail {
             // func_get_args still reads the captured arguments, not the packed array.
@@ -497,14 +514,6 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
             } else { append_dense(mut h, packed, item) }
         }
     }
-    let resume = if call.words[0] == "parent_hook" { h.frames[h.frames.len()-1].resume.clone() }
-    else if call.words[0] == "construct" && call.words[1] == "__clone" && h.cells[locals[receiver_slot()]].value is .Object(id) {
-        Resume.Cloning(id)
-    } else { Resume.Store }
-    let frame = Frame { vars: std.mem.take(mut h.vars), caller, target, scope: move scope, called: move called,
-        resume: move resume, argc, line: call.line, pending_base: h.pending.len() }
-    h.frames.push(move frame)
-    h.vars = move locals
 }
 
 priv fn returned_cell(mut h: Heap, code: Vec<Instruction>, src: str, pending: bool, mut out: Output) -> u64 {
@@ -538,8 +547,7 @@ priv fn returned_cell(mut h: Heap, code: Vec<Instruction>, src: str, pending: bo
             if !out.fatal.is_empty() { release(mut h, cell); return 0 }
         }
         let result_value = if hint == "void" && src.is_empty() { Value.Null }
-            else if type_members(kind).contains("callable") && callable_value(h, code, value) { value.clone() }
-            else { declared_value(mut h, value, kind, strict, mut out) }
+            else { signature_value(mut h, code, value, kind, strict, mut out) }
         let constrained = cell != 0 && !h.cells[cell].sources.is_empty() && result_value != value
         if constrained || result_value == Value.Undefined || (src.is_empty() && !hint.is_empty() && hint != "void") {
             let got = if src.is_empty() { "none" } else { given_type(h, value) }
@@ -1614,7 +1622,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 if conversion != pc { next = conversion }
                 else {
                     out.line = code[target].line
-                    enter_frame(mut h, code, pc, ins, target, "", "", mut out)
+                    enter_frame(mut h, code, pc, ins, target, "", "", .Null, mut out)
                     next = target+1
                 }
             } else if !exception_call(mut h, code, pc, mut next, mut out) && op == "invoke" && out.fatal.starts_with("Error: Call to ") { next = missing_call(mut h, code, pc, mut out) }
