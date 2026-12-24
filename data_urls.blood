@@ -87,21 +87,106 @@ priv fn encode_url(text: Vec<u8>, raw: bool, mut out: Output) -> Vec<u8> {
     bytes
 }
 
-priv struct DataStream { id: i64, bytes: Vec<u8>, position: u64, eof: bool, closed: bool }
+priv struct DataStream {
+    id: i64, wrapped: bool, writable: bool, append: bool, bytes: Vec<u8>,
+    // PHP's outer stream counts bytes transferred. The memory buffer's
+    // cursor can move independently on truncate or an append-mode write.
+    position: u64, cursor: u64, eof: bool, closed: bool
+}
 
-priv fn stream_closed(h: Heap, id: i64) -> bool {
-    for stream in h.streams { if stream.id == id { return stream.closed } }
+priv fn resource_live(h: Heap, id: i64) -> bool {
+    for cell in h.cells { if cell.value == Value.Stream(id) { return true } }
     false
 }
 
+priv fn stream_closed(h: Heap, id: i64) -> bool {
+    for stream in h.streams {
+        if stream.id == id { return stream.closed }
+        if stream.wrapped && stream.id+1 == id { return stream.closed || !resource_live(h, stream.id) }
+    }
+    false
+}
+
+priv fn resource_kind(h: Heap, id: i64) -> str {
+    if id == 4 { return "stream-context" }
+    if stream_closed(h, id) { "Unknown" } else { "stream" }
+}
+
+priv fn resource_list(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
+    let all = args.is_empty() || args[0] == Value.Null
+    let filter = if all { "" } else { binary_text(args[0]) }
+    if !all && filter != "Unknown" {
+        filter = filter.split("\0")[0].clone()
+        let kinds: Vec<str> = ["stream", "stream-context", "persistent stream", "stream filter", "stream factory", "index pointer", "process", "userfilter.bucket", "userfilter.bucket brigade"]
+        if !kinds.contains(filter) {
+            out.fatal = "ValueError: get_resources(): Argument #1 ($$type) must be a valid resource type"
+            return .Null
+        }
+    }
+    // CLI streams are permanent. Opening a wrapper creates the default
+    // context, then the wrapper and its private memory stream in that order.
+    let live: Vec<bool> = [false, true, true, true, h.next_resource > 5]
+    for _ in 5..h.next_resource.to_u64() { live.push(false) }
+    for cell in h.cells { if cell.value is .Stream(id) { live[id.to_u64()] = true } }
+    for stream in h.streams {
+        let slot = stream.id.to_u64()
+        if stream.wrapped && live[slot] && !stream.closed { live[slot+1] = true }
+    }
+    let result = allocate(mut h)
+    for slot in 1..live.len() {
+        if !live[slot] { continue }
+        let id = slot.to_i64()
+        if !all && resource_kind(h, id) != filter { continue }
+        let c = create(mut h, .Stream(id))
+        insert(mut h, result, .Int(id), c)
+    }
+    .Array(result)
+}
+
 priv fn stream_builtin(op: str) -> bool {
+    if op == "fwrite" || op == "fputs" || op == "fflush" || op == "ftruncate" || op == "fgets" || op == "fgetc" { return true }
     op == "fread" || op == "ftell" || op == "feof" || op == "rewind" || op == "stream_get_contents" || op == "fseek" || op == "fclose"
 }
 
-priv fn read_stream(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
+priv fn resize_stream(mut h: Heap, index: u64, size: u64, mut out: Output) {
+    let old = h.streams[index].bytes.len()
+    if size > old {
+        if size-old > 1048576-h.stream_bytes { out.unsupported = true; return }
+        h.stream_bytes += size-old
+        for _ in old..size { h.streams[index].bytes.push(0) }
+    } else {
+        h.streams[index].bytes.truncate(size)
+        if h.streams[index].cursor > size { h.streams[index].cursor = size }
+    }
+}
+
+priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Stream(id) = args[0] else { assert false; return .Null }
     let index = for i in 0..h.streams.len() { if h.streams[i].id == id { break i } } else { h.streams.len() }
     if index == h.streams.len() { out.unsupported = true; return .Null }
+    if op == "fflush" { return .Bool(true) }
+    if op == "ftruncate" {
+        let .Int(size) = args[1] else { assert false; return .Null }
+        if size < 0 { out.fatal = "ValueError: ftruncate(): Argument #2 ($$size) must be greater than or equal to 0"; return .Null }
+        if !h.streams[index].writable { return .Bool(false) }
+        resize_stream(mut h, index, size.to_u64(), mut out)
+        return .Bool(true)
+    }
+    if op == "fwrite" || op == "fputs" {
+        let .Binary(data) = args[1] else { assert false; return .Null }
+        let count = data.len()
+        if args.len() > 2 && args[2] is .Int(n) && n < count.to_i64() { count = if n <= 0 { 0 } else { n.to_u64() } }
+        if count == 0 { return .Int(0) }
+        if !h.streams[index].writable { return .Bool(false) }
+        let size = h.streams[index].bytes.len()
+        let start = if h.streams[index].append { size } else { h.streams[index].cursor }
+        if start+count > size { resize_stream(mut h, index, start+count, mut out) }
+        if out.unsupported { return .Null }
+        for i in 0..count { h.streams[index].bytes[start+i] = data[i] }
+        h.streams[index].cursor = start+count
+        h.streams[index].position += count
+        return .Int(count.to_i64())
+    }
     if op == "fclose" {
         h.streams[index].closed = true
         h.streams[index].bytes = []
@@ -116,6 +201,7 @@ priv fn read_stream(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
         }
         if offset < -base || offset > std.i64.MAX-base { return .Int(-1) }
         h.streams[index].position = (base+offset).to_u64()
+        h.streams[index].cursor = (base+offset).to_u64()
         h.streams[index].eof = false
         return .Int(0)
     }
@@ -123,10 +209,17 @@ priv fn read_stream(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     if op == "feof" { return .Bool(h.streams[index].eof) }
     if op == "rewind" {
         h.streams[index].position = 0
+        h.streams[index].cursor = 0
         h.streams[index].eof = false
         return .Bool(true)
     }
     let limit = if args.len() > 1 && args[1] is .Int(n) { n } else { -1 }
+    if op == "fgetc" { limit = 1 }
+    if op == "fgets" && args.len() > 1 && args[1] != Value.Null {
+        if limit <= 0 { out.fatal = "ValueError: fgets(): Argument #2 ($$length) must be greater than 0"; return .Null }
+        if limit == 1 { return .Bool(false) }
+        limit -= 1
+    }
     if (op == "fread" && limit <= 0) || limit < -1 {
         let bound = if op == "fread" { "greater than 0" } else { "greater than or equal to -1" }
         out.fatal = "ValueError: $op(): Argument #2 ($$length) must be $bound"
@@ -134,16 +227,22 @@ priv fn read_stream(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     }
     if args.len() > 2 && args[2] is .Int(offset) && offset >= 0 {
         h.streams[index].position = offset.to_u64()
+        h.streams[index].cursor = offset.to_u64()
         h.streams[index].eof = false
     }
-    let start = h.streams[index].position
+    let start = h.streams[index].cursor
     let size = h.streams[index].bytes.len()
     let available = if start < size { size-start } else { 0 }
     // Reading exactly the remaining bytes does not observe the end yet.
     let short = limit < 0 || limit.to_u64() > available
     let count = if short { available } else { limit.to_u64() }
+    if op == "fgets" {
+        for i in 0..count { if h.streams[index].bytes[start+i] == 10 { count = i+1; short = false; break } }
+    }
     if short { h.streams[index].eof = true }
+    if count == 0 && (op == "fgets" || op == "fgetc") { return .Bool(false) }
     h.streams[index].position += count
+    h.streams[index].cursor += count
     let bytes: Vec<u8> = []
     for i in 0..count { bytes.push(h.streams[index].bytes[start+i]) }
     .Binary(move bytes)
@@ -163,21 +262,24 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     let comma = for i in 0..input.len() { if input[i] == ',' { break i } } else { input.len() }
     let prefix = std.text.from_utf8_slice(input[0..comma]) ?? ""
     let source = !h.source_bytes.is_empty() && binary_text(args[0]) == h.filename
-    if !source && !prefix.starts_with("data:") { out.unsupported = true; return .Null }
+    let memory = !source && comma == input.len() && (prefix == "php://memory" || prefix == "php://temp")
+    if !source && !memory && !prefix.starts_with("data:") { out.unsupported = true; return .Null }
     let context: u64 = if op == "fopen" { 3 } else { 2 }
-    if args.len() > context && args[context] != Value.Null {
+    if args.len() > context && args[context] != Value.Null && args[context] != Value.Stream(4) {
         out.fatal = "TypeError: $op(): supplied resource is not a valid Stream-Context resource"
         return .Null
     }
     if op == "fopen" {
         let mode = binary_text(args[1])
-        if mode != "r" && mode != "rb" && mode != "rt" { out.unsupported = true; return .Null }
+        let modes: Vec<str> = ["r", "rb", "rt", "r+", "rb+", "r+b", "w", "wb", "w+", "wb+", "w+b", "a", "a+", "ab", "a+b", "ab+"]
+        if !modes.contains(mode) || (!memory && mode != "r" && mode != "rb" && mode != "rt") { out.unsupported = true; return .Null }
     }
     let limit = if args.len() > 4 && args[4] is .Int(n) { n } else { std.i64.MAX }
     if limit < 0 {
         out.fatal = "ValueError: file_get_contents(): Argument #5 ($$length) must be greater than or equal to 0"
         return .Null
     }
+    if memory { return stream_result(mut h, op, args, [], limit, if prefix == "php://temp" { 2 } else { 1 }, mut out) }
     if source {
         let bytes = h.source_bytes.clone()
         return stream_result(mut h, op, args, bytes, limit, 1, mut out)
@@ -240,7 +342,9 @@ priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, bytes: Vec<u8>, li
     if op == "fopen" {
         h.stream_bytes += bytes.len()
         if h.stream_bytes > 1048576 { out.unsupported = true; return .Null }
-        h.streams.push(DataStream { id, bytes: bytes.clone(), position: 0, eof: false, closed: false })
+        let mode = binary_text(args[1])
+        let writable = !mode.starts_with("r") || mode.contains("+")
+        h.streams.push(DataStream { id, wrapped: resources == 2, writable, append: mode.starts_with("a"), bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
         return .Stream(id)
     }
     let offset = if args.len() > 3 && args[3] is .Int(n) { n } else { 0 }

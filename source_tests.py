@@ -121,6 +121,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+bug68887
 enum/cases-refcount enum/unserialize-refcount weakrefs/weakrefs_001
 float_prec_001
 get_defined_functions_basic
@@ -1760,6 +1761,7 @@ for ($i = 0; $i < 2; ++$i) {
             var_dump(parse_url($u),parse_url($u, PHP_URL_PORT));
         }''')
     for case in ['url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
+                 'general_functions/get_resource_type_basic', 'general_functions/intval_binary_prefix',
                  'strings/bug62462', 'strings/bin2hex_001',
                  'strings/strtr_basic', *(f'strings/strtr_variation{i}' for i in (1, 2, 3, 4, 8)),
                  *(f'strings/{op}_{suffix}' for op in ('strspn', 'strcspn')
@@ -1787,6 +1789,7 @@ for ($i = 0; $i < 2; ++$i) {
         strings/get_html_translation_table_basic7 strings/get_html_translation_table_basic8
         math/intdiv math/floorceil math/log math/fdiv math/fpow
         general_functions/get_extension_funcs_basic general_functions/get_defined_constants_basic
+        general_functions/boolval general_functions/floatval_basic
         general_functions/is_callable_abstract_method general_functions/is_callable_anon
         general_functions/settype_typed_property general_functions/gettype_settype_error
         general_functions/var_export_basic2 general_functions/var_export_basic4 general_functions/var_export_basic7
@@ -2130,6 +2133,15 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('defined variables separate plain values but keep reference groups', b'''<?php
         function f($x){$y=&$x;$z=4;$name='dynamic';$$name=2;$t=get_defined_vars();
             $t['y']++;$t['z']++;var_dump($x,$z,$t);}f(1);''')
+    compare_source('closing a wrapper invalidates both streams retained by resource snapshots', b'''<?php
+        $f=fopen('php://temp','w+');$snapshot=get_resources();fclose($f);
+        var_dump($snapshot,get_resources('Unknown'),get_debug_type($snapshot[4]));
+        unset($snapshot,$f);var_dump(get_resources());
+        try{get_resources('Stream');}catch(ValueError $e){echo $e;}''')
+    compare_source('memory stream truncation moves the buffer cursor but not ftell', br'''<?php
+        $f=fopen('php://memory','w+');$alias=$f;fwrite($f,'Hello');ftruncate($alias,2);
+        var_dump(ftell($f),fputs($alias,"World\n!",6),ftell($alias));rewind($f);
+        var_dump(fgets($f,1),fgets($alias),feof($f),fgetc($f),feof($alias));''')
     compare_source('constant snapshots keep CLI order and separate user arrays', b'''<?php
         var_dump(array_keys(get_defined_constants()),array_keys(get_defined_constants(true)));
         define('Values',[5]);$groups=get_defined_constants(categorize:true);
