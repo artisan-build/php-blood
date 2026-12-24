@@ -118,6 +118,7 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let attribute = attribute_invoker(h, reflector)
         let at = if attribute { code[caller].line } else { h.frames[index].line }
         let chunk = h.frames[index].resume is .OutputHandler(call) && call.phase == 0
+        let exiting = chunk && caller > 0 && code[caller-1].words[0] == "exit"
         let flushing = h.frames[index].resume is .OutputHandler(_) && caller > 0 && caller < code.len() && code[caller-1].words[0] == "buffer"
         let dumping = (h.frames[index].resume is .Header || chunk) && caller > 0 && code[caller-1].words[0] == "dump" && code[caller-1].target > 0
         // A handler receives the offending method's line, but its caller
@@ -125,7 +126,7 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let native_notice = h.frames[index].resume is .Warning(context) && !context.origin.builtin.is_empty()
         // The direct strlen opcode invokes __toString without a native frame.
         let inline_length = caller < code.len() && code[caller].words[0] == "strlen"
-        let line = if dumping || flushing || consuming || native_notice { 0 }
+        let line = if dumping || flushing || exiting || consuming || native_notice { 0 }
             else if chunk { at }
             else if inline_length { at }
             else if h.frames[index].resume is .Warning(warning) && warning.origin.before_call { warning.origin.notice.line }
@@ -202,6 +203,10 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             else { 0 }
         let outer = if flushing {
             trace_row(mut h, dst, at, code[caller-1].words[2], "", 0, options)
+        } else if exiting {
+            let arg = code[caller-1].words[2]
+            values.push(h.cells[h.frames[index].vars[variable(arg)]].value.clone())
+            trace_row(mut h, dst, at, "exit", "", 0, options)
         } else if dumping {
             for j in caller-code[caller-1].target..caller {
                 let arg = code[j].words[1]

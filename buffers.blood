@@ -8,6 +8,10 @@ priv struct OutputBuffer {
 @derive(Copy)
 priv struct BufferCall { index: u64, phase: i64, exiting: bool }
 
+priv fn unary_output_handler(name: str) -> bool {
+    unary_string(name) || (byte_transform(name) && window_labels(name).len() == 1)
+}
+
 priv fn start_handler(mut h: Heap, code: Vec<Instruction>, pc: u64, call: BufferCall, mut out: Output) -> u64 {
     out.buffer_call = .None
     out.handling_output = true
@@ -16,10 +20,38 @@ priv fn start_handler(mut h: Heap, code: Vec<Instruction>, pc: u64, call: Buffer
     let bytes = if i+1 == out.buffers.len() { out.data.view_of().to_vec() } else { out.buffers[i+1].parent.view_of().to_vec() }
     out.buffers[i].used = bytes.len()
     let phase = if (out.buffers[i].flags & 4096) == 0 { call.phase | 1 } else { call.phase }
+    let name = out.buffers[i].label.clone()
+    if unary_output_handler(name) {
+        // PHP always supplies both bytes and phase, even to unary builtins.
+        let shutdown = pc == code.len() && call.phase == 8
+        if shutdown { out.file = "[no active file]"; out.line = 0 }
+        out.fatal = "ArgumentCountError: $name() expects exactly 1 argument, 2 given"
+        engine_error(mut h, code, mut out)
+        let line = out.line
+        if !shutdown && pc > 0 {
+            let op = code[pc-1].words[0]
+            if op == "buffer" || op == "dump" || op == "exit" {
+                let outer = if op == "buffer" { code[pc-1].words[2].clone() } else if op == "dump" { "var_dump" } else { "exit" }
+                let inputs: Vec<Value> = []
+                if op == "dump" {
+                    for j in pc-code[pc-1].target..pc { inputs.push(read_value(h, code[j].words[1], mut out)) }
+                } else if op == "exit" { inputs.push(read_value(h, code[pc-1].words[2], mut out)) }
+                let args = trace_inputs(mut h, inputs)
+                prepend_internal_frame(mut h, line, outer, "", 0, args)
+                line = 0
+            }
+        }
+        let args = trace_inputs(mut h, [.Binary(move bytes), .Int(phase)])
+        prepend_internal_frame(mut h, line, name, "", 0, args)
+        finish_handler(mut h, code, pc, call, 0, mut out)
+        return pc
+    }
     callback_frame(mut h, code, pc, cell, .OutputHandler(call), [.Binary(move bytes), .Int(phase)], mut out)
 }
 
 priv fn finish_handler(mut h: Heap, code: Vec<Instruction>, caller: u64, call: BufferCall, result: u64, mut out: Output) {
+    // During shutdown the exception handler still sees the original buffer.
+    if caller == code.len() && call.phase == 8 && result == 0 && h.raised != 0 { return }
     out.handling_output = false
     let i = call.index
     let current = i+1 == out.buffers.len()
@@ -258,7 +290,10 @@ priv fn buffer_operation(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut o
                     return .Bool(false)
                 }
                 let b = resolve_callable(h, code, handler, mut out)
-                if b.target >= code.len() { out.unsupported = true; return .Null }
+                if b.target >= code.len() && !unary_output_handler(b.builtin) {
+                    out.unsupported = true
+                    return .Null
+                }
                 label = closure_name(code, b)
                 let cell = create(mut h, move handler)
                 h.callbacks.push(cell)

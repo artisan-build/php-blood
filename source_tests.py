@@ -1391,7 +1391,7 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
                  'json_encode_recursion_01', 'json_encode_recursion_02', 'json_encode_recursion_03',
                  'json_encode_recursion_04', 'json_encode_recursion_05', 'json_encode_recursion_06']:
         compare_source('JSON '+case, *fixture_parts(json_tests / (case+'.phpt')))
-    for case in [*(f'ob_{i:03}' for i in range(1, 11)), 'ob_020', 'flush_basic_001',
+    for case in [*(f'ob_{i:03}' for i in range(1, 11)), 'ob_014', 'ob_015', 'ob_020', 'gh15181', 'flush_basic_001',
                  'ob_start_flags', 'ob_start_callbacks', 'ob_start_basic_002',
                  'ob_get_clean_basic_001', 'ob_get_clean_basic_002', 'ob_get_contents_basic_001',
                  'ob_get_length_basic_001', 'ob_start_basic_001', 'ob_get_status', 'bug60321', 'gh16135']:

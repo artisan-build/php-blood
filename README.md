@@ -64,7 +64,7 @@ The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/object
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 1,914 Zend programs against literal `--EXPECT--` bytes.
-  They also check 418 standard extension tests (193 array, 147 string, thirteen HTTP, six path, four file, five stream, four object, 23 general functions, five math, three versioning, twelve serialization and three URL tests), 107 SPL tests, four random extension tests and 23 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+  They also check 418 standard extension tests (193 array, 147 string, thirteen HTTP, six path, four file, five stream, four object, 23 general functions, five math, three versioning, twelve serialization and three URL tests), 107 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 285 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 2,187 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
@@ -142,6 +142,8 @@ An exception subclass can put an object in `$message`. PHP can [run its `__toStr
 User handlers receive the buffered bytes and phase flags. Returning `false` passes the bytes through and disables the handler. Throwing during a chunk flush can even [interrupt `exit("Hello world!\n")`](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/exit/exit_string_with_buffer_output.phpt): PHP prints the original message and lets the caller catch the exception. A string `var_dump` writes its prefix, payload and closing quote separately. Compound dumps can still group writes differently.
 
 Calling `ob_flush()` inside a handler triggers a fatal error and discards all pending buffers. Direct writes to `STDOUT` survive. `flush()` and `ob_implicit_flush()` leave user buffers alone. Kin collects the final streams rather than flushing them in real time.
+
+PHP accepts `ob_start('str_rot13')` and then calls the handler with **two** arguments. The function accepts one, so flushing raises `ArgumentCountError`. If that happens at shutdown and nobody handles it, even the inline fatal diagnostic disappears with the buffer. The diagnostic still appears in stderr mode. Kin models this for unary string builtins. Other native output callbacks remain incomplete.
 
 `ob_start(null, 0, PHP_OUTPUT_HANDLER_REMOVABLE)` allows `ob_end_clean()` but denies `ob_clean()`. With no removal permission, `ob_get_clean()` still returns a snapshot, emits two notices and leaves the original buffer open.
 

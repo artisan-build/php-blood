@@ -655,6 +655,12 @@ priv fn report_uncaught(mut h: Heap, code: Vec<Instruction>, mut result: Output)
     if (result.reporting & level) != 0 {
         display_error(mut result, if level == 4 { "Parse error: " } else { "Fatal error: " }, detail, result.line)
     }
+    // An uncaught shutdown handler failure loses pending inline output too.
+    if result.handling_output && !result.buffers.is_empty() {
+        result.data = std.mem.take(mut result.buffers[0].parent)
+        result.buffers = []
+        result.handling_output = false
+    }
     result.last = .Some(Notice { level, text: move detail, line: result.line })
     result.uncaught = ""
     result.file = h.filename.clone()
