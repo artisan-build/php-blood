@@ -5,35 +5,46 @@ priv struct Instant { seconds: i64, micros: i64, zone: DateZone }
 
 priv struct InstantField { name: str, value: Value }
 
-priv fn instant_fields(moment: Instant) -> Vec<InstantField> {
+priv fn instant_date(moment: Instant) -> Value {
     let t = civil_time(moment)
     let y = if t.year < 0 { "-${date_digits(-t.year, 4)}" } else if t.year >= 10000 { "+${t.year}" } else { date_digits(t.year, 4) }
     let date = "$y-${date_digits(t.month, 2)}-${date_digits(t.day, 2)}"
     let clock = "${date_digits(t.time/3600, 2)}:${date_digits(t.time/60%60, 2)}:${date_digits(t.time%60, 2)}.${date_digits(moment.micros, 6)}"
-    let kind: i64 = match moment.zone { .Offset(_) => 1, .Zulu => 2, .Utc => 3 }
-    [InstantField { name: "date", value: .Binary(std.bytes.of_str("$date $clock")) },
-     InstantField { name: "timezone_type", value: .Int(kind) },
-     InstantField { name: "timezone", value: .Binary(std.bytes.of_str(zone_name(moment.zone))) }]
+    .Binary(std.bytes.of_str("$date $clock"))
+}
+
+priv fn calendar_object(t: Table) -> bool { t.instant is .Some(_) || t.timezone is .Some(_) }
+
+priv fn zone_kind(zone: DateZone) -> i64 { match zone { .Offset(_) => 1, .Zulu => 2, .Utc => 3 } }
+
+priv fn instant_fields(t: Table) -> Vec<InstantField> {
+    let fields: Vec<InstantField> = []
+    let zone = if t.instant is .Some(moment) {
+        fields.push(InstantField { name: "date", value: instant_date(moment) })
+        moment.zone
+    } else if t.timezone is .Some(z) { z } else { return [] }
+    fields.push(InstantField { name: "timezone_type", value: .Int(zone_kind(zone)) })
+    fields.push(InstantField { name: "timezone", value: .Binary(std.bytes.of_str(zone_name(zone))) })
+    fields
 }
 
 // Date fields shadow public slots in place, but never change the object.
 priv fn instant_slot(t: Table, i: u64) -> bool {
-    if t.instant is .None || t.fields[i].access != "public" { return false }
+    if !calendar_object(t) || t.fields[i].access != "public" { return false }
     let name = t.fields[i].name
-    name == "date" || name == "timezone" || name == "timezone_type"
+    (name == "date" && t.instant is .Some(_)) || name == "timezone" || name == "timezone_type"
 }
 
 priv fn instant_value(t: Table, i: u64) -> Option<Value> {
-    if instant_slot(t, i) && t.instant is .Some(time) {
-        for field in instant_fields(time) { if field.name == t.fields[i].name { return .Some(field.value.clone()) } }
+    if instant_slot(t, i) {
+        for field in instant_fields(t) { if field.name == t.fields[i].name { return .Some(field.value.clone()) } }
     }
     .None
 }
 
 priv fn extra_instant_fields(h: Heap, t: Table) -> Vec<InstantField> {
-    let .Some(time) = t.instant else { return [] }
     let extra: Vec<InstantField> = []
-    for field in instant_fields(time) {
+    for field in instant_fields(t) {
         let found = for i in 0..t.fields.len() {
             let c = t.entries[i].cell
             if c != 0 && h.cells[c].value != Value.Undefined && instant_slot(t, i) && t.fields[i].name == field.name { break true }
@@ -43,8 +54,8 @@ priv fn extra_instant_fields(h: Heap, t: Table) -> Vec<InstantField> {
     extra
 }
 
-priv fn append_instant(mut h: Heap, table: u64, moment: Instant) {
-    for field in instant_fields(moment) {
+priv fn append_instant(mut h: Heap, table: u64, id: u64) {
+    for field in instant_fields(h.tables[id]) {
         let index = position(h.tables[table], .Binary(std.bytes.of_str(field.name)))
         if index == h.tables[table].entries.len() { debug_item(mut h, table, field.name, field.value.clone()) }
         else {
@@ -55,19 +66,29 @@ priv fn append_instant(mut h: Heap, table: u64, moment: Instant) {
     }
 }
 
+priv fn calendar_part(h: Heap, data: u64, key: str) -> Value {
+    let i = position(h.tables[data], .Binary(std.bytes.of_str(key)))
+    if i == h.tables[data].entries.len() { return .Undefined }
+    let c = h.tables[data].entries[i].cell
+    if h.cells[c].reference || h.cells[c].owners > 1 { return .Undefined }
+    detail(h, data, i)
+}
+
+priv fn serialized_timezone(h: Heap, data: u64, mut out: Output) -> Option<DateZone> {
+    out.fatal = "Error: Invalid serialization data for DateTimeZone object"
+    let .Int(kind) = calendar_part(h, data, "timezone_type") else { return .None }
+    let .Binary(zone) = calendar_part(h, data, "timezone") else { return .None }
+    if kind < 1 || kind > 3 || zone.is_empty() || zone.contains(0) { return .None }
+    out.fatal = ""
+    let .Some(parsed) = parse_zone(zone) else { out.unsupported = true; return .None }
+    .Some(parsed)
+}
+
 priv fn serialized_instant(h: Heap, data: u64, owner: str, mut out: Output) -> Option<Instant> {
     out.fatal = "Error: Invalid serialization data for $owner object"
-    let parts: Vec<Value> = []
-    for key in ["date", "timezone_type", "timezone"] {
-        let i = position(h.tables[data], .Binary(std.bytes.of_str(key)))
-        if i == h.tables[data].entries.len() { return .None }
-        let c = h.tables[data].entries[i].cell
-        if h.cells[c].reference || h.cells[c].owners > 1 { return .None }
-        parts.push(detail(h, data, i))
-    }
-    let .Binary(date) = parts[0] else { return .None }
-    let .Int(kind) = parts[1] else { return .None }
-    let .Binary(zone) = parts[2] else { return .None }
+    let .Binary(date) = calendar_part(h, data, "date") else { return .None }
+    let .Int(kind) = calendar_part(h, data, "timezone_type") else { return .None }
+    let .Binary(zone) = calendar_part(h, data, "timezone") else { return .None }
     if kind < 1 || kind > 3 || zone.is_empty() || date.is_empty() { return .None }
     // Types 1 and 2 reparse the suffix, even when its spelling changes type.
     if kind == 3 && (zone[0] == '+' || zone[0] == '-' || zone == std.bytes.of_str("Z")) { return .None }
@@ -75,21 +96,30 @@ priv fn serialized_instant(h: Heap, data: u64, owner: str, mut out: Output) -> O
     let input = date.clone()
     input.push(32)
     input.push_bytes(zone)
-    let .Some(time) = parse_instant(input) else { out.unsupported = true; return .None }
+    let .Some(time) = parse_instant(input, .Utc) else { out.unsupported = true; return .None }
     .Some(time)
 }
 
+priv fn calendar_owner(t: Table) -> str {
+    if inherits(t, "DateTimeZone") { "DateTimeZone" } else if inherits(t, "DateTimeImmutable") { "DateTimeImmutable" } else { "DateTime" }
+}
+
 priv fn restore_instant(mut h: Heap, id: u64, data: u64, mut out: Output) {
-    let owner = if inherits(h.tables[id], "DateTimeImmutable") { "DateTimeImmutable" } else { "DateTime" }
-    let .Some(time) = serialized_instant(h, data, owner, mut out) else { return }
-    h.tables[id].instant = .Some(time)
+    let owner = calendar_owner(h.tables[id])
+    if owner == "DateTimeZone" {
+        let .Some(zone) = serialized_timezone(h, data, mut out) else { return }
+        h.tables[id].timezone = .Some(zone)
+    } else {
+        let .Some(time) = serialized_instant(h, data, owner, mut out) else { return }
+        h.tables[id].instant = .Some(time)
+    }
     for i in 0..h.tables[data].entries.len() {
         let c = h.tables[data].entries[i].cell
         // PHP skips reference-valued custom fields, leaving their defaults.
         if c == 0 || h.cells[c].reference || h.cells[c].owners > 1 || h.tables[data].entries[i].key is .Int(_) { continue }
         let key = h.tables[data].entries[i].key.clone()
         let label = binary_text(key)
-        if label == "date" || label == "timezone_type" || label == "timezone" { continue }
+        if (label == "date" && owner != "DateTimeZone") || label == "timezone_type" || label == "timezone" { continue }
         let index = decoded_property(mut h, id, key, mut out)
         if index >= h.tables[id].entries.len() || !out.fatal.is_empty() || out.unsupported { return }
         let value = h.cells[c].value.clone()
@@ -132,9 +162,19 @@ priv fn new_instant(mut h: Heap, owner: str, moment: Instant) -> Value {
     .Object(id)
 }
 
+priv fn new_timezone(mut h: Heap, zone: DateZone) -> Value {
+    let id = allocate(mut h)
+    let number = handle(mut h)
+    h.tables[id].handle = number
+    h.tables[id].lineage.push("DateTimeZone")
+    h.tables[id].timezone = .Some(zone)
+    .Object(id)
+}
+
 priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) -> Vec<str> {
     if name.contains("::") {
         let pair = name.split("::")
+        if std.text.eq_ignore_ascii_case(name, "DateTimeZone::__set_state") { return ["static_method", "DateTimeZone::__set_state", "public", "DateTimeZone", "$$array", "", "array"] }
         let owner = match std.text.ascii_lower_str(pair[0]) {
             "datetime" => "DateTime", "datetimeimmutable" => "DateTimeImmutable", _ => return [],
         }
@@ -150,9 +190,20 @@ priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) ->
         return ["static_method", "$owner::createFrom$suffix", "public", "static", "$$object", "", hint.clone()]
     }
     let .Object(id) = h.cells[h.vars[variable(slot)]].value else { return [] }
-    if !inherits(h.tables[id], "DateTimeInterface") { return [] }
+    let zone = inherits(h.tables[id], "DateTimeZone")
+    if !zone && !inherits(h.tables[id], "DateTimeInterface") { return [] }
     if h.tables[id].lineage.len() > 1 && implementation(code, h.tables[id].lineage[0], name) < code.len() { return [] }
-    if std.text.eq_ignore_ascii_case(name, "__construct") { return ["method", "__construct", "public", "", "$$datetime", "", "string"] }
+    if zone {
+        return match std.text.ascii_lower_str(name) {
+            "__construct" => ["method", "__construct", "public", "", "$$timezone", "", "string"],
+            "getname" => ["method", "getName", "public", "string"],
+            "__unserialize" => ["method", "__unserialize", "public", "void", "$$data", "", "array"],
+            "getoffset" => ["method", "getOffset", "public", "int", "$$datetime", "", "DateTimeInterface"],
+            "__serialize" => ["method", "__serialize", "public", "array"],
+            _ => [],
+        }
+    }
+    if std.text.eq_ignore_ascii_case(name, "__construct") { return ["method", "__construct", "public", "", "$$datetime", "", "string", "$$timezone", "", "?DateTimeZone"] }
     if std.text.eq_ignore_ascii_case(name, "__unserialize") { return ["method", "__unserialize", "public", "void", "$$data", "", "array"] }
     if h.tables[id].instant is .None { return [] }
     match std.text.ascii_lower_str(name) {
@@ -160,6 +211,7 @@ priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) ->
         "settimestamp" => ["method", "setTimestamp", "public", "static", "$$timestamp", "", "int"],
         "setmicrosecond" => ["method", "setMicrosecond", "public", "static", "$$microsecond", "", "int"],
         "gettimestamp" => ["method", "getTimestamp", "public", "int"],
+        "gettimezone" => ["method", "getTimezone", "public", "DateTimeZone|false"],
         "getmicrosecond" => ["method", "getMicrosecond", "public", "int"],
         "getoffset" => ["method", "getOffset", "public", "int"],
         "__serialize" => ["method", "__serialize", "public", "array"],
@@ -193,14 +245,18 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
     let receiver = if factory { 0 } else { h.vars[variable(w[3])] }
     let owner = if factory { header[1].split("::")[0].clone() } else {
         let .Object(id) = h.cells[receiver].value else { return false }
-        if inherits(h.tables[id], "DateTimeImmutable") { "DateTimeImmutable" } else { "DateTime" }
+        calendar_owner(h.tables[id])
     }
     let method = if factory { header[1].split("::")[1].clone() } else { header[1].clone() }
     let args: Vec<Value> = []
     for i in 4..w.len() {
         if w[i].starts_with("...") {
             let .Array(src) = read_value(h, w[i][3..].clone(), mut out) else { out.unsupported = true; return true }
-            for entry in h.tables[src].entries { args.push(h.cells[entry.cell].value.clone()) }
+            for entry in h.tables[src].entries {
+                let index = if entry.key is .Binary(_) { named_index(header, entry.key) } else { args.len() }
+                for _ in args.len()..(index+1) { args.push(.Undefined) }
+                args[index] = h.cells[entry.cell].value.clone()
+            }
         } else { args.push(read_value(h, w[i], mut out)) }
     }
     let setter = method == "setMicrosecond" || method == "setTimestamp"
@@ -208,11 +264,24 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
         warn_discard("method", "$owner::$method", "as $owner::$method() does not modify the object itself", out.line, mut out)
     }
     if method == "__construct" {
-        if args.len() != 1 { out.unsupported = true; return true }
+        if (owner == "DateTimeZone" && args.len() != 1) || args.len() > 2 {
+            let expected = if owner == "DateTimeZone" { "exactly 1 argument" } else { "at most 2 arguments" }
+            out.fatal = "ArgumentCountError: $owner::__construct() expects $expected, ${args.len()} given"
+            let list = trace_inputs(mut h, args)
+            internal_exception(mut h, code, method, owner, receiver, list, mut out)
+            return true
+        }
+        if args.is_empty() { out.unsupported = true; return true }
         let .Object(id) = h.cells[receiver].value else { assert false; return true }
         let .Binary(input) = args[0] else { out.unsupported = true; return true }
-        let .Some(moment) = parse_instant(input) else { out.unsupported = true; return true }
-        h.tables[id].instant = .Some(moment)
+        if owner == "DateTimeZone" {
+            let .Some(zone) = parse_zone(input) else { out.unsupported = true; return true }
+            h.tables[id].timezone = .Some(zone)
+        } else {
+            let .Some(zone) = input_zone(h, args) else { out.unsupported = true; return true }
+            let .Some(moment) = parse_instant(input, zone) else { out.unsupported = true; return true }
+            h.tables[id].instant = .Some(moment)
+        }
         write_slot(mut h, w[2], .Null, mut out)
         return true
     }
@@ -224,20 +293,26 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
             out.fatal = "ArgumentCountError: $call expects exactly 1 argument, ${args.len()} given"
             Value.Null
         } else {
-            let v = if args[0] == Value.Null && !h.strict && label != "object" && hint != "array" {
+            let v = if args[0] == Value.Null && !h.strict && (hint == "string" || hint == "int" || hint == "int|float") {
                 diagnose(mut out, "Deprecated: $call: Passing null to parameter #1 ($$$label) of type $hint is deprecated")
                 if method == "format" { Value.Binary([]) } else { Value.Int(0) }
             } else { declared_value(mut h, args[0], hint, h.strict, mut out) }
             if v == Value.Undefined {
                 out.fatal = "TypeError: $call: Argument #1 ($$$label) must be of type $hint, ${given_type(h, args[0])} given"
                 Value.Null
+            } else if owner == "DateTimeZone" && method == "getOffset" {
+                let .Object(id) = h.cells[receiver].value else { assert false; return true }
+                let .Some(zone) = h.tables[id].timezone else { out.unsupported = true; return true }
+                Value.Int(zone_seconds(zone))
             } else if label == "object" {
                 let .Object(src) = v else { assert false; return true }
                 let .Some(time) = h.tables[src].instant else { out.unsupported = true; return true }
                 new_instant(mut h, owner, time)
             } else if method == "__set_state" {
                 let .Array(data) = v else { assert false; return true }
-                if serialized_instant(h, data, owner, mut out) is .Some(time) { new_instant(mut h, owner, time) } else { Value.Null }
+                if owner == "DateTimeZone" {
+                    if serialized_timezone(h, data, mut out) is .Some(zone) { new_timezone(mut h, zone) } else { Value.Null }
+                } else if serialized_instant(h, data, owner, mut out) is .Some(time) { new_instant(mut h, owner, time) } else { Value.Null }
             } else if method == "__unserialize" {
                 let .Object(id) = h.cells[receiver].value else { assert false; return true }
                 let .Array(data) = v else { assert false; return true }
@@ -256,10 +331,9 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
         Value.Null
     } else {
         let .Object(id) = h.cells[receiver].value else { assert false; return true }
-        let .Some(moment) = h.tables[id].instant else { assert false; return true }
         if method == "__serialize" {
             let view = allocate(mut h)
-            append_instant(mut h, view, moment)
+            append_instant(mut h, view, id)
             for i in 0..h.tables[id].entries.len() {
                 let c = h.tables[id].entries[i].cell
                 if c == 0 || h.cells[c].value == Value.Undefined { continue }
@@ -268,12 +342,19 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
                 copy_property(mut h, view, move key, c)
             }
             Value.Array(view)
-        } else { Value.Int(match method { "getTimestamp" => moment.seconds, "getMicrosecond" => moment.micros, _ => zone_seconds(moment.zone) }) }
+        } else if h.tables[id].timezone is .Some(zone) { Value.Binary(std.bytes.of_str(zone_name(zone))) }
+        else {
+            let .Some(moment) = h.tables[id].instant else { assert false; return true }
+            if method == "getTimezone" { new_timezone(mut h, moment.zone) }
+            else { Value.Int(match method { "getTimestamp" => moment.seconds, "getMicrosecond" => moment.micros, _ => zone_seconds(moment.zone) }) }
+        }
     }
     if out.fatal.is_empty() { write_slot(mut h, w[2], move result, mut out) }
     else {
         let list = trace_inputs(mut h, args)
         internal_exception(mut h, code, method, owner, receiver, list, mut out)
     }
+    // A computed receiver dies before the surrounding call consumes the result.
+    if !factory && w[3].starts_with("@") && w[3] != w[2] { bind(mut h, .Var(variable(w[3])), 0) }
     true
 }

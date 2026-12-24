@@ -683,11 +683,13 @@ priv fn dump_arguments(mut p: Parser, line: u64) fails { std.Malformed } {
             continue
         }
         if !spread.is_empty() { fail std.Malformed { at: line } }
+        let captured = temporary(mut p)
+        let base = p.temps
         let path = expression(mut p)?
         let more = accept(mut p, ",")
-        if !more && !path.contains("/") { args.push(move path); break }
-        let captured = temporary(mut p)
+        if args.is_empty() && !more && !path.contains("/") { args.push(move path); break }
         emit(mut p, line, ["copy", captured.clone(), move path])
+        cleanup(mut p, base, line)
         args.push(move captured)
         if !more || peek(p) == ")" { break }
     }
@@ -698,6 +700,11 @@ priv fn dump_arguments(mut p: Parser, line: u64) fails { std.Malformed } {
         p.code.push(Instruction { words: move check, line, target: args.len() })
     }
     for arg in args { emit(mut p, line, ["dump", arg.clone()]) }
+    // PHP releases the argument list in call order after the last dump.
+    if args.len() > 1 && spread.is_empty() {
+        for arg in args { emit(mut p, line, ["unset", arg.clone()]) }
+        p.temps -= args.len()
+    }
     if !spread.is_empty() {
         let cursor = temporary(mut p)
         let item = temporary(mut p)
