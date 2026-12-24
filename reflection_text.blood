@@ -3,7 +3,7 @@ namespace php_blood
 priv fn describes_reflector(kind: str) -> bool {
     match kind {
         "ReflectionMethod" | "ReflectionFunction" | "ReflectionClass" | "ReflectionObject" | "ReflectionClassConstant" |
-        "ReflectionProperty" | "ReflectionEnum" | "ReflectionAttribute" => true,
+        "ReflectionProperty" | "ReflectionEnum" | "ReflectionAttribute" | "ReflectionConstant" => true,
         _ => case_reflector(kind),
     }
 }
@@ -13,20 +13,35 @@ priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Ou
     if kind == "ReflectionParameter" { return parameter_metadata(mut h, code, id, "__tostring", mut out) }
     if !describes_reflector(kind) { out.unsupported = true; return .Null }
     let name = binary_text(detail(h, id, 0))
+    if kind == "ReflectionConstant" {
+        let key = h.tables[id].attribute_scope.clone()
+        let prefix = "<persistent> "
+        for entry in h.constants { if entry.name == key { prefix = ""; break } }
+        let value = named_constant(h, key)
+        return .Binary(std.bytes.of_str(constant_description(mut h, key, prefix, "", value, mut out)))
+    }
     if kind == "ReflectionAttribute" {
         let at = h.tables[id].reflected_scope
-        if at >= code.len() { out.unsupported = true; return .Null }
-        let w = code[at].words
-        let count = (w.len()-5)/2
+        let owner = h.tables[id].attribute_scope.clone()
+        let arguments: Vec<str> = []
+        if at == code.len() {
+            let info = builtin_deprecation(owner)
+            let flags = internal_attribute_flags(owner)
+            if !info.is_empty() { arguments = ["since", "s${std.enc.hex_str(info[0])}", "message", "s${std.enc.hex_str(info[1])}"] }
+            else if flags != 0 { arguments = ["", "i$flags"] }
+        } else {
+            let w = code[at].words
+            for i in 5..w.len() { arguments.push(w[i].clone()) }
+        }
+        let count = arguments.len()/2
         let text = "Attribute [ $name ]"
         if count != 0 {
             text.push(" {\n  - Arguments [$count] {\n")
-            let owner = h.tables[id].attribute_scope.clone()
             for i in 0..count {
-                let label = w[5+2*i]
+                let label = arguments[2*i]
                 text.push("    Argument #$i [ ")
                 if !label.is_empty() { text.push("$label = ") }
-                text.push(initializer_text(mut h, code, owner, w[6+2*i], mut out))
+                text.push(initializer_text(mut h, code, owner, arguments[1+2*i], mut out))
                 text.push(" ]\n")
             }
             text.push("  }\n}")
@@ -55,6 +70,25 @@ priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Ou
     let text = if kind == "ReflectionMethod" {
         let owner = binary_text(detail(h, id, 1))
         if enum_methods(code, owner).contains(name) { return .Binary(std.bytes.of_str(enum_method_text(owner, name, ""))) }
+        if date_reflector(owner) {
+            let w = date_signature(h, code, owner, name)
+            if w.is_empty() { out.unsupported = true; return .Null }
+            let text = "Method [ <internal"
+            if !builtin_deprecation(w[1]).is_empty() { text.push(", deprecated") }
+            text.push(":date")
+            if date_prototype(owner, name) { text.push(", prototype DateTimeInterface") }
+            if name == "__construct" { text.push(", ctor") }
+            text.push("> ")
+            let flags = date_method_flags(owner, name)
+            if (flags & 64) != 0 { text.push("abstract ") }
+            if (flags & 16) != 0 { text.push("static ") }
+            text.push("public method $name ] {\n")
+            text.push(signature_text(mut h, code, owner, w, "", tentative_date_return(name), mut out))
+            return .Binary(std.bytes.of_str(text))
+        }
+        if target < code.len() && (code[target].words[0] == "hook" || code[target].words[0] == "abstract_hook") {
+            return .Binary(std.bytes.of_str(callable_text(mut h, code, target, "", name, "Method", false, mut out)))
+        }
         if target >= code.len() || code[target].words[0] != "class" { out.unsupported = true; return .Null }
         let scope = code[target].words[1]
         for at in method_declarations(h, code, owner) {
@@ -71,7 +105,8 @@ priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Ou
 priv fn callable_text(mut h: Heap, code: Vec<Instruction>, at: u64, scope: str, name: str, label: str, nested: bool, mut out: Output) -> str {
     let indent = if nested { "    " } else { "" }
     let w = code[at].words
-    let method = concrete(w[0]) || w[0] == "abstract_method" || w[0] == "abstract_static"
+    let hook = w[0] == "hook" || w[0] == "abstract_hook"
+    let method = hook || concrete(w[0]) || w[0] == "abstract_method" || w[0] == "abstract_static"
     if !method && w[0] != "lambda" && w[0] != "function" { out.unsupported = true; return "" }
     let owner = if method { w[1].split("::")[0].clone() } else { "" }
     let text = "${indent}$label [ <user"
@@ -96,13 +131,21 @@ priv fn callable_text(mut h: Heap, code: Vec<Instruction>, at: u64, scope: str, 
     }
     text.push("> ")
     if method {
-        if !concrete(w[0]) { text.push("abstract ") }
-        if final_method(code, at) { text.push("final ") }
-        if w[0] == "static_method" || w[0] == "abstract_static" { text.push("static ") }
-        text.push("${w[2]} method ")
+        let flags = if hook { hook_method_flags(h, code, owner, name, at) } else { reflected_method_flags(code, at) }
+        if (flags & 64) != 0 { text.push("abstract ") }
+        if (flags & 32) != 0 { text.push("final ") }
+        if (flags & 16) != 0 { text.push("static ") }
+        let access = if (flags & 4) != 0 { "private" } else if (flags & 2) != 0 { "protected" } else { "public" }
+        text.push("$access method ")
     } else { text.push("function ") }
     if returns_reference(code, at) { text.push("&") }
     text.push("$name ] {\n$indent  @@ ${h.filename} ${code[at].line} - ${declaration_end_line(code, at)}\n")
+    text.push(signature_text(mut h, code, owner, w, indent, false, mut out))
+    text
+}
+
+priv fn signature_text(mut h: Heap, code: Vec<Instruction>, owner: str, w: Vec<str>, indent: str, tentative: bool, mut out: Output) -> str {
+    let text = ""
     let count = (w.len()-4)/3
     if count > 0 || !w[3].is_empty() {
         text.push("\n$indent  - Parameters [$count] {\n")
@@ -111,7 +154,8 @@ priv fn callable_text(mut h: Heap, code: Vec<Instruction>, at: u64, scope: str, 
             text.push("$indent    $parameter\n")
         }
         text.push("$indent  }\n")
-        if !w[3].is_empty() { text.push("$indent  - Return [ ${resolved_hint(code, owner, "", w[3])} ]\n") }
+        let label = if tentative { "Tentative return" } else { "Return" }
+        if !w[3].is_empty() { text.push("$indent  - $label [ ${resolved_hint(code, owner, "", w[3])} ]\n") }
     }
     text.push("$indent}\n")
     text
@@ -155,13 +199,18 @@ priv fn constant_text(mut h: Heap, code: Vec<Instruction>, member: ReflectedCons
     let w = code[member.at].words
     let value = reflected_value(mut h, code, member, mut out)
     if !out.fatal.is_empty() || out.unsupported { return "" }
+    let prefix = if (member.flags & 32) != 0 { "final " } else { "" }
+    let hint = if w[5].is_empty() { "" } else { resolved_hint(code, member.owner, "", w[5]) }
+    constant_description(mut h, member.name, "$prefix${w[4]} ", hint, value, mut out)
+}
+
+priv fn constant_description(mut h: Heap, name: str, prefix: str, declared: str, value: Value, mut out: Output) -> str {
     let root = create(mut h, value.clone())
-    let hint = if !w[5].is_empty() { resolved_hint(code, member.owner, "", w[5]) }
+    let hint = if !declared.is_empty() { declared.clone() }
         else if value is .Object(id) { h.tables[id].lineage[0].clone() } else { type_name(value) }
     let contents = if value is .Array(_) { "Array" } else if value is .Object(_) { "Object" } else { binary_text(convert(mut h, value, "string", mut out)) }
     release(mut h, root)
-    let prefix = if (member.flags & 32) != 0 { "final " } else { "" }
-    "Constant [ $prefix${w[4]} $hint ${member.name} ] { $contents }\n"
+    "Constant [ $prefix$hint $name ] { $contents }\n"
 }
 
 priv fn enum_method_text(owner: str, name: str, indent: str) -> str {

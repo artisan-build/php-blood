@@ -59,7 +59,7 @@ priv fn reflected_methods(mut h: Heap, code: Vec<Instruction>, owner: str, label
     if !out.fatal.is_empty() { return .Null }
     let key = binary_text(selector)
     let mask = if selector is .Int(n) { n } else { 0 }
-    let synthetic = enum_methods(code, owner)
+    let synthetic = if date_reflector(owner) { internal_methods(owner) } else { enum_methods(code, owner) }
     if class_at(code, owner) == code.len() && owner != "stdClass" && synthetic.is_empty() { out.unsupported = true; return .Null }
     let result = if many { allocate(mut h) } else { 0 }
     let seen: Vec<str> = []
@@ -82,7 +82,7 @@ priv fn reflected_methods(mut h: Heap, code: Vec<Instruction>, owner: str, label
     }
     for name in synthetic {
         if !many && !std.text.eq_ignore_ascii_case(name, key) { continue }
-        let flags: i64 = if owner == "BackedEnum" || owner == "UnitEnum" { 81 } else { 17 }
+        let flags: i64 = if date_reflector(owner) { date_method_flags(owner, name) } else if owner == "BackedEnum" || owner == "UnitEnum" { 81 } else { 17 }
         if many && (mask & flags) == 0 { continue }
         let value = reflector(mut h, "ReflectionMethod", .Binary(std.bytes.of_str(name)), enum_method_owner(owner, name))
         if value is .Object(id) { h.tables[id].attribute_scope = owner.clone() }
@@ -176,7 +176,7 @@ priv fn construct_method(mut h: Heap, code: Vec<Instruction>, id: u64, mut args:
         } else { out.fatal = "ReflectionException: Method $owner::$key() does not exist" }
         return
     }
-    let synthetic = enum_methods(code, owner)
+    let synthetic = if date_reflector(owner) { internal_methods(owner) } else { enum_methods(code, owner) }
     for name in synthetic {
         if !std.text.eq_ignore_ascii_case(name, key) { continue }
         share_reflected_closure(mut h, id, 0)
@@ -201,6 +201,16 @@ priv fn construct_method(mut h: Heap, code: Vec<Instruction>, id: u64, mut args:
     out.fatal = "ReflectionException: Method $owner::$key() does not exist"
 }
 
+priv fn hook_method_flags(h: Heap, code: Vec<Instruction>, owner: str, name: str, target: u64) -> i64 {
+    let flags: i64 = 1
+    for field in property_members(h, code, owner) {
+        if field.field.name == name.split("::")[0][1..] && field.field.access == "private" { flags = 4 }
+    }
+    if code[target].words[0] == "abstract_hook" { flags += 64 }
+    if code[target].words[2].starts_with("final") { flags += 32 }
+    flags
+}
+
 priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
     let owner = binary_text(detail(h, id, 1))
     let name = binary_text(detail(h, id, 0))
@@ -210,7 +220,27 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
     let target = code.len()
     let prototype = code.len()
     let flags: i64 = 0
-    if cell == 0 && enum_methods(code, owner).contains(name) {
+    if cell == 0 && date_reflector(owner) {
+        let w = date_signature(h, code, owner, name)
+        if w.is_empty() { out.unsupported = true; return .Null }
+        flags = date_method_flags(owner, name)
+        let tentative = tentative_date_return(name)
+        match method {
+            "isinternal" => return .Bool(true),
+            "isdeprecated" => return .Bool(!builtin_deprecation(w[1]).is_empty()),
+            "isuserdefined" | "getfilename" | "getstartline" | "getendline" | "isgenerator" | "isvariadic" | "returnsreference" => return .Bool(false),
+            "getparameters" => return reflected_parameters(mut h, w, code.len(), 0, false),
+            "getnumberofparameters" => return .Int(((w.len()-4)/3).to_i64()),
+            "getnumberofrequiredparameters" => return .Int(required_parameters(w).to_i64()),
+            "hasreturntype" | "hastentativereturntype" => return .Bool(!w[3].is_empty() && tentative == (method == "hastentativereturntype")),
+            "getreturntype" | "gettentativereturntype" => return if tentative == (method == "gettentativereturntype") { type_reflector(mut h, code, owner, w[3]) } else { .Null },
+            "getextensionname" | "getextension" => return extension_result(mut h, method, "date"),
+            "getstaticvariables" => return .Array(allocate(mut h)),
+            "hasprototype" => return .Bool(date_prototype(owner, name)),
+            "getprototype" => if date_prototype(owner, name) { return reflector(mut h, "ReflectionMethod", .Binary(std.bytes.of_str(name)), "DateTimeInterface") },
+            _ => {},
+        }
+    } else if cell == 0 && enum_methods(code, owner).contains(name) {
         let contract = owner == "UnitEnum" || owner == "BackedEnum"
         flags = if contract { 81 } else { 17 }
         match method {
@@ -226,12 +256,7 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
         }
     } else if scope < code.len() && (code[scope].words[0] == "hook" || code[scope].words[0] == "abstract_hook") {
         target = scope
-        flags = 1
-        for field in property_members(h, code, owner) {
-            if field.field.name == name.split("::")[0][1..] && field.field.access == "private" { flags = 4 }
-        }
-        if code[target].words[0] == "abstract_hook" { flags += 64 }
-        if code[target].words[2].starts_with("final") { flags += 32 }
+        flags = hook_method_flags(h, code, owner, name, target)
     } else if h.tables[id].invoke_snapshot {
         target = scope
         flags = 1

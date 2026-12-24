@@ -2,8 +2,30 @@ namespace php_blood
 
 priv struct CallAttributes { discard: str, deprecated: str, since: str, records: Vec<Instruction> }
 
+// PHP compiles attribute arguments at the declaration, after its modifiers.
+// Keep syntax errors at the offending token inside the attribute itself.
+priv fn attribute_error_site(mut p: Parser, start: u64) {
+    if start == p.code.len() { return }
+    let pos = p.cursor
+    while pos+1 < p.tokens.len() {
+        let word = std.text.ascii_lower_str(p.tokens[pos].text)
+        if word == "const" {
+            while pos+2 < p.tokens.len() && p.tokens[pos+1].text != "=" { pos += 1 }
+            break
+        }
+        if word == "case" { pos += 1; break }
+        if word != "final" && word != "abstract" && word != "readonly" && word != "static" && word != "public" && word != "protected" && word != "private" && word != "var" && word != "&" && word != "..." { break }
+        pos += 1
+    }
+    let line = p.tokens[pos].line
+    for i in start..p.code.len() {
+        if p.code[i].words[0] == "declaration_error" { p.code[i].line = line }
+    }
+}
+
 priv fn declaration_attributes(mut p: Parser) -> CallAttributes fails { std.Malformed } {
     let attrs = CallAttributes { discard: "", deprecated: "", since: "n", records: [] }
+    let start = p.code.len()
     let error = ""
     while accept(mut p, "#[") {
         loop {
@@ -38,6 +60,7 @@ priv fn declaration_attributes(mut p: Parser) -> CallAttributes fails { std.Malf
         }
         expect(mut p, "]")?
     }
+    attribute_error_site(mut p, start)
     if !error.is_empty() {
         let at = row(p)
         emit(mut p, at, ["declaration_error", move error])

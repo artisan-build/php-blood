@@ -230,8 +230,8 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
     }
     if kind == "ReflectionClass" { site = class_at(code, name) }
     let symbol = if kind == "ReflectionConstant" { h.tables[id].attribute_scope.clone() }
-        else if kind == "ReflectionClassConstant" { "${binary_text(detail(h, id, 1))}::$name" } else { name.clone() }
-    let marker = if (kind == "ReflectionConstant" || kind == "ReflectionClassConstant") && !builtin_deprecation(symbol).is_empty() { "Deprecated" }
+        else if kind == "ReflectionClassConstant" || kind == "ReflectionMethod" { "${binary_text(detail(h, id, 1))}::$name" } else { name.clone() }
+    let marker = if (kind == "ReflectionConstant" || kind == "ReflectionClassConstant" || kind == "ReflectionMethod") && !builtin_deprecation(symbol).is_empty() { "Deprecated" }
         else if kind == "ReflectionClass" && site == code.len() && name == "stdClass" { "AllowDynamicProperties" }
         else if kind == "ReflectionClass" && site == code.len() && internal_attribute_flags(name) != 0 { "Attribute" }
         else { "" }
@@ -277,7 +277,11 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
         },
         _ => { out.unsupported = true; return .Null },
     }
-    if site >= code.len() { out.unsupported = true; return .Null }
+    if site >= code.len() {
+        if kind == "ReflectionClass" || kind == "ReflectionFunction" || kind == "ReflectionParameter" || kind == "ReflectionMethod" || kind == "ReflectionProperty" { return .Array(allocate(mut h)) }
+        out.unsupported = true
+        return .Null
+    }
     let dst = allocate(mut h)
     let end = code[site].target
     if code[site].words[0] != "class" {
@@ -362,6 +366,10 @@ priv fn attribute_arguments(mut h: Heap, code: Vec<Instruction>, id: u64, owner:
         out.fatal = "Error: Attribute \"$name\" cannot target ${target_list(target)} (allowed targets: ${target_list(flags)})"
         return .Null
     }
+    if owner == "NoDiscard" && target == 4 && record[4].starts_with("$$") {
+        out.fatal = "Error: #[\\NoDiscard] is not supported for property hooks"
+        return .Null
+    }
     if target == 1 && site == code.len() {
         let at = class_at(code, record[3])
         if at < code.len() {
@@ -381,7 +389,7 @@ priv fn attribute_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
     if at == code.len() {
         let flags = internal_attribute_flags(h.tables[id].attribute_scope)
         let info = builtin_deprecation(h.tables[id].attribute_scope)
-        let target: i64 = if info.is_empty() { 1 } else if h.tables[id].attribute_scope.contains("::") { 16 } else { 64 }
+        let target: i64 = if info.is_empty() { 1 } else if h.tables[id].attribute_scope.ends_with("::__wakeup") { 4 } else if h.tables[id].attribute_scope.contains("::") { 16 } else { 64 }
         return match method {
             "getname" => detail(h, id, 0).clone(), "gettarget" => .Int(target), "isrepeated" => .Bool(false),
             "getarguments" => {

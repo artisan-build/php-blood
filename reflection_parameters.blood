@@ -42,6 +42,7 @@ priv fn reflected_parameters(mut h: Heap, w: Vec<str>, target: u64, closure: u64
         if value is .Object(id) {
             h.tables[id].reflected_scope = target
             h.tables[id].invoke_snapshot = snapshot
+            if w[0] == "internal_method" { h.tables[id].attribute_scope = w[1].clone() }
             share_reflected_closure(mut h, id, closure)
         }
         let cell = create(mut h, move value)
@@ -50,7 +51,7 @@ priv fn reflected_parameters(mut h: Heap, w: Vec<str>, target: u64, closure: u64
     .Array(list)
 }
 
-priv fn parameter_target(mut h: Heap, code: Vec<Instruction>, input: Value, mut snapshot: bool, mut out: Output) -> u64 {
+priv fn parameter_target(mut h: Heap, code: Vec<Instruction>, input: Value, mut snapshot: bool, mut internal: Vec<str>, mut out: Output) -> u64 {
     if input is .Binary(_) {
         let raw = binary_text(input)
         let target = callback_at(h, code, raw)
@@ -95,6 +96,14 @@ priv fn parameter_target(mut h: Heap, code: Vec<Instruction>, input: Value, mut 
     }
     let owner = reflected_name(h, code, raw)
     if owner.is_empty() { out.fatal = "ReflectionException: Class \"$raw\" does not exist"; return code.len() }
+    if date_reflector(owner) {
+        for name in internal_methods(owner) {
+            if std.text.eq_ignore_ascii_case(name, key) {
+                internal = date_signature(h, code, owner, name)
+                return code.len()
+            }
+        }
+    }
     for at in method_declarations(h, code, owner) {
         if std.text.eq_ignore_ascii_case(code[at].words[1].split("::")[1], key) { return at }
     }
@@ -117,9 +126,10 @@ priv fn construct_parameter(mut h: Heap, code: Vec<Instruction>, id: u64, mut ar
     }
     args[1] = move selector
     let snapshot = false
-    let target = parameter_target(mut h, code, args[0], mut snapshot, mut out)
-    if target == code.len() { return }
-    let w = parameter_header(h, code, target, args[0])
+    let w: Vec<str> = []
+    let target = parameter_target(mut h, code, args[0], mut snapshot, mut w, mut out)
+    if target < code.len() { w = parameter_header(h, code, target, args[0]) }
+    if w.is_empty() { return }
     let count = (w.len()-4)/3
     let index = if args[1] is .Int(n) {
         if n < 0 { out.fatal = "ValueError: ReflectionParameter::__construct(): Argument #2 ($$param) must be greater than or equal to 0"; return }
@@ -137,6 +147,7 @@ priv fn construct_parameter(mut h: Heap, code: Vec<Instruction>, id: u64, mut ar
     release(mut h, prior)
     h.tables[id].reflected_scope = target
     h.tables[id].invoke_snapshot = snapshot
+    h.tables[id].attribute_scope = if target == code.len() { w[1].clone() } else { "" }
     set_detail(mut h, id, 0, .Binary(std.bytes.of_str(name[1..])))
 }
 
@@ -245,7 +256,9 @@ priv fn parameter_text(mut h: Heap, code: Vec<Instruction>, owner: str, w: Vec<s
     text.push(w[4+index*3].replace("&", ""))
     if optional && fallback != "..." {
         text.push(" = ")
-        text.push(initializer_text(mut h, code, owner, fallback, mut out))
+        if w[0] == "internal_method" && fallback == "n" { text.push("null") }
+        else if w[0] == "internal_method" && fallback.starts_with("s") { text.push("\"${binary_text(literal(fallback))}\"") }
+        else { text.push(initializer_text(mut h, code, owner, fallback, mut out)) }
     }
     text.push(" ]")
     text
@@ -255,7 +268,11 @@ priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
     let target = h.tables[id].reflected_scope
     let closure = h.tables[id].reflected_object
     let snapshot = h.tables[id].invoke_snapshot
-    let w = parameter_header(h, code, target, h.cells[closure].value)
+    let w = if target == code.len() && closure == 0 {
+        let parts = h.tables[id].attribute_scope.split("::")
+        if parts.len() != 2 { out.unsupported = true; return .Null }
+        date_signature(h, code, parts[0], parts[1])
+    } else { parameter_header(h, code, target, h.cells[closure].value) }
     let name = binary_text(detail(h, id, 0))
     let index = parameter_offset(w, name)
     let fallback = w[5+index*3]
@@ -291,6 +308,7 @@ priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
         "allowsnull" => .Bool(hint.is_empty() || hint == "mixed" || type_members(hint).contains("null")),
         "getdeclaringclass" => if owner.is_empty() { .Null } else { declaring_reflector(mut h, code, owner) },
         "getdeclaringfunction" => {
+            if w[0] == "internal_method" { return reflector(mut h, "ReflectionMethod", .Binary(std.bytes.of_str(w[1].split("::")[1])), owner) }
             if !snapshot && closure == 0 && !owner.is_empty() { return method_reflector(mut h, code, target, owner) }
             let method_scope = !owner.is_empty()
             let kind = if method_scope { "ReflectionMethod" } else { "ReflectionFunction" }

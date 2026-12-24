@@ -12,7 +12,9 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
 attributes/001_placement attributes/003_ast_nodes attributes/009_doctrine_annotations_example
-attributes/028_grouped attributes/gh8421
+attributes/028_grouped attributes/029_reflect_internal_symbols attributes/gh8421
+attributes/override/001 attributes/override/018 attributes/override/gh12189
+attributes/override/gh12189_5 attributes/override/properties_01
 magic_methods/constructor_args magic_methods/magic_methods_inheritance_rules magic_methods/bug34893
 inheritance/bug38772 inheritance/bug43200_2 inheritance/bug62609 inheritance/bug71414
 get_resource_id constants/halt_compiler/halt02
@@ -1205,6 +1207,20 @@ catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsStrin
         $r = new ReflectionFunction('f'); $p = $r->getParameters()[0]; $a = $r->getAttributes()[0];
         echo $p, $a; var_dump($p->isDefaultValueConstant(), $p->getDefaultValueConstantName());
         var_dump($p->getDefaultValue(), $p->getDefaultValue(), $a->getArguments(), $a->getArguments(), f());''')
+    compare_source('date prototypes and internal default spellings', b'''<?php
+        $p = new ReflectionParameter([DateTimeZone::class, 'getTransitions'], 'timestampBegin');
+        var_dump($p->getDefaultValueConstantName(), $p->getDefaultValue());
+        echo $p->getDeclaringFunction();
+        $m = new ReflectionMethod(DateTimeImmutable::class, 'format');
+        echo $m, $m->getPrototype();
+        var_dump($m->hasTentativeReturnType(), $m->hasReturnType());
+        $m = new ReflectionMethod(DateTimeZone::class, '__wakeup');
+        $a = $m->getAttributes()[0];
+        var_dump($m->isDeprecated(), $a->getTarget(), $a->getArguments(), $a->newInstance());''')
+    for case in ['getDefaultValue', 'getDefaultValueConstantName', 'isDefaultValueAvailable',
+                 'isDefaultValueConstant', 'toString']:
+        path = reflection / 'internal_parameter_default_value' / ('ReflectionParameter_'+case+'_Internal.phpt')
+        compare_source(path.stem, *fixture_parts(path))
     for case in ['ReflectionAttribute_toString', 'ReflectionClass_toString_004', 'ReflectionClass_toString_007',
                  'ReflectionProperty_toString_001', 'ReflectionClassConstant_toString_error']:
         path = reflection / (case+'.phpt')
