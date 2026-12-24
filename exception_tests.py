@@ -73,6 +73,13 @@ if __name__ == '__main__':
         $a=[1];$o=new stdClass;$o->x=2;
         register_shutdown_function(function($a,$o){var_dump($a,$o->x);},$a,$o);
         $a[]=3;$o->x=4;unset($a,$o);exit(7);''', 7)
+    diagnostics('lookup interrupts argument evaluation and chains the original exception', b'''<?php
+        function side(){echo 'unexpected';return [];}
+        class C {static function ok(){} static function run(){
+            set_error_handler(function(){throw new Exception('prior');});
+            try {call_user_func_array('self::ok',side());}
+            catch(TypeError $e){echo $e->getMessage(),$e->getPrevious()->getMessage();}
+        }} C::run();''')
     diagnostics('shutdown binds weakly and appends new callbacks', b'''<?php declare(strict_types=1);
         function lastOne($v=9){echo $v;}
         register_shutdown_function(function(int ...$a){$a[]=5;var_dump($a,func_get_args());

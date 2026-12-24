@@ -23,6 +23,12 @@ priv fn loader_reason(h: Heap, code: Vec<Instruction>, raw: Value) -> str {
         if !(detail(h, id, y) is .Binary(_)) { return "second array member is not a valid method" }
         method = binary_text(detail(h, id, y))
     } else { return callback_reason(h, raw) }
+    let lower = std.text.ascii_lower_str(class)
+    if lower == "self" || lower == "parent" || lower == "static" {
+        if scope_of(h).is_empty() { return "cannot access \"$lower\" when no class scope is active" }
+        class = class_name(h, code, lower)
+        if class.is_empty() { return "cannot access \"parent\" when current class scope has no parent" }
+    }
     let owner = reflected_name(h, code, class)
     if owner.is_empty() { return "class \"$class\" not found" }
     let at = implementation(code, owner, method)
@@ -212,6 +218,7 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
         }
     }
     let owner = unalias(h, call.name)
+    if call.op == "prepare_callback" { return pc+1 }
     if array_callback(call.op) {
         let next = start_map(mut h, code, pc, false, mut out)
         if !out.fatal.is_empty() { window_error(mut h, code, call.op, call.inputs, mut out) }

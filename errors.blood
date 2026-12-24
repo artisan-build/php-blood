@@ -224,6 +224,16 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Va
     }
     let root: u64 = 0
     if arg != Value.Null && (op.starts_with("set") || shutdown) {
+        warn_relative_callback(h, code, arg, mut out)
+        // Shutdown runs outside the registering scope. Keep its resolved target and receiver.
+        if shutdown && !(arg is .Object(_)) {
+            let source = closure_source(h, arg)
+            if source is .Object(_) { arg = move source }
+            else {
+                let b = resolve_callable(h, code, source, mut out)
+                arg = bound_object(mut h, move b, false)
+            }
+        }
         let c = create(mut h, move arg)
         h.callbacks.push(c)
         root = h.callbacks.len()

@@ -183,11 +183,16 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let date = if w[3] == "invoke" || w[3] == "construct" { instant_header(h, code, w[4], w[6]) } else { [] }
     let builtin = w[3] == "dump" || w[3] == "map" || weak || reference || !date.is_empty()
     let target = if builtin { code.len() } else if w[3] == "call" { callback_at(h, code, w[4]) } else {
-        let receiver = h.cells[h.vars[variable(w[6])]].value
+        let receiver = h.cells[h.vars[variable(w[6])]].value.clone()
         if w[3] == "callable" {
             let b = invocation(h, code, receiver, w[4], mut out)
             if callback && !out.fatal.is_empty() {
-                out.fatal = "TypeError: ${w[4]}(): Argument #1 ($$callback) must be a valid callback, ${callback_reason(h, receiver)}"
+                warn_relative_callback(h, code, receiver, mut out)
+                out.fatal = "TypeError: ${w[4]}(): Argument #1 ($$callback) must be a valid callback, ${loader_reason(h, code, receiver)}"
+                if w[4] == "forward_static_call_array" {
+                    let args = read_value(h, w[2], mut out)
+                    window_error(mut h, code, w[4], [move receiver, move args], mut out)
+                }
                 return
             }
             magic = !b.magic.is_empty()
@@ -1188,6 +1193,21 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if static_cell(h, ins.target) != 0 { next = ins.target }
         }
         else if op == "static_local" { static_local(mut h, code, pc, ins.words, mut out) }
+        else if op == "prepare_callback" {
+            let input = read_value(h, ins.words[1], mut out)
+            warn_relative_callback(h, code, input, mut out)
+            let name = missing_callback_owner(h, code, input)
+            if !name.is_empty() {
+                let call = AutoloadCall { op: "prepare_callback", dst: "", name: move name, argument: "", inputs: [], roots: h.loaders.clone(), cursor: 0 }
+                next = autoload_next(mut h, code, pc, move call, mut out)
+            }
+        }
+        else if op == "verify_callback" {
+            let input = read_value(h, ins.words[2], mut out)
+            if !callable_value(h, code, input) {
+                out.fatal = "TypeError: ${ins.words[1]}(): Argument #1 ($$callback) must be a valid callback, ${loader_reason(h, code, input)}"
+            }
+        }
         else if op == "load_scope" {
             let scope = ins.words[1]
             if !h.loaders.is_empty() && scope != "self" && scope != "parent" && scope != "static" {

@@ -178,6 +178,9 @@ priv fn resolve_method(h: Heap, code: Vec<Instruction>, receiver: Value, method:
     if target == code.len() && out.fatal.starts_with("Error: Call to ") {
         let hook = if receiver is .Object(id) && inherits(h.tables[id], owner) { "__call" } else { "__callStatic" }
         b.target = implementation(code, owner, hook)
+        if b.target == code.len() && parts.len() == 2 && hook == "__call" {
+            b.target = implementation(code, owner, "__callStatic")
+        }
         b.magic = parts[parts.len()-1].clone()
         if b.target < code.len() { out.fatal = "" }
     }
@@ -625,6 +628,12 @@ priv fn array_forwarder(op: str) -> bool {
     op == "call_user_func_array" || op == "forward_static_call_array"
 }
 
+// PHP resolves these optimized calls before evaluating the remaining arguments.
+priv fn prepare_callback(mut p: Parser, line: u64, op: str, slot: str) {
+    emit(mut p, line, ["prepare_callback", slot.clone()])
+    emit(mut p, line, ["verify_callback", op.clone(), slot.clone()])
+}
+
 priv fn warn_relative_callback(h: Heap, code: Vec<Instruction>, input: Value, mut out: Output) {
     let member = ""
     let owner = ""
@@ -657,14 +666,14 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     let source = closure_source(h, input)
     let b = invocation(h, code, source, w[1], mut out)
     let direct = w[0] == "callable" && w[1] == "forward_static_call"
+    if direct || w[1] == "forward_static_call_array" { warn_relative_callback(h, code, input, mut out) }
     if direct && (!out.fatal.is_empty() || scope_of(h).is_empty()) {
         out.fatal = if out.fatal.is_empty() { "Error: Cannot call forward_static_call() when no class scope is active" }
-            else { "TypeError: forward_static_call(): Argument #1 ($$callback) must be a valid callback, ${callback_reason(h, input)}" }
+            else { "TypeError: forward_static_call(): Argument #1 ($$callback) must be a valid callback, ${loader_reason(h, code, input)}" }
         builtin_error(mut h, code, pc, w[1], 3, mut out)
         return pc+1
     }
     if !out.fatal.is_empty() { return pc+1 }
-    if direct || array_forwarder(w[1]) || w[1] == "call_user_func" { warn_relative_callback(h, code, input, mut out) }
     if (direct || w[1] == "forward_static_call_array") && !h.frames.is_empty() && !b.called.is_empty() && b.receiver == Value.Null {
         let caller = h.frames[h.frames.len()-1].called
         if derives(code, caller, b.called) { b.called = caller.clone() }

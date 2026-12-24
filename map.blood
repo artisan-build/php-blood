@@ -88,18 +88,22 @@ priv fn map_expression(mut p: Parser, line: u64, dst: str) fails { std.Malformed
     patch_here(mut p, begin)
 }
 
-priv fn load_array_callback(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, callback: Value, mut out: Output) -> Option<u64> {
-    if h.loaders.is_empty() { return .None }
+priv fn missing_callback_owner(h: Heap, code: Vec<Instruction>, callback: Value) -> str {
+    if h.loaders.is_empty() { return "" }
     let label = if callback is .Binary(_) { binary_text(callback) } else if callback is .Array(pair) && live_count(h.tables[pair]) == 2 {
         let x = position(h.tables[pair], .Int(0))
         let y = position(h.tables[pair], .Int(1))
-        if x == h.tables[pair].entries.len() || y == h.tables[pair].entries.len() { return .None }
+        if x == h.tables[pair].entries.len() || y == h.tables[pair].entries.len() { return "" }
         let receiver = detail(h, pair, x)
         let method = detail(h, pair, y)
-        if !(receiver is .Binary(_)) || !(method is .Binary(_)) { return .None }
+        if !(receiver is .Binary(_)) || !(method is .Binary(_)) { return "" }
         "${binary_text(receiver)}::${binary_text(method)}"
-    } else { return .None }
-    let owner = missing_scope_owner(h, code, label)
+    } else { return "" }
+    missing_scope_owner(h, code, label)
+}
+
+priv fn load_array_callback(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, callback: Value, mut out: Output) -> Option<u64> {
+    let owner = missing_callback_owner(h, code, callback)
     if owner.is_empty() { return .None }
     let inputs: Vec<Value> = []
     for entry in h.tables[id].entries { inputs.push(h.cells[entry.cell].value.clone()) }
