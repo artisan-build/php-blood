@@ -10,6 +10,7 @@ from harness import FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 COMPANIONS = {
+    ROOT / 'property_hooks/set_value_parameter_type_variance_004.inc': '3fc57ed74a5f3bb72185f9a61417975901119db37eeec4d8ec428db35dfcc076',
     ROOT / 'offsets/test_offset_helpers.inc': '34f49d2602d8f797044ffdb96e60d6f634b08849b3e1b5826f7a58a08316cd3d',
     ROOT / 'closures/closure_from_callable.inc': 'a737138ce93c63616ffd5f6076e0e666054e4797d06b194bb5782731864f6e3d',
     ROOT / 'attributes/030_strict_types.inc': 'e290fa4e9947017287f26772e99ca0147369690b3b50a2944a1a43c90cc6d548',

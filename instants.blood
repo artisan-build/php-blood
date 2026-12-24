@@ -191,26 +191,28 @@ priv fn new_timezone(mut h: Heap, zone: DateZone) -> Value {
     .Object(id)
 }
 
-priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) -> Vec<str> {
-    if name.contains("::") {
-        let pair = name.split("::")
-        if std.text.eq_ignore_ascii_case(name, "DateTimeZone::__set_state") { return ["static_method", "DateTimeZone::__set_state", "public", "DateTimeZone", "$$array", "", "array"] }
-        let owner = match std.text.ascii_lower_str(pair[0]) {
-            "datetime" => "DateTime", "datetimeimmutable" => "DateTimeImmutable", _ => return [],
-        }
-        let hint = match std.text.ascii_lower_str(pair[1]) {
-            "getlasterrors" => return ["static_method", "$owner::getLastErrors", "public", "array|false"],
-            "createfromformat" => return ["static_method", "$owner::createFromFormat", "public", "static|false", "$$format", "", "string", "$$datetime", "", "string", "$$timezone", "", "?DateTimeZone"],
-            "__set_state" => return ["static_method", "$owner::__set_state", "public", owner.clone(), "$$array", "", "array"],
-            "createfromtimestamp" => return ["static_method", "$owner::createFromTimestamp", "public", "static", "$$timestamp", "", "int|float"],
-            "createfrominterface" => "DateTimeInterface",
-            "createfromimmutable" => if owner == "DateTime" { "DateTimeImmutable" } else { return [] },
-            "createfrommutable" => if owner == "DateTimeImmutable" { "DateTime" } else { return [] },
-            _ => return [],
-        }
-        let suffix = match hint { "DateTimeInterface" => "Interface", "DateTime" => "Mutable", _ => "Immutable" }
-        return ["static_method", "$owner::createFrom$suffix", "public", "static", "$$object", "", hint.clone()]
+priv fn static_date_header(name: str) -> Vec<str> {
+    let pair = name.split("::")
+    if std.text.eq_ignore_ascii_case(name, "DateTimeZone::__set_state") { return ["static_method", "DateTimeZone::__set_state", "public", "DateTimeZone", "$$array", "", "array"] }
+    let owner = match std.text.ascii_lower_str(pair[0]) {
+        "datetime" => "DateTime", "datetimeimmutable" => "DateTimeImmutable", _ => return [],
     }
+    let hint = match std.text.ascii_lower_str(pair[1]) {
+        "getlasterrors" => return ["static_method", "$owner::getLastErrors", "public", "array|false"],
+        "createfromformat" => return ["static_method", "$owner::createFromFormat", "public", "static|false", "$$format", "", "string", "$$datetime", "", "string", "$$timezone", "", "?DateTimeZone"],
+        "__set_state" => return ["static_method", "$owner::__set_state", "public", owner.clone(), "$$array", "", "array"],
+        "createfromtimestamp" => return ["static_method", "$owner::createFromTimestamp", "public", "static", "$$timestamp", "", "int|float"],
+        "createfrominterface" => "DateTimeInterface",
+        "createfromimmutable" => if owner == "DateTime" { "DateTimeImmutable" } else { return [] },
+        "createfrommutable" => if owner == "DateTimeImmutable" { "DateTime" } else { return [] },
+        _ => return [],
+    }
+    let suffix = match hint { "DateTimeInterface" => "Interface", "DateTime" => "Mutable", _ => "Immutable" }
+    ["static_method", "$owner::createFrom$suffix", "public", "static", "$$object", "", hint.clone()]
+}
+
+priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) -> Vec<str> {
+    if name.contains("::") { return static_date_header(name) }
     let .Object(id) = h.cells[h.vars[variable(slot)]].value else { return [] }
     let zone = inherits(h.tables[id], "DateTimeZone")
     if !zone && !inherits(h.tables[id], "DateTimeInterface") { return [] }

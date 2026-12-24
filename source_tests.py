@@ -118,6 +118,8 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+ast/ast_serialize_floats ast/zend-pow-assign functions/007 class_alias/bug54624
+exceptions/exception_handler/bug47714
 constexpr/new constexpr/new_named_params
 access_modifiers/access_modifiers_008 access_modifiers/access_modifiers_009
 access_modifiers/access_modifiers_011 access_modifiers/access_modifiers_012
@@ -964,6 +966,12 @@ if __name__ == '__main__':
         }
         function keep($value): string|S { return $value; }
         $s = new S; var_dump(text($s), text(new Bad), keep($s) === $s);''')
+    compare_source('date override resolves a missing return class through autoload', b'''<?php
+        spl_autoload_register(function($name){echo $name;class Result extends DateTime{}});
+        class Clock extends DateTime {
+            public static function createFromFormat($a,$b,$z=null): Result {}
+        }
+        var_dump(class_exists('Result',false));''')
     compare_source('tentative returns can be suppressed without weakening parameter checks', b'''<?php
         class Clock extends DateTime {
             #[ReturnTypeWillChange] public function format($pattern) { return $pattern; }
