@@ -265,9 +265,14 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
         if !out.fatal.is_empty() { window_error(mut h, code, call.op, call.inputs, mut out) }
         return next
     }
-    if call.op == "reflect" {
+    if call.op == "static_access" {
+        let next = pc+1
+        static_property(mut h, code, pc, mut next, move call.argument, mut out)
+        return next
+    }
+    if call.op == "reflect" || call.op == "reflect_static" {
         let w = code[pc].words
-        let factory = w[1] != "__construct"
+        let factory = call.op == "reflect" && w[1] != "__construct"
         let receiver = if factory { 0 } else { h.vars[variable(w[3])] }
         let _ = reflection_values(mut h, code, w, receiver, factory, move call.argument, move call.inputs, mut out)
         if w[0] == "invoke" && w[3].starts_with("@") { bind(mut h, .Var(variable(w[3])), 0) }
