@@ -89,6 +89,9 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+type_declarations/add_return_type type_declarations/closure_with_variadic
+type_declarations/self_on_closure_in_method type_declarations/standalone_null
+type_declarations/static_type_in_final_class
 magic_methods/bug46409 inheritance/argument_restriction_004 inheritance/bug62609_2
 ArrayAccess/ArrayAccess_indirect_append ArrayAccess/bug71731
 dereference/dereference_005 dereference/dereference_006 dereference/dereference_008
@@ -872,6 +875,12 @@ if __name__ == '__main__':
         $a=[[2]];$before=$a;$x=5;
         try { snapshot()[0][0] =& $x; } catch (Error $e) { echo $e->getMessage(); }
         live()[0][0] =& $x; $x++; var_dump($a,$before);''')
+    compare_source('tentative returns can be suppressed without weakening parameter checks', b'''<?php
+        class Clock extends DateTime {
+            #[ReturnTypeWillChange] public function format($pattern) { return $pattern; }
+            public function &getTimestamp() { static $n = 2; return $n; }
+        }
+        echo 'declared';''')
     compare_source('a sensitive wrapper hides its private readonly field from dumps', b'''<?php
         $v = new SensitiveParameterValue('sample');
         $r = new ReflectionClass($v);
