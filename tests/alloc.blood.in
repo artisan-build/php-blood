@@ -526,6 +526,17 @@ test "a throwing header callback releases captured state and preserves the body"
     }
 }
 
+test "a throwing output handler releases its capture and deferred dump writes" {
+    let code = compile_php("<?php $$o=new stdClass;ob_start(function($$s) use ($$o){throw new Exception;},1);try{var_dump('abc');}catch(Throwable){}")?
+    provide { Allocator, LibMath, Entropy, WallClock } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "nested output buffers release captured bytes" {
     let code = compile_php("<?php ob_start();echo 'ab';ob_start();echo 'cd';ob_flush();echo 'e';ob_end_flush();echo strlen(ob_get_clean());")?
     provide { Allocator, LibMath, Entropy, WallClock } {

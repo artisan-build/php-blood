@@ -1,7 +1,61 @@
 namespace php_blood
 
 priv struct OutputBuffer {
+    root: u64, label: str,
     parent: std.bytes.Bytes, chunk: u64, capacity: u64, used: u64, flags: i64
+}
+
+@derive(Copy)
+priv struct BufferCall { index: u64, phase: i64, exiting: bool }
+
+priv fn start_handler(mut h: Heap, code: Vec<Instruction>, pc: u64, call: BufferCall, mut out: Output) -> u64 {
+    out.buffer_call = .None
+    out.handling_output = true
+    let i = call.index
+    let cell = h.callbacks[out.buffers[i].root-1]
+    let bytes = if i+1 == out.buffers.len() { out.data.view_of().to_vec() } else { out.buffers[i+1].parent.view_of().to_vec() }
+    out.buffers[i].used = bytes.len()
+    let phase = if (out.buffers[i].flags & 4096) == 0 { call.phase | 1 } else { call.phase }
+    callback_frame(mut h, code, pc, cell, .OutputHandler(call), [.Binary(move bytes), .Int(phase)], mut out)
+}
+
+priv fn finish_handler(mut h: Heap, code: Vec<Instruction>, caller: u64, call: BufferCall, result: u64, mut out: Output) {
+    out.handling_output = false
+    let i = call.index
+    let current = i+1 == out.buffers.len()
+    let final = (call.phase & 8) != 0
+    let failed = result == 0 || h.cells[result].value == Value.Bool(false)
+    let bytes = if current { std.mem.take(mut out.data) } else { std.mem.take(mut out.buffers[i+1].parent) }
+    if bytes.len() > out.buffers[i].used {
+        let saved = out.line
+        let origin = if caller == code.len() && final { out.line = 0; "PHP Request Shutdown" }
+            else if caller > 0 && code[caller-1].words[0] == "buffer" { "${code[caller-1].words[2]}()" }
+            else if !h.frames.is_empty() { "${code[h.frames[h.frames.len()-1].target].words[1]}()" } else { "main()" }
+        let message = "Deprecated: $origin: Producing output from user output handler ${out.buffers[i].label} is deprecated"
+        diagnose(mut out, message)
+        out.buffers[i].parent.push_bytes(out.data)
+        out.data.clear()
+        out.line = saved
+    }
+    if (call.phase & 2) == 0 {
+        if failed { out.buffers[i].parent.push_bytes(bytes) }
+        else if h.cells[result].value != Value.Bool(true) {
+            let value = h.cells[result].value.clone()
+            if convert(mut h, value, "string", mut out) is .Binary(text) { out.buffers[i].parent.push_bytes(text) }
+        }
+    }
+    if final {
+        let buffer = out.buffers.pop() catch { _ => { assert false; return } }
+        out.data = move buffer.parent
+        let cell = h.callbacks[buffer.root-1]
+        h.callbacks[buffer.root-1] = 0
+        release(mut h, cell)
+    } else {
+        out.buffers[i].used = 0
+        out.buffers[i].flags |= if failed { 12288 } else { 20480 }
+        if failed { out.buffers[i].capacity = 0 }
+    }
+    if i > 0 { drain_from(mut out, i, false) }
 }
 
 // Explicit flushes hide the output buffer from the header callback. A
@@ -62,7 +116,13 @@ priv fn record_output(mut buffer: OutputBuffer, used: u64) {
 // where it can trigger another flush without closing either buffer.
 priv fn drain_chunks(mut out: Output, flush: bool) {
     let depth = out.buffers.len()
-    let used = out.data.len()
+    drain_from(mut out, depth, flush)
+}
+
+priv fn drain_from(mut out: Output, start: u64, flush: bool) {
+    if out.handling_output || out.buffer_call is .Some(_) { return }
+    let depth = start
+    let used = if start == out.buffers.len() { out.data.len() } else { out.buffers[start].parent.len() }
     while depth > 0 {
         let i = depth-1
         record_output(mut out.buffers[i], used)
@@ -77,11 +137,16 @@ priv fn drain_chunks(mut out: Output, flush: bool) {
             }
             out.sending = .Some(move saved)
         }
-        if !(current && flush) && (chunk == 0 || used < chunk) { break }
+        let disabled = (out.buffers[i].flags & 8192) != 0
+        if !(current && flush) && !disabled && (chunk == 0 || used < chunk) { break }
+        if out.buffers[i].root != 0 && !disabled {
+            out.buffer_call = .Some(BufferCall { index: i, phase: 0, exiting: false })
+            break
+        }
         let bytes = if current { std.mem.take(mut out.data) }
             else { std.mem.take(mut out.buffers[depth].parent) }
         out.buffers[i].parent.push_bytes(bytes)
-        out.buffers[i].flags |= 20480
+        if !disabled { out.buffers[i].flags |= 20480 } else { out.buffers[i].capacity = 0 }
         out.buffers[i].used = 0
         used = out.buffers[i].parent.len()
         depth -= 1
@@ -92,7 +157,7 @@ priv fn buffer_info(mut h: Heap, out: Output, handlers: bool, full: bool) -> Val
     let result = allocate(mut h)
     let depth = out.buffers.len()
     for i in 0..depth {
-        let label = Value.Binary(std.bytes.of_str("default output handler"))
+        let label = Value.Binary(std.bytes.of_str(out.buffers[i].label))
         if handlers {
             let c = create(mut h, move label)
             append_dense(mut h, result, c)
@@ -102,7 +167,7 @@ priv fn buffer_info(mut h: Heap, out: Output, handlers: bool, full: bool) -> Val
         let b = out.buffers[i]
         let row = if full { allocate(mut h) } else { result }
         debug_item(mut h, row, "name", move label)
-        debug_item(mut h, row, "type", .Int(0))
+        debug_item(mut h, row, "type", .Int(b.flags & 1))
         debug_item(mut h, row, "flags", .Int(b.flags))
         debug_item(mut h, row, "level", .Int(i.to_i64()))
         debug_item(mut h, row, "chunk_size", .Int(b.chunk.to_i64()))
@@ -127,7 +192,7 @@ priv fn buffer_builtin(name: str) -> bool {
 
 // The current sink stays in out.data so dumps, echo and inline diagnostics
 // all see the same buffer. The separate stderr sink never enters this stack.
-priv fn buffer_operation(mut h: Heap, w: Vec<str>, mut out: Output) -> Value {
+priv fn buffer_operation(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> Value {
     let name = w[2]
     if name == "ob_get_status" || name == "ob_list_handlers" {
         let full = false
@@ -144,6 +209,7 @@ priv fn buffer_operation(mut h: Heap, w: Vec<str>, mut out: Output) -> Value {
         return buffer_info(mut h, out, name == "ob_list_handlers", full)
     }
     if name == "ob_start" {
+        if out.handling_output { out.unsupported = true; return .Null }
         let chunk: u64 = 0
         let flags: i64 = 112
         for i in 4..w.len() {
@@ -167,8 +233,28 @@ priv fn buffer_operation(mut h: Heap, w: Vec<str>, mut out: Output) -> Value {
                 if flags >= 2147483648 { flags -= 4294967296 }
             }
         }
+        let root: u64 = 0
+        let label = "default output handler"
+        if w.len() > 3 {
+            let handler = read_value(h, w[3], mut out)
+            if handler != Value.Null {
+                if !callable_value(h, code, handler) {
+                    let reason = loader_reason(h, code, handler)
+                    diagnose(mut out, "Warning: ob_start(): $reason")
+                    diagnose(mut out, "Notice: ob_start(): Failed to create buffer")
+                    return .Bool(false)
+                }
+                let b = resolve_callable(h, code, handler, mut out)
+                if b.target >= code.len() { out.unsupported = true; return .Null }
+                label = closure_name(code, b)
+                let cell = create(mut h, move handler)
+                h.callbacks.push(cell)
+                root = h.callbacks.len()
+                flags |= 1
+            }
+        }
         let parent = std.mem.take(mut out.data)
-        out.buffers.push(OutputBuffer { parent: move parent, chunk, capacity: buffer_block(chunk), used: 0, flags })
+        out.buffers.push(OutputBuffer { root, label: move label, parent: move parent, chunk, capacity: buffer_block(chunk), used: 0, flags })
         return .Bool(true)
     }
     let depth = out.buffers.len()
@@ -186,6 +272,7 @@ priv fn buffer_operation(mut h: Heap, w: Vec<str>, mut out: Output) -> Value {
     }
     if name == "ob_get_length" { return .Int(out.data.len().to_i64()) }
     if name == "ob_get_contents" { return .Binary(out.data.view_of().to_vec()) }
+    if out.handling_output { out.unsupported = true; return .Null }
     let permission: i64 = if name == "ob_clean" { 16 } else if name == "ob_flush" { 32 } else { 64 }
     if (out.buffers[depth-1].flags & permission) == 0 {
         let action = match name {
@@ -194,10 +281,18 @@ priv fn buffer_operation(mut h: Heap, w: Vec<str>, mut out: Output) -> Value {
         }
         let capture = name == "ob_get_clean" || name == "ob_get_flush"
         let snapshot = if capture { Value.Binary(out.data.view_of().to_vec()) } else { Value.Bool(false) }
-        let handler = "default output handler (${depth-1})"
+        let handler = "${out.buffers[depth-1].label} (${depth-1})"
         diagnose(mut out, "Notice: $name(): Failed to $action buffer of $handler")
         if capture { diagnose(mut out, "Notice: $name(): Failed to delete buffer of $handler") }
         return snapshot
+    }
+    if out.buffers[depth-1].root != 0 && (out.buffers[depth-1].flags & 8192) == 0 {
+        let phase: i64 = match name {
+            "ob_flush" => 4, "ob_clean" => 2, "ob_get_clean" | "ob_end_clean" => 10, _ => 8,
+        }
+        out.buffer_call = .Some(BufferCall { index: depth-1, phase, exiting: false })
+        if name == "ob_get_clean" || name == "ob_get_flush" { return .Binary(out.data.view_of().to_vec()) }
+        return .Bool(true)
     }
     if name == "ob_flush" || name == "ob_clean" {
         if name == "ob_flush" { drain_chunks(mut out, true) }
@@ -206,6 +301,11 @@ priv fn buffer_operation(mut h: Heap, w: Vec<str>, mut out: Output) -> Value {
     }
     let current = std.mem.take(mut out.data)
     let buffer = out.buffers.pop() catch { _ => { assert false; return .Null } }
+    if buffer.root != 0 {
+        let cell = h.callbacks[buffer.root-1]
+        h.callbacks[buffer.root-1] = 0
+        release(mut h, cell)
+    }
     out.data = move buffer.parent
     if name == "ob_end_flush" || name == "ob_get_flush" { out.data.push_bytes(current) }
     if name == "ob_get_clean" || name == "ob_get_flush" { return .Binary(current.into_vec()) }

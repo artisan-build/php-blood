@@ -350,6 +350,13 @@ if __name__ == '__main__':
     compare_source('stream copies to stderr share bytes but not cursor positions', b'''<?php
         $f=fopen('php://stderr','w');$r=fopen('data:,abc','r');
         var_dump(stream_copy_to_stream($r,$f),fwrite(STDERR,'!'),ftell($f),ftell(STDERR),fclose($f));''')
+    compare_source('output phases and dump boundaries survive nested flushes', br'''<?php
+        ob_start(function($s,$phase){fwrite(STDERR,"$phase:$s;");return "[$s]";},3);
+        ob_start(function($s,$phase){fwrite(STDERR,"$phase:$s;");return "<$s>";});
+        echo 'x';ob_clean();echo 'y';ob_flush();echo "a\0b";var_dump(ob_get_flush());''')
+    compare_source('throwing during a string dump preserves the complete dump', b'''<?php
+        ob_start(function($s){fwrite(STDOUT,"[$s]");throw new Exception;},1);
+        try{var_dump("abc");}catch(Throwable){echo "caught";}''')
     diagnostics('chunk thresholds flush complete writes through parents', b'''<?php
         ob_start(); ob_start(null,5); echo 'a'; ob_start(null,3); echo 'bc';
         $before=ob_get_status(true); echo 'de'; $after=ob_get_status(true);

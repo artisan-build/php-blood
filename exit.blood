@@ -34,6 +34,13 @@ priv fn exit_request(mut h: Heap, code: Vec<Instruction>, pc: u64, offset: u64, 
         builtin_error(mut h, code, pc, name, offset, mut out)
         return pc+1
     }
+    if status is .Binary(_) && !out.buffers.is_empty() {
+        drain_chunks(mut out, false)
+        if out.buffer_call is .Some(call) {
+            out.buffer_call = .Some(BufferCall { index: call.index, phase: call.phase, exiting: true })
+            return pc+1
+        }
+    }
     abandon_stack(mut h, code, false, mut out)
     code.len()
 }
@@ -49,6 +56,7 @@ priv fn abandon_stack(mut h: Heap, code: Vec<Instruction>, fatal: bool, mut out:
             out.pending_debug = []
             out.byte_write = .None
         }
+        if frame.resume is .OutputHandler(call) { finish_handler(mut h, code, frame.caller, call, 0, mut out) }
         if frame.resume is .Header { finish_headers(mut h, mut out) }
         if frame.resume is .Shutdown { out.shutdown_index = out.shutdown.len() }
         if frame.resume is .Fiber(root) {

@@ -973,6 +973,13 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         release(mut h, result)
         return caller
     }
+    if frame.resume is .OutputHandler(call) {
+        out.line = frame.line
+        finish_handler(mut h, code, caller, call, result, mut out)
+        release(mut h, result)
+        if call.exiting { abandon_stack(mut h, code, false, mut out); return code.len() }
+        return caller
+    }
     if frame.resume is .Header { finish_headers(mut h, mut out); release(mut h, result); return caller }
     if frame.resume is .Shutdown || frame.resume is .Uncaught { release(mut h, result); return caller }
     if frame.resume is .Tick(index) {
@@ -1484,6 +1491,17 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
     let refs: Vec<u64> = []
     let arrays: Vec<u64> = []
     while !out.unsupported && out.fatal.is_empty() {
+        if out.buffer_call is .Some(call) && h.raised == 0 {
+            pc = start_handler(mut h, code, pc, call, mut out)
+            continue
+        }
+        // A string dump finishes all three writes even when a handler throws.
+        if !out.handling_output && !out.dump_writes.is_empty() {
+            let bytes = out.dump_writes.pop() catch { _ => { assert false; return false } }
+            out.data.push_bytes(bytes)
+            drain_chunks(mut out, false)
+            continue
+        }
         // var_dump finishes its arguments even if the header callback throws.
         if out.sent_line == 0 && !(pc < code.len() && code[pc].words[0] == "dump" && code[pc].target > 1) &&
             (if out.buffers.is_empty() { out.data.len() > 0 } else { out.buffers[0].parent.len() > 0 }) {
@@ -1520,6 +1538,24 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             continue
         }
         if shutdown && !shutdown_object(mut h) {
+            if !out.buffers.is_empty() && !out.handling_output {
+                let i = out.buffers.len()-1
+                if out.buffers[i].root != 0 && (out.buffers[i].flags & 8192) == 0 {
+                    pc = start_handler(mut h, code, pc, BufferCall { index: i, phase: 8, exiting: false }, mut out)
+                    continue
+                }
+                let buffer = out.buffers.pop() catch { _ => { assert false; return false } }
+                let current = std.mem.take(mut out.data)
+                out.data = move buffer.parent
+                out.data.push_bytes(current)
+                if buffer.root != 0 {
+                    let cell = h.callbacks[buffer.root-1]
+                    h.callbacks[buffer.root-1] = 0
+                    release(mut h, cell)
+                }
+                drain_chunks(mut out, false)
+                continue
+            }
             if out.sent_line != 0 || out.header_root == 0 { break }
             out.final_headers = true
             pc = send_headers(mut h, code, pc, mut out)
@@ -1635,7 +1671,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             write_slot(mut h, ins.words[1], move result, mut out)
         }
         else if op == "buffer" {
-            let value = buffer_operation(mut h, ins.words, mut out)
+            let value = buffer_operation(mut h, code, ins.words, mut out)
             if !out.fatal.is_empty() { builtin_error(mut h, code, pc, ins.words[2], 3, mut out) }
             write_slot(mut h, ins.words[1], move value, mut out)
         }
@@ -1945,7 +1981,11 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         else if op == "dump" && !ins.words[1].contains("/") {
             let v = read_value(h, ins.words[1], mut out)
-            next = debug_value(mut h, code, pc, v, "", .Undefined, mut out)
+            if v is .Binary(bytes) && !out.buffers.is_empty() && !out.handling_output && out.fatal.is_empty() {
+                out.data.push_str("string(${bytes.len()}) \"")
+                out.dump_writes.push(std.bytes.of_str("\"\n"))
+                if !bytes.is_empty() { out.dump_writes.push(bytes.clone()) }
+            } else { next = debug_value(mut h, code, pc, v, "", .Undefined, mut out) }
         }
         else if op == "pow" {
             let a = read_value(h, ins.words[2], mut out)
