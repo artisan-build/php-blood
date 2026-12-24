@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv extern service Regex {
-    fn search(pattern: [u8], text: [u8], modifiers: [u8], start: u64, all: i32, mut spans: [u64], mut names: [u8]) -> i32 = "kin_match"
+    fn search(pattern: [u8], text: [u8], modifiers: [u8], start: u64, remaining: u64, skip_empty: i32, mut spans: [u64], mut names: [u8]) -> i32 = "kin_match"
 }
 
 priv fn preg_builtin(op: str) -> bool { op == "preg_match" || op == "preg_match_all" }
@@ -68,9 +68,15 @@ priv fn preg_match(mut h: Heap, op: str, args: Vec<Value>, dest: str, mut out: O
     // Each group needs at least two pattern bytes. Include match zero.
     let capacity = if end-begin > 1023 { 512 } else { (end-begin-1)/2+1 }
     let all = op == "preg_match_all"
+    let split = op == "preg_split"
     let order = flags & 255
-    let invalid = if all { order > 2 } else { order != 0 }
-    let rows = if all && !invalid { text.len()*2+1 } else { 1 }
+    let invalid = if all { order > 2 } else { !split && order != 0 }
+    let rows = if (all && !invalid) || split { text.len()*2+1 } else { 1 }
+    let remaining = rows
+    if split && args.len() > 2 && args[2] is .Int(limit) {
+        if limit < -1 { remaining = 0 }
+        if limit > 0 { remaining = limit.to_u64()-1 }
+    }
     let need = (capacity+1)*2*rows
     let slots = if need > 32768 { 32770 } else { need+2 }
     let spans: Vec<u64> = []
@@ -78,7 +84,7 @@ priv fn preg_match(mut h: Heap, op: str, args: Vec<Value>, dest: str, mut out: O
     while spans.len() < slots { spans.push(std.u64.MAX) }
     let marks = if rows > 256 { 65536 } else { rows*256 }
     let names = std.bytes.of_str(std.text.repeat("\x00", capacity*128+marks))
-    let rc = Regex.search(pattern[begin+1..end], text[..], pattern[end+1..], start, if all && !invalid { 1 } else { 0 }, mut spans, mut names)
+    let rc = Regex.search(pattern[begin+1..end], text[..], pattern[end+1..], start, remaining, if split && (flags & 1) != 0 { 1 } else { 0 }, mut spans, mut names)
     if rc == -1001 || rc == -63 { out.unsupported = true; return .Null }
     if rc == -1000 {
         let message = std.text.from_utf8_slice(names[..spans[1]]) ?? ""
@@ -98,7 +104,48 @@ priv fn preg_match(mut h: Heap, op: str, args: Vec<Value>, dest: str, mut out: O
     }
     if invalid { out.fatal = "ValueError: $op(): Argument #4 ($$flags) must be a PREG_* constant"; return .Null }
     h.preg_error = if rc >= -1 { 0 } else if rc >= -23 { 4 } else if rc == -36 { 5 } else if rc == -47 { 2 } else if rc == -53 { 3 } else { 1 }
-    if rc < -1 { .Bool(false) } else { .Int(spans[1].to_i64()) }
+    if rc < -1 { return .Bool(false) }
+    if split { return preg_parts(mut h, text, spans, flags, mut out) }
+    .Int(spans[1].to_i64())
+}
+
+priv fn preg_parts(mut h: Heap, text: Vec<u8>, spans: Vec<u64>, flags: u64, mut out: Output) -> Value {
+    let dst = allocate(mut h)
+    let previous: u64 = 0
+    let bytes: u64 = 0
+    for row in 0..spans[1]+1 {
+        let at = 2+row*(spans[0]+1)*2
+        let tail = row == spans[1]
+        let count = if tail || (flags & 2) == 0 { 1 } else { spans[at] }
+        for i in 0..count {
+            let first = if i == 0 { previous } else { spans[at+2+i*2] }
+            let last = if tail { text.len() } else if i == 0 { spans[at+2] } else { spans[at+3+i*2] }
+            if first == last && (flags & 1) != 0 { continue }
+            let value = preg_piece(mut h, text, first, last, false, (flags & 4) != 0, mut bytes, mut out)
+            if out.unsupported { return .Array(dst) }
+            let cell = create(mut h, move value)
+            append_dense(mut h, dst, cell)
+        }
+        if !tail { previous = spans[at+3] }
+    }
+    .Array(dst)
+}
+
+priv fn preg_piece(mut h: Heap, text: Vec<u8>, first: u64, last: u64, nullable: bool, offset: bool, mut bytes: u64, mut out: Output) -> Value {
+    let missing = first == std.u64.MAX
+    if !missing {
+        if last < first || last > text.len() { out.unsupported = true; return .Null }
+        bytes += last-first
+        if bytes > 1048576 { out.unsupported = true; return .Null }
+    }
+    let value = if !missing { Value.Binary(text[first..last].to_vec()) } else if nullable { Value.Null } else { Value.Binary([]) }
+    if !offset { return move value }
+    let pair = allocate(mut h)
+    let capture = create(mut h, move value)
+    let index = create(mut h, .Int(if missing { -1 } else { first.to_i64() }))
+    append_dense(mut h, pair, capture)
+    append_dense(mut h, pair, index)
+    .Array(pair)
 }
 
 priv fn preg_captures(mut h: Heap, dst: u64, text: Vec<u8>, spans: Vec<u64>, names: Vec<u8>, all: bool, flags: u64, mut out: Output) {
@@ -152,20 +199,8 @@ priv fn preg_row(mut h: Heap, id: u64, text: Vec<u8>, spans: Vec<u64>, names: Ve
         let first = spans[at+2+i*2]
         let last = spans[at+3+i*2]
         let missing = first == std.u64.MAX
-        if !missing {
-            if last < first || last > text.len() { out.unsupported = true; return }
-            bytes += last-first
-            if bytes > 1048576 { out.unsupported = true; return }
-        }
-        let value = if !missing { Value.Binary(text[first..last].to_vec()) } else if (flags & 512) != 0 { Value.Null } else { Value.Binary([]) }
-        if (flags & 256) != 0 {
-            let pair = allocate(mut h)
-            let capture = create(mut h, move value)
-            let index = create(mut h, .Int(if missing { -1 } else { first.to_i64() }))
-            append_dense(mut h, pair, capture)
-            append_dense(mut h, pair, index)
-            value = .Array(pair)
-        }
+        let value = preg_piece(mut h, text, first, last, (flags & 512) != 0, (flags & 256) != 0, mut bytes, mut out)
+        if out.unsupported { return }
         if targets.is_empty() { preg_insert(mut h, id, names, i, move value, missing, mut out) }
         else {
             let cell = create(mut h, move value)

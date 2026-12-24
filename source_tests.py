@@ -1387,11 +1387,17 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
                    bug47229 bug47662 bug61780 bug67238 bug72688 bug74873 bug75355 bug76512 bug77827 bug78853
                    bug79846 errors06 match_flags2 pcre_extended preg_quote_basic study ungreedy
                    preg_match_all_basic preg_match_all_edit_basic bug34790 bug40909 bug41638 bug42298
-                   bug52971 dollar_endonly match_flags multiline request47456'''.split():
+                   bug52971 dollar_endonly match_flags multiline request47456 preg_split_basic
+                   bug42737 bug80866 errors02 bug20528 bug42945 bug76127'''.split():
         path = pcre / (case+'.phpt')
         parts = read_fixture(path)
         if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
             raise SystemExit(f'failed {path}')
+    compare_source('PCRE split budgets count only returned fields, not delimiters', br'''<?php
+        var_dump(preg_split('/(,)|(:)/', ':a,b,c', 2, 7));
+        var_dump(preg_split('//u', "\xff", 1), preg_last_error());
+        var_dump(preg_split('/(,)|(:)/', ':a,b,c', flags: 6));
+    ''')
     compare_source('PCRE retries empty matches before advancing a UTF-8 character', br'''<?php
         foreach ([PREG_PATTERN_ORDER, PREG_SET_ORDER] as $order) {
             preg_match_all('/(?=a)|(?<letter>a)(*MARK:hit)|$/u', "\xc3\xa9aa", $m,

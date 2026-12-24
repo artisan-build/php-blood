@@ -18,7 +18,7 @@ priv fn class_probe(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
-    if preg_builtin(op) || op == "preg_last_error" || op == "preg_last_error_msg" { return true }
+    if preg_builtin(op) || op == "preg_split" || op == "preg_last_error" || op == "preg_last_error_msg" { return true }
     if op == "getenv" || op == "putenv" { return true }
     if inventory_builtin(op) { return true }
     if op == "getopt" || op == "parse_str" || op == "http_build_query" || op == "parse_url" { return true }
@@ -40,7 +40,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
-    if preg_builtin(op) { return 2 }
+    if preg_builtin(op) || op == "preg_split" { return 2 }
     if op == "preg_last_error" || op == "preg_last_error_msg" { return 0 }
     if op == "getenv" { return 0 }
     if op == "putenv" { return 1 }
@@ -82,6 +82,7 @@ priv fn window_required(op: str) -> u64 {
 
 priv fn window_labels(op: str) -> Vec<str> {
     if preg_builtin(op) { return ["pattern", "subject", "matches", "flags", "offset"] }
+    if op == "preg_split" { return ["pattern", "subject", "limit", "flags"] }
     if op == "preg_last_error" || op == "preg_last_error_msg" { return [] }
     if op == "getenv" { return ["name", "local_only"] }
     if op == "putenv" { return ["assignment"] }
@@ -378,9 +379,9 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
             let option = if call.inputs.len() == 2 { result.clone() } else { Value.Undefined }
             return debug_value(mut h, code, pc, call.inputs[0], call.dst, option, mut out)
         }
-        if preg_builtin(call.op) {
-            if w[w.len()-1].starts_with("...") { out.unsupported = true; return pc+1 }
-            let dest = if call.inputs.len() > 2 { w[w.len()-call.inputs.len()+2].clone() } else { "" }
+        if preg_builtin(call.op) || call.op == "preg_split" {
+            if preg_builtin(call.op) && w[w.len()-1].starts_with("...") { out.unsupported = true; return pc+1 }
+            let dest = if preg_builtin(call.op) && call.inputs.len() > 2 { w[w.len()-call.inputs.len()+2].clone() } else { "" }
             let first = out.notices.len()
             result = preg_match(mut h, call.op, call.inputs, dest, mut out)
             notice_origin(mut out, first, call.op, call.inputs)
@@ -550,7 +551,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let parameter = "#${i+1} ($$$label)"
         if label == "callback" && autoload_builtin(op) { continue }
         if args[i] == Value.Undefined {
-            if preg_builtin(op) && i >= 2 { args[i] = .Int(0); continue }
+            if (preg_builtin(op) || op == "preg_split") && i >= 2 { args[i] = .Int(0); continue }
             if op == "getenv" && i == 0 { args[i] = .Null; continue }
             if op == "getopt" && i > 0 { continue }
             if (op == "str_getcsv" || op == "fgetcsv") && i > 0 { continue }
@@ -704,7 +705,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         args[i] = move value
     }
-    if preg_builtin(op) { return .Null }
+    if preg_builtin(op) || op == "preg_split" { return .Null }
     if inventory_builtin(op) { return inventory_result(mut h, code, op, args, mut out) }
     if unary_string(op) { return internal_call(mut h, op, args[0], mut out) }
     if op == "strtr" { return translate_bytes(mut h, args, mut join, mut out) }
