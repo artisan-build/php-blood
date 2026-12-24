@@ -59,11 +59,11 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,017 selected programs in three groups, including all 47 programs in `Zend/tests/nullsafe_operator`. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,030 selected programs in three groups, including all 47 programs in `Zend/tests/nullsafe_operator`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,511 Zend programs, 338 standard extension tests (184 array, 114 string, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 22 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Literal tests](source_tests.py) compare 1,514 Zend programs, 338 standard extension tests (184 array, 114 string, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 22 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 102 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602). PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 1,404 [selected Zend programs](formatted_cases.txt), 111 standard extension tests, eleven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 1,414 [selected Zend programs](formatted_cases.txt), 111 standard extension tests, eleven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Some patterns require the original script basename, such as `double-start.php`, or a filename ending in `.php` (`%s.php`). The runner writes that program into a temporary directory for PHP. Kin reads the same bytes on stdin with `--php --source-name /absolute/path/double-start.php`. This sets `__FILE__`, `__DIR__`, closure names and diagnostic locations without opening the path or rewriting output. Other cases still use stdin on both sides.
@@ -394,6 +394,8 @@ Kin and PHP print the same bytes for `traits004`, `traits005`, `ReflectionClass_
 [Bitwise operators](bitwise.blood) include `&`, `|`, `^`, `~`, `<<`, `>>` and the binary operators' compound assignments as statements. `chr` and `ord` work on bytes. The tests cover every byte, negative shifts, counts at and beyond 64 bits, and PHP 8.5 deprecations.
 
 PHP 8.5 pipes (`|>`) evaluate stages left to right through the [callable dispatcher](closures.blood). A stage takes the previous value as its only argument. It cannot pass that argument by reference, even when the pipeline starts with a variable.
+
+PHP accepts `42 |> (fn($x) => $x)` but rejects the same arrow without parentheses before executing the script. The diagnostic points at the input, even when the arrow starts several lines later. Direct `iterator_count(...)` and `iterator_to_array(...)` stages use the [iterator loop](iterators.blood), so counting visits every yield while collecting can overwrite duplicate keys.
 
 Anonymous classes support constructor arguments, inheritance, interfaces and traits. Each declaration has one identity across repeated executions. `get_class` includes a NUL byte and a source suffix that `var_dump` hides. [Type checks](coercion.blood) such as `is_null`, `is_int`, `is_scalar` and `is_object` work directly and as first-class callables.
 
