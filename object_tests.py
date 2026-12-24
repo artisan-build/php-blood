@@ -1107,6 +1107,12 @@ def magic():
         $x=new X; $length='strlen';
         var_dump(strlen($x),$length($x),strtoupper($x),bin2hex($x));
         try {str_increment(false);} catch(ValueError $e){echo $e->getTraceAsString();}''')
+    compare_source('instanceof resolves relative names against the bound scope', b'''<?php
+        class A {} class B extends A {}
+        function folded(){return 0 instanceof self;}
+        $f=function($x){return [$x instanceof Self,$x instanceof PARENT,$x instanceof static];};
+        var_dump(folded(),$f->call(new B,new A),$f->call(new B,new B));
+        try{$f->call(new A,new B);}catch(Error $e){echo $e->getMessage();}''')
     compare_source('implicit Stringable and weak argument conversion', b'''<?php
         class X {function __toString(){return 123;}}
         function f(string $s, Stringable $x){var_dump($s,$x instanceof Stringable);}

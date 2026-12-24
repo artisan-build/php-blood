@@ -1606,9 +1606,18 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let value = read_value(h, ins.words[1], mut out)
             if !(value is .Binary(_) || value is .Object(_)) { out.fatal = "Error: Class name must be a valid object or a string" }
         }
+        else if op == "instanceof" && relative_name(ins.words[3]) {
+            let value = read_value(h, ins.words[2], mut out)
+            let matches = if value is .Object(id) {
+                let name = relative_class(h, code, ins.words[3], mut out)
+                inherits(h.tables[id], name)
+            } else { false }
+            if out.fatal.is_empty() { write_slot(mut h, ins.words[1], .Bool(matches), mut out) }
+        }
         else if op == "load_scope" {
             let scope = ins.words[1]
-            if !h.loaders.is_empty() && scope != "self" && scope != "parent" && scope != "static" {
+            if relative_name(scope) { let _ = relative_class(h, code, scope, mut out) }
+            else if !h.loaders.is_empty() {
                 let name = runtime_class(h, code, scope, mut out)
                 if out.fatal.is_empty() && class_kind(code, name).is_empty() && can_autoload(h, name) {
                     let call = AutoloadCall { op: "load_scope", dst: "", name: move name, argument: "", inputs: [], roots: h.loaders.clone(), cursor: 0 }
@@ -1942,20 +1951,15 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 next = autoload_next(mut h, code, pc, move call, mut out)
             }
         } else if op == "new" || op == "class_name" || op == "class_const" {
+            let relative = relative_name(ins.words[2])
             let name = if op == "class_name" && ins.words[2] != "static" { lexical_class(code, scope_of(h), ins.words[2]) }
+                else if relative && op != "class_name" { relative_class(h, code, ins.words[2], mut out) }
                 else { runtime_class(h, code, ins.words[2], mut out) }
-            let relative = ins.words[2] == "static" || ins.words[2] == "self" || ins.words[2] == "parent"
             if relative && op == "class_name" && scope_of(h).is_empty() {
                 out.fatal = if ins.words.len() > 3 { "Error: Cannot use \"self\" when no class scope is active" }
                     else { "Error: Cannot use \"${ins.words[2]}\" in the global scope" }
             } else if op == "class_name" && ins.words[2] == "parent" && name.is_empty() {
                 out.fatal = "Error: Cannot use \"parent\" when current class scope has no parent"
-            } else if relative && op == "class_const" && scope_of(h).is_empty() {
-                out.fatal = "Error: Cannot access \"${ins.words[2]}\" when no class scope is active"
-            }
-            if op == "new" && name.is_empty() && (ins.words[2] == "self" || ins.words[2] == "parent") {
-                let why = if scope_of(h).is_empty() { "no class scope is active" } else { "current class scope has no parent" }
-                out.fatal = "Error: Cannot access \"${ins.words[2]}\" when $why"
             }
             if out.fatal.is_empty() && ins.words[2].starts_with(":") && (name.is_empty() || (name.contains("\0") && class_kind(code, name).is_empty())) {
                 let receiver = read_value(h, ins.words[2][1..].clone(), mut out)

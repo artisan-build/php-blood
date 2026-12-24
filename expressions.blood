@@ -631,6 +631,7 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
         let anonymous = accept(mut p, "class")
         if (readonly || attributed) && !anonymous { fail std.Malformed { at: class_line } }
         let name = if anonymous { p.anonymous += 1; "" } else { class_operand(mut p, line)? }
+        check_relative_scope(mut p, line, name)
         let allocation = p.code.len()
         emit(mut p, line, ["new", dst.clone(), move name])
         let ignored = temporary(mut p)
@@ -676,7 +677,9 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
     } else if (p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "::") ||
         (peek(p) == "\\" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "::") {
         let scope = class_reference(mut p)?
+        check_relative_scope(mut p, line, scope)
         if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "{" {
+            if relative_name(scope) { emit(mut p, line, ["load_scope", scope.clone()]) }
             emit(mut p, line, ["class_name", dst.clone(), move scope])
             return members(mut p, move dst)?
         }
@@ -689,16 +692,13 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
             let begin = p.cursor
             let method = method_slot(mut p, line)?
             let receiver = temporary(mut p)
+            if relative_name(scope) { emit(mut p, line, ["load_scope", scope.clone()]) }
             emit(mut p, line, ["class_name", receiver.clone(), move scope])
             method_operand(mut p, begin, true, method, dst, move receiver)
             return members(mut p, move dst)?
         }
         let method_line = row(p)
         let name = identifier(mut p)?
-        if peek(p) != "(" {
-            let error = relative_scope_error(p, scope)
-            if !error.is_empty() { emit(mut p, line, ["declaration_error", move error]) }
-        }
         if std.text.eq_ignore_ascii_case(name, "class") && peek(p) != "(" { emit(mut p, line, ["class_name", dst.clone(), move scope]) }
         else if peek(p) != "(" { emit(mut p, line, ["class_const", dst.clone(), move scope, move name]) }
         else {
@@ -1211,7 +1211,10 @@ priv fn binary_tail(mut p: Parser, move lhs: str, minimum: u64, start: u64) -> s
         let level = precedence(op)
         let dst = temporary(mut p)
         if op == "instanceof" {
+            // PHP folds a literal scalar to false before validating the class scope.
+            let literal = !p.code.is_empty() && scalar_literal(p.code[p.code.len()-1].words) && p.code[p.code.len()-1].words[1] == lhs
             let name = class_operand(mut p, line)?
+            if !literal { check_relative_scope(mut p, line, name) }
             emit(mut p, line, ["instanceof", dst.clone(), move lhs, move name])
         } else if op == "|>" {
             // The callable expression can mutate the variable on the left.
