@@ -26,11 +26,23 @@ PLATFORM_GUARD = re.compile(
     rb'|PHP_INT_MAX\s*!==\s*9223372036854775807|\(1\s*<<\s*31\)\s*<\s*0'
     rb'|!function_exists\((?P<fnquote>[\x22\x27])(?P<function>[a-zA-Z_][a-zA-Z0-9_]*)(?P=fnquote)\)'
     rb'|(?P<preload>getenv\((?P<envquote>[\x22\x27])SKIP_PRELOAD(?P=envquote)\))'
+    rb"|(?P<utf8>@preg_match\('/\./u',\s*''\)\s*===\s*false)"
+    rb"|(?P<unicode>@preg_match_all\('/\\p\{N\}/',\s*'0123456789',\s*\$dummy\)\s*===\s*false)"
     rb'|(?P<windows>substr\(PHP_OS,\s*0,\s*3\)\s*===?\s*(?P<osquote>[\x22\x27])WIN(?P=osquote)))\s*\)\s*'
     rb'(?P<brace>\{\s*)?(?:(?P<die>die\s*\(\s*)|print\s+)'
-    rb'(?P<quote>[\x22\x27])(?i:skip)[a-zA-Z0-9_ :=.-]*(?P=quote)\s*(?(die)\)\s*);\s*'
+    rb'(?P<quote>[\x22\x27])(?i:skip)(?:[a-zA-Z0-9_ :=.-]|\\p)*(?P=quote)\s*(?(die)\)\s*);\s*'
     rb'(?(brace)\}\s*)\?>'
 )
+
+
+@cache
+def regex_guard_is_false(unicode_class, settings):
+    # Fixed capability probes only. A fixture can lower the limits enough to
+    # make the probe itself fail, regardless of INI and SKIPIF section order.
+    query = (r"echo (int) (@preg_match_all('/\p{N}/', '0123456789', $m) !== false);" if unicode_class
+             else "echo (int) (@preg_match('/./u', '') !== false);")
+    flags = [arg for name, value in settings for arg in ('-d', f'{name.decode()}={value}')]
+    return run([PHP, *FLAGS, *flags, '-r', query], b'') == (0, b'1', b'')
 
 
 @cache
@@ -111,6 +123,7 @@ def parse_fixture(data, path=None):
         return None
     seen = set()
     options = {}
+    regex_guard = None
     for index, header in enumerate(sections[1:-2], 1):
         kind = header[1]
         if not header[2] or kind not in (b'CREDITS', b'DESCRIPTION', b'INI', b'ARGS', b'ENV', b'SKIPIF', b'EXTENSIONS', b'WHITESPACE_SENSITIVE') or kind in seen:
@@ -152,6 +165,8 @@ def parse_fixture(data, path=None):
                 return None
             if match['function'] and match['function'].lower() not in fixture_functions():
                 return None
+            if match['utf8'] or match['unicode']:
+                regex_guard = bool(match['unicode'])
             # Both processes receive ENV instead of the host environment.
             if match['preload'] and ENV.get('SKIP_PRELOAD') not in (None, '', '0'):
                 return None
@@ -191,6 +206,13 @@ def parse_fixture(data, path=None):
                     options[name] = value.strip(b'"').decode('ascii')
                 elif name == b'internal_encoding' and value.lower() == b'utf-8':
                     options[name] = value.decode('ascii')
+                elif name == b'pcre.jit' and value == b'0':
+                    options[name] = 0  # Kin always uses the interpreter.
+                elif name in (b'pcre.backtrack_limit', b'pcre.recursion_limit'):
+                    maximum = 1000000 if name == b'pcre.backtrack_limit' else 100000
+                    if not re.fullmatch(rb'0|[1-9][0-9]{0,6}', value) or int(value) > maximum:
+                        return None
+                    options[name] = int(value)
                 elif name in (b'precision', b'serialize_precision') and value != fixture_defaults()[name]:
                     if not re.fullmatch(rb'-1|0|[1-9][0-9]{0,3}', value) or int(value) > 1075:
                         return None
@@ -226,6 +248,10 @@ def parse_fixture(data, path=None):
     # A function guard queried the default CLI inventory, before INI overrides.
     if b'disable_functions' in options and b'SKIPIF' in seen:
         return None
+    if regex_guard is not None:
+        settings = tuple((k, v) for k, v in options.items() if k.startswith(b'pcre.'))
+        if not regex_guard_is_false(regex_guard, settings):
+            return None
     source, expected = sections[-2:]
     if not source[2] or not expected[2]:
         return None

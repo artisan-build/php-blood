@@ -6,6 +6,7 @@
 
 int32_t kin_match(const uint8_t *pattern, size_t length, const uint8_t *text, size_t size,
                   const uint8_t *mods, size_t count, size_t start, size_t remaining, int32_t skip_empty,
+                  size_t backtrack, size_t depth,
                   size_t *spans, size_t slots, uint8_t *names, size_t capacity) {
     uint32_t options = 0, extra = 0;
     for (size_t i = 0; i < count; i++) {
@@ -59,8 +60,9 @@ int32_t kin_match(const uint8_t *pattern, size_t length, const uint8_t *text, si
     data = pcre2_match_data_create_from_pattern(code, NULL);
     mc = pcre2_match_context_create(NULL);
     if (!data || !mc) goto done;
-    pcre2_set_match_limit(mc, 1000000);
-    pcre2_set_depth_limit(mc, 100000);
+    if (backtrack > 1000000 || depth > 100000) goto done;
+    pcre2_set_match_limit(mc, backtrack);
+    pcre2_set_depth_limit(mc, depth);
     pcre2_set_heap_limit(mc, 8192);
     // Header: groups including match zero, then number of matches. Each row
     // records the participating group count, mark index and byte ranges.

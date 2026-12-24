@@ -180,6 +180,10 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
             args.extend(['--precision', str(options[b'precision'])])
         if b'serialize_precision' in options:
             args.extend(['--serialize-precision', str(options[b'serialize_precision'])])
+        if b'pcre.backtrack_limit' in options:
+            args.extend(['--backtrack-limit', str(options[b'pcre.backtrack_limit'])])
+        if b'pcre.recursion_limit' in options:
+            args.extend(['--recursion-limit', str(options[b'pcre.recursion_limit'])])
         for name, flag in [(b'fatal_error_backtraces', '--fatal-backtraces'),
                            (b'ignore_repeated_errors', '--ignore-repeated-errors'),
                            (b'ignore_repeated_source', '--ignore-repeated-source'),

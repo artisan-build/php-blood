@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv extern service Regex {
-    fn search(pattern: [u8], text: [u8], modifiers: [u8], start: u64, remaining: u64, skip_empty: i32, mut spans: [u64], mut names: [u8]) -> i32 = "kin_match"
+    fn search(pattern: [u8], text: [u8], modifiers: [u8], start: u64, remaining: u64, skip_empty: i32, backtrack: u64, depth: u64, mut spans: [u64], mut names: [u8]) -> i32 = "kin_match"
 }
 
 priv fn preg_builtin(op: str) -> bool { op == "preg_match" || op == "preg_match_all" }
@@ -179,7 +179,7 @@ priv fn preg_search(mut h: Heap, op: str, args: Vec<Value>, dest: str, mut count
     while spans.len() < slots { spans.push(std.u64.MAX) }
     let marks = if rows > 256 { 65536 } else { rows*256 }
     let names = std.bytes.of_str(std.text.repeat("\x00", capacity*128+marks))
-    let rc = Regex.search(pattern[begin+1..end], text[..], pattern[end+1..], start, remaining, if split && (flags & 1) != 0 { 1 } else { 0 }, mut spans, mut names)
+    let rc = Regex.search(pattern[begin+1..end], text[..], pattern[end+1..], start, remaining, if split && (flags & 1) != 0 { 1 } else { 0 }, h.backtrack_limit, h.recursion_limit, mut spans, mut names)
     if rc == -1001 || rc == -63 { out.unsupported = true; return .Null }
     if rc == -1000 {
         let message = std.text.from_utf8_slice(names[..spans[1]]) ?? ""
