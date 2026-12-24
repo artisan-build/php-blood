@@ -7,6 +7,19 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    compare_source('compiled variable updates finish while a missing symbol lookup stops', b'''<?php
+        set_error_handler(function(){throw new Exception('warning');});
+        try {$x+=3;} catch(Exception $e) {var_dump($x);}
+        try {${'y'}++;} catch(Exception $e) {var_dump($y);}
+        $name='z';
+        try {$$name+=3;} catch(Exception $e) {var_dump(array_key_exists('z',$GLOBALS));}
+        try {$a/=0;} catch(Throwable $e) {var_dump($a,get_class($e),$e->getPrevious()->getMessage());}
+        try {$b+='1a';} catch(Exception $e) {var_dump($b,error_get_last());}''')
+    compare_source('a throwing step handler can replace a string but not null or false', b'''<?php
+        set_error_handler(function(){$GLOBALS['x']=10;throw new Exception;});
+        foreach ([null,false,'a'] as $x) {
+            try {$GLOBALS['x']--;} catch(Exception $e) {var_dump($x);}
+        }''')
     diagnostics('a second definition keeps its spelling but cites the first function keyword', b'''<?php
         namespace Sample;
         function

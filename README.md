@@ -285,6 +285,8 @@ Each part of a `for` header accepts comma-separated expressions. Only the last c
 
 For an absent `$GLOBALS['x']`, `+= 3` warns before creating the variable. If the handler throws, the variable stays absent. If it sets `x` to 10 and returns, the original update still starts from null and writes 3.
 
+The same throwing handler leaves `$x` set to 3 after `$x += 3` or `${'x'} += 3`. PHP already knows the local slot and finishes the operation. With `$x /= 0`, the catch block gets a `DivisionByZeroError` whose previous exception came from the warning handler.
+
 Moving `function take($x) {}` across a call to `take($a[])` changes whether a catch block can run. PHP rejects the read during compilation if it already knows the parameter takes a value. A forward or recursive call checks it at runtime instead. A reference parameter can append a new element.
 
 The CLI starts with `$argc = 1` and `$argv[0]` set to `Standard input code` or the supplied absolute source name. These are ordinary globals, so a function must import them or use `$GLOBALS`. Kin never passes its own options or companion sources to the script. Full snapshots still lack PHP's request superglobals, and insertion order after unsetting a variable can differ.

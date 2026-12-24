@@ -99,6 +99,20 @@ priv fn indirect_expression(mut p: Parser, line: u64, move path: str, move prefi
 }
 
 priv fn symbol_expr(mut p: Parser, line: u64, move key: str, global: bool, move prefix: str) -> str fails { std.Malformed } {
+    // A literal local name compiles to the ordinary variable slot. Unlike
+    // $$name, it can finish an update even when a warning handler throws.
+    if !global && !p.code.is_empty() && peek(p) != "[" && peek(p) != "->" &&
+        (!prefix.is_empty() || peek(p) == "++" || peek(p) == "--" || compound_operator(peek(p))) {
+        let w = p.code[p.code.len()-1].words
+        if w[0] == "set" && w[1] == key && w[2].starts_with("s") {
+            let name = binary_text(literal(w[2]))
+            if valid_symbol(name) && name != "this" && name != "GLOBALS" {
+                let path = slot_for(mut p, "$$$name")?
+                if !prefix.is_empty() { return increment(mut p, line, path, prefix, false) }
+                return path_operand(mut p, line, move path, "$$$name")?
+            }
+        }
+    }
     let dst = temporary(mut p)
     let path = path_tail(mut p, dst.clone())?
     if path != dst || !prefix.is_empty() || peek(p) == "++" || peek(p) == "--" || compound_operator(peek(p)) {
