@@ -294,8 +294,16 @@ priv fn path_tail(mut p: Parser, move path: str) -> str fails { std.Malformed } 
 }
 
 priv fn read_path(mut p: Parser, move path: str, class_name: bool) -> str fails { std.Malformed } {
-    while peek(p) == "[" || peek(p) == "->" {
-        if peek(p) == "->" {
+    let skips: Vec<u64> = []
+    while peek(p) == "[" || peek(p) == "->" || (class_name && peek(p) == "?->") {
+        if peek(p) == "->" || peek(p) == "?->" {
+            if peek(p) == "?->" {
+                let at = row(p)
+                path = fetch_fields(mut p, at, move path, false)
+                path = evaluated_operand(mut p, at, move path)
+                skips.push(p.code.len())
+                emit(mut p, at, ["skip_null", path.clone(), ""])
+            }
             let braced = p.tokens[p.cursor+1].text == "{"
             if braced && !class_name {
                 // A braced method name belongs to members(), not the lvalue.
@@ -329,6 +337,17 @@ priv fn read_path(mut p: Parser, move path: str, class_name: bool) -> str fails 
         } else { computed_key(mut p)? }
         expect(mut p, "]")?
         path.push("/$key")
+    }
+    // A null receiver skips only the class-name chain. The new expression
+    // still runs and rejects null before evaluating constructor arguments.
+    if !skips.is_empty() {
+        let at = p.code[skips[0]].line
+        path = fetch_fields(mut p, at, move path, false)
+        path = evaluated_operand(mut p, at, move path)
+        for index in skips {
+            p.code[index].words[2] = path.clone()
+            patch_here(mut p, index)
+        }
     }
     path
 }
