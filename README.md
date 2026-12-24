@@ -330,6 +330,8 @@ A `final static` property can still change. A subclass can write the inherited v
 
 Kin recognizes the date extension's classes, interfaces and exception hierarchy. It rejects lazy creation for `DateTime` and its subclasses, even through multiple generations of user classes. `stdClass` is exempt from the internal class restriction. Date and time construction, parsing and arithmetic remain unsupported.
 
+Three [date extension tests](https://github.com/php/php-src/tree/php-8.5.7/ext/date/tests) check the format constants on `DateTimeInterface`, `DateTime` and `DateTimeImmutable`. The RFC7231 format always prints the letters GMT, regardless of the timezone. PHP 8.5 deprecates it. Reading `DateTime::RFC7231` warns about `DateTimeInterface`, where PHP declared the constant. Reflection can inspect the value and its `Deprecated` attribute without producing the warning.
+
 [`ReflectionClassConstant`](reflection_constants.blood) exposes the declaring class, modifiers, enum case status, deprecation, type and value. `getConstants(0)` selects nothing but can still throw if an initializer fails. `getReflectionConstant('Good')->getValue()` can succeed on the same class because it resolves only the named constant. Doc comments and class constant reflector string formatting remain unsupported.
 
 `ReflectionEnum` lists cases in declaration order and excludes constants that alias them. A case reflector can return its singleton or backing value without validating the entire enum. Two cases can both return `1` through reflection before a direct case read rejects the duplicate. Enum reflector string formatting remains unsupported.

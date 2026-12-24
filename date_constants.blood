@@ -1,0 +1,53 @@
+namespace php_blood
+
+priv fn date_constant_owner(name: str) -> str {
+    match std.text.ascii_lower_str(name) {
+        "datetime" | "datetimeimmutable" | "datetimeinterface" => "DateTimeInterface",
+        "datetimezone" => "DateTimeZone", "dateperiod" => "DatePeriod", _ => "",
+    }
+}
+
+priv fn date_keys(owner: str) -> Vec<str> {
+    match owner {
+        "DateTimeInterface" => ["ATOM", "COOKIE", "ISO8601", "ISO8601_EXPANDED", "RFC822", "RFC850", "RFC1036", "RFC1123", "RFC7231", "RFC2822", "RFC3339", "RFC3339_EXTENDED", "RSS", "W3C"],
+        "DateTimeZone" => ["AFRICA", "AMERICA", "ANTARCTICA", "ARCTIC", "ASIA", "ATLANTIC", "AUSTRALIA", "EUROPE", "INDIAN", "PACIFIC", "UTC", "ALL", "ALL_WITH_BC", "PER_COUNTRY"],
+        "DatePeriod" => ["EXCLUDE_START_DATE", "INCLUDE_END_DATE"],
+        _ => [],
+    }
+}
+
+priv fn date_constant(owner: str, key: str) -> Value {
+    if owner == "DateTimeInterface" {
+        let format = match key {
+            "ATOM" | "RFC3339" | "W3C" => "Y-m-d\\TH:i:sP",
+            "COOKIE" => "l, d-M-Y H:i:s T", "ISO8601" => "Y-m-d\\TH:i:sO",
+            "ISO8601_EXPANDED" => "X-m-d\\TH:i:sP", "RFC3339_EXTENDED" => "Y-m-d\\TH:i:s.vP",
+            "RFC822" | "RFC1036" => "D, d M y H:i:s O", "RFC850" => "l, d-M-y H:i:s T",
+            "RFC1123" | "RFC2822" | "RSS" => "D, d M Y H:i:s O",
+            "RFC7231" => "D, d M Y H:i:s \\G\\M\\T", _ => return .Undefined,
+        }
+        return .Binary(std.bytes.of_str(format))
+    }
+    if owner == "DateTimeZone" {
+        if key == "ALL" { return .Int(2047) }
+        if key == "ALL_WITH_BC" { return .Int(4095) }
+        if key == "PER_COUNTRY" { return .Int(4096) }
+    }
+    let bit: i64 = 1
+    for name in date_keys(owner) { if key == name { return .Int(bit) }; bit *= 2 }
+    .Undefined
+}
+
+priv fn builtin_deprecation(name: str) -> Vec<str> {
+    match name {
+        "E_STRICT" => ["8.4", "the error level was removed"],
+        "DATE_RFC7231" | "DateTimeInterface::RFC7231" => ["8.5", "as this format ignores the associated timezone and always uses GMT"],
+        "SUNFUNCS_RET_TIMESTAMP" | "SUNFUNCS_RET_STRING" | "SUNFUNCS_RET_DOUBLE" => ["8.4", "as date_sunrise() and date_sunset() were deprecated in 8.1"],
+        _ => [],
+    }
+}
+
+priv fn warn_builtin_constant(name: str, mut out: Output) {
+    let info = builtin_deprecation(name)
+    if !info.is_empty() { diagnose(mut out, "Deprecated: Constant $name is deprecated since ${info[0]}, ${info[1]}") }
+}

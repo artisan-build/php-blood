@@ -101,6 +101,7 @@ if __name__ == '__main__':
         raise SystemExit(1)
     if not directory:
         extensions = {
+            'date': ['DateTime_constants', 'DateTimeImmutable_constants', 'DateTimeInterface_constants'],
             'json': ['001', '003', '004', 'bug50224', 'bug73991', 'pass003', 'json_encode_exceptions',
                      'json_decode_basic', 'json_decode_exceptions', 'json_validate_003', 'json_validate_005'],
             'reflection': ['ReflectionClass_getParentClass', 'ReflectionClass_getConstant_basic',

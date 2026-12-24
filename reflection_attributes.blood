@@ -228,7 +228,9 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
         bound = b.scope.clone()
     }
     if kind == "ReflectionClass" { site = class_at(code, name) }
-    let marker = if kind == "ReflectionConstant" && h.tables[id].attribute_scope == "E_STRICT" { "Deprecated" }
+    let symbol = if kind == "ReflectionConstant" { h.tables[id].attribute_scope.clone() }
+        else if kind == "ReflectionClassConstant" { "${binary_text(detail(h, id, 1))}::$name" } else { name.clone() }
+    let marker = if (kind == "ReflectionConstant" || kind == "ReflectionClassConstant") && !builtin_deprecation(symbol).is_empty() { "Deprecated" }
         else if kind == "ReflectionClass" && site == code.len() && name == "stdClass" { "AllowDynamicProperties" }
         else if kind == "ReflectionClass" && site == code.len() && internal_attribute_flags(name) != 0 { "Attribute" }
         else { "" }
@@ -238,7 +240,7 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
             let item = reflector(mut h, "ReflectionAttribute", .Binary(std.bytes.of_str(marker)), "")
             if item is .Object(obj) {
                 h.tables[obj].reflected_scope = code.len()
-                h.tables[obj].attribute_scope = if kind == "ReflectionConstant" { h.tables[id].attribute_scope.clone() } else { name.clone() }
+                h.tables[obj].attribute_scope = symbol.clone()
             }
             let root = create(mut h, move item)
             append_dense(mut h, dst, root)
@@ -264,7 +266,7 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
         },
         "ReflectionProperty" | "ReflectionClassConstant" => {
             let owner = binary_text(detail(h, id, 1))
-            if owner == "stdClass" { return .Array(allocate(mut h)) }
+            if owner == "stdClass" || !date_constant_owner(owner).is_empty() { return .Array(allocate(mut h)) }
             site = class_at(code, owner)
             if kind == "ReflectionClassConstant" { "16" } else {
                 let ctor = implementation(code, owner, "__construct")
@@ -376,15 +378,16 @@ priv fn attribute_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
     let at = h.tables[id].reflected_scope
     if at == code.len() {
         let flags = internal_attribute_flags(h.tables[id].attribute_scope)
-        let strict = h.tables[id].attribute_scope == "E_STRICT"
+        let info = builtin_deprecation(h.tables[id].attribute_scope)
+        let target: i64 = if info.is_empty() { 1 } else if h.tables[id].attribute_scope.contains("::") { 16 } else { 64 }
         return match method {
-            "getname" => detail(h, id, 0).clone(), "gettarget" => .Int(if strict { 64 } else { 1 }), "isrepeated" => .Bool(false),
+            "getname" => detail(h, id, 0).clone(), "gettarget" => .Int(target), "isrepeated" => .Bool(false),
             "getarguments" => {
                 let dst = allocate(mut h)
-                if strict {
-                    let since = create(mut h, .Binary(std.bytes.of_str("8.4")))
+                if !info.is_empty() {
+                    let since = create(mut h, .Binary(std.bytes.of_str(info[0])))
                     insert(mut h, dst, .Binary(std.bytes.of_str("since")), since)
-                    let message = create(mut h, .Binary(std.bytes.of_str("the error level was removed")))
+                    let message = create(mut h, .Binary(std.bytes.of_str(info[1])))
                     insert(mut h, dst, .Binary(std.bytes.of_str("message")), message)
                 }
                 if flags != 0 { let c = create(mut h, .Int(flags)); append_dense(mut h, dst, c) }

@@ -1314,6 +1314,15 @@ if __name__ == '__main__':
         $r=new ReflectionFunction('f');
         try{$r->getAttributes()[0]->newInstance();}catch(TypeError $e){var_dump($e->getLine(),$e->getTrace());}
         var_dump(new Deprecated(since:2,message:42),new NoDiscard(message:false),new Attribute(flags:3));''')
+    compare_source('date formats have distinct class and global deprecation targets', b'''<?php
+        foreach([new ReflectionConstant('DATE_RFC7231'),new ReflectionClassConstant(DateTime::class,'RFC7231'),
+                 new ReflectionConstant('SUNFUNCS_RET_STRING')] as $r){
+            $a=$r->getAttributes('Deprecated')[0];
+            var_dump($r->isDeprecated(),$r->getValue(),$a->getTarget(),$a->getArguments(),$a->newInstance());
+        }
+        var_dump((new ReflectionExtension('date'))->getConstants(),(new ReflectionClass('DateTimeZone'))->getConstants());
+        $c=new ReflectionClassConstant('DateTimeImmutable','ATOM');
+        var_dump($c->getType()->getName(),$c->getDeclaringClass()->getName(),DatePeriod::INCLUDE_END_DATE);''')
     compare_source('E_STRICT keeps named arguments in a different order than its readonly fields', b'''<?php
         $r=new ReflectionConstant('E_STRICT');$a=$r->getAttributes('Deprecated')[0];
         var_dump($r->isDeprecated(),$r->getValue(),$a->getTarget(),$a->getArguments(),$a->newInstance());
