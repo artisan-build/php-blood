@@ -1194,7 +1194,11 @@ catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsStrin
         echo new ReflectionFunction(fn(int $x): int => $x);''')
     for case in ['ReflectionClass_toString_004', 'ReflectionClass_toString_007',
                  'ReflectionProperty_toString_001', 'ReflectionClassConstant_toString_error']:
-        compare_source(case, *fixture_parts(reflection / (case+'.phpt')))
+        path = reflection / (case+'.phpt')
+        parts = read_fixture(path)
+        if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
+            raise SystemExit(f'Failed reflection PHPT: {case}')
+        print('PASS', case)
     for case in ['constructor_basic', 'constructor_error', 'double_construct', 'getClassNames_basic',
                  'getName_basic', 'isPersistant', 'isTemporary']:
         compare_source('ReflectionExtension '+case, *fixture_parts(reflection / ('ReflectionExtension_'+case+'.phpt')))
