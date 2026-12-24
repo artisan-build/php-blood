@@ -10,6 +10,9 @@ from harness import FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 COMPANIONS = {
+    ROOT / 'attributes/030_strict_types.inc': 'e290fa4e9947017287f26772e99ca0147369690b3b50a2944a1a43c90cc6d548',
+    ROOT / 'constants/gh18850.inc': '205351a16ca7031f1f614453158b8aabfa2129c1633dbfc33de967fa0fba7339',
+    ROOT / 'constants/halt_compiler/bug54804.inc': 'f4e5482937c225de36cbd2477c413c17f2e9372c49ac36dd9c45780b5662555b',
     ROOT / 'first_class_callable/first_class_callable_015_strict.inc': 'cb52583312d1e2159b1eaa1633aed8cfa9cef5d9d8969c2c161cdd3a9eee8593',
     ROOT / 'first_class_callable/first_class_callable_015_weak.inc': 'c020686d4fc4d04f5c503cb76418ed4f485450bdf29713eaf3a180f7b92e09ee',
     ROOT / 'unset/unset.inc': '14cbc73cdc4ba4f0044aabfdddc9bb92dcd5794812a815f47e7dab90733b8676',
@@ -209,6 +212,11 @@ def controls():
     result = run(['./php_blood', '--php', '--source-unit', 'step.inc', unit], source)
     if result != (0, b'string(7) "include"\nint(6)\n', b''):
         raise SystemExit(f'Incorrect function-local include: {result}')
+    source = b'<?php require "step.inc";echo ":",__COMPILER_HALT_OFFSET__;__halt_compiler();'
+    unit = b'<?php echo __COMPILER_HALT_OFFSET__;__halt_compiler();'
+    result = run(['./php_blood', '--php', '--source-unit', 'step.inc', unit+b'trailer'], source+b'payload')
+    if result != (0, f'{len(unit)}:{len(source)}'.encode(), b''):
+        raise SystemExit(f'Incorrect per-file compiler halt offsets: {result}')
     for name in ['', '/x', 'x/', 'x//y', 'x/./y', 'x/../y', 'x\\y', 'setup.inc']:
         args = ['./php_blood', '--php', '--source-unit', 'setup.inc', '<?php echo 1;', '--source-unit', name, '<?php echo 2;']
         if run(args, b'<?php require "setup.inc";')[:2] != (2, b''):

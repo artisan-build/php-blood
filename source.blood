@@ -1019,7 +1019,7 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
     let prelude: Vec<Instruction> = []
     let docs: Vec<DocComment> = []
     let body = lex(unit.source, mut cursor, 0, unit.short_tags, mut errors, mut prelude, mut docs)?
-    if !errors.is_empty() || !prelude.is_empty() { fail std.Malformed { at: line } }
+    if !errors.is_empty() || (directive == "eval" && !prelude.is_empty()) { fail std.Malformed { at: line } }
     for token in body {
         if std.text.eq_ignore_ascii_case(token.text, "goto") || std.text.eq_ignore_ascii_case(token.text, "eval") { fail std.Malformed { at: token.line } }
     }
@@ -1057,6 +1057,9 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
         },
     }
     p.loops = move loops
+    // Keep the unit header adjacent to declare(strict_types). The VM indexes
+    // the halt marker before execution, even after an unconditional return.
+    for marker in prelude { p.code.push(marker.clone()) }
     patch_here(mut p, first-1)
     let end: u64 = first
     for i in first..p.code.len() {
