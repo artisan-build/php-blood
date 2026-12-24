@@ -10,6 +10,16 @@ from harness import FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 COMPANIONS = {
+    ROOT / 'first_class_callable/first_class_callable_015_strict.inc': 'cb52583312d1e2159b1eaa1633aed8cfa9cef5d9d8969c2c161cdd3a9eee8593',
+    ROOT / 'first_class_callable/first_class_callable_015_weak.inc': 'c020686d4fc4d04f5c503cb76418ed4f485450bdf29713eaf3a180f7b92e09ee',
+    ROOT / 'unset/unset.inc': '14cbc73cdc4ba4f0044aabfdddc9bb92dcd5794812a815f47e7dab90733b8676',
+    ROOT / 'autoload/bug46665_autoload.inc': 'ceed9846b1fde3bfc7650c39d9b52d915350e0271f40371d1f333178c5553b27',
+    ROOT / 'use_no_file_conflict_1.inc': 'ffac84962289610940c383486a6319d1e72d88344aac20c5f351e851b8686790',
+    ROOT / 'use_no_file_conflict_2.inc': '117fea4b4198eb192547e25593f757d04dd4e1676e3fb1d0d996890fa36230a5',
+    ROOT / 'namespaces/ns_067.inc': '65fd8949d6df44343773016a6d933d29f86464ba9d8490814319b9d78f041615',
+    ROOT / 'namespaces/ns_069.inc': 'a3c0f9ba24959a1d446964863bc8a38a21feb58fc0ed40bbd1f05ca8e83b8bd3',
+    ROOT / 'early_binding_unreachable.inc': 'a3f70498b0349c42763cd600c6235a7a6b91d02576b4bc1e511bc0f99f02b71a',
+    ROOT / 'no_early_binding_if_already_declared.inc': '053e2f6e92f34af18848eb6287334ab08ed220b2cb9ebb9ad0a13f3baa62d4a4',
     ROOT / 'try/exceptions.inc': '5c5332f21cea299dc1abfa3fbcd2f3d39c9fe04bdce25de22661e7a86f06251c',
     ROOT / 'anon/bug77652.inc': 'a84ed18381cd4e7537c8038749935409be3bacc2ca7cfcf8a17867f0bccd009d',
     ROOT / 'constexpr/constant_expressions_exceptions.inc': 'b4471d4f130a2ec400090bfc916ae22d9ca313cef9ec99edbc493eca683b790e',
@@ -81,7 +91,7 @@ def check_fixture(path, parts):
         if relative.encode() not in source:
             continue
         expressions = [f'{q}{relative}{q}' for q in ('"', "'")]
-        expressions.extend(f'__DIR__{dot}{q}/{relative}{q}' for dot in ('.', ' . ') for q in ('"', "'"))
+        expressions.extend(f'__DIR__{dot}{q}/{relative}{q}' for dot in ('.', ' .', '. ', ' . ') for q in ('"', "'"))
         directives = (f'{op}{argument};' for op in ('require', 'include', 'require_once', 'include_once')
                       for expr in expressions for argument in (f' {expr}', f'({expr})'))
         if any(d.encode() in source for d in directives):
@@ -194,6 +204,11 @@ def controls():
         result = run(['./php_blood', '--php', '--source-unit', 'step.inc', b'<?php '+unit], source)
         if result != (0, expected+b'\nbool(true)\nouter', b''):
             raise SystemExit(f'Incorrect include return for {unit!r}: {result}')
+    source = b'<?php function f(&$x){return include "step.inc";} $x=5;var_dump(f($x),$x);'
+    unit = b'<?php $x++;return debug_backtrace(2,1)[0]["function"];'
+    result = run(['./php_blood', '--php', '--source-unit', 'step.inc', unit], source)
+    if result != (0, b'string(7) "include"\nint(6)\n', b''):
+        raise SystemExit(f'Incorrect function-local include: {result}')
     for name in ['', '/x', 'x/', 'x//y', 'x/./y', 'x/../y', 'x\\y', 'setup.inc']:
         args = ['./php_blood', '--php', '--source-unit', 'setup.inc', '<?php echo 1;', '--source-unit', name, '<?php echo 2;']
         if run(args, b'<?php require "setup.inc";')[:2] != (2, b''):
