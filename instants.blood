@@ -179,6 +179,7 @@ priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) ->
         }
         let hint = match std.text.ascii_lower_str(pair[1]) {
             "getlasterrors" => return ["static_method", "$owner::getLastErrors", "public", "array|false"],
+            "createfromformat" => return ["static_method", "$owner::createFromFormat", "public", "static|false", "$$format", "", "string", "$$datetime", "", "string", "$$timezone", "", "?DateTimeZone"],
             "__set_state" => return ["static_method", "$owner::__set_state", "public", owner.clone(), "$$array", "", "array"],
             "createfromtimestamp" => return ["static_method", "$owner::createFromTimestamp", "public", "static", "$$timestamp", "", "int|float"],
             "createfrominterface" => "DateTimeInterface",
@@ -305,7 +306,9 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
         write_slot(mut h, w[2], .Null, mut out)
         return true
     }
-    let result = if header.len() > 7 {
+    let result = if method == "createFromFormat" {
+        format_factory(mut h, owner, header, args, mut out)
+    } else if header.len() > 7 {
         let .Object(id) = h.cells[receiver].value else { assert false; return true }
         calendar_method(mut h, id, header, args, mut out)
     } else if header.len() > 4 {

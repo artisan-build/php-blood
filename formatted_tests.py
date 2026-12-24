@@ -102,7 +102,8 @@ if __name__ == '__main__':
     if not directory:
         extensions = {
             'date': ['DateTime_constants', 'DateTimeImmutable_constants', 'DateTimeInterface_constants',
-                     'getSetMicroseconds', 'date_time_fractions_serialize', 'bug81097', 'gh20764', 'bug74671'],
+                     'getSetMicroseconds', 'date_time_fractions_serialize', 'bug81097', 'gh20764', 'bug74671',
+                     'date_time_fractions_create_from_format', 'bug75232', 'bug73426'],
             'json': ['001', '003', '004', 'bug50224', 'bug73991', 'pass003', 'json_encode_exceptions',
                      'json_decode_basic', 'json_decode_exceptions', 'json_validate_003', 'json_validate_005'],
             'reflection': ['ReflectionClass_getParentClass', 'ReflectionClass_getConstant_basic',

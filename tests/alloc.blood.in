@@ -1180,6 +1180,17 @@ test "forward a typed method result into a reference parameter" {
     }
 }
 
+test "date format diagnostics release overwritten messages and snapshots" {
+    let code = compile_php("<?php date_create_from_format('!Y-m-d','2024/02/03'); $$a=date_get_last_errors(); DateTime::createFromFormat('!Y-m-d H:i:s+', '2023-02-29 24:00:00abc'); echo count($$a['errors']) + DateTime::getLastErrors()['warning_count'];")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "date restoration releases queued payloads and failed hooks" {
     let code = compile_php("<?php $$d=new DateTimeImmutable('@0.000005'); $$a=unserialize(serialize([$$d,$$d])); try { unserialize('O:8:\"DateTime\":0:{}'); } catch (Error $$e) { if ($$a[0] === $$a[1]) echo $$a[1]->getMicrosecond(); }")?
     provide { Allocator, LibMath, Entropy } {

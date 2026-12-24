@@ -117,30 +117,40 @@ priv fn date_fraction(bytes: Vec<u8>, mut pos: u64) -> i64 {
 @derive(Copy)
 priv struct DateWarnings { end: u64, duplicate: u64, date: bool, time: bool }
 
-priv fn date_errors(mut h: Heap) -> Value {
-    let w = h.date_warnings
-    let count: i64 = 0
-    if w.date { count += 1 }
-    if w.time { count += 1 }
-    if w.duplicate != 0 { count += 1 }
-    if count == 0 { return .Bool(false) }
-    let warnings = allocate(mut h)
+priv struct DateIssue { pos: u64, message: str, error: bool }
+
+priv fn date_overflows(mut issues: Vec<DateIssue>, w: DateWarnings) {
     if w.duplicate != 0 {
-        let c = create(mut h, .Binary(std.bytes.of_str("Double timezone specification")))
-        insert(mut h, warnings, .Int(w.duplicate.to_i64()), c)
+        issues.push(DateIssue { pos: w.duplicate, message: "Double timezone specification", error: false })
     }
-    // PHP counts both warnings, but the later date message replaces the
-    // time message because they share the same input position.
-    if w.date || w.time {
-        let message = if w.date { "The parsed date was invalid" } else { "The parsed time was invalid" }
-        let c = create(mut h, .Binary(std.bytes.of_str(message)))
-        insert(mut h, warnings, .Int(w.end.to_i64()), c)
+    if w.time { issues.push(DateIssue { pos: w.end, message: "The parsed time was invalid", error: false }) }
+    if w.date { issues.push(DateIssue { pos: w.end, message: "The parsed date was invalid", error: false }) }
+}
+
+priv fn date_errors(mut h: Heap) -> Value {
+    if h.date_issues.is_empty() { return .Bool(false) }
+    let warnings = allocate(mut h)
+    let errors = allocate(mut h)
+    let count: i64 = 0
+    // Count every message, but keep only the last one at each byte position.
+    for i in 0..h.date_issues.len() {
+        let table = if h.date_issues[i].error { errors } else { count += 1; warnings }
+        let key = Value.Int(h.date_issues[i].pos.to_i64())
+        let message = Value.Binary(std.bytes.of_str(h.date_issues[i].message))
+        let index = position(h.tables[table], key)
+        if index == h.tables[table].entries.len() {
+            let c = create(mut h, move message)
+            insert(mut h, table, move key, c)
+        } else {
+            let c = h.tables[table].entries[index].cell
+            assign(mut h, c, move message)
+        }
     }
     let result = allocate(mut h)
     debug_item(mut h, result, "warning_count", .Int(count))
     debug_item(mut h, result, "warnings", .Array(warnings))
-    debug_item(mut h, result, "error_count", .Int(0))
-    let errors = allocate(mut h)
+    let failures = h.date_issues.len().to_i64()-count
+    debug_item(mut h, result, "error_count", .Int(failures))
     debug_item(mut h, result, "errors", .Array(errors))
     .Array(result)
 }
@@ -210,7 +220,10 @@ priv fn input_zone(h: Heap, args: Vec<Value>) -> Option<DateZone> {
 priv fn parse_instant(mut h: Heap, bytes: Vec<u8>, fallback: DateZone, remember: bool) -> Option<Instant> {
     let warnings = DateWarnings { end: bytes.len()+1, duplicate: 0, date: false, time: false }
     let result = read_instant(bytes, fallback, mut warnings)
-    if remember { h.date_warnings = warnings }
+    if remember {
+        h.date_issues = []
+        date_overflows(mut h.date_issues, warnings)
+    }
     result
 }
 
