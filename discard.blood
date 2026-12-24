@@ -154,10 +154,12 @@ priv fn warn_call(mut h: Heap, code: Vec<Instruction>, caller: u64, target: u64,
         let parts = code[caller].words[1].split("::")
         name = "${name.split("::")[0]}::${parts[parts.len()-1]}"
     }
+    let first = out.notices.len()
     if code[body].words[0] == "deprecated" {
         let label = if method { "Method" } else { "Function" }
         deprecate(mut h, code, owner, code[body].words, "$label $name()", line, mut out)
         if h.raised != 0 || !out.fatal.is_empty() { return }
+        for i in first..out.notices.len() { out.notices[i].before_call = true }
         body += 1
     }
     if caller+1 >= code.len() || code[caller+1].words[0] != "discard" || body >= code.len() || code[body].words[0] != "nodiscard" { return }
@@ -167,6 +169,7 @@ priv fn warn_call(mut h: Heap, code: Vec<Instruction>, caller: u64, target: u64,
     if h.raised != 0 || !out.fatal.is_empty() { return }
     out.line = saved
     warn_discard(kind, name, detail, line, mut out)
+    for i in first..out.notices.len() { out.notices[i].before_call = true }
 }
 
 priv fn warn_discard(kind: str, name: str, detail: str, line: u64, mut out: Output) {

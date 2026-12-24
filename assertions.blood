@@ -27,7 +27,7 @@ priv fn assertion_groups(tokens: Vec<AssertionToken>, start: u64, end: u64) -> V
         }
         let group = stack.pop() ?? AssertionGroup { open: i, weakest: 0 }
         if s != ")" || group.open+1 >= i { continue }
-        if group.open+2 == i && cast_type(canonical_cast(tokens[i-1].text)) { continue }
+        if group.open+2 == i && (cast_type(canonical_cast(tokens[i-1].text)) || tokens[i-1].text == "void") { continue }
         let left = if group.open == start { "" } else { tokens[group.open-1].text.clone() }
         let right = if i+1 == end { "" } else { tokens[i+1].text.clone() }
         let before = precedence(left)
@@ -240,7 +240,7 @@ priv fn assertion_text(source: Vec<Token>, begin: u64, finish: u64) -> Vec<u8> {
         if constructor && s != "\\" && s != "class" && s != "#[" && (i+1 == end || (tokens[i+1].text != "(" && tokens[i+1].text != "::" && tokens[i+1].text != "[" && tokens[i+1].text != "->")) {
             text.push_str("()")
         }
-        let cast = s == ")" && i >= start+2 && tokens[i-2].text == "(" && cast_type(canonical_cast(prev))
+        let cast = s == ")" && i >= start+2 && tokens[i-2].text == "(" && (cast_type(canonical_cast(prev)) || prev == "void")
         tight = cast || member || s == "\\" || s == "(" || s == "[" || s == "#[" || s == "!" || s == "~" || s == "..." || (operand && (s == "-" || s == "+"))
         if (s == "&" && prev == "fn") || (s == "?" && (prev == ":" || prev == "(" || prev == "," || prev == "public" || prev == "protected" || prev == "private")) { tight = true }
         prev = s.clone()

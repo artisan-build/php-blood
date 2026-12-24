@@ -453,6 +453,11 @@ if __name__ == '__main__':
     diagnostics('deprecated exception handler has no active file', b'''<?php
         #[Deprecated] function handle($e){echo $e->getMessage();}
         set_exception_handler('handle'); throw new Exception('caught');''')
+    diagnostics('call warnings precede the callee in backtraces', b'''<?php
+        set_error_handler(function(){debug_print_backtrace();});
+        #[Deprecated] function f(){echo "entered";}
+        function outer(){f();}
+        outer(); register_shutdown_function('f');''')
     diagnostics('discard warns before execution', b'''<?php
         #[NoDiscard(message: 'important')] function f(){echo 'body';throw new Exception;}
         try { f(); } catch (Exception $e) {echo 'caught';}

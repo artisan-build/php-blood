@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+attributes/deprecated/functions/deprecated_handler_001
 constants/gh18850 constants/halt_compiler/bug54804
 autoload/bug46665 use_no_file_conflict namespaces/ns_067 namespaces/ns_069
 early_binding_unreachable no_early_binding_if_already_declared
@@ -295,7 +296,9 @@ dynamic_call/dynamic_method_calls dynamic_call/variable_variables_function_names
 indirect_function_call/indirect_call_array_004 indirect_function_call/indirect_call_from_constant
 indirect_function_call/indirect_call_string_001 indirect_function_call/indirect_call_string_002
 indirect_function_call/indirect_method_call_005
-objects/objects_033
+objects/objects_015 objects/objects_018 objects/objects_019 objects/objects_021 objects/objects_023
+objects/objects_028 objects/objects_032 objects/objects_033 objects/objects_034 objects/objects_035
+type_coercion/type_casts/cast_to_void_ast
 bug34879
 foreach/foreach_011
 assign_obj_to_ref_inference unset/bug81377 restrict_globals/globals_in_globals
