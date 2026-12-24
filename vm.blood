@@ -443,7 +443,7 @@ priv fn check_parameter(mut h: Heap, code: Vec<Instruction>, target: u64, scope:
         }
         let param = header[pos].replace("&", "")
         let label = if header[pos+1] == "..." { "" } else { " ($param)" }
-        let site = if call_line == 0 { "" } else { ", called in ${h.filename} on line $call_line" }
+        let site = if call_line == 0 { "" } else { ", called in ${out.file} on line $call_line" }
         // PHP truncates the whole argument label at an anonymous class's NUL.
         let name = display_class(function_label(header, scope))
         out.fatal = "TypeError: $name(): Argument #${i+1}$label must be of type ${display_hint(kind)}, ${display_class(given_type(h, v))} given$site"
@@ -538,7 +538,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
                 let required = i+1
                 while required < params && header[5+3*required].is_empty() { required += 1 }
                 let qualifier = if required == params || (rest && required+1 == params) { "exactly" } else { "at least" }
-                let site = if mapping { "" } else { " in ${h.filename} on line ${call.line}" }
+                let site = if mapping { "" } else { " in ${out.file} on line ${call.line}" }
                 out.fatal = "ArgumentCountError: Too few arguments to function ${header[1]}(), $i passed$site and $qualifier $required expected"
                 break
             }
@@ -1343,6 +1343,10 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         let op = ins.words[0]
         // Arguments follow the caller's file. Returns follow the callee's.
         let unit = if h.unit_at.is_empty() { 0 } else { h.unit_at[pc] }
+        if h.active_unit != unit {
+            h.active_unit = unit
+            out.file = if unit == 0 { h.filename.clone() } else { code[unit-1].words[1].clone() }
+        }
         let strict = if unit == 0 { main_strict } else { code[unit-1].words[2] == "strict" }
         h.strict = strict
         out.line = ins.line
@@ -1963,6 +1967,11 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 else {
                     out.line = code[target].line
                     enter_frame(mut h, code, pc, ins, target, "", "", .Null, mut out)
+                    if !out.fatal.is_empty() && !h.unit_at.is_empty() {
+                        let origin = h.unit_at[target]
+                        h.active_unit = origin
+                        out.file = if origin == 0 { h.filename.clone() } else { code[origin-1].words[1].clone() }
+                    }
                     next = target+1
                 }
             } else if !exception_call(mut h, code, pc, mut next, mut out) && op == "invoke" && out.fatal.starts_with("Error: Call to ") { next = missing_call(mut h, code, pc, mut out) }

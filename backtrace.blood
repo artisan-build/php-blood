@@ -106,6 +106,10 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         } else { header[1].clone() }
         let receiver = if index+1 == depth { h.vars[receiver_slot()] } else { h.frames[index+1].vars[receiver_slot()] }
         let row = trace_row(mut h, dst, line, name, scope, receiver, options)
+        if line != 0 && caller < h.unit_at.len() && h.unit_at[caller] != 0 {
+            let file = code[h.unit_at[caller]-1].words[1].clone()
+            set_detail(mut h, row, 0, .Binary(std.bytes.of_str(file)))
+        }
         if (options & 2) == 0 {
             let args = trace_args_array(mut h, code, index, false)
             debug_item(mut h, row, "args", .Array(args))
@@ -237,6 +241,23 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             debug_item(mut h, outer, "args", .Array(args))
         }
     }
+    // An include shares global variables, so there is no ordinary call frame.
+    // PHP only supplies its path argument when unwinding from a nested call.
+    let unit = if depth == 0 { h.active_unit } else if h.frames[0].caller < h.unit_at.len() { h.unit_at[h.frames[0].caller] } else { 0 }
+    if unit != 0 && (limit == 0 || h.tables[dst].entries.len().to_i64() < limit) {
+        let entry = code[unit-1]
+        let row = allocate(mut h)
+        let cell = create(mut h, .Array(row))
+        append_dense(mut h, dst, cell)
+        debug_item(mut h, row, "file", .Binary(std.bytes.of_str(h.filename)))
+        debug_item(mut h, row, "line", .Int(entry.line.to_i64()))
+        // DEBUG_BACKTRACE_IGNORE_ARGS does not hide this synthetic argument.
+        if depth != 0 {
+            let args = trace_inputs(mut h, [.Binary(std.bytes.of_str(entry.words[1]))])
+            debug_item(mut h, row, "args", .Array(args))
+        }
+        debug_item(mut h, row, "function", .Binary(std.bytes.of_str(entry.words[3])))
+    }
     dst
 }
 
@@ -289,13 +310,15 @@ priv fn render_trace(h: Heap, dst: u64, first: u64) -> str {
     for i in 0..h.tables[dst].entries.len() {
         let .Array(row) = detail(h, dst, i) else { assert false; return "" }
         let site = "[internal function]"
+        let file = ""
         let name = ""
         let owner = ""
         let args = ""
         for entry in h.tables[row].entries {
             let value = h.cells[entry.cell].value
             match binary_text(entry.key) {
-                "line" => if value is .Int(n) { site = "${h.filename}($n)" },
+                "file" => { file = binary_text(value) },
+                "line" => if value is .Int(n) { site = "$file($n)" },
                 "function" => { name = binary_text(value) },
                 "class" => { owner.push(display_class(binary_text(value))) },
                 "type" => { owner.push(binary_text(value)) },

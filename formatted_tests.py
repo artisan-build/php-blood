@@ -14,6 +14,7 @@ COMPANIONS = {
     ROOT / 'list/list_keyed_evaluation_order.inc': '02e47044cb0933e7878dc6563b28ca1b8653e26d3ab9899ab282b3a372d790f2',
     ROOT / 'type_declarations/strict_include_explicit_weak_2.inc': 'c6471b8cb3e5c5ec0d1e3bea2c55a4f92e791aa16af250d9c54c7531cfc8bb0f',
     ROOT / 'type_declarations/strict_include_weak_2.inc': '3b9ef6d805a2b7d9498ba6e0f4660b8e00894b95efdb112711245aea23e5857f',
+    ROOT / 'type_declarations/weak_include_strict_2.inc': 'e1dca1f14eb14a48015548f28f65d47e2cab43b869d17e27c20a97d46b544a76',
     ROOT / 'heredoc_nowdoc/nowdoc.inc': '6d15494da1a64984349e7b65a05402e9a67c02a7c1fbccf9a21739b658989c55',
     ROOT / 'constexpr/gh7771_1_definition.inc': '9fd7d8cdafdccaaa5ed4ee5d9d122cf0d03020486513b7b08a75f1426a60bb8d',
     ROOT / 'constexpr/gh7771_2_definition.inc': '4f4a0df0b9f8f617e201062a778ed04f7ce2a97b8396211243282bbbef62e983',
@@ -143,6 +144,13 @@ def controls():
         raise SystemExit(f'Incorrect included file snapshots: {result}')
     if check_output(b'EXPECT', b'<?php echo count(get_required_files());', b'0') != 'pass':
         raise SystemExit('Standard input should not count as a file')
+    unit = (b'<?php function nested($x) { $trace=debug_backtrace(2); '
+            b'echo isset($trace[0]["args"]) ? "unexpected" : $trace[1]["args"][0]; } '
+            b'echo count(debug_backtrace(2)[0]); nested(123);')
+    result = run(['./php_blood', '--php', '--source-unit', 'step.inc', unit, '--source-name', '/app/test.php'],
+                 b'<?php require "step.inc";')
+    if result != (0, b'3/app/step.inc', b''):
+        raise SystemExit(f'Incorrect include frame with ignored arguments: {result}')
     for path, status in [('/defs.inc', 0), ('/../defs.inc', 2), ('/other.inc', 2)]:
         source = f"<?php include __DIR__ . '{path}';\ntry {{ new C; }} catch (Error $e) {{ echo $e->getFile(), ':', $e->getLine(); }}"
         unit = b'<?php class C { const VALUE =\n Missing::KEY; }'

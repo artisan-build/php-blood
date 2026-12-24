@@ -905,7 +905,7 @@ priv struct SourceUnit { name: str, source: str }
 
 // Top-level includes share globals but start their own line numbering.
 // Match only the supplied basename. Never resolve a path on the host.
-priv fn include_unit(mut p: Parser, unit: SourceUnit, skip: bool) fails { std.Malformed } {
+priv fn include_unit(mut p: Parser, unit: SourceUnit, skip: bool, move directive: str) fails { std.Malformed } {
     let line = row(p)
     p.cursor += 1
     let wrapped = accept(mut p, "(")
@@ -936,7 +936,7 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, skip: bool) fails { std.Ma
     p.context = file.clone()
     p.tokens = move body
     p.cursor = 0
-    emit(mut p, line, ["include_unit", file.clone(), "weak"])
+    emit(mut p, line, ["include_unit", file.clone(), "weak", move directive])
     let first = p.code.len()
     top_level(mut p, .None)?
     patch_here(mut p, first-1)
@@ -1006,7 +1006,7 @@ priv fn top_level(mut p: Parser, unit: Option<SourceUnit>) fails { std.Malformed
                     includes += 1
                     if includes*file.source.len() > 1048576 { fail std.Malformed { at: row(p) } }
                 }
-                include_unit(mut p, file, skip)?
+                include_unit(mut p, file, skip, move op)?
                 continue
             }
         }
