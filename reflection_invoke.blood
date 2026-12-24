@@ -9,7 +9,7 @@ priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label
     if reflector_constructor(owner, name) { out.unsupported = true; return b }
     let closure = label == "getClosure"
     let generated = target == code.len() && class_kind(code, owner) == "enum" && enum_methods(code, owner).contains(name)
-    if !generated && !invoke && (target >= code.len() || code[target].words[0] == "abstract_hook") {
+    if !generated && !invoke && !linked_type(owner) && (target >= code.len() || code[target].words[0] == "abstract_hook") {
         if closure { out.unsupported = true }
         else { out.fatal = "ReflectionException: Trying to invoke abstract method $owner::$name()" }
         return b
@@ -37,7 +37,7 @@ priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label
     }
     b.scope = owner.clone()
     if generated { return enum_binding(code, owner, name) }
-    if !invoke && code[target].words[0] == "static_method" {
+    if !invoke && target < code.len() && code[target].words[0] == "static_method" {
         // invoke retains the lookup class; getClosure binds the declaration.
         b.called = if closure { owner.clone() } else { code[h.tables[id].reflected_scope].words[1].clone() }
         b.unbound = true
@@ -47,6 +47,7 @@ priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label
             return b
         }
         if invoke { return resolve_callable(h, code, obj, mut out) }
+        if linked_type(owner) { b.builtin = "$owner::$name" }
         b.called = h.tables[receiver].lineage[0].clone()
         b.receiver = obj.clone()
     } else if closure {
@@ -246,16 +247,28 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
             let name = b.builtin[b.scope.len()+2..].clone()
             let values: Vec<Value> = []
             if packed && args[1] is .Array(src) {
-                enum_arguments(h, src, name, mut values, mut out)
+                if linked_type(b.scope) {
+                    linked_arguments(h, src, internal_signature(b.scope, name), mut values, mut out)
+                } else { enum_arguments(h, src, name, mut values, mut out) }
             } else { for i in 1..args.len() { values.push(args[i].clone()) } }
             if out.fatal.is_empty() {
-                let result = enum_result(mut h, code, b.scope, name, values, false, mut out)
-                if out.fatal.is_empty() { write_slot(mut h, w[2], move result, mut out) }
-                else {
+                let bound: u64 = 0
+                if linked_type(b.scope) && b.receiver is .Object(obj) {
+                    if spread || !linked_backed(h.tables[obj]) { out.unsupported = true; return pc }
+                    bound = h.vars[variable(w[4])]
+                    let strict = h.strict
+                    h.strict = false
+                    linked_apply(mut h, obj, b.scope, name, mut values, w[2], mut out)
+                    h.strict = strict
+                } else {
+                    let result = enum_result(mut h, code, b.scope, name, values, false, mut out)
+                    if out.fatal.is_empty() { write_slot(mut h, w[2], move result, mut out) }
+                }
+                if !out.fatal.is_empty() {
                     let outer = trace_inputs(mut h, args)
                     internal_exception(mut h, code, label, kind, receiver, outer, mut out)
                     let inner = trace_inputs(mut h, values)
-                    prepend_internal_frame(mut h, 0, name, b.scope, 0, inner)
+                    prepend_internal_frame(mut h, 0, name, b.scope, bound, inner)
                 }
                 return pc+1
             }
