@@ -41,7 +41,7 @@ priv fn try_statement(mut p: Parser, line: u64) fails { std.Malformed } {
     if accept(mut p, "finally") {
         if peek(p) != "{" { fail std.Malformed { at: line } }
         statement(mut p)?
-    } else if link == start { fail std.Malformed { at: line } }
+    } else if link == start { emit(mut p, line, ["declaration_error", "Cannot use try without catch or finally"]) }
     label_region(mut p, start+1, end, "try:$start")
     let finish = p.code.len()
     label_region(mut p, end+1, finish, "finally:$start")
@@ -121,7 +121,7 @@ priv fn exception_trace(h: Heap, id: u64) -> str {
     binary_text(trace)
 }
 
-priv fn exception_text(h: Heap, id: u64) -> str {
+priv fn exception_text(mut h: Heap, id: u64) -> str {
     let text = ""
     let current = id
     let seen: Vec<u64> = []
@@ -142,36 +142,75 @@ priv fn exception_text(h: Heap, id: u64) -> str {
         let .Object(prev) = detail(h, current, 6) else { break }
         current = prev
     }
+    // Only the receiver remembers the rendered chain, not its ancestors.
+    set_detail(mut h, id, 1, .Binary(std.bytes.of_str(text)))
     text
 }
 
-priv fn exception_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
+priv fn exception_constructor(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let error = inherits(h.tables[id], "ErrorException")
+    let owner = if error { "ErrorException" } else if inherits(h.tables[id], "Error") { "Error" } else { "Exception" }
+    let order: Vec<u64> = if error { [0,2,7,3,4,6] } else { [0,2,6] }
+    let names: Vec<str> = ["message", "", "code", "filename", "line", "", "previous", "severity"]
+    let args: Vec<Value> = []
+    for j in 4..w.len() {
+        if w[j].starts_with("...") { out.unsupported = true; return pc }
+        args.push(read_value(h, w[j], mut out))
+    }
+    out.fatal = ""
+    if args.len() > order.len() { out.fatal = "ArgumentCountError: $owner::__construct() expects at most ${order.len()} arguments, ${args.len()} given" }
+    // PHP parses the whole call before changing a previously constructed object.
+    let fields: Vec<Value> = []
+    for j in 0..args.len() {
+        if !out.fatal.is_empty() { break }
+        let index = order[j]
+        let kind = match index { 0 => "string", 3 => "?string", 4 => "?int", 6 => "?Throwable", _ => "int" }
+        let parameter = "#${j+1} ($$${names[index]})"
+        let raw = args[j].clone()
+        let string = index == 0 || index == 3
+        if string && !h.strict && raw is .Object(obj) {
+            let class = h.tables[obj].lineage[0].clone()
+            let target = implementation(code, class, "__toString")
+            if target < code.len() { return hook_frame(mut h, code, pc, target, raw, class, .Argument(variable(w[j+4])), [], mut out) }
+            if inherits(h.tables[obj], "Throwable") { raw = .Binary(std.bytes.of_str(exception_text(mut h, obj))) }
+        }
+        let value = if raw == Value.Null && !h.strict && !kind.starts_with("?") {
+            diagnose(mut out, "Deprecated: $owner::__construct(): Passing null to parameter $parameter of type $kind is deprecated")
+            if string { Value.Binary([]) } else { Value.Int(0) }
+        } else { declared_value(mut h, raw, kind, h.strict, mut out) }
+        if value == Value.Undefined {
+            out.fatal = "TypeError: $owner::__construct(): Argument $parameter must be of type $kind, ${given_type(h, raw)} given"
+            break
+        }
+        // String conversion changes the trace argument. Integer parsing does not.
+        if string { args[j] = value.clone() }
+        fields.push(move value)
+    }
+    if !out.fatal.is_empty() {
+        let trace = trace_inputs(mut h, args)
+        internal_exception(mut h, code, "__construct", owner, h.vars[variable(w[3])], trace, mut out)
+        return pc
+    }
+    if error && fields.len() < 3 { set_detail(mut h, id, 7, .Int(1)) }
+    for j in 0..fields.len() {
+        let index = order[j]
+        if fields[j] == Value.Null || (index == 2 && fields[j] == Value.Int(0)) { continue }
+        if index == 3 { set_detail(mut h, id, 4, .Int(0)) }
+        set_detail(mut h, id, index, fields[j].clone())
+    }
+    write_slot(mut h, w[2], .Null, mut out)
+    pc+1
+}
+
+priv fn exception_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: u64, mut out: Output) -> bool {
+    let w = code[pc].words
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
     if !inherits(h.tables[id], "Throwable") { return false }
     let parts = w[1].split("::")
     let method = std.text.ascii_lower_str(parts[parts.len()-1])
     if method == "__construct" {
-        let error = inherits(h.tables[id], "ErrorException")
-        let order: Vec<u64> = if error { [0,2,7,3,4,6] } else { [0,2,6] }
-        if w.len()-4 > order.len() { out.unsupported = true; return true }
-        for i in 4..w.len() {
-            let index = order[i-4]
-            let v = read_value(h, w[i], mut out)
-            if index == 6 {
-                if v != Value.Null && !(v is .Object(prev) && inherits(h.tables[prev], "Throwable")) { out.unsupported = true; return true }
-            } else {
-                if v == Value.Null && (index == 3 || index == 4) { continue }
-                let kind = if index == 0 || index == 3 { "string" } else { "int" }
-                let strict = h.strict
-                v = declared_value(mut h, v, kind, strict, mut out)
-                if v == Value.Undefined { out.unsupported = true; return true }
-            }
-            // Supplying a filename resets the line unless the next argument overrides it.
-            if index == 3 { set_detail(mut h, id, 4, .Int(0)) }
-            set_detail(mut h, id, index, move v)
-        }
-        out.fatal = ""
-        write_slot(mut h, w[2], .Null, mut out)
+        next = exception_constructor(mut h, code, pc, id, mut out)
         return true
     }
     let index: u64 = match method {
@@ -181,7 +220,7 @@ priv fn exception_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
     }
     if index == 7 && !inherits(h.tables[id], "ErrorException") { return false }
     out.fatal = ""
-    let value = if index == 1 { Value.Binary(std.bytes.of_str(exception_text(h, id))) }
+    let value = if index == 1 { Value.Binary(std.bytes.of_str(exception_text(mut h, id))) }
         else if index == 8 { Value.Binary(std.bytes.of_str(exception_trace(h, id))) } else { detail(h, id, index) }
     if index == 5 && !(value is .Array(_)) { out.unsupported = true; return true }
     write_slot(mut h, w[2], move value, mut out)
@@ -272,6 +311,14 @@ priv fn chain_previous(mut h: Heap, id: u64, previous: Value) {
     for _ in 0..h.tables.len() {
         if cursor == old { return }
         if detail(h, cursor, 6) is .Object(next) { cursor = next; continue }
+        // Intersecting chains share a tail. Appending either to the other
+        // would create a cycle, even if the two exceptions are distinct.
+        let ancestor = old
+        for _ in 0..h.tables.len() {
+            let .Object(parent) = detail(h, ancestor, 6) else { break }
+            if parent == cursor { return }
+            ancestor = parent
+        }
         set_detail(mut h, cursor, 6, previous.clone())
         return
     }
@@ -423,7 +470,8 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
     let owner = h.tables[id].lineage[0].clone()
     let target = implementation(code, owner, "__toString")
     let next = if target == code.len() {
-        uncaught_error(h, id, exception_text(h, id), mut out)
+        let description = exception_text(mut h, id)
+        uncaught_error(h, id, description, mut out)
         code.len()
     } else { hook_frame(mut h, code, code.len(), target, thrown, owner, .Uncaught, [], mut out) }
     release(mut h, root)
@@ -434,7 +482,7 @@ priv fn inheritance_failure(mut h: Heap, owner: str, loading: str, mut out: Outp
     let root = h.raised
     let .Object(id) = h.cells[root].value else { assert false; return }
     let context = if loading.is_empty() { " with variance dependencies" } else { ", while autoloading $loading" }
-    out.fatal = "Fatal error: During inheritance of $owner$context: Uncaught ${exception_text(h, id)}"
+    out.fatal = "Fatal error: During inheritance of $owner$context: Uncaught ${exception_text(mut h, id)}"
     h.raised = 0
     release(mut h, root)
 }

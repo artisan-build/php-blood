@@ -1347,7 +1347,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 let owner = h.tables[id].lineage[0].clone()
                 let target = implementation(code, owner, "__toString")
                 if target == code.len() {
-                    let text = Value.Binary(std.bytes.of_str(if !h.tables[id].type_text.is_empty() { h.tables[id].type_text.clone() } else { exception_text(h, id) }))
+                    let text = Value.Binary(std.bytes.of_str(if !h.tables[id].type_text.is_empty() { h.tables[id].type_text.clone() } else { exception_text(mut h, id) }))
                     let value = if a is .Object(_) { compare_values(h, op, text, b, mut out) } else { compare_values(h, op, a, text, mut out) }
                     write_slot(mut h, ins.words[1], move value, mut out)
                 } else {
@@ -1388,7 +1388,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 let owner = h.tables[id].lineage[0].clone()
                 let target = implementation(code, owner, "__toString")
                 if target == code.len() && (inherits(h.tables[id], "Throwable") || !h.tables[id].type_text.is_empty()) {
-                    let text = if !h.tables[id].type_text.is_empty() { h.tables[id].type_text.clone() } else { exception_text(h, id) }
+                    let text = if !h.tables[id].type_text.is_empty() { h.tables[id].type_text.clone() } else { exception_text(mut h, id) }
                     write_slot(mut h, ins.words[2], .Binary(std.bytes.of_str(text)), mut out)
                 } else if target == code.len() { out.fatal = "Error: Object of class $owner could not be converted to string" }
                 else { next = hook_frame(mut h, code, pc, target, value, owner, .Store, [], mut out) }
@@ -1562,7 +1562,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                     enter_frame(mut h, code, pc, ins, target, "", "", mut out)
                     next = target+1
                 }
-            } else if !exception_call(mut h, ins.words, mut out) && op == "invoke" && out.fatal.starts_with("Error: Call to ") { next = missing_call(mut h, code, pc, mut out) }
+            } else if !exception_call(mut h, code, pc, mut next, mut out) && op == "invoke" && out.fatal.starts_with("Error: Call to ") { next = missing_call(mut h, code, pc, mut out) }
         } else if op == "leave" {
             next = transfer(mut h, code, .Returning(!ins.words[1].is_empty()), ins.words[1], mut out)
         } else { execute(mut h, ins.words, mut out) }

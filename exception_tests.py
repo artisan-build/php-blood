@@ -342,6 +342,12 @@ if __name__ == '__main__':
     diagnostics('handler receives both deprecation and user fatal', b'''<?php
         set_error_handler(function($n,$s){var_dump($n,$s,get_error_handler());});
         trigger_error('handled',E_USER_ERROR);echo 'after';''')
+    diagnostics('failed reconstruction preserves the original fields', b'''<?php
+        $old=new Exception('old',12);
+        try {$old->__construct(123,'45',[]);} catch (TypeError $e) {
+            echo $e->getMessage(),$e->getTraceAsString();
+        }
+        var_dump($old->getMessage(),$old->getCode());''')
     diagnostics('custom source location', b'''<?php
         throw new ErrorException('bad',0,2,'custom.php',75);''', 255)
     for location in ['"custom.php"', 'null,51', '"",-1', r'"a\0b",4294967298', r'"\0b",0']:
