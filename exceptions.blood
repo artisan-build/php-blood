@@ -122,14 +122,29 @@ priv fn exception_trace(h: Heap, id: u64) -> str {
     binary_text(trace)
 }
 
-priv fn exception_text(mut h: Heap, id: u64) -> str {
-    let text = ""
-    let current = id
-    let seen: Vec<u64> = []
-    while !seen.contains(current) {
-        seen.push(current)
+priv struct MessageRender {
+    dst: str, getter: bool, current: u64, seen: Vec<u64>, text: str
+}
+
+priv fn exception_text(mut h: Heap, id: u64, mut out: Output) -> str {
+    let state = MessageRender { dst: "", getter: false, current: id, seen: [], text: "" }
+    let _ = render_exception(mut h, id, mut state, .Undefined, false, mut out)
+    move state.text
+}
+
+priv fn render_exception(mut h: Heap, id: u64, mut state: MessageRender, resumed: Value, callbacks: bool, mut out: Output) -> Value {
+    let supplied = resumed != Value.Undefined
+    while !state.seen.contains(state.current) {
+        let current = state.current
+        let raw = detail(h, current, 0)
+        if !supplied && callbacks && raw is .Object(obj) && inherits(h.tables[obj], "Stringable") && h.tables[obj].type_text.is_empty() { return raw }
+        let value = if supplied { resumed.clone() } else { convert(mut h, raw, "string", mut out) }
+        supplied = false
+        if !out.fatal.is_empty() { return .Undefined }
+        if state.getter { write_slot(mut h, state.dst, move value, mut out); return .Undefined }
+        state.seen.push(current)
+        let message = binary_text(value)
         let name = h.tables[current].lineage[0]
-        let message = binary_text(detail(h, current, 0))
         // Zend adds these words while formatting, even for user-written text.
         if (name == "TypeError" || name == "ArgumentCountError") && message.contains(", called in ") {
             message.push(" and defined")
@@ -138,14 +153,51 @@ priv fn exception_text(mut h: Heap, id: u64) -> str {
         let .Int(line) = detail(h, current, 4) else { break }
         let file = binary_text(detail(h, current, 3))
         let trace = exception_trace(h, current)
-        if !text.is_empty() { text = "\n\nNext $text" }
-        text = "$name$suffix in $file:$line\nStack trace:\n$trace$text"
+        if !state.text.is_empty() { state.text = "\n\nNext ${state.text}" }
+        state.text = "$name$suffix in $file:$line\nStack trace:\n$trace${state.text}"
         let .Object(prev) = detail(h, current, 6) else { break }
-        current = prev
+        state.current = prev
     }
     // Only the receiver remembers the rendered chain, not its ancestors.
-    set_detail(mut h, id, 1, .Binary(std.bytes.of_str(text)))
-    text
+    set_detail(mut h, id, 1, .Binary(std.bytes.of_str(state.text)))
+    .Undefined
+}
+
+// The protected message field is untyped. Reading it as text can run PHP code
+// even after the last user frame has unwound, and can replace the field itself.
+priv fn read_message(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, dst: str, getter: bool, mut out: Output) -> u64 {
+    let state = MessageRender { dst: dst.clone(), getter, current: id, seen: [], text: "" }
+    continue_message(mut h, code, pc, id, move state, .Undefined, mut out)
+}
+
+priv fn continue_message(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, move state: MessageRender, resumed: Value, mut out: Output) -> u64 {
+    let raw = render_exception(mut h, id, mut state, resumed, true, mut out)
+    if raw is .Object(obj) {
+        let owner = h.tables[obj].lineage[0].clone()
+        let target = implementation(code, owner, "__toString")
+        if target < code.len() {
+            let root = create(mut h, .Object(id))
+            let resume = Resume.Message { root, state: move state }
+            let next = hook_frame(mut h, code, pc, target, raw, owner, move resume, [], mut out)
+            if out.unsupported { release(mut h, root) }
+            return next
+        }
+        out.unsupported = true
+        return pc
+    }
+    if !out.fatal.is_empty() {
+        let scope = if inherits(h.tables[id], "Exception") { "Exception" } else { "Error" }
+        let args = allocate(mut h)
+        let receiver = create(mut h, .Object(id))
+        internal_exception(mut h, code, if state.getter { "getMessage" } else { "__toString" }, scope, receiver, args, mut out)
+        release(mut h, receiver)
+        if pc == code.len() && h.cells[h.raised].value is .Object(error) {
+            set_detail(mut h, error, 3, .Binary(std.bytes.of_str("[no active file]")))
+            return unwind(mut h, code, mut out)
+        }
+    } else if pc == code.len() { uncaught_error(h, id, state.text, mut out) }
+    else if !state.getter { write_slot(mut h, state.dst, .Binary(std.bytes.of_str(state.text)), mut out) }
+    if pc == code.len() { pc } else { pc+1 }
 }
 
 priv fn exception_constructor(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) -> u64 {
@@ -175,7 +227,7 @@ priv fn exception_constructor(mut h: Heap, code: Vec<Instruction>, pc: u64, id: 
             let class = h.tables[obj].lineage[0].clone()
             let target = implementation(code, class, "__toString")
             if target < code.len() { return hook_frame(mut h, code, pc, target, raw, class, .Argument(variable(w[j+4])), [], mut out) }
-            if inherits(h.tables[obj], "Throwable") { raw = .Binary(std.bytes.of_str(exception_text(mut h, obj))) }
+            if inherits(h.tables[obj], "Throwable") { raw = .Binary(std.bytes.of_str(exception_text(mut h, obj, mut out))) }
         }
         let value = if raw == Value.Null && !h.strict && !kind.starts_with("?") {
             diagnose(mut out, "Deprecated: $owner::__construct(): Passing null to parameter $parameter of type $kind is deprecated")
@@ -222,8 +274,11 @@ priv fn exception_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: u
     }
     if index == 7 && !inherits(h.tables[id], "ErrorException") { return false }
     out.fatal = ""
-    let value = if index == 1 { Value.Binary(std.bytes.of_str(exception_text(mut h, id))) }
-        else if index == 8 { Value.Binary(std.bytes.of_str(exception_trace(h, id))) } else { detail(h, id, index) }
+    if index <= 1 {
+        next = read_message(mut h, code, pc, id, w[2], index == 0, mut out)
+        return true
+    }
+    let value = if index == 8 { Value.Binary(std.bytes.of_str(exception_trace(h, id))) } else { detail(h, id, index) }
     if index == 5 && !(value is .Array(_)) { out.unsupported = true; return true }
     write_slot(mut h, w[2], move value, mut out)
     true
@@ -406,6 +461,7 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
             release(mut h, root)
         }
         if frame.resume is .StringWrite { root, index: _ } { release(mut h, root) }
+        if frame.resume is .Message { root, state: _ } { release(mut h, root) }
         if frame.resume is .Destructor(root) && root != 0 {
             let prior = h.cells[root].value.clone()
             chain_previous(mut h, id, prior)
@@ -483,9 +539,8 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
     let owner = h.tables[id].lineage[0].clone()
     let target = implementation(code, owner, "__toString")
     let next = if target == code.len() {
-        let description = exception_text(mut h, id)
-        uncaught_error(h, id, description, mut out)
-        code.len()
+        out.line = 0
+        read_message(mut h, code, code.len(), id, "", false, mut out)
     } else { hook_frame(mut h, code, code.len(), target, thrown, owner, .Uncaught, [], mut out) }
     release(mut h, root)
     next
@@ -495,7 +550,8 @@ priv fn inheritance_failure(mut h: Heap, owner: str, loading: str, mut out: Outp
     let root = h.raised
     let .Object(id) = h.cells[root].value else { assert false; return }
     let context = if loading.is_empty() { " with variance dependencies" } else { ", while autoloading $loading" }
-    out.fatal = "Fatal error: During inheritance of $owner$context: Uncaught ${exception_text(mut h, id)}"
+    let text = exception_text(mut h, id, mut out)
+    out.fatal = "Fatal error: During inheritance of $owner$context: Uncaught $text"
     h.raised = 0
     release(mut h, root)
 }

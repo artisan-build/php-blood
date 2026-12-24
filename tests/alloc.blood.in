@@ -377,6 +377,17 @@ test "nested output buffers release captured bytes" {
     }
 }
 
+test "a suspended exception renderer releases its chain when conversion throws" {
+    let code = compile_php("<?php class M {function __toString(){throw new Error('5');}} class E extends Exception {function __construct(){$$this->message=new M;}} try {echo new Exception('next',0,new E);} catch (Error $$e){echo $$e->getMessage();}")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "uncaught exception holds its receiver through a reference return" {
     let code = compile_php("<?php class E extends Exception {private $$s='done';function &__toString():string{echo 5;return $$this->s;}}throw new E;")?
     provide { Allocator, LibMath, Entropy } {
