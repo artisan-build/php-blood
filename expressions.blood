@@ -127,9 +127,9 @@ priv fn update_operand(mut p: Parser, line: u64, mut path: str, kind: str) -> st
 }
 
 priv fn increment(mut p: Parser, line: u64, path: str, op: str, postfix: bool) -> str {
-    if !postfix && path != "this" && !path.starts_with("@") && !path.contains("/") {
+    if path != "this" && !path.starts_with("@") && !path.contains("/") {
         let name = p.names[variable(path)].clone()
-        emit(mut p, line, ["check_var", path.clone(), move name])
+        emit(mut p, line, ["check_update", path.clone(), move name, op.clone(), ""])
     }
     let target = path.clone()
     let src = update_operand(mut p, line, mut target, "step")
@@ -345,7 +345,7 @@ priv fn path_operand(mut p: Parser, line: u64, move path: str, move name: str) -
         return quiet_read(mut p, line, "$path/.$field")
     }
     let step = peek(p) == "++" || peek(p) == "--"
-    let check = if step { !single_offset(path) } else { !path.contains("/+") }
+    let check = if step { path.contains("/") && !single_offset(path) } else { !path.contains("/+") }
     if !name.is_empty() && name != "$$this" && check { emit(mut p, line, ["check_var", path.clone(), move name]) }
     if !step { return members(mut p, move path)? }
     let op = take_token(mut p)?

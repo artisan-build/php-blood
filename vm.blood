@@ -938,6 +938,9 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         if h.cells[result].value == Value.Bool(false) { fallback(mut out, notice) }
         release(mut h, result)
         if out.notices.is_empty() { finish_debug(mut out) }
+        if caller > 0 && code[caller-1].words[0] == "check_update" {
+            write_slot(mut h, code[caller-1].words[1], .Null, mut out)
+        }
         if out.notices.is_empty() && out.byte_write is .Some(pending) {
             let write = pending.clone()
             out.byte_write = .None
@@ -1430,6 +1433,32 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
     execute_code(mut h, mut code, if header { 1 } else { 0 }, mut out)
 }
 
+// PHP finishes a compiled variable update even with an exception pending.
+// A second failed conversion leaves null, but arithmetic errors chain the
+// handler's exception. No second warning reaches the handler or error_get_last.
+priv fn interrupted_update(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) needs { LibMath, WallClock } {
+    let op = w[3]
+    let rhs = if w[4].is_empty() { Value.Null } else { read_value(h, w[4], mut out) }
+    let conversion = output(false)
+    let value = match op {
+        "++" => Value.Int(1), "--" => Value.Null,
+        "**" => power(h, .Null, rhs, mut conversion),
+        "." => convert(mut h, rhs, "string", mut conversion),
+        "&" | "|" | "^" | "<<" | ">>" => bitwise(h, op, .Null, rhs, mut conversion),
+        _ => arithmetic(h, op, .Null, rhs, mut conversion),
+    }
+    if conversion.unsupported { out.unsupported = true; return }
+    if conversion.last is .Some(n) && (n.level == 2 || op != "**") { value = .Null }
+    write_slot(mut h, w[1], move value, mut out)
+    if conversion.fatal.starts_with("ArithmeticError:") || conversion.fatal.starts_with("DivisionByZeroError:") {
+        out.fatal = move conversion.fatal
+        let prior = h.raised
+        engine_error(mut h, code, mut out)
+        if h.cells[h.raised].value is .Object(error) { chain_previous(mut h, error, h.cells[prior].value.clone()) }
+        release(mut h, prior)
+    }
+}
+
 priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut out: Output) -> bool needs { LibMath, Entropy, WallClock } {
     let main_strict = !code.is_empty() && code[0].words[0] == "strict"
     let pc = start
@@ -1449,6 +1478,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         if h.raised != 0 {
             pc = unwind(mut h, code, mut out)
+            if h.raised != 0 && pc < code.len() && code[pc].words[0] == "check_update" {
+                interrupted_update(mut h, code, code[pc].words, mut out)
+            }
             if h.raised != 0 && pc < code.len() && code[pc].words[0] == "link_unit" {
                 load_unit(mut h, mut code, pc-1, mut out)
             }
@@ -1791,6 +1823,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 }
                 write_slot(mut h, ins.words[3], move key, mut out)
             }
+        }
+        else if op == "check_update" {
+            if h.vars[variable(ins.words[1])] == 0 { diagnose(mut out, "Warning: Undefined variable ${ins.words[2]}") }
         }
         else if op == "check_var" {
             if h.vars[variable(ins.words[1])] == 0 {
