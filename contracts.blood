@@ -256,8 +256,38 @@ priv fn variance_names(code: Vec<Instruction>, at: u64) -> Vec<str> {
     for base in bases(code, owner, []) {
         if base == at { continue }
         let trait = code[base].words[3] == "trait"
+        if !trait {
+            let child = contract_fields(code, at)
+            let parent = contract_fields(code, base)
+            for i in field_slots(child) {
+                for j in field_slots(parent) {
+                    if child[i] != parent[j] || parent[j+1] == "private" || parent[j+3] == "virtual" { continue }
+                    let a = scoped_hint(code, owner, child[i+2])
+                    let b = scoped_hint(code, parent[1], parent[j+2])
+                    if a == b || a.is_empty() || b.is_empty() { continue }
+                    // A definite failure in either direction settles invariance
+                    // before the first loader runs, even for a union of classes.
+                    let forward: Vec<str> = []
+                    let reverse: Vec<str> = []
+                    unresolved_types(code, a, b, mut forward)
+                    unresolved_types(code, b, a, mut reverse)
+                    if (forward.is_empty() && !subtype(code, a, b)) || (reverse.is_empty() && !subtype(code, b, a)) { continue }
+                    for name in forward { if !names.contains(name) { names.push(name.clone()) } }
+                    for name in reverse { if !names.contains(name) { names.push(name.clone()) } }
+                }
+            }
+        }
         for i in class_members(code, base, code[base].target) {
             let spec = code[i].words
+            if !trait && spec[0] == "constant" && spec[4] != "private" && !spec[5].is_empty() {
+                for j in class_members(code, at, code[at].target) {
+                    let child = code[j].words
+                    if child[0] == "constant" && child[2] == spec[2] {
+                        unresolved_types(code, scoped_hint(code, owner, child[5]), scoped_hint(code, spec[1], spec[5]), mut names)
+                    }
+                }
+                continue
+            }
             if concrete(spec[0]) {
                 if trait || spec[2] == "private" || std.text.ascii_lower_str(spec[1]).ends_with("::__construct") { continue }
             } else if spec[0] != "abstract_method" && spec[0] != "abstract_static" { continue }
@@ -352,7 +382,21 @@ priv fn contract_fields(code: Vec<Instruction>, at: u64) -> Vec<str> {
     header
 }
 
-priv fn property_contract(code: Vec<Instruction>, child: Vec<str>, parent: Vec<str>) -> str {
+priv fn property_type(aliases: Vec<ClassAlias>, hint: str) -> str {
+    if aliases.is_empty() || hint.is_empty() { return hint.clone() }
+    let text = ""
+    for member in type_members(hint) {
+        if !text.is_empty() { text.push("|") }
+        let parts = intersection(member)
+        for i in 0..parts.len() {
+            if i > 0 { text.push("&") }
+            text.push(resolve_alias(aliases, parts[i]))
+        }
+    }
+    text
+}
+
+priv fn property_contract(code: Vec<Instruction>, child: Vec<str>, parent: Vec<str>, aliases: Vec<ClassAlias>) -> str {
     for i in field_slots(child) {
         for j in field_slots(parent) {
             if child[i] != parent[j] { continue }
@@ -383,19 +427,22 @@ priv fn property_contract(code: Vec<Instruction>, child: Vec<str>, parent: Vec<s
                 let suffix = if parent[j+1] == "protected" { " or weaker" } else { "" }
                 return "Access level to $name must be ${parent[j+1]} (as in class ${parent[1]})$suffix"
             }
-            if virtual && !parent[j+2].is_empty() {
+            let required = resolved_hint(code, parent[1], "", parent[j+2])
+            let a = property_type(aliases, scoped_hint(code, child[1], child[i+2]))
+            let b = property_type(aliases, scoped_hint(code, parent[1], parent[j+2]))
+            if virtual && !b.is_empty() {
                 if !writes {
-                    if subtype(code, child[i+2], parent[j+2]) { continue }
-                    return "Type of $name must be subtype of ${parent[j+2]} (as in class ${parent[1]})"
+                    if subtype(code, a, b) { continue }
+                    return "Type of $name must be subtype of $required (as in class ${parent[1]})"
                 }
                 if !hook_spec(code, class_at(code, parent[1]), parent[j], "get") {
-                    if !child[i+2].is_empty() && subtype(code, parent[j+2], child[i+2]) { continue }
-                    return "Type of $name must be supertype of ${parent[j+2]} (as in class ${parent[1]})"
+                    if !a.is_empty() && subtype(code, b, a) { continue }
+                    return "Type of $name must be supertype of $required (as in class ${parent[1]})"
                 }
             }
-            if !subtype(code, child[i+2], parent[j+2]) || !subtype(code, parent[j+2], child[i+2]) || child[i+2].is_empty() != parent[j+2].is_empty() {
-                if parent[j+2].is_empty() { return "Type of $name must be omitted to match the parent definition in class ${parent[1]}" }
-                return "Type of $name must be ${parent[j+2]} (as in class ${parent[1]})"
+            if !subtype(code, a, b) || !subtype(code, b, a) || a.is_empty() != b.is_empty() {
+                if b.is_empty() { return "Type of $name must be omitted to match the parent definition in class ${parent[1]}" }
+                return "Type of $name must be $required (as in class ${parent[1]})"
             }
         }
     }
@@ -556,7 +603,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
         let origin = code[base].words[1]
         let from_trait = code[base].words[3] == "trait"
         if base != at && !from_trait {
-            let error = property_contract(code, contract_fields(code, at), contract_fields(code, base))
+            let error = property_contract(code, contract_fields(code, at), contract_fields(code, base), h.aliases)
             if !error.is_empty() { out.fatal = "Fatal error: $error"; return }
         }
         for i in class_members(code, base, code[base].target) {
@@ -634,7 +681,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                 if found != code.len() && found != base {
                     let header = code[found].words
                     if found != at && code[base].words[3] == "interface" {
-                        let error = property_contract(code, header, code[base].words)
+                        let error = property_contract(code, header, code[base].words, h.aliases)
                         if !error.is_empty() { out.fatal = "Fatal error: $error"; return }
                     }
                     let hooks = resolve_hooks(code, owner, name)
