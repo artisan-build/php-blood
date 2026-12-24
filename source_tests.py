@@ -12,6 +12,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
 get_resource_id constants/halt_compiler/halt02
+namespaces/ns_093
 type_coercion/settype/settype_string_nan_with_error_handler2
 type_coercion/settype/settype_bool type_coercion/settype/settype_null type_coercion/type_casts/cast_to_bool
 type_declarations/mixed/validation/mixed_property_strict_success type_declarations/mixed/validation/mixed_property_weak_success
@@ -225,6 +226,7 @@ jump/jump14 jump/jump15 jump/jump16 jump/jump17 try/try_finally_018 try/try_fina
 ArrayAccess/bug30346 ArrayAccess/bug33710 ArrayAccess/bug39297 ArrayAccess/bug64417 ArrayAccess/bug68896
 ArrayAccess/bug78356
 namespaces/ns_035 namespaces/ns_036
+namespaces/bug46813 namespaces/ns_080
 namespaces/bug47593 namespaces/bug48912 namespaces/gh11152
 namespaces/namespace_first_stmt_nop namespaces/namespace_name_reserved_keywords
 namespaces/ns_001 namespaces/ns_002 namespaces/ns_003 namespaces/ns_005 namespaces/ns_006
