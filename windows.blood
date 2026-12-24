@@ -28,6 +28,8 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if op == "date_date_set" { return 4 }
+    if op == "date_time_set" || op == "date_isodate_set" { return 3 }
     if op == "checkdate" { return 3 }
     if op == "date_format" || op == "date_timestamp_set" || op == "date_timezone_set" || op == "timezone_offset_get" { return 2 }
     if op == "date_create" || op == "date_create_immutable" { return 0 }
@@ -52,6 +54,9 @@ priv fn window_required(op: str) -> u64 {
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if op == "date_date_set" { return ["object", "year", "month", "day"] }
+    if op == "date_isodate_set" { return ["object", "year", "week", "dayOfWeek"] }
+    if op == "date_time_set" { return ["object", "hour", "minute", "second", "microsecond"] }
     if op == "checkdate" { return ["month", "day", "year"] }
     if op == "date_create" || op == "date_create_immutable" { return ["datetime", "timezone"] }
     if op == "strtotime" { return ["datetime", "baseTimestamp"] }
@@ -350,6 +355,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
                 continue
             }
             if op == "timezone_transitions_get" && i == 1 { args[i] = .Int(std.i64.MIN); continue }
+            if op == "date_time_set" && i == 3 { args[i] = .Int(0); continue }
             if op == "chunk_split" && i == 1 { args[i] = .Int(76); continue }
             if op == "str_pad" && i == 2 { args[i] = .Binary([32]); continue }
             if op == "substr_count" && i == 2 { args[i] = .Int(0); continue }
@@ -383,11 +389,11 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let hint = match label {
             "datetime" => if op == "timezone_offset_get" { "DateTimeInterface" } else { "string" },
             "timezone" => if op == "timezone_open" { "string" } else if op == "date_timezone_set" { "DateTimeZone" } else { "?DateTimeZone" },
-            "object" => if op.starts_with("timezone_") { "DateTimeZone" } else if op == "date_timestamp_set" || op == "date_timezone_set" { "DateTime" } else { "DateTimeInterface" },
+            "object" => if op.starts_with("timezone_") { "DateTimeZone" } else if op.ends_with("_set") { "DateTime" } else { "DateTimeInterface" },
             "timestampBegin" | "timestampEnd" => "int",
             "timestamp" => if op == "date_timestamp_set" { "int" } else { "?int" },
-            "hour" => "int", "minute" | "second" | "baseTimestamp" => "?int",
-            "month" | "day" | "year" => if op == "checkdate" { "int" } else { "?int" },
+            "hour" | "week" | "dayOfWeek" | "microsecond" => "int", "baseTimestamp" => "?int",
+            "month" | "day" | "year" | "minute" | "second" => if op == "gmmktime" || op == "mktime" { "?int" } else { "int" },
             "json" => "string", "associative" => if op == "localtime" { "bool" } else { "?bool" },
             "class" | "trait" | "enum" | "interface" => "string",
             "format" | "timezoneId" => "string",

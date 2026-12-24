@@ -705,8 +705,17 @@ if __name__ == '__main__':
     for case in ['gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
                  'localtime_variation4', 'localtime_variation5', 'gh14383', 'gh7758',
                  'date_timestamp_get', 'timestamp-in-dst', 'bug70245', 'bug74652',
-                 'gh11281', 'DateTimeZone_serialize_errors', 'DateTimeZone_construct_error']:
+                 'gh11281', 'DateTimeZone_serialize_errors', 'DateTimeZone_construct_error', '012', 'bug52290']:
         compare_source('date '+case, *fixture_parts(date_tests / (case+'.phpt')))
+    compare_source('local calendar setters carry overflows without losing the offset', b'''<?php
+$d = new DateTime('2020-02-29 23:59:59.123456-03:30:01');
+$i = DateTimeImmutable::createFromMutable($d);
+var_dump($i->setISODate(2019, 1), $i->setDate(day: 0, month: 3, year: 2021), $i);
+var_dump($i->setTime(0, 0, microsecond: -1), $i->setTime(23, 59, 60, 1000001));
+var_dump(date_time_set($d, 0, 0, microsecond: -1) === $d, $d);
+var_dump(date_date_set($d, 2024, 0, 32));
+try { $d->setTime(1, []); } catch (TypeError $e) { echo $e->getMessage(); }
+''')
     compare_source('timezone changes preserve the instant and UTC exposes the initial transition', b'''<?php
 foreach (['UTC', 'Z', '-00:00:59', '+05:45'] as $s) {
     $tz = timezone_open(timezone: $s);

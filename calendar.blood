@@ -1,6 +1,7 @@
 namespace php_blood
 
 priv fn calendar_builtin(op: str) -> bool {
+    if op == "date_date_set" || op == "date_isodate_set" || op == "date_time_set" { return true }
     if op == "date_timezone_get" || op == "date_timezone_set" || op == "timezone_open" || op == "timezone_name_get" ||
         op == "timezone_offset_get" || op == "timezone_location_get" || op == "timezone_transitions_get" { return true }
     if op == "strtotime" || op == "date_create" || op == "date_create_immutable" || op == "date_format" ||
@@ -31,6 +32,16 @@ priv fn january(y: i64) -> i64 {
 }
 
 priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    if op == "date_date_set" || op == "date_isodate_set" || op == "date_time_set" {
+        let .Object(id) = args[0] else { assert false; return .Null }
+        let method = match op { "date_date_set" => "setDate", "date_isodate_set" => "setISODate", _ => "setTime" }
+        let parts: Vec<i64> = []
+        for i in 1..args.len() {
+            let .Int(n) = args[i] else { assert false; return .Null }
+            parts.push(n)
+        }
+        return set_calendar(mut h, id, method, parts, mut out)
+    }
     if op == "timezone_open" {
         let .Binary(input) = args[0] else { assert false; return .Null }
         let .Some(zone) = parse_zone(input) else { out.unsupported = true; return .Null }
@@ -100,15 +111,75 @@ priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -
     let carry = floor_div(n[3]-1, 12)
     y += carry
     let month = n[3]-carry*12
-    let days = calendar_day(y, month, n[4])
-    let clock = n[0]*3600+n[1]*60+n[2]
-    days += floor_div(clock, 86400)
+    .Int(calendar_seconds(calendar_day(y, month, n[4]), n[0]*3600+n[1]*60+n[2]))
+}
+
+priv fn calendar_seconds(day: i64, clock: i64) -> i64 {
+    let days = day+floor_div(clock, 86400)
     let seconds = (clock%86400+86400)%86400
     // PHP wraps timestamps across the signed 64-bit boundary. Multiply in
     // two limbs so neither an intermediate nor the final sum can overflow.
     let low = (days & 4294967295)*86400+seconds
     let high = floor_div(days, 4294967296)*86400+low/4294967296
-    .Int(signed_low_word(high)*4294967296+(low & 4294967295))
+    signed_low_word(high)*4294967296+(low & 4294967295)
+}
+
+priv fn calendar_method(mut h: Heap, id: u64, header: Vec<str>, args: Vec<Value>, mut out: Output) -> Value {
+    let method = header[1]
+    let call = "${calendar_owner(h.tables[id])}::$method()"
+    let required: u64 = match method { "getTransitions" => 0, "setDate" => 3, _ => 2 }
+    let total = (header.len()-4)/3
+    if args.len() < required || args.len() > total {
+        let expected = if required == total { "exactly $total" } else if args.len() < required { "at least $required" } else { "at most $total" }
+        out.fatal = "ArgumentCountError: $call expects $expected arguments, ${args.len()} given"
+        return .Null
+    }
+    let parts: Vec<i64> = []
+    for i in 0..args.len() {
+        let label = "#${i+1} (${header[4+i*3]})"
+        if args[i] == Value.Undefined {
+            if i < required { out.fatal = "ArgumentCountError: $call: Argument $label not passed"; return .Null }
+            parts.push(if method == "getTransitions" { std.i64.MIN } else { 0 })
+        } else if args[i] == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: $call: Passing null to parameter $label of type int is deprecated")
+            parts.push(0)
+        } else if declared_value(mut h, args[i], "int", h.strict, mut out) is .Int(n) { parts.push(n) }
+        else {
+            out.fatal = "TypeError: $call: Argument $label must be of type int, ${given_type(h, args[i])} given"
+            return .Null
+        }
+    }
+    if method == "getTransitions" {
+        let .Some(zone) = h.tables[id].timezone else { out.unsupported = true; return .Null }
+        return zone_transitions(mut h, zone, if parts.is_empty() { std.i64.MIN } else { parts[0] }, mut out)
+    }
+    set_calendar(mut h, id, method, parts, mut out)
+}
+
+priv fn set_calendar(mut h: Heap, id: u64, method: str, n: Vec<i64>, mut out: Output) -> Value {
+    let .Some(time) = h.tables[id].instant else { out.unsupported = true; return .Null }
+    for part in n { if part < -1000000000000 || part > 1000000000000 { out.unsupported = true; return .Null } }
+    let local = civil_time(time)
+    let days = local.days
+    let clock = local.time
+    let micros = time.micros
+    if method == "setTime" {
+        micros = if n.len() > 3 { n[3] } else { 0 }
+        clock = n[0]*3600+n[1]*60+floor_div(micros, 1000000)
+        if n.len() > 2 { clock += n[2] }
+        micros = (micros%1000000+1000000)%1000000
+    } else if method == "setISODate" {
+        // ISO week one contains January 4, even when its Monday is in December.
+        let fourth = january(n[0])+3
+        let monday = fourth-((fourth+3)%7+7)%7
+        let weekday: i64 = if n.len() > 2 { n[2] } else { 1 }
+        days = monday+7*(n[1]-1)+weekday-1
+    } else {
+        let carry = floor_div(n[1]-1, 12)
+        days = calendar_day(n[0]+carry, n[1]-carry*12, n[2])
+    }
+    let seconds = calendar_seconds(days, clock-zone_seconds(time.zone))
+    store_instant(mut h, id, Instant { seconds, micros, zone: time.zone })
 }
 
 priv fn calendar_day(y: i64, month: i64, day: i64) -> i64 {
