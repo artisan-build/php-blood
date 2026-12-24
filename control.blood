@@ -561,7 +561,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     }
     let constructor = !owner.is_empty() && std.text.eq_ignore_ascii_case(name, "__construct")
     let promoted: Vec<str> = []
-    let objects: Vec<u64> = []
+    let initializers: Vec<u64> = []
     let slots: Vec<str> = []
     let globals = std.mem.take(mut p.names)
     let header: Vec<str> = ["function", move name, if by_ref { "ref" } else { "copy" }, ""]
@@ -647,14 +647,11 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         if variadic(header) { emit(mut p, param_line, ["declaration_error", "Only the last parameter can be variadic"]) }
         let slot = append_local(mut p, move token)?
         if rest && peek(p) == "=" { emit(mut p, param_line, ["declaration_error", "Variadic parameter cannot have a default value"]) }
+        let initial = p.cursor+1
         let fallback = if !accept(mut p, "=") { if rest { "..." } else { "" } }
         else if peek(p) == "new" {
-            objects.push(p.cursor)
-            slots.push(slot.clone())
             object_initializer(mut p)?
         } else if peek(p) == "(" && p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "new" {
-            objects.push(p.cursor)
-            slots.push(slot.clone())
             p.cursor += 1
             let _ = object_initializer(mut p)?
             expect(mut p, ")")?
@@ -662,6 +659,10 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
             let _ = identifier(mut p)?
             "#object:"
         } else { declared_initializer(mut p, false)? }
+        if fallback.starts_with("#object:") || class_argument(fallback) {
+            initializers.push(initial)
+            slots.push(slot.clone())
+        }
         if constructor && visibility.is_empty() && peek(p) == "{" { visibility = "public" }
         let param = p.names[variable(slot)].clone()
         if !visibility.is_empty() { record_doc(mut docs, doc_at(p, param_start), "8", param[1..].clone(), param_line) }
@@ -806,9 +807,9 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         emit(mut p, line, ["declaration_error", "$label function $full() cannot contain body"])
     }
     let body = p.cursor
-    for i in 0..objects.len() {
+    for i in 0..initializers.len() {
         if variable(slots[i]) < required { continue }
-        p.cursor = objects[i]
+        p.cursor = initializers[i]
         let at = row(p)
         let skip = p.code.len()
         emit(mut p, at, ["supplied", slots[i].clone()])
@@ -879,6 +880,15 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
 
 priv fn variadic(header: Vec<str>) -> bool {
     header.len() > 4 && header[header.len()-2] == "..."
+}
+
+priv fn class_argument(text: str) -> bool {
+    if !text.contains("::") || text.ends_with("::class") { return false }
+    let parts = text.split("::")
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() { return false }
+    for i in 0..parts[0].len() { if !identifier_byte(parts[0].byte(i)) && parts[0].byte(i) != '\\' { return false } }
+    for i in 0..parts[1].len() { if !identifier_byte(parts[1].byte(i)) { return false } }
+    true
 }
 
 priv fn parameter_index(header: Vec<str>, index: u64) -> u64 {
