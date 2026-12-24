@@ -317,7 +317,7 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-Kin checks 238 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
+Kin checks 242 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
 
 `getDocComment()` returns the original bytes or `false`. PHP recognizes `/** text */` but ignores `/**text */`. In `/** first */ public $a, $b, /** third */ $c;` only `$a` and `$c` have documentation. Kin keeps doc comments separate from attributes, including comments on closures inside an attribute argument.
 
@@ -381,7 +381,7 @@ A `final static` property can still change. A subclass can write the inherited v
 
 `setValue()` can write a field on an unrelated object even though `getValue()` refuses to read it. PHP uses the destination's type, with weak conversion even under `strict_types=1`. Calling `setAccessible(false)` emits a deprecation in PHP 8.5 and leaves access unchanged.
 
-[`ReflectionMethod`](reflection_methods.blood) inspects user methods, including modifiers, declaring classes, reference returns, parameter counts and basic prototypes. A named lookup finds a parent's private method even when `getMethods()` omits it. Generated enum methods report internal status and a `UnitEnum` or `BackedEnum` prototype. Most other internal methods and complex prototype conflicts remain outside this slice.
+[`ReflectionMethod`](reflection_methods.blood) inspects user methods, including modifiers, declaring classes, reference returns, parameter counts and basic prototypes. Abstract methods retain their doc comments, attributes and the line of the closing semicolon. A named lookup finds a parent's private method even when `getMethods()` omits it. Generated enum methods report internal status and a `UnitEnum` or `BackedEnum` prototype. Kin can inspect the constructors of its reflection classes, but cannot invoke them through `ReflectionMethod`. Most other internal methods and complex prototype conflicts remain outside this slice.
 
 [`invoke()`](reflection_invoke.blood) calls user functions, closures and methods with positional arguments. For an inherited static method, `invoke(null)` uses the lookup class for `static::class`, while `getClosure()` binds the declaring class. `invokeArgs()` accepts positional and named array entries. A reference parameter can write back through an explicit reference in the array. For an integer enum, `invokeArgs(null, ['value' => '3'])` on `from` coerces the string even in a strict file. Calling the same method through `getClosure()` respects the caller's strictness.
 

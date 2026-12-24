@@ -301,7 +301,10 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
             if kind == "ReflectionMethod" && cell == 0 && !name.starts_with("$$") {
                 let owner = binary_text(detail(h, id, 1))
                 if enum_methods(code, owner).contains(name) { return empty_metadata(mut h, doc) }
-                site = implementation(code, owner, name)
+                // Abstract methods have metadata even though they have no implementation.
+                site = for at in method_declarations(h, code, owner) {
+                    if std.text.eq_ignore_ascii_case(code[at].words[1], "$owner::$name") { break at }
+                } else { code.len() }
             }
             if kind == "ReflectionMethod" || (site < code.len() && concrete(code[site].words[0])) { "4" } else { "2" }
         },

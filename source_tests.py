@@ -1459,7 +1459,19 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
     for case in ['static_properties_002', 'static_properties_with_typed_class_constants1',
                  'bug32981', 'bug63614', 'ReflectionMethod_getStaticVariables_basic_extra_bleed']:
         compare_source('reflection '+case, *fixture_parts(reflection / (case+'.phpt')))
-    for case in ['constructor_basic', 'constructor_error2', 'getPrototype_basic', 'hasPrototype_basic',
+    compare_source('abstract method metadata ends at its semicolon', b'''<?php
+        interface Contract {
+            /** method */ #[A] public function &get(
+                #[B] string $name
+            ): string;
+        }
+        $m = new ReflectionMethod(Contract::class, 'get');
+        var_dump($m->getDocComment(), $m->getEndLine(), $m->returnsReference(),
+            $m->getAttributes()[0]->getName(), $m->getParameters()[0]->getAttributes()[0]->getName());''')
+    compare_source('private reflection constructors keep an empty parameter section', b'''<?php
+        echo (new ReflectionClass(ReflectionReference::class))->getConstructor();
+        echo new ReflectionParameter([ReflectionMethod::class, '__construct'], 1);''')
+    for case in ['basic1', 'basic3', 'constructor_basic', 'constructor_error2', 'getPrototype_basic', 'hasPrototype_basic',
                  'returnsReference_basic', 'getClosure_basic', 'getClosure_error', 'invoke_error1',
                  'invoke_on_abstract_method_after_setAccessible', 'invokeArgs_error2']:
         compare_source('ReflectionMethod '+case, *fixture_parts(reflection / ('ReflectionMethod_'+case+'.phpt')))

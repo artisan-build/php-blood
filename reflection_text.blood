@@ -80,19 +80,22 @@ priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Ou
     let text = if kind == "ReflectionMethod" {
         let owner = binary_text(detail(h, id, 1))
         if enum_methods(code, owner).contains(name) { return .Binary(std.bytes.of_str(enum_method_text(owner, name, ""))) }
-        if date_reflector(owner) {
-            let w = date_signature(h, code, owner, name)
+        if date_reflector(owner) || reflector_constructor(owner, name) {
+            let w = internal_signature(h, code, owner, name)
             if w.is_empty() { out.unsupported = true; return .Null }
             let text = "Method [ <internal"
             if !builtin_deprecation(w[1]).is_empty() { text.push(", deprecated") }
-            text.push(":date")
+            text.push(if date_reflector(owner) { ":date" } else { ":Reflection" })
+            if owner == "ReflectionObject" || owner == "ReflectionEnum" { text.push(", overwrites ReflectionClass") }
+            if owner == "ReflectionEnumUnitCase" { text.push(", overwrites ReflectionClassConstant") }
+            if owner == "ReflectionEnumBackedCase" { text.push(", overwrites ReflectionEnumUnitCase") }
             if date_prototype(owner, name) { text.push(", prototype DateTimeInterface") }
             if name == "__construct" { text.push(", ctor") }
             text.push("> ")
-            let flags = date_method_flags(owner, name)
+            let flags: i64 = if date_reflector(owner) { date_method_flags(owner, name) } else { 1 }
             if (flags & 64) != 0 { text.push("abstract ") }
             if (flags & 16) != 0 { text.push("static ") }
-            text.push("public method $name ] {\n")
+            text.push("${w[2]} method $name ] {\n")
             text.push(signature_text(mut h, code, owner, w, "", tentative_date_return(name), mut out))
             return .Binary(std.bytes.of_str(text))
         }
@@ -163,7 +166,7 @@ priv fn callable_text(mut h: Heap, code: Vec<Instruction>, at: u64, scope: str, 
 priv fn signature_text(mut h: Heap, code: Vec<Instruction>, owner: str, w: Vec<str>, indent: str, tentative: bool, mut out: Output) -> str {
     let text = ""
     let count = (w.len()-4)/3
-    if count > 0 || !w[3].is_empty() {
+    if count > 0 || !w[3].is_empty() || w[0] == "internal_method" {
         text.push("\n$indent  - Parameters [$count] {\n")
         for i in 0..count {
             let parameter = parameter_text(mut h, code, owner, w, i, mut out)
