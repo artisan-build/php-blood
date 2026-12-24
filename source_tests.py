@@ -57,6 +57,8 @@ heredoc_nowdoc/bug47516
 grammar/bug35411 grammar/bug41401 grammar/bug45147
 generators/yield_closure generators/ignored_send_leak enum/serialize type_declarations/typed_properties_024
 exceptions/bug48428 try/finally_goto_003 traits/static_002
+try/catch_finally_005 try/finally_goto_005 try/try_finally_006
+try/try_catch_finally_001 try/try_catch_finally_002 try/try_catch_finally_003
 attributes/override/002 attributes/override/007 attributes/override/009 attributes/override/012 attributes/override/013
 attributes/override/015 attributes/override/016 attributes/override/019 attributes/override/023 attributes/override/024
 attributes/override/properties_06 attributes/override/properties_08 attributes/override/properties_11
@@ -66,6 +68,7 @@ fibers/unstarted-fiber first_class_callable/first_class_callable_001 first_class
 first_class_callable/first_class_callable_003 first_class_callable/first_class_callable_006 first_class_callable/first_class_callable_007
 first_class_callable/first_class_callable_009 first_class_callable/first_class_callable_010 heredoc_nowdoc/heredoc_012
 magic_methods/bug61970 match/047 return_types/008 return_types/generators004 traits/bug74607 traits/bug74607a
+return_types/042 return_types/043 return_types/generators003 return_types/inheritance005 return_types/never_tostring
 traits/bug74922 traits/bug75607 traits/bug76700 traits/bugs/alias-semantics traits/bugs/alias-semantics02
 traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/string_cast_reference_tostring
 '''.split()
@@ -1207,6 +1210,16 @@ catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsStrin
         $r = new ReflectionFunction('f'); $p = $r->getParameters()[0]; $a = $r->getAttributes()[0];
         echo $p, $a; var_dump($p->isDefaultValueConstant(), $p->getDefaultValueConstantName());
         var_dump($p->getDefaultValue(), $p->getDefaultValue(), $a->getArguments(), $a->getArguments(), f());''')
+    compare_source('native iterators dispatch overridden steps', b'''<?php
+        class Doubled extends ArrayIterator {
+            function current(): int { echo 'read'; return parent::current() * 2; }
+        }
+        $i = new Doubled(['a' => 3, 7 => 5]);
+        var_dump(iterator_count($i), iterator_to_array($i));
+        class Nothing extends EmptyIterator { function valid(): bool { return false; } }
+        $e = new Nothing;
+        var_dump($e->valid(), iterator_to_array($e));
+        try { $e->current(); } catch (BadMethodCallException $ex) { echo $ex->getMessage(); }''')
     compare_source('date prototypes and internal default spellings', b'''<?php
         $p = new ReflectionParameter([DateTimeZone::class, 'getTransitions'], 'timestampBegin');
         var_dump($p->getDefaultValueConstantName(), $p->getDefaultValue());

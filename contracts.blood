@@ -82,6 +82,16 @@ priv fn member_subtype(code: Vec<Instruction>, child: str, parent: str) -> bool 
     if parent == "callable" && child == "Closure" { return true }
     if parent == "Stringable" && implementation(code, child, "__toString") < code.len() { return true }
     if parent == "iterable" && (child == "array" || child == "Traversable") { return true }
+    if parent == "iterable" || parent == "object" || collection_interface(parent) {
+        let owner = child.clone()
+        for _ in code {
+            if owner.is_empty() { break }
+            for contract in iterator_contracts(owner) {
+                if parent == "object" || parent == "iterable" || std.text.eq_ignore_ascii_case(contract, parent) { return true }
+            }
+            owner = parent_name(code, owner)
+        }
+    }
     if iterator_interface(child) && (parent == "iterable" || parent == "Traversable" || parent == "object") { return true }
     if parent == "object" && (collection_interface(child) || child == "Stringable" || child == "stdClass" || child == "Closure" || !exception_type(child).is_empty()) { return true }
     if std.text.eq_ignore_ascii_case(child, parent) { return true }
@@ -496,7 +506,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
             out.fatal = "Fatal error: Class $owner cannot extend final class ${internal_type(dependency)}"
             return
         }
-        if i == at && (std.text.eq_ignore_ascii_case(dependency, "stdClass") || spl_container(dependency) || date_class(dependency) || !exception_type(dependency).is_empty()) { continue }
+        if i == at && (std.text.eq_ignore_ascii_case(dependency, "stdClass") || std.text.eq_ignore_ascii_case(dependency, "EmptyIterator") || spl_container(dependency) || date_class(dependency) || !exception_type(dependency).is_empty()) { continue }
         if w[0] == "implements" {
             let key = std.text.ascii_lower_str(dependency)
             if key == "datetimeinterface" {
@@ -561,9 +571,19 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     let private_missing: Vec<str> = []
     let names = ""
     let ancestors = bases(code, owner, h.aliases)
-    let iterator = false
+    let native_iterator = if derives(code, owner, "ArrayIterator") { "ArrayIterator" } else if derives(code, owner, "EmptyIterator") { "EmptyIterator" } else { "" }
+    let iterator = !native_iterator.is_empty()
     let aggregate = false
     let traversable = false
+    if iterator {
+        for method in collection_methods("Iterator") {
+            let target = implementation(code, owner, method)
+            if target < code.len() && own.contains(target) {
+                collection_signature(code, target, owner, native_iterator, method, mut out)
+                if !out.fatal.is_empty() { return }
+            }
+        }
+    }
     if derives(code, owner, "SplFixedArray") {
         for method in ["count", "getSize", "toArray", "offsetSet", "offsetGet", "offsetExists", "offsetUnset", "getIterator", "jsonSerialize"] {
             let target = implementation(code, owner, method)
@@ -659,6 +679,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
             }
             if kind == "interface" { continue }
             if w[0] == "implements" && collection_interface(w[2]) {
+                if !native_iterator.is_empty() && std.text.eq_ignore_ascii_case(w[2], "Iterator") { continue }
                 iterator = iterator || std.text.eq_ignore_ascii_case(w[2], "Iterator")
                 aggregate = aggregate || std.text.eq_ignore_ascii_case(w[2], "IteratorAggregate")
                 traversable = traversable || std.text.eq_ignore_ascii_case(w[2], "Traversable")

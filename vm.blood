@@ -90,6 +90,13 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
             if by_ref && fixed_backed(h.tables[obj]) { out.fatal = "Error: An iterator cannot be used with foreach by reference"; return done }
             let storage = iterator_storage(h, obj)
             let shared = h.tables[obj].fields[0].owner == "ArrayIterator"
+            if shared && h.tables[obj].lineage.len() > 1 {
+                for method in collection_methods("Iterator") {
+                    if implementation(code, h.tables[obj].lineage[0], method) == code.len() { continue }
+                    if by_ref { out.fatal = "Error: An iterator cannot be used with foreach by reference"; return done }
+                    return iterator_call(mut h, code, pc, obj, if n == 0 { "rewind" } else { "next" }, mut out)
+                }
+            }
             // Deleting the current entry advances the cursor before next() does.
             let pos = if n == 0 { forward_entry(h.tables[storage], 0) } else {
                 let last = if shared { h.tables[obj].cursor } else { n.to_u64()-1 }
@@ -623,6 +630,7 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     let caller = h.frames[h.frames.len()-1].caller
     let result = returned_cell(mut h, code, src, false, mut out)
     if result == 0 { return caller }
+    while !h.regions.is_empty() && h.regions[h.regions.len()-1].depth == h.frames.len() { let _ = pop_region(mut h) }
     let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
     let debug_text = std.bytes.Bytes.new()
     if frame.resume is .Cloning(id) && code[caller].words[0] == "callable" {
