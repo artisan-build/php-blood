@@ -26,28 +26,39 @@ priv fn read_class_constant(mut h: Heap, code: Vec<Instruction>, at: u64, quiet:
     }
     // PHP evaluates the initializer once, but warns on every direct read.
     let nested = w[6] != "case" && (w[3].contains("::") || w[3].contains("#"))
-    if !nested { return class_constant_value(mut h, code, w, mut active, mut out) }
+    if !nested { return class_constant_value(mut h, code, at, mut active, mut out) }
     let cached = named_constant(h, name)
     if cached != Value.Undefined { return cached }
-    let line = out.line
-    if !w[3].starts_with("#shared:") { out.line = code[at].line }
-    let value = class_constant_value(mut h, code, w, mut active, mut out)
+    let value = class_constant_value(mut h, code, at, mut active, mut out)
     if out.fatal.is_empty() && h.raised == 0 && !out.unsupported && out.notices.is_empty() {
         let cell = create(mut h, value.clone())
         h.constants.push(Constant { name: move name, cell, warning: [], declaration: 0 })
     }
-    out.line = line
     value
 }
 
-priv fn class_constant_value(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut active: Vec<str>, mut out: Output) -> Value {
+priv fn class_constant_value(mut h: Heap, code: Vec<Instruction>, at: u64, mut active: Vec<str>, mut out: Output) -> Value {
+    let w = code[at].words
     if w[6] == "case" {
-        let at = class_at(code, w[1])
-        let _ = enum_cases(mut h, code, at, w[2], false, mut active, mut out)
+        let owner = class_at(code, w[1])
+        let _ = enum_cases(mut h, code, owner, w[2], false, mut active, mut out)
         if !out.fatal.is_empty() || out.unsupported { return .Null }
         return named_constant(h, "${w[1]}::${w[2]}")
     }
+    let site = out.line
+    let expression = w[3].contains("::") || w[3].starts_with("#;") || w[3].starts_with("[") || w[3].contains(" ")
+    if expression { out.line = code[at].line }
     let value = class_default(mut h, code, w[1], w[3], mut active, mut out)
+    // Nested expressions report the innermost fault but share one frame
+    // pointing back to the original read or object construction.
+    if expression && !out.fatal.is_empty() {
+        if !active.is_empty() { return value }
+        let fault = out.line
+        out.line = site
+        builtin_frame(mut h, code, "[constant expression]", "", mut out)
+        if h.cells[h.raised].value is .Object(id) { set_detail(mut h, id, 4, .Int(fault.to_i64())) }
+    }
+    out.line = site
     if !out.fatal.is_empty() || h.raised != 0 || w[5].is_empty() { return value }
     let hint = scoped_hint(code, w[1], w[5])
     let checked = declared_value(mut h, value, hint, true, mut out)
@@ -119,7 +130,7 @@ priv fn initialize_constants(mut h: Heap, code: Vec<Instruction>, chain: Vec<u64
             let active: Vec<str> = []
             let value = read_class_constant(mut h, code, i, true, mut active, mut out)
             if value is .Array(_) { let root = create(mut h, move value); release(mut h, root) }
-            if !out.fatal.is_empty() { return }
+            if !out.fatal.is_empty() || h.raised != 0 { return }
         }
     }
 }
