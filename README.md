@@ -59,15 +59,15 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,369 selected programs in three groups.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,373 selected programs in three groups.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,907 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 1,908 Zend programs against literal `--EXPECT--` bytes.
   They also check 416 standard extension tests (193 array, 145 string, thirteen HTTP, six path, four file, five stream, four object, 23 general functions, five math, three versioning, twelve serialization and three URL tests), 107 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 285 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 2,177 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 2,180 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 156 standard extension tests, 40 SPL tests and five core output tests. Another 15 SPL programs and 57 standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
@@ -674,6 +674,8 @@ Each [array](arrays.blood) has an internal pointer independent of `foreach`. `ke
 The deprecated pointer functions on ordinary objects walk even private and protected properties. With an uninitialized first property, `$first = reset($o)` skips ahead to fetch a value. `reset($o);` leaves the pointer on the uninitialized slot. A subsequent `next($o)` can therefore return different values. Internal objects and custom property handlers remain incomplete.
 
 `array_pop([1])` throws an error. If `f()` returns that same array, `array_pop(f())` issues a notice and returns `1`. If `f()` returns a reference, PHP pops the original array without a notice. Kin preserves the distinction for array edits, cursor movement and walks.
+
+Reading an [undefined nested array](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/undefined_multidimensional_array.phpt) warns at each offset even if the program discards the result. Writing `$a[][2]->field = 3` creates the intermediate array and a null slot before the property assignment throws. Catching the error leaves `$a` equal to `[[2 => null]]`.
 
 [Array insertion](insertion.blood) distinguishes appending from rebuilding. `array_push` keeps earlier appends if a later one hits an occupied key. `array_unshift` renumbers integer keys and rewinds even with no values to insert. `array_splice` keeps string keys on both sides of the cut but discards replacement keys. Direct calls can unpack positional arrays after the destination. Traversable and named unpacking remain unsupported here.
 
