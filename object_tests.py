@@ -1448,9 +1448,9 @@ if __name__ == '__main__':
         #[NoDiscard(42)] function f(){return 1;}
         var_dump((new ReflectionFunction('f'))->getAttributes()[0]->newInstance());''')
     for separator in (b' ', b'\n'):
-        compare_source('attribute callable trace at '+repr(separator), br'''<?php namespace N;
+        diagnostics('attribute callable trace at '+repr(separator), br'''<?php namespace N;
             #[Tag(missing(...))] class C{}''' + separator +
-            br'''(new \ReflectionClass(C::class))->getAttributes()[0]->getArguments();''')
+            br'''(new \ReflectionClass(C::class))->getAttributes()[0]->getArguments();''', 255)
     compare_source('attribute construction uses the declaration line and named arguments', b'''<?php
         #[Attribute] class Tag{function __construct(public int $x,public $y=4){var_dump(debug_backtrace(2));}}
         #[Tag(y:9,x:'2')] class A{}
