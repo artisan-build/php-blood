@@ -1234,10 +1234,12 @@ priv fn source_file(h: Heap, code: Vec<Instruction>, pc: u64) -> str {
 }
 
 priv fn load_unit(mut h: Heap, mut code: Vec<Instruction>, pc: u64, mut out: Output) {
-    if !h.included_units.contains(code[pc].words[1]) {
-        h.aliases_before_unit.push(h.aliases.len())
+    if code[pc].words[3] != "eval" && !h.included_units.contains(code[pc].words[1]) {
         h.included_units.push(code[pc].words[1].clone())
     }
+    let known = false
+    for unit in h.loaded_units { if unit.entry == pc+1 { known = true; break } }
+    if !known { h.loaded_units.push(LoadedUnit { entry: pc+1, aliases: h.aliases.len() }) }
     for i in 5..code[pc].words.len() {
         let at = std.num.parse_u64(code[pc].words[i]) ?? code.len()
         let name = code[at].words[1]
@@ -1371,6 +1373,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         // var_dump finishes its arguments even if the header callback throws.
         if out.sent_line == 0 && !(pc < code.len() && code[pc].words[0] == "dump" && code[pc].target > 1) &&
             (if out.buffers.is_empty() { out.data.len() > 0 } else { out.buffers[0].parent.len() > 0 }) {
+            if out.sending is .None { out.sent_file = out.file.clone() }
             if out.header_root != 0 && out.sending is .None && h.raised == 0 {
                 pc = send_headers(mut h, code, pc, mut out)
                 continue
@@ -1438,9 +1441,17 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         else if op == "include_unit" {
             // PHP records the unit before executing it, even if its body throws.
             let skip = ins.words[3].ends_with("_once") && (ins.words[1] == h.filename || h.included_units.contains(ins.words[1]))
-            write_slot(mut h, ins.words[4], if skip { .Bool(true) } else { .Int(1) }, mut out)
+            write_slot(mut h, ins.words[4], if skip { .Bool(true) } else if ins.words[3] == "eval" { .Null } else { .Int(1) }, mut out)
             if skip { next = ins.target }
             else { load_unit(mut h, mut code, pc, mut out) }
+        }
+        else if op == "eval_failure" {
+            out.file = ins.words[1].clone()
+            out.fatal = ins.words[2].clone()
+            if out.fatal.starts_with("ParseError:") {
+                engine_error(mut h, code, mut out)
+                out.file = h.filename.clone()
+            }
         }
         else if op == "unit_return" {
             let value = if ins.words[3].is_empty() { Value.Null } else { read_value(h, ins.words[3], mut out) }

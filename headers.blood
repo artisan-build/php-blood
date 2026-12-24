@@ -7,12 +7,15 @@ priv fn signed_int32(value: i64) -> i64 {
 
 priv fn cli_header(op: str, args: Vec<Value>, mut out: Output) -> Value {
     // Argument conversion itself may have printed an inline deprecation.
-    if out.sent_line == 0 && out.buffers.is_empty() && out.data.len() != 0 && out.header_root == 0 { out.sent_line = out.line }
+    if out.sent_line == 0 && out.buffers.is_empty() && out.data.len() != 0 && out.header_root == 0 {
+        out.sent_line = out.line
+        if out.sending is .None { out.sent_file = out.file.clone() }
+    }
     let old = out.response_code
     if op == "http_response_code" {
         if args.is_empty() || args[0] == Value.Int(0) { return if old == 0 { .Bool(false) } else { .Int(old) } }
         if out.sent_line != 0 {
-            diagnose(mut out, "Warning: http_response_code(): Cannot set response code - headers already sent (output started at ${out.file}:${out.sent_line})")
+            diagnose(mut out, "Warning: http_response_code(): Cannot set response code - headers already sent (output started at ${out.sent_file}:${out.sent_line})")
             return .Bool(false)
         }
         if out.status_line { diagnose(mut out, "Warning: http_response_code(): Calling http_response_code() after header('HTTP/...') has no effect") }
@@ -21,7 +24,7 @@ priv fn cli_header(op: str, args: Vec<Value>, mut out: Output) -> Value {
         return if old == 0 { .Bool(true) } else { .Int(old) }
     }
     if out.sent_line != 0 {
-        diagnose(mut out, "Warning: Cannot modify header information - headers already sent by (output started at ${out.file}:${out.sent_line})")
+        diagnose(mut out, "Warning: Cannot modify header information - headers already sent by (output started at ${out.sent_file}:${out.sent_line})")
         return .Null
     }
     if op == "header_remove" {

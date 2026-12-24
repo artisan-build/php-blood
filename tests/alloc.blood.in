@@ -37,6 +37,17 @@ test "nested heredocs share a marker without retaining embedded tokens" {
     }
 }
 
+test "eval releases its returned closure and captured array" {
+    let code = compile_php("<?php $$f=eval('$$a=[5];return fn()=>$$a[0];');echo $$f();")?
+    provide { Allocator, LibMath, Entropy, WallClock } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "typed properties release rejected nested query results" {
     let code = compile_php("<?php class C{public int $$n=5;}$$o=new C;try{parse_str('a[b][]=x', $$o->n);}catch(TypeError $$e){echo $$o->n;}")?
     provide { Allocator, LibMath, Entropy, WallClock } {
