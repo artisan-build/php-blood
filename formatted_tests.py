@@ -10,6 +10,8 @@ from harness import FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 COMPANIONS = {
+    ROOT / 'class_alias/bug76451.inc': '0ff2c9669f468d8276b6b77c8944f673228caee49436cb185395e485ba70b9a9',
+    ROOT / 'class_alias/bug76451_2.inc': '104f3c314b19d6ea2f125b6c70839bf4a5ec99e355861f73c984970878dcbd9d',
     ROOT / 'get_included_files_basic.inc': 'be6beba0385cb45cdb278f67d6ba8b9e982b6a78196533c32b9310071426a9ce',
     ROOT / 'line_numbers/gh16509.inc': 'a1eba50ad6fe3605e3681e551e8c0ef5aa58b07ebb0eb83e63325946fb9a096b',
     ROOT / 'list/list_keyed_evaluation_order.inc': '02e47044cb0933e7878dc6563b28ca1b8653e26d3ab9899ab282b3a372d790f2',
@@ -46,6 +48,7 @@ def check_fixture(path, parts):
     for helper, digest in COMPANIONS.items():
         directives = (f"require_once '{helper.name}';", f'require_once "{helper.name}";',
                       f"require '{helper.name}';", f"include __DIR__ . '/{helper.name}';",
+                      f"require __DIR__ . '/{helper.name}';", f'require __DIR__ . "/{helper.name}";',
                       f'include(__DIR__."/{helper.name}");')
         if path.parent == helper.parent and any(d.encode() in source for d in directives):
             data = helper.read_bytes()
