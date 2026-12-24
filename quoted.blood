@@ -7,7 +7,7 @@ priv fn interpolation_at(s: str, i: u64) -> bool {
     if i+1 >= s.len() { return false }
     let next = s.byte(i+1)
     if s.byte(i) == '{' { return next == 36 }
-    s.byte(i) == 36 && (std.text.is_ascii_alpha(next) || next == '_' || next == '{' || next >= 128)
+    s.byte(i) == 36 && (identifier_start(next) || next == '{')
 }
 
 // Heredocs end at the marker rather than a quote. In a heredoc \" keeps
@@ -45,8 +45,8 @@ priv fn quoted_tokens(source: str, start: u64, quote: u8, first: u64, mut tokens
             if name+1 == source.len() { i = source.len(); break }
             let legacy = b == 36 && source.byte(name+1) == '{'
             if legacy { name += 1 }
-            if name+1 >= source.len() || source.byte(name+1) >= 128 { fail std.Malformed { at: line } }
-            if !std.text.is_ascii_alpha(source.byte(name+1)) && source.byte(name+1) != '_' {
+            if name+1 >= source.len() { fail std.Malformed { at: line } }
+            if !identifier_start(source.byte(name+1)) {
                 if legacy || source.byte(name+1) == '{' { fail std.Malformed { at: line } }
                 i += 1
                 continue
@@ -76,17 +76,17 @@ priv fn quoted_tokens(source: str, start: u64, quote: u8, first: u64, mut tokens
 // require a quoted string key where the simple form expects a bare name.
 priv fn interpolated_path(s: str, start: u64, braced: bool, line: u64, mut tokens: Vec<Token>) -> u64 fails { std.Malformed } {
     let i = start+1
-    while i < s.len() && (std.text.is_ascii_alnum(s.byte(i)) || s.byte(i) == '_') { i += 1 }
+    while i < s.len() && identifier_byte(s.byte(i)) { i += 1 }
     let legacy = s.byte(start) == '{'
     let name = if legacy { "$$${s[start+1..i]}" } else { s[start..i].clone() }
     tokens.push(Token { text: move name, line })
     while i < s.len() {
         if legacy && s.byte(i) != '[' { break }
-        if s.byte(i) == '-' && i+2 < s.len() && s.byte(i+1) == '>' && (std.text.is_ascii_alpha(s.byte(i+2)) || s.byte(i+2) == '_') {
+        if s.byte(i) == '-' && i+2 < s.len() && s.byte(i+1) == '>' && identifier_start(s.byte(i+2)) {
             tokens.push(Token { text: "->", line })
             i += 2
             let field = i
-            while i < s.len() && (std.text.is_ascii_alnum(s.byte(i)) || s.byte(i) == '_') { i += 1 }
+            while i < s.len() && identifier_byte(s.byte(i)) { i += 1 }
             tokens.push(Token { text: s[field..i].clone(), line })
             if braced && s[i..].starts_with("()") {
                 tokens.push(Token { text: "(", line })
@@ -111,7 +111,7 @@ priv fn interpolated_path(s: str, start: u64, braced: bool, line: u64, mut token
                 if first == 36 { i += 1 }
                 if first == '-' { tokens.push(Token { text: "-", line }); i += 1 }
                 let begin = i
-                while i < s.len() && (std.text.is_ascii_alnum(s.byte(i)) || s.byte(i) == '_') { i += 1 }
+                while i < s.len() && identifier_byte(s.byte(i)) { i += 1 }
                 if i == begin { fail std.Malformed { at: line } }
             }
             if i == s.len() || s.byte(i) != ']' { fail std.Malformed { at: line } }

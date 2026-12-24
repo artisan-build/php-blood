@@ -115,6 +115,19 @@ var_dump(<<<E
 
 
 def quoted_strings():
+    diagnostics('identifiers use original bytes', '''<?php
+        $é = 1; $e\u0301 = 2; $🐘 = ['鍵' => 3];
+        echo "$é $e\u0301 $🐘[鍵]";
+        class École { public $名 = 4; }
+        $élève = new ÉCOLE;
+        var_dump("{$élève->名}", class_exists('école'));
+    '''.encode())
+    diagnostics('qualified UTF-8 names', r'''<?php
+        namespace 庫;
+        const 値 = 5;
+        function 読む($引数 = 値) { return $引数; }
+        var_dump(読む(), \庫\読む(引数: 6));
+    '''.encode())
     for fmt in ['\\%03o', '\\x%02x', '\\X%02X']:
         literal = ''.join(fmt % n for n in range(256))
         compare_source(fmt, f'<?php echo "{literal}";'.encode(), bytes(range(256)))
