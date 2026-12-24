@@ -25,6 +25,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath, Entropy } {
     audit(h)
 }
 
+test "unregistered loaders release captured state after an exception" {
+    let code = compile_php("<?php $$i=0;$$f=function($$name)use(&$$i){$$i+=strlen($$name);throw new Exception($$name);};spl_autoload_register($$f);try{new Ghost;}catch(Exception $$e){}spl_autoload_unregister($$f);echo $$i;")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "lazy initialization releases snapshots on throw and proxy targets on destruction" {
     let code = compile_php("<?php class C{public $$x=5;}$$r=new ReflectionClass(C::class);$$g=$$r->newLazyGhost(function($$o){$$o->x=[1];throw new Exception;});try{echo $$g->x;}catch(Exception $$e){}$$p=$$r->newLazyProxy(fn()=>new C);echo $$p->x;")?
     provide { Allocator, LibMath, Entropy } {

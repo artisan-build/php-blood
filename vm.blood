@@ -700,6 +700,12 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         return caller
     }
     if frame.resume is .Shutdown || frame.resume is .Uncaught { release(mut h, result); return caller }
+    if frame.resume is .Autoload(_) {
+        let .Autoload(call) = move frame.resume else { assert false; return caller }
+        release(mut h, result)
+        out.line = frame.line
+        return autoload_next(mut h, code, caller, move call, mut out)
+    }
     if frame.resume is .Destructor(root) { h.raised = root; release(mut h, result); return caller }
     if frame.resume is .StringWrite { root, index } {
         let .Object(id) = h.cells[root].value else { assert false; return caller }
@@ -1297,6 +1303,13 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         } else if op == "constructed" {
             let .Object(id) = read_value(h, ins.words[1], mut out) else { out.unsupported = true; break }
             constructed(mut h, code, id)
+        } else if op == "new" && !h.loaders.is_empty() && ins.target == 0 && ins.words[2] != "self" && ins.words[2] != "parent" && ins.words[2] != "static" {
+            let name = runtime_class(h, code, ins.words[2], mut out)
+            if out.fatal.is_empty() {
+                let roots = if can_autoload(h, name) { h.loaders.clone() } else { [] }
+                let call = AutoloadCall { op: "new", dst: ins.words[1].clone(), name: move name, inputs: [], roots: move roots, cursor: 0 }
+                next = autoload_next(mut h, code, pc, move call, mut out)
+            }
         } else if op == "new" || op == "class_name" || op == "class_const" {
             let name = if op == "class_name" && ins.words[2] != "static" { lexical_class(code, scope_of(h), ins.words[2]) }
                 else { runtime_class(h, code, ins.words[2], mut out) }

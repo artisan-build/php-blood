@@ -9,6 +9,7 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
+enum/enum_exists
 enum/backed-int-const-expr enum/case-attributes enum/enum-attributes enum/weak-map
 enum/no-write-properties-through-foreach-reference enum/namespaces enum/reflectionclass enum/name-property enum/final
 enum/no-new-through-reflection enum/json_encode asymmetric_visibility/readonly
@@ -940,7 +941,27 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
                  'isInstantiable_basic', 'isInstantiable_variation', 'isInstance_basic', 'isCloneable_002']:
         compare_source('ReflectionClass '+case, *fixture_parts(reflection / ('ReflectionClass_'+case+'.phpt')))
     spl = root.parents[1] / 'ext/spl/tests'
+    compare_source('autoload follows additions, suppresses recursive probes and stops on declaration', b'''<?php
+function finish($name) { class Ready { function __construct($x) { echo $x; } } }
+$calls = 0;
+$load = function($name) use (&$calls) {
+    ++$calls;
+    var_dump(class_exists('ready'));
+    spl_autoload_register('finish');
+};
+spl_autoload_register($load);
+spl_autoload_register($load);
+new Ready(42);
+var_dump($calls, spl_autoload_unregister($load), spl_autoload_functions());
+''')
+    compare_source('a throwing loader leaves the next probe free to retry', b'''<?php
+spl_autoload_register(function($name) { var_dump(debug_backtrace()); throw new Exception($name); });
+for ($i = 0; $i < 2; ++$i) {
+    try { class_exists('Absent', 1); } catch (Exception $e) { echo $e->getMessage(); }
+}
+''')
     for case in ['ArrayObject/array_014', 'iterator_count_array', 'iterator_to_array_array',
+                 'spl_autoload_called_scope', 'spl_autoload_throw_with_spl_autoloader_call_as_autoloader',
                  'class_uses_basic', 'class_uses_basic2', 'class_implements_basic', 'class_implements_basic2',
                  'ArrayObject/array_004', 'ArrayObject/array_008', 'ArrayObject/ArrayObject_illegal_offset',
                  'ArrayObject/arrayObject_clone_basic1', 'ArrayObject/arrayObject_offsetExists_nullcheck',

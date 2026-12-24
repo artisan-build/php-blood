@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,429 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,430 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,399 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 20 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 1,030 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, seven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Literal tests](source_tests.py) compare 1,400 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 22 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 1,030 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, nine SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
@@ -416,7 +416,7 @@ Reference getters (`&get`) can expose a backing slot or a separate private prope
 
 The [class parser](classes.blood) accepts named classes, single inheritance, scalar and array constants, instance properties with defaults, promoted constructor parameters and methods. [Method lookup](dispatch.blood) distinguishes public, protected and private access, instance and static calls, `self`, `parent` and `static`. The [object runtime](objects.blood) supports `stdClass`, `instanceof`, class and interface type hints, `clone`, `__clone`, `get_class`, `get_parent_class`, `is_object` and `spl_object_id`.
 
-[Contracts](contracts.blood) cover multiple inherited interfaces, abstract methods, final classes and methods, and selected parameter and return type rules. [Trait composition](traits.blood) supports nested uses, aliases, visibility changes, `as final`, `insteadof`, instance properties and scalar constants. Declare traits before using them. Validation remains incomplete for conflicts, overrides, variance and references to typed properties. Most built-in interfaces and autoloading remain unsupported.
+[Contracts](contracts.blood) cover multiple inherited interfaces, abstract methods, final classes and methods, and selected parameter and return type rules. [Trait composition](traits.blood) supports nested uses, aliases, visibility changes, `as final`, `insteadof`, instance properties and scalar constants. Declare traits before using them. Validation remains incomplete for conflicts, overrides, variance and references to typed properties. Most built-in interfaces remain unsupported.
 
 [Override checks](contracts.blood) compare `#[Override]` on methods and properties, including promoted fields, with visible ancestor declarations. An abstract constructor counts, but an ordinary parent constructor doesn't. This is a targeted check, not general attribute or reflection support.
 
@@ -548,7 +548,9 @@ When a function takes a reference, passing a [method that returns a reference](h
 
 `forward_static_call` keeps the caller's late-bound class when forwarding to an ancestor. The positional form requires class scope, while `forward_static_call_array` works at top level too. Both array forwarders renumber integer keys before `__call` and preserve explicit references. Kin does not yet accept unpacked or named arguments to the non-array form.
 
-PHP evaluates `side()` in `strlen(text: side())` before rejecting the unknown name. Kin checks names after evaluating each argument for selected direct builtins. `class_exists`, `interface_exists`, `trait_exists` and `enum_exists` accept named arguments and validate `autoload`, but only inspect loaded definitions. Kin does not run autoloaders.
+PHP evaluates `side()` in `strlen(text: side())` before rejecting the unknown name. Kin checks names after evaluating each argument for selected direct builtins.
+
+`new`, `class_exists`, `interface_exists`, `trait_exists` and `enum_exists` can run [registered SPL callbacks](autoload.blood) that declare types in the same program. The four probes accept `autoload: false`. A lookup suppresses recursive requests for the same name until it returns or throws. Kin supports explicit `spl_autoload_call`, registration, listing and removal for selected user callbacks. It does not search the filesystem or load Composer packages.
 
 [`call_user_func_array`](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/named_params/call_user_func_array.phpt) treats integer keys as positional arguments in insertion order and string keys as names. A reference parameter can write back through an explicit alias in the array. Without one, PHP warns and passes a copy. The similar-looking `f(...$args)` can create an alias itself. Kin covers user functions, methods, closures, magic dispatch and selected internal functions.
 
