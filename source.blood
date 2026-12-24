@@ -2,7 +2,11 @@ namespace php_blood
 
 // Compile the supported PHP subset before executing any of it. Unsupported
 // syntax is a frontend error, never a request to fall back to the PHP CLI.
-priv struct Token { text: str, line: u64 }
+priv struct Token { text: str, line: u64, interpolation: u64 }
+
+priv fn token_at(move text: str, line: u64) -> Token {
+    Token { text: move text, line, interpolation: 0 }
+}
 priv struct DocComment { before: u64, text: str }
 priv struct Instruction { words: Vec<str>, line: u64, target: u64 }
 priv struct Parser {
@@ -63,9 +67,9 @@ priv fn lex(source: str, mut cursor: StringEnd, nesting: u64, short_tags: bool, 
                 i += 1
             }
             // Keep literal text opaque to namespace and delimiter scans.
-            if i > start { tokens.push(Token { text: "?>${source[start..i]}", line: at }) }
+            if i > start { tokens.push(token_at("?>${source[start..i]}", at)) }
             if i == source.len() { break }
-            if source[i..].starts_with("<?=") { tokens.push(Token { text: "<?=", line }); i += 3 }
+            if source[i..].starts_with("<?=") { tokens.push(token_at("<?=", line)); i += 3 }
             else if php_tag(source, i) { i += 5 }
             else { i += 2 }
             html = false
@@ -101,7 +105,7 @@ priv fn lex(source: str, mut cursor: StringEnd, nesting: u64, short_tags: bool, 
                     return []
                 }
                 if std.text.eq_ignore_ascii_case(source[begin..end], "unset") {
-                    tokens.push(Token { text: "(unset)", line })
+                    tokens.push(token_at("(unset)", line))
                     i = close+1
                     continue
                 }
@@ -139,7 +143,7 @@ priv fn lex(source: str, mut cursor: StringEnd, nesting: u64, short_tags: bool, 
                 prelude.push(Instruction { words: ["halt_offset"], line: at, target: i })
                 break
             }
-            tokens.push(Token { text: ";", line: at })
+            tokens.push(token_at(";", at))
             continue
         }
         if ch == '/' && i < source.len() && source.byte(i) == '*' {
@@ -161,7 +165,7 @@ priv fn lex(source: str, mut cursor: StringEnd, nesting: u64, short_tags: bool, 
             continue
         }
         if ch == '#' && i < source.len() && source.byte(i) == '[' {
-            tokens.push(Token { text: "#[", line })
+            tokens.push(token_at("#[", line))
             i += 1
             continue
         }
@@ -203,8 +207,8 @@ priv fn lex(source: str, mut cursor: StringEnd, nesting: u64, short_tags: bool, 
             if i+5 <= source.len() && source.byte(i) == '(' && source.byte(i+4) == ')' && std.text.eq_ignore_ascii_case(source[i..i+5], "(set)") {
                 let access = std.text.ascii_lower_str(source[start..i].clone())
                 if access == "private" || access == "public" || access == "protected" {
-                    tokens.push(Token { text: move access, line })
-                    tokens.push(Token { text: "(set)", line })
+                    tokens.push(token_at(move access, line))
+                    tokens.push(token_at("(set)", line))
                     i += 5
                     continue
                 }
@@ -213,10 +217,10 @@ priv fn lex(source: str, mut cursor: StringEnd, nesting: u64, short_tags: bool, 
             i = number_end(source, start, line, tokens, mut errors)
             if !errors.is_empty() { return [] }
         }
-        tokens.push(Token { text: source[start..i].clone(), line })
+        tokens.push(token_at(source[start..i].clone(), line))
     }
     if nesting != 0 { fail std.Malformed { at: line } }
-    tokens.push(Token { text: "", line })
+    tokens.push(token_at("", line))
     tokens
 }
 
