@@ -18,6 +18,7 @@ priv fn class_probe(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
+    if op == "get_included_files" || op == "get_required_files" { return true }
     if op == "random_bytes" || op == "random_int" { return true }
     if op == "header" || op == "header_remove" || op == "http_response_code" { return true }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return true }
@@ -51,6 +52,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "date_default_timezone_get" || op == "date_get_last_errors" || op == "localtime" || op == "getdate" { return 0 }
     if calendar_builtin(op) { return 1 }
     if op == "json_encode" || op == "json_decode" || op == "json_validate" { return 1 }
+    if op == "get_included_files" || op == "get_required_files" { return 0 }
     if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" { return 0 }
     if op == "get_html_translation_table" { return 0 }
     if class_probe(op) { return 1 }
@@ -107,6 +109,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "json_encode" { return ["value", "flags", "depth"] }
     if op == "json_decode" { return ["json", "associative", "depth", "flags"] }
     if op == "json_validate" { return ["json", "depth", "flags"] }
+    if op == "get_included_files" || op == "get_required_files" { return [] }
     if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" { return [] }
     if class_listing(op) { return ["object_or_class", "autoload"] }
     if class_probe(op) { return [op[0..op.len()-7].clone(), "autoload"] }
@@ -405,6 +408,18 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "headers_list" { return .Array(allocate(mut h)) }
     if op == "flush" { return .Null }
     if op == "php_sapi_name" { return named_constant(h, "PHP_SAPI") }
+    if op == "get_included_files" || op == "get_required_files" {
+        let files = allocate(mut h)
+        if h.filename != "Standard input code" {
+            let script = create(mut h, .Binary(std.bytes.of_str(h.filename)))
+            append_dense(mut h, files, script)
+        }
+        if !h.included_unit.is_empty() && h.included_unit != h.filename {
+            let entry = create(mut h, .Binary(std.bytes.of_str(h.included_unit)))
+            append_dense(mut h, files, entry)
+        }
+        return .Array(files)
+    }
     if op == "json_last_error" { return .Int(h.json_error) }
     if op == "json_last_error_msg" { return .Binary(std.bytes.of_str(json_message(h.json_error))) }
     if op == "serialize" { return serialize_value(h, code, args[0], mut out) }
