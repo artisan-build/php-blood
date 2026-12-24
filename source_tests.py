@@ -123,6 +123,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+func_arg_fetch_optimization undef_index_to_exception modify_isref_value_return
 fe_fetch_dtor_exception bug65051 gc_053 gh14456
 invalid_parent_const_ref_leak bug66252 inheritance/bug39721
 dynamic_prop_name_leak property_access_errors_for_guarded_properties assign_dim_obj_null_return

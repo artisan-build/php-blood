@@ -940,6 +940,14 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
             // Capture each argument before evaluating later calls that can mutate it.
             let index = if named { named_index(p.code[target].words, .Binary(std.bytes.of_str(p.code[i].words[5]))) } else { p.code[i].target }
             let by_ref = reference_parameter(p.code[target].words, index)
+            // PHP only knows the parameter mode once the declaration ends.
+            // A forward or recursive call can catch an invalid append read.
+            if !by_ref && i > 0 && (p.code[target].target > i || p.code[target].words[0] == "conditional") {
+                let prev = p.code[i-1].words
+                if prev[0] == "dimension" && prev.len() == 4 && prev[3] == "append_read" && prev[2] == p.code[i].words[2] {
+                    p.code[i-1].target = i
+                }
+            }
             if !named && p.code[i].words.len() == 5 && p.code[i].words[4] == "list" {
                 let dst = p.code[i].words[1].clone()
                 let src = p.code[i].words[2].clone()
@@ -1015,7 +1023,13 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
     for i in 0..p.code.len() {
         let w = p.code[i].words
         if w[0] != "dimension" || w.len() != 4 || w[3] != "append_read" { continue }
-        if i+1 < p.code.len() && p.code[i+1].words[0] == "dynamic_arg" && p.code[i+1].words[2] == w[2] { continue }
+        if p.code[i].target == i+1 { continue }
+        if i+1 < p.code.len() {
+            let next = p.code[i+1].words
+            if next[0] == "dynamic_arg" && next[2] == w[2] { continue }
+            if next[0] == "spread_args" && next[2] == w[2] && !next[5].is_empty() &&
+                (next[3] == "callable" || next[3] == "invoke" || next[3] == "construct") { continue }
+        }
         p.code[i].words = ["declaration_error", "Cannot use [] for reading"]
     }
 }

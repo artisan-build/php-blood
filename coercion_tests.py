@@ -309,9 +309,18 @@ if __name__ == '__main__':
     diagnostics('append dimensions bind reference arguments', b'''<?php
         function fill(&$v){$v=7;}
         class C {function put(&$v){$v=8;}function take($v){}}
-        $c=new C; $c->put($a[]); fill($a[][2]); $a[][]=3; $a[][1][]=4;
+        $c=new C; $c->put($a[]); fill($a[][2]); $a[][]=3; $a[][1][]=4; $c->put(v:$a[]);
         try{$c->take($a[]);}catch(Error $e){echo $e->getMessage();}
+        try{$c->take(v:$a[]);}catch(Error $e){echo $e->getMessage();}
         var_dump($a);''')
+    diagnostics('forward argument mode delays an append read until runtime', b'''<?php
+        $a=[]; echo 'before';
+        try { take($a[1][]); } catch (Error $e) { echo $e->getMessage(); }
+        function take($x) {}''')
+    diagnostics('known value parameter rejects append during compilation', b'''<?php
+        function take($x) {}
+        $a=[]; echo 'before';
+        try { take($a[1][]); } catch (Error $e) { echo $e->getMessage(); }''', 255)
     for expr in ['unset($a[][0])', '$a[] ??= 1', 'empty($a[0][])']:
         diagnostics(expr, ('<?php echo "before"; if(false){'+expr+';}').encode(), 255)
     diagnostics('base prefixes and overflow', br'''<?php
