@@ -143,12 +143,16 @@ priv fn lex(source: str, mut cursor: StringEnd, nesting: u64, short_tags: bool, 
             continue
         }
         if ch == '/' && i < source.len() && source.byte(i) == '*' {
+            let first = line
             i += 1
             while i+1 < source.len() && !(source.byte(i) == '*' && source.byte(i+1) == '/') {
-                if source.byte(i) == '\n' { line += 1 }
+                if source.byte(i) == '\n' || (source.byte(i) == '\r' && source.byte(i+1) != '\n') { line += 1 }
                 i += 1
             }
-            if i+1 >= source.len() { fail std.Malformed { at: line } }
+            if i+1 >= source.len() {
+                errors.push(Instruction { words: ["parse_error", "Unterminated comment starting line $first"], line: first, target: 0 })
+                return []
+            }
             i += 2
             let next = source.byte(start+3)
             if nesting == 0 && source.byte(start+2) == '*' && (next == ' ' || next == '\t' || next == '\r' || next == '\n') {

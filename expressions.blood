@@ -1294,9 +1294,20 @@ priv fn assignment_expr(mut p: Parser) -> str fails { std.Malformed } {
     if destructuring(p) { return unpack_expr(mut p)? }
     let line = row(p)
     let value = coalesce_expr(mut p)?
+    let chained = false
+    let short_left = false
     while accept(mut p, "?") {
         let dst = temporary(mut p)
-        if accept(mut p, ":") {
+        let short = accept(mut p, ":")
+        if chained && !(short_left && short) {
+            let left = if short_left { "a ?: " } else { "a ? b : " }
+            let middle = if short_left { "b" } else { "c" }
+            let right = if short { " ?: d" } else if short_left { " ? c : d" } else { " ? d : e" }
+            emit(mut p, line, ["declaration_error", "Unparenthesized `$left$middle$right` is not supported. Use either `($left$middle)$right` or `$left($middle$right)`"])
+        }
+        chained = true
+        short_left = short
+        if short {
             emit(mut p, line, ["copy", dst.clone(), move value])
             let end = p.code.len()
             emit(mut p, line, ["when", dst.clone()])
@@ -1315,7 +1326,6 @@ priv fn assignment_expr(mut p: Parser) -> str fails { std.Malformed } {
             let no = coalesce_expr(mut p)?
             emit(mut p, line, ["copy", dst.clone(), move no])
             patch_here(mut p, end)
-            if peek(p) == "?" { fail std.Malformed { at: line } }
         }
         value = move dst
     }

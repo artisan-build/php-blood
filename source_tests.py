@@ -118,6 +118,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+strcasecmp_basic strncmp_basic strncasecmp_basic strlen_deprecation_to_exception
 ast/ast_serialize_floats ast/zend-pow-assign functions/007 class_alias/bug54624
 exceptions/exception_handler/bug47714
 constexpr/new constexpr/new_named_params
@@ -1063,6 +1064,8 @@ if __name__ == '__main__':
     compare_source('later constant imports fold only the namespace in the conflict check', br'''<?php
         namespace other { const Key=2; }
         namespace Mixed { const Key=1; use const other\Key; echo Key; }''', b'2')
+    compare_source('short ternary chains and nested middle arms stay legal', b'''<?php
+        var_dump(0 ?: false ?: 3, true ? false ? 1 : 2 : 3, (1 ? 0 : 1) ?: 4, 0 ?: (1 ? 5 : 6));''')
     for case in ZEND_CASES:
         name = case + '.phpt'
         parts = fixture_parts(root / name)
