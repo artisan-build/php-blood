@@ -7,6 +7,12 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    diagnostics('an instance slot can shadow static storage without changing it', b'''<?php
+        class A { public static $x=10; }
+        $a=new A;
+        $a->x+=2;
+        var_dump(isset($a->x),empty($a->x),$a->x??0,$a->x,A::$x);
+        unset($a->x);var_dump(A::$x);''')
     compare_source('only writes through aliases wrap a throwing string conversion', b'''<?php
         class S { function __toString() { throw new Exception('original'); } }
         class C { public static string $v = 'old'; public static $alias; }
