@@ -7,9 +7,34 @@ priv fn array_sort(op: str) -> bool {
     }
 }
 
+priv fn string_sort(flags: i64) -> bool {
+    flags == 2 || flags == 5 || flags == 6 || flags == 10 || flags == 13 || flags == 14
+}
+
+// Only compared entries emit diagnostics. A singleton or an unused tie-break
+// column never needs conversion, while one array can warn several times.
+priv fn sort_text(h: Heap, value: Value, flags: i64, mut out: Output) -> Value {
+    if value is .Array(_) {
+        diagnose(mut out, "Warning: Array to string conversion")
+        return .Binary(std.bytes.of_str(if flags == 10 { "array" } else { "Array" }))
+    }
+    let .Object(id) = value else { assert false; return .Null }
+    if inherits(h.tables[id], "Stringable") { out.unsupported = true }
+    else if out.fatal.is_empty() { out.fatal = "Error: Object of class ${given_type(h, value)} could not be converted to string" }
+    .Binary([])
+}
+
 priv fn sort_order(h: Heap, a: Value, b: Value, flags: i64, mut out: Output) -> i64 {
     if flags == 1 || flags == 9 { return number_order(a, b) }
-    if flags == 2 || flags == 5 || flags == 6 || flags == 10 || flags == 13 || flags == 14 {
+    if string_sort(flags) {
+        if !(a is .Binary(_)) {
+            let x = sort_text(h, a, flags, mut out)
+            return sort_order(h, x, b, flags, mut out)
+        }
+        if !(b is .Binary(_)) {
+            let y = sort_text(h, b, flags, mut out)
+            return sort_order(h, a, y, flags, mut out)
+        }
         let .Binary(x) = a else { assert false; return 0 }
         let .Binary(y) = b else { assert false; return 0 }
         if flags == 6 || flags == 14 { return natural_order(x, y, flags == 14) }
@@ -134,8 +159,7 @@ priv fn sort_keys(mut h: Heap, id: u64, flags: i64, reverse: bool, by_key: bool,
         if c == 0 { continue }
         let v = if by_key { h.tables[id].entries[i].key.clone() } else { h.cells[c].value.clone() }
         if flags == 1 || flags == 9 { v = convert(mut h, v, "float", mut out) }
-        else if flags == 2 || flags == 5 || flags == 6 || flags == 10 || flags == 13 || flags == 14 {
-            if v is .Object(_) { out.unsupported = true; break }
+        else if string_sort(flags) && !(v is .Object(_)) && !(v is .Array(_)) {
             v = convert(mut h, v, "string", mut out)
             if flags == 10 { v = internal_call(mut h, "strtolower", v, mut out) }
             if (flags == 5 || flags == 13) && v is .Binary(bytes) && bytes.contains(0) {
@@ -182,7 +206,9 @@ priv fn sort_columns(mut h: Heap, columns: Vec<SortKeys>, renumber: bool, multi:
     let order: Vec<u64> = []
     for i in 0..count { order.push(i) }
     sort_run(h, columns, mut order, 0, count, 0, mut out)
-    if out.unsupported || !out.fatal.is_empty() { return .Null }
+    // Single-array sorts update the array in place. Multisort discards its
+    // permutation on failure, leaving every original column untouched.
+    if out.unsupported || (!out.fatal.is_empty() && (multi || !string_sort(columns[0].flags))) { return .Null }
     let sorted: Vec<u64> = []
     for column in columns {
         if sorted.contains(column.table) { continue }

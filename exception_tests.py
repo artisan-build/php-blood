@@ -419,6 +419,15 @@ if __name__ == '__main__':
         f();
         $keep = new A;
         new A;''')
+    diagnostics('string sorting commits failed conversions only for in-place sorts', b'''<?php
+        $a = [9 => 'z', 4 => new stdClass, 3 => 'a']; $b = $a;
+        try { sort($a, SORT_STRING); } catch (Error $e) { var_dump($a); }
+        try { array_multisort($b, SORT_STRING); } catch (Error $e) { var_dump($b); }
+        $keys = [3, 1, 2];
+        array_multisort($keys, $b, SORT_STRING);
+        var_dump($b);
+        $items = [[], 'z', 'a'];
+        sort($items, SORT_STRING);''')
     diagnostics('handled native shutdown errors allow later callbacks', b'''<?php
         set_exception_handler(function($e){echo $e->getFile(),$e->getLine(),$e->getTraceAsString();});
         register_shutdown_function('strlen', []);
