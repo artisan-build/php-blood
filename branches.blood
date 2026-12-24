@@ -120,16 +120,32 @@ priv fn coalesce_assign(mut p: Parser, line: u64, move path: str) -> str fails {
     emit(mut p, line, ["not_null", dst.clone()])
     let rhs = assignment_expr(mut p)?
     emit(mut p, line, ["copy", dst.clone(), move rhs])
-    // ArrayAccess must fetch intermediate receivers again for the write.
+    store_path(mut p, line, move path, dst, "")?
+    patch_here(mut p, end)
+    dst
+}
+
+priv fn store_value(mut p: Parser, line: u64, move path: str, src: str, result: str) {
+    path = assignment_receiver(mut p, line, move path)
+    if result.is_empty() { emit(mut p, line, ["copy", move path, src.clone()]) }
+    else {
+        emit(mut p, line, ["copy", result.clone(), src.clone()])
+        emit(mut p, line, ["copy", move path, result.clone(), "expression"])
+    }
+}
+
+priv fn store_path(mut p: Parser, line: u64, move path: str, src: str, result: str) fails { std.Malformed } {
+    // ArrayAccess must fetch intermediate receivers for the write.
     // Ordinary arrays keep their original path for copy-on-write separation.
     let parts = path.split("/")
     let exits: Vec<u64> = []
-    if parts.len() > 2 && !path.contains("/.") {
+    if parts.len() > 2 && !parts[1].starts_with(".") {
         if parts.len() > 65 { fail std.Malformed { at: line } }
         for i in 1..parts.len()-1 {
+            if parts[i].starts_with(".") { break }
             let branch = p.code.len()
             emit(mut p, line, ["overloaded", parts[0].clone()])
-            emit(mut p, line, ["copy", path.clone(), dst.clone()])
+            store_value(mut p, line, path.clone(), src, result)
             exits.push(p.code.len())
             jump(mut p, 0)
             patch_here(mut p, branch)
@@ -140,10 +156,8 @@ priv fn coalesce_assign(mut p: Parser, line: u64, move path: str) -> str fails {
             for j in i+1..parts.len() { path.push("/${parts[j]}") }
         }
     }
-    emit(mut p, line, ["copy", move path, dst.clone()])
+    store_value(mut p, line, move path, src, result)
     for exit in exits { patch_here(mut p, exit) }
-    patch_here(mut p, end)
-    dst
 }
 
 priv fn coalesce_expr(mut p: Parser) -> str fails { std.Malformed } {

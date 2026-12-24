@@ -65,6 +65,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+ArrayAccess/ArrayAccess_indirect_append ArrayAccess/bug71731
 dereference/dereference_005 dereference/dereference_006 dereference/dereference_008
 dereference/dereference_009 dereference/dereference_012 magic_methods/overloaded_prop_assign_op_refs
 gh10168/assign gh10168/assign_with_prop_ref gh10168/assign_ref gh10168/assign_ref_with_prop_ref
@@ -832,6 +833,10 @@ if __name__ == '__main__':
         if directory == 'array_map':
             raise SystemExit(survey(root.parents[1] / 'ext/standard/tests/array', 'array_map*.phpt'))
         raise SystemExit(survey(root / directory))
+    compare_source('false through a reference warns only at the final write', b'''<?php
+        $a=false;$alias=&$a;$a[0][1]=5;var_dump($alias);
+        $a=false;$a[0]=5;var_dump($alias);
+        $b=false;$b[0][1]=5;var_dump($b);''')
     compare_source('only a reference return keeps a writable element alias', b'''<?php
         function snapshot(){return $GLOBALS['a'];}
         function &live(){return $GLOBALS['a'];}
