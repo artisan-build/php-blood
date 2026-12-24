@@ -351,6 +351,16 @@ priv fn function_label(header: Vec<str>, scope: str) -> str {
     if header[0] == "lambda" && !scope.is_empty() { "$scope::${header[1]}" } else { header[1].clone() }
 }
 
+priv fn display_hint(kind: str) -> str {
+    if !kind.contains("\0") { return kind.clone() }
+    let text = ""
+    for part in kind.split("|") {
+        if !text.is_empty() { text.push("|") }
+        text.push(display_class(part))
+    }
+    text
+}
+
 // A scalar mismatch can name an unresolved type. Only checking an object
 // requires PHP to actually look up the class behind self or parent.
 priv fn missing_scope(h: Heap, scope: str, kind: str, value: Value) -> str {
@@ -391,7 +401,9 @@ priv fn check_parameter(mut h: Heap, code: Vec<Instruction>, target: u64, scope:
         let param = header[pos].replace("&", "")
         let label = if header[pos+1] == "..." { "" } else { " ($param)" }
         let site = if call_line == 0 { "" } else { ", called in ${h.filename} on line $call_line" }
-        out.fatal = "TypeError: ${function_label(header, scope)}(): Argument #${i+1}$label must be of type $kind, ${given_type(h, v)} given$site"
+        // PHP truncates the whole argument label at an anonymous class's NUL.
+        let name = display_class(function_label(header, scope))
+        out.fatal = "TypeError: $name(): Argument #${i+1}$label must be of type ${display_hint(kind)}, ${display_class(given_type(h, v))} given$site"
         return
     }
     assign(mut h, c, move coerced)
@@ -555,7 +567,10 @@ priv fn returned_cell(mut h: Heap, code: Vec<Instruction>, src: str, pending: bo
         let constrained = cell != 0 && !h.cells[cell].sources.is_empty() && result_value != value
         if constrained || result_value == Value.Undefined || (src.is_empty() && !hint.is_empty() && hint != "void") {
             let got = if src.is_empty() { "none" } else { given_type(h, value) }
-            out.fatal = "TypeError: ${function_label(header, scope_of(h))}(): Return value must be of type $kind, $got returned"
+            let scope = scope_of(h)
+            let name = function_label(header, scope)
+            if scope.contains("\0") { name = name.replace(scope, display_class(scope)) }
+            out.fatal = "TypeError: $name(): Return value must be of type ${display_hint(kind)}, ${display_class(got)} returned"
             release(mut h, cell)
             return 0
         }
