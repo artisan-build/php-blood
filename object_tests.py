@@ -1526,6 +1526,23 @@ if __name__ == '__main__':
         foreach(['Error','ReflectionException','InvalidArgumentException'] as $name)
             var_dump((new ReflectionClass($name))->getExtension());
         enum E{case A;}var_dump((new ReflectionFunction(E::cases(...)))->getExtensionName());''')
+    compare_source('native attributes distinguish a function from its invoke method', b'''<?php
+        $m=(new ReflectionObject(assert_options(...)))->getMethod('__invoke');
+        foreach([$m,new ReflectionFunction('assert_options'),new ReflectionFunction('date_sunset')] as $r){
+            $a=$r->getAttributes(Deprecated::class)[0];
+            var_dump($r->isDeprecated(),$a->getTarget(),$a->getArguments(),$a->newInstance());echo $a;
+        }
+        foreach((new ReflectionFunction('hash_equals'))->getParameters() as $p){
+            $a=$p->getAttributes()[0];var_dump($a->getTarget(),$a->newInstance());
+        }''')
+    compare_source('invoke attributes adopt the method target after the closure dies', b'''<?php
+        #[Attribute(Attribute::TARGET_FUNCTION)] class F {}
+        #[F] function f(){} $r=new ReflectionMethod(f(...),'__invoke');
+        $a=$r->getAttributes()[0];var_dump($a->getTarget());
+        try{$a->newInstance();}catch(Error $e){echo $e->getMessage();}''')
+    compare_source('native closure dumps use registered parameter names and references', b'''<?php
+        $name='die';var_dump(die(...),$name(...),hash_equals(...),parse_str(...),array_multisort(...));
+        try{$name([]);}catch(TypeError $e){echo $e;}''')
     compare_source('native invoke snapshots keep defaults after the closure dies', b'''<?php
         $f = (new ReflectionFunction('iterator_to_array'))->getClosure();
         var_dump($f(['key'=>42], false));

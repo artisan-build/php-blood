@@ -70,52 +70,15 @@ priv fn closure_view(mut h: Heap, code: Vec<Instruction>, id: u64, b: Binding, m
         debug_item(mut h, view_id, "line", .Int(code[b.target].line.to_i64()))
         captured_variables(mut h, id, b, vars, false)
     }
-    if b.builtin == "iterator_to_array" || b.builtin == "iterator_count" {
-        debug_param(mut h, params, "$$iterator", true)
-        if b.builtin == "iterator_to_array" { debug_param(mut h, params, "$$preserve_keys", false) }
-    } else if b.builtin == "call_user_func" {
-        debug_param(mut h, params, "$$callback", true)
-        debug_param(mut h, params, "$$args", false)
-    } else if b.builtin == "exit" {
-        debug_param(mut h, params, "$$status", false)
-    } else if b.builtin == "var_dump" {
-        debug_param(mut h, params, "$$value", true)
-        debug_param(mut h, params, "$$values", false)
-    } else if b.builtin == "array_key_exists" || b.builtin == "key_exists" {
-        debug_param(mut h, params, "$$key", true)
-        debug_param(mut h, params, "$$array", true)
-    } else if b.builtin == "array_search" || b.builtin == "in_array" {
-        debug_param(mut h, params, "$$needle", true)
-        debug_param(mut h, params, "$$haystack", true)
-        debug_param(mut h, params, "$$strict", false)
-    } else if counting(b.builtin) {
-        debug_param(mut h, params, "$$value", true)
-        debug_param(mut h, params, "$$mode", false)
-    } else if window_builtin(b.builtin) {
-        let labels = window_labels(b.builtin)
-        for i in 0..labels.len() {
-            debug_param(mut h, params, "$$${labels[i]}", i < window_required(b.builtin))
-        }
-    } else if b.builtin == "chr" { debug_param(mut h, params, "$$codepoint", true) }
-    else if b.builtin == "ord" { debug_param(mut h, params, "$$character", true) }
-    else if array_reader(b.builtin) { debug_param(mut h, params, "$$array", true) }
-    else if array_mutator(b.builtin) {
-        debug_param(mut h, params, "&$$array", true)
-        if b.builtin == "array_splice" {
-            debug_param(mut h, params, "$$offset", true)
-            debug_param(mut h, params, "$$length", false)
-            debug_param(mut h, params, "$$replacement", false)
-        } else if array_sort(b.builtin) {
-            if b.builtin != "natsort" && b.builtin != "natcasesort" { debug_param(mut h, params, "$$flags", false) }
-        } else if array_edit(b.builtin) { debug_param(mut h, params, "$$values", false) }
-    }
-    else if b.builtin == "clone" {
-        debug_param(mut h, params, "$$object", true)
-        debug_param(mut h, params, "$$withProperties", false)
-    }
-    else if type_predicate(b.builtin) { debug_param(mut h, params, "$$value", true) }
-    else if !b.builtin.is_empty() {
-        if class_kind(code, b.scope) == "enum" {
+    if !b.builtin.is_empty() {
+        if !b.builtin.contains("::") {
+            let header = native_signature(b.builtin)
+            if header.is_empty() { out.unsupported = true }
+            else {
+                let required = required_parameters(header)
+                for i in 0..(header.len()-4)/3 { debug_param(mut h, params, header[4+3*i], i < required) }
+            }
+        } else if class_kind(code, b.scope) == "enum" {
             if !b.builtin.ends_with("::cases") { debug_param(mut h, params, "$$value", true) }
         } else if date_reflector(b.scope) {
             let header = date_signature(b.scope, b.builtin[b.scope.len()+2..])

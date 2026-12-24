@@ -25,11 +25,12 @@ $groups = [];
 $signatures = [];
 $expressions = [];
 $deprecated = [];
+$sensitive = [];
 foreach (get_defined_functions()['internal'] as $name) {
     $function = new ReflectionFunction($name);
     $extension = $function->getExtensionName();
     if ($function->isDeprecated()) {
-        $deprecated[] = $name;
+        $deprecated[$name] = array_values($function->getAttributes(Deprecated::class)[0]->getArguments());
     }
     if (!$groups || $groups[array_key_last($groups)][0] !== $extension) {
         $groups[] = [$extension, []];
@@ -37,6 +38,9 @@ foreach (get_defined_functions()['internal'] as $name) {
     $groups[array_key_last($groups)][1][] = $name;
     $header = ['internal_function', $name, 'copy', (string) $function->getReturnType()];
     foreach ($function->getParameters() as $parameter) {
+        if ($parameter->getAttributes(SensitiveParameter::class)) {
+            $sensitive[] = $name . ':' . $parameter->name;
+        }
         $header[] = ($parameter->isPassedByReference() ? '&' : '') . '$$' . $parameter->name;
         $default = fallback($parameter);
         $header[] = $default;
@@ -58,7 +62,12 @@ foreach ($groups as [$extension, $names]) {
     }
 }
 echo "    ]\n}\n";
-echo "\npriv fn deprecated_functions() -> Vec<str> {\n    ", json_encode($deprecated), "\n}\n";
+echo "\npriv fn sensitive_parameters() -> Vec<str> {\n    ", json_encode($sensitive), "\n}\n";
+echo "\npriv fn function_deprecation(name: str) -> Vec<str> {\n    match name {\n";
+foreach ($deprecated as $name => $arguments) {
+    echo '        ', json_encode($name), ' => ', json_encode($arguments), ",\n";
+}
+echo "        _ => [],\n    }\n}\n";
 ksort($signatures);
 echo "\npriv fn native_signature(name: str) -> Vec<str> {\n    let header = match name {\n";
 foreach ($signatures as $name => $header) {

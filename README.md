@@ -379,6 +379,8 @@ PHP discards defaults before the last required parameter, even for [named calls]
 
 Native closures can keep their defaults. Reflecting `iterator_to_array(...)` through `__invoke` still exposes `true` for `$preserve_keys`. Kin uses the [native signatures](function_inventory.blood) for these snapshots. The two iterator consumers accept arrays through a closure. Traversable objects still require a direct call or a direct pipe stage.
 
+An attribute can survive the trip from a function to `Closure::__invoke` and become invalid along the way. A function-only attribute still appears in `getAttributes()`, but `getTarget()` now says method. Calling `newInstance()` rejects it. PHP also keeps native `Deprecated` and `SensitiveParameter` metadata when it builds the closure.
+
 `getDefaultValueConstantName()` reports the name before lookup. In namespace `Demo`, the default `PHP_INT_MAX` reports `Demo\PHP_INT_MAX` even if PHP uses the global value. Asking for the name of a missing constant also succeeds.
 
 The deprecated `ReflectionParameter` checks can give two positive answers for the same parameter. For `A|array`, `getClass()` returns a reflector for `A` and `isArray()` returns true. For `int|array`, `isArray()` returns false.

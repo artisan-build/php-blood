@@ -25,9 +25,12 @@ priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Ou
         let owner = h.tables[id].attribute_scope.clone()
         let arguments: Vec<str> = []
         if at == code.len() {
-            let info = builtin_deprecation(owner)
+            let info = marker_deprecation(owner)
             let flags = internal_attribute_flags(owner)
-            if !info.is_empty() { arguments = ["since", "s${std.enc.hex_str(info[0])}", "message", "s${std.enc.hex_str(info[1])}"] }
+            if !info.is_empty() {
+                arguments = ["since", "s${std.enc.hex_str(info[0])}"]
+                if info.len() == 2 { arguments.push("message"); arguments.push("s${std.enc.hex_str(info[1])}") }
+            }
             else if flags != 0 { arguments = ["", "i$flags"] }
         } else {
             let w = code[at].words
@@ -70,7 +73,8 @@ priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Ou
     if kind == "ReflectionMethod" && h.tables[id].invoke_snapshot && target < code.len() {
         let w = code[target].words.clone()
         invoke_header(mut w)
-        let text = "Method [ <internal> public method __invoke ] {\n"
+        let flags = if signature_metadata(mut h, code, target, "Closure", "isdeprecated", mut out) == Value.Bool(true) { ", deprecated" } else { "" }
+        let text = "Method [ <internal$flags> public method __invoke ] {\n"
         text.push(signature_text(mut h, code, "Closure", w, "", false, mut out))
         return .Binary(std.bytes.of_str(text))
     }
@@ -79,8 +83,8 @@ priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Ou
         let w = native_signature(if snapshot { h.tables[id].attribute_scope.clone() } else { name.clone() })
         if w.is_empty() { out.unsupported = true; return .Null }
         let label = if h.tables[id].reflected_object == 0 { "Function" } else { "Closure" }
-        let flags = if deprecated_functions().contains(name) { ", deprecated" } else { "" }
-        let text = if snapshot { "Method [ <internal> public method __invoke ] {\n" }
+        let flags = if !function_deprecation(w[1]).is_empty() { ", deprecated" } else { "" }
+        let text = if snapshot { "Method [ <internal$flags> public method __invoke ] {\n" }
             else { "$label [ <internal$flags:${function_extension(name)}> function $name ] {\n" }
         text.push(signature_text(mut h, code, "", w, "", false, mut out))
         return .Binary(std.bytes.of_str(text))
@@ -137,6 +141,7 @@ priv fn callable_text(mut h: Heap, code: Vec<Instruction>, at: u64, scope: str, 
     let owner = if method { w[1].split("::")[0].clone() } else { "" }
     let doc = declaration_doc(code, at, if method { "4" } else { "2" }, name)
     let text = "${doc_prefix(doc, indent)}$label [ <user"
+    if at+1 < code.len() && code[at+1].words[0] == "deprecated" { text.push(", deprecated") }
     if method && !scope.is_empty() {
         let ctor = std.text.eq_ignore_ascii_case(name, "__construct")
         let inherited = scope != owner
