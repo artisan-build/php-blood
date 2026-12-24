@@ -4,8 +4,13 @@ if (PHP_VERSION !== '8.5.7' || PHP_SAPI !== 'cli') {
     throw new RuntimeException('Expected PHP 8.5.7 CLI');
 }
 $groups = [];
+$deprecated = [];
 foreach (get_defined_functions()['internal'] as $name) {
-    $extension = (new ReflectionFunction($name))->getExtensionName();
+    $function = new ReflectionFunction($name);
+    $extension = $function->getExtensionName();
+    if ($function->isDeprecated()) {
+        $deprecated[] = $name;
+    }
     if (!$groups || $groups[array_key_last($groups)][0] !== $extension) {
         $groups[] = [$extension, []];
     }
@@ -20,3 +25,4 @@ foreach ($groups as [$extension, $names]) {
     }
 }
 echo "    ]\n}\n";
+echo "\npriv fn deprecated_functions() -> Vec<str> {\n    ", json_encode($deprecated), "\n}\n";

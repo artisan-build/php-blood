@@ -12,11 +12,11 @@ priv fn inventory_builtin(op: str) -> bool {
 
 priv struct FunctionGroup { extension: str, names: str }
 
-priv fn registered_function(key: str) -> bool {
-    if key.is_empty() || key.contains(" ") || key.contains("\\") { return false }
+priv fn function_extension(key: str) -> str {
+    if key.is_empty() || key.contains(" ") || key.contains("\\") { return "" }
     let token = " $key "
-    for group in function_groups() { if group.names.contains(token) { return true } }
-    false
+    for group in function_groups() { if group.names.contains(token) { return group.extension.clone() } }
+    ""
 }
 
 priv fn registered_functions(extension: str) -> Vec<str> {
@@ -125,7 +125,7 @@ priv fn extension_result(mut h: Heap, method: str, name: str) -> Value {
     reflector(mut h, "ReflectionExtension", .Binary(std.bytes.of_str(name)), "")
 }
 
-priv fn extension_metadata(mut h: Heap, id: u64, method: str, mut args: Vec<Value>, mut out: Output) -> Value {
+priv fn extension_metadata(mut h: Heap, end: u64, id: u64, method: str, mut args: Vec<Value>, mut out: Output) -> Value {
     if method == "__construct" {
         if args.len() != 1 { out.fatal = "ArgumentCountError: ReflectionExtension::__construct() expects exactly 1 argument, ${args.len()} given"; return .Null }
         let text = if args[0] == Value.Null && !h.strict {
@@ -168,6 +168,15 @@ priv fn extension_metadata(mut h: Heap, id: u64, method: str, mut args: Vec<Valu
             let dependency = match name { "SPL" => "json", "uri" => "lexbor", "standard" => "uri", _ => "" }
             if !dependency.is_empty() { debug_item(mut h, result, dependency, .Binary(std.bytes.of_str("Required"))) }
             if name == "standard" { debug_item(mut h, result, "session", .Binary(std.bytes.of_str("Optional"))) }
+            .Array(result)
+        },
+        "getfunctions" => {
+            let result = allocate(mut h)
+            for key in registered_functions(name) {
+                let item = reflector(mut h, "ReflectionFunction", .Binary(std.bytes.of_str(key)), "")
+                if item is .Object(obj) { h.tables[obj].reflected_scope = end }
+                debug_item(mut h, result, key, move item)
+            }
             .Array(result)
         },
         "getclasses" | "getclassnames" => {
