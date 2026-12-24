@@ -136,6 +136,12 @@ def check_output(kind, source, expected, options=None, *, script=None, unit=None
 
 
 def controls():
+    for source, message in [(b'<?php echo [1,\n2);', "Unclosed '[' on line 1 does not match ')'"),
+                            (b'<?php echo 1; }', "Unmatched '}'"),
+                            (b'<?php function f(){\n echo "}";\n', "Unclosed '{' on line 1")]:
+        expected = f'Parse error: {message} in %s on line %d'.encode()
+        if check_output(b'EXPECTF', source, expected) != 'pass':
+            raise SystemExit(f'Incorrect delimiter diagnostic for {source!r}')
     source = b'<?php require_once "setup.inc"; require_once \'setup.inc\';\necho $v, __LINE__;'
     for name, code, expected in [('setup.inc', b'<?php echo "once"; $v=__LINE__;', (0, b'once12')),
                                  ('../setup.inc', b'<?php echo 1;', (2, b'')),

@@ -115,12 +115,21 @@ priv fn lex(source: str, mut cursor: StringEnd, nesting: u64, mut errors: Vec<In
             }
             if halt_directive(tokens) {
                 let depth: u64 = 0
-                for token in tokens {
-                    if token.text == "{" { depth += 1 }
-                    if token.text == "}" && depth > 0 { depth -= 1 }
+                let outer: u64 = 0
+                for j in 0..tokens.len() {
+                    if tokens[j].text == "{" {
+                        if depth == 0 { outer = j }
+                        depth += 1
+                    }
+                    if tokens[j].text == "}" && depth > 0 { depth -= 1 }
                 }
                 if depth != 0 {
-                    errors.push(Instruction { words: ["declaration_error", "__HALT_COMPILER() can only be used from the outermost scope"], line: at, target: 0 })
+                    if depth == 1 && ((outer > 0 && std.text.eq_ignore_ascii_case(tokens[outer-1].text, "namespace")) ||
+                        (outer > 1 && std.text.eq_ignore_ascii_case(tokens[outer-2].text, "namespace"))) {
+                        errors.push(unclosed(tokens[outer], line, ""))
+                    } else {
+                        errors.push(Instruction { words: ["modifier_error", "__HALT_COMPILER() can only be used from the outermost scope"], line: at, target: 0 })
+                    }
                     return []
                 }
                 for _ in 0..3 { let _ = tokens.pop() catch { _ => fail std.Malformed { at } } }
@@ -494,6 +503,7 @@ priv fn statement_operand(mut p: Parser) -> str fails { std.Malformed } {
     }
     if peek(p) == "$$this" { emit(mut p, line, ["check_this"]) }
     let dst = path_of(mut p)?
+    if peek(p) == "{" { fail std.Malformed { at: row(p) } }
     if peek(p) == ";" && !dst.contains("/") { return dst }
     if precedence(peek(p)) != 0 || logical_level(peek(p)) != 0 || peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" || peek(p) == ";" {
         if dst != "this" && !dst.contains("/") {
@@ -1025,7 +1035,12 @@ priv fn compile_program(source: str, move directory: str, filename: str, unit: O
     }
     let p = Parser { ticks: 0, probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
     p.tokens = move tokens
-    top_level(mut p, unit)?
+    top_level(mut p, unit) catch {
+        std.Malformed { at } => {
+            if p.filename == filename && delimiter_error(p) is .Some(error) { return [error.clone()] }
+            fail std.Malformed { at }
+        },
+    }
     finish_program(move p)?
 }
 

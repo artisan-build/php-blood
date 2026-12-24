@@ -1,0 +1,52 @@
+namespace php_blood
+
+priv fn unclosed(token: Token, line: u64, close: str) -> Instruction {
+    let open = if token.text == "#[" { "[" } else { token.text.clone() }
+    let location = if token.line == line { "" } else { " on line ${token.line}" }
+    let suffix = if close.is_empty() { "" } else { " does not match '$close'" }
+    Instruction { words: ["parse_error", "Unclosed '$open'$location$suffix"], line, target: 0 }
+}
+
+// Only diagnose delimiters after the normal parser refuses an input. Do not
+// turn an unsupported but balanced expression into a PHP parse error.
+priv fn delimiter_error(p: Parser) -> Option<Instruction> {
+    let stack: Vec<u64> = []
+    let statement: u64 = 0
+    for i in 0..p.tokens.len() {
+        let text = p.tokens[i].text
+        let line = p.tokens[i].line
+        if text == "" {
+            if !stack.is_empty() && p.cursor >= i { return .Some(unclosed(p.tokens[stack[stack.len()-1]], line, "")) }
+            break
+        }
+        if text == "}" || text == "]" || text == ")" {
+            if stack.is_empty() { return .Some(Instruction { words: ["parse_error", "Unmatched '$text'"], line, target: 0 }) }
+            let at = stack[stack.len()-1]
+            stack.truncate(stack.len()-1)
+            let open = p.tokens[at].text
+            if (text == "}" && open != "{") || (text == ")" && open != "(") || (text == "]" && open != "[" && open != "#[") {
+                return .Some(unclosed(p.tokens[at], line, text))
+            }
+        }
+        if text == "{" && i > 0 && i == p.cursor {
+            let prior = p.tokens[i-1].text
+            if prior.starts_with("$$") || prior.starts_with("'") || prior.starts_with("\"") || prior == "]" {
+                let expected = ""
+                if !stack.is_empty() {
+                    let at = stack[stack.len()-1]
+                    if p.tokens[at].text == "[" { expected = ", expecting \"]\"" }
+                    if p.tokens[at].text == "(" && at > 0 && identifier_start(p.tokens[at-1].text.byte(0)) && reserved_token(p.tokens[at-1].text).is_empty() { expected = ", expecting \")\"" }
+                }
+                for j in statement..i {
+                    if !expected.is_empty() { break }
+                    if p.tokens[j].text == "echo" || p.tokens[j].text == "const" { expected = ", expecting \",\" or \";\"" }
+                    if p.tokens[j].text == "return" { expected = ", expecting \";\"" }
+                }
+                return .Some(Instruction { words: ["parse_error", "syntax error, unexpected token \"{\"$expected"], line, target: 0 })
+            }
+        }
+        if text == "{" || text == "(" || text == "[" || text == "#[" { stack.push(i) }
+        if text == ";" || text == "{" || text == "}" { statement = i+1 }
+    }
+    .None
+}

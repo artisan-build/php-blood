@@ -29,12 +29,25 @@ priv fn computed_key(mut p: Parser) -> str fails { std.Malformed } {
     ":$slot"
 }
 
+priv fn check_array_item(mut p: Parser, close: str) {
+    if peek(p).is_empty() || !identifier_start(peek(p).byte(0)) { return }
+    let keyword = std.text.ascii_lower_str(peek(p).to_owned())
+    match keyword {
+        "foreach" | "if" | "echo" | "return" | "while" | "for" | "break" | "continue" | "switch" | "else" | "try" | "catch" | "finally" => {
+            let at = row(p)
+            emit(mut p, at, ["parse_error", "syntax error, unexpected token \"$keyword\", expecting \"$close\""])
+        },
+        _ => {},
+    }
+}
+
 priv fn array_literal(mut p: Parser, line: u64, close: str) -> str fails { std.Malformed } {
     let target = temporary(mut p)
     emit(mut p, line, ["array", target.clone()])
     let previous = line
     while !accept(mut p, close) {
         let at = row(p)
+        check_array_item(mut p, close)
         if accept(mut p, ",") {
             emit(mut p, previous, ["declaration_error", "Cannot use empty array elements in arrays"])
             continue

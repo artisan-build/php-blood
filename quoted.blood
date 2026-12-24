@@ -99,6 +99,15 @@ priv fn quoted_tokens(source: str, start: u64, quote: u8, first: u64, nesting: u
                     index += 1
                     scanned[index-1].clone()
                 } else { embedded_tokens(source, i, line, nesting)? }
+                if !legacy {
+                    for j in 1..part.tokens.len() {
+                        let prior = part.tokens[j-1].text
+                        if part.tokens[j].text == "{" && ((prior.starts_with("$$") && prior.len() > 1) || prior == "]") {
+                            errors.push(Instruction { words: ["parse_error", "syntax error, unexpected token \"{\", expecting \"->\" or \"?->\" or \"[\""], line: part.tokens[j].line, target: 0 })
+                            return part.end
+                        }
+                    }
+                }
                 if legacy { tokens.push(Token { text: "@legacy_name", line: if segment == i { part.tokens[0].line } else { segment_line } }) }
                 tokens.push(Token { text: "(", line })
                 for token in part.tokens { tokens.push(token.clone()) }
