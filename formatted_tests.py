@@ -10,6 +10,13 @@ from harness import FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 COMPANIONS = {
+    ROOT / 'use_const/includes/global_baz.inc': 'cda4e5d9cbe141493f62cf81620078eb7499c2521e65e6166aededff931f459c',
+    ROOT / 'use_const/includes/foo_php_version.inc': 'b0f6f93f5f56004431fe61bb7c3f47545b92217f535a96973a326a9c28260b66',
+    ROOT / 'use_const/includes/global_bar.inc': 'c4485a5b4a8a55a36e29838d8076cf95ffc84cd3ded2fa8f608f0f532174000f',
+    ROOT / 'use_const/includes/foo_bar.inc': '747de70df79c094d89b6dce5d8e76315823fc9c8dae0c995932cea21858d7548',
+    ROOT / 'use_function/includes/foo_strlen.inc': '34e75bdf645fa587849153a09dfc20ce3ba345e278a6210cc01f0b42108d8a01',
+    ROOT / 'use_function/includes/global_bar.inc': '912a01bb6c4e3313d0d16c160e3efdcf5e42e971d298bf97b07f16caf99bfb67',
+    ROOT / 'use_function/includes/foo_bar.inc': '72a34cf8a11cef145458ff182eac150e8321bc9813537cff4baf84ac15ccfa57',
     ROOT / 'traits/bug81192_trait.inc': 'c809f2aac48c592b1ea7660a14bc606baba5b98099e77b213548d49a3dab0618',
     ROOT / 'traits/bug74922b.inc': 'a9e3d09d99ce578b8152c3d6fa51cca36604f4f271188b531df50da359dcc682',
     ROOT.parents[1] / 'ext/standard/tests/url/urls.inc': '07df82a201429af848c05735e9346a1a7cf1e58377d4f1fec57c52c80e6fb1ee',
@@ -58,19 +65,22 @@ def check_fixture(path, parts):
     needs_filename = lists_files or name.encode() in expected or (kind == b'EXPECTF' and (b'%s.php' in expected or b'%d.php' in expected))
     needs_directory = b'__DIR__' in source and path.is_relative_to(ROOT.parents[1])
     reads_source = b'__FILE__' in source and any(call in source for call in (b'fopen(', b'file_get_contents(', b'file('))
-    unit = None
+    units = []
     for helper, digest in COMPANIONS.items():
-        directives = (f"require_once '{helper.name}';", f'require_once "{helper.name}";',
-                      f"require '{helper.name}';", f'require "{helper.name}";', f'include "{helper.name}";',
-                      f'include("{helper.name}");', f"require('{helper.name}');", f"include __DIR__ . '/{helper.name}';",
-                      f"require __DIR__ . '/{helper.name}';", f'require __DIR__ . "/{helper.name}";',
-                      f'include(__DIR__."/{helper.name}");', f"include_once(__DIR__ . '/{helper.name}');")
-        if path.parent == helper.parent and any(d.encode() in source for d in directives):
+        if not helper.is_relative_to(path.parent):
+            continue
+        relative = helper.relative_to(path.parent).as_posix()
+        directives = (f"require_once '{relative}';", f'require_once "{relative}";',
+                      f"require '{relative}';", f'require "{relative}";', f'include "{relative}";',
+                      f'include("{relative}");', f"require('{relative}');", f"include __DIR__ . '/{relative}';",
+                      f"require __DIR__ . '/{relative}';", f'require __DIR__ . "/{relative}";',
+                      f'include(__DIR__."/{relative}");', f"include_once(__DIR__ . '/{relative}');")
+        if any(d.encode() in source for d in directives):
             data = helper.read_bytes()
-            if unit or sha256(data).hexdigest() != digest:
+            if sha256(data).hexdigest() != digest:
                 return 'excluded'
-            unit = (helper.name, data)
-    if not (needs_filename or reads_source or needs_directory or unit):
+            units.append((relative, data))
+    if not (needs_filename or reads_source or needs_directory or units):
         return check_output(*parts)
     # Preserve the archive-relative directory for __DIR__ without writing into
     # the archive. Use PHP's canonical filename on both sides.
@@ -81,18 +91,20 @@ def check_fixture(path, parts):
             folder.mkdir(parents=True)
         script = folder / name
         script.write_bytes(source)
-        if unit:
-            (folder / unit[0]).write_bytes(unit[1])
-        return check_output(*parts, script=script, unit=unit)
+        for relative, data in units:
+            target = folder / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        return check_output(*parts, script=script, units=units)
 
 
-def check_output(kind, source, expected, options=None, *, script=None, unit=None):
+def check_output(kind, source, expected, options=None, *, script=None, units=()):
     # run-tests.php sets E_ALL. Unlike -1, this is observable as 30719 on 8.5.
     options = {b'error_reporting': 30719, **(options or {})}
 
     def oracle(*settings):
         cmd = [PHP, *FLAGS]
-        if unit:
+        if units:
             cmd.extend(['-d', f'include_path={script.parent}'])
         for name, value in options.items():
             if name == b'arg_separator.input':
@@ -135,7 +147,7 @@ def check_output(kind, source, expected, options=None, *, script=None, unit=None
                 args.extend([flag, str(options[name])])
         if b'arg_separator.input' in options:
             args.extend(['--input-separators', options[b'arg_separator.input']])
-        if unit:
+        for unit in units:
             args.extend(['--source-unit', *unit])
         if script:
             args.extend(['--source-name', script])
@@ -165,6 +177,16 @@ def controls():
                                  ('setup.inc', b'<?php return 4;', (2, b''))]:
         if run(['./php_blood', '--php', '--source-unit', name, code], source)[:2] != expected:
             raise SystemExit(f'Incorrect source unit handling for {name}, {code!r}')
+    for name in ['', '/x', 'x/', 'x//y', 'x/./y', 'x/../y', 'x\\y', 'setup.inc']:
+        args = ['./php_blood', '--php', '--source-unit', 'setup.inc', '<?php echo 1;', '--source-unit', name, '<?php echo 2;']
+        if run(args, b'<?php require "setup.inc";')[:2] != (2, b''):
+            raise SystemExit(f'Accepted invalid or duplicate source unit {name!r}')
+    source = (b'<?php require_once "b/step.inc"; require_once "a/step.inc"; include_once "b/step.inc"; '
+              b'echo __DIR__, ":", implode(",", get_included_files());')
+    result = run(['./php_blood', '--php', '--source-unit', 'a/step.inc', '<?php echo __DIR__;',
+                  '--source-unit', 'b/step.inc', '<?php echo __FILE__;', '--source-name', '/app/test.php'], source)
+    if result != (0, b'/app/b/step.inc/app/a/app:/app/test.php,/app/b/step.inc,/app/a/step.inc', b''):
+        raise SystemExit(f'Incorrect source identities or inclusion order: {result}')
     source = (b'<?php if(false){include_once "step.inc";} '
               b'try { require "step.inc"; } catch (Exception $e) { echo $e->getFile(); } '
               b'finally { echo "!"; } include_once "step.inc"; echo $n;')

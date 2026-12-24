@@ -25,16 +25,17 @@ priv fn declared_types(mut h: Heap, code: Vec<Instruction>, op: str) -> Value {
     // PHP reserves slots in compilation order, even for classes whose
     // conditional declarations only become visible later.
     let start: u64 = 0
-    for helper in [false, true] {
-        if helper && h.included_unit.is_empty() { break }
+    for group in 0..(h.included_units.len()+1) {
         for at in 0..code.len() {
             let ins = code[at]
             if ins.words[0] != "class" || !listed_kind(op, ins.words[3]) { continue }
-            if helper != (at < h.unit_at.len() && h.unit_at[at] != 0) { continue }
+            let unit = if at < h.unit_at.len() { h.unit_at[at] } else { 0 }
+            if (group == 0) != (unit == 0) { continue }
+            if unit != 0 && code[unit-1].words[1] != h.included_units[group-1] { continue }
             let cell = create(mut h, .Binary(std.bytes.of_str(ins.words[1])))
             append_dense(mut h, id, cell)
         }
-        let end = if helper || h.included_unit.is_empty() { h.aliases.len() } else { h.aliases_before_unit }
+        let end = if group == h.included_units.len() { h.aliases.len() } else { h.aliases_before_unit[group] }
         for i in start..end {
             if !listed_kind(op, class_kind(code, h.aliases[i].original)) { continue }
             let name = std.text.ascii_lower_str(h.aliases[i].name)

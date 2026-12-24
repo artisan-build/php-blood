@@ -7,7 +7,7 @@ priv struct DocComment { before: u64, text: str }
 priv struct Instruction { words: Vec<str>, line: u64, target: u64 }
 priv struct Parser {
     docs: Vec<DocComment>,
-    unit: Option<SourceUnit>, included_bytes: u64,
+    units: Vec<SourceUnit>, included_bytes: u64,
     ticks: u64,
     probe_end: u64,
     scope: NameScope,
@@ -624,15 +624,13 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         return
     }
     if parse_label(mut p) { return }
-    if p.context == p.filename && p.unit is .Some(_) {
+    if p.context == p.filename && !p.units.is_empty() {
         let token = peek(p).to_owned()
         let op = std.text.ascii_lower_str(token)
         if op == "include" || op == "require" || op == "include_once" || op == "require_once" {
-            let .Some(file) = std.mem.take(mut p.unit) else { fail std.Malformed { at: line } }
-            p.included_bytes += file.source.len()
-            if p.included_bytes > 1048576 { fail std.Malformed { at: line } }
-            include_unit(mut p, file, move op)?
-            p.unit = .Some(move file)
+            let units = std.mem.take(mut p.units)
+            include_unit(mut p, units, move op)?
+            p.units = move units
             return
         }
     }
@@ -979,15 +977,24 @@ priv fn declare_statement(mut p: Parser, header: u64, encoding_allowed: bool) fa
 priv struct SourceUnit { name: str, source: str, short_tags: bool }
 
 // Top-level includes share globals but start their own line numbering.
-// Match only the supplied basename. Never resolve a path on the host.
-priv fn include_unit(mut p: Parser, unit: SourceUnit, move directive: str) fails { std.Malformed } {
+// Match only explicitly supplied relative names. Never open a host path.
+priv fn include_unit(mut p: Parser, units: Vec<SourceUnit>, move directive: str) fails { std.Malformed } {
     let line = row(p)
     p.cursor += 1
     let wrapped = accept(mut p, "(")
     let relative = std.text.eq_ignore_ascii_case(peek(p), "__DIR__")
     if relative { p.cursor += 1; expect(mut p, ".")? }
     let prefix = if relative { "/" } else { "" }
-    if !accept(mut p, "'$prefix${unit.name}'") { expect(mut p, "\"$prefix${unit.name}\"")? }
+    let index: u64 = 0
+    while index < units.len() {
+        let path = "$prefix${units[index].name}"
+        if accept(mut p, "'$path'") || accept(mut p, "\"$path\"") { break }
+        index += 1
+    }
+    if index == units.len() { fail std.Malformed { at: line } }
+    let unit = units[index]
+    p.included_bytes += unit.source.len()
+    if p.included_bytes > 1048576 { fail std.Malformed { at: line } }
     if wrapped { expect(mut p, ")")? }
     expect(mut p, ";")?
     let cursor = StringEnd { pos: 0, line: 1 }
@@ -1001,6 +1008,13 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, move directive: str) fails
     }
     let dir = if p.directory.is_empty() { "" } else { binary_text(literal(p.directory)) }
     let file = if dir.is_empty() { unit.name.clone() } else if dir == "/" { "/${unit.name}" } else { "$dir/${unit.name}" }
+    let directory = p.directory.clone()
+    if unit.name.contains("/") {
+        let path = std.bytes.of_str(file)
+        let end = path.len()
+        while end > 0 && path[end-1] != '/' { end -= 1 }
+        p.directory = "s${std.enc.hex_str(path[..end-1])}"
+    }
     let saved = std.mem.take(mut p.tokens)
     let saved_docs = std.mem.take(mut p.docs)
     p.docs = move docs
@@ -1038,36 +1052,37 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, move directive: str) fails
     p.cursor = resume
     p.context = caller.clone()
     p.filename = move caller
+    p.directory = move directory
     p.scope = move caller_scope
     p.ticks = caller_ticks
     tick_point(mut p, line)
 }
 
-priv fn compile_in(source: str, move directory: str, filename: str, unit: Option<SourceUnit>, short_tags: bool) -> Vec<Instruction> fails { std.Malformed } {
-    let code = compile_program(source, directory.clone(), filename, unit, short_tags, [])?
+priv fn compile_in(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool) -> Vec<Instruction> fails { std.Malformed } {
+    let code = compile_program(source, directory.clone(), filename, units, short_tags, [])?
     for i in 0..code.len() {
         if code[i].words[0] != "use" { continue }
         let src = class_at(code, code[i].words[2])
         if src > i && src < code.len() && code[src].words[3] == "trait" && code[src-1].words[0] == "early_class" {
-            return compile_program(source, move directory, filename, unit, short_tags, move code)?
+            return compile_program(source, move directory, filename, units, short_tags, move code)?
         }
     }
     move code
 }
 
-priv fn compile_program(source: str, move directory: str, filename: str, unit: Option<SourceUnit>, short_tags: bool, move forward: Vec<Instruction>) -> Vec<Instruction> fails { std.Malformed } {
+priv fn compile_program(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool, move forward: Vec<Instruction>) -> Vec<Instruction> fails { std.Malformed } {
     let errors: Vec<Instruction> = []
     let prelude: Vec<Instruction> = []
     let cursor = StringEnd { pos: 0, line: 1 }
     let docs: Vec<DocComment> = []
     let tokens = lex(source, mut cursor, 0, short_tags, mut errors, mut prelude, mut docs)?
     if !errors.is_empty() { return errors }
-    if unit is .Some(_) {
+    if !units.is_empty() {
         for token in tokens {
             if std.text.eq_ignore_ascii_case(token.text, "goto") { fail std.Malformed { at: token.line } }
         }
     }
-    let p = Parser { docs: move docs, unit: unit.clone(), included_bytes: 0, ticks: 0, probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
+    let p = Parser { docs: move docs, units: units.clone(), included_bytes: 0, ticks: 0, probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
     p.tokens = move tokens
     top_level(mut p) catch {
         std.Malformed { at } => {

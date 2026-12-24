@@ -713,15 +713,21 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             h.input_separators = std.bytes.of_str(args[offset+1])
             offset += 2
         }
-        let unit: Option<SourceUnit> = .None
-        if args.len() > offset && args[offset] == "--source-unit" {
+        let units: Vec<SourceUnit> = []
+        let supplied = input.len()
+        while args.len() > offset && args[offset] == "--source-unit" {
             if args.len() <= offset+2 { return 2 }
             let name = args[offset+1]
-            if name.is_empty() || name == "." || name == ".." || input.len()+args[offset+2].len() > 1048576 { return 2 }
-            for b in std.bytes.of_str(name) {
-                if !identifier_byte(b) && b != '.' && b != '-' { return 2 }
+            supplied += name.len()+args[offset+2].len()
+            if supplied > 1048576 || units.len() >= 64 { return 2 }
+            for old in units { if old.name == name { return 2 } }
+            for part in name.split("/") {
+                if part.is_empty() || part == "." || part == ".." { return 2 }
             }
-            unit = .Some(SourceUnit { name: name.clone(), source: args[offset+2].clone(), short_tags })
+            for b in std.bytes.of_str(name) {
+                if !identifier_byte(b) && b != '.' && b != '-' && b != '/' { return 2 }
+            }
+            units.push(SourceUnit { name: name.clone(), source: args[offset+2].clone(), short_tags })
             offset += 3
         }
         // Source identity only. Kin never opens the supplied path.
@@ -738,7 +744,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             if end > 1 { end -= 1 }
             "s${std.enc.hex_str(path[..end])}"
         } else if text.contains("__") { provide { Directory } { directory_literal() } } else { "" }
-        let code = compile_in(text, move directory, h.filename, unit, short_tags) catch {
+        let code = compile_in(text, move directory, h.filename, units, short_tags) catch {
             std.Malformed { at } => {
                 std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line $at\n")?
                 return 2
