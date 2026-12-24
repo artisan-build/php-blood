@@ -180,6 +180,14 @@ def dispatch():
         try{strlen(text:side());}catch(Error $e){echo $e->getMessage();}
         try{ord('a',character:side());}catch(Error $e){echo $e->getMessage();}
         var_dump(chr(codepoint:65),array_first(array:[3,4]),is_int(value:4));''')
+    diagnostics('storage restoration keeps valid pairs before a bad key', b'''<?php
+        $s=new SplObjectStorage;$a=new stdClass;$s[$a]=1;
+        try{$s->__unserialize([[$a,2,3,4],[]]);}catch(UnexpectedValueException $e){echo $e->getMessage();}
+        var_dump($s[$a],$s->__serialize());''')
+    diagnostics('storage keys and metadata can point back to their container', b'''<?php
+        $s=new SplObjectStorage;$s[$s]=$s;$a=new stdClass;$s[$a]=$a;
+        [$copy,$key]=unserialize(serialize([$s,$a]));
+        var_dump($copy[$copy]===$copy,$copy[$key]===$key);''')
     diagnostics('storage clones keep keys alive but separate their info', b'''<?php
         $s=new SplObjectStorage; $a=new stdClass; $w=WeakReference::create($a);
         $s[$a]=1; $copy=clone $s; $copy->setInfo(8); var_dump($s[$a],$copy[$a]);

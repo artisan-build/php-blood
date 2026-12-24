@@ -65,7 +65,7 @@ priv fn serialize_container(h: Heap, code: Vec<Instruction>, wrapper: u64, objec
             return
         }
         let fallback = if inherits(t, "Serializable") { "serialize" } else { "__sleep" }
-        if implementation(code, name, "__serialize") < code.len() || implementation(code, name, fallback) < code.len() || (dormant(t) && !t.skip_serialization_init) {
+        if name == "SplObjectStorage" || implementation(code, name, "__serialize") < code.len() || implementation(code, name, fallback) < code.len() || (dormant(t) && !t.skip_serialization_init) {
             state.hook = .Some(wrapper)
             return
         }
@@ -212,20 +212,24 @@ priv fn serialize_call(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, i
             release(mut h, data)
             out.fatal = "TypeError: $name::__serialize() must return an array"
         }
-        state.hook = .None
-        while state.cells.len() < h.cells.len() { state.cells.push(0) }
-        while state.objects.len() < h.tables.len() { state.objects.push(0) }
-        serialize_more(h, code, mut state, mut out)
+        resume_serialization(h, code, mut state, mut out)
     }
     serialize_continue(mut h, code, pc, dst, input, move state, result == 0, mut out)
 }
 
+priv fn resume_serialization(h: Heap, code: Vec<Instruction>, mut state: Serialization, mut out: Output) {
+    state.hook = .None
+    while state.cells.len() < h.cells.len() { state.cells.push(0) }
+    while state.objects.len() < h.tables.len() { state.objects.push(0) }
+    serialize_more(h, code, mut state, mut out)
+}
+
 priv fn serialize_continue(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, input: Value, move state: Serialization, first: bool, mut out: Output) -> u64 {
-    if !out.fatal.is_empty() { window_error(mut h, code, "serialize", [input.clone()], mut out); return pc+1 }
-    if state.hook is .Some(id) {
+    let initial = first
+    while state.hook is .Some(id) {
         // The destination holds the active graph while PHP runs, so normal
         // frame cleanup also releases these roots if a hook throws.
-        let roots = if first {
+        let roots = if initial {
             let storage = allocate(mut h)
             write_slot(mut h, dst, .Array(storage), mut out)
             let original = create(mut h, input.clone())
@@ -248,6 +252,16 @@ priv fn serialize_continue(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: st
         let receiver = create(mut h, .Object(id))
         append_dense(mut h, roots, receiver)
         let name = h.tables[id].lineage[0].clone()
+        if name == "SplObjectStorage" {
+            let fields = storage_payload(mut h, id)
+            let payload = create(mut h, .Array(fields))
+            append_dense(mut h, roots, payload)
+            state.text.push_str("O:${name.len()}:\"$name\":${live_count(h.tables[fields])}:{")
+            state.stack.push(SerialCursor { table: fields, index: 0, pinned: true })
+            resume_serialization(h, code, mut state, mut out)
+            initial = false
+            continue
+        }
         let target = implementation(code, name, "__serialize")
         if target == code.len() { target = implementation(code, name, if inherits(h.tables[id], "Serializable") { "serialize" } else { "__sleep" }) }
         if target == code.len() {
@@ -255,6 +269,7 @@ priv fn serialize_continue(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: st
         }
         return hook_frame(mut h, code, pc, target, .Object(id), name, .Serialize { dst: dst.clone(), input: input.clone(), state: move state }, [], mut out)
     }
+    if !out.fatal.is_empty() { window_error(mut h, code, "serialize", [input.clone()], mut out); return pc+1 }
     write_slot(mut h, dst, .Binary(state.text.into_vec()), mut out)
     pc+1
 }

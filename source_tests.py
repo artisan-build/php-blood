@@ -199,6 +199,7 @@ enum/backed-int-const-expr enum/case-attributes enum/enum-attributes enum/weak-m
 enum/no-write-properties-through-foreach-reference enum/namespaces enum/reflectionclass enum/name-property enum/final
 enum/no-new-through-reflection enum/json_encode asymmetric_visibility/readonly
 enum/enum-reserved-non-modifiers enum/keyword-no-bc-break
+enum/spl-object-storage
 serialize/bug70187 serialize/bug70187_2
 ctor_promotion/bug79897 ctor_promotion/ctor_promotion_attributes
 attributes/004_name_resolution attributes/006_filter attributes/017_closure_scope
@@ -1516,6 +1517,8 @@ for ($i = 0; $i < 2; ++$i) {
                  'SplObjectStorage/SplObjectStorage_getInfo_empty_storage',
                  'SplObjectStorage/SplObjectStorage_setInfo_empty_storage',
                  'SplObjectStorage/SplObjectStorage_removeAllExcept_basic',
+                 'SplObjectStorage/SplObjectStorage_unserialize_nested',
+                 'SplObjectStorage/SplObjectStorage_unserialize_reference',
                  'SplObjectStorage/SplObjectStorage_seek']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
