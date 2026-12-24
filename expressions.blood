@@ -351,7 +351,7 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
     }
     if std.text.eq_ignore_ascii_case(peek(p), "yield") {
         p.cursor += 1
-        if p.context == p.filename { fail std.Malformed { at: line } }
+        if p.context == p.filename { emit(mut p, line, ["declaration_error", "The \"yield\" expression can only be used inside a function"]) }
         p.yielding = true
         if std.text.eq_ignore_ascii_case(peek(p), "from") {
             p.cursor += 1
@@ -362,7 +362,8 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
         let dst = temporary(mut p)
         let key = ""
         let value = ""
-        if peek(p) != ";" && peek(p) != ")" && peek(p) != "," && peek(p) != "]" {
+        let unary = peek(p) == "+" || peek(p) == "-"
+        if (precedence(peek(p)) == 0 || unary) && peek(p) != ";" && peek(p) != ")" && peek(p) != "," && peek(p) != "]" {
             value = assignment_expr(mut p)?
             if accept(mut p, "=>") {
                 key = temporary(mut p)
