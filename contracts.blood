@@ -408,6 +408,16 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     let interfaces: Vec<str> = []
     for i in class_members(code, at, code[at].target) {
         let w = code[i].words
+        if w[0] == "unused_trait" {
+            // A later declaration can be visible by the time the class links.
+            let name = unalias(h, w[1])
+            let origin = class_at(code, name)
+            let canonical = if origin < code.len() && origin != at { code[origin].words[1].clone() } else { internal_type(name) }
+            out.fatal = if canonical.is_empty() { "Fatal error: Could not find trait ${w[1]}" }
+                else if class_kind(code, canonical) == "trait" { "Fatal error: Required Trait $canonical wasn't added to $owner" }
+                else { "Fatal error: Class $canonical is not a trait, Only traits may be used in 'as' and 'insteadof' statements" }
+            return
+        }
         if w[0] == "collision" {
             // A constant name and a literal can denote the same default.
             // Compare values only after all declaration modifiers agree.
