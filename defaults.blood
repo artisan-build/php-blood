@@ -152,6 +152,25 @@ priv fn declared_initializer(mut p: Parser, shared: bool) -> str fails { std.Mal
     if shared { "#shared:$target" } else { "#fresh:$target" }
 }
 
+// No call frame exists when reflection asks for a default. Capture the
+// lexical function and trait before methods are copied into other classes.
+priv fn lexical_magic(p: Parser, token: str) -> str {
+    let i = p.code.len()
+    while i > 0 {
+        i -= 1
+        let ins = p.code[i]
+        if ins.words[0] != "class" || ins.target != 0 { continue }
+        if token == "__TRAIT__" && ins.words[3] == "trait" { return ins.words[1].clone() }
+        if token == "__METHOD__" && !p.context.contains("::") && !p.context.starts_with("{closure:") { return "" }
+        break
+    }
+    if token == "__TRAIT__" || p.context == p.filename { return "" }
+    if p.context.starts_with("{closure:") { return p.context.clone() }
+    let full = p.context[..p.context.len()-2].clone()
+    if token == "__FUNCTION__" && full.contains("::") { return full[full.split("::")[0].len()+2..].clone() }
+    full
+}
+
 priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
     let text = ""
     let term = ""
@@ -178,6 +197,10 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
             p.cursor += 1
             "n"
         } else if std.text.eq_ignore_ascii_case(peek(p), "__CLASS__") { p.cursor += 1; "self::class" }
+        else if std.text.eq_ignore_ascii_case(peek(p), "__FUNCTION__") || std.text.eq_ignore_ascii_case(peek(p), "__METHOD__") || std.text.eq_ignore_ascii_case(peek(p), "__TRAIT__") {
+            let token = std.text.ascii_upper_str(take_token(mut p)?)
+            "s${std.enc.hex_str(lexical_magic(p, token))}"
+        }
         else if (p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "::") ||
             (peek(p) == "\\" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "::") {
             let owner = class_reference(mut p)?

@@ -1434,6 +1434,13 @@ if __name__ == '__main__':
         foreach(['Tag','stdClass','Override','Deprecated','SensitiveParameter'] as $name){
             $a=(new ReflectionClass($name))->getAttributes()[0];
             var_dump($a->name,$a->getTarget(),$a->getArguments(),$a->newInstance());}''')
+    compare_source('only the namespace folds case and warnings retain the declaration spelling', br'''<?php
+        namespace MixedCase { #[\Deprecated('old')] const Key = 42; }
+        namespace { var_dump(\mixedcase\Key,constant('MIXEDCASE\Key'),defined('mixedcase\key'));
+            var_dump(define('MixedCASE\Key',1),define('mixedcase\key',2),\MixedCase\key); }''')
+    compare_source('trait defaults remember their lexical scope after composition', br'''<?php
+        namespace Demo; trait T {function f($x=__METHOD__,$y=__FUNCTION__,$z=__TRAIT__){var_dump($x,$y,$z);}}
+        class C{use T;} (new C)->f();''')
     compare_source('constant reflectors preserve lookup spelling and read deprecated values quietly', br'''<?php
         namespace MixedCase { #[\Deprecated] const Key = [42]; }
         namespace { $r=new ReflectionConstant('\\mixedcase\\Key');
