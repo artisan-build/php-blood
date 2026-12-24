@@ -10,6 +10,7 @@ from harness import FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 COMPANIONS = {
+    ROOT / 'anon/bug77652.inc': 'a84ed18381cd4e7537c8038749935409be3bacc2ca7cfcf8a17867f0bccd009d',
     ROOT / 'constexpr/constant_expressions_exceptions.inc': 'b4471d4f130a2ec400090bfc916ae22d9ca313cef9ec99edbc493eca683b790e',
     **{ROOT / f'constants/fixtures/folder{i}/fixture.inc':
        '8830451c346ca602674576fa03caa96789ec35c750d07ff190b743e69fcdb2f4' for i in range(1, 5)},
@@ -181,9 +182,17 @@ def controls():
     for name, code, expected in [('setup.inc', b'<?php echo "once"; $v=__LINE__;', (0, b'once12')),
                                  ('../setup.inc', b'<?php echo 1;', (2, b'')),
                                  ('other.inc', b'<?php echo 1;', (2, b'')),
-                                 ('setup.inc', b'<?php return 4;', (2, b''))]:
+                                 ('setup.inc', b'<?php $v=3; return 4; echo "late";', (0, b'32'))]:
         if run(['./php_blood', '--php', '--source-unit', name, code], source)[:2] != expected:
             raise SystemExit(f'Incorrect source unit handling for {name}, {code!r}')
+    source = (b'<?php $v=7; try { $r=require "step.inc"; var_dump($r,$v,include_once "step.inc"); } '
+              b'finally { echo "outer"; }')
+    for unit, expected in [(b'', b'int(1)\nint(7)'), (b'return;', b'NULL\nint(7)'),
+                           (b'try { return $v; } finally { ++$v; }', b'int(7)\nint(8)'),
+                           (b'try { return 4; } finally { return 5; }', b'int(5)\nint(7)')]:
+        result = run(['./php_blood', '--php', '--source-unit', 'step.inc', b'<?php '+unit], source)
+        if result != (0, expected+b'\nbool(true)\nouter', b''):
+            raise SystemExit(f'Incorrect include return for {unit!r}: {result}')
     for name in ['', '/x', 'x/', 'x//y', 'x/./y', 'x/../y', 'x\\y', 'setup.inc']:
         args = ['./php_blood', '--php', '--source-unit', 'setup.inc', '<?php echo 1;', '--source-unit', name, '<?php echo 2;']
         if run(args, b'<?php require "setup.inc";')[:2] != (2, b''):
