@@ -9,6 +9,8 @@ from formatted_tests import check_output
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
 ZEND_CASES = '''
+enum/backed-int-const-expr enum/case-attributes enum/enum-attributes enum/weak-map
+enum/no-write-properties-through-foreach-reference enum/namespaces enum/reflectionclass enum/name-property enum/final
 enum/no-new-through-reflection enum/json_encode asymmetric_visibility/readonly
 ctor_promotion/bug79897 ctor_promotion/ctor_promotion_attributes
 attributes/004_name_resolution attributes/006_filter attributes/017_closure_scope
@@ -675,6 +677,11 @@ if __name__ == '__main__':
         var_dump(new A);
         function f($n=6/0 + MISSING){return $n;}
         var_dump(f(9));try{f();}catch(Throwable $e){echo $e->getMessage();}''')
+    compare_source('bitwise defaults use expression precedence and static locals can still read variables', b'''<?php
+        enum Mask: int { case A = 1 << 2 + 1; case B = 8 | 4 ^ 3 & 1; }
+        class Flags { const HIGH = 1 << 63; public $mask = 32 >> 2 >> 1; }
+        function flags($x, $n = 2 | 8 >> 1) { static $s = 1 << $x; return [$s, $n]; }
+        var_dump(Mask::A->value, Mask::B->value, Flags::HIGH, new Flags, flags(2), flags(5));''')
     compare_source('location constants in defaults keep their declaration line', b'''<?php
         namespace Example;
         function where($source=[__DiR__, __FiLe__, __LiNe__, __NameSpace__]) {var_dump($source);}

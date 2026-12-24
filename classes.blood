@@ -201,8 +201,11 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         emit(mut p, line, ["deprecated_trait", attributes.deprecated.clone(), attributes.since.clone()])
     }
     if kind == "enum" {
-        let backing = if accept(mut p, ":") { identifier(mut p)? } else { "" }
-        emit(mut p, line, ["enum_type", owner.clone(), move backing])
+        emit(mut p, line, ["enum_type", owner.clone(), ""])
+        if accept(mut p, ":") {
+            let backing = type_hint(mut p, start, line)?
+            p.code[start+1].words[2] = move backing
+        }
     }
     let delayed = delayed_validation(records, 0)
     let marker_error = validate_markers(records, 0, 1, false)
@@ -236,7 +239,8 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         if accept(mut p, "use") { trait_use(mut p, owner, kind == "interface")?; continue }
         let member_line = row(p)
         let attrs = declaration_attributes(mut p)?
-        if kind == "enum" && accept(mut p, "case") {
+        if accept(mut p, "case") {
+            if kind != "enum" { emit(mut p, member_line, ["declaration_error", "Case can only be used in enums"]) }
             let error = validate_markers(attrs.records, 0, 16, false)
             if !error.is_empty() { let at = row(p); emit(mut p, at, ["declaration_error", move error]) }
             let key = identifier(mut p)?
