@@ -693,7 +693,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             offset += 2
         }
         let result = output(inline_errors)
-        let switches: Vec<str> = ["--fatal-backtraces", "--ignore-repeated-errors", "--ignore-repeated-source"]
+        let switches: Vec<str> = ["--fatal-backtraces", "--ignore-repeated-errors", "--ignore-repeated-source", "--short-open-tag"]
         for flag in switches {
             if args.len() <= offset || args[offset] != flag { continue }
             if args.len() <= offset+1 { return 2 }
@@ -703,9 +703,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             }
             if flag == "--fatal-backtraces" { h.fatal_setting = move setting }
             else if flag == "--ignore-repeated-errors" { result.ignore_repeated_errors = move setting }
-            else { result.ignore_repeated_source = move setting }
+            else if flag == "--ignore-repeated-source" { result.ignore_repeated_source = move setting }
+            else { h.short_tag_setting = move setting }
             offset += 2
         }
+        let short_tags = ini_enabled(h.short_tag_setting.current)
         let unit: Option<SourceUnit> = .None
         if args.len() > offset && args[offset] == "--source-unit" {
             if args.len() <= offset+2 { return 2 }
@@ -714,7 +716,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             for b in std.bytes.of_str(name) {
                 if !identifier_byte(b) && b != '.' && b != '-' { return 2 }
             }
-            unit = .Some(SourceUnit { name: name.clone(), source: args[offset+2].clone() })
+            unit = .Some(SourceUnit { name: name.clone(), source: args[offset+2].clone(), short_tags })
             offset += 3
         }
         // Source identity only. Kin never opens the supplied path.
@@ -731,7 +733,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             if end > 1 { end -= 1 }
             "s${std.enc.hex_str(path[..end])}"
         } else if text.contains("__") { provide { Directory } { directory_literal() } } else { "" }
-        let code = compile_in(text, move directory, h.filename, unit) catch {
+        let code = compile_in(text, move directory, h.filename, unit, short_tags) catch {
             std.Malformed { at } => {
                 std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line $at\n")?
                 return 2

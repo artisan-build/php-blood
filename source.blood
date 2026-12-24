@@ -37,7 +37,7 @@ priv fn halt_directive(tokens: Vec<Token>) -> bool {
     n == 3 || tokens[n-4].text == ";" || tokens[n-4].text == "}" || tokens[n-4].text == "{" || tokens[n-4].text.starts_with("?>")
 }
 
-priv fn lex(source: str, mut cursor: StringEnd, nesting: u64, mut errors: Vec<Instruction>, mut prelude: Vec<Instruction>) -> Vec<Token> fails { std.Malformed } {
+priv fn lex(source: str, mut cursor: StringEnd, nesting: u64, short_tags: bool, mut errors: Vec<Instruction>, mut prelude: Vec<Instruction>) -> Vec<Token> fails { std.Malformed } {
     let tokens: Vec<Token> = []
     let pairs: Vec<str> = ["=>", "->", "::", "++", "--", "<=", ">=", "==", "!=", "<>", "&&", "||", "|>", "+=", "-=", ".=", "??", "<<", ">>", "&=", "|=", "^=", "%=", "*=", "/=", "**"]
     let line = cursor.line
@@ -55,7 +55,7 @@ priv fn lex(source: str, mut cursor: StringEnd, nesting: u64, mut errors: Vec<In
         if html {
             let at = line
             while i < source.len() {
-                if source.byte(i) == '<' && source[i..].starts_with("<?") { break }
+                if source.byte(i) == '<' && source[i..].starts_with("<?") && (short_tags || source[i..].starts_with("<?=") || php_tag(source, i)) { break }
                 if source.byte(i) == '\n' || (source.byte(i) == '\r' && (i+1 == source.len() || source.byte(i+1) != '\n')) { line += 1 }
                 i += 1
             }
@@ -947,7 +947,7 @@ priv fn declare_statement(mut p: Parser, header: u64, encoding_allowed: bool) fa
     tick_point(mut p, line)
 }
 
-priv struct SourceUnit { name: str, source: str }
+priv struct SourceUnit { name: str, source: str, short_tags: bool }
 
 // Top-level includes share globals but start their own line numbering.
 // Match only the supplied basename. Never resolve a path on the host.
@@ -965,7 +965,7 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, skip: bool, move directive
     let cursor = StringEnd { pos: 0, line: 1 }
     let errors: Vec<Instruction> = []
     let prelude: Vec<Instruction> = []
-    let body = lex(unit.source, mut cursor, 0, mut errors, mut prelude)?
+    let body = lex(unit.source, mut cursor, 0, unit.short_tags, mut errors, mut prelude)?
     if !errors.is_empty() || !prelude.is_empty() { fail std.Malformed { at: line } }
     for token in body {
         if std.text.eq_ignore_ascii_case(token.text, "goto") { fail std.Malformed { at: token.line } }
@@ -1009,23 +1009,23 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, skip: bool, move directive
     tick_point(mut p, line)
 }
 
-priv fn compile_in(source: str, move directory: str, filename: str, unit: Option<SourceUnit>) -> Vec<Instruction> fails { std.Malformed } {
-    let code = compile_program(source, directory.clone(), filename, unit, [])?
+priv fn compile_in(source: str, move directory: str, filename: str, unit: Option<SourceUnit>, short_tags: bool) -> Vec<Instruction> fails { std.Malformed } {
+    let code = compile_program(source, directory.clone(), filename, unit, short_tags, [])?
     for i in 0..code.len() {
         if code[i].words[0] != "use" { continue }
         let src = class_at(code, code[i].words[2])
         if src > i && src < code.len() && code[src].words[3] == "trait" && code[src-1].words[0] == "early_class" {
-            return compile_program(source, move directory, filename, unit, move code)?
+            return compile_program(source, move directory, filename, unit, short_tags, move code)?
         }
     }
     move code
 }
 
-priv fn compile_program(source: str, move directory: str, filename: str, unit: Option<SourceUnit>, move forward: Vec<Instruction>) -> Vec<Instruction> fails { std.Malformed } {
+priv fn compile_program(source: str, move directory: str, filename: str, unit: Option<SourceUnit>, short_tags: bool, move forward: Vec<Instruction>) -> Vec<Instruction> fails { std.Malformed } {
     let errors: Vec<Instruction> = []
     let prelude: Vec<Instruction> = []
     let cursor = StringEnd { pos: 0, line: 1 }
-    let tokens = lex(source, mut cursor, 0, mut errors, mut prelude)?
+    let tokens = lex(source, mut cursor, 0, short_tags, mut errors, mut prelude)?
     if !errors.is_empty() { return errors }
     // The once guard assumes that top-level includes run in source order.
     if unit is .Some(_) {

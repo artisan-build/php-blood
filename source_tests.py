@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+grammar/bug55445
 namespaces/ns_022 namespaces/ns_027 namespaces/ns_028 namespaces/ns_065 namespaces/ns_066
 class_alias/bug76451 class_alias/bug76451_2
 list/list_keyed_evaluation_order list/list_keyed_evaluation_order_nested
@@ -1043,10 +1044,12 @@ if __name__ == '__main__':
         print('PASS', case)
     total = sum(1 for _ in root.rglob('*.phpt'))
     print(f'{len(set(ZEND_CASES + PHPT_EXPECT))} selected Zend tests passed out of {total} files in Zend/tests')
-    language = '''001 002 003 004 005 006 007 008 009 010 011 012 017 020 021 022 026 027
+    language = '''001 002 003 004 005 006 007 008 009 010 011 012 015 016 017 020 021 022 026 027
                    030 032 033 035 036 037 040 041 042 043 044 comments comments2
+                   short_tags.001 short_tags.002 short_tags.004 string_decimals_001
                    array_shortcut_001 array_shortcut_002 array_shortcut_003 array_shortcut_005
                    bison1 bug18872 bug19943 bug21094 bug21600 bug21669 bug21820 bug21849 bug22510'''.split()
+    language.extend(f'returnByReference.{i:03}' for i in range(1, 10))
     basic = '''001 006 007 008 009 010 array_key_exists_null_deprecation array_null_offset_deprecation
                ini_parse_quantity_basic ini_parse_quantity_warnings header_register_callback header_register_callback_after_output'''.split()
     core = ['lang/' + case for case in language] + ['basic/' + case for case in basic]
