@@ -10,6 +10,7 @@ from harness import FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 COMPANIONS = {
+    ROOT.parents[1] / 'ext/standard/tests/url/urls.inc': '07df82a201429af848c05735e9346a1a7cf1e58377d4f1fec57c52c80e6fb1ee',
     ROOT.parents[1] / 'tests/lang/015.inc': '55ea543e0f584c719727fab676797601fa1ca5a8ec791ccd19b4710f3fbe116d',
     ROOT.parents[1] / 'tests/lang/016.inc': 'a2b3040a39092dedb2fa3d9325718a2ced4f0c491b244a3551eebd64d5f8d002',
     ROOT.parents[1] / 'tests/lang/inc.inc': '6f3df4b440a8cbe108df6d5ca79283f23d7a1fb44440da153566ee3fbe1a4787',
@@ -61,7 +62,7 @@ def check_fixture(path, parts):
                       f"require '{helper.name}';", f'require "{helper.name}";', f'include "{helper.name}";',
                       f'include("{helper.name}");', f"include __DIR__ . '/{helper.name}';",
                       f"require __DIR__ . '/{helper.name}';", f'require __DIR__ . "/{helper.name}";',
-                      f'include(__DIR__."/{helper.name}");')
+                      f'include(__DIR__."/{helper.name}");', f"include_once(__DIR__ . '/{helper.name}');")
         if path.parent == helper.parent and any(d.encode() in source for d in directives):
             data = helper.read_bytes()
             if unit or sha256(data).hexdigest() != digest:
