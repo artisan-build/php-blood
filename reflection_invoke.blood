@@ -3,13 +3,13 @@ namespace php_blood
 priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label: str, args: Vec<Value>, mut out: Output) -> Binding {
     let owner = binary_text(detail(h, id, 1))
     let name = binary_text(detail(h, id, 0))
-    let snapshot = h.tables[id].invoke_snapshot
-    let target = if snapshot || name.starts_with("$$") { h.tables[id].reflected_scope } else { implementation(code, owner, name) }
+    let invoke = owner == "Closure" && name == "__invoke"
+    let target = if invoke || name.starts_with("$$") { h.tables[id].reflected_scope } else { implementation(code, owner, name) }
     let b = binding(target)
     if reflector_constructor(owner, name) { out.unsupported = true; return b }
     let closure = label == "getClosure"
     let generated = target == code.len() && class_kind(code, owner) == "enum" && enum_methods(code, owner).contains(name)
-    if !generated && (target >= code.len() || code[target].words[0] == "abstract_hook") {
+    if !generated && !invoke && (target >= code.len() || code[target].words[0] == "abstract_hook") {
         if closure { out.unsupported = true }
         else { out.fatal = "ReflectionException: Trying to invoke abstract method $owner::$name()" }
         return b
@@ -37,7 +37,7 @@ priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label
     }
     b.scope = owner.clone()
     if generated { return enum_binding(code, owner, name) }
-    if !snapshot && code[target].words[0] == "static_method" {
+    if !invoke && code[target].words[0] == "static_method" {
         // invoke retains the lookup class; getClosure binds the declaration.
         b.called = if closure { owner.clone() } else { code[h.tables[id].reflected_scope].words[1].clone() }
         b.unbound = true
@@ -46,7 +46,7 @@ priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label
             out.fatal = "ReflectionException: Given object is not an instance of the class this method was declared in"
             return b
         }
-        if snapshot { return resolve_callable(h, code, obj, mut out) }
+        if invoke { return resolve_callable(h, code, obj, mut out) }
         b.called = h.tables[receiver].lineage[0].clone()
         b.receiver = obj.clone()
     } else if closure {
@@ -89,6 +89,7 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let .Object(id) = h.cells[receiver].value else { assert false; return pc }
     let kind = h.tables[id].lineage[0].clone()
     let method = kind == "ReflectionMethod" || kind == "ReflectionProperty"
+    let invoke = kind == "ReflectionMethod" && binary_text(detail(h, id, 1)) == "Closure" && binary_text(detail(h, id, 0)) == "__invoke"
     let attribute = kind == "ReflectionAttribute"
     let constructing = kind == "ReflectionClass" || kind == "ReflectionObject"
     let packed = attribute || std.text.eq_ignore_ascii_case(w[1], "invokeArgs") || std.text.eq_ignore_ascii_case(w[1], "newInstanceArgs")
@@ -241,7 +242,7 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         }
     } else if method {
         b = reflected_method_binding(h, code, id, label, args, mut out)
-        if !b.builtin.is_empty() && !h.tables[id].invoke_snapshot {
+        if !b.builtin.is_empty() && !invoke {
             let name = b.builtin[b.scope.len()+2..].clone()
             let values: Vec<Value> = []
             if packed && args[1] is .Array(src) {
@@ -259,7 +260,7 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
                 return pc+1
             }
         }
-        if h.tables[id].invoke_snapshot && out.fatal.is_empty() { source = args[0].clone() }
+        if invoke && out.fatal.is_empty() { source = args[0].clone() }
     }
     else if packed && args.len() != 1 {
         out.fatal = "ArgumentCountError: ReflectionFunction::invokeArgs() expects exactly 1 argument, ${args.len()} given"
@@ -279,8 +280,14 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     if out.fatal.is_empty() && (b.target >= code.len() || b.magic is .Some(_)) { out.unsupported = true; return pc }
     // Closure::__invoke binds names and references against the inspected
     // signature, but executes the closure supplied at invocation time.
-    let snapshot = h.tables[id].invoke_snapshot
-    let signature = if snapshot { h.tables[id].reflected_scope } else { b.target }
+    let signature = if invoke { h.tables[id].reflected_scope } else { b.target }
+    let params: Vec<str> = []
+    if out.fatal.is_empty() {
+        params = if signature < code.len() { code[signature].words.clone() }
+            else if h.tables[id].invoke_snapshot { native_signature(h.tables[id].attribute_scope) }
+            else { internal_signature("Closure", "__invoke") }
+        if invoke { params[1] = "Closure::__invoke" }
+    }
     if (spread || (packed && (input != 0 || !args.is_empty()))) && out.fatal.is_empty() {
         let values = if spread { h.cells[h.vars[variable(w[end][3..])]].value.clone() }
             else if input != 0 { h.cells[input].value.clone() } else { args[args.len()-1].clone() }
@@ -289,11 +296,9 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         // result temporary until the callee returns, including variadic extras.
         let dst = allocate(mut h)
         write_slot(mut h, w[2], .Array(dst), mut out)
-        let params = code[signature].words.clone()
-        if snapshot { params[1] = "Closure::__invoke" }
         let fixed = if spread { end-argument_offset(call.words) } else { 0 }
         spread_entries(mut h, src, dst, params, fixed, true, false, false, "", mut out)
-        if snapshot && !variadic(params) { order_arguments(mut h.tables[dst], params, fixed) }
+        if invoke && !variadic(params) { order_arguments(mut h.tables[dst], params, fixed) }
         let last = call.words.len()-1
         call.words[last] = "...${w[2]}"
     }
@@ -313,8 +318,7 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let header = code[b.target].words
     if !packed {
         for i in 0..end-argument_offset(call.words) {
-            let params = code[signature].words
-            if reference_parameter(params, i) { warn_reference_argument(params, if snapshot { "Closure::__invoke" } else { params[1].clone() }, i, mut out) }
+            if reference_parameter(params, i) { warn_reference_argument(params, params[1], i, mut out) }
         }
     }
     let depth = h.frames.len()

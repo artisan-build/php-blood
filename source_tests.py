@@ -1419,8 +1419,16 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
                  'isInternal_basic', 'isUserDefined_basic']:
         compare_source('ReflectionObject '+case, *fixture_parts(reflection / ('ReflectionObject_'+case+'.phpt')))
     compare_source('ReflectionProperty double construct', *fixture_parts(reflection / 'ReflectionProperty_double_construct.phpt'))
-    for case in ['bug70674', 'closures_002', 'closures_003', 'closures_004', 'parameters_001', 'ReflectionReference', 'ReflectionReference_bug78263']:
+    for case in ['bug70674', 'closures_001', 'closures_002', 'closures_003', 'closures_004', 'closures_005',
+                 'default_value_internal_userland_arginfo', 'parameters_001', 'ReflectionReference', 'ReflectionReference_bug78263']:
         compare_source('reflection '+case, *fixture_parts(reflection / (case+'.phpt')))
+    compare_source('invoke binds the inspected names but runs the supplied closure with its captures', b'''<?php
+        $x=5; $f=fn($a)=>$x+$a;
+        $class=(new ReflectionClass($f))->getMethod('__invoke');
+        $object=(new ReflectionObject($f))->getMethod('__invoke');
+        $native=(new ReflectionObject(strlen(...)))->getMethod('__invoke');
+        var_dump($class->invoke($f,1),$object->invokeArgs($f,['a'=>2]),$native->invokeArgs($f,['string'=>3]));
+        try{$class->invokeArgs($f,['a'=>4]);}catch(Error $e){echo $e->getMessage();}''')
     compare_source('parameter descriptions preserve unresolved names and array keys', b'''<?php
         function show(iterable $x, $a=UNKNOWN, $b=[1, 'k'=>[null, 3.0]], &...$more) {}
         foreach ((new ReflectionFunction('show'))->getParameters() as $p) {

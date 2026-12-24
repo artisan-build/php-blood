@@ -9,7 +9,28 @@ priv fn reflector_constructor(owner: str, name: str) -> bool {
     std.text.eq_ignore_ascii_case(name, "__construct") && (reflector_kind(owner) || owner == "ReflectionReference")
 }
 
+priv fn closure_method_flags(name: str) -> i64 {
+    match name { "__construct" => 4, "bind" | "fromCallable" | "getCurrent" => 17, _ => 1 }
+}
+
+priv fn closure_methods() -> Vec<str> {
+    ["__construct", "bind", "bindTo", "call", "fromCallable", "getCurrent", "__invoke"]
+}
+
 priv fn internal_signature(owner: str, name: str) -> Vec<str> {
+    if owner == "Closure" {
+        let label = "Closure::$name"
+        return match name {
+            "__construct" => ["internal_method", label, "private", ""],
+            "bind" => ["internal_method", label, "public", "?Closure", "$$closure", "", "Closure", "$$newThis", "", "?object", "$$newScope", "s737461746963", "object|string|null"],
+            "bindTo" => ["internal_method", label, "public", "?Closure", "$$newThis", "", "?object", "$$newScope", "s737461746963", "object|string|null"],
+            "call" => ["internal_method", label, "public", "mixed", "$$newThis", "", "object", "$$args", "...", "mixed"],
+            "fromCallable" => ["internal_method", label, "public", "Closure", "$$callback", "", "callable"],
+            "getCurrent" => ["internal_method", label, "public", "Closure"],
+            "__invoke" => ["invoke", label, "public", ""],
+            _ => [],
+        }
+    }
     if date_reflector(owner) { return date_signature(owner, name) }
     if !reflector_constructor(owner, name) { return [] }
     let params: Vec<str> = match owner {
@@ -76,7 +97,7 @@ priv fn enum_return_type(name: str) -> str {
     match name { "cases" => "array", "from" => "static", _ => "?static" }
 }
 
-priv fn reflected_methods(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, mut args: Vec<Value>, mut out: Output) -> Value {
+priv fn reflected_methods(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, inspected: Value, mut args: Vec<Value>, mut out: Output) -> Value {
     let many = label == "getMethods"
     let ctor = label == "getConstructor"
     let selector = reflection_selector(mut h, label, many, mut args, mut out)
@@ -86,7 +107,7 @@ priv fn reflected_methods(mut h: Heap, code: Vec<Instruction>, owner: str, label
     if !many && reflector_constructor(owner, key) {
         return reflector(mut h, "ReflectionMethod", .Binary(std.bytes.of_str("__construct")), owner)
     }
-    let synthetic = if date_reflector(owner) { internal_methods(owner) } else { enum_methods(code, owner) }
+    let synthetic = if owner == "Closure" { closure_methods() } else if date_reflector(owner) { internal_methods(owner) } else { enum_methods(code, owner) }
     if class_at(code, owner) == code.len() && owner != "stdClass" && synthetic.is_empty() { out.unsupported = true; return .Null }
     let result = if many { allocate(mut h) } else { 0 }
     let seen: Vec<str> = []
@@ -109,10 +130,21 @@ priv fn reflected_methods(mut h: Heap, code: Vec<Instruction>, owner: str, label
     }
     for name in synthetic {
         if !many && !std.text.eq_ignore_ascii_case(name, key) { continue }
-        let flags: i64 = if date_reflector(owner) { date_method_flags(owner, name) } else if owner == "BackedEnum" || owner == "UnitEnum" { 81 } else { 17 }
+        let flags: i64 = if owner == "Closure" { closure_method_flags(name) } else if date_reflector(owner) { date_method_flags(owner, name) } else if owner == "BackedEnum" || owner == "UnitEnum" { 81 } else { 17 }
         if many && (mask & flags) == 0 { continue }
+        // ReflectionClass borrows a temporary empty Closure for __invoke.
+        // ReflectionObject already has a real one to inspect.
+        let temporary = if owner == "Closure" && name == "__invoke" && inspected == Value.Null { handle(mut h) } else { 0 }
         let value = reflector(mut h, "ReflectionMethod", .Binary(std.bytes.of_str(name)), enum_method_owner(owner, name))
-        if value is .Object(id) { h.tables[id].attribute_scope = owner.clone() }
+        if temporary != 0 { h.handles.push(temporary) }
+        if value is .Object(id) {
+            h.tables[id].attribute_scope = owner.clone()
+            h.tables[id].reflected_scope = code.len()
+            if owner == "Closure" && name == "__invoke" && inspected is .Object(_) {
+                let pair: Vec<Value> = [inspected.clone(), .Binary(std.bytes.of_str(name))]
+                construct_method(mut h, code, id, mut pair, mut out)
+            }
+        }
         if !many { return value }
         let c = create(mut h, move value)
         append_dense(mut h, result, c)
@@ -145,7 +177,11 @@ priv fn method_from_name(mut h: Heap, code: Vec<Instruction>, mut args: Vec<Valu
     let owner = reflected_name(h, code, pair[0])
     if owner.is_empty() { out.fatal = "ReflectionException: Class \"${pair[0]}\" does not exist"; return .Null }
     let key: Vec<Value> = [.Binary(std.bytes.of_str(raw[pair[0].len()+2..]))]
-    reflected_methods(mut h, code, owner, "getMethod", mut key, mut out)
+    if owner == "Closure" && std.text.eq_ignore_ascii_case(pair[1], "__invoke") {
+        out.fatal = "ReflectionException: Method $raw() does not exist"
+        return .Null
+    }
+    reflected_methods(mut h, code, owner, "getMethod", .Null, mut key, mut out)
 }
 
 priv fn construct_method(mut h: Heap, code: Vec<Instruction>, id: u64, mut args: Vec<Value>, mut out: Output) {
@@ -206,6 +242,7 @@ priv fn construct_method(mut h: Heap, code: Vec<Instruction>, id: u64, mut args:
         return
     }
     let synthetic: Vec<str> = if reflector_constructor(owner, key) { ["__construct"] }
+        else if owner == "Closure" { closure_methods() }
         else if date_reflector(owner) { internal_methods(owner) } else { enum_methods(code, owner) }
     for name in synthetic {
         if !std.text.eq_ignore_ascii_case(name, key) { continue }
@@ -250,21 +287,22 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
     let target = code.len()
     let prototype = code.len()
     let flags: i64 = 0
-    if cell == 0 && (date_reflector(owner) || reflector_constructor(owner, name)) {
+    if cell == 0 && (date_reflector(owner) || reflector_constructor(owner, name) || (owner == "Closure" && !h.tables[id].invoke_snapshot)) {
         let w = internal_signature(owner, name)
         if w.is_empty() { out.unsupported = true; return .Null }
-        flags = if w[2] == "private" { 4 } else if date_reflector(owner) { date_method_flags(owner, name) } else { 1 }
-        let tentative = tentative_date_return(name)
+        flags = if owner == "Closure" { closure_method_flags(name) } else if w[2] == "private" { 4 } else if date_reflector(owner) { date_method_flags(owner, name) } else { 1 }
+        let tentative = date_reflector(owner) && tentative_date_return(name)
         match method {
             "isinternal" => return .Bool(true),
             "isdeprecated" => return .Bool(!builtin_deprecation(w[1]).is_empty()),
-            "isuserdefined" | "getfilename" | "getstartline" | "getendline" | "isgenerator" | "isvariadic" | "returnsreference" => return .Bool(false),
+            "isvariadic" => return .Bool(variadic(w)),
+            "isuserdefined" | "getfilename" | "getstartline" | "getendline" | "isgenerator" | "returnsreference" => return .Bool(false),
             "getparameters" => return reflected_parameters(mut h, w, code.len(), 0, false),
             "getnumberofparameters" => return .Int(((w.len()-4)/3).to_i64()),
             "getnumberofrequiredparameters" => return .Int(required_parameters(w).to_i64()),
             "hasreturntype" | "hastentativereturntype" => return .Bool(!w[3].is_empty() && tentative == (method == "hastentativereturntype")),
             "getreturntype" | "gettentativereturntype" => return if tentative == (method == "gettentativereturntype") { type_reflector(mut h, code, owner, w[3]) } else { .Null },
-            "getextensionname" | "getextension" => return extension_result(mut h, method, if date_reflector(owner) { "date" } else { "Reflection" }),
+            "getextensionname" | "getextension" => return extension_result(mut h, method, if owner == "Closure" && name == "__invoke" { "" } else { class_extension(owner) }),
             "getstaticvariables" => return .Array(allocate(mut h)),
             "hasprototype" => return .Bool(date_prototype(owner, name)),
             "getprototype" => if date_prototype(owner, name) { return reflector(mut h, "ReflectionMethod", .Binary(std.bytes.of_str(name)), "DateTimeInterface") },

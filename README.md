@@ -337,7 +337,7 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-Kin checks 243 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
+Kin checks 247 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
 
 `getDocComment()` returns the original bytes or `false`. PHP recognizes `/** text */` but ignores `/**text */`. In `/** first */ public $a, $b, /** third */ $c;` only `$a` and `$c` have documentation. Kin keeps doc comments separate from attributes, including comments on closures inside an attribute argument.
 
@@ -375,7 +375,9 @@ PHP discards defaults before the last required parameter, even for [named calls]
 
 `new ReflectionMethod($f, '__invoke')` keeps the signature of a user closure without keeping `$f` alive. PHP reports an internal method. An optional parameter loses access to its default. `invokeArgs($g, ['x' => 3])` can use `$f`'s parameter name to run `$g`'s body. Kin handles fixed names here; variadic forwarding between different signatures is incomplete.
 
-Native closures can keep their defaults. Reflecting `iterator_to_array(...)` through `__invoke` still exposes `true` for `$preserve_keys`. Kin supports selected [native signatures](reflection_functions.blood). The two iterator consumers accept arrays through a closure. Traversable objects still require a direct call or a direct pipe stage.
+`(new ReflectionClass($f))->getMethod('__invoke')` describes an empty signature, even if `$f` requires arguments. Substitute `ReflectionObject` and PHP reports the actual parameters. The class lookup creates a temporary closure, visible as a gap in the [reflection object's ID](https://github.com/php/php-src/blob/php-8.5.7/ext/reflection/tests/bug52057.phpt).
+
+Native closures can keep their defaults. Reflecting `iterator_to_array(...)` through `__invoke` still exposes `true` for `$preserve_keys`. Kin uses the [native signatures](function_inventory.blood) for these snapshots. The two iterator consumers accept arrays through a closure. Traversable objects still require a direct call or a direct pipe stage.
 
 `getDefaultValueConstantName()` reports the name before lookup. In namespace `Demo`, the default `PHP_INT_MAX` reports `Demo\PHP_INT_MAX` even if PHP uses the global value. Asking for the name of a missing constant also succeeds.
 
