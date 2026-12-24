@@ -5,6 +5,7 @@ namespace php_blood
 priv struct Token { text: str, line: u64 }
 priv struct Instruction { words: Vec<str>, line: u64, target: u64 }
 priv struct Parser {
+    unit: Option<SourceUnit>, included_bytes: u64,
     ticks: u64,
     probe_end: u64,
     scope: NameScope,
@@ -607,6 +608,18 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         return
     }
     if parse_label(mut p) { return }
+    if p.context == p.filename && p.unit is .Some(_) {
+        let token = peek(p).to_owned()
+        let op = std.text.ascii_lower_str(token)
+        if op == "include" || op == "require" || op == "include_once" || op == "require_once" {
+            let .Some(file) = std.mem.take(mut p.unit) else { fail std.Malformed { at: line } }
+            p.included_bytes += file.source.len()
+            if p.included_bytes > 1048576 { fail std.Malformed { at: line } }
+            include_unit(mut p, file, move op)?
+            p.unit = .Some(move file)
+            return
+        }
+    }
     if peek(p) == "declare" {
         declare_statement(mut p, std.u64.MAX, false)?
         return
@@ -951,7 +964,7 @@ priv struct SourceUnit { name: str, source: str, short_tags: bool }
 
 // Top-level includes share globals but start their own line numbering.
 // Match only the supplied basename. Never resolve a path on the host.
-priv fn include_unit(mut p: Parser, unit: SourceUnit, skip: bool, move directive: str) fails { std.Malformed } {
+priv fn include_unit(mut p: Parser, unit: SourceUnit, move directive: str) fails { std.Malformed } {
     let line = row(p)
     p.cursor += 1
     let wrapped = accept(mut p, "(")
@@ -961,7 +974,6 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, skip: bool, move directive
     if !accept(mut p, "'$prefix${unit.name}'") { expect(mut p, "\"$prefix${unit.name}\"")? }
     if wrapped { expect(mut p, ")")? }
     expect(mut p, ";")?
-    if skip { return }
     let cursor = StringEnd { pos: 0, line: 1 }
     let errors: Vec<Instruction> = []
     let prelude: Vec<Instruction> = []
@@ -985,7 +997,9 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, skip: bool, move directive
     p.cursor = 0
     emit(mut p, line, ["include_unit", file.clone(), "weak", move directive])
     let first = p.code.len()
-    top_level(mut p, .None)?
+    let loops = std.mem.take(mut p.loops)
+    top_level(mut p)?
+    p.loops = move loops
     patch_here(mut p, first-1)
     let end: u64 = first
     for i in first..p.code.len() {
@@ -1027,15 +1041,14 @@ priv fn compile_program(source: str, move directory: str, filename: str, unit: O
     let cursor = StringEnd { pos: 0, line: 1 }
     let tokens = lex(source, mut cursor, 0, short_tags, mut errors, mut prelude)?
     if !errors.is_empty() { return errors }
-    // The once guard assumes that top-level includes run in source order.
     if unit is .Some(_) {
         for token in tokens {
             if std.text.eq_ignore_ascii_case(token.text, "goto") { fail std.Malformed { at: token.line } }
         }
     }
-    let p = Parser { ticks: 0, probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
+    let p = Parser { unit: unit.clone(), included_bytes: 0, ticks: 0, probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
     p.tokens = move tokens
-    top_level(mut p, unit) catch {
+    top_level(mut p) catch {
         std.Malformed { at } => {
             if p.filename == filename && delimiter_error(p) is .Some(error) { return [error.clone()] }
             fail std.Malformed { at }
@@ -1044,11 +1057,10 @@ priv fn compile_program(source: str, move directory: str, filename: str, unit: O
     finish_program(move p)?
 }
 
-priv fn top_level(mut p: Parser, unit: Option<SourceUnit>) fails { std.Malformed } {
+priv fn top_level(mut p: Parser) fails { std.Malformed } {
     let bracketed = false
     let inside = false
     let plain = false
-    let includes: u64 = 0
     let encoding_allowed = true
     while accept(mut p, ";") { encoding_allowed = false }
     // Reserve the file's mode before any declare block emits jump targets.
@@ -1070,19 +1082,6 @@ priv fn top_level(mut p: Parser, unit: Option<SourceUnit>) fails { std.Malformed
     while !peek(p).is_empty() {
         if accept(mut p, ";") { continue }
         if (!bracketed || inside) && parse_label(mut p) { continue }
-        if unit is .Some(file) && (!bracketed || inside) {
-            let token = peek(p).to_owned()
-            let op = std.text.ascii_lower_str(token)
-            if op == "include" || op == "require" || op == "include_once" || op == "require_once" {
-                let skip = includes != 0 && op.ends_with("_once")
-                if !skip {
-                    includes += 1
-                    if includes*file.source.len() > 1048576 { fail std.Malformed { at: row(p) } }
-                }
-                include_unit(mut p, file, skip, move op)?
-                continue
-            }
-        }
         if peek(p) == "declare" { declare_statement(mut p, std.u64.MAX, false)?; continue }
         if std.text.eq_ignore_ascii_case(peek(p), "namespace") {
             let at = row(p)

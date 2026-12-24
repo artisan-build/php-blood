@@ -12,6 +12,8 @@ ROOT = Path('.tools/php-8.5.7/Zend/tests')
 COMPANIONS = {
     ROOT.parents[1] / 'tests/lang/015.inc': '55ea543e0f584c719727fab676797601fa1ca5a8ec791ccd19b4710f3fbe116d',
     ROOT.parents[1] / 'tests/lang/016.inc': 'a2b3040a39092dedb2fa3d9325718a2ced4f0c491b244a3551eebd64d5f8d002',
+    ROOT.parents[1] / 'tests/lang/inc.inc': '6f3df4b440a8cbe108df6d5ca79283f23d7a1fb44440da153566ee3fbe1a4787',
+    ROOT.parents[1] / 'tests/lang/inc_throw.inc': 'a53bd2cc9bb57347f0d0d4966da13baf43b69bbc23cb6a7bdde725c4aa5b8781',
     ROOT / 'namespaces/ns_022.inc': '836295ae507426bf23e158f551b58992288d3a909b85692fd139bbd2428807b8',
     ROOT / 'namespaces/ns_027.inc': 'eb34d5df792f97b958f70a947c0a2f783b280bed0079eb9daaaad7dee2c7969f',
     ROOT / 'namespaces/ns_028.inc': '5212c0c2abf14e2c1666f1b6ae701fa9bb6a67ea7e9012a8b3f0564467c3674b',
@@ -54,7 +56,7 @@ def check_fixture(path, parts):
     for helper, digest in COMPANIONS.items():
         directives = (f"require_once '{helper.name}';", f'require_once "{helper.name}";',
                       f"require '{helper.name}';", f'require "{helper.name}";', f'include "{helper.name}";',
-                      f"include __DIR__ . '/{helper.name}';",
+                      f'include("{helper.name}");', f"include __DIR__ . '/{helper.name}';",
                       f"require __DIR__ . '/{helper.name}';", f'require __DIR__ . "/{helper.name}";',
                       f'include(__DIR__."/{helper.name}");')
         if path.parent == helper.parent and any(d.encode() in source for d in directives):
@@ -153,6 +155,13 @@ def controls():
                                  ('setup.inc', b'<?php return 4;', (2, b''))]:
         if run(['./php_blood', '--php', '--source-unit', name, code], source)[:2] != expected:
             raise SystemExit(f'Incorrect source unit handling for {name}, {code!r}')
+    source = (b'<?php if(false){include_once "step.inc";} '
+              b'try { require "step.inc"; } catch (Exception $e) { echo $e->getFile(); } '
+              b'finally { echo "!"; } include_once "step.inc"; echo $n;')
+    unit = b'<?php $n=7; throw new Exception();'
+    result = run(['./php_blood', '--php', '--source-unit', 'step.inc', unit, '--source-name', '/app/test.php'], source)
+    if result != (0, b'/app/step.inc!7', b''):
+        raise SystemExit(f'Incorrect once guard after a throwing include: {result}')
     source = (b'<?php $before=get_included_files(); $i=0; include("step.inc"); '
               b'require_once "step.inc"; require "step.inc"; '
               b'echo count($before), count(get_required_files()), __FILE__;')
