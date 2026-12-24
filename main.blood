@@ -251,14 +251,15 @@ priv fn read_value(h: Heap, path: str, mut out: Output) -> Value {
     read_dimensions(h, path.split("/"), "", mut fixed, mut out)
 }
 
-priv fn array_read_cell(h: Heap, container: Value, key: Value, quiet: bool, mut out: Output) -> u64 {
-    if key is .Array(_) || key is .Object(_) {
-        out.fatal = "TypeError: Cannot access offset of type ${given_type(h, key)} on array"
+priv fn array_read_cell(h: Heap, container: Value, move raw: Value, quiet: bool, mut out: Output) -> u64 {
+    let .Array(id) = container else {
+        let name = if container == Value.Undefined { "null" } else { given_type(h, container) }
+        if !quiet { diagnose(mut out, "Warning: Trying to access array offset on $name") }
         return 0
     }
-    let .Array(id) = container else {
-        let name = if container == Value.Undefined { "null" } else { type_name(container) }
-        if !quiet { diagnose(mut out, "Warning: Trying to access array offset on $name") }
+    let key = offset_key(move raw, mut out)
+    if key is .Array(_) || key is .Object(_) {
+        out.fatal = "TypeError: Cannot access offset of type ${given_type(h, key)} on array"
         return 0
     }
     let pos = position(h.tables[id], key)
@@ -304,8 +305,8 @@ priv fn read_dimensions(h: Heap, parts: Vec<str>, update: str, mut fixed: str, m
             }
             return .Binary(move result)
         }
-        let key = key_of(h, parts[i], mut out)
-        c = array_read_cell(h, h.cells[c].value, key, false, mut out)
+        let key = raw_key(h, parts[i], mut out)
+        c = array_read_cell(h, h.cells[c].value, move key, false, mut out)
         if !out.fatal.is_empty() { return .Null }
     }
     if c == 0 { .Null } else { h.cells[c].value.clone() }

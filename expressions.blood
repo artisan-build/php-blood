@@ -163,23 +163,40 @@ priv fn final_address(mut p: Parser, value: str, line: u64) -> Option<str> fails
     .None
 }
 
-priv fn new_target(mut p: Parser, action: str) -> str fails { std.Malformed } {
-    let line = row(p)
-    let value = primary(mut p)?
-    if final_address(mut p, value, line)? is .Some(path) { return path.clone() }
-    if action == "unset" {
-        emit(mut p, row(p), ["parse_error", "syntax error, unexpected token \")\", expecting \"->\" or \"?->\" or \"[\""])
-    } else if action == "isset" {
-        emit(mut p, line, ["declaration_error", "Cannot use isset() on the result of an expression (you can use \"null !== expression\" instead)"])
+priv fn test_expression(mut p: Parser, move value: str, line: u64, dst: str, empty: bool) fails { std.Malformed } {
+    let end = p.code.len()
+    let nullsafe = nullsafe_result(p.code, end, value)
+    if final_address(mut p, value, line)? is .Some(path) {
+        test_path(mut p, line, dst, empty, path.clone())?
+        if nullsafe {
+            // A null receiver skips both the computed keys and their probe.
+            let done = p.code.len()
+            emit(mut p, line, ["jump"])
+            for i in 0..end-1 {
+                if p.code[i].words[0] == "skip_null" && p.code[i].target == end && p.code[i].words[2] == value {
+                    patch_here(mut p, i)
+                }
+            }
+            emit(mut p, line, ["set", dst.clone(), if empty { "t" } else { "f" }])
+            patch_here(mut p, done)
+        }
+        return
     }
-    value
+    if end != 0 && p.code[end-1].words[0] == "check_var" && p.code[end-1].words[1] == value {
+        let _ = p.code.pop() catch { _ => fail std.Malformed { at: line } }
+    } else if !empty {
+        emit(mut p, line, ["write_error", "Cannot use isset() on the result of an expression (you can use \"null !== expression\" instead)"])
+        return
+    }
+    test_path(mut p, line, dst, empty, move value)?
 }
 
 priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { std.Malformed } {
     let action = if empty { "empty" } else { "isset" }
-    if peek(p) == "new" {
-        let path = new_target(mut p, action)?
-        test_path(mut p, line, dst, empty, move path)?
+    let next = if p.cursor+1 < p.tokens.len() { p.tokens[p.cursor+1].text.clone() } else { "" }
+    if !static_access(p) && (!is_variable(p) || next == "(" || precedence(next) != 0 || next == "??" || next == "?") {
+        let value = expression(mut p)?
+        test_expression(mut p, move value, line, dst, empty)?
         return
     }
     if static_access(p) {
@@ -212,12 +229,13 @@ priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { s
         }
         return
     }
+    if peek(p) == "$$this" && (next == "->" || next == "?->" || next == "[") { emit(mut p, line, ["check_this"]) }
     let path = path_of(mut p)?
     while peek(p) == "?->" || peek(p) == "->" {
         if p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "(" {
-            if !empty { fail std.Malformed { at: line } }
             path = members(mut p, move path)?
-            break
+            test_expression(mut p, move path, line, dst, empty)?
+            return
         }
         p.cursor += 1
         let field = identifier(mut p)?
@@ -507,7 +525,10 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
         loop {
             if missing_argument(mut p, start) { break }
             let at = row(p)
+            let outer = p.probe_end
+            p.probe_end = list_boundary(p)
             test_variable(mut p, at, dst, empty)?
+            p.probe_end = outer
             if empty && peek(p) == "," { let comma = p.cursor; missing_argument(mut p, comma); break }
             if empty || !accept(mut p, ",") || peek(p) == ")" { break }
             missing.push(p.code.len())

@@ -7,6 +7,16 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('a nullsafe probe skips the entire offset chain and its side effects', b'''<?php
+        class A { function values(){return [[0]];} }
+        foreach ([null,new A] as $a) {
+            $i=0;var_dump(isset($a?->values()[$i++][0]),empty($a?->values()[$i++][0]),$i);
+        }
+        var_dump(isset(error_get_last()['trace']),empty(1+2),isset(($missing)));''')
+    diagnostics('only an array normalizes the offset key', b'''<?php
+        foreach ([false,null,1,[]] as $v) {
+            var_dump($v[null]);try{var_dump($v[[]]);}catch(TypeError $e){echo $e->getMessage();}
+        }''')
     diagnostics('a fatal trace survives clearing the last error through a saved copy', b'''<?php
         error_reporting(0);
         register_shutdown_function(function(){
