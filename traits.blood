@@ -23,13 +23,6 @@ priv fn declared_traits(mut h: Heap, code: Vec<Instruction>, argc: u64, mut out:
     .Array(id)
 }
 
-priv fn check_trait_name(mut p: Parser, line: u64, name: str) {
-    let key = std.text.ascii_lower_str(name)
-    if key == "static" || key == "parent" || key == "self" {
-        emit(mut p, line, ["declaration_error", "Cannot use \"$name\" as trait name, as it is reserved"])
-    }
-}
-
 priv fn trait_use(mut p: Parser, owner: str, in_interface: bool) fails { std.Malformed } {
     let line = row(p)
     loop {
@@ -40,7 +33,7 @@ priv fn trait_use(mut p: Parser, owner: str, in_interface: bool) fails { std.Mal
             break
         }
         let name = class_reference(mut p)?
-        check_trait_name(mut p, line, name)
+        check_base_name(mut p, line, "trait")
         emit(mut p, line, ["use", owner.clone(), move name])
         if !accept(mut p, ",") { break }
     }
@@ -48,14 +41,14 @@ priv fn trait_use(mut p: Parser, owner: str, in_interface: bool) fails { std.Mal
     expect(mut p, "{")?
     while !accept(mut p, "}") {
         let first = identifier(mut p)?
+        if peek(p) == "::" { check_base_name(mut p, line, "trait") }
         let origin = if accept(mut p, "::") { resolve_name(p.scope, first, "class") } else { "" }
-        if !origin.is_empty() { check_trait_name(mut p, line, origin) }
         let name = if origin.is_empty() { first.clone() } else { identifier(mut p)? }
         if accept(mut p, "insteadof") {
             if origin.is_empty() { fail std.Malformed { at: line } }
             loop {
                 let other = class_reference(mut p)?
-                check_trait_name(mut p, line, other)
+                check_base_name(mut p, line, "trait")
                 emit(mut p, line, ["exclude", move other, name.clone(), origin.clone()])
                 if !accept(mut p, ",") { break }
             }

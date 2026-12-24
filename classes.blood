@@ -219,6 +219,17 @@ priv fn anonymous_name(p: Parser, line: u64, serial: u64) -> str fails { std.Mal
     "$base@anonymous${nul}${p.filename}:$line$$$suffix"
 }
 
+// Check the written name before namespace qualification hides a reserved word.
+priv fn check_base_name(mut p: Parser, line: u64, kind: str) {
+    let raw = p.tokens[p.cursor-1].text.clone()
+    let name = if std.text.ascii_lower_str(raw).starts_with("namespace\\") { raw[10..].clone() } else { move raw }
+    let key = std.text.ascii_lower_str(name)
+    if key != "static" && key != "parent" && key != "self" { return }
+    if p.cursor >= 2 && p.tokens[p.cursor-2].text == "\\" {
+        emit(mut p, line, ["declaration_error", "'\\$name' is an invalid class name"])
+    } else { emit(mut p, line, ["declaration_error", "Cannot use \"$name\" as $kind name, as it is reserved"]) }
+}
+
 priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bool, attributes: CallAttributes) fails { std.Malformed } {
     let records = attributes.records
     let dynamic = false
@@ -228,6 +239,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
     let parent = if kind != "interface" && kind != "trait" && accept(mut p, "extends") { class_reference(mut p)? } else { "" }
     let start = p.code.len()
     emit(mut p, line, ["class", owner.clone(), move parent, kind.clone(), if readonly { "readonly" } else if dynamic { "dynamic" } else { "" }])
+    if !p.code[start].words[2].is_empty() { check_base_name(mut p, line, "class") }
     if kind == "trait" && !attributes.deprecated.is_empty() {
         emit(mut p, line, ["deprecated_trait", attributes.deprecated.clone(), attributes.since.clone()])
     }
@@ -260,6 +272,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
     if kind != "trait" && accept(mut p, if kind == "interface" { "extends" } else { "implements" }) {
         loop {
             let base = class_reference(mut p)?
+            check_base_name(mut p, line, "interface")
             emit(mut p, line, ["implements", owner.clone(), move base])
             if !accept(mut p, ",") { break }
         }
