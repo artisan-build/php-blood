@@ -307,6 +307,17 @@ if __name__ == '__main__':
         $a=[7=>3,2=>1,0=>2];$copy=$a;
         try{usort($a,function($x,$y){static $n=0;if(++$n==3)throw new Exception;return $x<=>$y;});}
         catch(Exception $e){var_dump($a,$copy);}''')
+    compare_source('SPL unlocks after both native and PHP comparator failures', b'''<?php
+        $x=new ArrayIterator([3,1,2]);
+        try{$x->uasort('strlen');}catch(Throwable $e){echo $e->getMessage();}
+        $x[1]=4;
+        try{$x->uksort(function($a,$b)use($x){$x[]=9;return 0;});}
+        catch(Error $e){echo $e->getMessage();}
+        $x[]=5;var_dump($x);''')
+    compare_source('ordinary methods named uasort still dispatch normally', b'''<?php
+        class Custom {function uasort($x){return $x+1;}}
+        class Child extends ArrayObject {function uasort(callable $callback): true {echo 'child';return true;}}
+        var_dump((new Custom)->uasort(2),(new Child)->uasort('strcmp'));''')
     diagnostics('false repeats the comparison with swapped keys', b'''<?php
         $a=[2=>'a',4=>'b',1=>'c'];
         uksort($a,function($x,$y){echo $x,$y;return $x>$y;});var_dump($a);''')

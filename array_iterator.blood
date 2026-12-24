@@ -217,6 +217,33 @@ priv fn spl_integer(mut h: Heap, arg: Value, label: str, index: u64, name: str, 
     n
 }
 
+// The ordinary invoke remains the fallback for overrides and unrelated
+// classes. Keep a separate input cell so inspecting the container from the
+// callback does not expose a spurious reference to its storage.
+priv fn spl_sort(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
+    let invoke = code[pc].target
+    let w = code[invoke].words
+    let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return invoke }
+    if !array_backed(h.tables[id]) || implementation(code, h.tables[id].lineage[0], w[1]) < code.len() { return invoke }
+    let native = h.tables[id].fields[0].owner.clone()
+    let method = code[pc+1].words[5]
+    if w.len() != 5 {
+        out.fatal = "ArgumentCountError: $native::$method() expects exactly 1 argument, ${w.len()-4} given"
+        builtin_error(mut h, code, invoke, "$native->$method", 4, mut out)
+        return invoke
+    }
+    let cell = backing_cell(h, id)
+    if !(h.cells[cell].value is .Array(_)) || w[4].starts_with("...") { out.unsupported = true; return invoke }
+    let callback = read_value(h, w[4], mut out)
+    let columns = allocate(mut h)
+    let input = create(mut h, h.cells[cell].value.clone())
+    append_dense(mut h, columns, input)
+    let arg = create(mut h, move callback)
+    append_dense(mut h, columns, arg)
+    write_slot(mut h, code[pc].words[1], .Array(columns), mut out)
+    pc+1
+}
+
 priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> bool {
     let w = code[pc].words
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
@@ -285,6 +312,7 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
         let arg = read_value(h, w[4], mut out)
         select_iterator(mut h, code, id, arg, "setIteratorClass", mut out)
     } else if !weak && (method == "__construct" || (method == "exchangearray" && aggregate)) {
+        if method == "exchangearray" && sorting_locked(h, id, mut out) { return true }
         let label = if method == "__construct" { "__construct" } else { "exchangeArray" }
         let count = w.len()-4
         let limit: u64 = if aggregate { 3 } else { 2 }
