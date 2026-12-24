@@ -379,7 +379,16 @@ priv fn variance_names(code: Vec<Instruction>, at: u64) -> Vec<str> {
     names
 }
 
-priv fn contract_error(code: Vec<Instruction>, parent: u64, child: u64, origin: str, from_trait: bool) -> str {
+priv fn resolved_contract(aliases: Vec<ClassAlias>, header: Vec<str>) -> Vec<str> {
+    let resolved = header.clone()
+    for i in 0..(header.len()-4)/3+1 {
+        let slot = 3+3*i
+        resolved[slot] = property_type(aliases, header[slot])
+    }
+    resolved
+}
+
+priv fn contract_error(code: Vec<Instruction>, parent: u64, child: u64, origin: str, from_trait: bool, aliases: Vec<ClassAlias>) -> str {
     let spec = code[parent].words
     let impl = code[child].words
     let was_static = spec[0] == "abstract_static" || spec[0] == "static_method"
@@ -399,6 +408,10 @@ priv fn contract_error(code: Vec<Instruction>, parent: u64, child: u64, origin: 
     let requires_ref = returns_reference(code, parent)
     let supplies_ref = returns_reference(code, child)
     if (requires_ref && !supplies_ref) || !compatible(code, impl, spec, from_trait) {
+        // Compare the runtime identities, but report the original spellings.
+        let actual_types = resolved_contract(aliases, impl)
+        let required_types = resolved_contract(aliases, spec)
+        if !aliases.is_empty() && (!requires_ref || supplies_ref) && compatible(code, actual_types, required_types, from_trait) { return "" }
         let owner = impl[1].split("::")[0].clone()
         let scope = if from_trait { owner.clone() } else { spec[1].split("::")[0].clone() }
         let actual = contract_signature(code, owner, impl)
@@ -406,7 +419,7 @@ priv fn contract_error(code: Vec<Instruction>, parent: u64, child: u64, origin: 
         if supplies_ref { actual = "& $actual" }
         if requires_ref { required = "& $required" }
         let missing: Vec<str> = []
-        signature_dependencies(code, spec, impl, from_trait, mut missing)
+        signature_dependencies(code, required_types, actual_types, from_trait, mut missing)
         if !missing.is_empty() { return "Could not check compatibility between $actual and $required, because class ${missing[0]} is not available" }
         return "Declaration of $actual must be compatible with $required"
     }
@@ -755,7 +768,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                 let sites = hook_sites(code, origin, parts[1][1..], true)
                 let k = if parts[2] == "get" { sites.read } else { sites.write }
                 if k == 0 || code[k].words[2].starts_with("final") { continue }
-                let error = contract_error(code, k, j, origin, false)
+                let error = contract_error(code, k, j, origin, false, h.aliases)
                 if !error.is_empty() {
                     out.line = code[j].line
                     out.fatal = "Fatal error: $error"
@@ -805,7 +818,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                         out.fatal = "Fatal error: Cannot override final method $origin::${impl[1].split("::")[1]}()"
                         return
                     }
-                    let error = contract_error(code, i, j, origin, false)
+                    let error = contract_error(code, i, j, origin, false, h.aliases)
                     if !error.is_empty() { out.line = code[j].line; out.fatal = "Fatal error: $error"; return }
                 }
                 if kind == "interface" && !overridden {
@@ -815,7 +828,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                     } else { i }
                     if prior == i { inherited_methods.push(i) }
                     else {
-                        let error = contract_error(code, i, prior, origin, false)
+                        let error = contract_error(code, i, prior, origin, false, h.aliases)
                         if !error.is_empty() { out.line = code[prior].line; out.fatal = "Fatal error: $error"; return }
                     }
                 }
@@ -919,7 +932,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                 missing.push(move key)
                 continue
             }
-            let error = contract_error(code, i, found, origin, from_trait)
+            let error = contract_error(code, i, found, origin, from_trait, h.aliases)
             if !error.is_empty() { out.line = code[found].line; out.fatal = "Fatal error: $error"; return }
         }
     }

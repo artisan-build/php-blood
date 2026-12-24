@@ -1107,7 +1107,7 @@ priv fn check_class_name(h: Heap, code: Vec<Instruction>, at: u64, conditional: 
     if prev < code.len() && (conditional || prev != at) {
         let kind = code[prev].words[3]
         let label = if kind == "final" || kind == "abstract" { "class" } else { kind.clone() }
-        out.fatal = "Fatal error: Cannot redeclare $label ${code[prev].words[1]} (previously declared in ${h.filename}:${code[prev].line})"
+        out.fatal = "Fatal error: Cannot redeclare $label ${code[prev].words[1]} (previously declared in ${source_file(h, code, prev)}:${code[prev].line})"
         return
     }
     let builtin = internal_type(name)
@@ -1199,6 +1199,41 @@ priv fn declare_class(mut h: Heap, mut code: Vec<Instruction>, guard: u64, mut o
     end
 }
 
+priv fn source_file(h: Heap, code: Vec<Instruction>, pc: u64) -> str {
+    if pc < h.unit_at.len() && h.unit_at[pc] != 0 { return code[h.unit_at[pc]-1].words[1].clone() }
+    h.filename.clone()
+}
+
+priv fn load_unit(mut h: Heap, mut code: Vec<Instruction>, pc: u64, mut out: Output) {
+    h.included_unit = code[pc].words[1].clone()
+    for i in 4..code[pc].words.len() {
+        let at = std.num.parse_u64(code[pc].words[i]) ?? code.len()
+        let name = code[at].words[1]
+        let prev = callback_at(h, code, name)
+        if prev < code.len() {
+            out.line = code[at].line
+            out.file = h.included_unit.clone()
+            out.fatal = "Fatal error: Cannot redeclare function $name() (previously declared in ${source_file(h, code, prev)}:${code[prev].line})"
+            return
+        }
+        h.functions.push(at)
+    }
+    // A conflicting class fails at the declaration, after earlier statements
+    // have run. A conflicting function above prevents the entire unit running.
+    let end = code[pc].target
+    for i in pc+1..end {
+        if code[i].words[0] != "early_class" { continue }
+        if !class_kind(code, unalias(h, code[i+1].words[1])).is_empty() {
+            code[i].words[0] = "conditional_class"
+            continue
+        }
+        reveal_declaration(mut code, i)
+        validate_class(mut h, code, i+1, mut out)
+        if !out.fatal.is_empty() || out.unsupported { out.file = h.included_unit.clone(); return }
+        register_scope(mut h, code[i+1])
+    }
+}
+
 priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> bool needs { LibMath, Entropy, WallClock } {
     // PHP emits compile-time diagnostics even in branches that never run.
     let guards: Vec<u64> = []
@@ -1217,7 +1252,7 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
             while h.unit_at.len() < code.len() { h.unit_at.push(0) }
             for i in index+1..ins.target { h.unit_at[i] = index+1 }
         }
-        if ins.words[0] == "conditional_class" { guards.push(index) }
+        if ins.words[0] == "conditional_class" || (ins.words[0] == "early_class" && index < h.unit_at.len() && h.unit_at[index] != 0) { guards.push(index) }
         if ins.words[0] == "compile_warning" && !omitted_operand(code, index) { out.line = ins.line; diagnose(mut out, ins.words[1].clone()) }
         if ins.words[0] == "parse_error" {
             out.parser_error = true
@@ -1360,7 +1395,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let value = read_global_constant(mut h, code, ins.words[2].split("|"), mut out)
             if out.fatal.is_empty() { write_slot(mut h, ins.words[1], move value, mut out) }
         }
-        else if op == "include_unit" { h.included_unit = ins.words[1].clone() }
+        else if op == "include_unit" { load_unit(mut h, mut code, pc, mut out) }
         else if op == "declare_const" {
             let value = read_value(h, ins.words[3], mut out)
             if out.fatal.is_empty() {
@@ -1375,9 +1410,10 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         else if op == "function" || op == "lambda" { next = ins.target }
         else if op == "conditional" {
             let prev = callback_at(h, code, ins.words[1])
-            if prev < code.len() {
-                out.fatal = "Fatal error: Cannot redeclare function ${ins.words[1]}() (previously declared in ${h.filename}:${code[prev].line})"
-            } else { h.functions.push(pc) }
+            if prev == code.len() { h.functions.push(pc) }
+            else if unit == 0 || prev != pc || !code[unit-1].words.contains("$pc") {
+                out.fatal = "Fatal error: Cannot redeclare function ${ins.words[1]}() (previously declared in ${source_file(h, code, prev)}:${code[prev].line})"
+            }
             next = ins.target
         }
         else if op == "resolve" {

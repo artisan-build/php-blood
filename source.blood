@@ -943,6 +943,12 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, skip: bool, move directive
     let end: u64 = first
     for i in first..p.code.len() {
         let op = p.code[i].words[0].clone()
+        // Link calls statically, but publish the helper's functions together
+        // only when execution reaches the include, before its first statement.
+        if op == "function" {
+            p.code[first-1].words.push("$i")
+            p.code[i].words[0] = "conditional"
+        }
         if i >= end && (op == "function" || op == "conditional" || op == "lambda" || concrete(op)) { end = p.code[i].target }
         if op == "leave" && i >= end { fail std.Malformed { at: p.code[i].line } }
         if op == "constant" && p.code[i].words[6] != "case" { p.code[i].words.push(file.clone()) }

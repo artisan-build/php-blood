@@ -10,7 +10,10 @@ from harness import FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 COMPANIONS = {
+    ROOT / 'class_alias/bug76451.inc': '0ff2c9669f468d8276b6b77c8944f673228caee49436cb185395e485ba70b9a9',
+    ROOT / 'class_alias/bug76451_2.inc': '104f3c314b19d6ea2f125b6c70839bf4a5ec99e355861f73c984970878dcbd9d',
     ROOT / 'get_included_files_basic.inc': 'be6beba0385cb45cdb278f67d6ba8b9e982b6a78196533c32b9310071426a9ce',
+    ROOT / 'line_numbers/gh16509.inc': 'a1eba50ad6fe3605e3681e551e8c0ef5aa58b07ebb0eb83e63325946fb9a096b',
     ROOT / 'list/list_keyed_evaluation_order.inc': '02e47044cb0933e7878dc6563b28ca1b8653e26d3ab9899ab282b3a372d790f2',
     ROOT / 'type_declarations/strict_include_explicit_weak_2.inc': 'c6471b8cb3e5c5ec0d1e3bea2c55a4f92e791aa16af250d9c54c7531cfc8bb0f',
     ROOT / 'type_declarations/strict_include_weak_2.inc': '3b9ef6d805a2b7d9498ba6e0f4660b8e00894b95efdb112711245aea23e5857f',
@@ -45,6 +48,7 @@ def check_fixture(path, parts):
     for helper, digest in COMPANIONS.items():
         directives = (f"require_once '{helper.name}';", f'require_once "{helper.name}";',
                       f"require '{helper.name}';", f"include __DIR__ . '/{helper.name}';",
+                      f"require __DIR__ . '/{helper.name}';", f'require __DIR__ . "/{helper.name}";',
                       f'include(__DIR__."/{helper.name}");')
         if path.parent == helper.parent and any(d.encode() in source for d in directives):
             data = helper.read_bytes()
@@ -151,6 +155,12 @@ def controls():
                  b'<?php require "step.inc";')
     if result != (0, b'3/app/step.inc', b''):
         raise SystemExit(f'Incorrect include frame with ignored arguments: {result}')
+    source = (b'<?php var_dump(class_exists("C"),function_exists("f")); include "defs.inc"; '
+              b'echo (new ReflectionFunction("f"))->getFileName(), (new ReflectionClass("C"))->getFileName();')
+    unit = b'<?php f(); function f(){var_dump(class_exists("C"));} class C{}'
+    result = run(['./php_blood', '--php', '--source-unit', 'defs.inc', unit, '--source-name', '/app/main.php'], source)
+    if result != (0, b'bool(false)\nbool(false)\nbool(true)\n/app/defs.inc/app/defs.inc', b''):
+        raise SystemExit(f'Incorrect helper declaration timing or origin: {result}')
     for path, status in [('/defs.inc', 0), ('/../defs.inc', 2), ('/other.inc', 2)]:
         source = f"<?php include __DIR__ . '{path}';\ntry {{ new C; }} catch (Error $e) {{ echo $e->getFile(), ':', $e->getLine(); }}"
         unit = b'<?php class C { const VALUE =\n Missing::KEY; }'
