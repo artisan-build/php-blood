@@ -59,13 +59,13 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,386 selected programs in three groups, including all 21 `traits/constant_*` programs.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,392 selected programs in three groups, including all 21 `traits/constant_*` programs.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 1,914 Zend programs against literal `--EXPECT--` bytes.
   They also check 418 standard extension tests (193 array, 147 string, thirteen HTTP, six path, four file, five stream, four object, 23 general functions, five math, three versioning, twelve serialization and three URL tests), 107 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* Another 285 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
+* Another 291 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 2,187 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 156 standard extension tests, 40 SPL tests and 18 core output tests. Another 15 SPL programs, 85 standard extension programs and six core output programs use the literal PHPT rules above. The runner accepts `opcache.optimization_level=0` and passes it to PHP with CLI caching disabled. Kin has no OPcache.
@@ -426,6 +426,8 @@ For a missing method handled by `__callStatic`, `A::missing(...)` exposes `mixed
 An anonymous closure has no namespace even when its name includes a qualified enclosing method. A first-class callable for a named function keeps that function's namespace. Binding a builtin like `strlen(...)` to an object changes the called class but leaves `getClosureThis()` null.
 
 `get_defined_functions()` and `function_exists()` describe the pinned CLI's 718 internal functions. The [inventory generator](tests/function_inventory.php) records their registration order and signatures without copying implementations. Kin can reflect those signatures but only call a subset. `get_extension_funcs('Zend')` returns Core's functions even though `extension_loaded('Zend')` is false. A loaded extension with no functions, such as Reflection, returns false from `get_extension_funcs()` too.
+
+`--disable-functions strlen` removes the builtin from the request inventory and lets a script [declare its own `strlen`](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug79382.phpt). This models PHP lookup, not a security boundary. PHP refuses to disable `exit` or `die`. With `disable_functions=exit,strlen,die`, the first warning names `exit,strlen,die()` and the second names `die()`. The PHPT runner accepts comma-separated registered names up to 512 bytes and excludes combinations with `SKIPIF`.
 
 `get_defined_constants()` lists 548 [reference CLI constants](tests/constant_inventory.php) before user declarations. Its last four builtins belong to Core even though most Core constants come first. Grouping by extension moves them back to the first group. The build date and installation settings describe the reference build. `PHP_BINARY` uses Linux's `/proc/self/exe` for Kin rather than the path to the PHP oracle.
 

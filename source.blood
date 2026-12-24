@@ -10,6 +10,7 @@ priv fn token_at(move text: str, line: u64) -> Token {
 priv struct DocComment { before: u64, text: str }
 priv struct Instruction { words: Vec<str>, line: u64, target: u64 }
 priv struct Parser {
+    disabled: Vec<str>,
     docs: Vec<DocComment>,
     units: Vec<SourceUnit>, included_bytes: u64,
     ticks: u64,
@@ -1196,19 +1197,19 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
     move result
 }
 
-priv fn compile_in(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool) -> Vec<Instruction> fails { std.Malformed } {
-    let code = compile_program(source, directory.clone(), filename, units, short_tags, [])?
+priv fn compile_in(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool, disabled: Vec<str>) -> Vec<Instruction> fails { std.Malformed } {
+    let code = compile_program(source, directory.clone(), filename, units, short_tags, disabled, [])?
     for i in 0..code.len() {
         if code[i].words[0] != "use" { continue }
         let src = class_at(code, code[i].words[2])
         if src > i && src < code.len() && code[src].words[3] == "trait" && code[src-1].words[0] == "early_class" {
-            return compile_program(source, move directory, filename, units, short_tags, move code)?
+            return compile_program(source, move directory, filename, units, short_tags, disabled, move code)?
         }
     }
     move code
 }
 
-priv fn compile_program(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool, move forward: Vec<Instruction>) -> Vec<Instruction> fails { std.Malformed } {
+priv fn compile_program(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool, disabled: Vec<str>, move forward: Vec<Instruction>) -> Vec<Instruction> fails { std.Malformed } {
     let errors: Vec<Instruction> = []
     let prelude: Vec<Instruction> = []
     let cursor = StringEnd { pos: 0, line: 1 }
@@ -1220,7 +1221,7 @@ priv fn compile_program(source: str, move directory: str, filename: str, units: 
             if std.text.eq_ignore_ascii_case(token.text, "goto") { fail std.Malformed { at: token.line } }
         }
     }
-    let p = Parser { docs: move docs, units: units.clone(), included_bytes: 0, ticks: 0, probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
+    let p = Parser { disabled: disabled.clone(), docs: move docs, units: units.clone(), included_bytes: 0, ticks: 0, probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
     p.tokens = move tokens
     top_level(mut p) catch {
         std.Malformed { at } => {

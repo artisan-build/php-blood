@@ -188,6 +188,8 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
             args.extend(['--variables-order', options[b'variables_order']])
         if b'internal_encoding' in options:
             args.extend(['--internal-encoding', options[b'internal_encoding']])
+        if b'disable_functions' in options:
+            args.extend(['--disable-functions', options[b'disable_functions']])
         for name, value in environment.items():
             args.extend(['--env', name, value])
         for unit in units:

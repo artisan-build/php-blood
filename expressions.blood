@@ -403,17 +403,20 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
     }
     let fallback_callback = !p.scope.name.is_empty() && peek(p) == "call_user_func" &&
         !(for item in p.scope.imports { if item.kind == "function" && std.text.eq_ignore_ascii_case(item.alias, "call_user_func") { break true } } else { false })
-    if peek(p) == "\\" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "(" { p.cursor += 1 }
-    else if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" && !peek(p).is_empty() &&
+    let global = peek(p) == "\\" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "("
+    if global { p.cursor += 1 }
+    if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" && !peek(p).is_empty() &&
         identifier_start(peek(p).byte(0)) {
-        let resolved = resolve_name(p.scope, peek(p).to_owned(), "function")
+        let resolved = if global { peek(p).to_owned() } else { resolve_name(p.scope, peek(p).to_owned(), "function") }
         // Resolve before evaluating arguments. A nested declaration can
         // shadow a global builtin only after its declaration has executed.
-        if !p.scope.conditional.is_empty() && resolved == peek(p) && p.scope.conditional.contains(std.text.ascii_lower_str(resolved)) &&
-            !(for item in p.scope.imports { if item.kind == "function" && std.text.eq_ignore_ascii_case(item.alias, resolved) { break true } } else { false }) {
+        let fallback = !global && resolved == peek(p) &&
+            !(for item in p.scope.imports { if item.kind == "function" && std.text.eq_ignore_ascii_case(item.alias, resolved) { break true } } else { false })
+        if (!p.disabled.is_empty() && p.disabled.contains(std.text.ascii_lower_str(resolved))) ||
+            (fallback && !p.scope.conditional.is_empty() && p.scope.conditional.contains(std.text.ascii_lower_str(resolved))) {
             let callback = temporary(mut p)
             let dst = temporary(mut p)
-            let local = qualified(p.scope, resolved)
+            let local = if fallback { qualified(p.scope, resolved) } else { resolved.clone() }
             emit(mut p, line, ["namespace_callback", callback.clone(), move local, move resolved])
             p.cursor += 1
             arguments(mut p, line, ["callable", "", dst.clone(), move callback])?
