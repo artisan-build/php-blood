@@ -219,6 +219,24 @@ priv fn read_value(h: Heap, path: str, mut out: Output) -> Value {
     read_dimensions(h, path.split("/"), "", mut out)
 }
 
+priv fn array_read_cell(h: Heap, container: Value, key: Value, quiet: bool, mut out: Output) -> u64 {
+    if key is .Array(_) || key is .Object(_) {
+        out.fatal = "TypeError: Cannot access offset of type ${given_type(h, key)} on array"
+        return 0
+    }
+    let .Array(id) = container else {
+        let name = if container == Value.Undefined { "null" } else { type_name(container) }
+        if !quiet { diagnose(mut out, "Warning: Trying to access array offset on $name") }
+        return 0
+    }
+    let pos = position(h.tables[id], key)
+    if pos == h.tables[id].entries.len() {
+        if !quiet { missing_array_key(key, mut out) }
+        return 0
+    }
+    h.tables[id].entries[pos].cell
+}
+
 priv fn read_dimensions(h: Heap, parts: Vec<str>, update: str, mut out: Output) -> Value {
     let c = h.vars[variable(parts[0])]
     for i in 1..parts.len() {
@@ -247,23 +265,8 @@ priv fn read_dimensions(h: Heap, parts: Vec<str>, update: str, mut out: Output) 
             return .Binary(move result)
         }
         let key = key_of(h, parts[i], mut out)
-        if key is .Array(_) || key is .Object(_) {
-            out.fatal = "TypeError: Cannot access offset of type ${given_type(h, key)} on array"
-            return .Null
-        }
-        let .Array(id) = h.cells[c].value else {
-            let name = if c == 0 { "null" } else { type_name(h.cells[c].value) }
-            diagnose(mut out, "Warning: Trying to access array offset on $name")
-            c = 0
-            continue
-        }
-        let pos = position(h.tables[id], key)
-        if pos == h.tables[id].entries.len() {
-            missing_array_key(key, mut out)
-            c = 0
-            continue
-        }
-        c = h.tables[id].entries[pos].cell
+        c = array_read_cell(h, h.cells[c].value, key, false, mut out)
+        if !out.fatal.is_empty() { return .Null }
     }
     if c == 0 { .Null } else { h.cells[c].value.clone() }
 }

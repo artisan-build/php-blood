@@ -652,6 +652,18 @@ priv fn reject_call_write(mut p: Parser, path: str, line: u64) -> bool {
     true
 }
 
+// Only a chain directly to the left of ?? reads quietly. In A[0]+1 ?? 2
+// the offset belongs to the addition and still warns if it is missing.
+priv fn coalesced_offsets(p: Parser) -> bool {
+    let depth: u64 = 0
+    for i in p.cursor..p.tokens.len() {
+        if p.tokens[i].text == "[" { depth += 1 }
+        else if depth == 0 { return p.tokens[i].text == "??" }
+        else if p.tokens[i].text == "]" { depth -= 1 }
+    }
+    false
+}
+
 priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
     let first = row(p)
     let inherited = peek(p) == "->" && nullsafe_result(p.code, p.code.len(), path)
@@ -668,6 +680,15 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
                 path = path_tail(mut p, move path)?
                 if p.cursor != start { return path_operand(mut p, line, move path, "")? }
             }
+        }
+        if peek(p) == "[" && coalesced_offsets(p) {
+            while accept(mut p, "[") {
+                if accept(mut p, "]") { emit(mut p, line, ["declaration_error", "Cannot use [] for reading"]); continue }
+                let key = computed_key(mut p)?
+                expect(mut p, "]")?
+                path = quiet_offset(mut p, line, "$path/$key")
+            }
+            continue
         }
         if accept(mut p, "[") {
             let before = p.code.len()

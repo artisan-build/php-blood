@@ -26,9 +26,10 @@ def check(path):
 def check_fixture(path, parts):
     kind, source, expected, _ = parts
     name = path.with_suffix('.php').name
-    if kind not in (b'EXPECTF', b'EXPECTREGEX') or name.encode() not in expected:
+    needs_filename = name.encode() in expected or (kind == b'EXPECTF' and b'%s.php' in expected)
+    if kind not in (b'EXPECTF', b'EXPECTREGEX') or not needs_filename:
         return check_output(*parts)
-    # Some patterns require the real script basename. Keep the source isolated
+    # Some patterns require the basename or just its suffix. Keep the source isolated
     # from the archive and use PHP's canonical filename on both sides.
     with TemporaryDirectory(dir='.tools') as directory:
         script = Path(directory).resolve() / name
