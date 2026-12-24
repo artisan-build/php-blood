@@ -1841,6 +1841,7 @@ for ($i = 0; $i < 2; ++$i) {
         strings/strtr strings/strtr_with_reference
         strings/str_getcsv_002 strings/str_getcsv_errors strings/bug55674
         file/fputcsv_variation16 file/fgetcsv_variation32 file/fgetcsv_variation33
+        file/bug52335 streams/bug47997 streams/bug63240 streams/bug68948 streams/bug75031 streams/bug78326_1
         strings/quoted_printable_decode_basic strings/quoted_printable_encode_001 strings/convert_uudecode_basic
         strings/substr_int_min
         strings/explode_variation4 strings/explode_variation5 strings/explode_variation6
@@ -2155,6 +2156,18 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(fputcsv($f,[new Field,&$v,false,null,42],eol:"\r\n"));
         var_dump(fputcsv($f,[]),fputcsv($f,["\\\\\"", "\x00"],escape:''));
         rewind($f);var_dump(stream_get_contents($f));''')
+    compare_source('record lengths include the whole delimiter and distinguish empty from EOF', br'''<?php
+        $f=fopen('php://memory','rw');fwrite($f,"xABAB\0y");rewind($f);
+        foreach([2,4,0,3] as $n)var_dump(stream_get_line($f,$n,'AB'),ftell($f),feof($f));
+        rewind($f);var_dump(stream_get_line($f,0,"\0"),stream_get_line($f,0));''')
+    compare_source('copy offset zero preserves the cursor and a failed write consumes a buffer', b'''<?php
+        $f=fopen('php://memory','w+');$g=fopen('php://temp','r');$h=fopen('php://memory','w+');
+        fwrite($f,str_repeat('z',8192).'abc');rewind($f);
+        var_dump(stream_copy_to_stream($f,$g),ftell($f),feof($f));
+        var_dump(stream_copy_to_stream($f,$h,offset:0),stream_get_contents($h,-1,0));''')
+    compare_source('data URLs reject writes but can still truncate the decoded bytes', b'''<?php
+        $f=fopen('data://text/plain,hello','rb+');
+        var_dump(fwrite($f,'x'),ftruncate($f,2),stream_get_contents($f));''')
     compare_source('CSV rows survive failed string conversions', b'''<?php
         class Bad {function __toString(){throw new Exception('bad');}}
         class Later {function __toString(){echo 'called';return 'later';}}
