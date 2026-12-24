@@ -325,6 +325,13 @@ if __name__ == '__main__':
         function relay($g){yield from $g;}
         $a=leaf(); $b=relay($a); $c=relay($b);
         var_dump($c->current(), $b->send(9)); $b->next(); var_dump($b->current());''')
+    for method in [b'current()', b'send(42)']:
+        compare_source(f'{method!r} recovers from an aborted shared generator', b'''<?php
+            function leaf(){yield 1; throw new Exception;}
+            function relay($g){try{yield from $g;}catch(ClosedGeneratorException $e){var_dump(yield 7);yield 8;}}
+            $a=leaf(); $b=relay($a); $b->current();
+            try{$a->next();}catch(Exception){}
+            var_dump($b->''' + method + b''', $b->current());''')
     compare_source('a running generator can inspect its own yield', b'''<?php
         function g() { $g=yield 7=>1; var_dump($g->current(), $g->key(), $g->valid()); }
         $g=g(); $g->send($g);''')
