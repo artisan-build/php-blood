@@ -43,6 +43,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "header" || op == "random_bytes" { return 1 }
     if op == "get_resources" || op == "header_remove" || op == "http_response_code" { return 0 }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return 0 }
+    if op == "stream_get_line" || op == "stream_copy_to_stream" { return 2 }
     if stream_builtin(op) { return if op == "fread" || op == "fseek" || op == "fwrite" || op == "fputs" || op == "ftruncate" || op == "fputcsv" { 2 } else { 1 } }
     if op == "spl_autoload_register" || op == "spl_autoload_functions" { return 0 }
     if op == "spl_autoload_unregister" || op == "spl_autoload_call" { return 1 }
@@ -166,6 +167,8 @@ priv fn window_labels(op: str) -> Vec<str> {
         "ftell" | "feof" | "rewind" | "fclose" | "fflush" | "fgetc" => ["stream"],
         "fseek" => ["stream", "offset", "whence"],
         "stream_get_contents" => ["stream", "length", "offset"],
+        "stream_get_line" => ["stream", "length", "ending"],
+        "stream_copy_to_stream" => ["from", "to", "length", "offset"],
         "base64_decode" => ["string", "strict"],
         "htmlspecialchars_decode" => ["string", "flags"],
         "html_entity_decode" => ["string", "flags", "encoding"],
@@ -509,6 +512,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             if op == "fopen" && i == 2 { args[i] = .Bool(false); continue }
             if op == "file" && i == 1 { args[i] = .Int(0); continue }
             if op == "stream_get_contents" && i == 1 { args[i] = .Null; continue }
+            if op == "stream_copy_to_stream" && i == 2 { args[i] = .Null; continue }
             if op == "spl_autoload_register" && i == 1 { args[i] = .Bool(true); continue }
             if op == "json_encode" && i == 1 { args[i] = .Int(0); continue }
             if label == "associative" { args[i] = .Null; continue }
@@ -545,7 +549,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             }
             continue
         }
-        if label == "stream" && raw is .Stream(id) && (id == 4 || stream_closed(h, id)) {
+        let stream = label == "stream" || (op == "stream_copy_to_stream" && i < 2)
+        if stream && raw is .Stream(id) && (id == 4 || stream_closed(h, id)) {
             out.fatal = "TypeError: $op(): Argument $parameter must be an open stream resource"
             return .Null
         }
@@ -577,7 +582,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let hint = match label {
-            "from" => if argc == 2 { "array" } else { "string" }, "to" => "string",
+            "from" | "to" => if stream { "resource" } else if label == "from" && argc == 2 { "array" } else { "string" },
             "numeric_prefix" => "string", "arg_separator" => "?string", "encoding_type" => "int",
             "url" => "string", "component" => "int",
             "path" | "suffix" => "string", "levels" => "int",
@@ -598,7 +603,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "insertion_cost" | "replacement_cost" | "deletion_cost" => "int",
             "character" | "filename" | "timezoneId" | "shorthand" => "string", "context" => "?resource",
             "table" => "int", "encoding" => if op == "get_html_translation_table" { "string" } else { "?string" },
-            "resource" | "stream" => "resource", "type" => "?string",
+            "resource" | "stream" => "resource", "type" => "?string", "ending" => "string",
             "response_code" => "int", "header" | "constant_name" => "string",
             "extension" => "string",
             "name" => if op == "header_remove" { "?string" } else { "string" },
@@ -607,7 +612,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "num1" | "num2" => if op == "intdiv" { "int" } else { "float" }, "base" => "int",
             "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" => "string", "filter_value" | "value" => "mixed", "offset" | "limit" => "int",
             "string1" | "string2" | "pad_string" | "separators" => "string", "pad_type" | "flags" | "depth" => "int",
-            "num" | "times" | "start_index" | "case" | "count" => "int", "length" => if chunk || op == "fread" || op == "array_pad" || byte_transform(op) || byte_comparison(op) { "int" } else { "?int" }, _ => "bool",
+            "num" | "times" | "start_index" | "case" | "count" => "int", "length" => if chunk || op == "fread" || op == "stream_get_line" || op == "array_pad" || byte_transform(op) || byte_comparison(op) { "int" } else { "?int" }, _ => "bool",
         }
         if (((hint == "string" || hint == "?string") && !h.strict) || op == "strval") && raw is .Object(id) && inherits(h.tables[id], "Stringable") {
             pending = i
