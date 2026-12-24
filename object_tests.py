@@ -732,6 +732,10 @@ def composition():
         var_dump(get_declared_traits()); trait First {} trait Second {} class A {}
         class_alias(First::class, 'MixedCase'); class_alias(A::class, 'Other');
         var_dump(get_declared_traits(),function_exists('get_declared_traits'));''')
+    compare_source('a later trait supplies both the alias body and its attributes', b'''<?php
+        class A {use T { f as other; }}
+        var_dump((new A)->other(),(new ReflectionMethod(A::class,'other'))->getAttributes()[0]->getName());
+        trait T {#[Example] function f(){return [__CLASS__,__TRAIT__];}}''')
     compare_source('trait alias keeps lexical names', b'''<?php
         trait T { function f(){var_dump(__TRAIT__,__CLASS__,__METHOD__,__FUNCTION__,static::class);} }
         class A {use T {f as other;}} class B extends A {} (new B)->other();''')

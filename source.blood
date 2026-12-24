@@ -10,6 +10,7 @@ priv struct Parser {
     directory: str,
     yielding: bool, returns_ref: bool, uses_this: bool,
     tokens: Vec<Token>, cursor: u64, names: Vec<str>, code: Vec<Instruction>,
+    forward: Vec<Instruction>,
     temps: u64, loops: Vec<u64>, context: str, anonymous: u64, static_names: Vec<str>
 }
 
@@ -759,11 +760,23 @@ priv fn strict_declaration(mut p: Parser, leading: bool) fails { std.Malformed }
 }
 
 priv fn compile_in(source: str, move directory: str, filename: str) -> Vec<Instruction> fails { std.Malformed } {
+    let code = compile_program(source, directory.clone(), filename, [])?
+    for i in 0..code.len() {
+        if code[i].words[0] != "use" { continue }
+        let src = class_at(code, code[i].words[2])
+        if src > i && src < code.len() && code[src].words[3] == "trait" && code[src-1].words[0] == "early_class" {
+            return compile_program(source, move directory, filename, move code)?
+        }
+    }
+    move code
+}
+
+priv fn compile_program(source: str, move directory: str, filename: str, move forward: Vec<Instruction>) -> Vec<Instruction> fails { std.Malformed } {
     let errors: Vec<Instruction> = []
     let prelude: Vec<Instruction> = []
     let tokens = lex(source, mut errors, mut prelude)?
     if !errors.is_empty() { return errors }
-    let p = Parser { scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, tokens: move tokens, cursor: 0, names: [], code: move prelude, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
+    let p = Parser { scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, tokens: move tokens, cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
     let bracketed = false
     let inside = false
     let plain = false
@@ -858,6 +871,7 @@ priv fn compile_in(source: str, move directory: str, filename: str) -> Vec<Instr
         if ins.words[0] == "parse_error" { return [ins.clone()] }
     }
     link_labels(mut p, 0)
+    if !p.forward.is_empty() { link_trait_bodies(mut p)? }
     link_calls(mut p)?
     for i in 0..p.code.len() {
         if p.code[i].words[0] != "global_bind" { continue }

@@ -230,6 +230,59 @@ priv fn conflicting_property(target: Instruction, first: str, origin: str, field
 }
 
 priv fn compose(mut p: Parser, start: u64, mut member_attrs: Vec<Instruction>) {
+    let later = false
+    if !p.forward.is_empty() {
+        for i in class_members(p.code, start, p.code.len()) {
+            if p.code[i].words[0] != "use" || class_at(p.code, p.code[i].words[2]) < p.code.len() { continue }
+            let src = class_at(p.forward, p.code[i].words[2])
+            if src == 0 || src == p.forward.len() || p.forward[src-1].words[0] != "early_class" || p.forward[src].words[3] != "trait" { continue }
+            p.code[i].words.push("forward")
+            later = true
+        }
+    }
+    if !later { compose_members(mut p, start, mut member_attrs); return }
+
+    // Compose against the first pass without changing declaration order. Only
+    // the new headers survive. Link their jumps once final addresses exist.
+    let current = std.mem.take(mut p.code)
+    p.code = std.mem.take(mut p.forward)
+    let base = p.code.len()
+    for i in start..current.len() {
+        let ins = current[i].clone()
+        if concrete(ins.words[0]) || ins.words[0] == "hook" || ins.words[0] == "lambda" {
+            if ins.target > i { ins.target = base+(ins.target-start) }
+        }
+        p.code.push(move ins)
+    }
+    let end = p.code.len()
+    compose_members(mut p, base, mut member_attrs)
+    current[start].words = p.code[base].words.clone()
+    for i in end..p.code.len() {
+        let ins = p.code[i].clone()
+        if ins.words[0] == "jump" {
+            ins.words = ["trait_body", p.code[ins.target-1].words[1].clone()]
+        } else if ins.words[0] == "hook" { ins.target = current.len()+2 }
+        current.push(move ins)
+    }
+    p.code.truncate(base)
+    p.forward = std.mem.take(mut p.code)
+    p.code = move current
+}
+
+priv fn link_trait_bodies(mut p: Parser) fails { std.Malformed } {
+    for i in 0..p.code.len() {
+        if p.code[i].words[0] != "trait_body" { continue }
+        let name = p.code[i].words[1].clone()
+        let target = for j in 0..p.code.len() {
+            let w = p.code[j].words
+            if (concrete(w[0]) || w[0] == "hook") && w[1] == name { break j+1 }
+        } else { fail std.Malformed { at: p.code[i].line } }
+        p.code[i].words = ["jump"]
+        p.code[i].target = target
+    }
+}
+
+priv fn compose_members(mut p: Parser, start: u64, mut member_attrs: Vec<Instruction>) {
     let end = p.code.len()
     let owner = p.code[start].words[1].clone()
     let members = class_members(p.code, start, end)
