@@ -29,6 +29,15 @@ def transfers():
     for arg in [b'false', b'object: false']:
         diagnostics(f'get_class frame for {arg!r}', b'<?php get_class(' + arg + b');', 255)
     diagnostics('arity captures each argument before the next', b'<?php $a=1; func_num_args($a, $a=2);', 255)
+    diagnostics('single argument builtin preserves earlier trace values', b'<?php $a=1; strlen($a, $a=2);', 255)
+    diagnostics('later throw precedes argument count validation',
+                b'<?php strlen(1, 2, throw new Exception("third"));', 255)
+    diagnostics('invalid object id argument', b'<?php spl_object_id([]);', 255)
+    diagnostics('temporary argument dies before the outer call unless a trace retains it', b'''<?php
+        class X { function __destruct() { echo "drop"; } }
+        var_dump(is_object(new X));
+        try { array_first(new X); } catch (TypeError $e) { echo "caught"; }
+        echo "end";''')
     diagnostics('unknown name still evaluates its argument',
                 b'<?php function side(){echo 1;} get_class(wrong:side());', 255)
     for scope in [b'self', b'parent']:

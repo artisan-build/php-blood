@@ -277,6 +277,7 @@ generators/gh9750-001 generators/gh9750-002 generators/gh9750-003 generators/gh9
 generators/gh9750-006 generators/gh9750-007 generators/gh9750-009 generators/gh9750-010 generators/gh9750-011
 generators/generator_closure_with_this generators/generator_method generators/generator_return_return_type
 generators/generator_returns_generator generators/generator_send generators/generator_throwing_exception
+generators/generator_throwing_during_function_call
 generators/generator_trampoline generators/generator_with_keys generators/get_return generators/get_return_and_finally
 generators/get_return_types generators/gh11028_1 generators/gh11028_3 generators/gh9752 generators/nested_method_calls
 generators/no_foreach_var_leaks generators/send_after_close generators/unused_return_value generators/xrange
