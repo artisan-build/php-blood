@@ -518,7 +518,10 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
         return dst
     }
     let magic = if peek(p).starts_with("__") { std.text.ascii_upper_str(peek(p).to_owned()) } else { "" }
-    if magic == "__CLASS__" || magic == "__METHOD__" || magic == "__FUNCTION__" || magic == "__TRAIT__" || magic == "__PROPERTY__" {
+    if !peek(p).is_empty() && (peek(p).byte(0) == 39 || peek(p).byte(0) == 34) {
+        let item = scalar(mut p)?
+        emit(mut p, line, ["set", dst.clone(), move item])
+    } else if magic == "__CLASS__" || magic == "__METHOD__" || magic == "__FUNCTION__" || magic == "__TRAIT__" || magic == "__PROPERTY__" {
         p.cursor += 1
         emit(mut p, line, ["magic", dst.clone(), move magic])
     } else if accept(mut p, "new") {
@@ -563,14 +566,14 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
         emit(mut p, line, ["new", dst.clone(), move name])
         let ignored = temporary(mut p)
         let call: Vec<str> = ["construct", "__construct", move ignored, dst.clone()]
-        if peek(p) == "(" { arguments(mut p, line, move call)? } else {
+        if peek(p) == "(" { arguments(mut p, class_line, move call)? } else {
             if !anonymous && (peek(p) == "->" || peek(p) == "?->" || peek(p) == "[") {
                 let suffix = if previous == "echo" { ", expecting \",\" or \";\"" } else if previous == "(" { ", expecting \")\"" } else { "" }
                 let message = "syntax error, unexpected token \"${peek(p)}\"$suffix"
                 let at = row(p)
                 emit(mut p, at, ["parse_error", move message])
             }
-            emit(mut p, line, move call)
+            emit(mut p, class_line, move call)
         }
         if anonymous {
             let owner = anonymous_name(p, class_line, serial)?
@@ -618,6 +621,7 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
             let _ = callable_placeholder(mut p)
             return members(mut p, move dst)?
         }
+        let method_line = row(p)
         let name = identifier(mut p)?
         if peek(p) != "(" {
             let error = relative_scope_error(p, scope)
@@ -629,7 +633,7 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
             let first_arg = p.temps
             emit(mut p, line, ["load_scope", scope.clone()])
             emit(mut p, line, ["trait_call", scope.clone(), name.clone()])
-            arguments(mut p, line, ["invoke", "$scope::$name", dst.clone(), "this"])?
+            arguments(mut p, method_line, ["invoke", "$scope::$name", dst.clone(), "this"])?
             if std.text.eq_ignore_ascii_case(scope, "WeakReference") { cleanup(mut p, first_arg, line) }
         }
     } else if accept(mut p, "!") {

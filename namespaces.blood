@@ -63,8 +63,18 @@ priv fn import_names(mut p: Parser) fails { std.Malformed } {
         prefix = "${p.tokens[first].text}\\"
         p.cursor = first+3
     }
+    let group_start = p.cursor
     loop {
         let line = row(p)
+        if !prefix.is_empty() && (peek(p) == "," || peek(p) == "}") {
+            let token = peek(p).clone()
+            let expected = if p.cursor != group_start { "\"}\"" }
+                else if outer == "class" { "identifier or namespaced name or \"function\" or \"const\"" }
+                else { "identifier or namespaced name" }
+            emit(mut p, line, ["parse_error", "syntax error, unexpected token \"$token\", expecting $expected"])
+            while !peek(p).is_empty() && peek(p) != "}" { p.cursor += 1 }
+            break
+        }
         let kind = outer.clone()
         if !prefix.is_empty() && (peek(p) == "function" || std.text.eq_ignore_ascii_case(peek(p), "const")) {
             kind = std.text.ascii_lower_str(take_token(mut p)?)
