@@ -719,6 +719,17 @@ test "throwing deprecation handlers release arguments and queued warnings" {
     }
 }
 
+test "a throwing conversion handler releases the pinned array after the write" {
+    let code = compile_php("<?php $$a=[false]; set_error_handler(function(){throw new Exception;}); try{$$a[0][1]=5;}catch(Exception $$e){echo $$a[0][1];}")?
+    provide { Allocator, LibMath, Entropy, WallClock } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "string offset warnings release suspended writes on return and throw" {
     let code = compile_php("<?php $$s='abc'; set_error_handler(function(){}); $$s[true]='56'; set_error_handler(function(){throw new Exception;}); try{$$s[false]='3';}catch(Exception $$e){echo $$s[1];}")?
     provide { Allocator, LibMath, Entropy, WallClock } {

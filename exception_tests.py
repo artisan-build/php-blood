@@ -14,6 +14,10 @@ def transfers():
         try {var_dump($a===$b);} catch(Error $e) {echo $e->getMessage();}
         try {var_dump($list[0]==cycle());} catch(Error $e) {echo $e->getMessage();}
         var_dump($b<=>$a);''')
+    compare_source('a conversion handler sees an empty array but throwing still stores the key', b'''<?php
+        $a=[false];
+        set_error_handler(function(){var_dump($GLOBALS['a']);throw new Exception;});
+        try{$a[0][1]=5;}catch(Exception $e){var_dump($a);}''')
     compare_source('key conversion freezes the offset before reading a bare right operand', b'''<?php
         $a=[];$k=1.5;$x=3;
         set_error_handler(function()use(&$k,&$x){$k=9;++$x;});

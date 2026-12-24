@@ -941,7 +941,7 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         if h.cells[result].value == Value.Bool(false) { fallback(mut out, notice) }
         release(mut h, result)
         if out.notices.is_empty() { finish_debug(mut out) }
-        if context.origin.offset is .Converted(key) {
+        if context.origin.offset is .Converted(_) || context.origin.offset is .Promoted(_) {
             out.line = notice.line
             let store = code[caller-1].words
             // A bare RHS variable is read after converting the index. An
@@ -952,7 +952,8 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
                     execute(mut h, source, mut out)
                 }
             }
-            converted_write(mut h, store, key, mut out)
+            if context.origin.offset is .Converted(key) { converted_write(mut h, store, key, 0, mut out) }
+            if context.origin.offset is .Promoted(cell) { converted_write(mut h, store, "", cell, mut out) }
         }
         if caller > 0 && code[caller-1].words[0] == "check_update" {
             write_slot(mut h, code[caller-1].words[1], .Null, mut out)
