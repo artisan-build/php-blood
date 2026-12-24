@@ -62,7 +62,7 @@ priv fn method_reflector(mut h: Heap, code: Vec<Instruction>, at: u64, scope: st
 }
 
 priv fn enum_methods(code: Vec<Instruction>, owner: str) -> Vec<str> {
-    if owner == "UnitEnum" || owner == "BackedEnum" || owner == "PropertyHookType" { return internal_methods(owner) }
+    if owner == "UnitEnum" || owner == "BackedEnum" || !native_enum(owner).is_empty() { return internal_methods(owner) }
     let at = class_at(code, owner)
     if at == code.len() || code[at].words[3] != "enum" { return [] }
     if code[at+1].words[2].is_empty() { ["cases"] } else { ["cases", "from", "tryFrom"] }
@@ -278,7 +278,7 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
             "isuserdefined" | "getfilename" | "getstartline" | "getendline" | "isgenerator" | "isdeprecated" | "isvariadic" | "returnsreference" => return .Bool(false),
             "getnumberofparameters" | "getnumberofrequiredparameters" => return .Int(if name == "cases" { 0 } else { 1 }),
             "getreturntype" => return type_reflector(mut h, code, owner, enum_return_type(name)),
-            "getextensionname" | "getextension" => return extension_result(mut h, method, if contract { "Core" } else if owner == "PropertyHookType" { "Reflection" } else { "" }),
+            "getextensionname" | "getextension" => return extension_result(mut h, method, if contract { "Core" } else { class_extension(owner) }),
             "getstaticvariables" => return .Array(allocate(mut h)),
             "hasprototype" => return .Bool(!contract),
             "getprototype" => if !contract { return reflector(mut h, "ReflectionMethod", .Binary(std.bytes.of_str(name)), if name == "cases" { "UnitEnum" } else { "BackedEnum" }) },

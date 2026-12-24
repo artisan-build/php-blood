@@ -819,6 +819,17 @@ def enums():
         try{var_dump(E::A);}catch(Error $e){echo $e->getMessage();}
         try{var_dump(E::tryFrom(1));}catch(Error $e){echo $e->getMessage();}
         var_dump(E::cases()[1] === $a[1]);''')
+    compare_source('internal enums share case objects without the final flag', br'''<?php
+        enum User {case A;}
+        foreach([User::class,RoundingMode::class,Random\IntervalBoundary::class,PropertyHookType::class,
+                 Uri\UriComparisonMode::class,Uri\WhatWg\UrlValidationErrorType::class] as $name){
+            $r=new ReflectionEnum($name);
+            var_dump($r->isFinal(),$r->getModifiers(),$r->getInterfaceNames(),$r->isBacked());
+            foreach($name::cases() as $case){
+                var_dump($case->name,$case===$r->getCase($case->name)->getValue(),unserialize(serialize($case))===$case);
+            }
+        }
+        var_dump(RoundingMode::HalfOdd->cases(),(new ReflectionFunction(Random\IntervalBoundary::cases(...)))->getExtensionName());''')
     compare_source('unit handles follow access, backed handles follow declaration', b'''<?php
         enum U{case A;case B;} enum E:int{case A=1;case B=2;}
         var_dump(spl_object_id(U::B),spl_object_id(U::A),spl_object_id(E::B),spl_object_id(E::A));

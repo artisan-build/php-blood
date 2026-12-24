@@ -64,7 +64,7 @@ priv fn constant_at(code: Vec<Instruction>, name: str, key: str, scope: str, dyn
             if w[0] == "constant" && w[2] == key { return i }
         }
     }
-    if class_at(code, name) == code.len() && exception_type(name).is_empty() && !std.text.eq_ignore_ascii_case(name, "stdClass") {
+    if class_at(code, name) == code.len() && native_enum(name).is_empty() && exception_type(name).is_empty() && !std.text.eq_ignore_ascii_case(name, "stdClass") {
         out.fatal = "Error: Class \"$name\" not found"
     } else { out.fatal = "Error: Undefined constant $spelling::$key" }
     code.len()
@@ -73,8 +73,9 @@ priv fn constant_at(code: Vec<Instruction>, name: str, key: str, scope: str, dyn
 priv fn internal_constant(mut h: Heap, name: str, key: str) -> Value {
     let date = date_constant_owner(name)
     if !date.is_empty() { return date_constant(date, key) }
-    if std.text.eq_ignore_ascii_case(name, "PropertyHookType") && (key == "Get" || key == "Set") {
-        return .Object(enum_singleton(mut h, "PropertyHookType", key))
+    let enumeration = native_enum(name)
+    if !enumeration.is_empty() && native_cases(enumeration).contains(key) {
+        return .Object(enum_singleton(mut h, enumeration, key))
     }
     let method = std.text.eq_ignore_ascii_case(name, "ReflectionMethod")
     let property = std.text.eq_ignore_ascii_case(name, "ReflectionProperty")

@@ -53,10 +53,7 @@ priv fn registered_kind(name: str) -> str {
         for canonical in extension_classes(extension) {
             if !std.text.eq_ignore_ascii_case(name, canonical) { continue }
             if internal_interface(canonical) { return "interface" }
-            match canonical {
-                "Random\\IntervalBoundary" | "PropertyHookType" | "Uri\\UriComparisonMode" | "Uri\\WhatWg\\UrlValidationErrorType" | "RoundingMode" => return "enum",
-                _ => return "class",
-            }
+            return if native_enum(canonical).is_empty() { "class" } else { "enum" }
         }
     }
     ""
@@ -120,7 +117,7 @@ priv fn extension_metadata(mut h: Heap, id: u64, method: str, mut args: Vec<Valu
                     let cell = create(mut h, .Binary(std.bytes.of_str(owner)))
                     append_dense(mut h, result, cell)
                 } else {
-                    let kind = match owner { "PropertyHookType" | "RoundingMode" | "Random\\IntervalBoundary" | "Uri\\UriComparisonMode" | "Uri\\WhatWg\\UrlValidationErrorType" => "ReflectionEnum", _ => "ReflectionClass" }
+                    let kind = if native_enum(owner).is_empty() { "ReflectionClass" } else { "ReflectionEnum" }
                     let item = reflector(mut h, kind, .Binary(std.bytes.of_str(owner)), "")
                     debug_item(mut h, result, owner, move item)
                 }
