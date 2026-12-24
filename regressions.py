@@ -11,6 +11,10 @@ from source_tests import survey
 
 
 def fixture_controls():
+    path = ARCHIVE / 'Zend/tests/exit/bug79948.phpt'
+    for name in [b'../bug79948.inc', b'/tmp/bug79948.inc', b'php://stdin', b'other.inc']:
+        if parse_fixture(path.read_bytes().replace(b'{PWD}/bug79948.inc', name), path) is not None:
+            raise SystemExit(f'Accepted unreviewed startup file: {name!r}')
     for name in ['012', '012_register_argc_argv_disabled', 'bug29971']:
         path = ARCHIVE / f'tests/basic/{name}.phpt'
         parts = read_fixture(path)

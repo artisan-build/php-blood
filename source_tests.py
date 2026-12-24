@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+exit/bug79948
 exit/disabling_die exit/disabling_exit assert/disable_assert_function errmsg/errmsg_020 bug69315 bug79382
 bug62763
 bug68797
@@ -1125,7 +1126,7 @@ if __name__ == '__main__':
                    short_tags.001 short_tags.002 short_tags.004 string_decimals_001
                    catchable_error_001 catchable_error_002 type_hints_001 type_hints_002 type_hints_003
                    static_basic_001 static_basic_002 zend_throw_exception_001 error_2_exception_001
-                   this_assignment invalid_octal include_variation1 throw_variation_001
+                   this_assignment invalid_octal include_variation1 throw_variation_001 bug32924
                    array_shortcut_001 array_shortcut_002 array_shortcut_003 array_shortcut_005
                    bison1 bug18872 bug19943 bug21094 bug21600 bug21669 bug21820 bug21849 bug22510'''.split()
     language.extend(f'returnByReference.{i:03}' for i in range(1, 10))

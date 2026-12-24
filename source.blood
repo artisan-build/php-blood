@@ -1016,7 +1016,7 @@ priv fn declare_statement(mut p: Parser, header: u64, encoding_allowed: bool) fa
     tick_point(mut p, line)
 }
 
-priv struct SourceUnit { name: str, source: str, short_tags: bool }
+priv struct SourceUnit { name: str, source: str, short_tags: bool, prepend: bool }
 
 // An include shares the caller's variables but starts its own line numbering.
 // Match only explicitly supplied relative names. Never open a host path.
@@ -1039,9 +1039,13 @@ priv fn include_unit(mut p: Parser, units: Vec<SourceUnit>, move directive: str)
     let unit = units[index]
     if wrapped { expect(mut p, ")")? }
     if peek(p) != ";" && peek(p) != ")" && peek(p) != "," && peek(p) != "]" { fail std.Malformed { at: line } }
-    let dir = if p.directory.is_empty() { "" } else { binary_text(literal(p.directory)) }
-    let file = if dir.is_empty() { unit.name.clone() } else if dir == "/" { "/${unit.name}" } else { "$dir/${unit.name}" }
+    let file = unit_path(p, unit)
     compile_unit(mut p, unit, line, move file, move directive)?
+}
+
+priv fn unit_path(p: Parser, unit: SourceUnit) -> str {
+    let dir = if p.directory.is_empty() { "" } else { binary_text(literal(p.directory)) }
+    if dir.is_empty() { unit.name.clone() } else if dir == "/" { "/${unit.name}" } else { "$dir/${unit.name}" }
 }
 
 priv fn eval_strings(mut p: Parser, mut line: u64) -> Vec<u8> fails { std.Malformed } {
@@ -1101,7 +1105,7 @@ priv fn eval_literal(mut p: Parser) -> str fails { std.Malformed } {
         return result
     }
     let file = "${p.filename}($line) : eval()'d code"
-    let unit = SourceUnit { name: "", source: "<?php $text", short_tags: false }
+    let unit = SourceUnit { name: "", source: "<?php $text", short_tags: false, prepend: false }
     compile_unit(mut p, unit, line, move file, "eval")?
 }
 
@@ -1223,11 +1227,33 @@ priv fn compile_program(source: str, move directory: str, filename: str, units: 
     }
     let p = Parser { disabled: disabled.clone(), docs: move docs, units: units.clone(), included_bytes: 0, ticks: 0, probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
     p.tokens = move tokens
+    // The main script is a second compilation unit. Its declarations become
+    // visible only after the startup file returns, even for forward calls.
+    let startup = !units.is_empty() && units[0].prepend
+    if startup {
+        let file = unit_path(p, units[0])
+        p.units.clear()
+        let _ignored = compile_unit(mut p, units[0], 1, move file, "prepend")?
+        p.units = units.clone()
+        let result = temporary(mut p)
+        emit(mut p, 1, ["include_unit", filename.clone(), "weak", "main", move result])
+        emit(mut p, 1, ["link_unit"])
+    }
+    let first = p.code.len()
     top_level(mut p) catch {
         std.Malformed { at } => {
             if p.filename == filename && delimiter_error(p) is .Some(error) { return [error.clone()] }
             fail std.Malformed { at }
         },
+    }
+    if startup {
+        patch_here(mut p, first-2)
+        for i in first..p.code.len() {
+            if p.code[i].words[0] == "function" {
+                p.code[first-2].words.push("$i")
+                p.code[i].words[0] = "conditional"
+            }
+        }
     }
     finish_program(move p)?
 }

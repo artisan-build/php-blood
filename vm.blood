@@ -1322,7 +1322,7 @@ priv fn register_function(mut h: Heap, code: Vec<Instruction>, at: u64, mut out:
 }
 
 priv fn load_unit(mut h: Heap, mut code: Vec<Instruction>, pc: u64, mut out: Output) {
-    if code[pc].words[3] != "eval" && !h.included_units.contains(code[pc].words[1]) {
+    if code[pc].words[3] != "eval" && code[pc].words[3] != "main" && !h.included_units.contains(code[pc].words[1]) {
         h.included_units.push(code[pc].words[1].clone())
     }
     let known = for unit in h.loaded_units { if unit.entry == pc+1 { break true } } else { false }
@@ -1336,7 +1336,7 @@ priv fn load_unit(mut h: Heap, mut code: Vec<Instruction>, pc: u64, mut out: Out
     // have run. A conflicting function above prevents the entire unit running.
     let end = code[pc].target
     for i in pc+1..end {
-        if code[i].words[0] != "early_class" { continue }
+        if code[i].words[0] != "early_class" || h.unit_at[i] != pc+1 { continue }
         if !class_kind(code, unalias(h, code[i+1].words[1])).is_empty() {
             code[i].words[0] = "conditional_class"
             continue
@@ -1367,6 +1367,7 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
     for index in 0..code.len() {
         let ins = code[index]
         if ins.words[0] == "include_unit" {
+            if ins.words[3] == "prepend" { h.prepend_file = ins.words[1].clone() }
             while h.unit_at.len() < code.len() { h.unit_at.push(0) }
             for i in index+1..ins.target { h.unit_at[i] = index+1 }
         }
