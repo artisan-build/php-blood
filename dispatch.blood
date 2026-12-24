@@ -115,9 +115,29 @@ priv fn internal_constant(mut h: Heap, name: str, key: str) -> Value {
     .Undefined
 }
 
+priv fn spl_constant_owner(h: Heap, code: Vec<Instruction>, name: str, key: str) -> str {
+    if key != "STD_PROP_LIST" && key != "ARRAY_AS_PROPS" { return "" }
+    let owner = name.clone()
+    for _ in code {
+        if spl_array(owner) { return internal_type(owner) }
+        let at = class_at(code, owner)
+        if at == code.len() { break }
+        for i in class_members(code, at, code[at].target) {
+            if code[i].words[0] == "constant" && code[i].words[2] == key { return "" }
+        }
+        owner = unalias(h, code[at].words[2])
+    }
+    ""
+}
+
+priv fn builtin_class_constant(mut h: Heap, code: Vec<Instruction>, name: str, key: str) -> Value {
+    let base = spl_constant_owner(h, code, name, key)
+    internal_constant(mut h, if base.is_empty() { name.clone() } else { move base }, key)
+}
+
 priv fn constant_value(mut h: Heap, code: Vec<Instruction>, name: str, key: str, scope: str, mut active: Vec<str>, mut out: Output) -> Value {
     let resolved = if active.is_empty() { unalias(h, name) } else { unalias(h, lexical_class(code, scope, name)) }
-    let builtin = internal_constant(mut h, resolved, key)
+    let builtin = builtin_class_constant(mut h, code, resolved, key)
     if key == "RFC7231" && builtin != Value.Undefined { warn_builtin_constant("DateTimeInterface::RFC7231", mut out) }
     if builtin != Value.Undefined { return builtin }
     let at = constant_at(code, resolved, key, scope, false, name, mut out)

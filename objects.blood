@@ -155,6 +155,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
             continue
         }
         if std.text.eq_ignore_ascii_case(next, "stdClass") { lineage.push("stdClass"); break }
+        if spl_array(next) { lineage.push(internal_type(next)); break }
         if date_class(next) {
             let base = internal_type(next)
             if base != "DateTime" && base != "DateTimeImmutable" && base != "DateTimeZone" { out.unsupported = true; return .Null }
@@ -186,6 +187,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     }
     let id = allocate(mut h)
     h.tables[id].lineage = move lineage
+    if spl_array(next) { init_iterator_storage(mut h, id, internal_type(next)) }
     if inherits(h.tables[id], "DateTime") || inherits(h.tables[id], "DateTimeImmutable") { h.tables[id].interfaces.push("DateTimeInterface") }
     if inherits(h.tables[id], "Exception") || inherits(h.tables[id], "Error") {
         let number = handle(mut h)
@@ -225,10 +227,10 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
 
 priv fn clone_object(mut h: Heap, src: u64) -> Value {
     let id = duplicate(mut h, src)
-    if h.tables[src].lineage[0] == "ArrayIterator" {
+    if spl_backed(h.tables[src]) && h.tables[src].fields[0].owner == "ArrayIterator" {
         assign(mut h, h.tables[id].entries[0].cell, .Object(src))
         h.tables[id].cursor = 0
-    } else if h.tables[src].lineage[0] == "ArrayObject" || h.tables[src].lineage[0] == "WeakMap" || h.tables[src].lineage[0] == "SplObjectStorage" {
+    } else if spl_backed(h.tables[src]) || h.tables[src].lineage[0] == "WeakMap" || h.tables[src].lineage[0] == "SplObjectStorage" {
         let copy = duplicate(mut h, iterator_storage(h, src))
         if h.tables[src].lineage[0] == "SplObjectStorage" { h.tables[copy].cursor = 0; h.tables[id].cursor = 0 }
         if h.tables[src].lineage[0] == "WeakMap" {
@@ -460,9 +462,9 @@ priv fn object_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
             let hooked = for f in h.tables[id].fields { if f.hooks.read != 0 || backed_setter(f) { break true } } else { false }
             if !hooked { return pc+1 }
         }
-        let opaque = h.tables[id].closure is .Some(_) || spl_array(h.tables[id].lineage[0])
+        let opaque = h.tables[id].closure is .Some(_)
         let raw = w[0] == "get_mangled_object_vars" || h.tables[id].lineage[0] == "__PHP_Incomplete_Class"
-        let dst = if raw && !opaque { property_array(mut h, id) } else { allocate(mut h) }
+        let dst = if raw && !opaque { raw_properties(mut h, id) } else { allocate(mut h) }
         write_slot(mut h, w[1], .Array(dst), mut out)
         if raw || opaque { return pc+1 }
         h.tables[id].materialized = true
@@ -501,15 +503,20 @@ priv fn property_key(field: Field) -> Vec<u8> {
 
 priv fn property_array(mut h: Heap, wrapper: u64) -> u64 {
     let id = real_instance(h, wrapper)
-    if h.tables[id].lineage[0] == "WeakMap" || h.tables[id].lineage[0] == "SplObjectStorage" { return allocate(mut h) }
-    if spl_array(h.tables[id].lineage[0]) { return duplicate(mut h, iterator_storage(h, id)) }
+    if spl_backed(h.tables[id]) { return duplicate(mut h, iterator_storage(h, id)) }
+    raw_properties(mut h, id)
+}
+
+priv fn raw_properties(mut h: Heap, id: u64) -> u64 {
     let dst = allocate(mut h)
+    if h.tables[id].lineage[0] == "WeakMap" || h.tables[id].lineage[0] == "SplObjectStorage" { return dst }
     if h.tables[id].closure is .Some(_) {
         let c = create(mut h, .Object(id))
         insert(mut h, dst, .Int(0), c)
         return dst
     }
-    for i in 0..h.tables[id].entries.len() {
+    let start: u64 = if spl_backed(h.tables[id]) { 1 } else { 0 }
+    for i in start..h.tables[id].entries.len() {
         let c = h.tables[id].entries[i].cell
         if h.cells[c].value == Value.Undefined { continue }
         let key = property_key(h.tables[id].fields[i])

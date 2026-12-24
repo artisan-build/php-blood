@@ -449,7 +449,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
             out.fatal = "Fatal error: Class $owner cannot extend final class ${internal_type(dependency)}"
             return
         }
-        if i == at && (std.text.eq_ignore_ascii_case(dependency, "stdClass") || date_class(dependency) || !exception_type(dependency).is_empty()) { continue }
+        if i == at && (std.text.eq_ignore_ascii_case(dependency, "stdClass") || spl_array(dependency) || date_class(dependency) || !exception_type(dependency).is_empty()) { continue }
         if w[0] == "implements" {
             let key = std.text.ascii_lower_str(dependency)
             if key == "datetimeinterface" {
@@ -527,6 +527,13 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     }
     for i in own {
         let w = code[i].words
+        if w[0] == "constant" {
+            let base = spl_constant_owner(h, code, unalias(h, code[at].words[2]), w[2])
+            if !base.is_empty() {
+                let error = constant_contract(code, w, ["constant", move base, w[2].clone(), "", "public", "int", ""])
+                if !error.is_empty() { out.fatal = "Fatal error: $error"; return }
+            }
+        }
         if w[0] == "method_override" || w[0] == "property_override" {
             if override_target(code, ancestors, w) { continue }
             let label = if w[0] == "method_override" { "method" } else { "property" }

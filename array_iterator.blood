@@ -6,11 +6,20 @@ priv fn spl_array(name: str) -> bool {
     std.text.eq_ignore_ascii_case(name, "ArrayIterator") || std.text.eq_ignore_ascii_case(name, "ArrayObject")
 }
 
+priv fn spl_backed(t: Table) -> bool {
+    !t.fields.is_empty() && spl_array(t.fields[0].owner)
+}
+
 priv fn array_iterator(mut h: Heap, move name: str) -> Value {
     let id = allocate(mut h)
     let number = handle(mut h)
     h.tables[id].handle = number
     h.tables[id].lineage.push(name.clone())
+    init_iterator_storage(mut h, id, move name)
+    .Object(id)
+}
+
+priv fn init_iterator_storage(mut h: Heap, id: u64, move name: str) {
     if name == "WeakMap" { h.tables[id].interfaces = ["ArrayAccess", "Countable", "IteratorAggregate", "Traversable"] }
     else if name == "ArrayObject" { h.tables[id].interfaces = ["IteratorAggregate", "Traversable", "ArrayAccess", "Serializable", "Countable"] }
     else { h.tables[id].interfaces = ["SeekableIterator", "Traversable", "Iterator", "ArrayAccess", "Serializable", "Countable"] }
@@ -20,7 +29,6 @@ priv fn array_iterator(mut h: Heap, move name: str) -> Value {
     let empty = allocate(mut h)
     h.tables[empty].internal_storage = field.owner == "WeakMap" || field.owner == "SplObjectStorage"
     add_field(mut h, id, move field, .Array(empty))
-    .Object(id)
 }
 
 priv fn iterator_storage(h: Heap, id: u64) -> u64 {
@@ -34,7 +42,7 @@ priv fn iterator_storage(h: Heap, id: u64) -> u64 {
     }
 }
 
-priv fn array_iterator_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
+priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
     if h.tables[id].lineage[0] == "SplObjectStorage" {
         let result = object_storage_call(mut h, id, w, mut out)
@@ -42,9 +50,17 @@ priv fn array_iterator_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
         return true
     }
     let weak = h.tables[id].lineage[0] == "WeakMap"
-    if !weak && !spl_array(h.tables[id].lineage[0]) { return false }
-    let aggregate = h.tables[id].lineage[0] == "ArrayObject"
+    if !weak && !spl_backed(h.tables[id]) { return false }
+    let aggregate = h.tables[id].fields[0].owner == "ArrayObject"
     let method = std.text.ascii_lower_str(w[1])
+    if h.tables[id].lineage.len() > 1 {
+        let parts = w[1].split("::")
+        let owner = if parts.len() == 2 { class_name(h, code, parts[0]) } else { h.tables[id].lineage[0].clone() }
+        if parts.len() == 2 { method = std.text.ascii_lower_str(parts[1]) }
+        if implementation(code, owner, method) < code.len() { return false }
+        if parts.len() == 2 && !spl_array(owner) { return false }
+        if method != "__clone" && !declared_member(h, code, h.tables[id].fields[0].owner, method, true, false) { return false }
+    }
     let src = iterator_storage(h, id)
     let size = h.tables[src].entries.len()
     let i = forward_entry(h.tables[src], h.tables[id].cursor)
@@ -55,8 +71,8 @@ priv fn array_iterator_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
         if w.len() == 5 {
             let arg = read_value(h, w[4], mut out)
             let backing = if arg is .Array(input) { Value.Array(duplicate(mut h, input)) }
-                else if arg is .Object(parent) && spl_array(h.tables[parent].lineage[0]) && iterator_storage(h, parent) != src {
-                    let class = h.tables[id].lineage[0].clone()
+                else if arg is .Object(parent) && spl_backed(h.tables[parent]) && iterator_storage(h, parent) != src {
+                    let class = h.tables[id].fields[0].owner.clone()
                     let label = if method == "__construct" { "__construct" } else { "exchangeArray" }
                     diagnose(mut out, "Deprecated: $class::$label(): Using an object as a backing array for $class is deprecated, as it allows violating class constraints and invariants")
                     Value.Object(parent)
