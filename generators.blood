@@ -40,6 +40,7 @@ priv fn generator_type(hint: str) -> bool {
 // Suspended locals belong to the generator. While running they belong to
 // the VM instead, and the resume frame keeps the generator itself alive.
 priv struct Generator {
+    suppression: Vec<i64>, suppression_base: u64,
     extra: Vec<u64>, factory: u64, closing: bool, prior: u64, child: u64,
     vars: Vec<u64>, regions: Vec<Region>, target: u64, pc: u64, argc: u64,
     scope: str, called: str, key: u64, value: u64, largest: i64,
@@ -84,7 +85,7 @@ priv fn make_generator(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> 
     // The generator owns its closure even after the execution frame closes.
     let factory = h.vars[closure_slot()]
     if factory != 0 { h.cells[factory].owners += 1 }
-    let gen = Generator { extra: move extra, factory, closing: false, prior: 0, child: 0, vars: std.mem.take(mut h.vars), regions: [], target: frame.target, pc: frame.target+1,
+    let gen = Generator { suppression: [], suppression_base: 0, extra: move extra, factory, closing: false, prior: 0, child: 0, vars: std.mem.take(mut h.vars), regions: [], target: frame.target, pc: frame.target+1,
         argc: frame.argc, scope: move frame.scope, called: move frame.called, key, value, largest: -1,
         yields: 0, rewindable: false, pending_relay: false, recovering: false, running: false, closed: false, result: 0 }
     h.generators.push(move gen)
@@ -239,7 +240,7 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
     }
     if h.frames.len() >= 256 { out.unsupported = true; return pc }
     let root = create(mut h, .Object(id))
-    restore_generator(mut h, g, root, pc, out.line)
+    restore_generator(mut h, g, root, pc, mut out)
     let next = h.generators[g].pc
     if !first && !aborted {
         let pause = code[next-1].words
@@ -257,7 +258,13 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
     next
 }
 
-priv fn restore_generator(mut h: Heap, g: u64, root: u64, pc: u64, line: u64) {
+priv fn restore_generator(mut h: Heap, g: u64, root: u64, pc: u64, mut out: Output) {
+    let line = out.line
+    h.generators[g].suppression_base = out.suppression.len()
+    while !h.generators[g].suppression.is_empty() {
+        let saved = h.generators[g].suppression.pop() catch { std.NotFound => { assert false; return } }
+        out.suppression.push(saved)
+    }
     let target = h.generators[g].target
     let frame = Frame { vars: std.mem.take(mut h.vars), caller: pc, target, scope: h.generators[g].scope.clone(),
         called: h.generators[g].called.clone(), resume: .Generator(root), argc: h.generators[g].argc, line, pending_base: h.pending.len() }
@@ -267,6 +274,7 @@ priv fn restore_generator(mut h: Heap, g: u64, root: u64, pc: u64, line: u64) {
     while !h.generators[g].regions.is_empty() {
         let block = h.generators[g].regions.pop() catch { std.NotFound => { assert false; return } }
         block.depth = h.frames.len()
+        block.suppression += h.generators[g].suppression_base
         h.regions.push(block)
     }
 }
@@ -319,8 +327,16 @@ priv fn pause_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     h.generators[g].child = tag
     if w[0] == "relay" { bind(mut h, .Var(variable(w[1])), 0) }
     if tag == 0 { h.generators[g].pending_relay = false }
+    // Unlike a Fiber, a generator shares its caller's live mask. Only the
+    // saved values for unfinished @ expressions move with the suspended frame.
+    let base = h.generators[g].suppression_base
+    while out.suppression.len() > base {
+        let saved = out.suppression.pop() catch { std.NotFound => { assert false; return pc } }
+        h.generators[g].suppression.push(saved)
+    }
     while !h.regions.is_empty() && h.regions[h.regions.len()-1].depth == depth {
         let block = pop_region(mut h)
+        block.suppression -= base
         h.generators[g].regions.push(block)
     }
     let frame = h.frames.pop() catch { std.NotFound => { assert false; return pc } }

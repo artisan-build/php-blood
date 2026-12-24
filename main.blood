@@ -8,14 +8,14 @@ priv struct Output {
     status: u8, fatal_call: str,
     buffers: Vec<OutputBuffer>,
     data: std.bytes.Bytes, errors: std.bytes.Bytes, inline_errors: bool, line: u64, unsupported: bool, fatal: str,
-    uncaught: str, file: str, reporting: i64, suppression: u64, handling: bool, handlers: Vec<Callback>, exceptions: Vec<Callback>,
+    uncaught: str, file: str, reporting: i64, reporting_setting: IniSetting, suppression: Vec<i64>, handling: bool, handlers: Vec<Callback>, exceptions: Vec<Callback>,
     notices: Vec<Notice>, last: Option<Notice>, shutdown: Vec<ShutdownCall>, shutdown_index: u64, parser_error: bool
 }
 
 priv fn output(inline_errors: bool) -> Output {
     Output { response_code: 0, status_line: false, final_headers: false,
         header_root: 0, sent_line: 0, sending: .None, pending_debug: [], byte_write: .None, buffers: [], data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1, unsupported: false, fatal: "",
-        uncaught: "", file: "Standard input code", reporting: -1, suppression: 0, handling: false, handlers: [], exceptions: [], notices: [], last: .None,
+        uncaught: "", file: "Standard input code", reporting: -1, reporting_setting: ini_setting("-1"), suppression: [], handling: false, handlers: [], exceptions: [], notices: [], last: .None,
         shutdown: [], shutdown_index: 0, parser_error: false, status: 0, fatal_call: "" }
 }
 
@@ -686,7 +686,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             return 2
         }
         let result = output(inline_errors)
-        result.reporting = reporting
+        result.reporting = signed_int32(reporting)
+        result.reporting_setting = ini_setting("$reporting")
         result.file = h.filename.clone()
         let finished = provide { LibMath, Entropy } { interpret(mut h, mut code, mut result) }
         if !finished {

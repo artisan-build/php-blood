@@ -58,6 +58,8 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+error_reporting/bug27731 error_reporting/bug33771 error_reporting/error_reporting01 error_reporting/error_reporting02
+error_reporting/error_reporting06 error_reporting/error_reporting07 error_reporting/error_reporting10
 assert/bug70528 assert/expect_001 assert/expect_003 assert/expect_004 assert/expect_005 assert/expect_012 assert/expect_018
 bug55247 dynamic_call/bug69124 dynamic_call/dynamic_call_to_ref_returning_function
 magic_methods/call_static_002 magic_methods/call_static_007 exceptions/exception_before_fatal

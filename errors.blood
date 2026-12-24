@@ -27,6 +27,15 @@ priv fn error_builtin(name: str) -> bool {
     }
 }
 
+// @ saves the live mask, not the INI text. A callback that enables a
+// nonfatal level cancels restoration, even when the callback throws.
+priv fn restore_reporting(mut out: Output, depth: u64) {
+    while out.suppression.len() > depth {
+        let prior = out.suppression.pop() catch { std.NotFound => { assert false; return } }
+        if (out.reporting & ~4437) == 0 && (prior & ~4437) != 0 { out.reporting = prior }
+    }
+}
+
 priv fn fallback(mut out: Output, notice: Notice) {
     out.last = .Some(notice.clone())
     if notice.level == 256 {
@@ -34,7 +43,7 @@ priv fn fallback(mut out: Output, notice: Notice) {
         out.fatal = "Fatal error: ${notice.text}"
         return
     }
-    if out.suppression != 0 || (out.reporting & notice.level) == 0 { return }
+    if (out.reporting & notice.level) == 0 { return }
     let label = match notice.level {
         8 | 1024 => "Notice", 8192 | 16384 => "Deprecated", _ => "Warning",
     }
@@ -164,13 +173,16 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Va
     let arg = if args.is_empty() { Value.Null } else { args[0].clone() }
     let strict = h.strict
     if op == "error_reporting" {
-        let old = if out.suppression == 0 { out.reporting } else { out.reporting & 4437 }
+        let old = out.reporting
         if arg != Value.Null {
             let .Int(mask) = declared_value(mut h, arg, "int", strict, mut out) else {
                 out.fatal = "TypeError: error_reporting(): Argument #1 ($$error_level) must be of type ?int, ${given_type(h, arg)} given"
                 return .Null
             }
-            out.reporting = mask
+            if mask != old {
+                out.reporting = signed_int32(mask)
+                out.reporting_setting.current = std.bytes.of_str("$mask")
+            }
         }
         return .Int(old)
     }
