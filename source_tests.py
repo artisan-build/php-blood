@@ -89,6 +89,9 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+prop_const_expr/basic prop_const_expr/class_const prop_const_expr/default_args
+prop_const_expr/enum_initializer prop_const_expr/non_enums_rhs prop_const_expr/property_initializer
+prop_const_expr/static_initalizer prop_const_expr/static_property_initializer
 type_declarations/add_return_type type_declarations/closure_with_variadic
 type_declarations/self_on_closure_in_method type_declarations/standalone_null
 type_declarations/static_type_in_final_class type_declarations/internal_function_strict_mode

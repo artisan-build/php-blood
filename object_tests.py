@@ -1383,6 +1383,15 @@ if __name__ == '__main__':
         try{ReflectionReference::fromArrayElement($a,'0');}catch(ReflectionException $e){echo $e;}
         var_dump($id===ReflectionReference::fromArrayElement($a,0)->getId());
         unset($r);var_dump(ReflectionReference::fromArrayElement($a,0));''')
+    compare_source('enum property defaults retain their source operators in reflection', b'''<?php
+        enum Key:int{case Code=17;}
+        function f($name=Key::Code?->name,$number=Key::Code->value){}
+        $f=new ReflectionFunction('f');echo $f;
+        foreach($f->getParameters() as $p)var_dump($p->isDefaultValueConstant(),$p->getDefaultValue());''')
+    compare_source('omitted property defaults construct before rejecting an ordinary object', b'''<?php
+        class Message{function __construct(){echo "create";}function __get($k){echo "read";}}
+        function f($v=(new Message)?->text){echo $v;}
+        f('override');for($i=0;$i<2;$i++)try{f();}catch(Error $e){echo $e->getMessage();}''')
     compare_source('enum reflection coerces a named value but its closure uses caller strictness', b'''<?php
         declare(strict_types=1);enum E:int{case A=3;}
         $m=new ReflectionMethod(E::class,'from');$f=$m->getClosure();

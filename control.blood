@@ -626,6 +626,15 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
             objects.push(p.cursor)
             slots.push(slot.clone())
             object_initializer(mut p)?
+        } else if peek(p) == "(" && p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "new" {
+            objects.push(p.cursor)
+            slots.push(slot.clone())
+            p.cursor += 1
+            let _ = object_initializer(mut p)?
+            expect(mut p, ")")?
+            if !accept(mut p, "->") && !accept(mut p, "?->") { fail std.Malformed { at: param_line } }
+            let _ = identifier(mut p)?
+            "#object:"
         } else { declared_initializer(mut p, false)? }
         let param = p.names[variable(slot)].clone()
         let limit = records.len()
@@ -773,6 +782,9 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         emit(mut p, at, ["supplied", slots[i].clone()])
         let base = p.temps
         let value = expression(mut p)?
+        for j in skip+1..p.code.len() {
+            if p.code[j].words[0] == "fetch" { p.code[j].words[0] = "constant_fetch" }
+        }
         emit(mut p, at, ["default_arg", slots[i].clone(), move value])
         cleanup(mut p, base, at)
         patch_here(mut p, skip)

@@ -164,7 +164,7 @@ priv fn construct_parameter(mut h: Heap, code: Vec<Instruction>, id: u64, mut ar
 // Reflection reports the lexical name before namespace fallback or lookup.
 // An undefined constant can still have a perfectly valid name here.
 priv fn parameter_constant(text: str, mut out: Output) -> str {
-    if text.starts_with("[") || text.contains(" ") || text.starts_with("#;") || text.starts_with("#dim:") || text.starts_with("#coalesce:") || text.starts_with("#fresh:") || text.starts_with("#object:") { return "" }
+    if text.starts_with("[") || text.contains(" ") || text.starts_with("#;") || text.starts_with("#dim:") || text.starts_with("#prop:") || text.starts_with("#coalesce:") || text.starts_with("#fresh:") || text.starts_with("#object:") { return "" }
     if text.starts_with("#") { return text[1..].clone().split("|")[0].clone() }
     if !text.contains("::") { return "" }
     let parts = text.split("::")
@@ -233,6 +233,12 @@ priv fn reflected_literal(h: Heap, value: Value, mut out: Output) -> str {
 
 // Reflection describes unresolved arguments without looking them up or constructing objects.
 priv fn initializer_text(mut h: Heap, code: Vec<Instruction>, owner: str, fallback: str, mut out: Output) -> str {
+    if fallback.starts_with("#prop:") && !fallback.contains(" ") {
+        let parts = fallback.split(":")
+        let text = initializer_text(mut h, code, owner, binary_text(literal("s${parts[1]}")), mut out)
+        for i in 2..parts.len() { text.push(parts[i]) }
+        return text
+    }
     if fallback.starts_with("#fresh:") || fallback.starts_with("#shared:") {
         let parts = fallback.split(":")
         if parts.len() == 6 {
