@@ -48,6 +48,10 @@ priv fn enum_method_owner(owner: str, name: str) -> str {
     if owner == "BackedEnum" && name == "cases" { "UnitEnum" } else { owner.clone() }
 }
 
+priv fn enum_return_type(name: str) -> str {
+    match name { "cases" => "array", "from" => "static", _ => "?static" }
+}
+
 priv fn reflected_methods(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, mut args: Vec<Value>, mut out: Output) -> Value {
     let many = label == "getMethods"
     let ctor = label == "getConstructor"
@@ -213,7 +217,7 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
             "isinternal" | "hasreturntype" => return .Bool(true),
             "isuserdefined" | "getfilename" | "getstartline" | "getendline" | "isgenerator" | "isdeprecated" | "isvariadic" | "returnsreference" => return .Bool(false),
             "getnumberofparameters" | "getnumberofrequiredparameters" => return .Int(if name == "cases" { 0 } else { 1 }),
-            "getreturntype" => return type_reflector(mut h, code, owner, match name { "cases" => "array", "from" => "static", _ => "?static" }),
+            "getreturntype" => return type_reflector(mut h, code, owner, enum_return_type(name)),
             "getextensionname" | "getextension" => return extension_result(mut h, method, if contract { "Core" } else if owner == "PropertyHookType" { "Reflection" } else { "" }),
             "getstaticvariables" => return .Array(allocate(mut h)),
             "hasprototype" => return .Bool(!contract),

@@ -77,24 +77,27 @@ priv fn constant_closure(mut p: Parser) -> u64 fails { std.Malformed } {
 
 // Validate the constant subset before replaying it as a normal constructor
 // call in the callee. Arbitrary runtime expressions are not legal defaults.
-priv fn object_initializer(mut p: Parser) fails { std.Malformed } {
+priv fn object_initializer(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
     expect(mut p, "new")?
     if peek(p) == "static" { emit(mut p, line, ["declaration_error", "\"static\" is not allowed in compile-time constants"]) }
     if peek(p) == "class" || is_variable(p) { fail std.Malformed { at: line } }
-    let _ = class_reference(mut p)?
+    let name = class_reference(mut p)?
     if accept(mut p, "(") {
         while !accept(mut p, ")") {
+            name = ""
             if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
                 let _ = identifier(mut p)?
                 expect(mut p, ":")?
             }
-            if peek(p) == "new" { object_initializer(mut p)? }
+            if peek(p) == "new" { let _ = object_initializer(mut p)? }
             else { let _ = class_initializer(mut p)? }
             if !accept(mut p, ",") { expect(mut p, ")")?; break }
         }
     }
-    if accept(mut p, ".") || accept(mut p, "<") || accept(mut p, ">") { let _ = class_initializer(mut p)? }
+    if accept(mut p, ".") || accept(mut p, "<") || accept(mut p, ">") { let _ = class_initializer(mut p)?; name = "" }
+    // The callee replays all expressions. Reflection can describe a bare constructor directly.
+    "#object:$name"
 }
 
 // Check only values known at declaration time. Constants, objects and
@@ -118,7 +121,7 @@ priv fn declared_initializer(mut p: Parser, shared: bool) -> str fails { std.Mal
     if shared && peek(p) == "new" {
         let line = row(p)
         emit(mut p, line, ["declaration_error", "New expressions are not supported in this context"])
-        object_initializer(mut p)?
+        let _ = object_initializer(mut p)?
         return "n"
     }
     let start = p.cursor
@@ -287,6 +290,17 @@ priv fn initializer_math(mut h: Heap, code: Vec<Instruction>, owner: str, mut to
 // self and parent resolve in the declaring class, even when a child reads
 // an inherited constant or overrides the name it refers to.
 priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str, mut active: Vec<str>, mut out: Output) -> Value {
+    if text.starts_with("#object:") {
+        let name = unalias(h, lexical_class(code, owner, text[8..].clone()))
+        if name.is_empty() || implementation(code, name, "__construct") < code.len() ||
+            (class_at(code, name) == code.len() && !std.text.eq_ignore_ascii_case(name, "stdClass")) {
+            out.unsupported = true
+            return .Null
+        }
+        let value = instantiate(mut h, code, name, mut out)
+        if value is .Object(id) { constructed(mut h, code, id) }
+        return value
+    }
     if text.starts_with("#coalesce:") {
         let parts = text.split(":")
         for i in 1..parts.len() {
