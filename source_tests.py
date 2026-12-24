@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+lsb/lsb_014 lsb/lsb_023 traits/bug55424 traits/bug55355
 grammar/bug55445
 namespaces/ns_022 namespaces/ns_027 namespaces/ns_028 namespaces/ns_065 namespaces/ns_066
 class_alias/bug76451 class_alias/bug76451_2
@@ -350,7 +351,8 @@ get_class_methods/get_class_methods_001 get_class_methods/get_class_methods_002 
 traits/bug55214 traits/bug75607a traits/gh10935
 anon/008 bug42772
 bug28442 bug30140 bug46308 bug78335 bug81626 gh10168/assign_static_untyped_prop inheritance/bug30451
-lsb/lsb_001 lsb/lsb_002 lsb/lsb_019 lsb/lsb_020 lsb/lsb_024 magic_methods/bug51822 magic_methods/bug68652
+lsb/lsb_001 lsb/lsb_002 lsb/lsb_003 lsb/lsb_004 lsb/lsb_005 lsb/lsb_015 lsb/lsb_016 lsb/lsb_017
+lsb/lsb_019 lsb/lsb_020 lsb/lsb_024 magic_methods/bug51822 magic_methods/bug68652
 property_hooks/parent_syntax symtable_cache_recursive_dtor type_declarations/typed_properties_023 type_declarations/typed_properties_080
 bug64555 bug26010 bug40757 bug27798 bug71336 gh20177
 variable_with_integer_name variable_with_boolean_name varvars_by_ref bug38211

@@ -435,8 +435,17 @@ priv fn type_hint(mut p: Parser, scope: u64, line: u64) -> str fails { std.Malfo
             }
         }
         if grouped {
+            let close = row(p)
             expect(mut p, ")")?
-            if parts.is_empty() || (types.is_empty() && peek(p) != "|") { fail std.Malformed { at: line } }
+            if parts.is_empty() {
+                emit(mut p, close, ["parse_error", "syntax error, unexpected token \")\", expecting token \"&\""])
+                if !returning && !is_variable(p) && !peek(p).is_empty() && identifier_start(peek(p).byte(0)) { p.cursor += 1 }
+                return name
+            }
+            if types.is_empty() && peek(p) != "|" {
+                let kind = if is_variable(p) { "variable" } else { "token" }
+                emit(mut p, row(p), ["parse_error", "syntax error, unexpected $kind \"${peek(p)}\", expecting \"|\""])
+            }
             name = "($name)"
         } else if !parts.is_empty() && peek(p) == "|" { fail std.Malformed { at: line } }
         let kind = std.text.ascii_lower_str(name)
