@@ -79,7 +79,8 @@ priv fn static_expression(mut p: Parser, line: u64, move prefix: str) -> str fai
             emit(mut p, line, [arithmetic_name(symbol), dst.clone(), move rhs])
         }
     } else { emit(mut p, line, [prefix.clone(), dst.clone()]) }
-    emit(mut p, line, ["static_access", move scope, move field, "write", dst.clone(), move prefix])
+    // A compound update already fetched the property. A coalescing write fetches it again.
+    emit(mut p, line, ["static_access", move scope, move field, "write", dst.clone(), if compound { move op } else { move prefix }])
     if coalesce { patch_here(mut p, end) }
     if old.is_empty() { dst } else { old }
 }
@@ -97,6 +98,33 @@ priv fn runtime_class(h: Heap, code: Vec<Instruction>, operand: str, mut out: Ou
     ""
 }
 
+// Run before argument evaluation so a throwing handler can cancel even a magic call.
+priv fn warn_trait_call(h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) {
+    let at = class_at(code, class_name(h, code, w[1]))
+    if at == code.len() || code[at].words[3] != "trait" { return }
+    let owner = code[at].words[1]
+    let target = implementation(code, owner, w[2])
+    let full = if target < code.len() && (code[target].words[2] == "public" || scope_of(h) == owner) {
+        code[target].words[1].clone()
+    } else if implementation(code, owner, "__callStatic") < code.len() { "$owner::${w[2]}" } else { return }
+    diagnose(mut out, "Deprecated: Calling static trait method $full is deprecated, it should only be called on a class using the trait")
+}
+
+priv fn warn_trait_property(h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) {
+    let at = class_at(code, runtime_class(h, code, w[1], mut out))
+    if at == code.len() || code[at].words[3] != "trait" { return }
+    let owner = code[at].words[1]
+    let field = if w[2].starts_with(":") { "$$${property_name(h, w[2], mut out)}" } else { w[2].clone() }
+    for i in class_members(code, at, code[at].target) {
+        let member = code[i].words
+        if member[0] != "static_field" || member[2] != field { continue }
+        if member[3] == "public" || scope_of(h) == owner {
+            diagnose(mut out, "Deprecated: Accessing static trait property $owner::$field is deprecated, it should only be accessed on a class using the trait")
+        }
+        return
+    }
+}
+
 // Reflection and direct access share the same type source and reference cell.
 priv fn static_storage(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Output) -> u64 {
     let root = named_static(h, at, at)
@@ -108,7 +136,8 @@ priv fn static_storage(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     let id = allocate(mut h)
     let info = dynamic_field(field[2][1..].clone())
     info.owner = field[1].clone()
-    info.hint = field[4].clone()
+    info.hint = if class_kind(code, field[1]) == "trait" { field[4].clone() }
+        else { resolved_hint(code, field[1], field[1], field[4]) }
     add_field(mut h, id, move info, move initial)
     root = create(mut h, .Array(id))
     h.statics.push(StaticLocal { target: at, pc: at, cell: root })
@@ -190,7 +219,8 @@ priv fn static_property(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
                     check_overflow(h, c, w[5], mut out)
                     if !out.fatal.is_empty() { return }
                 }
-                let checked = declared_value(mut h, raw, field[4], h.strict, mut out)
+                let hint = h.tables[table].fields[0].hint.clone()
+                let checked = declared_value(mut h, raw, hint, h.strict, mut out)
                 if checked == Value.Undefined {
                     out.fatal = "TypeError: Cannot assign ${given_type(h, raw)} to property ${field[1]}::${field[2]} of type ${field[4]}"
                     return
