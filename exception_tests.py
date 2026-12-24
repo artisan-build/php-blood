@@ -7,6 +7,11 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('folding a scalar class receiver prevents earlier output',
+                b'<?php echo "before"; (1 / 2)::class;', 255)
+    diagnostics('a numeric warning keeps the class receiver at runtime',
+                b'<?php echo "before"; (1 + "2x")\n::class;', 255)
+    compare_source('class names accept literal concatenation', b'<?php var_dump(("Alpha" . "Beta")::class);')
     diagnostics('invalid relative catch type points to the first union member', b'''<?php
         try {} catch (
             Exception |

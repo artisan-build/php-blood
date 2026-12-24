@@ -823,6 +823,8 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
         }
         let direct = peek(p) == "("
         let qualified = peek(p) == "::"
+        let expression_scope = qualified && p.cursor >= 2 && p.tokens[p.cursor-1].text == ")"
+        let receiver_line = if expression_scope { p.tokens[p.cursor-2].line } else { line }
         if peek(p) == "?->" {
             skips.push(p.code.len())
             emit(mut p, line, ["skip_null", path.clone(), ""])
@@ -832,7 +834,7 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
             p.cursor += 1
             if literal_scope(mut p, path, true) { continue }
             let dst = temporary(mut p)
-            emit(mut p, line, ["object_class", dst.clone(), move path])
+            emit(mut p, receiver_line, ["object_class", dst.clone(), move path])
             path = move dst
             continue
         }
@@ -841,6 +843,7 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
             let variable_scope = !path.starts_with("@")
             let receiver = temporary(mut p)
             emit(mut p, line, ["copy", receiver.clone(), move path])
+            if expression_scope { emit(mut p, receiver_line, ["check_scope", receiver.clone()]) }
             if qualified && is_variable(p) && !variable_method(p, p.cursor) {
                 let field = take_token(mut p)?
                 path = temporary(mut p)
