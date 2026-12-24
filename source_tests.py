@@ -1062,6 +1062,20 @@ if __name__ == '__main__':
     for group, count in [('Iterator', 2), ('IteratorAggregate', 4), ('Objects', 6)]:
         language.extend(f'foreachLoop{group}.{i:03}' for i in range(1, count+1))
     language.append('foreach_with_references_001')
+    language.extend('''constants/PHP_INT_64bit integer_literals/binary_64bit integer_literals/hexadecimal_64bit
+                       integer_literals/octal_64bit string/unicode_escape string/unicode_escape_empty
+                       string/unicode_escape_incomplete string/unicode_escape_large_codepoint string/unicode_escape_legacy
+                       string/unicode_escape_sign string/unicode_escape_sign2 string/unicode_escape_surrogates
+                       string/unicode_escape_whitespace'''.split())
+    operators = '''bitwiseShiftLeft_variationStr2 bitwiseShiftRight_variationStr2 bitwiseShiftLeft_variationStr_64bit
+                   coalesce nan-comparison-false operator_gt_variation operator_lt_variation operator_spaceship_basic
+                   overloaded_property_ref'''.split()
+    for op in '''add bitwiseAnd bitwiseNot bitwiseOr bitwiseShiftLeft bitwiseShiftRight bitwiseXor divide
+                 modulus multiply negate postdec postinc predec preinc subtract'''.split():
+        operators.extend([op+'_basiclong_64bit', op+'_variationStr'])
+    for op in 'equals gt gt_or_equal identical lt lt_or_equal notequals notidentical'.split():
+        operators.extend([f'operator_{op}_basic', f'operator_{op}_variation_64bit'])
+    language.extend('operators/'+case for case in operators)
     basic = '''001 006 007 008 009 010 array_key_exists_null_deprecation array_null_offset_deprecation
                ini_parse_quantity_basic ini_parse_quantity_warnings header_register_callback header_register_callback_after_output'''.split()
     core = ['lang/' + case for case in language] + ['basic/' + case for case in basic]
@@ -2212,7 +2226,7 @@ for ($i = 0; $i < 2; ++$i) {
         print_r($a); var_dump($a);''')
     invalid = [f'function f({hint} $x) {{}}' for hint in (
         'int|INT', 'false|true', '(B&A)|(A&B)', 'A|(A&B)', 'mixed|int', 'iterable&Iterator', '?int|float', '?A&B')]
-    for suffix in [*invalid, '$a = [']:
+    for suffix in [*invalid, '$a = [', 'echo "first\r\n\\u{110000!}";', 'echo "first\n\\u{110000}";']:
         source = f'<?php $a = [1]; var_dump($a);\n{suffix}'.encode()
         reference = run([PHP, *FLAGS, '-d', 'display_errors=stderr'], source)
         actual = run(['./php_blood', '--php'], source)
