@@ -3,23 +3,25 @@ namespace php_blood
 priv fn start_preg_callback(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, count: u64, autoload: bool, mut out: Output) -> u64 {
     let w = code[pc].words
     let op = w[5]
-    if count < 3 || count > 6 {
-        let expected = if count < 3 { "at least 3" } else { "at most 6" }
+    let mapped = op == "preg_replace_callback_array"
+    let required: u64 = if mapped { 2 } else { 3 }
+    if count < required || count > required+3 {
+        let expected = if count < required { "at least $required" } else { "at most ${required+3}" }
         out.fatal = "ArgumentCountError: $op() expects $expected arguments, $count given"
         return pc
     }
     let labels = ["pattern", "callback", "subject", "limit", "count", "flags"]
     for i in 0..count {
-        let label = labels[i]
+        let label = labels[if mapped && i > 0 { i+1 } else { i }]
         let parameter = "#${i+1} ($$$label)"
         if h.tables[id].entries[i].cell == 0 {
-            if i >= 3 { continue }
+            if i >= required { continue }
             out.fatal = "ArgumentCountError: $op(): Argument $parameter not passed"
             return pc
         }
-        if i == 4 { continue }
+        if label == "count" { continue }
         let raw = detail(h, id, i)
-        if i == 1 {
+        if label == "callback" {
             warn_relative_callback(h, code, raw, mut out)
             if !callable_value(h, code, raw) {
                 if autoload {
@@ -30,13 +32,17 @@ priv fn start_preg_callback(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u6
             }
             continue
         }
-        if i < 3 && raw is .Array(_) { continue }
-        if i < 3 && raw is .Object(obj) && inherits(h.tables[obj], "Stringable") { out.unsupported = true; return pc }
-        let hint = if i < 3 { "string" } else { "int" }
-        let expected = if i < 3 { "array|string" } else { "int" }
+        if i < required && raw is .Array(_) { continue }
+        if mapped && i == 0 {
+            out.fatal = "TypeError: $op(): Argument $parameter must be of type array, ${given_type(h, raw)} given"
+            return pc
+        }
+        if i < required && raw is .Object(obj) && inherits(h.tables[obj], "Stringable") { out.unsupported = true; return pc }
+        let hint = if i < required { "string" } else { "int" }
+        let expected = if i < required { "array|string" } else { "int" }
         let value = if raw == Value.Null && !h.strict {
             diagnose(mut out, "Deprecated: $op(): Passing null to parameter $parameter of type $expected is deprecated")
-            if i < 3 { Value.Binary([]) } else { Value.Int(0) }
+            if i < required { Value.Binary([]) } else { Value.Int(0) }
         } else { declared_value(mut h, raw, hint, h.strict, mut out) }
         if value == Value.Undefined {
             out.fatal = "TypeError: $op(): Argument $parameter must be of type $expected, ${given_type(h, raw)} given"
@@ -44,11 +50,13 @@ priv fn start_preg_callback(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u6
         }
         if value != raw { set_detail(mut h, id, i, move value) }
     }
-    let callback = detail(h, id, 1)
-    write_slot(mut h, w[3], move callback, mut out)
-    let result = if detail(h, id, 2) is .Array(_) { Value.Array(allocate(mut h)) } else { Value.Null }
+    if !mapped {
+        let callback = detail(h, id, 1)
+        write_slot(mut h, w[3], move callback, mut out)
+    }
+    let result = if mapped { detail(h, id, 1) } else if detail(h, id, 2) is .Array(_) { Value.Array(allocate(mut h)) } else { Value.Null }
     // Active match set, subject and pattern cursors, count, output, work and size.
-    let batch = trace_inputs(mut h, [.Null, .Int(0), .Int(0), .Int(0), move result, .Int(0), .Int(0)])
+    let batch = trace_inputs(mut h, [.Null, .Int(0), .Int(0), .Int(0), move result, .Int(0), .Int(0), .Null, .Null, .Int(0)])
     write_slot(mut h, w[4], .Array(batch), mut out)
     pc+1
 }
@@ -67,10 +75,37 @@ priv fn preg_callback_row(mut h: Heap, code: Vec<Instruction>, pc: u64, interrup
     let subjects = s.to_u64()
     let patterns = p.to_u64()
     let n = h.tables[id].entries.len()
-    let input = detail(h, id, 2)
-    let searches = detail(h, id, 0)
+    let mapped = w[7] == "preg_replace_callback_array"
+    let limit_at: u64 = if mapped { 2 } else { 3 }
+    let input = if mapped { detail(h, batch, 7) } else { detail(h, id, 2) }
+    let searches = if mapped { detail(h, batch, 8) } else { detail(h, id, 0) }
     let text = Value.Undefined
+    let pattern_error = ""
     loop {
+        // A callback map runs one complete pass over all subjects before
+        // validating the next callback. An empty map returns the input as-is.
+        if mapped && searches == Value.Null {
+            if interrupted { return pc }
+            let .Array(map) = detail(h, id, 0) else { assert false; return pc }
+            let .Int(cursor) = detail(h, batch, 9) else { assert false; return pc }
+            let pos = forward_entry(h.tables[map], cursor.to_u64())
+            if pos == h.tables[map].entries.len() { break }
+            searches = h.tables[map].entries[pos].key.clone()
+            let cb = detail(h, map, pos)
+            if !(searches is .Binary(_)) || !callable_value(h, code, cb) {
+                let reason = if searches is .Binary(_) { "valid callbacks" } else { "string patterns as keys" }
+                out.fatal = "TypeError: ${w[7]}(): Argument #1 ($$pattern) must contain only $reason"
+                return pc
+            }
+            write_slot(mut h, code[pc+1].words[3], move cb, mut out)
+            input = detail(h, batch, 4)
+            set_detail(mut h, batch, 7, input.clone())
+            set_detail(mut h, batch, 8, searches.clone())
+            set_detail(mut h, batch, 9, .Int(pos.to_i64()+1))
+            let dst = if input is .Array(_) { Value.Array(allocate(mut h)) } else { Value.Null }
+            set_detail(mut h, batch, 4, move dst)
+            subjects = 0
+        }
         if detail(h, batch, 0) is .Array(state) {
             let .Array(matches) = detail(h, state, 0) else { assert false; return pc }
             let .Array(pieces) = detail(h, state, 2) else { assert false; return pc }
@@ -78,7 +113,7 @@ priv fn preg_callback_row(mut h: Heap, code: Vec<Instruction>, pc: u64, interrup
             if index < h.tables[matches].entries.len() {
                 // With a pending exception PHP still visits later subjects.
                 // Their first match counts, but user code cannot run again.
-                if interrupted {
+                if interrupted || !pattern_error.is_empty() {
                     count += index.to_i64()+1
                     h.preg_error = 1
                     set_detail(mut h, batch, 0, .Null)
@@ -87,7 +122,7 @@ priv fn preg_callback_row(mut h: Heap, code: Vec<Instruction>, pc: u64, interrup
                 let value = detail(h, matches, index)
                 let row = trace_inputs(mut h, [move value])
                 write_slot(mut h, w[4], .Array(row), mut out)
-                let binding = resolve_callable(h, code, detail(h, id, 1), mut out)
+                let binding = resolve_callable(h, code, h.cells[h.vars[variable(code[pc+1].words[3])]].value, mut out)
                 callback_warnings(h, code, binding, row, mut out)
                 return pc+1
             }
@@ -98,9 +133,15 @@ priv fn preg_callback_row(mut h: Heap, code: Vec<Instruction>, pc: u64, interrup
         }
         if text == Value.Undefined {
             let item = replacement_item(h, input, mut subjects)
-            if item == Value.Undefined { break }
-            if item is .Object(_) { out.unsupported = true; return pc }
+            if item == Value.Undefined {
+                if mapped { searches = .Null; continue }
+                break
+            }
+            if item is .Object(obj) {
+                if inherits(h.tables[obj], "Stringable") { out.unsupported = true; return pc }
+            }
             text = convert(mut h, item, "string", mut out)
+            if !out.fatal.is_empty() { break }
             patterns = 0
         }
         let pattern = replacement_item(h, searches, mut patterns)
@@ -116,15 +157,26 @@ priv fn preg_callback_row(mut h: Heap, code: Vec<Instruction>, pc: u64, interrup
                 continue
             }
             set_detail(mut h, batch, 4, move text)
+            if mapped { text = .Undefined; searches = .Null; continue }
             break
         }
-        if pattern is .Object(_) { out.unsupported = true; return pc }
+        if pattern is .Object(obj) {
+            if inherits(h.tables[obj], "Stringable") { out.unsupported = true; return pc }
+        }
         let search = convert(mut h, pattern, "string", mut out)
+        // A failed pattern ends just this subject. Later subject conversions
+        // can still emit warnings before PHP propagates the error.
+        if !out.fatal.is_empty() {
+            pattern_error = out.fatal.clone()
+            out.fatal = ""
+            text = .Undefined
+            continue
+        }
         if search is .Binary(bytes) { work += bytes.len().to_i64()+1 }
         if text is .Binary(bytes) { work += bytes.len().to_i64() }
         if work > 16777216 || count > 8192 { out.unsupported = true; return pc }
-        let limit = if n > 3 && h.tables[id].entries[3].cell != 0 { detail(h, id, 3) } else { Value.Int(-1) }
-        let flags = if n > 5 { detail(h, id, 5) } else { Value.Int(0) }
+        let limit = if n > limit_at && h.tables[id].entries[limit_at].cell != 0 { detail(h, id, limit_at) } else { Value.Int(-1) }
+        let flags = if n > limit_at+2 { detail(h, id, limit_at+2) } else { Value.Int(0) }
         let inputs: Vec<Value> = [move search, move text, move limit, move flags]
         text = .Undefined
         let first = out.notices.len()
@@ -136,6 +188,10 @@ priv fn preg_callback_row(mut h: Heap, code: Vec<Instruction>, pc: u64, interrup
         }
         if !(state is .Array(_)) {
             if out.unsupported { return pc }
+            if mapped && !(input is .Array(_)) {
+                write_slot(mut h, w[6], .Null, mut out)
+                return code[pc].target
+            }
             continue
         }
         set_detail(mut h, batch, 0, move state)
@@ -146,9 +202,11 @@ priv fn preg_callback_row(mut h: Heap, code: Vec<Instruction>, pc: u64, interrup
         set_detail(mut h, batch, 5, .Int(work))
         set_detail(mut h, batch, 6, .Int(size))
     }
-    let counter = if n > 4 { h.tables[id].entries[4].cell } else { 0 }
+    if !pattern_error.is_empty() { out.fatal = move pattern_error }
+    if mapped && !out.fatal.is_empty() { return pc }
+    let counter = if n > limit_at+1 { h.tables[id].entries[limit_at+1].cell } else { 0 }
     if counter != 0 { store_cell(mut h, counter, .Int(count), mut out) }
-    if !interrupted {
+    if !interrupted && out.fatal.is_empty() {
         let result = detail(h, batch, 4)
         write_slot(mut h, w[6], move result, mut out)
     }

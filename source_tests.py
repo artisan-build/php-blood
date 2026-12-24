@@ -1394,11 +1394,26 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
                    preg_replace_error2 preg_filter preg_replace_variation1 bug41148
                    grep preg_grep_basic bug44191 bug75089 preg_replace_callback_basic
                    marks preg_replace_callback bug21758 backtrack_limit errors04 recursion_limit
+                   preg_replace_callback_array preg_replace_callback_flags pcre_reentrancy
+                   bug79257 bug61780_1 bug61780_2
                    006 split2 errors01 007 bug27103 invalid_utf8 invalid_utf8_offset pcre_anchored preg_replace2'''.split():
         path = pcre / (case+'.phpt')
         parts = read_fixture(path)
         if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
             raise SystemExit(f'failed {path}')
+    compare_source('PCRE callback maps validate each pass late and publish only a final count', br'''<?php
+        $first = function($m) { echo 'A'; return 'b'; };
+        $next = function($m) { echo 'B'; return 'c'; };
+        foreach ([$next, 'missing', fn() => throw new Exception] as $last) {
+            $n = 9;
+            try {
+                var_dump(preg_replace_callback_array(['/a/' => $first, '/b/' => $last],
+                    ['left' => 'a', 7 => 'a'], count: $n));
+            } catch (Throwable $e) { echo $e::class; }
+            var_dump($n);
+        }
+        var_dump(preg_replace_callback_array([], [1, null, false], count: $n), $n);
+    ''')
     compare_source('PCRE visits later subjects after a callback throws without calling it again', br'''<?php
         foreach ([['aa', 'aa', 'aa'], ['aa', 'z']] as $list) {
             $calls = 0;
