@@ -1,0 +1,149 @@
+namespace php_blood
+
+@derive(Copy)
+priv struct CsvDialect { separator: u8, enclosure: u8, escape: Option<u8> }
+
+priv fn csv_dialect(op: str, args: Vec<Value>, mut out: Output) -> CsvDialect {
+    let dialect = CsvDialect { separator: ',', enclosure: '"', escape: .Some('\\') }
+    let start: u64 = if op == "str_getcsv" { 1 } else { 2 }
+    for i in 0..3 {
+        let index = start+i
+        if index >= args.len() || args[index] == Value.Undefined {
+            if i == 2 { diagnose(mut out, "Deprecated: $op(): the $$escape parameter must be provided as its default value will change") }
+            continue
+        }
+        let .Binary(bytes) = args[index] else { assert false; return dialect }
+        if i == 2 && bytes.is_empty() { dialect.escape = .None; continue }
+        if bytes.len() != 1 {
+            let name = if i == 0 { "separator" } else if i == 1 { "enclosure" } else { "escape" }
+            let rule = if i == 2 { "empty or a single character" } else { "a single character" }
+            out.fatal = "ValueError: $op(): Argument #${index+1} ($$$name) must be $rule"
+            return dialect
+        }
+        if i == 0 { dialect.separator = bytes[0] }
+        else if i == 1 { dialect.enclosure = bytes[0] }
+        else { dialect.escape = .Some(bytes[0]) }
+    }
+    dialect
+}
+
+priv fn csv_field(mut row: Vec<u8>, field: Vec<u8>, dialect: CsvDialect) {
+    let quoted = for b in field {
+        if b == dialect.separator || b == dialect.enclosure || dialect.escape == .Some(b) || b == 32 || b == 9 || b == 10 || b == 13 { break true }
+    } else { false }
+    if quoted { row.push(dialect.enclosure) }
+    let escaped = false
+    for b in field {
+        if dialect.escape == .Some(b) { escaped = true }
+        else {
+            if b == dialect.enclosure && !escaped { row.push(b) }
+            escaped = false
+        }
+        row.push(b)
+    }
+    if quoted { row.push(dialect.enclosure) }
+}
+
+priv fn csv_write(mut h: Heap, args: Vec<Value>, mut join: JoinState, mut out: Output) -> Value {
+    if join.cursor == 0 {
+        let .Array(src) = args[1] else { assert false; return .Null }
+        let dialect = csv_dialect("fputcsv", args, mut out)
+        if !out.fatal.is_empty() { return .Null }
+        join.csv = .Some(dialect)
+        join.src = src
+        join.glue = [dialect.separator]
+    }
+    let .Binary(row) = join_next(mut h, mut join, mut out) else { return .Null }
+    if args.len() == 6 && args[5] is .Binary(eol) { for b in eol { row.push(b) } }
+    else { row.push(10) }
+    let .Stream(id) = args[0] else { assert false; return .Null }
+    for i in 0..h.streams.len() {
+        if h.streams[i].id == id && !h.streams[i].closed { return write_bytes(mut h, i, row, row.len(), mut out) }
+    }
+    out.unsupported = true
+    .Null
+}
+
+priv fn csv_end(bytes: Vec<u8>, start: u64, end: u64) -> u64 {
+    let at = end
+    if at > start && bytes[at-1] == 10 { at -= 1 }
+    if at > start && bytes[at-1] == 13 { at -= 1 }
+    at
+}
+
+priv fn csv_line(mut stream: DataStream, mut bytes: Vec<u8>, limit: u64) -> bool {
+    let start = stream.cursor
+    while stream.cursor-start < limit {
+        if stream.cursor >= stream.bytes.len() { stream.eof = true; break }
+        let b = stream.bytes[stream.cursor]
+        bytes.push(b)
+        stream.cursor += 1
+        stream.position += 1
+        if b == 10 { break }
+    }
+    stream.cursor > start
+}
+
+priv fn csv_read(mut h: Heap, index: u64, args: Vec<Value>, mut out: Output) -> Value {
+    let dialect = csv_dialect("fgetcsv", args, mut out)
+    if !out.fatal.is_empty() { return .Null }
+    let length = if args.len() > 1 && args[1] is .Int(n) { n } else { 0 }
+    if length < 0 || length == std.i64.MAX {
+        out.fatal = "ValueError: fgetcsv(): Argument #2 ($$length) must be between 0 and 9223372036854775806"
+        return .Null
+    }
+    let bytes: Vec<u8> = []
+    let limit = if length == 0 { std.u64.MAX } else { length.to_u64() }
+    if !csv_line(mut h.streams[index], mut bytes, limit) { return .Bool(false) }
+    csv_record(mut h, move bytes, dialect, index)
+}
+
+priv fn csv_record(mut h: Heap, move bytes: Vec<u8>, dialect: CsvDialect, stream: u64) -> Value {
+    let row = allocate(mut h)
+    let end = csv_end(bytes, 0, bytes.len())
+    if end == 0 {
+        let cell = create(mut h, .Null)
+        append_dense(mut h, row, cell)
+        return .Array(row)
+    }
+    let at: u64 = 0
+    loop {
+        let field: Vec<u8> = []
+        let first = at
+        while first < end && bytes[first] != dialect.separator && numeric_space(bytes[first]) { first += 1 }
+        let quoted = first < end && bytes[first] == dialect.enclosure
+        if quoted {
+            at = first+1
+            // A quoted field can consume the final line ending if the
+            // closing enclosure is missing. Escapes survive in the output.
+            loop {
+                if at == bytes.len() {
+                    // The length limit applies only to the first physical line.
+                    if stream == std.u64.MAX || !csv_line(mut h.streams[stream], mut bytes, std.u64.MAX) { break }
+                    end = csv_end(bytes, at, bytes.len())
+                }
+                let b = bytes[at]
+                at += 1
+                if b == dialect.enclosure {
+                    if at >= bytes.len() || bytes[at] != b { break }
+                    at += 1
+                } else if dialect.escape is .Some(escape) && b == escape && at < bytes.len() {
+                    field.push(b)
+                    field.push(bytes[at])
+                    at += 1
+                    continue
+                }
+                field.push(b)
+            }
+        }
+        let start = at
+        while at < end && bytes[at] != dialect.separator { at += 1 }
+        let stop = if quoted { at } else { csv_end(bytes, start, at) }
+        for i in start..stop { field.push(bytes[i]) }
+        let cell = create(mut h, .Binary(move field))
+        append_dense(mut h, row, cell)
+        if at >= end { break }
+        at += 1
+    }
+    .Array(row)
+}

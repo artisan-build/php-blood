@@ -37,6 +37,17 @@ test "nested heredocs share a marker without retaining embedded tokens" {
     }
 }
 
+test "CSV field callbacks release the partial row and the decoded fields" {
+    let code = compile_php("<?php class C {function __toString(){return 'a,b c';}} $$f=fopen('php://memory','w+');fputcsv($$f,[1,new C],escape:'');rewind($$f);echo strlen(fgetcsv($$f,escape:'')[1]);")?
+    provide { Allocator, LibMath, Entropy, WallClock } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "memory stream buffers and closed resource snapshots leave no owners" {
     let code = compile_php("<?php $$f=fopen('php://temp','w+');fwrite($$f,'hello');$$list=get_resources();rewind($$f);echo strlen(fgets($$f));fclose($$f);unset($$f,$$list);")?
     provide { Allocator, LibMath, Entropy, WallClock } {
