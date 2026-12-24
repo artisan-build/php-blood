@@ -730,6 +730,13 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         out.handling = false
         if h.cells[result].value == Value.Bool(false) { fallback(mut out, notice) }
         release(mut h, result)
+        if out.notices.is_empty() && out.byte_write is .Some(pending) {
+            let write = pending.clone()
+            out.byte_write = .None
+            out.line = notice.line
+            let value = if write.byte is .Some(_) { Value.Null } else { read_value(h, write.rhs, mut out) }
+            write_byte(mut h, move write, value, mut out)
+        }
         return caller
     }
     if frame.resume is .Handled { index, root } {

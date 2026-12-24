@@ -132,19 +132,40 @@ priv fn tested_index(h: Heap, key: str, mut out: Output) -> Option<i64> {
     .Some(n)
 }
 
-priv fn write_byte(mut h: Heap, cell: u64, key: str, value: Value, mut out: Output) -> Value {
-    let .Some(n) = string_index(h, key, false, mut out) else { return .Null }
-    let .Binary(original) = h.cells[cell].value else { assert false; return .Null }
+// An error handler can replace the string, even with identical bytes. Do not
+// apply the suspended write to the replacement or evaluate the index twice.
+priv struct ByteWrite { cell: u64, revision: u64, index: i64, rhs: str, expression: bool, byte: Option<u8> }
+
+priv fn write_byte(mut h: Heap, move write: ByteWrite, value: Value, mut out: Output) {
+    let cell = write.cell
+    let n = write.index
+    if h.cells[cell].revision != write.revision || !(h.cells[cell].value is .Binary(_)) {
+        if write.expression { write_slot(mut h, write.rhs, .Null, mut out) }
+        return
+    }
+    let .Binary(original) = h.cells[cell].value else { assert false; return }
     let offset = if n < 0 { original.len().to_i64() + n } else { n }
-    if offset < 0 { diagnose(mut out, "Warning: Illegal string offset $n"); return .Null }
-    if offset >= 1048576 { out.unsupported = true; return .Null }
+    if offset < 0 {
+        diagnose(mut out, "Warning: Illegal string offset $n")
+        if write.expression { write_slot(mut h, write.rhs, .Null, mut out) }
+        return
+    }
+    if offset >= 1048576 { out.unsupported = true; return }
     let result = original.clone()
-    let .Binary(bytes) = convert(mut h, value, "string", mut out) else { assert false; return .Null }
-    if !out.fatal.is_empty() { return .Null }
-    if bytes.is_empty() { out.fatal = "Error: Cannot assign an empty string to a string offset"; return .Null }
-    if bytes.len() > 1 { diagnose(mut out, "Warning: Only the first byte will be assigned to the string offset") }
+    let byte = if write.byte is .Some(b) { b } else {
+        let .Binary(bytes) = convert(mut h, value, "string", mut out) else { assert false; return }
+        if !out.fatal.is_empty() { return }
+        if bytes.is_empty() { out.fatal = "Error: Cannot assign an empty string to a string offset"; return }
+        if bytes.len() > 1 { diagnose(mut out, "Warning: Only the first byte will be assigned to the string offset") }
+        if !out.handling && !out.notices.is_empty() {
+            write.byte = .Some(bytes[0])
+            out.byte_write = .Some(move write)
+            return
+        }
+        bytes[0]
+    }
     while result.len() <= offset.to_u64() { result.push(32) }
-    result[offset.to_u64()] = bytes[0]
+    result[offset.to_u64()] = byte
     assign(mut h, cell, .Binary(move result))
-    .Binary([bytes[0]])
+    if write.expression { write_slot(mut h, write.rhs, .Binary([byte]), mut out) }
 }
