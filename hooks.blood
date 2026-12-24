@@ -53,6 +53,20 @@ priv fn in_hook(h: Heap, id: u64, index: u64) -> bool {
     slot == index && h.cells[h.vars[receiver_slot()]].value == Value.Object(id)
 }
 
+// Quiet reads reuse the getter result. Reading again can repeat side effects
+// or create a second generator, even if its body never runs.
+priv fn getter_probe(mut h: Heap, ins: Instruction, caller: u64, result: u64, mut out: Output) -> u64 {
+    if ins.words.len() == 4 {
+        let value = h.cells[result].value.clone()
+        write_slot(mut h, ins.words[3], move value, mut out)
+    } else {
+        let yes = if ins.target == 0 { h.cells[result].value != Value.Null } else { truth(h, h.cells[result].value) }
+        write_slot(mut h, ins.words[2], .Bool(yes), mut out)
+    }
+    release(mut h, result)
+    if ins.target == 0 { caller+1 } else { ins.target }
+}
+
 // A reference argument and an explicit =& both need the getter to run
 // before PHP decides whether its result can be bound to the destination.
 priv fn property_reference(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, path: str, mut out: Output) -> u64 {
@@ -106,6 +120,26 @@ priv fn parent_access(mut p: Parser, line: u64, dst: str) fails { std.Malformed 
         return
     }
     arguments(mut p, line, ["parent_hook", field[1..].clone(), dst.clone(), "this"])?
+}
+
+// Check the lexical scope while parsing $this. Nested functions and classes
+// have their own context, even when they capture the same receiver.
+priv fn backing_access(p: Parser) -> bool {
+    let parts = p.context.split("::")
+    if parts.len() != 3 || !parts[1].starts_with("$$") || p.cursor == 0 { return false }
+    let i = p.cursor
+    let start = i-1
+    while start > 0 && i < p.tokens.len() && p.tokens[i].text == ")" && p.tokens[start-1].text == "(" {
+        start -= 1
+        i += 1
+    }
+    if i+2 >= p.tokens.len() || (p.tokens[i].text != "->" && p.tokens[i].text != "?->") { return false }
+    let field = parts[1][1..]
+    if p.tokens[i+1].text == "{" && i+4 < p.tokens.len() && p.tokens[i+3].text == "}" {
+        let literal = p.tokens[i+2].text
+        return (literal == "'$field'" || literal == "\"$field\"") && p.tokens[i+4].text != "("
+    }
+    p.tokens[i+1].text == field && p.tokens[i+2].text != "("
 }
 
 priv fn parent_hook_header(h: Heap, code: Vec<Instruction>, name: str) -> Vec<str> {
@@ -311,7 +345,8 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
         let outer_ref = p.returns_ref
         p.yielding = false
         p.returns_ref = by_ref
-        let begin = p.cursor
+        let outer_backing = p.uses_backing
+        p.uses_backing = false
         if peek(p) == ";" { p.cursor += 1 }
         else if accept(mut p, "=>") {
             let result = expression(mut p)?
@@ -328,9 +363,8 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
             expect(mut p, "}")?
             emit(mut p, end, ["leave", ""])
         }
-        for i in begin..p.cursor {
-            if i+3 < p.cursor && p.tokens[i].text == "$$this" && p.tokens[i+1].text == "->" && p.tokens[i+2].text == field[1..] && p.tokens[i+3].text != "(" { backed = true }
-        }
+        backed = backed || p.uses_backing
+        p.uses_backing = outer_backing
         link_labels(mut p, start+1)
         member_attributes(mut p.code, attrs.records, owner, "4", "$field::$op")
         for record in records { p.code.push(record.clone()) }

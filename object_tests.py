@@ -427,6 +427,9 @@ def parent_hooks():
 
 
 def reference_getters():
+    diagnostics('quiet generator reads report deprecation once without starting the body', b'''<?php
+        class A {public $x {#[Deprecated] get {echo "started"; yield 8;}}}
+        $a=new A;var_dump(empty($a->x), ($a->x ?? null) instanceof Generator);''')
     declarations = ['public $x {get {echo "G";return $this->y;}}',
                     'public $x {&get {echo "G";return $this->y;}}',
                     'public $x=3 {final &get {echo "G";return $this->x;}}',

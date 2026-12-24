@@ -9,7 +9,7 @@ priv struct Parser {
     scope: NameScope,
     filename: str,
     directory: str,
-    yielding: bool, returns_ref: bool, uses_this: bool,
+    yielding: bool, returns_ref: bool, uses_this: bool, uses_backing: bool,
     tokens: Vec<Token>, cursor: u64, names: Vec<str>, code: Vec<Instruction>,
     forward: Vec<Instruction>,
     temps: u64, loops: Vec<u64>, context: str, anonymous: u64, static_names: Vec<str>
@@ -266,7 +266,13 @@ priv fn name_of(mut p: Parser) -> str fails { std.Malformed } {
 }
 
 priv fn slot_for(mut p: Parser, move token: str) -> str fails { std.Malformed } {
-    if token == "$$this" { p.uses_this = true; return "this" }
+    if token == "$$this" {
+        p.uses_this = true
+        if !p.uses_backing && (p.context.ends_with("::get()") || p.context.ends_with("::set()")) {
+            p.uses_backing = backing_access(p)
+        }
+        return "this"
+    }
     if token.len() < 2 || token.byte(0) != 36 || std.text.is_ascii_digit(token.byte(1)) {
         fail std.Malformed { at: row(p) }
     }
@@ -876,7 +882,7 @@ priv fn compile_program(source: str, move directory: str, filename: str, move fo
     let cursor = StringEnd { pos: 0, line: 1 }
     let tokens = lex(source, mut cursor, 0, mut errors, mut prelude)?
     if !errors.is_empty() { return errors }
-    let p = Parser { probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, tokens: move tokens, cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
+    let p = Parser { probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: move tokens, cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
     let bracketed = false
     let inside = false
     let plain = false
