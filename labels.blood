@@ -1,5 +1,34 @@
 namespace php_blood
 
+// A keyword before ':' starts a statement, not a label. The parser can
+// reject the keyword itself or report what that statement needed next.
+priv fn parse_label(mut p: Parser) -> bool {
+    if p.cursor+1 >= p.tokens.len() || p.tokens[p.cursor+1].text != ":" || !identifier_start(peek(p).byte(0)) { return false }
+    let name = peek(p).to_owned()
+    let line = row(p)
+    let token = reserved_token(name)
+    p.cursor += 2
+    if token.is_empty() {
+        let slot = p.temps
+        emit(mut p, line, ["label", move name, "@$slot"])
+        return true
+    }
+    let expected = match token {
+        "if" | "array" | "declare" | "empty" | "eval" | "fn" | "for" | "foreach" | "function" | "isset" | "list" | "match" | "switch" | "unset" | "while" => "\"(\"",
+        "break" | "continue" | "return" => "\";\"",
+        "class" | "const" | "goto" | "interface" | "trait" => "identifier",
+        "global" => "variable or \"$$\"", "namespace" | "try" => "\"{\"", "new" => "\"class\"", "static" => "\"::\"",
+        "abstract" | "readonly" | "final" => "\"abstract\" or \"final\" or \"readonly\" or \"class\"",
+        "and" | "as" | "callable" | "case" | "catch" | "default" | "else" | "elseif" | "enddeclare" | "endfor" | "endforeach" | "endif" | "endswitch" | "endwhile" | "extends" | "finally" | "implements" | "instanceof" | "insteadof" | "or" | "private" | "protected" | "public" | "var" | "xor" => "end of file",
+        _ => "",
+    }
+    let at = if expected == "end of file" { line } else { p.tokens[p.cursor-1].line }
+    let unexpected = if expected == "end of file" { move token } else { ":" }
+    let suffix = if expected.is_empty() { "" } else { ", expecting $expected" }
+    emit(mut p, at, ["parse_error", "syntax error, unexpected token \"$unexpected\"$suffix"])
+    true
+}
+
 // The parser finishes inner blocks first. A destination's loop markers
 // must all be present at the source, even for sibling loops at equal depth.
 priv fn label_region(mut p: Parser, start: u64, end: u64, marker: str) {

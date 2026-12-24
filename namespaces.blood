@@ -50,7 +50,8 @@ priv fn declaration_name(mut p: Parser, line: u64, kind: str, local: str) -> str
             break
         }
     }
-    if kind != "const" { p.scope.declared.push("$kind:${std.text.ascii_lower_str(local)}") }
+    let key = if kind == "const" { full.clone() } else { std.text.ascii_lower_str(full) }
+    p.scope.declared.push("$kind:$key")
     full
 }
 
@@ -96,7 +97,11 @@ priv fn import_names(mut p: Parser) fails { std.Malformed } {
         if kind == "class" && reserved_class_name(alias) {
             emit(mut p, line, ["declaration_error", "Cannot use $target as $alias because '$alias' is a special class name"])
         }
-        let conflict = p.scope.declared.contains("$kind:${std.text.ascii_lower_str(alias)}") && !std.text.eq_ignore_ascii_case(target, qualified(p.scope, alias))
+        // PHP preserves the entire constant declaration, but folds the
+        // namespace alone when checking a later import against it.
+        let key = if kind == "const" { alias.clone() } else { std.text.ascii_lower_str(alias) }
+        if !p.scope.name.is_empty() { key = "${std.text.ascii_lower_str(p.scope.name)}\\$key" }
+        let conflict = p.scope.declared.contains("$kind:$key") && !std.text.eq_ignore_ascii_case(target, key)
         for item in p.scope.imports {
             if item.kind == kind && (if kind == "const" { item.alias == alias } else { std.text.eq_ignore_ascii_case(item.alias, alias) }) {
                 conflict = true
