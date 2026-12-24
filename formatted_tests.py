@@ -409,6 +409,7 @@ if __name__ == '__main__':
                          'strings/substr', 'strings/strrchr_variation1', 'strings/strrchr_variation12',
                          'strings/strspn_variation5', 'strings/strspn_variation9',
                          'strings/strcspn_variation5', 'strings/strcspn_variation9',
+                         'strings/strtr_variation6', 'strings/strtr_empty_search_string',
                          'strings/strncmp_basic', 'strings/strncmp_variation1', 'strings/strncmp_variation2',
                          'strings/parse_str_basic4', 'strings/strncmp_variation3', 'strings/strncmp_variation8',
                          'strings/strncasecmp_basic', 'strings/strncasecmp_variation2', 'strings/strncasecmp_variation8',

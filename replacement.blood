@@ -2,6 +2,80 @@ namespace php_blood
 
 priv fn replacement_call(op: str) -> bool { op == "str_replace" || op == "str_ireplace" }
 
+priv fn translate_bytes(mut h: Heap, args: Vec<Value>, mut state: JoinState, mut out: Output) -> Value {
+    let .Binary(text) = args[0] else { assert false; return .Null }
+    if text.is_empty() { return .Binary([]) }
+    if args[1] is .Binary(from) && args[2] is .Binary(to) {
+        let map: Vec<u8> = []
+        for i in 0..256 { map.push(i.to_u8()) }
+        for i in 0..from.len() {
+            if i == to.len() { break }
+            map[from[i].to_u64()] = to[i]
+        }
+        for b in text { state.bytes.push(map[b.to_u64()]) }
+        return .Binary(std.mem.take(mut state.bytes))
+    }
+    let .Array(src) = args[1] else { assert false; return .Null }
+    let single = live_count(h.tables[src]) == 1
+    if state.cursor == 0 {
+        state.cursor = 1
+        let work = h.tables[src].entries.len()
+        for entry in h.tables[src].entries {
+            if entry.cell == 0 { state.keys.push(.Undefined); continue }
+            let key = if entry.key is .Int(n) { Value.Binary(std.bytes.of_str("$n")) } else { entry.key.clone() }
+            if single {
+                state.glue = if key is .Binary(bytes) { bytes.clone() } else { [] }
+                state.item = h.cells[entry.cell].value.clone()
+                if state.item is .Object(id) && inherits(h.tables[id], "Stringable") { return .Null }
+                break
+            }
+            if key is .Binary(bytes) {
+                if bytes.is_empty() { diagnose(mut out, "Warning: strtr(): Ignoring replacement of empty string") }
+                if bytes.len() <= text.len() { work += bytes.len() }
+            }
+            if work > 16777216/text.len() { out.unsupported = true; return .Null }
+            state.keys.push(move key)
+        }
+    }
+    // PHP converts a single replacement once, even if absent. With several
+    // keys, it invokes __toString only for the longest match at each position.
+    loop {
+        if state.item != Value.Undefined {
+            let value = convert(mut h, state.item, "string", mut out)
+            state.item = .Undefined
+            if !out.fatal.is_empty() { return .Null }
+            let .Binary(bytes) = value else { out.unsupported = true; return .Null }
+            if single {
+                if state.glue.is_empty() { diagnose(mut out, "Warning: strtr(): Ignoring replacement of empty string") }
+                let count: i64 = 0
+                return .Binary(replace_bytes(text, state.glue, bytes, false, mut count, mut out))
+            }
+            if state.bytes.len()+bytes.len() > 1048576 { out.unsupported = true; return .Null }
+            for b in bytes { state.bytes.push(b) }
+        }
+        let pos = state.cursor-1
+        if pos == text.len() { break }
+        let width: u64 = 0
+        let cell: u64 = 0
+        for i in 0..state.keys.len() {
+            if state.keys[i] is .Binary(key) && key.len() > width && key.len() <= text.len()-pos && text[pos..pos+key.len()] == key {
+                width = key.len()
+                cell = h.tables[src].entries[i].cell
+            }
+        }
+        if width == 0 {
+            if state.bytes.len() == 1048576 { out.unsupported = true; return .Null }
+            state.bytes.push(text[pos])
+            state.cursor += 1
+        } else {
+            state.cursor += width
+            state.item = h.cells[cell].value.clone()
+            if state.item is .Object(id) && inherits(h.tables[id], "Stringable") { return .Null }
+        }
+    }
+    .Binary(std.mem.take(mut state.bytes))
+}
+
 @derive(Copy)
 priv enum ReplacePart { Subject, Search, Substitute }
 priv struct Replacement {

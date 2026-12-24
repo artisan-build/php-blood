@@ -616,6 +616,11 @@ if __name__ == '__main__':
             }
         }
         var_dump(substr_count('ababa','aba',length:5),array_map(strrpos(...),['ababa'],['aba']));''')
+    compare_source('strtr converts one entry eagerly and several per longest match', b'''<?php
+        class R { public $n=0; function __toString(){return (string)++$this->n;} }
+        $r=new R;
+        var_dump(strtr('xx',['a'=>$r]),$r->n,strtr('aaaa',['a'=>'x','aa'=>$r]),$r->n);
+        var_dump(strtr('ab','aba','123'),strtr('ab',['a'=>'b','b'=>'c']));''')
     compare_source('span masks use literal bytes and clamp both ends', br'''<?php
         var_dump(strspn('abc','a..z',length:PHP_INT_MAX),strpbrk("a\0b","\0"));
         foreach ([PHP_INT_MIN,-1,0,PHP_INT_MAX] as $offset) {
