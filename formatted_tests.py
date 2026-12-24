@@ -11,6 +11,8 @@ from harness import FLAGS, PHP, read_fixture, run
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 COMPANIONS = {
     ROOT / 'heredoc_nowdoc/nowdoc.inc': '6d15494da1a64984349e7b65a05402e9a67c02a7c1fbccf9a21739b658989c55',
+    ROOT / 'constexpr/gh7771_1_definition.inc': '9fd7d8cdafdccaaa5ed4ee5d9d122cf0d03020486513b7b08a75f1426a60bb8d',
+    ROOT / 'constexpr/gh7771_2_definition.inc': '4f4a0df0b9f8f617e201062a778ed04f7ce2a97b8396211243282bbbef62e983',
 }
 
 
@@ -35,7 +37,8 @@ def check_fixture(path, parts):
     reads_source = b'__FILE__' in source and any(call in source for call in (b'fopen(', b'file_get_contents(', b'file('))
     unit = None
     for helper, digest in COMPANIONS.items():
-        if path.parent == helper.parent and f"require_once '{helper.name}';".encode() in source:
+        directives = (f"require_once '{helper.name}';", f"include __DIR__ . '/{helper.name}';")
+        if path.parent == helper.parent and any(d.encode() in source for d in directives):
             data = helper.read_bytes()
             if sha256(data).hexdigest() != digest:
                 return 'excluded'
@@ -121,6 +124,12 @@ def controls():
                                  ('setup.inc', b'<?php return 4;', (2, b''))]:
         if run(['./php_blood', '--php', '--source-unit', name, code], source)[:2] != expected:
             raise SystemExit(f'Incorrect source unit handling for {name}, {code!r}')
+    for path, status in [('/defs.inc', 0), ('/../defs.inc', 2), ('/other.inc', 2)]:
+        source = f"<?php include __DIR__ . '{path}';\ntry {{ new C; }} catch (Error $e) {{ echo $e->getFile(), ':', $e->getLine(); }}"
+        unit = b'<?php class C { const VALUE =\n Missing::KEY; }'
+        result = run(['./php_blood', '--php', '--source-unit', 'defs.inc', unit, '--source-name', '/app/test.php'], source.encode())
+        if result[:2] != (status, b'/app/defs.inc:2' if status == 0 else b''):
+            raise SystemExit(f'Incorrect source unit location for {path}: {result}')
     for options, expected in [({}, b'30719'), ({b'error_reporting': -1}, b'-1')]:
         if check_output(b'EXPECT', b'<?php echo error_reporting();', expected, options) != 'pass':
             raise SystemExit(f'Incorrect PHPT error reporting for {options}')
