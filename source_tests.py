@@ -1649,6 +1649,9 @@ for ($i = 0; $i < 2; ++$i) {
                 if ($p->isOptional()) var_dump($p->getDefaultValueConstantName(),$p->getDefaultValue());
             }
         }''')
+    compare_source('edit costs can reward deleting and reinserting an identical byte', br'''<?php
+        var_dump(levenshtein('a','a',-1,1,-1), levenshtein("a\0b",'a',deletion_cost:5),
+                 levenshtein('', 'ab', PHP_INT_MAX), levenshtein('ab', '', deletion_cost:PHP_INT_MIN));''')
     compare_source('word boundaries depend on punctuation at the input edges', br'''<?php
         var_dump(str_word_count('-'), str_word_count(' - '), str_word_count('1 a', characters:'0..9'));
         var_dump(count_chars("\xff\0\xff", mode:1), wordwrap('xa',1,'a',true), wordwrap('abc',2,cut_long_words:true));''')
@@ -1744,6 +1747,8 @@ for ($i = 0; $i < 2; ++$i) {
         strings/chop_variation5 strings/ltrim_basic strings/rtrim_basic strings/trim strings/trim_basic
         strings/str_split_basic strings/str_split_variation6 strings/str_split_variation7
         strings/count_chars strings/count_chars_basic strings/str_word_count
+        strings/levenshtein strings/levenshtein_bug_16473 strings/levenshtein_bug_6562
+        strings/levenshtein_bug_7368 strings/levenshtein_error_conditions
         strings/wordwrap strings/wordwrap_basic strings/wordwrap_error strings/wordwrap_variation5
         strings/str_rot13_basic strings/ucwords_basic strings/ucwords_variation2
         strings/ucwords_variation3 strings/ucwords_variation4
