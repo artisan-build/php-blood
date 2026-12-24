@@ -108,20 +108,30 @@ priv fn variable(s: str) -> u64 {
 priv enum WriteMode { Assign, Reference, Bind, Remove, Nested, NestedRemove }
 
 priv fn destination(mut h: Heap, path: str, mode: WriteMode, mut out: Output) -> Option<Place> {
-    let removing = mode == WriteMode.Remove
     let parts = path.split("/")
-    let slot = variable(parts[0])
+    let root = write_root(mut h, parts[0], mode)
+    if mode == WriteMode.Remove && lookup(h, root) == 0 { return .None }
+    walk_destination(mut h, root, parts, 1, parts.len(), mode, mut out)
+}
+
+priv fn write_root(mut h: Heap, name: str, mode: WriteMode) -> Place {
+    let slot = variable(name)
     if slot >= h.vars.len() {
         h.vars.reserve(slot + 1 - h.vars.len())
         while h.vars.len() <= slot { h.vars.push(0) }
     }
     let p = Place.Var(slot)
-    if lookup(h, p) == 0 {
-        if removing { return .None }
+    if mode != WriteMode.Remove && lookup(h, p) == 0 {
         let c = create(mut h, .Null)
         h.vars[slot] = c
     }
-    for i in 1..parts.len() {
+    p
+}
+
+priv fn walk_destination(mut h: Heap, root: Place, parts: Vec<str>, start: u64, end: u64, mode: WriteMode, mut out: Output) -> Option<Place> {
+    let removing = mode == WriteMode.Remove
+    let p = root
+    for i in start..end {
         let parent = lookup(h, p)
         if parts[i].starts_with(".") {
             let .Object(obj) = h.cells[parent].value else { out.unsupported = true; return .Some(p) }
@@ -466,18 +476,23 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         "return" => read_value(h, words[2], mut out),
         _ => compare_paths(h, words, mut out),
     }
-    if op == "copy" && path.contains("/") {
+    // Keep the RHS alive across writes that may separate its own array.
+    retain(mut h, v)
+    let target = if op == "copy" && path.contains("/") {
         let parts = path.split("/")
-        let cell = h.vars[variable(parts[0])]
-        if parts.len() == 2 && !parts[1].starts_with(".") && h.cells[cell].value is .Binary(_) {
-            let result = write_byte(mut h, cell, parts[1], v, mut out)
+        let last = parts.len()-1
+        let root = write_root(mut h, parts[0], .Assign)
+        let .Some(parent) = walk_destination(mut h, root, parts, 1, last, .Assign, mut out) else { drop_value(mut h, v); return }
+        let cell = lookup(h, parent)
+        if !parts[last].starts_with(".") && h.cells[cell].value is .Binary(_) {
+            let result = write_byte(mut h, cell, parts[last], v, mut out)
+            drop_value(mut h, v)
             if words.len() == 4 { write_slot(mut h, words[2], move result, mut out) }
             return
         }
-    }
-    // Keep the RHS alive across writes that may separate its own array.
-    retain(mut h, v)
-    let .Some(p) = destination(mut h, path, .Assign, mut out) else {
+        walk_destination(mut h, parent, parts, last, parts.len(), .Assign, mut out)
+    } else { destination(mut h, path, .Assign, mut out) }
+    let .Some(p) = target else {
         drop_value(mut h, v)
         assert !out.fatal.is_empty()
         return
