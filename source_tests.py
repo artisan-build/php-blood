@@ -707,8 +707,18 @@ if __name__ == '__main__':
                  'date_timestamp_get', 'timestamp-in-dst', 'bug70245', 'bug74652',
                  'gh11281', 'DateTimeZone_serialize_errors', 'DateTimeZone_construct_error', '012', 'bug52290',
                  'bug77243-001', 'date_get_last_errors_basic', 'date_create_from_format_basic2',
-                 'bug76770', 'bug68078', 'bug54316', 'bug79580', 'bug45554']:
+                 'bug76770', 'bug68078', 'bug54316', 'bug79580', 'bug45554', 'bug53879']:
         compare_source('date '+case, *fixture_parts(date_tests / (case+'.phpt')))
+    compare_source('weekday alignment follows clock overflow and meridians respect the hour token', b'''<?php
+foreach (['Monday', 'Tue', 'SUN'] as $day) {
+    var_dump(date_create_from_format('!l jS F Y H:i', "$day 1st Jan 2024 24:00"));
+}
+foreach (['!h:i A', '!H:i a'] as $format) {
+    foreach (['12:00 am', '01:03 P.M.', '13:30 PM'] as $clock) {
+        var_dump(DateTime::createFromFormat($format, $clock), date_get_last_errors());
+    }
+}
+''')
     compare_source('formatted dates reset fields, replace timestamp parts and preserve diagnostic positions', b'''<?php
 foreach ([['!Y-m-d', '2024/02/03'], ['!Y-m-d+', '2023-02-29abc'], ['U H', '3661 02'],
           ['U.u', '-1.9'], ['!Y z', '2024 060'], ['!z Y', '060 2024']] as [$f, $s]) {

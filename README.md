@@ -340,7 +340,9 @@ Selected [timezone abbreviations](date_input.blood) carry a fixed offset and day
 
 `date_get_last_errors()` and both `getLastErrors()` methods share the latest date construction warnings. `strtotime()` leaves them alone. PHP counts two warnings for `2023-02-29 24:00:00` but returns only one message: the date warning overwrites the time warning at the same byte position. Kin covers date and time overflow and duplicate zones within the supported grammar.
 
-[`createFromFormat`](date_format_input.blood) and the two procedural factories read numeric dates, day-of-year fields, clock times, fractions, timestamps and supported zones. Supply a complete date and time or use `!` or `|` to avoid clock-dependent defaults. `!` resets fields already read, while `|` fills only the missing ones. `+` turns trailing data into a warning. Textual months, general error recovery and formats that require the current time remain outside this slice.
+[`createFromFormat`](date_format_input.blood) and the two procedural factories read numeric dates, English months and weekdays, day-of-year fields, 12- and 24-hour times, fractions, timestamps and supported zones. Supply a complete date and time or use `!` or `|` to avoid clock-dependent defaults. `!` resets fields already read, while `|` fills only the missing ones. `+` turns trailing data into a warning. General error recovery and formats that require the current time remain outside this slice.
+
+A weekday can move the date. PHP reads Monday, January 1, 2024 at 24:00 as Tuesday, January 2, then moves forward to the next Monday, January 8.
 
 `setTimezone()` preserves the timestamp and fractional second. Kin also supports `date_timezone_get`, `date_timezone_set`, `timezone_open` and the procedural name, offset, location and transition queries for these zones. Only UTC has location and transition records. Its transition list contains the state at the start of the requested range, even if the end comes first.
 
