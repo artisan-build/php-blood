@@ -116,8 +116,11 @@ Call to undefined function strlen():0bool(true)
             raise SystemExit('Accepted an unchecked disabled function list or a stale function guard')
     maximum = braced.replace(b'PHP_INT_SIZE === 4', b'PHP_INT_MAX !== 9223372036854775807')
     shifted = b'--SKIPIF--\n<?php if ((1 << 31) < 0) print "skip 64_bit only"; ?>\n'
+    utf8 = b'''--SKIPIF--
+<?php if (@preg_match('/./u', '') === false) die('skip no utf8'); ?>
+'''
     extensions = b'--EXTENSIONS--\r\nstandard\r\nspl\r\n'
-    for section in [guard, braced, windows, preload, function, maximum, shifted, guard.replace(b'!=', b'<'), extensions, extensions + guard]:
+    for section in [guard, braced, windows, preload, function, maximum, shifted, utf8, guard.replace(b'!=', b'<'), extensions, extensions + guard]:
         if parse_fixture(title + section + metadata + body) != parse_fixture(title + body):
             raise SystemExit('Prerequisite changed the fixture')
     for invalid in [extensions * 2, b'--EXTENSIONS--\n', extensions + b'not_loaded\n',
@@ -126,6 +129,8 @@ Call to undefined function strlen():0bool(true)
         if parse_fixture(title + invalid + body) is not None:
             raise SystemExit(f'Accepted invalid extension requirements: {invalid!r}')
     for invalid in [guard + guard, guard.replace(b'8', b'4'), guard.replace(b'!=', b'=='),
+                    utf8.replace(b'/./u', b'/x/u'), utf8.replace(b'false', b'false || true'),
+                    utf8.replace(b'?>', b'echo 1; ?>'), utf8 + b'--INI--\ndisable_functions=preg_match\n',
                     function.replace(b'STRLEN', b'unknown_kin_function'), function.replace(b'!', b''),
                     function.replace(b'STRLEN', b'STRLEN") || true || ("x'), function.replace(b'?>', b'echo 1; ?>'),
                     maximum.replace(b'5807', b'5806'), shifted.replace(b'< 0', b'> 0'),
@@ -144,6 +149,8 @@ Call to undefined function strlen():0bool(true)
         if not fixture or fixture[3] != {b'precision': digits}:
             raise SystemExit(f'Lost PHPT precision: {digits}')
     for section in [b'--INI--\nopcache.optimization_level=-1', b'--INI--\nopcache.optimization_level=0;foo',
+                    b'--INI--\npcre.jit=1', b'--INI--\npcre.recursion_limit=100001', b'--INI--\npcre.backtrack_limit=1000001',
+                    b'--INI--\npcre.recursion_limit=1;foo', b'--INI--\npcre.backtrack_limit=-1',
                     b'--INI--\nallow_url_fopen=0', b'--INI--\nprecision=-2', b'--INI--\nprecision=1076',
                     b'--INI--\nprecision=01', b'--INI--\nprecision=1;foo', b'--INI--\nserialize_precision=-2', b'--INI--\nprecision=14\nauto_prepend_file=x',
                     b'--INI--\ndate.timezone=Europe/London', b'--INI--\nzend.assertions=2', b'--INI--\nzend.assertions=1\nzend.assertions=0',

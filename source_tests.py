@@ -1392,7 +1392,8 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
                    bug70232 bug79363 pcre_count preg_replace preg_replace_basic preg_replace_edit_basic
                    preg_replace_error2 preg_filter preg_replace_variation1 bug41148
                    grep preg_grep_basic bug44191 bug75089 preg_replace_callback_basic
-                   marks preg_replace_callback bug21758'''.split():
+                   marks preg_replace_callback bug21758 backtrack_limit errors04 recursion_limit
+                   006 split2 errors01 007 bug27103 invalid_utf8 invalid_utf8_offset pcre_anchored preg_replace2'''.split():
         path = pcre / (case+'.phpt')
         parts = read_fixture(path)
         if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
