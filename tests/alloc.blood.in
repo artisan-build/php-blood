@@ -1180,6 +1180,17 @@ test "forward a typed method result into a reference parameter" {
     }
 }
 
+test "date restoration releases queued payloads and failed hooks" {
+    let code = compile_php("<?php $$d=new DateTimeImmutable('@0.000005'); $$a=unserialize(serialize([$$d,$$d])); try { unserialize('O:8:\"DateTime\":0:{}'); } catch (Error $$e) { if ($$a[0] === $$a[1]) echo $$a[1]->getMicrosecond(); }")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cloned timestamp objects release debug views" {
     let code = compile_php("<?php $$a=DateTime::createFromTimestamp(-0.999995); $$b=clone $$a; $$s=print_r($$b,true); echo $$b->getMicrosecond();")?
     provide { Allocator, LibMath, Entropy } {

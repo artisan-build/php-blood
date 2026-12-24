@@ -268,7 +268,7 @@ priv fn decode_tree(mut h: Heap, code: Vec<Instruction>, data: Vec<u8>, root: u6
                     let name = h.tables[obj].lineage[0].clone()
                     // References still point at the instance, even when the
                     // serialized entries belong to a separate argument array.
-                    if implementation(code, name, "__unserialize") < code.len() {
+                    if implementation(code, name, "__unserialize") < code.len() || inherits(h.tables[obj], "DateTimeInterface") {
                         id = allocate(mut h)
                         payload = create(mut h, .Array(id))
                         receiver = .Some(obj)
@@ -412,24 +412,41 @@ priv fn unserialize_value(mut h: Heap, code: Vec<Instruction>, args: Vec<Value>,
 
 // Each completed object contributes a receiver and an optional argument in
 // closing-brace order. Keep them in the result temporary across PHP frames.
-priv fn restore_next(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, move inputs: Vec<Value>, cursor: u64, mut out: Output) -> u64 {
+priv fn restore_next(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, move inputs: Vec<Value>, start: u64, mut out: Output) -> u64 {
     let .Array(roots) = h.cells[h.vars[variable(dst)]].value else { assert false; return pc }
-    if cursor > 1 {
-        let .Object(done) = detail(h, roots, cursor-2) else { assert false; return pc }
-        // An incomplete object or one whose hook threw must skip destruction.
-        h.tables[done].finalized = false
-        bind(mut h, .Item { table: roots, index: cursor-2 }, 0)
-        bind(mut h, .Item { table: roots, index: cursor-1 }, 0)
+    let cursor = start
+    loop {
+        if cursor > 1 {
+            let .Object(done) = detail(h, roots, cursor-2) else { assert false; return pc }
+            // An incomplete object or one whose hook threw must skip destruction.
+            h.tables[done].finalized = false
+            bind(mut h, .Item { table: roots, index: cursor-2 }, 0)
+            bind(mut h, .Item { table: roots, index: cursor-1 }, 0)
+        }
+        if cursor == h.tables[roots].entries.len() {
+            let result = detail(h, roots, 0)
+            write_slot(mut h, dst, move result, mut out)
+            return pc+1
+        }
+        let .Object(id) = detail(h, roots, cursor) else { assert false; return pc }
+        let name = h.tables[id].lineage[0].clone()
+        let args: Vec<Value> = []
+        if h.tables[roots].entries[cursor+1].cell != 0 { args.push(detail(h, roots, cursor+1)) }
+        let target = implementation(code, name, if args.is_empty() { "__wakeup" } else { "__unserialize" })
+        if target < code.len() {
+            return hook_frame(mut h, code, pc, target, .Object(id), name, .Restore { dst: dst.clone(), inputs: move inputs, cursor: cursor+2 }, move args, mut out)
+        }
+        let .Array(data) = args[0] else { assert false; return pc }
+        restore_instant(mut h, id, data, mut out)
+        if out.unsupported { return pc }
+        if !out.fatal.is_empty() {
+            window_error(mut h, code, "unserialize", inputs, mut out)
+            let receiver = h.tables[roots].entries[cursor].cell
+            let list = trace_inputs(mut h, args)
+            let owner = if inherits(h.tables[id], "DateTimeImmutable") { "DateTimeImmutable" } else { "DateTime" }
+            prepend_internal_frame(mut h, 0, "__unserialize", owner, receiver, list)
+            return pc+1
+        }
+        cursor += 2
     }
-    if cursor == h.tables[roots].entries.len() {
-        let result = detail(h, roots, 0)
-        write_slot(mut h, dst, move result, mut out)
-        return pc+1
-    }
-    let .Object(id) = detail(h, roots, cursor) else { assert false; return pc }
-    let name = h.tables[id].lineage[0].clone()
-    let args: Vec<Value> = []
-    if h.tables[roots].entries[cursor+1].cell != 0 { args.push(detail(h, roots, cursor+1)) }
-    let target = implementation(code, name, if args.is_empty() { "__wakeup" } else { "__unserialize" })
-    hook_frame(mut h, code, pc, target, .Object(id), name, .Restore { dst: dst.clone(), inputs: move inputs, cursor: cursor+2 }, move args, mut out)
 }
