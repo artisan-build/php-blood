@@ -1540,8 +1540,17 @@ for ($i = 0; $i < 2; ++$i) {
                  'SplObjectStorage/SplObjectStorage_seek']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
-    for case in ['general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic2',
-                 'array/sort/uasort_variation8', 'array/sort/uasort_variation10']:
+    compare_source('native sort signatures preserve the SORT_REGULAR constant', b'''<?php
+        foreach (['sort','natcasesort','uksort'] as $name) {
+            $r=new ReflectionFunction($name); echo $r;
+            foreach ($r->getParameters() as $p) {
+                var_dump($p->isPassedByReference());
+                if ($p->isOptional()) var_dump($p->getDefaultValueConstantName(),$p->getDefaultValue());
+            }
+        }''')
+    for case in ['general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
+                 'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',
+                 'array/sort/uasort_variation8', 'array/sort/uasort_variation10', 'array/sort/uasort_variation11']:
         path = standard / (case + '.phpt')
         parts = read_fixture(path)
         if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
@@ -1661,7 +1670,8 @@ for ($i = 0; $i < 2; ++$i) {
         natsort_basic rsort_variation5 rsort_variation_escape_sequences sort_basic sort_variation10
         sort_variation4 sort_variation5 sort_variation6 sort_variation7 sort_variation8 sort_variation9
         sort_variation_escape_sequences
-        usort_basic uksort_basic usort_variation8 usort_variation9 usort_variation10
+        uasort_variation6 uksort_basic usort_basic usort_variation3 usort_variation4
+        usort_variation6 usort_variation8 usort_variation9 usort_variation10
     '''.split()
     cases.extend('array/sort/'+name for name in sorts)
     for case in cases:
