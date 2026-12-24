@@ -37,9 +37,13 @@ priv fn string_reference(mut h: Heap, code: Vec<Instruction>, pc: u64, cell: u64
 // Taking a reference to an object without write access returns a detached
 // cell. Its object still aliases the original, but rebinding it cannot write back.
 priv fn reference_cell(mut h: Heap, path: str, mut out: Output) -> u64 {
+    if path == "this" && h.vars[receiver_slot()] == 0 {
+        out.fatal = "Error: Using $$this when not in object context"
+        return 0
+    }
     let .Some(place) = destination(mut h, path, .Reference, mut out) else { return 0 }
     let cell = lookup(h, place)
-    if place is .Item { table, index } && h.tables[table].handle != 0 && (h.tables[table].fields[index].locked || !setter_visible(h, table, index)) {
+    if path == "this" || (place is .Item { table, index } && h.tables[table].handle != 0 && (h.tables[table].fields[index].locked || !setter_visible(h, table, index))) {
         let value = h.cells[cell].value.clone()
         let copy = create(mut h, move value)
         h.cells[copy].reference = true
