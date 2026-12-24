@@ -190,6 +190,13 @@ priv fn start_autoload(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: 
 priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: AutoloadCall, mut out: Output) -> u64 {
     let kind = class_kind(code, unalias(h, call.name))
     let explicit = call.op == "spl_autoload_call"
+    if !explicit && call.cursor == 0 && kind.is_empty() {
+        // Unlinked classes are invisible, but their names are already taken.
+        for frame in h.frames {
+            if frame.resume is .Autoload(active) && (active.op == "conditional_class" || active.op == "variance") &&
+                std.text.eq_ignore_ascii_case(code[frame.caller+1].words[1], call.name) { call.roots = []; break }
+        }
+    }
     if kind.is_empty() || (explicit && call.cursor == 0) {
         // PHP visits newly appended loaders in the same lookup. Unregistered
         // entries leave a zero in callbacks, even if re-registered later.
@@ -228,7 +235,7 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
             out.fatal = "Error: ${call.argument} \"${call.name}\" not found"
             if code[pc].words[0] == "bound_class" {
                 engine_error(mut h, code, mut out)
-                inheritance_failure(mut h, code[pc+1].words[1], mut out)
+                inheritance_failure(mut h, code[pc+1].words[1], "", mut out)
             }
             return code[pc].target
         }

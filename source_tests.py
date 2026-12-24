@@ -15,7 +15,7 @@ type_declarations/variance/class_order_autoload5 type_declarations/variance/clas
 type_declarations/variance/enum_forward_compat type_declarations/variance/trait_success
 type_declarations/variance/unlinked_parent_1 type_declarations/variance/unlinked_parent_2
 type_declarations/variance/mixed_return_type
-autoload/bug78921 type_declarations/typed_properties_class_loading callable_param_exception_leak
+autoload/bug78921 type_declarations/typed_properties_class_loading callable_param_exception_leak traits/abstract_method_9
 enum/enum_exists
 enum/backed-int-const-expr enum/case-attributes enum/enum-attributes enum/weak-map
 enum/no-write-properties-through-foreach-reference enum/namespaces enum/reflectionclass enum/name-property enum/final
@@ -962,6 +962,12 @@ catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsStrin
                  'isInstantiable_basic', 'isInstantiable_variation', 'isInstance_basic', 'isCloneable_002']:
         compare_source('ReflectionClass '+case, *fixture_parts(reflection / ('ReflectionClass_'+case+'.phpt')))
     spl = root.parents[1] / 'ext/spl/tests'
+    compare_source('engine callbacks expose arguments beyond their declared parameters', b'''<?php
+spl_autoload_register(function() { var_dump(func_num_args(), func_get_args(), func_get_arg(0)); });
+class_exists('Missing');
+set_error_handler(function($level) { var_dump(func_num_args(), func_get_arg(1)); });
+trigger_error('notice');
+''')
     compare_source('static lookup order depends on how the class is spelled', b'''<?php
 function rhs() { echo 'rhs'; return 42; }
 spl_autoload_register(function($name) {

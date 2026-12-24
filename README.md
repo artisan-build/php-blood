@@ -59,10 +59,10 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,464 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,468 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,414 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 22 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* [Formatted tests](formatted_tests.py) run 1,050 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, eleven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Literal tests](source_tests.py) compare 1,415 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 22 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Formatted tests](formatted_tests.py) run 1,053 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, eleven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
@@ -423,6 +423,8 @@ The [class parser](classes.blood) accepts named classes, single inheritance, sca
 Overriding a method can load classes that an ordinary type check leaves alone. Kin looks up unresolved parameter types before return types when it needs ancestry to check an override. A class can even return its own subclass while that subclass is waiting for the parent to load. Kin checks all six [class-order examples](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/type_declarations/variance/class_order_autoload1.phpt) and nine corresponding failures.
 
 A loader exception normally lets the caller retry a declaration. If another class already used the pending class to prove an override is legal, PHP can no longer undo the declaration. Kin reproduces the fatal error for both [parent](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/type_declarations/variance/loading_exception1.phpt) and [interface](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/type_declarations/variance/loading_exception2.phpt) lookups.
+
+An exception while loading a method signature can also be fatal [even when the loader defines the requested class](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/exceptions/exception_during_variance_autoload_2.phpt). PHP includes the requested class in the trace even if the loader declares no parameters. Kin keeps these extra arguments available to `func_get_args()` and backtraces.
 
 [Override checks](contracts.blood) compare `#[Override]` on methods and properties, including promoted fields, with visible ancestor declarations. An abstract constructor counts, but an ordinary parent constructor doesn't. This is a targeted check, not general attribute or reflection support.
 
