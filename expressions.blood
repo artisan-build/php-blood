@@ -706,13 +706,14 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
         emit(mut p, line, ["gc_collect_cycles", dst.clone()])
     } else if peek(p) == "get_defined_vars" || peek(p) == "get_called_class" || peek(p) == "get_class" || peek(p) == "get_parent_class" ||
         peek(p) == "func_get_args" || peek(p) == "func_num_args" || peek(p) == "func_get_arg" {
-        inspection_arguments(mut p, line, dst)?
+        fixed_arguments(mut p, line, dst)?
     } else if array_edit(peek(p)) || array_total(peek(p)) || window_builtin(peek(p)) || peek(p) == "array_column" || peek(p) == "range" || peek(p) == "settype" || array_forwarder(peek(p)) {
         lookup_arguments(mut p, line, dst)?
     } else if peek(p) == "gettype" || peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
         peek(p) == "chr" || peek(p) == "ord" || peek(p) == "bin2hex" || peek(p) == "str_increment" || peek(p) == "str_decrement" ||
-        peek(p) == "is_callable" || peek(p) == "function_exists" ||
-        array_reader(peek(p)) || type_predicate(peek(p)) || peek(p) == "spl_object_id" {
+        peek(p) == "function_exists" || array_reader(peek(p)) || type_predicate(peek(p)) || peek(p) == "spl_object_id" {
+        fixed_arguments(mut p, line, dst)?
+    } else if peek(p) == "is_callable" {
         let builtin = take_token(mut p)?
         expect(mut p, "(")?
         let label = if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
@@ -725,8 +726,7 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
             emit(mut p, line, ["argument_error", "Error: Unknown named parameter $$$label"])
         }
         let call: Vec<str> = [builtin.clone(), dst.clone(), move arg]
-        if type_predicate(builtin) { call[0] = "type_test"; call.push(builtin.clone()) }
-        if builtin == "is_callable" && accept(mut p, ",") && peek(p) != ")" {
+        if accept(mut p, ",") && peek(p) != ")" {
             let input = temporary(mut p)
             emit(mut p, line, ["copy", input.clone(), call[2].clone()])
             call[2] = move input
@@ -743,14 +743,6 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
                 }
             }
             if call.len() == 5 { let _ = accept(mut p, ",") }
-        }
-        if builtin != "is_callable" && accept(mut p, ",") && peek(p) != ")" {
-            let key = identifier(mut p)?
-            expect(mut p, ":")?
-            let _ = expression(mut p)?
-            let why = if key == primary_parameter(builtin) { "Named parameter $$$key overwrites previous argument" } else { "Unknown named parameter $$$key" }
-            emit(mut p, line, ["argument_error", "Error: $why"])
-            let _ = accept(mut p, ",")
         }
         expect(mut p, ")")?
         emit(mut p, line, move call)
@@ -806,10 +798,10 @@ priv fn precedence(op: str) -> u64 {
 
 // PHP evaluates positional arguments before rejecting an incorrect count.
 // Capture them in order so a later write cannot change an earlier trace value.
-priv fn inspection_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malformed } {
+priv fn fixed_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malformed } {
     let op = take_token(mut p)?
     let optional = op == "get_class" || op == "get_parent_class"
-    let single = op == "func_get_arg"
+    let single = !optional && op != "get_defined_vars" && op != "get_called_class" && op != "func_get_args" && op != "func_num_args"
     let named = false
     let call: Vec<str> = [op.clone(), dst.clone()]
     expect(mut p, "(")?
@@ -823,10 +815,13 @@ priv fn inspection_arguments(mut p: Parser, line: u64, dst: str) fails { std.Mal
             else if call.len() > 2 { error = "Error: Named parameter $$$key overwrites previous argument" }
         } else if named { emit(mut p, line, ["declaration_error", "Cannot use positional argument after named argument"]) }
         let value = expression(mut p)?
-        let saved = temporary(mut p)
-        emit(mut p, line, ["copy", saved.clone(), move value])
+        if value.starts_with("@") && !value.contains("/") { call.push(move value) }
+        else {
+            let saved = temporary(mut p)
+            emit(mut p, line, ["copy", saved.clone(), move value])
+            call.push(move saved)
+        }
         if !error.is_empty() { emit(mut p, line, ["argument_error", move error]) }
-        call.push(move saved)
         if !accept(mut p, ",") { expect(mut p, ")")?; break }
     }
     let count = call.len()-2
@@ -839,6 +834,7 @@ priv fn inspection_arguments(mut p: Parser, line: u64, dst: str) fails { std.Mal
     else if op == "get_defined_vars" { call = ["symbol", "view", "", dst.clone()] }
     else if op == "get_called_class" { call[0] = "called_class" }
     else if named && op == "get_class" { call[0] = "named_get_class" }
+    else if type_predicate(op) { call[0] = "type_test"; call.push(move op) }
     emit(mut p, line, move call)
 }
 
