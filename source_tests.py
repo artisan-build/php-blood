@@ -642,7 +642,7 @@ type_declarations/typed_properties_036 type_declarations/typed_properties_045
 type_declarations/typed_properties_047 type_declarations/typed_properties_048
 type_declarations/typed_properties_050 type_declarations/typed_properties_056
 type_declarations/typed_properties_057 type_declarations/typed_properties_059
-type_declarations/typed_properties_066 type_declarations/typed_properties_071
+type_declarations/typed_properties_066 type_declarations/typed_properties_067 type_declarations/typed_properties_071
 type_declarations/typed_properties_077 type_declarations/typed_properties_081
 type_declarations/typed_properties_096 type_declarations/typed_properties_098
 type_declarations/typed_properties_100 type_declarations/typed_properties_104
@@ -1619,7 +1619,10 @@ for ($i = 0; $i < 2; ++$i) {
                 if ($p->isOptional()) var_dump($p->getDefaultValueConstantName(),$p->getDefaultValue());
             }
         }''')
-    for case in ['general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
+    compare_source('query names and values have different byte rules', b'''<?php
+        parse_str('a.b[c.d]=x%00y&a+b[+]=2&z%00x=3', $result); var_dump($result);
+        $input='a[b]=x'; parse_str(result:$input,string:$input); var_dump($input);''')
+    for case in ['strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',
                  'array/sort/uasort_variation8', 'array/sort/uasort_variation10', 'array/sort/uasort_variation11']:
         path = standard / (case + '.phpt')
@@ -1629,6 +1632,7 @@ for ($i = 0; $i < 2; ++$i) {
         print('PASS', case)
     cases = '''
         url/base64_encode_basic_002
+        strings/parse_str_basic1
         file/basename_basic file/basename_variation1 file/basename_variation2
         file/dirname_basic file/pathinfo_basic1 file/pathinfo_basic2
         strings/htmlspecialchars strings/htmlspecialchars_basic

@@ -92,6 +92,8 @@ def check_output(kind, source, expected, options=None, *, script=None, unit=None
         if unit:
             cmd.extend(['-d', f'include_path={script.parent}'])
         for name, value in options.items():
+            if name == b'arg_separator.input':
+                value = f'"{value}"'
             cmd.extend(['-d', f'{name.decode()}={value}'])
         cmd.extend(settings)
         return run([*cmd, script], b'') if script else run(cmd, source)
@@ -128,6 +130,8 @@ def check_output(kind, source, expected, options=None, *, script=None, unit=None
                            (b'short_open_tag', '--short-open-tag')]:
             if name in options:
                 args.extend([flag, str(options[name])])
+        if b'arg_separator.input' in options:
+            args.extend(['--input-separators', options[b'arg_separator.input']])
         if unit:
             args.extend(['--source-unit', *unit])
         if script:
@@ -335,7 +339,7 @@ if __name__ == '__main__':
                          'math/is_finite_basic', 'math/is_infinite_basic', 'math/is_nan_basic',
                          'strings/substr', 'strings/strrchr_variation1', 'strings/strrchr_variation12',
                          'strings/strncmp_basic', 'strings/strncmp_variation1', 'strings/strncmp_variation2',
-                         'strings/strncmp_variation3', 'strings/strncmp_variation8',
+                         'strings/parse_str_basic4', 'strings/strncmp_variation3', 'strings/strncmp_variation8',
                          'strings/strncasecmp_basic', 'strings/strncasecmp_variation2', 'strings/strncasecmp_variation8',
                          'strings/implode_basic', 'strings/join_variation3', 'strings/join_variation4',
                          'strings/join_variation5', 'strings/join_variation6',
