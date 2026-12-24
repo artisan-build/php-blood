@@ -157,6 +157,18 @@ priv fn resolve_method(h: Heap, code: Vec<Instruction>, receiver: Value, method:
             if std.text.eq_ignore_ascii_case(name, parts[parts.len()-1]) { return enum_binding(code, canonical, name) }
         }
     }
+    if parts.len() == 1 && receiver is .Object(id) && (h.tables[id].instant is .Some(_) || h.tables[id].timezone is .Some(_)) && implementation(code, owner, method) == code.len() {
+        let scope = calendar_owner(h.tables[id])
+        let header = instant_method_header(method, scope == "DateTimeZone")
+        if !header.is_empty() {
+            let b = binding(code.len())
+            b.scope = scope.clone()
+            b.called = owner.clone()
+            b.receiver = receiver.clone()
+            b.builtin = "$scope::${header[1]}"
+            return b
+        }
+    }
     if parts.len() == 1 && reflector_kind(owner) {
         let b = binding(code.len())
         for name in internal_methods(owner) {
@@ -616,7 +628,7 @@ priv fn rebind(h: Heap, code: Vec<Instruction>, mut b: Binding, receiver: Value,
     if receiver is .Object(id) {
         let owner = h.tables[id].lineage[0].clone()
         if b.unbound { warning = "Cannot bind an instance to a static closure" }
-        else if !b.literal && !b.scope.is_empty() && !inherits(h.tables[id], b.scope) { warning = "Cannot bind method ${code[b.target].words[1]}() to object of class $owner" }
+        else if !b.literal && !b.scope.is_empty() && !inherits(h.tables[id], b.scope) { warning = "Cannot bind method ${closure_name(code, b)}() to object of class $owner" }
         b.called = move owner
     } else if receiver != Value.Null { out.unsupported = true; return false }
     else if !b.literal && b.receiver != Value.Null { warning = "Cannot unbind $$this of method" }
@@ -644,7 +656,7 @@ priv fn rebind(h: Heap, code: Vec<Instruction>, mut b: Binding, receiver: Value,
         return false
     }
     if receiver == Value.Null { b.called = b.scope.clone() }
-    else if !b.builtin.is_empty() { return true }
+    else if !b.builtin.is_empty() && b.receiver == Value.Null { return true }
     else if b.scope.is_empty() { b.scope = "Closure" }
     b.receiver = receiver.clone()
     true
@@ -785,6 +797,17 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         call.words[0] = "bound_call"
     } else { call.words[0] = "callable" }
     let offset = argument_offset(call.words)
+    if !b.builtin.is_empty() && date_reflector(b.scope) && b.receiver is .Object(id) {
+        let header = instant_method_header(b.builtin[b.scope.len()+2..], b.scope == "DateTimeZone")
+        if header.is_empty() || (h.tables[id].instant is .None && h.tables[id].timezone is .None) { out.unsupported = true; return pc }
+        let receiver = create(mut h, b.receiver.clone())
+        let strict = h.strict
+        if array_callback(w[1]) { h.strict = false }
+        let _ = invoke_instant(mut h, code, pc, header, receiver, offset, mut out)
+        h.strict = strict
+        release(mut h, receiver)
+        return pc+1
+    }
     if !b.builtin.is_empty() && class_kind(code, b.scope) == "enum" {
         let name = b.builtin[b.scope.len()+2..].clone()
         invoke_enum(mut h, code, b.scope, name, w, offset, mut out)

@@ -20,6 +20,13 @@ def environments():
 
 
 if __name__ == '__main__':
+    compare_source('native date closures retain their original receiver after call', b'''<?php
+        $a=new DateTimeImmutable('@12'); $b=new DateTimeImmutable('@34');
+        $f=$a->format(...); unset($a);
+        var_dump($f->call($b, 'U'), $f('U'), array_map($f, ['U','s']));''')
+    diagnostics('native date failures keep the intermediate closure frame', b'''<?php
+        $f=(new DateTime('@12'))->setTimestamp(...);
+        $f->call(new DateTime('@34'), []);''', 255)
     diagnostics('callable types use the receiving method scope and receiver', b'''<?php
         function plain(callable $v) {echo 'plain';}
         class C {
