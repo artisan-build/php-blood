@@ -579,6 +579,7 @@ closures/closure_write_prop temporary_cleaning/temporary_cleaning_012
 closures/closure_const_expr/default_args
 closures/closure_compare
 closures/closure_024 closures/closure_028 closures/closure_029 closures/closure_036
+closures/closure_008 fibers/gh9735-004
 closures/closure_037 closures/closure_045 closures/closure_047 closures/closure_048 closures/closure_049 closures/closure_050
 closures/closure_051 closures/closure_052 closures/closure_053 closures/closure_054
 closures/closure_055 closures/closure_056 closures/closure_bindTo_preserves_used_variables
@@ -1398,6 +1399,17 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
         parts = read_fixture(path)
         if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
             raise SystemExit(f'failed {path}')
+    compare_source('PCRE visits later subjects after a callback throws without calling it again', br'''<?php
+        foreach ([['aa', 'aa', 'aa'], ['aa', 'z']] as $list) {
+            $calls = 0;
+            try {
+                preg_replace_callback('/a/', function() use (&$calls) {
+                    ++$calls;
+                    throw new Exception;
+                }, $list, -1, $n);
+            } catch (Throwable $e) { var_dump($calls, $n, preg_last_error_msg()); }
+        }
+    ''')
     compare_source('PCRE counts the throwing callback after unwinding its frame', br'''<?php
         $n = 9;
         try {

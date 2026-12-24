@@ -30,7 +30,8 @@ priv fn start_preg_callback(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u6
             }
             continue
         }
-        if i < 3 && (raw is .Array(_) || (raw is .Object(obj) && inherits(h.tables[obj], "Stringable"))) { out.unsupported = true; return pc }
+        if i < 3 && raw is .Array(_) { continue }
+        if i < 3 && raw is .Object(obj) && inherits(h.tables[obj], "Stringable") { out.unsupported = true; return pc }
         let hint = if i < 3 { "string" } else { "int" }
         let expected = if i < 3 { "array|string" } else { "int" }
         let value = if raw == Value.Null && !h.strict {
@@ -45,22 +46,87 @@ priv fn start_preg_callback(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u6
     }
     let callback = detail(h, id, 1)
     write_slot(mut h, w[3], move callback, mut out)
-    write_slot(mut h, w[4], .Null, mut out)
+    let result = if detail(h, id, 2) is .Array(_) { Value.Array(allocate(mut h)) } else { Value.Null }
+    // Active match set, subject and pattern cursors, count, output, work and size.
+    let batch = trace_inputs(mut h, [.Null, .Int(0), .Int(0), .Int(0), move result, .Int(0), .Int(0)])
+    write_slot(mut h, w[4], .Array(batch), mut out)
     pc+1
 }
 
 // The ordinary callback frame can suspend, throw or run another pattern. Keep
 // only PHP values across calls: match arrays, literal gaps, results and size.
-priv fn preg_callback_row(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 needs { Regex } {
+priv fn preg_callback_row(mut h: Heap, code: Vec<Instruction>, pc: u64, interrupted: bool, mut out: Output) -> u64 needs { Regex } {
     let w = code[pc].words
     let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
+    let .Array(batch) = h.cells[h.vars[variable(w[2])]].value else { assert false; return pc }
+    let .Int(s) = detail(h, batch, 1) else { assert false; return pc }
+    let .Int(p) = detail(h, batch, 2) else { assert false; return pc }
+    let .Int(count) = detail(h, batch, 3) else { assert false; return pc }
+    let .Int(work) = detail(h, batch, 5) else { assert false; return pc }
+    let .Int(size) = detail(h, batch, 6) else { assert false; return pc }
+    let subjects = s.to_u64()
+    let patterns = p.to_u64()
     let n = h.tables[id].entries.len()
-    let counter = if n > 4 { h.tables[id].entries[4].cell } else { 0 }
-    if h.cells[h.vars[variable(w[2])]].value == Value.Null {
+    let input = detail(h, id, 2)
+    let searches = detail(h, id, 0)
+    let text = Value.Undefined
+    loop {
+        if detail(h, batch, 0) is .Array(state) {
+            let .Array(matches) = detail(h, state, 0) else { assert false; return pc }
+            let .Array(pieces) = detail(h, state, 2) else { assert false; return pc }
+            let index = h.tables[pieces].entries.len()
+            if index < h.tables[matches].entries.len() {
+                // With a pending exception PHP still visits later subjects.
+                // Their first match counts, but user code cannot run again.
+                if interrupted {
+                    count += index.to_i64()+1
+                    h.preg_error = 1
+                    set_detail(mut h, batch, 0, .Null)
+                    continue
+                }
+                let value = detail(h, matches, index)
+                let row = trace_inputs(mut h, [move value])
+                write_slot(mut h, w[4], .Array(row), mut out)
+                let binding = resolve_callable(h, code, detail(h, id, 1), mut out)
+                callback_warnings(h, code, binding, row, mut out)
+                return pc+1
+            }
+            text = preg_join_callback(h, state, pieces, index, mut out)
+            if out.unsupported { return pc }
+            count += index.to_i64()
+            set_detail(mut h, batch, 0, .Null)
+        }
+        if text == Value.Undefined {
+            let item = replacement_item(h, input, mut subjects)
+            if item == Value.Undefined { break }
+            if item is .Object(_) { out.unsupported = true; return pc }
+            text = convert(mut h, item, "string", mut out)
+            patterns = 0
+        }
+        let pattern = replacement_item(h, searches, mut patterns)
+        if pattern == Value.Undefined {
+            if input is .Array(src) {
+                let .Array(dst) = detail(h, batch, 4) else { assert false; return pc }
+                if text is .Binary(data) { size += data.len().to_i64() }
+                if size > 1048576 { out.unsupported = true; return pc }
+                let key = h.tables[src].entries[subjects-1].key.clone()
+                let cell = create(mut h, move text)
+                insert(mut h, dst, move key, cell)
+                text = .Undefined
+                continue
+            }
+            set_detail(mut h, batch, 4, move text)
+            break
+        }
+        if pattern is .Object(_) { out.unsupported = true; return pc }
+        let search = convert(mut h, pattern, "string", mut out)
+        if search is .Binary(bytes) { work += bytes.len().to_i64()+1 }
+        if text is .Binary(bytes) { work += bytes.len().to_i64() }
+        if work > 16777216 || count > 8192 { out.unsupported = true; return pc }
         let limit = if n > 3 && h.tables[id].entries[3].cell != 0 { detail(h, id, 3) } else { Value.Int(-1) }
         let flags = if n > 5 { detail(h, id, 5) } else { Value.Int(0) }
-        let inputs: Vec<Value> = [detail(h, id, 0), detail(h, id, 2), move limit, move flags]
-        let count: i64 = 0
+        let inputs: Vec<Value> = [move search, move text, move limit, move flags]
+        text = .Undefined
         let first = out.notices.len()
         let state = preg_search(mut h, w[7], inputs, "", mut count, mut out)
         if out.notices.len() > first {
@@ -69,52 +135,41 @@ priv fn preg_callback_row(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out:
             notice_origin(mut out, first, w[7], original)
         }
         if !(state is .Array(_)) {
-            if counter != 0 { store_cell(mut h, counter, .Int(0), mut out) }
-            write_slot(mut h, w[6], .Null, mut out)
-            return code[pc].target
+            if out.unsupported { return pc }
+            continue
         }
-        write_slot(mut h, w[2], move state, mut out)
+        set_detail(mut h, batch, 0, move state)
         if out.unsupported { return pc }
+        set_detail(mut h, batch, 1, .Int(subjects.to_i64()))
+        set_detail(mut h, batch, 2, .Int(patterns.to_i64()))
+        set_detail(mut h, batch, 3, .Int(count))
+        set_detail(mut h, batch, 5, .Int(work))
+        set_detail(mut h, batch, 6, .Int(size))
     }
-    let .Array(state) = h.cells[h.vars[variable(w[2])]].value else { assert false; return pc }
-    let .Array(matches) = detail(h, state, 0) else { assert false; return pc }
-    let .Array(pieces) = detail(h, state, 2) else { assert false; return pc }
-    let index = h.tables[pieces].entries.len()
-    if index == h.tables[matches].entries.len() {
-        let .Array(literals) = detail(h, state, 1) else { assert false; return pc }
-        let result: Vec<u8> = []
-        for i in 0..index+1 {
-            let .Binary(gap) = detail(h, literals, i) else { assert false; return pc }
-            for b in gap { result.push(b) }
-            if i < index && detail(h, pieces, i) is .Binary(bytes) { for b in bytes { result.push(b) } }
-            if result.len() > 1048576 { out.unsupported = true; return pc }
-        }
-        if counter != 0 { store_cell(mut h, counter, .Int(index.to_i64()), mut out) }
-        write_slot(mut h, w[6], .Binary(move result), mut out)
-        return code[pc].target
+    let counter = if n > 4 { h.tables[id].entries[4].cell } else { 0 }
+    if counter != 0 { store_cell(mut h, counter, .Int(count), mut out) }
+    if !interrupted {
+        let result = detail(h, batch, 4)
+        write_slot(mut h, w[6], move result, mut out)
     }
-    let value = detail(h, matches, index)
-    let row = trace_inputs(mut h, [move value])
-    write_slot(mut h, w[4], .Array(row), mut out)
-    let binding = resolve_callable(h, code, detail(h, id, 1), mut out)
-    callback_warnings(h, code, binding, row, mut out)
-    pc+1
+    code[pc].target
 }
 
-// PHP counts the match whose callback threw, but exposes the old count inside it.
-priv fn interrupted_preg_callback(mut h: Heap, w: Vec<str>, mut out: Output) {
-    let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return }
-    if h.tables[id].entries.len() <= 4 { return }
-    let counter = h.tables[id].entries[4].cell
-    if counter == 0 { return }
-    let .Array(state) = h.cells[h.vars[variable(w[2])]].value else { assert false; return }
-    let .Array(pieces) = detail(h, state, 2) else { assert false; return }
-    let count = h.tables[pieces].entries.len()+1
-    store_cell(mut h, counter, .Int(count.to_i64()), mut out)
+priv fn preg_join_callback(h: Heap, state: u64, pieces: u64, index: u64, mut out: Output) -> Value {
+    let .Array(literals) = detail(h, state, 1) else { assert false; return .Null }
+    let result: Vec<u8> = []
+    for i in 0..index+1 {
+        let .Binary(gap) = detail(h, literals, i) else { assert false; return .Null }
+        for b in gap { result.push(b) }
+        if i < index && detail(h, pieces, i) is .Binary(bytes) { for b in bytes { result.push(b) } }
+        if result.len() > 1048576 { out.unsupported = true; return .Null }
+    }
+    .Binary(move result)
 }
 
 priv fn preg_callback_result(mut h: Heap, w: Vec<str>, mut out: Output) {
-    let .Array(state) = h.cells[h.vars[variable(w[1])]].value else { assert false; return }
+    let .Array(batch) = h.cells[h.vars[variable(w[1])]].value else { assert false; return }
+    let .Array(state) = detail(h, batch, 0) else { assert false; return }
     let .Array(pieces) = detail(h, state, 2) else { assert false; return }
     let .Int(size) = detail(h, state, 3) else { assert false; return }
     let .Binary(bytes) = h.cells[h.vars[variable(w[2])]].value else { out.unsupported = true; return }
