@@ -328,7 +328,9 @@ A `final static` property can still change. A subclass can write the inherited v
 
 [`ReflectionExtension`](reflection_extension.blood) describes the pinned PHP CLI's module names, versions, dependencies and registered classes. `Error` belongs to Core, but `AssertionError` belongs to standard. A listed class need not be executable in Kin. Module function lists, INI entries and `info()` remain unsupported. Kin recognizes JSON constants independently of the JSON codec.
 
-Kin recognizes the date extension's classes, interfaces and exception hierarchy. It rejects lazy creation for `DateTime` and its subclasses, even through multiple generations of user classes. `stdClass` is exempt from the internal class restriction. Date object construction and parsing remain unsupported.
+Kin recognizes the date extension's classes, interfaces and exception hierarchy. It rejects lazy creation for `DateTime` and its subclasses, even through multiple generations of user classes. `stdClass` is exempt from the internal class restriction.
+
+[`DateTime::createFromTimestamp` and its immutable counterpart](instants.blood) support signed seconds, fractional rounding, formatting, timestamp and microsecond reads, cloning, comparisons and debug output. Their timezone is a fixed offset (`+00:00`), so `format('T')` returns `GMT+0000`. Constructors, date string parsing, subclass factories and date serialization remain unsupported.
 
 The [UTC calendar](calendar.blood) supports `checkdate`, `date` and `gmdate` with explicit timestamps, and `mktime` and `gmmktime` with all six components supplied (each bounded to ±10¹²). Kin accepts only UTC as the default timezone and never reads the clock. Three upstream programs check timestamp construction and formatting. PHP can report a 29-day February in a non-leap year: `L` narrows the year to 32 bits, but `t` uses the full year.
 
