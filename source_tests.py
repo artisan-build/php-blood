@@ -60,6 +60,12 @@ exceptions/bug48428 try/finally_goto_003 traits/static_002
 try/catch_finally_005 try/finally_goto_005 try/try_finally_006
 try/try_finally_016 try/try_finally_017 try/try_finally_022 try/bug72213_2
 try/try_catch_finally_001 try/try_catch_finally_002 try/try_catch_finally_003
+temporary_cleaning/temporary_cleaning_001 temporary_cleaning/temporary_cleaning_002
+temporary_cleaning/temporary_cleaning_003 temporary_cleaning/temporary_cleaning_004
+temporary_cleaning/temporary_cleaning_005 temporary_cleaning/temporary_cleaning_006
+temporary_cleaning/temporary_cleaning_007 temporary_cleaning/temporary_cleaning_008
+temporary_cleaning/temporary_cleaning_010 temporary_cleaning/temporary_cleaning_011
+temporary_cleaning/temporary_cleaning_015
 attributes/override/002 attributes/override/007 attributes/override/009 attributes/override/012 attributes/override/013
 attributes/override/015 attributes/override/016 attributes/override/019 attributes/override/023 attributes/override/024
 attributes/override/properties_06 attributes/override/properties_08 attributes/override/properties_11
@@ -1211,6 +1217,17 @@ catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsStrin
         $r = new ReflectionFunction('f'); $p = $r->getParameters()[0]; $a = $r->getAttributes()[0];
         echo $p, $a; var_dump($p->isDefaultValueConstant(), $p->getDefaultValueConstantName());
         var_dump($p->getDefaultValue(), $p->getDefaultValue(), $a->getArguments(), $a->getArguments(), f());''')
+    compare_source('script return frees the iterator before the result and shutdown', b'''<?php
+        class Marker {
+            function __construct(public $name) {}
+            function __destruct() { echo $this->name; debug_print_backtrace(); }
+        }
+        $global = new Marker('global');
+        register_shutdown_function(function () { echo 'shutdown'; });
+        foreach (new Marker('loop') as $value) {
+            try { return new Marker('result'); }
+            finally { echo 'finally'; }
+        }''')
     compare_source('native iterators dispatch overridden steps', b'''<?php
         class Doubled extends ArrayIterator {
             function current(): int { echo 'read'; return parent::current() * 2; }

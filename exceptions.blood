@@ -3,7 +3,7 @@ namespace php_blood
 // A reserved temporary roots the value crossing finally. A transfer from
 // finally itself replaces the suspended return, jump or exception.
 @derive(Copy)
-priv enum Exit { Normal, Raising, Closing, ClosingGenerator, Returning(bool), Jump(u64) }
+priv enum Exit { Normal, Raising, Closing, ClosingGenerator, Returning(u64), Jump(u64) }
 @derive(Copy)
 priv struct Region {
     depth: u64, start: u64, handler: u64, cleanup: u64, running: bool,
@@ -349,7 +349,7 @@ priv fn transfer(mut h: Heap, code: Vec<Instruction>, exit: Exit, src: str, mut 
             continue
         }
         let saved = code[start].words[1]
-        if exit is .Returning(has) && has {
+        if exit is .Returning(_) && !path.is_empty() {
             if !h.frames.is_empty() {
                 // The local catch can intercept a return type error. A finally
                 // block can then mutate a reference, requiring a second check.
@@ -375,7 +375,24 @@ priv fn transfer(mut h: Heap, code: Vec<Instruction>, exit: Exit, src: str, mut 
         return end+1
     }
     if exit is .Jump(_) { release_temporaries(mut h, keep); return dest }
-    if h.frames.is_empty() { return code.len() }
+    if h.frames.is_empty() {
+        // A script return drops loop and expression temporaries before the
+        // shutdown callbacks. Resume at the return, not its operand expression.
+        if exit is .Returning(site) {
+            out.line = code[site].line
+            // The discarded result outlives the innermost and outer loops.
+            let result = if path.starts_with("@") && !path.contains("/") && variable(path) < h.vars.len() {
+                let slot = variable(path)
+                let cell = h.vars[slot]
+                h.vars[slot] = 0
+                cell
+            } else { 0 }
+            release_temporaries(mut h, first_temp())
+            release(mut h, result)
+            if !h.pending.is_empty() { return site }
+        }
+        return code.len()
+    }
     let strict = h.strict
     leave_frame(mut h, code, path, strict, mut out)
 }
@@ -395,7 +412,7 @@ priv fn resume_exit(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         h.vars[variable(slot)] = 0
         return pc+1
     }
-    let src = if block.exit is .Returning(has) && has { slot.clone() } else { "" }
+    let src = if block.exit is .Returning(site) && !code[site].words[1].is_empty() { slot.clone() } else { "" }
     transfer(mut h, code, block.exit, src, mut out)
 }
 
