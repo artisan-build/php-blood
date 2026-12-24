@@ -21,6 +21,7 @@ priv fn try_statement(mut p: Parser, line: u64) fails { std.Malformed } {
     let link = start
     while accept(mut p, "catch") {
         expect(mut p, "(")?
+        let type_line = row(p)
         let names: Vec<str> = ["catch", ""]
         loop {
             names.push(class_reference(mut p)?)
@@ -30,7 +31,7 @@ priv fn try_statement(mut p: Parser, line: u64) fails { std.Malformed } {
         expect(mut p, ")")?
         patch_here(mut p, link)
         link = p.code.len()
-        emit(mut p, line, move names)
+        emit(mut p, type_line, move names)
         if peek(p) != "{" { fail std.Malformed { at: line } }
         statement(mut p)?
         emit(mut p, line, ["complete"])
@@ -356,6 +357,7 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
                 let w = code[handler].words
                 for j in 2..w.len() {
                     if !inherits(h.tables[id], w[j]) { continue }
+                    out.line = code[handler].line
                     if !w[1].is_empty() { write_slot(mut h, w[1], thrown.clone(), mut out) }
                     let root = h.raised
                     h.raised = 0
@@ -413,6 +415,7 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
             release(mut h, c)
         }
         h.vars = move frame.vars
+        out.line = frame.line
         if frame.resume is .Autoload(load) && load.op == "is_callable" && code[frame.caller].words.len() == 5 {
             write_slot(mut h, code[frame.caller].words[4], .Binary(std.bytes.of_str(load.argument)), mut out)
         }
