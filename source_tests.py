@@ -1649,6 +1649,9 @@ for ($i = 0; $i < 2; ++$i) {
                 if ($p->isOptional()) var_dump($p->getDefaultValueConstantName(),$p->getDefaultValue());
             }
         }''')
+    compare_source('token delimiters can change across calls and Soundex skips nonletters', br'''<?php
+        var_dump(strtok('a:b,c', ':'), strtok(',', null), strtok(''), strtok(','));
+        var_dump(soundex('b-b'), soundex('bhb'), soundex("b\0b"));''')
     compare_source('edit costs can reward deleting and reinserting an identical byte', br'''<?php
         var_dump(levenshtein('a','a',-1,1,-1), levenshtein("a\0b",'a',deletion_cost:5),
                  levenshtein('', 'ab', PHP_INT_MAX), levenshtein('ab', '', deletion_cost:PHP_INT_MIN));''')
@@ -1747,6 +1750,7 @@ for ($i = 0; $i < 2; ++$i) {
         strings/chop_variation5 strings/ltrim_basic strings/rtrim_basic strings/trim strings/trim_basic
         strings/str_split_basic strings/str_split_variation6 strings/str_split_variation7
         strings/count_chars strings/count_chars_basic strings/str_word_count
+        strings/strtok_basic strings/strtok_variation7 strings/soundex strings/soundex_basic
         strings/levenshtein strings/levenshtein_bug_16473 strings/levenshtein_bug_6562
         strings/levenshtein_bug_7368 strings/levenshtein_error_conditions
         strings/wordwrap strings/wordwrap_basic strings/wordwrap_error strings/wordwrap_variation5
