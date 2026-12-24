@@ -159,7 +159,8 @@ priv fn static_storage(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     root
 }
 
-priv fn static_property(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) {
+priv fn static_property(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: u64, mut out: Output) {
+    let w = code[pc].words
     let name = runtime_class(h, code, w[1], mut out)
     if !out.fatal.is_empty() { return }
     let declaration = class_at(code, name)
@@ -235,6 +236,23 @@ priv fn static_property(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
                     if !out.fatal.is_empty() { return }
                 }
                 let hint = h.tables[table].fields[0].hint.clone()
+                if action == "write" && hint.is_empty() {
+                    let resume = string_reference(mut h, code, pc, c, raw, mut out)
+                    if resume != pc { next = resume; return }
+                } else if action == "write" && !h.strict && raw is .Object(id) {
+                    let members = type_members(hint)
+                    let exact = for member in members { if exact_type(h, raw, member) { break true } } else { false }
+                    if !exact && members.contains("string") {
+                        let class = h.tables[id].lineage[0].clone()
+                        let method = implementation(code, class, "__toString")
+                        if method < code.len() {
+                            h.cells[root].owners += 1
+                            next = hook_frame(mut h, code, pc, method, raw, class, .StringWrite { root, index: 0 }, [], mut out)
+                            if next == pc { release(mut h, root) }
+                            return
+                        }
+                    }
+                }
                 let checked = declared_value(mut h, raw, hint, h.strict, mut out)
                 if checked == Value.Undefined {
                     out.fatal = "TypeError: Cannot assign ${given_type(h, raw)} to property ${field[1]}::${field[2]} of type ${field[4]}"

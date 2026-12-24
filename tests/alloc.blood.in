@@ -906,6 +906,17 @@ test "class constant errors release temporary arrays" {
     }
 }
 
+test "a failed conversion through an alias releases the pinned cell and exception chain" {
+    let code = compile_php("<?php class S{function __toString(){throw new Exception;}} class T{public static string $$x='5';} $$r=&T::$$x;try{$$r=new S;}catch(TypeError $$e){echo $$r;}")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "throwing string conversion releases its destination" {
     let code = compile_php("<?php class S{function __toString(){throw new Exception;}} class T{public string $$x='5';} $$o=new T;try{$$o->x=new S;}catch(Exception $$e){echo $$o->x;}")?
     provide { Allocator, LibMath, Entropy } {
