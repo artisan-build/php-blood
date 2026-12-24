@@ -665,7 +665,7 @@ priv fn coalesced_offsets(p: Parser) -> bool {
     let depth: u64 = 0
     for i in p.cursor..p.tokens.len() {
         if p.tokens[i].text == "[" { depth += 1 }
-        else if depth == 0 { return p.tokens[i].text == "??" }
+        else if depth == 0 { return p.tokens[i].text == "??" || i == p.probe_end }
         else if p.tokens[i].text == "]" { depth -= 1 }
     }
     false
@@ -725,7 +725,12 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
                 if accept(mut p, "]") { emit(mut p, line, ["declaration_error", "Cannot use [] for reading"]); continue }
                 let key = computed_key(mut p)?
                 expect(mut p, "]")?
-                path = quiet_offset(mut p, line, "$path/$key")
+                // isset and empty need the last address, not its value.
+                if p.cursor == p.probe_end {
+                    let dst = temporary(mut p)
+                    emit(mut p, line, ["dimension", "$path/$key", dst.clone()])
+                    path = move dst
+                } else { path = quiet_offset(mut p, line, "$path/$key") }
             }
             continue
         }

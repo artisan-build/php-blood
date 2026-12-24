@@ -5,6 +5,7 @@ namespace php_blood
 priv struct Token { text: str, line: u64 }
 priv struct Instruction { words: Vec<str>, line: u64, target: u64 }
 priv struct Parser {
+    probe_end: u64,
     scope: NameScope,
     filename: str,
     directory: str,
@@ -643,8 +644,9 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         loop {
             if missing_argument(mut p, start) { break }
             if peek(p) == "new" {
-                let dst = new_target(mut p, "unset")?
-                emit(mut p, line, ["unset", move dst])
+                let value = primary(mut p)?
+                if final_address(mut p, value, line)? is .Some(path) { emit(mut p, line, ["unset", path.clone()]) }
+                else { emit(mut p, row(p), ["parse_error", "syntax error, unexpected token \")\", expecting \"->\" or \"?->\" or \"[\""]) }
             } else if static_access(p) {
                 let scope = static_scope(mut p, line)?
                 expect(mut p, "::")?
@@ -847,7 +849,7 @@ priv fn compile_program(source: str, move directory: str, filename: str, move fo
     let cursor = StringEnd { pos: 0, line: 1 }
     let tokens = lex(source, mut cursor, 0, mut errors, mut prelude)?
     if !errors.is_empty() { return errors }
-    let p = Parser { scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, tokens: move tokens, cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
+    let p = Parser { probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, tokens: move tokens, cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
     let bracketed = false
     let inside = false
     let plain = false
