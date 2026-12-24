@@ -366,7 +366,8 @@ if __name__ == '__main__':
         extensions = {
             'pcre': ['preg_match_error1', 'bug74183', 'errors03', 'pcre_extra',
                      'match_flags3', 'preg_match_all_error1', 'preg_match_all_error3', 'preg_split_error1', 'split',
-                     '002', 'preg_replace_error1', 'bug44925', 'preg_grep_error1'],
+                     '002', 'preg_replace_error1', 'bug44925', 'preg_grep_error1',
+                     'preg_replace_callback2', 'preg_replace_callback_error1'],
             'date': ['DateTime_constants', 'DateTimeImmutable_constants', 'DateTimeInterface_constants',
                      'getSetMicroseconds', 'date_time_fractions_serialize', 'bug81097', 'gh20764', 'bug74671',
                      'date_time_fractions_create_from_format', 'bug75232', 'bug73426', 'gh11854'],
