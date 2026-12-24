@@ -560,6 +560,16 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     let records: Vec<Instruction> = []
     for record in attrs.records {
         let attr = record.clone()
+        // The attribute is parsed before we know its enclosing callable's name.
+        for i in 0..(attr.words.len()-5)/2 {
+            let arg = attr.words[6+2*i]
+            if !arg.starts_with("#fresh:") { continue }
+            let target = std.num.parse_u64(arg[7..]) ?? p.code.len()
+            if target < p.code.len() && p.code[target].words[0] == "lambda" {
+                let start = p.code[target].line
+                p.code[target].words[1] = "{closure:${p.context}:$start}"
+            }
+        }
         if !owner.is_empty() {
             attr.words[2] = "4"
             attr.words[3] = owner.clone()

@@ -286,9 +286,19 @@ priv fn reflection_values(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, rece
     } else if kind == "ReflectionConstant" {
         result = global_constant_metadata(mut h, id, method, mut actual, mut out)
     } else if kind == "ReflectionAttribute" {
+        let site = out.line
         label = "getArguments"
         if !actual.is_empty() { out.unsupported = true }
         else { result = attribute_metadata(mut h, code, id, method, mut out) }
+        // PHP omits the constant frame when evaluation and reflection share a line.
+        if !out.fatal.is_empty() && site != out.line {
+            engine_error(mut h, code, mut out)
+            let list = allocate(mut h)
+            prepend_internal_frame(mut h, site, label, kind, receiver, list)
+            let empty = allocate(mut h)
+            prepend_internal_frame(mut h, site, "[constant expression]", "", 0, empty)
+            return true
+        }
     } else if method == "setaccessible" && (kind == "ReflectionMethod" || prop) {
         label = "setAccessible"
         diagnose(mut out, "Deprecated: Method $kind::setAccessible() is deprecated since 8.5, as it has no effect since PHP 8.1")
