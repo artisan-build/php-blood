@@ -230,6 +230,11 @@ priv fn json_call(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, move i
 }
 
 priv fn json_continue(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, move inputs: Vec<Value>, move state: JsonWriter, first: bool, mut out: Output) -> u64 {
+    while state.hook is .Some(id) && fixed_backed(h.tables[id]) && implementation(code, h.tables[id].lineage[0], "jsonSerialize") == code.len() {
+        state.hook = .None
+        json_item(h, .Array(iterator_storage(h, id)), false, mut state, mut out)
+        json_more(h, mut state, mut out)
+    }
     if state.hook is .Some(id) {
         let roots = if first {
             let storage = allocate(mut h)

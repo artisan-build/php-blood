@@ -495,7 +495,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
             out.fatal = "Fatal error: Class $owner cannot extend final class ${internal_type(dependency)}"
             return
         }
-        if i == at && (std.text.eq_ignore_ascii_case(dependency, "stdClass") || spl_array(dependency) || date_class(dependency) || !exception_type(dependency).is_empty()) { continue }
+        if i == at && (std.text.eq_ignore_ascii_case(dependency, "stdClass") || spl_container(dependency) || date_class(dependency) || !exception_type(dependency).is_empty()) { continue }
         if w[0] == "implements" {
             let key = std.text.ascii_lower_str(dependency)
             if key == "datetimeinterface" {
@@ -563,6 +563,15 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     let iterator = false
     let aggregate = false
     let traversable = false
+    if derives(code, owner, "SplFixedArray") {
+        for method in ["count", "getSize", "toArray", "offsetSet", "offsetGet", "offsetExists", "offsetUnset", "getIterator", "jsonSerialize"] {
+            let target = implementation(code, owner, method)
+            if target < code.len() && own.contains(target) {
+                collection_signature(code, target, owner, "SplFixedArray", method, mut out)
+                if !out.fatal.is_empty() { return }
+            }
+        }
+    }
     for slot in field_slots(code[at].words) {
         let name = code[at].words[slot]
         let hooks = resolve_hooks(code, owner, name)

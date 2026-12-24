@@ -99,6 +99,20 @@ priv fn fixed_factory(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Out
     builtin_error(mut h, code, pc, "SplFixedArray::fromArray", 4, mut out)
 }
 
+// The debug and serialization views can contain both slot 0 and property "0".
+priv fn fixed_properties(mut h: Heap, id: u64) -> u64 {
+    let dst = duplicate(mut h, iterator_storage(h, id))
+    for i in 1..h.tables[id].entries.len() {
+        let c = h.tables[id].entries[i].cell
+        if h.cells[c].value == Value.Undefined { continue }
+        let key = property_key(h.tables[id].fields[i])
+        let value = h.cells[c].value.clone()
+        let cell = create(mut h, move value)
+        insert(mut h, dst, .Binary(move key), cell)
+    }
+    dst
+}
+
 // Unlike fromArray, restoration packs numeric entries in encounter order.
 priv fn restore_fixed(mut h: Heap, id: u64, data: u64, mut out: Output) {
     let src = iterator_storage(h, id)
@@ -161,9 +175,8 @@ priv fn fixed_step(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut ou
     else { write_slot(mut h, w[2], move result, mut out) }
 }
 
-priv fn fixed_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) {
+priv fn fixed_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, mut out: Output) {
     let w = code[pc].words
-    let method = std.text.ascii_lower_str(w[1])
     if method == "__clone" { return }
     if method == "fromarray" { fixed_factory(mut h, code, pc, mut out); return }
     let label = match method {
@@ -182,7 +195,7 @@ priv fn fixed_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut ou
         let expected = if method == "__construct" { "at most 1 argument" } else if count == 1 { "exactly 1 argument" } else { "exactly $count arguments" }
         out.fatal = "ArgumentCountError: SplFixedArray::$label() expects $expected, $argc given"
     } else if method == "getiterator" { result = fixed_iterator(mut h, id) }
-    else if method == "__serialize" { result = .Array(property_array(mut h, id)) }
+    else if method == "__serialize" { result = .Array(fixed_properties(mut h, id)) }
     else if method == "__unserialize" {
         let arg = read_value(h, w[4], mut out)
         if arg is .Array(data) { restore_fixed(mut h, id, data, mut out) }

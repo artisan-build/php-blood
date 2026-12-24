@@ -6,8 +6,16 @@ priv fn spl_array(name: str) -> bool {
     std.text.eq_ignore_ascii_case(name, "ArrayIterator") || std.text.eq_ignore_ascii_case(name, "ArrayObject")
 }
 
+priv fn spl_container(name: str) -> bool {
+    spl_array(name) || std.text.eq_ignore_ascii_case(name, "SplFixedArray")
+}
+
+priv fn fixed_backed(t: Table) -> bool {
+    !t.fields.is_empty() && t.fields[0].owner == "SplFixedArray"
+}
+
 priv fn spl_backed(t: Table) -> bool {
-    !t.fields.is_empty() && (spl_array(t.fields[0].owner) || t.fields[0].owner == "SplFixedArray")
+    !t.fields.is_empty() && spl_container(t.fields[0].owner)
 }
 
 priv fn projects_storage(t: Table) -> bool {
@@ -47,7 +55,8 @@ priv fn iterator_storage(h: Heap, id: u64) -> u64 {
     }
 }
 
-priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
+priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> bool {
+    let w = code[pc].words
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
     if h.tables[id].lineage[0] == "SplObjectStorage" {
         let result = object_storage_call(mut h, id, w, mut out)
@@ -63,9 +72,10 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mu
         let owner = if parts.len() == 2 { class_name(h, code, parts[0]) } else { h.tables[id].lineage[0].clone() }
         if parts.len() == 2 { method = std.text.ascii_lower_str(parts[1]) }
         if implementation(code, owner, method) < code.len() { return false }
-        if parts.len() == 2 && !spl_array(owner) { return false }
+        if parts.len() == 2 && !spl_container(owner) { return false }
         if method != "__clone" && !declared_member(h, code, h.tables[id].fields[0].owner, method, true, false) { return false }
     }
+    if fixed_backed(h.tables[id]) { fixed_call(mut h, code, pc, id, method, mut out); return true }
     let src = iterator_storage(h, id)
     let size = h.tables[src].entries.len()
     let i = forward_entry(h.tables[src], h.tables[id].cursor)
