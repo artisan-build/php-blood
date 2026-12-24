@@ -490,7 +490,7 @@ priv fn dynamic_argument(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
 }
 
 priv fn internal_call(mut h: Heap, name: str, arg: Value, mut out: Output) -> Value {
-    if array_reader(name) { return array_read(h, name, arg, mut out) }
+    if array_reader(name) { return read_array_argument(mut h, name, arg, mut out) }
     if type_predicate(name) { return .Bool(test_type(h, name, arg)) }
     if name == "chr" || name == "ord" { return byte_conversion(mut h, name, arg, mut out) }
     if name == "strlen" || name == "bin2hex" || name == "str_increment" || name == "str_decrement" {
@@ -767,7 +767,7 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
                 diagnose(mut out, "Warning: ${b.builtin}(): Argument #1 ($$array) must be passed by reference, value given")
             }
             if array_edit(b.builtin) { edit_call(mut h, code, pc, b.builtin, offset, w[2], mut out) }
-            else { mutate_array(mut h, b.builtin, w[2], w[offset], mut out) }
+            else { mutate_array(mut h, b.builtin, w[2], w[offset], pc+1 >= code.len() || code[pc+1].words[0] != "discard", mut out) }
             return pc+1
         }
         let arg = read_value(h, w[offset], mut out)

@@ -987,6 +987,13 @@ def iterators():
 
 
 if __name__ == '__main__':
+    diagnostics('discarding reset skips the fetch of the first initialized property', b'''<?php
+        class C { public int $a; private $b = 2; protected $c = 3; }
+        $o = new C;
+        reset($o);
+        var_dump(next($o), key($o));
+        $first = reset($o);
+        var_dump($first, next($o), key($o));''')
     compare_source('write through a call result without repeating the call', b'''<?php
         class Box { public $n=1,$data=[]; function get(){echo 'g';return $this;} }
         function pick($b){echo 'p';return $b;}
