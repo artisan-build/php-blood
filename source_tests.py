@@ -11,6 +11,8 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+generators/finally/yield_yield
+generators/yield_unary_precedence
 type_declarations/typed_properties_097
 type_declarations/typed_properties_105
 type_declarations/typed_properties_110
@@ -48,6 +50,8 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+generators/generator_with_nonscalar_keys
+generators/send_returns_current
 generators/yield_ref_function_call_by_reference
 type_declarations/typed_properties_034 type_declarations/typed_properties_064 type_declarations/typed_properties_065
 type_declarations/typed_properties_073
