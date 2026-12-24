@@ -7,6 +7,12 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('disabled direct assertions skip argument side effects, callbacks do not', b'''<?php
+        $i=0; $name='assert'; $callback=assert(...);
+        var_dump(ini_set('zend.assertions',0));
+        var_dump(assert(++$i),$i,$name(++$i),$i,$callback(++$i),$i);
+        ini_restore('zend.assertions');
+        var_dump(assert(++$i),$i,php_sapi_name(),PHP_SAPI);''')
     diagnostics('unrelated hook changes the previous slot only on Error', b'''<?php
         class A extends Error {}
         class B extends Error { public int $x { get => 1; } }
