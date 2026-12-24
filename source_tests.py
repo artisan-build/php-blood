@@ -1381,6 +1381,24 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
     var_dump(gmdate('d D j l N S w z W F m M n t L o X x Y y a A B g G h H i s u v e I O P p T Z c r U', $t));
 }
 ''')
+    pcre = root.parents[1] / 'ext/pcre/tests'
+    for case in '''preg_match_basic preg_match_basic_002 preg_match_basic_edit preg_match_frameless_leak
+                   preg_match_latin preg_match_non_capture preg_match_variation1 bug26927 bug40195 bug41050
+                   bug47229 bug47662 bug61780 bug67238 bug72688 bug74873 bug75355 bug76512 bug77827 bug78853
+                   bug79846 errors06 match_flags2 pcre_extended preg_quote_basic study ungreedy'''.split():
+        path = pcre / (case+'.phpt')
+        parts = read_fixture(path)
+        if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
+            raise SystemExit(f'failed {path}')
+    compare_source('PCRE duplicate MARK keys iterate in order but lookup finds the last', br'''<?php
+        $match = preg_match(...);
+        $match('/(?<MARK>a)(*MARK:second)/', 'a', $m, PREG_OFFSET_CAPTURE);
+        var_dump($m, $m['MARK'], array_keys($m));
+        @preg_match('/[/', 'x', $m);
+        var_dump($m, preg_last_error_msg());
+        preg_match('/./u', "\xc3\xa9", $m, 0, 1);
+        var_dump($m, preg_last_error_msg());
+    ''')
     json_tests = root.parents[1] / 'ext/json/tests'
     for case in ['002', '005', '006', 'bug40503', 'bug41034', 'bug43941', 'bug46215', 'bug46944', 'bug53946',
                  'bug55543', 'bug64695', 'bug68567', 'bug81532', 'inf_nan_error', 'json_last_error_error',

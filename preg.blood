@@ -1,0 +1,140 @@
+namespace php_blood
+
+priv extern service Regex {
+    fn search(pattern: [u8], text: [u8], modifiers: [u8], start: u64, mut spans: [u64], mut names: [u8]) -> i32 = "kin_match"
+}
+
+priv fn preg_message(error: i64) -> str {
+    match error {
+        0 => "No error", 2 => "Backtrack limit exhausted", 3 => "Recursion limit exhausted",
+        4 => "Malformed UTF-8 characters, possibly incorrectly encoded",
+        5 => "The offset did not correspond to the beginning of a valid UTF-8 code point",
+        _ => "Internal error",
+    }
+}
+
+priv fn preg_warning(mut h: Heap, message: str, mut out: Output) -> Value {
+    h.preg_error = 1
+    diagnose(mut out, "Warning: preg_match(): $message")
+    .Bool(false)
+}
+
+priv fn preg_byte_warning(mut h: Heap, prefix: str, b: u8, suffix: str, mut out: Output) -> Value {
+    h.preg_error = 1
+    let text = std.bytes.Bytes.new()
+    text.push_str("preg_match(): $prefix'")
+    text.push_byte(b)
+    text.push_str("'$suffix")
+    report(mut out, Notice { level: 2, text: text.into_vec(), line: out.line })
+    .Bool(false)
+}
+
+priv fn preg_match(mut h: Heap, args: Vec<Value>, dest: str, mut out: Output) -> Value needs { Regex } {
+    let .Binary(pattern) = args[0] else { assert false; return .Null }
+    let .Binary(text) = args[1] else { assert false; return .Null }
+    let begin: u64 = 0
+    while begin < pattern.len() && numeric_space(pattern[begin]) { begin += 1 }
+    if begin == pattern.len() { return preg_warning(mut h, "Empty regular expression", mut out) }
+    let open = pattern[begin]
+    if open == 0 || open == '\\' || std.text.is_ascii_alpha(open) || std.text.is_ascii_digit(open) {
+        return preg_warning(mut h, "Delimiter must not be alphanumeric, backslash, or NUL byte", mut out)
+    }
+    let close = match open { '(' => ')', '[' => ']', '{' => '}', '<' => '>', _ => open }
+    let end = begin+1
+    let level: u64 = 1
+    while end < pattern.len() {
+        let b = pattern[end]
+        if b == '\\' { end += 2; continue }
+        if b == close { level -= 1; if level == 0 { break } }
+        else if b == open { level += 1 }
+        end += 1
+    }
+    if end >= pattern.len() {
+        let kind = if open == close { "ending" } else { "ending matching" }
+        return preg_byte_warning(mut h, "No $kind delimiter ", close, " found", mut out)
+    }
+    let allowed = std.bytes.of_str("imsxADSUuXJnr \n\r")
+    for i in end+1..pattern.len() {
+        if pattern[i] == 0 { return preg_warning(mut h, "NUL byte is not a valid modifier", mut out) }
+        if !allowed.contains(pattern[i]) {
+            return preg_byte_warning(mut h, "Unknown modifier ", pattern[i], "", mut out)
+        }
+    }
+    let flags = if args.len() > 3 && args[3] is .Int(f) { unsigned_bits(f) } else { 0 }
+    let offset = if args.len() > 4 && args[4] is .Int(n) { n } else { 0 }
+    let start = if offset >= 0 { offset.to_u64() } else if offset < -text.len().to_i64() { 0 } else { (text.len().to_i64()+offset).to_u64() }
+    // Each group needs at least two pattern bytes. Include match zero.
+    let capacity = if end-begin > 1023 { 512 } else { (end-begin-1)/2+1 }
+    let spans: Vec<u64> = []
+    spans.reserve(2*capacity+1)
+    while spans.len() < 2*capacity+1 { spans.push(std.u64.MAX) }
+    let names = std.bytes.of_str(std.text.repeat("\x00", capacity*128+256))
+    let rc = Regex.search(pattern[begin+1..end], text[..], pattern[end+1..], start, mut spans, mut names)
+    if rc == -1001 || rc == -63 { out.unsupported = true; return .Null }
+    if rc == -1000 {
+        let message = std.text.from_utf8_slice(names[..spans[1]]) ?? ""
+        return preg_warning(mut h, "Compilation failed: $message at offset ${spans[0]}", mut out)
+    }
+    // A malformed pattern preserves the caller's value. Once it compiles,
+    // even invalid flags or a failed match leave an empty array behind.
+    let invalid = (flags & 255) != 0
+    if !dest.is_empty() {
+        let id = allocate(mut h)
+        let root = create(mut h, .Array(id))
+        if !invalid && rc > 0 {
+            let count = if (flags & 512) != 0 { spans[spans.len()-1] } else { rc.to_u64() }
+            preg_captures(mut h, id, text, spans, names, count, flags, mut out)
+        }
+        write_slot(mut h, dest, .Array(id), mut out)
+        release(mut h, root)
+        if !out.fatal.is_empty() { return .Null }
+    }
+    if invalid { out.fatal = "ValueError: preg_match(): Argument #4 ($$flags) must be a PREG_* constant"; return .Null }
+    h.preg_error = if rc >= -1 { 0 } else if rc >= -23 { 4 } else if rc == -36 { 5 } else if rc == -47 { 2 } else if rc == -53 { 3 } else { 1 }
+    if rc < -1 { .Bool(false) } else if rc == -1 { .Int(0) } else { .Int(1) }
+}
+
+priv fn preg_captures(mut h: Heap, id: u64, text: Vec<u8>, spans: Vec<u64>, names: Vec<u8>, count: u64, flags: u64, mut out: Output) {
+    let bytes: u64 = 0
+    for i in 0..count {
+        let first = spans[i*2]
+        let last = spans[i*2+1]
+        let missing = first == std.u64.MAX
+        if !missing {
+            if last < first || last > text.len() { out.unsupported = true; return }
+            bytes += last-first
+            if bytes > 1048576 { out.unsupported = true; return }
+        }
+        let value = if !missing { Value.Binary(text[first..last].to_vec()) } else if (flags & 512) != 0 { Value.Null } else { Value.Binary([]) }
+        if (flags & 256) != 0 {
+            let pair = allocate(mut h)
+            let capture = create(mut h, move value)
+            let index = create(mut h, .Int(if missing { -1 } else { first.to_i64() }))
+            append_dense(mut h, pair, capture)
+            append_dense(mut h, pair, index)
+            value = .Array(pair)
+        }
+        let start = i*128
+        if names[start] != 0 {
+            let end = start
+            while end < start+128 && names[end] != 0 { end += 1 }
+            let key = Value.Binary(names[start..end].to_vec())
+            let pos = position(h.tables[id], key)
+            if pos == h.tables[id].entries.len() {
+                let named = create(mut h, value.clone())
+                insert(mut h, id, move key, named)
+            } else if !missing {
+                let cell = h.tables[id].entries[pos].cell
+                store_cell(mut h, cell, value.clone(), mut out)
+            }
+        }
+        let numbered = create(mut h, move value)
+        insert(mut h, id, .Int(i.to_i64()), numbered)
+    }
+    let mark = names.len()-256
+    if names[mark] != 0 {
+        let end = mark
+        while end < names.len() && names[end] != 0 { end += 1 }
+        debug_item(mut h, id, "MARK", .Binary(names[mark..end].to_vec()))
+    }
+}

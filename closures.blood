@@ -549,7 +549,7 @@ priv fn argument_target(h: Heap, code: Vec<Instruction>, ins: Instruction) -> u6
         let b = resolve_callable(h, code, v, mut probe)
         if b.builtin == "array_multisort" { return if w[2].starts_with("@") { code.len() } else { std.u64.MAX } }
         if b.builtin == "parse_str" && ins.target == 1 { return std.u64.MAX }
-        if b.builtin == "getopt" && ins.target == 2 { return std.u64.MAX }
+        if (b.builtin == "getopt" || b.builtin == "preg_match") && ins.target == 2 { return std.u64.MAX }
         if (array_mutator(b.builtin) && ins.target == 0) || (replacement_call(b.builtin) && ins.target == 3) { return std.u64.MAX }
         b.target
     } else { lookup_method(h, code, v, w[4], w[5], mut probe) }
@@ -738,7 +738,7 @@ priv fn warn_relative_callback(h: Heap, code: Vec<Instruction>, input: Value, mu
     }
 }
 
-priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 needs { LibMath, Entropy, WallClock } {
+priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 needs { LibMath, Entropy, WallClock, Regex } {
     let call = code[pc].clone()
     let w = code[pc].words
     if w[1] == "fallback_callback" { h.strict = false }
@@ -884,6 +884,9 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         return consume_values(mut h, code, pc, b.builtin, w[2], offset, pc+1, mut out)
     }
     if window_builtin(b.builtin) || unary_string(b.builtin) {
+        if b.builtin == "preg_match" && w.len() > offset+2 && (w[1] == "call_user_func" || w[1] == "fallback_callback" || offset == 5) {
+            diagnose(mut out, "Warning: preg_match(): Argument #3 ($$matches) must be passed by reference, value given")
+        }
         return window_call(mut h, code, pc, b.builtin, offset, w[2], mut out)
     }
     if array_total(b.builtin) {

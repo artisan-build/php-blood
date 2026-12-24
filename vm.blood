@@ -645,7 +645,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
 
 // Keep the source variable intact. The converted value must reach the normal
 // return path before finally runs, while __toString can still throw locally.
-priv fn return_snapshot(mut h: Heap, code: Vec<Instruction>, pc: u64, move value: Value, mut out: Output) -> u64 needs { WallClock } {
+priv fn return_snapshot(mut h: Heap, code: Vec<Instruction>, pc: u64, move value: Value, mut out: Output) -> u64 needs { WallClock, Regex } {
     let slot = "@${h.vars.len()-first_temp()}"
     write_slot(mut h, slot, move value, mut out)
     transfer(mut h, code, .Returning(pc), slot, mut out)
@@ -657,7 +657,7 @@ priv fn return_failure(header: Vec<str>, scope: str, kind: str, got: str) -> str
     "TypeError: $name(): Return value must be of type ${display_hint(kind)}, ${display_class(got)} returned"
 }
 
-priv fn begin_return(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 needs { WallClock } {
+priv fn begin_return(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 needs { WallClock, Regex } {
     let src = code[pc].words[1]
     if !h.strict && !src.is_empty() && !h.frames.is_empty() {
         let target = h.frames[h.frames.len()-1].target
@@ -756,7 +756,7 @@ priv fn returned_cell(mut h: Heap, code: Vec<Instruction>, src: str, pending: bo
     }
 }
 
-priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool, mut out: Output) -> u64 needs { WallClock } {
+priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool, mut out: Output) -> u64 needs { WallClock, Regex } {
     let caller = h.frames[h.frames.len()-1].caller
     let result = returned_cell(mut h, code, src, false, mut out)
     if result == 0 { return caller }
@@ -1355,7 +1355,7 @@ priv fn compile_warning(mut warnings: Vec<UnitWarning>, unit: u64, line: u64, li
     else { warnings.push(UnitWarning { unit, line, message: move message, linking }) }
 }
 
-priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> bool needs { LibMath, Entropy, WallClock } {
+priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> bool needs { LibMath, Entropy, WallClock, Regex } {
     if !code.is_empty() && code[code.len()-1].words[0] == "cli_arguments" {
         seed_arguments(mut h, code[code.len()-1])
         code.truncate(code.len()-1)
@@ -1467,7 +1467,7 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
 // PHP finishes a compiled variable update even with an exception pending.
 // A second failed conversion leaves null, but arithmetic errors chain the
 // handler's exception. No second warning reaches the handler or error_get_last.
-priv fn interrupted_update(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) needs { LibMath, WallClock } {
+priv fn interrupted_update(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) needs { LibMath, WallClock, Regex } {
     let op = w[3]
     let rhs = if w[4].is_empty() { Value.Null } else { read_value(h, w[4], mut out) }
     let conversion = output(false)
@@ -1490,7 +1490,7 @@ priv fn interrupted_update(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut
     }
 }
 
-priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut out: Output) -> bool needs { LibMath, Entropy, WallClock } {
+priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut out: Output) -> bool needs { LibMath, Entropy, WallClock, Regex } {
     let main_strict = !code.is_empty() && code[0].words[0] == "strict"
     let pc = start
     let steps: u64 = 0
