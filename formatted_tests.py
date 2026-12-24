@@ -168,6 +168,7 @@ if __name__ == '__main__':
                          'array/min_variation1', 'array/min_variation2', 'array/max_variation1', 'array/max_variation2',
                          'array/array_unique_variation8',
                          'array/array_shift_variation5', 'array/array_next_error1', 'array/prev_error2',
+                         'array/gh16905',
                          'array/array_walk/array_walk_rec_objects', 'array/array_walk/bug39576',
                          'array/array_walk/array_walk_closure',
                          'array/array_walk/array_walk_objects', 'array/array_walk/array_walk_object1',

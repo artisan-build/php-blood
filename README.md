@@ -59,11 +59,11 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,731 selected programs in three groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,733 selected programs in three groups. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 1,461 Zend programs, 338 standard extension tests (184 array, 114 string, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 22 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 97 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602). PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 1,173 [selected Zend programs](formatted_cases.txt), 110 standard extension tests, eleven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 1,175 [selected Zend programs](formatted_cases.txt), 111 standard extension tests, eleven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Some patterns require the original script basename, such as `double-start.php`. The runner writes that program into a temporary directory for PHP. Kin reads the same bytes on stdin with `--php --source-name /absolute/path/double-start.php`. This sets `__FILE__`, `__DIR__`, closure names and diagnostic locations without opening the path or rewriting output. Other cases still use stdin on both sides.
@@ -521,7 +521,9 @@ Static locals accept runtime expressions. A failed initializer can retry, and re
 
 Keyword `and`, `xor` and `or` bind below assignment and `print`. Only `xor` always evaluates both operands. `bin2hex` encodes arbitrary bytes.
 
-Each [array](arrays.blood) has an internal pointer independent of `foreach`. `key`, `current` and `pos` read it. `reset`, `end`, `prev` and `next` move it. `array_shift` and `array_pop` remove a value and reset the pointer. `array_first`, `array_last`, `array_key_first` and `array_key_last` read endpoints without moving it. Deprecated object arguments, complex by-reference expressions and some mutations during iteration remain unsupported.
+Each [array](arrays.blood) has an internal pointer independent of `foreach`. `key`, `current` and `pos` read it. `reset`, `end`, `prev` and `next` move it. `array_shift` and `array_pop` remove a value and reset the pointer. `array_first`, `array_last`, `array_key_first` and `array_key_last` read endpoints without moving it. Complex by-reference expressions and some mutations during iteration remain unsupported.
+
+The deprecated pointer functions on ordinary objects walk even private and protected properties. With an uninitialized first property, `$first = reset($o)` skips ahead to fetch a value. `reset($o);` leaves the pointer on the uninitialized slot. A subsequent `next($o)` can therefore return different values. Internal objects and custom property handlers remain incomplete.
 
 `array_pop([1])` throws an error. If `f()` returns that same array, `array_pop(f())` issues a notice and returns `1`. If `f()` returns a reference, PHP pops the original array without a notice. Kin preserves the distinction for array edits, cursor movement and walks.
 

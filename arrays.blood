@@ -202,6 +202,42 @@ priv fn array_mutator(op: str) -> bool {
     array_edit(op) || op == "reset" || op == "end" || op == "next" || op == "prev" || op == "array_pop" || op == "array_shift"
 }
 
+// Object pointers walk the property table itself, including nonpublic fields.
+// Even a read can advance past an uninitialized typed property.
+priv fn object_pointer(mut h: Heap, op: str, wrapper: u64, used: bool, mut out: Output) -> Value {
+    diagnose(mut out, "Deprecated: $op(): Calling $op() on an object is deprecated")
+    let id = real_instance(h, wrapper)
+    let owner = h.tables[id].lineage[0]
+    if spl_array(owner) || owner == "WeakMap" || owner == "SplObjectStorage" || h.tables[id].closure is .Some(_) {
+        return if op == "key" { .Null } else { .Bool(false) }
+    }
+    let count = h.tables[id].fields.len()
+    let i = h.tables[id].cursor
+    let backwards = op == "prev" || op == "end"
+    if op == "reset" { i = 0 }
+    else if op == "end" { i = if count == 0 { 0 } else { count-1 } }
+    else if op == "prev" && i < count { i = if i == 0 { count } else { i-1 } }
+    else if op == "next" && i < count { i += 1 }
+    // Without a return value PHP moves once and skips the property fetch.
+    while used && i < count {
+        let c = h.tables[id].entries[i].cell
+        if c != 0 && h.cells[c].value != Value.Undefined { break }
+        if backwards { i = if i == 0 { count } else { i-1 } }
+        else { i += 1 }
+    }
+    h.tables[id].cursor = i
+    if !used || i >= count { return if op == "key" { .Null } else { .Bool(false) } }
+    if op == "key" { return .Binary(property_key(h.tables[id].fields[i])) }
+    detail(h, id, i)
+}
+
+priv fn read_array_argument(mut h: Heap, op: str, arg: Value, mut out: Output) -> Value {
+    if arg is .Object(id) && (op == "current" || op == "key" || op == "pos") {
+        return object_pointer(mut h, op, id, true, mut out)
+    }
+    array_read(h, op, arg, mut out)
+}
+
 priv fn array_read(h: Heap, op: str, arg: Value, mut out: Output) -> Value {
     let .Array(id) = arg else {
         out.fatal = "TypeError: $op(): Argument #1 ($$array) must be of type array, ${given_type(h, arg)} given"
@@ -245,9 +281,14 @@ priv fn array_read(h: Heap, op: str, arg: Value, mut out: Output) -> Value {
     h.cells[h.tables[id].entries[i].cell].value.clone()
 }
 
-priv fn mutate_array(mut h: Heap, op: str, dst: str, path: str, mut out: Output) {
+priv fn mutate_array(mut h: Heap, op: str, dst: str, path: str, used: bool, mut out: Output) {
     let .Some(place) = destination(mut h, path, .Reference, mut out) else { return }
     let cell = lookup(h, place)
+    if op != "array_shift" && op != "array_pop" && h.cells[cell].value is .Object(obj) {
+        let value = object_pointer(mut h, op, obj, used, mut out)
+        write_slot(mut h, dst, move value, mut out)
+        return
+    }
     if !(h.cells[cell].value is .Array(_)) {
         out.fatal = "TypeError: $op(): Argument #1 ($$array) must be of type array, ${given_type(h, h.cells[cell].value)} given"
         return
