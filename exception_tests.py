@@ -7,6 +7,20 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('a second definition keeps its spelling but cites the first function keyword', b'''<?php
+        namespace Sample;
+        function
+        First() {}
+        echo 'unreachable';
+        function FIRST(&$x) {}''', 255)
+    diagnostics('an alias cannot bypass the Throwable implementation rule', b'''<?php
+        interface Problem extends Throwable {}
+        class_alias(Problem::class, 'AliasProblem');
+        class Failure implements AliasProblem {}''', 255)
+    compare_source('an Exception subclass may implement an extended Throwable interface', b'''<?php
+        interface Problem extends Throwable {}
+        class Failure extends Exception implements Problem {}
+        var_dump(new Failure instanceof Problem, is_subclass_of(Problem::class, Stringable::class));''')
     compare_source('local eval shares references but has its own lexical names', b'''<?php
         class C { function f(&$n){
             $trace=eval('$n++; var_dump(__CLASS__,self::class,__METHOD__); return debug_backtrace(2);');

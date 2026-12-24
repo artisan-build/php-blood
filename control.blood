@@ -546,7 +546,7 @@ priv fn callable_records(mut p: Parser, docs: Vec<Instruction>, records: Vec<Ins
 
 priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: bool, attrs: CallAttributes) fails { std.Malformed } {
     let owner = if class_index == std.u64.MAX { "" } else { p.code[class_index].words[1].clone() }
-    let line = if owner.is_empty() { row(p) } else { p.tokens[p.cursor-1].line }
+    let line = p.tokens[p.cursor-1].line
     let marker_error = validate_markers(attrs.records, 0, if owner.is_empty() { 2 } else { 4 }, false)
     if !marker_error.is_empty() { emit(mut p, line, ["declaration_error", move marker_error]) }
     let by_ref = accept(mut p, "&")
@@ -922,7 +922,8 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
             if kind != "function" && kind != "conditional" { continue }
             if !std.text.eq_ignore_ascii_case(p.code[j].words[1], name) { continue }
             if target != std.u64.MAX {
-                if kind == "function" && p.code[target].words[0] == "function" { fail std.Malformed { at } }
+                // Two unconditional definitions fail at registration before any call.
+                if kind == "function" && p.code[target].words[0] == "function" { continue }
                 // Argument capture is linked statically. Reject ambiguous signatures.
                 if p.code[j].words[2..] != p.code[target].words[2..] { fail std.Malformed { at } }
                 if kind == "conditional" { continue }

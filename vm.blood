@@ -1237,6 +1237,18 @@ priv fn source_file(h: Heap, code: Vec<Instruction>, pc: u64) -> str {
     h.filename.clone()
 }
 
+priv fn register_function(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Output) {
+    let name = code[at].words[1]
+    let prev = callback_at(h, code, name)
+    if prev < code.len() {
+        out.fatal = "Fatal error: Cannot redeclare function $name() (previously declared in ${source_file(h, code, prev)}:${code[prev].line})"
+    } else if !function_extension(std.text.ascii_lower_str(name)).is_empty() {
+        out.fatal = "Fatal error: Cannot redeclare function $name()"
+    } else { h.functions.push(at); return }
+    out.line = code[at].line
+    out.file = source_file(h, code, at)
+}
+
 priv fn load_unit(mut h: Heap, mut code: Vec<Instruction>, pc: u64, mut out: Output) {
     if code[pc].words[3] != "eval" && !h.included_units.contains(code[pc].words[1]) {
         h.included_units.push(code[pc].words[1].clone())
@@ -1245,15 +1257,8 @@ priv fn load_unit(mut h: Heap, mut code: Vec<Instruction>, pc: u64, mut out: Out
     if !known { h.loaded_units.push(LoadedUnit { entry: pc+1, aliases: h.aliases.len() }) }
     for i in 5..code[pc].words.len() {
         let at = std.num.parse_u64(code[pc].words[i]) ?? code.len()
-        let name = code[at].words[1]
-        let prev = callback_at(h, code, name)
-        if prev < code.len() {
-            out.line = code[at].line
-            out.file = code[pc].words[1].clone()
-            out.fatal = "Fatal error: Cannot redeclare function $name() (previously declared in ${source_file(h, code, prev)}:${code[prev].line})"
-            return
-        }
-        h.functions.push(at)
+        register_function(mut h, code, at, mut out)
+        if !out.fatal.is_empty() { return }
     }
     // A conflicting class fails at the declaration, after earlier statements
     // have run. A conflicting function above prevents the entire unit running.
@@ -1300,7 +1305,10 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
         if ins.words[0] == "halt_offset" {
             h.halt_offsets.push(HaltOffset { unit, offset: ins.target })
         }
-        if ins.words[0] == "function" { h.functions.push(index) }
+        if ins.words[0] == "function" {
+            register_function(mut h, code, index, mut out)
+            if !out.fatal.is_empty() { return true }
+        }
         if ins.words[0] == "conditional_class" || (ins.words[0] == "early_class" && unit != 0) { guards.push(index) }
         if ins.words[0] == "compile_warning" && !omitted_operand(code, index) { compile_warning(mut warnings, unit, ins.line, true, ins.words[1].clone(), mut out) }
         if ins.words[0] == "parse_error" {
@@ -1505,11 +1513,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         else if op == "function" || op == "lambda" { next = ins.target }
         else if op == "conditional" {
-            let prev = callback_at(h, code, ins.words[1])
-            if prev == code.len() { h.functions.push(pc) }
-            else if unit == 0 || prev != pc || !code[unit-1].words.contains("$pc") {
-                out.fatal = "Fatal error: Cannot redeclare function ${ins.words[1]}() (previously declared in ${source_file(h, code, prev)}:${code[prev].line})"
-            }
+            if unit == 0 || !code[unit-1].words.contains("$pc") { register_function(mut h, code, pc, mut out) }
             next = ins.target
         }
         else if op == "resolve" {
