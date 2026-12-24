@@ -138,7 +138,7 @@ enum/cases-refcount enum/unserialize-refcount weakrefs/weakrefs_001
 float_prec_001 string_to_number_comparison zend_strtod
 get_defined_functions_basic
 string_offset_as_object string_offset_errors
-frameless_jmp_004 no_class_const_propagation_in_closures use_no_eval_conflict
+frameless_jmp_003 frameless_jmp_004 frameless_jmp_005 no_class_const_propagation_in_closures use_no_eval_conflict
 constants/gh10709 constants/gh10709_2 unary_minus_const_expr_consistency
 bug54547 zend_signed_multiply-64bit zend_signed_multiply-64bit-2 gh19679
 self_instanceof_outside_class self_method_or_prop_outside_class indirect_property_access bind_static_exception
@@ -1388,11 +1388,19 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
                    bug79846 errors06 match_flags2 pcre_extended preg_quote_basic study ungreedy
                    preg_match_all_basic preg_match_all_edit_basic bug34790 bug40909 bug41638 bug42298
                    bug52971 dollar_endonly match_flags multiline request47456 preg_split_basic
-                   bug42737 bug80866 errors02 bug20528 bug42945 bug76127'''.split():
+                   bug42737 bug80866 errors02 bug20528 bug42945 bug76127 bug37800 bug53823 bug66121
+                   bug70232 bug79363 pcre_count preg_replace preg_replace_basic preg_replace_edit_basic
+                   preg_replace_error2 preg_filter preg_replace_variation1 bug41148'''.split():
         path = pcre / (case+'.phpt')
         parts = read_fixture(path)
         if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
             raise SystemExit(f'failed {path}')
+    compare_source('PCRE filter keeps unchanged matches and resets the limit per pattern and subject', br'''<?php
+        $filter = preg_filter(...);
+        var_dump($filter(['/a/', '/b/'], ['b', 'a'], ['first'=>'aa', 8=>'b', 'z'], 1, $n), $n);
+        var_dump(preg_replace('/(a)/', '${1}2:$12:\\$1', 'aba', count: $n), $n);
+        var_dump(@preg_replace(['/a/', '/[/'], 'b', ['a', 'z'], -1, $n), $n, preg_last_error());
+    ''')
     compare_source('PCRE split budgets count only returned fields, not delimiters', br'''<?php
         var_dump(preg_split('/(,)|(:)/', ':a,b,c', 2, 7));
         var_dump(preg_split('//u', "\xff", 1), preg_last_error());

@@ -5,6 +5,8 @@ priv extern service Regex {
 }
 
 priv fn preg_builtin(op: str) -> bool { op == "preg_match" || op == "preg_match_all" }
+priv fn preg_replace_op(op: str) -> bool { op == "preg_replace" || op == "preg_filter" }
+priv fn preg_call(op: str) -> bool { preg_builtin(op) || op == "preg_split" || preg_replace_op(op) }
 
 priv fn preg_message(error: i64) -> str {
     match error {
@@ -32,8 +34,64 @@ priv fn preg_byte_warning(mut h: Heap, op: str, prefix: str, b: u8, suffix: str,
 }
 
 priv fn preg_match(mut h: Heap, op: str, args: Vec<Value>, dest: str, mut out: Output) -> Value needs { Regex } {
-    let .Binary(pattern) = args[0] else { assert false; return .Null }
-    let .Binary(text) = args[1] else { assert false; return .Null }
+    let count: i64 = 0
+    if preg_replace_op(op) {
+        let result = preg_replacements(mut h, op, args, mut count, mut out)
+        if !dest.is_empty() && !out.unsupported && out.fatal.is_empty() { write_slot(mut h, dest, .Int(count), mut out) }
+        return move result
+    }
+    preg_search(mut h, op, args, dest, mut count, mut out)
+}
+
+priv fn preg_replacements(mut h: Heap, op: str, args: Vec<Value>, mut count: i64, mut out: Output) -> Value needs { Regex } {
+    let dst = if args[2] is .Array(_) { allocate(mut h) } else { 0 }
+    let limit = if args.len() > 3 { args[3].clone() } else { Value.Int(-1) }
+    let subjects: u64 = 0
+    let size: u64 = 0
+    let work: u64 = 0
+    loop {
+        let item = replacement_item(h, args[2], mut subjects)
+        if item == Value.Undefined { break }
+        if item is .Object(_) { out.unsupported = true; break }
+        let text = convert(mut h, item, "string", mut out)
+        let before = count
+        let patterns: u64 = 0
+        let replacements: u64 = 0
+        loop {
+            let pattern = replacement_item(h, args[0], mut patterns)
+            if pattern == Value.Undefined { break }
+            let template = if args[1] is .Array(_) { replacement_item(h, args[1], mut replacements) } else { args[1].clone() }
+            if template == Value.Undefined { template = .Binary([]) }
+            if pattern is .Object(_) || template is .Object(_) { out.unsupported = true; break }
+            let search = convert(mut h, pattern, "string", mut out)
+            let replacement = convert(mut h, template, "string", mut out)
+            if !out.fatal.is_empty() || out.unsupported { break }
+            if text is .Binary(bytes) { work += bytes.len()+1 }
+            if search is .Binary(bytes) { work += bytes.len() }
+            if replacement is .Binary(bytes) { work += bytes.len() }
+            if work > 16777216 { out.unsupported = true; break }
+            let inputs: Vec<Value> = [move search, move replacement, move text, limit.clone()]
+            text = preg_search(mut h, op, inputs, "", mut count, mut out)
+            if !(text is .Binary(_)) { break }
+        }
+        if out.unsupported || !out.fatal.is_empty() { break }
+        let .Binary(bytes) = text else { continue }
+        if op == "preg_filter" && before == count { continue }
+        let .Array(id) = args[2] else { return move text }
+        size += bytes.len()
+        if size > 1048576 { out.unsupported = true; break }
+        let key = h.tables[id].entries[subjects-1].key.clone()
+        let c = create(mut h, move text)
+        insert(mut h, dst, move key, c)
+    }
+    if args[2] is .Array(_) { .Array(dst) } else { .Null }
+}
+
+priv fn preg_search(mut h: Heap, op: str, args: Vec<Value>, dest: str, mut count: i64, mut out: Output) -> Value needs { Regex } {
+    let replace = preg_replace_op(op)
+    let .Binary(pattern) = args[0] else { out.unsupported = true; return .Null }
+    let subject: u64 = if replace { 2 } else { 1 }
+    let .Binary(text) = args[subject] else { out.unsupported = true; return .Null }
     let begin: u64 = 0
     while begin < pattern.len() && numeric_space(pattern[begin]) { begin += 1 }
     if begin == pattern.len() { return preg_warning(mut h, op, "Empty regular expression", mut out) }
@@ -62,8 +120,8 @@ priv fn preg_match(mut h: Heap, op: str, args: Vec<Value>, dest: str, mut out: O
             return preg_byte_warning(mut h, op, "Unknown modifier ", pattern[i], "", mut out)
         }
     }
-    let flags = if args.len() > 3 && args[3] is .Int(f) { unsigned_bits(f) } else { 0 }
-    let offset = if args.len() > 4 && args[4] is .Int(n) { n } else { 0 }
+    let flags = if !replace && args.len() > 3 && args[3] is .Int(f) { unsigned_bits(f) } else { 0 }
+    let offset = if !replace && args.len() > 4 && args[4] is .Int(n) { n } else { 0 }
     let start = if offset >= 0 { offset.to_u64() } else if offset < -text.len().to_i64() { 0 } else { (text.len().to_i64()+offset).to_u64() }
     // Each group needs at least two pattern bytes. Include match zero.
     let capacity = if end-begin > 1023 { 512 } else { (end-begin-1)/2+1 }
@@ -71,8 +129,9 @@ priv fn preg_match(mut h: Heap, op: str, args: Vec<Value>, dest: str, mut out: O
     let split = op == "preg_split"
     let order = flags & 255
     let invalid = if all { order > 2 } else { !split && order != 0 }
-    let rows = if (all && !invalid) || split { text.len()*2+1 } else { 1 }
+    let rows = if (all && !invalid) || split || replace { text.len()*2+1 } else { 1 }
     let remaining = rows
+    if replace && args.len() > 3 && args[3] is .Int(limit) && limit >= 0 { remaining = limit.to_u64() }
     if split && args.len() > 2 && args[2] is .Int(limit) {
         if limit < -1 { remaining = 0 }
         if limit > 0 { remaining = limit.to_u64()-1 }
@@ -105,8 +164,60 @@ priv fn preg_match(mut h: Heap, op: str, args: Vec<Value>, dest: str, mut out: O
     if invalid { out.fatal = "ValueError: $op(): Argument #4 ($$flags) must be a PREG_* constant"; return .Null }
     h.preg_error = if rc >= -1 { 0 } else if rc >= -23 { 4 } else if rc == -36 { 5 } else if rc == -47 { 2 } else if rc == -53 { 3 } else { 1 }
     if rc < -1 { return .Bool(false) }
+    if replace {
+        let .Binary(template) = args[1] else { out.unsupported = true; return .Null }
+        count += spans[1].to_i64()
+        return preg_substitute(text, template, spans, mut out)
+    }
     if split { return preg_parts(mut h, text, spans, flags, mut out) }
     .Int(spans[1].to_i64())
+}
+
+priv fn preg_substitute(text: Vec<u8>, template: Vec<u8>, spans: Vec<u64>, mut out: Output) -> Value {
+    if spans[1] == 0 { return .Binary(text.clone()) }
+    if template.len() > 16777216/spans[1] { out.unsupported = true; return .Null }
+    let result: Vec<u8> = []
+    let previous: u64 = 0
+    for row in 0..spans[1] {
+        let at = 2+row*(spans[0]+1)*2
+        if previous > spans[at+2] || result.len()+spans[at+2]-previous > 1048576 { out.unsupported = true; return .Null }
+        for j in previous..spans[at+2] { result.push(text[j]) }
+        previous = spans[at+3]
+        let i: u64 = 0
+        while i < template.len() {
+            let b = template[i]
+            i += 1
+            if result.len() >= 1048576 { out.unsupported = true; return .Null }
+            if b != '$' && b != '\\' { result.push(b); continue }
+            if b == '\\' && i < template.len() && (template[i] == '$' || template[i] == '\\') {
+                result.push(template[i]); i += 1; continue
+            }
+            // Both prefixes accept up to two digits. Only dollars allow braces.
+            let braces = b == '$' && i < template.len() && template[i] == '{'
+            let j = if braces { i+1 } else { i }
+            if j == template.len() || !std.text.is_ascii_digit(template[j]) { result.push(b); continue }
+            let index = (template[j]-'0').to_u64()
+            j += 1
+            if j < template.len() && std.text.is_ascii_digit(template[j]) {
+                index = index*10+(template[j]-'0').to_u64()
+                j += 1
+            }
+            if braces {
+                if j == template.len() || template[j] != '}' { result.push(b); continue }
+                j += 1
+            }
+            i = j
+            if index >= spans[at] { continue }
+            let first = spans[at+2+index*2]
+            let last = spans[at+3+index*2]
+            if first == std.u64.MAX { continue }
+            if first > last || last > text.len() || result.len()+last-first > 1048576 { out.unsupported = true; return .Null }
+            for k in first..last { result.push(text[k]) }
+        }
+    }
+    if result.len()+text.len()-previous > 1048576 { out.unsupported = true; return .Null }
+    for j in previous..text.len() { result.push(text[j]) }
+    .Binary(move result)
 }
 
 priv fn preg_parts(mut h: Heap, text: Vec<u8>, spans: Vec<u64>, flags: u64, mut out: Output) -> Value {
