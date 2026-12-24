@@ -133,12 +133,14 @@ priv fn static_storage(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     let active: Vec<str> = []
     let initial = if field[5].is_empty() { Value.Undefined } else { class_default(mut h, code, field[1], field[5], mut active, mut out) }
     if !out.fatal.is_empty() || h.raised != 0 { return 0 }
-    let id = allocate(mut h)
     let info = dynamic_field(field[2][1..].clone())
     info.owner = field[1].clone()
     info.hint = if class_kind(code, field[1]) == "trait" { field[4].clone() }
         else { resolved_hint(code, field[1], field[1], field[4]) }
-    add_field(mut h, id, move info, move initial)
+    let checked = checked_initial(mut h, info, move initial, mut out)
+    if !out.fatal.is_empty() { return 0 }
+    let id = allocate(mut h)
+    add_field(mut h, id, move info, move checked)
     root = create(mut h, .Array(id))
     h.statics.push(StaticLocal { target: at, pc: at, cell: root })
     root

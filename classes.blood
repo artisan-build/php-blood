@@ -113,15 +113,29 @@ priv fn validate_setter(mut p: Parser, line: u64, name: str, typed: bool, access
     }
 }
 
+priv fn property_default(mut p: Parser, line: u64, owner: str, name: str, hint: str, initial: str) {
+    if hint.is_empty() { return }
+    if hint == "never" || hint == "void" || type_members(hint).contains("callable") {
+        emit(mut p, line, ["declaration_error", "Property ${display_class(owner)}::$name cannot have type $hint"])
+        return
+    }
+    if initial.is_empty() || initial == "virtual" { return }
+    let invalid = incompatible_default(p.code, hint, initial)
+    if invalid.is_empty() { return }
+    let label = resolved_hint(p.code, owner, "", hint)
+    if invalid == "null" && (!label.contains("&") || label.contains("|")) {
+        let nullable = if label.contains("|") { "$label|null" } else { "?$label" }
+        emit(mut p, line, ["declaration_error", "Default value for property of type $label may not be null. Use the nullable type $nullable to allow null default value"])
+    } else { emit(mut p, line, ["declaration_error", "Cannot use $invalid as default value for property ${display_class(owner)}::$name of type $label"]) }
+}
+
 priv fn declare_field(mut p: Parser, start: u64, move field: Field, move initial: str, line: u64, is_final: bool) {
     for i in field_slots(p.code[start].words) {
         if p.code[start].words[i] == field.name {
             emit(mut p, line, ["declaration_error", "Cannot redeclare ${field.owner}::$$${field.name}"])
         }
     }
-    if type_members(field.hint).contains("callable") {
-        emit(mut p, line, ["declaration_error", "Property ${field.owner}::$$${field.name} cannot have type ${field.hint}"])
-    }
+    property_default(mut p, line, field.owner, "$$${field.name}", field.hint, initial)
     let locked = field.locked || p.code[start].words[4] == "readonly"
     validate_setter(mut p, line, "${field.owner}::$$${field.name}", !field.hint.is_empty(), field.access, field.setter)
     if field.setter.is_empty() && locked && field.access == "public" { field.setter = "protected" }
@@ -404,6 +418,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             hooked = accept(mut p, "{")
             if static_method && !locked && !readonly {
                 if !invalid_modifiers && (hooked || prototype) { fail std.Malformed { at: member_line } }
+                property_default(mut p, member_line, owner, field, hint, initial)
                 validate_setter(mut p, member_line, "$owner::$field", !hint.is_empty(), access, mods.setter)
                 // Reflection interleaves statics with the fields stored in the class header.
                 let slot = p.code[start].words.len()
