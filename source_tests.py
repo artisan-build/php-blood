@@ -364,7 +364,7 @@ switch/bug26281 switch/bug26696 switch/bug26801 switch/bug38623 switch/bug71756
 switch/bug72508 switch/bug80046 switch/switch_on_numeric_strings match/gh11134 try/bug70228_8
 class_name/bug66811 class_name/class_on_object offsets/null_offset_dep_promoted
 closures/closure_array_key_error closures/closure_array_offset_error nullsafe_operator/037
-illegal_offset_unset_isset_empty init_array_illegal_offset_type str_offset_005 str_offset_008
+illegal_offset_unset_isset_empty init_array_illegal_offset_type str_offset_005 str_offset_007 str_offset_008 bug71572
 magic_methods/bug32596 magic_methods/bug44899_2 magic_methods/bug77339 magic_methods/call_static
 switch/bug71914 inheritance/bug66286 inheritance/update_consts_shadowed_private_prop
 exceptions/gh10695_2 match/045 try/catch_finally_001 traits/bug74922c traits/bug76539
@@ -780,7 +780,7 @@ if __name__ == '__main__':
     for case in '''001 002 003 004 005 006 007 008 009 010 011 012 017 020 021 022 026 027
                    030 032 033 035 036 037 040 041 042 043 044 comments comments2
                    array_shortcut_001 array_shortcut_002 array_shortcut_003 array_shortcut_005
-                   bison1 bug18872 bug21094 bug21600 bug21669 bug21820 bug21849 bug22510'''.split():
+                   bison1 bug18872 bug19943 bug21094 bug21600 bug21669 bug21820 bug21849 bug22510'''.split():
         path = language / (case + '.phpt')
         parts = read_fixture(path)
         result = check_fixture(path, parts) if parts else 'excluded'
@@ -1695,6 +1695,9 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(array_reverse(array_keys($a)), array_values($a) === [1,3]);''')
     compare_source('negative byte offset', b'''<?php
         $x = hex2bin('ff0061'); var_dump($x[-3], $x[-2], $x[-1]);''')
+    compare_source('nested string writes separate copied arrays but preserve references', b'''<?php
+        $s = 'abc'; $a = [['abc', &$s]]; $b = $a;
+        var_dump($a[0][0][-1] = 'XY', $a[0][1][5] = 'Z', $a, $b, $s);''')
 
     compare_source('named alias', b'''<?php
         $basket = [7]; // Copies keep an active reference.
