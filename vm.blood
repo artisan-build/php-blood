@@ -208,6 +208,25 @@ priv fn spread_index(header: Vec<str>, args: Table, fixed: u64, key: Value, mut 
     fixed+size
 }
 
+// A named argument can initialize a missing variable before the call. Resolve
+// the label rather than using the count of preceding positional arguments.
+priv fn named_reference(h: Heap, code: Vec<Instruction>, ins: Instruction, path: str) -> bool {
+    let w = ins.words
+    if w[0] != "spread_args" || w[5].is_empty() || w[2] != path { return false }
+    let probe = output(false)
+    let target = if w[3] == "call" { callback_at(h, code, w[4]) }
+    else if w[3] == "callable" && w[4] != "call_user_func" {
+        let b = resolve_callable(h, code, h.cells[h.vars[variable(w[6])]].value, mut probe)
+        if b.magic is .Some(_) { return false }
+        b.target
+    } else if w[3] == "invoke" || w[3] == "construct" {
+        lookup_method(h, code, h.cells[h.vars[variable(w[6])]].value, w[4], w[3], mut probe)
+    } else { return false }
+    if target >= code.len() { return false }
+    let header = code[target].words
+    reference_parameter(header, named_index(header, .Binary(std.bytes.of_str(w[5]))))
+}
+
 // Capture each spread before later argument expressions can mutate its source.
 priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) {
     let ins = code[pc]
@@ -1612,11 +1631,15 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if h.vars[receiver_slot()] == 0 { out.fatal = "Error: Using $$this when not in object context" }
         }
         else if op == "ref_result" {
-            let slot = variable(ins.words[1])
-            let alias = h.vars[slot]
-            let value = h.cells[alias].value.clone()
-            h.vars[slot] = create(mut h, move value)
-            release(mut h, alias)
+            let captured = next < code.len() && (code[next].words[0] == "ref" || code[next].words[0] == "dynamic_arg" ||
+                (code[next].words[0] == "spread_args" && !code[next].words[5].is_empty())) && code[next].words[2] == ins.words[1]
+            if !captured {
+                let slot = variable(ins.words[1])
+                let alias = h.vars[slot]
+                let value = h.cells[alias].value.clone()
+                h.vars[slot] = create(mut h, move value)
+                release(mut h, alias)
+            }
         }
         else if op == "update_key" {
             let root = write_root(mut h, ins.words[1], .Assign)
@@ -1642,6 +1665,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                     receiver is .Object(_) || (receiver is .Binary(_) && !reflected_name(h, code, binary_text(receiver)).is_empty())
                 } else { true }
                 let by_ref = next < code.len() && (code[next].words[0] == "ref" ||
+                    named_reference(h, code, code[next], ins.words[1]) ||
+                    (code[next].words[0] == "dimension" && code[next].words[1] == ins.words[1] && next+1 < code.len() && named_reference(h, code, code[next+1], code[next].words[2])) ||
+                    (reference_dimension(h, code, next) && code[next].words[1] == ins.words[1]) ||
                     (code[next].words[0] == "dynamic_arg" && dynamic_reference(h, code, code[next])) ||
                     (code[next].words[0] == "leave" && !h.frames.is_empty() && returns_reference(code, h.frames[h.frames.len()-1].target) &&
                         (ins.words[1].contains("/") || code[h.frames[h.frames.len()-1].target].words[3].is_empty())))
@@ -1778,6 +1804,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             next = property_reference(mut h, code, next, code[next].words[1], "${ins.words[1]}/.${ins.words[3]}", mut out)
         }
         else if op == "parent_hook" { next = call_parent_hook(mut h, code, pc, mut out) }
+        else if op == "dimension" && next < code.len() && named_reference(h, code, code[next], ins.words[2]) && !(h.cells[h.vars[variable(ins.words[1])]].value is .Object(_)) {
+            execute(mut h, ["ref", ins.words[2].clone(), ins.words[1].clone()], mut out)
+        }
         else if op == "dimension" || op == "list_item" || ((op == "isset" || op == "copy" || op == "unset") && ins.words[1].contains("/") && !ins.words[1].contains("/.")) {
             next = dimension_op(mut h, code, pc, mut out)
         }
