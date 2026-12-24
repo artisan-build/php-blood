@@ -1516,6 +1516,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'class_uses_basic', 'class_uses_basic2', 'class_implements_basic', 'class_implements_basic2',
                  'ArrayObject/array_004', 'ArrayObject/array_008', 'ArrayObject/ArrayObject_illegal_offset',
                  'ArrayObject/arrayObject_clone_basic1', 'ArrayObject/arrayObject_offsetExists_nullcheck',
+                 'ArrayObject/arrayObject___construct_error1', 'ArrayObject/arrayObject___construct_error2',
                  'ArrayObject/arrayObject_count_basic1',
                  'ArrayObject/arrayIterator_ksort_basic1', 'ArrayObject/arrayObject_natsort_basic1',
                  'ArrayObject/arrayObject_natcasesort_basic1',

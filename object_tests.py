@@ -180,6 +180,16 @@ def dispatch():
         try{strlen(text:side());}catch(Error $e){echo $e->getMessage();}
         try{ord('a',character:side());}catch(Error $e){echo $e->getMessage();}
         var_dump(chr(codepoint:65),array_first(array:[3,4]),is_int(value:4));''')
+    diagnostics('SPL seek counts live offsets and negative seeks preserve the cursor', b'''<?php
+        $i=new ArrayIterator([3,4,5]);unset($i[0]);
+        foreach(['1',-1,0,2] as $n){
+            try{$i->seek($n);}catch(OutOfBoundsException $e){echo $e->getMessage();}
+            var_dump($i->key(),$i->current());
+        }''')
+    diagnostics('SPL seek skips hidden properties and append rejects object storage', b'''<?php
+        class Box {private $a=0;public $b=1;public int $c;public $d=2;}
+        $i=new ArrayIterator(new Box);$i->seek(1);var_dump($i->key());
+        $i->append(3);''', 255)
     diagnostics('SPL direct and indirect loop references disagree on property types', b'''<?php
         class Box { public string $a='x'; }
         $x=new Box;$y=new Box;

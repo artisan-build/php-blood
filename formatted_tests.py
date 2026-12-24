@@ -281,6 +281,7 @@ if __name__ == '__main__':
                     'ArrayObject/arrayObject___construct_basic2', 'ArrayObject/arrayObject___construct_basic3',
                     'ArrayObject/arrayObject___construct_basic4', 'ArrayObject/arrayObject___construct_basic5',
                     'ArrayObject/arrayObject___construct_basic6',
+                    'ArrayObject/arrayObject_exchangeArray_basic2', 'ArrayObject/arrayObject_exchangeArray_basic3',
                     'ArrayObject/arrayObject_asort_basic1', 'ArrayObject/arrayObject_ksort_basic1',
                     'ArrayObject/array_015', 'ArrayObject/arrayObject_exchangeArray_basic1'],
         }
