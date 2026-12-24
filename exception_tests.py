@@ -69,6 +69,15 @@ if __name__ == '__main__':
     diagnostics('open buffers survive through shutdown', b'''<?php
         register_shutdown_function(function(){echo ob_get_level();});
         echo 'outer'; ob_start(); echo 'middle'; ob_start(); exit('inner');''')
+    diagnostics('shutdown snapshots arrays and retains live objects', b'''<?php
+        $a=[1];$o=new stdClass;$o->x=2;
+        register_shutdown_function(function($a,$o){var_dump($a,$o->x);},$a,$o);
+        $a[]=3;$o->x=4;unset($a,$o);exit(7);''', 7)
+    diagnostics('shutdown binds weakly and appends new callbacks', b'''<?php declare(strict_types=1);
+        function lastOne($v=9){echo $v;}
+        register_shutdown_function(function(int ...$a){$a[]=5;var_dump($a,func_get_args());
+            register_shutdown_function('lastOne');},'42',true);
+        register_shutdown_function('lastOne',7);''')
     diagnostics('assertions fold literal concatenation before execution', br'''<?php
         try{assert(false && (0xff . (2 . 'z')));}catch(AssertionError $e){echo $e->getMessage();}
         try{assert(false && 1 . 2 + 3);}catch(AssertionError $e){echo $e->getMessage();}

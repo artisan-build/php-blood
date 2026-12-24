@@ -292,6 +292,7 @@ magic_methods/bug26166 magic_methods/bug29368 magic_methods/bug29368_1 magic_met
 magic_methods/bug38234 magic_methods/bug43175 traits/flattening001 traits/gh14009_001 traits/gh14009_004
 exceptions/bug26698 exceptions/bug30161 exceptions/bug30707 exceptions/bug33802 exceptions/bug47771
 exceptions/bug70012 exceptions/exception_during_property_assign_op
+bug20240 lsb/lsb_010
 exceptions/exception_handler/exception_handler_004
 exceptions/exception_handler/exception_handler_001 exceptions/exception_handler/exception_handler_005
 exceptions/exception_handler/exception_handler_006 exceptions/gh10695_1 exceptions/gh10695_5
@@ -1128,6 +1129,7 @@ for ($i = 0; $i < 2; ++$i) {
         serialize/serialization_objects_incomplete serialize/unserialize_allowed_classes_option_invalid_class_names
         general_functions/print_r_array_circular general_functions/print_r_object_circular
         general_functions/print_r_bools general_functions/print_r_null
+        general_functions/register_shutdown_function_with_trampoline
         strings/str_ireplace strings/str_replace_array_refs2
         versioning/version_compare versioning/version_compare_invalid_operator versioning/version_compare_op_abbrev
         strings/printf_basic1 strings/printf_basic2 strings/printf_basic4 strings/printf_basic5

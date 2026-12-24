@@ -356,6 +356,39 @@ priv fn missing_scope(h: Heap, scope: str, kind: str, value: Value) -> str {
     ""
 }
 
+priv fn check_parameter(mut h: Heap, code: Vec<Instruction>, target: u64, scope: str, called: str, i: u64,
+    c: u64, strict: bool, call_line: u64, mut out: Output) {
+    let header = code[target].words
+    let pos = parameter_index(header, i)
+    let hint = header[pos+2]
+    if hint.is_empty() || !out.fatal.is_empty() { return }
+    let v = h.cells[c].value.clone()
+    let kind = resolved_hint(code, scope, called, hint)
+    if header[0] == "lambda" {
+        out.fatal = missing_scope(h, scope, kind, v)
+        if !out.fatal.is_empty() { return }
+    }
+    let coerced = if type_members(kind).contains("callable") && callable_value(h, code, v) { v.clone() }
+        else { declared_value(mut h, v, kind, strict, mut out) }
+    if coerced == Value.Undefined || (coerced != v && !h.cells[c].sources.is_empty()) {
+        let end = code[target].target
+        if end > target+1 {
+            let last = if code[end-1].words[0] == "generator" { end-2 } else { end-1 }
+            let locations = code[last].words
+            let remaining = (header.len()-pos)/3
+            if locations[0] == "parameter_lines" && remaining < locations.len() {
+                out.line = std.num.parse_u64(locations[locations.len()-remaining]) ?? out.line
+            }
+        }
+        let param = header[pos].replace("&", "")
+        let label = if header[pos+1] == "..." { "" } else { " ($param)" }
+        let site = if call_line == 0 { "" } else { ", called in ${h.filename} on line $call_line" }
+        out.fatal = "TypeError: ${function_label(header, scope)}(): Argument #${i+1}$label must be of type $kind, ${given_type(h, v)} given$site"
+        return
+    }
+    assign(mut h, c, move coerced)
+}
+
 priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Instruction, target: u64, bound_scope: str, bound_class: str, mut out: Output) {
     warn_call(mut h, code, caller, target, code[caller].line, mut out)
     if h.raised != 0 || !out.fatal.is_empty() { return }
@@ -441,34 +474,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
             }
         }
         if !tail { locals[i] = c }
-        let hint = header[pos+2]
-        if !hint.is_empty() && out.fatal.is_empty() {
-            let v = h.cells[c].value.clone()
-            let kind = resolved_hint(code, scope, called, hint)
-            if header[0] == "lambda" {
-                out.fatal = missing_scope(h, scope, kind, v)
-                if !out.fatal.is_empty() { continue }
-            }
-            let coerced = if type_members(kind).contains("callable") && callable_value(h, code, v) { v.clone() }
-                else { declared_value(mut h, v, kind, strict, mut out) }
-            if coerced == Value.Undefined || (coerced != v && !h.cells[c].sources.is_empty()) {
-                let end = code[target].target
-                if end > target+1 {
-                    let last = if code[end-1].words[0] == "generator" { end-2 } else { end-1 }
-                    let locations = code[last].words
-                    let remaining = params-(pos-4)/3
-                    if locations[0] == "parameter_lines" && remaining < locations.len() {
-                        out.line = std.num.parse_u64(locations[locations.len()-remaining]) ?? out.line
-                    }
-                }
-                let param = header[pos].replace("&", "")
-                let label = if tail { "" } else { " ($param)" }
-                let site = if mapping { "" } else { ", called in ${h.filename} on line ${call.line}" }
-                out.fatal = "TypeError: ${function_label(header, scope)}(): Argument #${i+1}$label must be of type $kind, ${given_type(h, v)} given$site"
-                continue
-            }
-            assign(mut h, c, move coerced)
-        }
+        check_parameter(mut h, code, target, scope, called, i, c, strict, if mapping { 0 } else { call.line }, mut out)
         if tail {
             // func_get_args still reads the captured arguments, not the packed array.
             let item = if header[pos].starts_with("&") && argc < params {
@@ -1074,8 +1080,10 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         if shutdown && out.shutdown_index < out.shutdown.len() {
             let target = out.shutdown[out.shutdown_index]
             out.shutdown_index += 1
-            let cell = h.callbacks[target-1]
-            pc = callback_frame(mut h, code, pc, cell, .Shutdown, [], mut out)
+            let cell = h.callbacks[target.first]
+            let args: Vec<Value> = []
+            for i in target.first+1..target.end { args.push(h.cells[h.callbacks[i]].value.clone()) }
+            pc = callback_frame(mut h, code, pc, cell, .Shutdown, move args, mut out)
             continue
         }
         if shutdown && !shutdown_object(mut h) { break }
