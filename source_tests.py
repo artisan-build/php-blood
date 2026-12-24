@@ -120,6 +120,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+string_offset_as_object string_offset_errors
 frameless_jmp_004 no_class_const_propagation_in_closures use_no_eval_conflict
 constants/gh10709 constants/gh10709_2 unary_minus_const_expr_consistency
 bug54547 zend_signed_multiply-64bit zend_signed_multiply-64bit-2 gh19679
