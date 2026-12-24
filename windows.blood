@@ -2,7 +2,7 @@ namespace php_blood
 
 priv fn string_window(op: str) -> bool {
     if path_builtin(op) { return true }
-    if html_codec(op) || url_codec(op) || op == "file_get_contents" { return true }
+    if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" { return true }
     byte_search(op) || byte_transform(op) || byte_comparison(op) || base_string(op) || op == "implode" || op == "join" || op == "explode" || op == "substr" || op == "version_compare"
 }
 
@@ -54,7 +54,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" { return 0 }
     if op == "get_html_translation_table" { return 0 }
     if class_probe(op) { return 1 }
-    if html_codec(op) || url_codec(op) || op == "file_get_contents" { return 1 }
+    if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" { return 1 }
     if op == "constant" || op == "defined" || op == "ini_parse_quantity" { return 1 }
     if op == "addcslashes" { return 2 }
     if op == "serialize" || op == "unserialize" { return 1 }
@@ -138,6 +138,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "strncmp" | "strncasecmp" => ["string1", "string2", "length"],
         "decbin" | "decoct" | "dechex" => ["num"],
         "file_get_contents" => ["filename", "use_include_path", "context", "offset", "length"],
+        "file" => ["filename", "flags", "context"],
         "fopen" => ["filename", "mode", "use_include_path", "context"],
         "fread" => ["stream", "length"],
         "ftell" | "feof" | "rewind" | "fclose" => ["stream"],
@@ -413,6 +414,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         if args[i] == Value.Undefined {
             if op == "header" && i == 1 { args[i] = .Bool(true); continue }
             if op == "fopen" && i == 2 { args[i] = .Bool(false); continue }
+            if op == "file" && i == 1 { args[i] = .Int(0); continue }
             if op == "stream_get_contents" && i == 1 { args[i] = .Null; continue }
             if op == "spl_autoload_register" && i == 1 { args[i] = .Bool(true); continue }
             if op == "json_encode" && i == 1 { args[i] = .Int(0); continue }
@@ -544,7 +546,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "json_decode" || op == "json_validate" { return read_json(mut h, code, op, args, mut out) }
     if html_codec(op) { return html_bytes(mut h, op, args, mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }
-    if op == "file_get_contents" || op == "fopen" { return inline_data(mut h, op, args, mut out) }
+    if op == "file_get_contents" || op == "fopen" || op == "file" { return inline_data(mut h, op, args, mut out) }
     if stream_builtin(op) { return read_stream(mut h, op, args, mut out) }
     if op == "define" { return register_constant(mut h, binary_text(args[0]), args[1], false, [], mut out) }
     if op == "constant" || op == "defined" { return .Null }

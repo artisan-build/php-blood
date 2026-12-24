@@ -153,6 +153,10 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
         out.fatal = "ValueError: $op(): Argument #1 ($$filename) must not contain any null bytes"
         return .Null
     }
+    if op == "file" && args.len() > 1 && args[1] is .Int(flags) && (flags & 23) != flags {
+        out.fatal = "ValueError: file(): Argument #2 ($$flags) must be a valid flag value"
+        return .Null
+    }
     let comma = for i in 0..input.len() { if input[i] == ',' { break i } } else { input.len() }
     let prefix = std.text.from_utf8_slice(input[0..comma]) ?? ""
     let source = !h.source_bytes.is_empty() && binary_text(args[0]) == h.filename
@@ -205,9 +209,31 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     stream_result(mut h, op, args, bytes, limit, 2, mut out)
 }
 
+priv fn file_lines(mut h: Heap, bytes: Vec<u8>, flags: i64) -> Value {
+    let result = allocate(mut h)
+    let start: u64 = 0
+    while start < bytes.len() {
+        let end = start
+        while end < bytes.len() && bytes[end] != 10 { end += 1 }
+        let next = if end < bytes.len() { end+1 } else { end }
+        if (flags & 2) == 0 { end = next }
+        else if end < bytes.len() && end > start && bytes[end-1] == 13 { end -= 1 }
+        // PHP checks emptiness after deciding whether to keep the newline.
+        if end != start || (flags & 4) == 0 {
+            let line: Vec<u8> = []
+            for i in start..end { line.push(bytes[i]) }
+            let cell = create(mut h, .Binary(move line))
+            append_dense(mut h, result, cell)
+        }
+        start = next
+    }
+    .Array(result)
+}
+
 priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, bytes: Vec<u8>, limit: i64, resources: i64, mut out: Output) -> Value {
     let id = h.next_resource
     h.next_resource += resources
+    if op == "file" { return file_lines(mut h, bytes, if args.len() > 1 && args[1] is .Int(n) { n } else { 0 }) }
     if op == "fopen" {
         h.stream_bytes += bytes.len()
         if h.stream_bytes > 1048576 { out.unsupported = true; return .Null }
