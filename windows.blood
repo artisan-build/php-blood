@@ -180,6 +180,8 @@ priv fn window_labels(op: str) -> Vec<str> {
         "hex2bin" | "strrev" | "lcfirst" | "ucfirst" | "str_rot13" => ["string"],
         "addslashes" | "stripslashes" | "stripcslashes" | "quotemeta" => ["string"],
         "preg_quote" => ["str", "delimiter"],
+        "strip_tags" => ["string", "allowed_tags"],
+        "nl2br" => ["string", "use_xhtml"],
         "ucwords" => ["string", "separators"],
         "trim" | "ltrim" | "rtrim" | "chop" | "addcslashes" => ["string", "characters"],
         "str_repeat" => ["string", "times"],
@@ -582,6 +584,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let hint = match label {
+            "allowed_tags" => "array|string|null",
             "from" | "to" => if stream { "resource" } else if label == "from" && argc == 2 { "array" } else { "string" },
             "numeric_prefix" => "string", "arg_separator" => "?string", "encoding_type" => "int",
             "url" => "string", "component" => "int",
@@ -614,7 +617,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "string1" | "string2" | "pad_string" | "separators" => "string", "pad_type" | "flags" | "depth" => "int",
             "num" | "times" | "start_index" | "case" | "count" => "int", "length" => if chunk || op == "fread" || op == "stream_get_line" || op == "array_pad" || byte_transform(op) || byte_comparison(op) { "int" } else { "?int" }, _ => "bool",
         }
-        if (((hint == "string" || hint == "?string") && !h.strict) || op == "strval") && raw is .Object(id) && inherits(h.tables[id], "Stringable") {
+        if (((hint == "string" || hint == "?string" || label == "allowed_tags") && !h.strict) || op == "strval") && raw is .Object(id) && inherits(h.tables[id], "Stringable") {
             pending = i
             return .Null
         }
