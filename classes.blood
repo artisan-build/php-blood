@@ -641,7 +641,7 @@ priv fn fetch_fields(mut p: Parser, line: u64, move path: str, update: bool) -> 
         }
         let dst = temporary(mut p)
         emit(mut p, line, ["fetch", move src, dst.clone(), parts[i][1..].clone()])
-        if update && i+1 == parts.len() { p.code[p.code.len()-1].words.push("update") }
+        if update { p.code[p.code.len()-1].words.push(if i+1 == parts.len() { "update" } else { "nested_update" }) }
         src = move dst
     }
     src
@@ -852,6 +852,7 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
                 continue
             }
             let begin = p.cursor
+            let before_name = p.code.len()
             let slot = if accept(mut p, "{") {
                 let expr = expression(mut p)?
                 expect(mut p, "}")?
@@ -876,7 +877,8 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
                     if variable_scope { p.code[p.code.len()-1].words.push("variable_scope") }
                 }
                 else {
-                    emit(mut p, line, ["fetch", move receiver, path.clone(), ":$slot"])
+                    let key = property_slot(mut p, line, before_name, move slot)
+                    emit(mut p, line, ["fetch", move receiver, path.clone(), ":$key"])
                     if literal { p.code[p.code.len()-1].target = std.u64.MAX }
                 }
                 continue
