@@ -1,6 +1,23 @@
 namespace php_blood
 
-priv struct CallAttributes { discard: str, deprecated: str, since: str, records: Vec<Instruction> }
+priv struct CallAttributes { doc: str, discard: str, deprecated: str, since: str, records: Vec<Instruction> }
+
+// Comments do not participate in lookahead. The last docblock wins, even
+// with ordinary comments and whitespace between it and the declaration.
+priv fn doc_at(p: Parser, first: u64) -> str {
+    let lo: u64 = 0
+    let hi = p.docs.len()
+    while lo < hi {
+        let mid = (lo+hi)/2
+        if p.docs[mid].before <= p.cursor { lo = mid+1 } else { hi = mid }
+    }
+    if lo > 0 && p.docs[lo-1].before >= first { return p.docs[lo-1].text.clone() }
+    ""
+}
+
+priv fn record_doc(mut dst: Vec<Instruction>, doc: str, target: str, name: str, line: u64) {
+    if !doc.is_empty() { dst.push(Instruction { words: ["doc", doc.clone(), target.clone(), name.clone()], line, target: 0 }) }
+}
 
 // PHP compiles attribute arguments at the declaration, after its modifiers.
 // Keep syntax errors at the offending token inside the attribute itself.
@@ -24,7 +41,7 @@ priv fn attribute_error_site(mut p: Parser, start: u64) {
 }
 
 priv fn declaration_attributes(mut p: Parser) -> CallAttributes fails { std.Malformed } {
-    let attrs = CallAttributes { discard: "", deprecated: "", since: "n", records: [] }
+    let attrs = CallAttributes { doc: doc_at(p, p.cursor), discard: "", deprecated: "", since: "n", records: [] }
     let start = p.code.len()
     let error = ""
     while accept(mut p, "#[") {
@@ -59,6 +76,8 @@ priv fn declaration_attributes(mut p: Parser) -> CallAttributes fails { std.Malf
             if !accept(mut p, ",") || peek(p) == "]" { break }
         }
         expect(mut p, "]")?
+        let later = doc_at(p, p.cursor)
+        if !later.is_empty() { attrs.doc = move later }
     }
     attribute_error_site(mut p, start)
     if !error.is_empty() {

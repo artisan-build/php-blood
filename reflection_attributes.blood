@@ -25,6 +25,11 @@ priv fn import_attributes(code: Vec<Instruction>, src: u64, mut dst: Vec<Instruc
     let end = code[src].target
     let start = end
     while start > src+1 && code[start-1].words[0] == "attribute" { start -= 1 }
+    let i = start
+    while i > src+1 && code[i-1].words[0] == "doc" {
+        i -= 1
+        if code[i].words[2] == target && code[i].words[3] == name { dst.push(code[i].clone()) }
+    }
     for i in start..end {
         if code[i].words[2] != target || code[i].words[4] != name { continue }
         let attr = code[i].clone()
@@ -194,8 +199,37 @@ priv fn marker_args(mut h: Heap, src: u64, name: str, mut args: Vec<Value>, mut 
     }
 }
 
-priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind: str, args: Vec<Value>, mut out: Output) -> Value {
+priv fn property_metadata_site(code: Vec<Instruction>, owner: str, name: str) -> u64 {
+    let ctor = implementation(code, owner, "__construct")
+    if ctor < code.len() && std.text.eq_ignore_ascii_case(code[ctor].words[1], "$owner::__construct") && promoted_member(code, ctor, name) { return ctor }
+    class_at(code, owner)
+}
+
+priv fn declaration_doc(code: Vec<Instruction>, at: u64, target: str, name: str) -> str {
+    if at >= code.len() { return "" }
+    let site = method_origin(code, at)
+    let end = code[site].target
+    while end > site+1 {
+        end -= 1
+        let w = code[end].words
+        if w[0] == "doc" {
+            if w[2] == target && (w[3].is_empty() || w[3] == name) { return w[1].clone() }
+        } else if w[0] != "attribute" && w[0] != "promoted" && w[0] != "sensitive" && w[0] != "parameter_lines" && w[0] != "generator" { break }
+    }
+    ""
+}
+
+priv fn empty_metadata(mut h: Heap, doc: bool) -> Value {
+    if doc { return .Bool(false) }
+    .Array(allocate(mut h))
+}
+
+priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind: str, args: Vec<Value>, doc: bool, mut out: Output) -> Value {
     let scope = if kind == "ReflectionMethod" || kind == "ReflectionFunction" { "ReflectionFunctionAbstract" } else { kind.clone() }
+    if doc && !args.is_empty() {
+        out.fatal = "ArgumentCountError: $scope::getDocComment() expects exactly 0 arguments, ${args.len()} given"
+        return .Null
+    }
     if args.len() > 2 {
         out.fatal = "ArgumentCountError: $scope::getAttributes() expects at most 2 arguments, ${args.len()} given"
         return .Null
@@ -247,6 +281,7 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
         else if kind == "ReflectionClass" && site == code.len() && internal_attribute_flags(name) != 0 { "Attribute" }
         else { "" }
     if !marker.is_empty() {
+        if doc { return .Bool(false) }
         let dst = allocate(mut h)
         if !filter || std.text.eq_ignore_ascii_case(key, marker) {
             let item = reflector(mut h, "ReflectionAttribute", .Binary(std.bytes.of_str(marker)), "")
@@ -262,10 +297,10 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
     let target = match kind {
         "ReflectionClass" => "1",
         "ReflectionFunction" | "ReflectionMethod" => {
-            if h.tables[id].invoke_snapshot { return .Array(allocate(mut h)) }
+            if h.tables[id].invoke_snapshot { return empty_metadata(mut h, doc) }
             if kind == "ReflectionMethod" && cell == 0 && !name.starts_with("$$") {
                 let owner = binary_text(detail(h, id, 1))
-                if enum_methods(code, owner).contains(name) { return .Array(allocate(mut h)) }
+                if enum_methods(code, owner).contains(name) { return empty_metadata(mut h, doc) }
                 site = implementation(code, owner, name)
             }
             if kind == "ReflectionMethod" || (site < code.len() && concrete(code[site].words[0])) { "4" } else { "2" }
@@ -278,22 +313,22 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
         },
         "ReflectionProperty" | "ReflectionClassConstant" => {
             let owner = binary_text(detail(h, id, 1))
-            if owner == "stdClass" || !date_constant_owner(owner).is_empty() { return .Array(allocate(mut h)) }
-            site = class_at(code, owner)
-            if kind == "ReflectionClassConstant" { "16" } else {
-                let ctor = implementation(code, owner, "__construct")
-                if ctor < code.len() && std.text.eq_ignore_ascii_case(code[ctor].words[1], "$owner::__construct") && promoted_member(code, ctor, name) { site = ctor }
-                "8"
-            }
+            if owner == "stdClass" || !date_constant_owner(owner).is_empty() { return empty_metadata(mut h, doc) }
+            if kind == "ReflectionClassConstant" { site = class_at(code, owner); "16" }
+            else { site = property_metadata_site(code, owner, name); "8" }
         },
         _ => { out.unsupported = true; return .Null },
+    }
+    if doc {
+        let text = declaration_doc(code, site, target, name)
+        if text.is_empty() { return .Bool(false) }
+        return .Binary(std.bytes.of_str(text))
     }
     if site >= code.len() {
         if kind == "ReflectionClass" || kind == "ReflectionFunction" || kind == "ReflectionParameter" || kind == "ReflectionMethod" || kind == "ReflectionProperty" { return .Array(allocate(mut h)) }
         out.unsupported = true
         return .Null
     }
-    let dst = allocate(mut h)
     let end = code[site].target
     if code[site].words[0] != "class" {
         // Imported trait methods jump to the original body. Their attribute
@@ -312,6 +347,7 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
     }
     let start = end
     while start > site+1 && code[start-1].words[0] == "attribute" { start -= 1 }
+    let dst = allocate(mut h)
     for i in start..end {
         let w = code[i].words
         if w[2] != target || (!w[4].is_empty() && w[4] != name) { continue }

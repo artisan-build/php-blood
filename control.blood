@@ -571,6 +571,8 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     let implicit_null: Vec<u64> = []
     let required: u64 = 0
     let sensitive: Vec<str> = ["sensitive"]
+    let docs: Vec<Instruction> = []
+    record_doc(mut docs, attrs.doc, if owner.is_empty() { "2" } else { "4" }, "", line)
     let records: Vec<Instruction> = []
     for record in attrs.records {
         let attr = record.clone()
@@ -593,6 +595,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     expect(mut p, "(")?
     while !accept(mut p, ")") {
         let param_line = row(p)
+        let param_start = p.cursor
         if param_line != line { locations.push("$param_line") }
         let check_override = false
         let first_attr = records.len()
@@ -652,6 +655,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
         } else { declared_initializer(mut p, false)? }
         if constructor && visibility.is_empty() && peek(p) == "{" { visibility = "public" }
         let param = p.names[variable(slot)].clone()
+        if !visibility.is_empty() { record_doc(mut docs, doc_at(p, param_start), "8", param[1..].clone(), param_line) }
         let limit = records.len()
         for i in first_attr..limit {
             records[i].words[4] = param[1..].clone()
@@ -835,6 +839,7 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
     }
     link_labels(mut p, start+1)
     check_returns(mut p, start, access == "fn")
+    for doc in docs { p.code.push(doc.clone()) }
     for record in records { p.code.push(record.clone()) }
     if promotions.len() > 1 { emit(mut p, line, move promotions) }
     if sensitive.len() > 1 { emit(mut p, line, move sensitive) }

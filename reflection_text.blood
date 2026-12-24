@@ -56,13 +56,13 @@ priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Ou
     if kind == "ReflectionClassConstant" || case_reflector(kind) {
         let owner = binary_text(detail(h, id, 1))
         for member in constant_members(h, code, owner) {
-            if member.name == name { return .Binary(std.bytes.of_str(constant_text(mut h, code, member, mut out))) }
+            if member.name == name { return .Binary(std.bytes.of_str(constant_text(mut h, code, member, "", mut out))) }
         }
     }
     if kind == "ReflectionProperty" {
         let owner = binary_text(detail(h, id, 1))
         for info in property_members(h, code, owner) {
-            if info.field.name == name { return .Binary(std.bytes.of_str(property_text(mut h, code, info, mut out))) }
+            if info.field.name == name { return .Binary(std.bytes.of_str(property_text(mut h, code, info, "", mut out))) }
         }
         return .Binary(std.bytes.of_str("Property [ <dynamic> public $$$name ]\n"))
     }
@@ -112,6 +112,11 @@ priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Ou
     .Binary(std.bytes.of_str(text))
 }
 
+priv fn doc_prefix(doc: str, indent: str) -> str {
+    if doc.is_empty() { return indent.clone() }
+    "$indent$doc\n$indent"
+}
+
 priv fn callable_text(mut h: Heap, code: Vec<Instruction>, at: u64, scope: str, name: str, label: str, nested: bool, mut out: Output) -> str {
     let indent = if nested { "    " } else { "" }
     let w = code[at].words
@@ -119,7 +124,8 @@ priv fn callable_text(mut h: Heap, code: Vec<Instruction>, at: u64, scope: str, 
     let method = hook || concrete(w[0]) || w[0] == "abstract_method" || w[0] == "abstract_static"
     if !method && w[0] != "lambda" && w[0] != "function" { out.unsupported = true; return "" }
     let owner = if method { w[1].split("::")[0].clone() } else { "" }
-    let text = "${indent}$label [ <user"
+    let doc = declaration_doc(code, at, if method { "4" } else { "2" }, name)
+    let text = "${doc_prefix(doc, indent)}$label [ <user"
     if method && !scope.is_empty() {
         let ctor = std.text.eq_ignore_ascii_case(name, "__construct")
         let inherited = scope != owner
@@ -171,9 +177,10 @@ priv fn signature_text(mut h: Heap, code: Vec<Instruction>, owner: str, w: Vec<s
     text
 }
 
-priv fn property_text(mut h: Heap, code: Vec<Instruction>, info: PropertyInfo, mut out: Output) -> str {
+priv fn property_text(mut h: Heap, code: Vec<Instruction>, info: PropertyInfo, indent: str, mut out: Output) -> str {
     let f = info.field
-    let text = "Property [ "
+    let doc = declaration_doc(code, property_metadata_site(code, f.owner, f.name), "8", f.name)
+    let text = "${doc_prefix(doc, indent)}Property [ "
     if (info.flags & 64) != 0 { text.push("abstract ") }
     if (info.flags & 32) != 0 { text.push("final ") }
     text.push("${f.access} ")
@@ -204,14 +211,17 @@ priv fn property_text(mut h: Heap, code: Vec<Instruction>, info: PropertyInfo, m
     text
 }
 
-priv fn constant_text(mut h: Heap, code: Vec<Instruction>, member: ReflectedConstant, mut out: Output) -> str {
+priv fn constant_text(mut h: Heap, code: Vec<Instruction>, member: ReflectedConstant, indent: str, mut out: Output) -> str {
     if member.at == code.len() { out.unsupported = true; return "" }
     let w = code[member.at].words
     let value = reflected_value(mut h, code, member, mut out)
     if !out.fatal.is_empty() || out.unsupported { return "" }
     let prefix = if (member.flags & 32) != 0 { "final " } else { "" }
     let hint = if w[5].is_empty() { "" } else { resolved_hint(code, member.owner, "", w[5]) }
-    constant_description(mut h, member.name, "$prefix${w[4]} ", hint, value, mut out)
+    let doc = declaration_doc(code, class_at(code, member.owner), "16", member.name)
+    let text = doc_prefix(doc, indent)
+    text.push(constant_description(mut h, member.name, "$prefix${w[4]} ", hint, value, mut out))
+    text
 }
 
 priv fn constant_description(mut h: Heap, name: str, prefix: str, declared: str, value: Value, mut out: Output) -> str {
@@ -251,7 +261,8 @@ priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64,
         if hooks.read != 0 || hooks.write != 0 { iterator = true; break }
     }
     let marker = if iterator { "<iterateable> " } else { "" }
-    let text = match kind {
+    let text = doc_prefix(declaration_doc(code, at, "1", ""), "")
+    text.push(match kind {
         "enum" => if object == 0 { "Enum [ <user> enum " } else { "Object of class [ <user> enum " },
         "interface" => "Interface [ <user> ${marker}interface ", "trait" => "Trait [ <user> ${marker}trait ",
         _ => {
@@ -261,7 +272,7 @@ priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64,
             prefix.push("class ")
             prefix
         },
-    }
+    })
     text.push(owner)
     if !backing.is_empty() { text.push(": $backing") }
     if !header[2].is_empty() { text.push(" extends ${header[2]}") }
@@ -280,7 +291,9 @@ priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64,
             count_constants -= cases.len()
             text.push("\n  - Enum cases [${cases.len()}] {\n")
             for id in cases {
-                text.push("    Case ${binary_text(detail(h, id, 0))}")
+                let name = binary_text(detail(h, id, 0))
+                text.push(doc_prefix(declaration_doc(code, at, "16", name), "    "))
+                text.push("Case $name")
                 if !backing.is_empty() {
                     let value = detail(h, id, 1)
                     text.push(" = ${binary_text(convert(mut h, value, "string", mut out))}")
@@ -293,7 +306,7 @@ priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64,
     text.push("\n  - Constants [$count_constants] {\n")
     for member in constants {
         if member.at < code.len() && code[member.at].words[6] == "case" { continue }
-        text.push("    ${constant_text(mut h, code, member, mut out)}")
+        text.push(constant_text(mut h, code, member, "    ", mut out))
         if !out.fatal.is_empty() || out.unsupported { return "" }
     }
     text.push("  }\n")
@@ -305,7 +318,7 @@ priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64,
         let count: u64 = 0
         for info in properties {
             if ((info.flags & 16) != 0) != shared { continue }
-            body.push("    ${property_text(mut h, code, info, mut out)}")
+            body.push(property_text(mut h, code, info, "    ", mut out))
             count += 1
         }
         text.push("\n  - $fields [$count] {\n$body  }\n")

@@ -462,7 +462,11 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
         return result
     }
     if peek(p) == "#[" || std.text.eq_ignore_ascii_case(peek(p), "fn") || peek(p) == "function" || (peek(p) == "static" && p.tokens[p.cursor+1].text != "::") {
+        let start = p.cursor
         let attrs = declaration_attributes(mut p)?
+        if attrs.doc.is_empty() && start >= 2 && p.tokens[start-1].text == "=" && p.tokens[start-2].text.starts_with("$$") {
+            attrs.doc = doc_at(p, start-2)
+        }
         let unbound = accept(mut p, "static")
         let kind = std.text.ascii_lower_str(take_token(mut p)?)
         if kind != "fn" && kind != "function" { fail std.Malformed { at: line } }
