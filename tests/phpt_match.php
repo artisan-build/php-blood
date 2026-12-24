@@ -5,6 +5,10 @@ $bytes = stream_get_contents(STDIN);
 $expected = str_replace("\r\n", "\n", trim(substr($bytes, 0, $size)));
 $output = str_replace("\r\n", "\n", trim(substr($bytes, $size)));
 
+if ($argv[1] === 'EXPECT') {
+    exit($expected === $output ? 0 : 1);
+}
+
 if ($argv[1] === 'EXPECTF') {
     // Quote literal spans, leaving paired %r regions as capturing groups.
     // An unmatched opening marker belongs to the final literal span.

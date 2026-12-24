@@ -8,6 +8,26 @@ from pathlib import Path
 from formatted_tests import check_fixture
 from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 
+# PHP's runner trims the EXPECT section and oracle output. Keep these apart
+# from the byte-literal controls below. Kin still has to match the raw CLI.
+PHPT_EXPECT = '''
+bug60350 class_properties_dynamic bug37251 inheritance/abstract_inheritance_001 inheritance/abstract_inheritance_002
+grammar/regression_009 backtrace/debug_print_backtrace_from_main assert/expect_empty_stmt_bug optimizer/nan_warning_switch
+generators/yield_closure generators/ignored_send_leak enum/serialize type_declarations/typed_properties_024
+exceptions/bug48428 try/finally_goto_003 traits/static_002
+attributes/override/002 attributes/override/007 attributes/override/009 attributes/override/012 attributes/override/013
+attributes/override/015 attributes/override/016 attributes/override/019 attributes/override/023 attributes/override/024
+attributes/override/properties_06 attributes/override/properties_08 attributes/override/properties_11
+attributes/override/properties_12 attributes/override/properties_14 attributes/override/properties_15
+attributes/override/properties_18 attributes/override/properties_19 closures/closure_023 closures/closure_057
+fibers/unstarted-fiber first_class_callable/first_class_callable_001 first_class_callable/first_class_callable_002
+first_class_callable/first_class_callable_003 first_class_callable/first_class_callable_006 first_class_callable/first_class_callable_007
+first_class_callable/first_class_callable_009 first_class_callable/first_class_callable_010 heredoc_nowdoc/heredoc_012
+magic_methods/bug61970 match/047 return_types/008 return_types/generators004 traits/bug74607 traits/bug74607a
+traits/bug74922 traits/bug75607 traits/bug76700 traits/bugs/alias-semantics traits/bugs/alias-semantics02
+traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/string_cast_reference_tostring
+'''.split()
+
 ZEND_CASES = '''
 traits/bug60809 traits/bug61998 get_class_methods/bug64239_1
 fibers/exit-in-fiber
@@ -721,8 +741,17 @@ if __name__ == '__main__':
         if parts is None:
             raise SystemExit(f'{name}: unexpected PHPT sections')
         compare_source(name, *parts)
+    for case in PHPT_EXPECT:
+        path = root / (case + '.phpt')
+        parts = read_fixture(path)
+        if not parts or parts[0] != b'EXPECT':
+            raise SystemExit(f'{case}: expected a literal PHPT')
+        result = check_fixture(path, parts)
+        if result != 'pass':
+            raise SystemExit(f'{case}: {result}')
+        print('PASS', case)
     total = sum(1 for _ in root.rglob('*.phpt'))
-    print(f'{len(set(ZEND_CASES))} selected Zend tests passed out of {total} files in Zend/tests')
+    print(f'{len(set(ZEND_CASES + PHPT_EXPECT))} selected Zend tests passed out of {total} files in Zend/tests')
     output = root.parents[1] / 'tests/output'
     date_tests = root.parents[1] / 'ext/date/tests'
     for case in ['gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
