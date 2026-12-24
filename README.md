@@ -59,9 +59,9 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,463 selected programs in two groups. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 2,464 selected programs in two groups. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,413 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 22 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Literal tests](source_tests.py) compare 1,414 Zend programs, 337 standard extension tests (184 array, 114 string, four object, fourteen general functions, five math, three versioning, twelve serialization and one URL test), 22 SPL tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * [Formatted tests](formatted_tests.py) run 1,050 [selected Zend programs](formatted_cases.txt), 107 standard extension tests, eleven SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
@@ -486,6 +486,8 @@ First-class callables such as `strlen(...)` and `self::method(...)` follow the s
 
 `is_callable($v, true, $name)` accepts even an empty string as callable syntax. An ordinary object still needs an invocation method. PHP writes a name even on failure: a plain `stdClass` gives `stdClass::__invoke`, and a malformed array gives `Array`. Kin checks actual callability against its supported callback targets when syntax-only mode is off.
 
+Syntax-only checks skip autoloading. An ordinary `is_callable` probe can run a loader and writes the callback name even when the loader throws. The array functions check their callbacks before visiting the first item, so [even an empty array](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/callable_param_exception_leak.phpt) can trigger autoloading.
+
 PHP rejects `$x?->foo->bar(...)` before running the program. The nullsafe operator is on the receiver of the callable. In `$x?->foo($x->bar(...))`, the callable is an argument instead. When `$x` is null, PHP skips the entire argument and returns null.
 
 With `declare(strict_types=1); $f=fn(int $x)=>$x;`, `$f('2')` throws but `$f->__invoke('2')` returns the integer `2`. The explicit method adds an internal caller. Its backtrace shows the original string while the closure frame shows the converted integer. Kin masks sensitive parameters in both frames.
@@ -572,7 +574,7 @@ The CLI skips a leading `#!` line but counts its bytes in `__COMPILER_HALT_OFFSE
 
 [`define`, `defined` and `constant`](constants.blood) accept named arguments, first-class calls and weak `Stringable` conversions. The third argument to `define` still accepts a boolean, but passing true warns and leaves names case-sensitive. Even with `strict_types=1`, a direct `defined(1)` in global scope looks for the string `"1"`. Passing the same integer in a variable throws `TypeError`.
 
-`defined('C::X')` and `constant('C::X')` can autoload `C`. If the loader registers an alias, PHP uses the alias in errors about private or missing constants. Kin preserves that spelling. Nested autoloading through `array_map` remains unsupported.
+`defined('C::X')` and `constant('C::X')` can autoload `C`. If the loader registers an alias, PHP uses the alias in errors about private or missing constants. Kin preserves that spelling. Calling `constant` as a mapped builtin does not yet load missing classes.
 
 [Destructuring](destructure.blood) evaluates the source before computed keys and destinations, reads each nested parent once and calls `ArrayAccess::offsetGet` with the original key. If `replace` expects a reference, `replace(list($x) = $a)` fails after assigning `$x`. Adding `&` in `list(&$x)` lets `replace` overwrite the entire source array.
 

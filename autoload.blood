@@ -155,6 +155,15 @@ priv fn defer_lookup(h: Heap, code: Vec<Instruction>, name: str, argument: str, 
     true
 }
 
+priv fn missing_scope_owner(h: Heap, code: Vec<Instruction>, label: str) -> str {
+    if h.loaders.is_empty() || !label.contains("::") { return "" }
+    let parts = label.split("::")
+    if parts.len() != 2 { return "" }
+    let owner = if parts[0].starts_with("\\") { parts[0][1..].clone() } else { parts[0].clone() }
+    if owner == "self" || owner == "parent" || owner == "static" || !class_kind(code, unalias(h, owner)).is_empty() || !can_autoload(h, owner) { return "" }
+    owner
+}
+
 priv struct AutoloadCall { op: str, dst: str, name: str, argument: str, inputs: Vec<Value>, roots: Vec<u64>, cursor: u64 }
 
 priv fn can_autoload(h: Heap, name: str) -> bool {
@@ -196,6 +205,11 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
         }
     }
     let owner = unalias(h, call.name)
+    if array_callback(call.op) {
+        let next = start_map(mut h, code, pc, false, mut out)
+        if !out.fatal.is_empty() { window_error(mut h, code, call.op, call.inputs, mut out) }
+        return next
+    }
     if call.op == "reflect" {
         let w = code[pc].words
         let factory = w[1] != "__construct"
@@ -222,6 +236,12 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
     }
     if call.op == "get_class_vars" { return visible_vars(mut h, code, pc, owner, call.inputs[0].clone(), mut out) }
     let result = match call.op {
+        "is_callable" => {
+            let label = Value.Binary(std.bytes.of_str(call.argument))
+            let valid = callable_value(h, code, label)
+            if code[pc].words.len() == 5 { write_slot(mut h, code[pc].words[4], move label, mut out) }
+            Value.Bool(valid)
+        },
         "new" => instantiate(mut h, code, owner, mut out),
         "constant" | "defined" => constant_call(mut h, code, call.op, binary_text(call.inputs[0]), false, mut out),
         "class_alias" => Value.Bool(register_alias(mut h, code, binary_text(call.inputs[0]), call.argument, mut out)),

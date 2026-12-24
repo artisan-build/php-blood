@@ -240,14 +240,10 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         else { window_result(mut h, code, call.op, mut call.inputs, direct, mut pending, mut call.join, mut hooks, mut out) }
     if (call.op == "constant" || call.op == "defined") && pending == call.inputs.len() && out.fatal.is_empty() && !out.unsupported {
         let name = binary_text(call.inputs[0])
-        if !h.loaders.is_empty() && name.contains("::") {
-            let parts = name.split("::")
-            let owner = if parts[0].starts_with("\\") { parts[0][1..].clone() } else { parts[0].clone() }
-            let lookup = Lookup { name: "", argument: "" }
-            if parts.len() == 2 && owner != "self" && owner != "parent" && owner != "static" && defer_lookup(h, code, owner, "", mut lookup) {
-                let load = AutoloadCall { op: move call.op, dst: move call.dst, name: move owner, argument: "", inputs: move call.inputs, roots: h.loaders.clone(), cursor: 0 }
-                return autoload_next(mut h, code, pc, move load, mut out)
-            }
+        let owner = missing_scope_owner(h, code, name)
+        if !owner.is_empty() {
+            let load = AutoloadCall { op: move call.op, dst: move call.dst, name: move owner, argument: "", inputs: move call.inputs, roots: h.loaders.clone(), cursor: 0 }
+            return autoload_next(mut h, code, pc, move load, mut out)
         }
         result = constant_call(mut h, code, call.op, move name, direct, mut out)
     }

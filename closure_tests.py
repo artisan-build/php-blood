@@ -175,6 +175,17 @@ if __name__ == '__main__':
                  [false,'f'],new stdClass,42,null] as $v){
             foreach([false,true] as $flag) var_dump(is_callable($v,$flag,$n),$n);
         }''')
+    compare_source('callback probes write the name after a throwing loader and skip syntax-only loads', b'''<?php
+        $name = 'before';
+        spl_autoload_register(function($class) use (&$name) {
+            echo $class, $name;
+            if ($class === 'Broken') { throw new Exception('failed'); }
+            if ($class === 'Worker') { class Worker { static function run($v) { return $v + 1; } } }
+        });
+        var_dump(is_callable('Absent::run', true));
+        try { is_callable(['Broken','run'], false, $name); } catch (Exception $e) { echo $name; }
+        var_dump(array_map(['Worker','run'], [2,5]), is_callable('Worker::run'));
+    ''')
     compare_source('callback lookup uses the declaring scope and current receiver', b'''<?php
         class A {function f(){echo get_class($this);} function run(){
             foreach(['A::f',['B','f']] as $v){if(is_callable(value:$v,callable_name:$n))call_user_func($n);else echo 'no';}
