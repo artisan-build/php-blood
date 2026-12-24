@@ -889,6 +889,9 @@ def intersections():
 
 
 def composition():
+    diagnostics('anonymous interface failure lists only three missing methods', b'''<?php
+        interface I { function a(); function b(); function c(); function d(); }
+        new class implements I {};''', 255)
     cases = product(['interface', 'abstract class', 'trait'], ['public', 'protected', 'private'],
                     ['', 'static'], ['', 'static'], ['int', 'string'])
     for count, (kind, access, required, actual, hint) in enumerate(cases, 1):
