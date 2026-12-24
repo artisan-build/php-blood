@@ -1,13 +1,15 @@
 namespace php_blood
 
 priv fn walking(op: str) -> bool { op == "array_walk" || op == "array_walk_recursive" }
+priv fn user_sort(op: str) -> bool { op == "usort" || op == "uasort" || op == "uksort" }
 
 priv fn array_callback(op: str) -> bool {
-    walking(op) || op == "array_map" || op == "array_filter" || op == "array_reduce" || op == "array_find" ||
+    walking(op) || user_sort(op) || op == "array_map" || op == "array_filter" || op == "array_reduce" || op == "array_find" ||
         op == "array_find_key" || op == "array_any" || op == "array_all"
 }
 
 priv fn map_header(op: str) -> Vec<str> {
+    if user_sort(op) { return ["function", op.clone(), "copy", "true", "&$$array", "", "array", "$$callback", "", "callable"] }
     if walking(op) { return ["function", op.clone(), "copy", "true", "&$$array", "", "", "$$callback", "", "", "$$arg", "n", ""] }
     if op != "array_map" {
         let words: Vec<str> = ["function", op.clone(), "copy", "", "$$array", "", "array", "$$callback", "", ""]
@@ -35,13 +37,13 @@ priv fn map_expression(mut p: Parser, line: u64, dst: str) fails { std.Malformed
     emit(mut p, line, ["array", columns.clone()])
     let unpack = false
     let named = false
-    let first = walking(op)
+    let first = walking(op) || user_sort(op)
     while !accept(mut p, ")") {
         if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
             named = true
             let label = identifier(mut p)?
             expect(mut p, ":")?
-            let value = if walking(op) && label == "array" && peek(p).starts_with("$$") { reference_path(mut p, line)? } else { expression(mut p)? }
+            let value = if (walking(op) || user_sort(op)) && label == "array" && peek(p).starts_with("$$") { reference_path(mut p, line)? } else { expression(mut p)? }
             emit(mut p, line, ["spread_args", columns.clone(), move value, "map", op.clone(), move label])
         } else if named { fail std.Malformed { at: line } }
         else if accept(mut p, "...") {

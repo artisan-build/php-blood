@@ -50,7 +50,15 @@ priv fn start_scan(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, count:
         else if op == "array_all" || op == "array_any" { Value.Bool(op == "array_all") } else { Value.Null }
     write_slot(mut h, w[2], move initial, mut out)
     write_slot(mut h, w[3], move callback, mut out)
-    if walk {
+    if user_sort(op) {
+        let .Array(src) = input else { assert false; return pc }
+        let snapshot = duplicate(mut h, src)
+        write_slot(mut h, code[pc+1].words[3], .Array(snapshot), mut out)
+        let index = h.sorts.len()
+        let size = h.tables[snapshot].entries.len()
+        h.sorts.push(start_user_sort(size))
+        write_slot(mut h, w[4], .Int(index.to_i64()), mut out)
+    } else if walk {
         let stack = allocate(mut h)
         let root = h.tables[id].entries[0].cell
         push_walk(mut h, stack, root)
@@ -140,6 +148,7 @@ priv fn walk_row(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out:
 priv fn scan_row(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
+    if user_sort(w[7]) { return sort_row(mut h, code, pc, id, mut out) }
     if walking(w[7]) {
         let next = walk_row(mut h, code, pc, id, mut out)
         if !out.fatal.is_empty() { builtin_error(mut h, code, pc-1, w[7], code[pc-1].words.len(), mut out) }
@@ -195,6 +204,11 @@ priv fn scan_result(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let w = code[pc].words
     let result = h.cells[h.vars[variable(w[3])]].value.clone()
     let op = w[5]
+    if user_sort(op) {
+        let .Int(index) = h.cells[h.vars[variable(w[2])]].value else { assert false; return pc }
+        sort_result(mut h, index.to_u64(), op, result, mut out)
+        return pc+1
+    }
     if op == "array_reduce" { write_slot(mut h, w[4], move result, mut out); return pc+1 }
     let keep = truth(h, result)
     if keep == (op == "array_all") { return pc+1 }
