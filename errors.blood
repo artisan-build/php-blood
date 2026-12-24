@@ -186,7 +186,12 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Va
         }
         return .Int(old)
     }
-    if op == "error_clear_last" { out.last = .None; return .Null }
+    if op == "error_clear_last" {
+        out.last = .None
+        release(mut h, h.fatal_trace)
+        h.fatal_trace = 0
+        return .Null
+    }
     if op == "error_get_last" {
         let .Some(n) = out.last else { return .Null }
         let id = allocate(mut h)
@@ -196,6 +201,10 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Va
         for i in 0..keys.len() {
             let c = create(mut h, values[i].clone())
             insert(mut h, id, .Binary(std.bytes.of_str(keys[i])), c)
+        }
+        if n.level == 256 && h.fatal_trace != 0 {
+            let trace = h.cells[h.fatal_trace].value.clone()
+            debug_item(mut h, id, "trace", move trace)
         }
         return .Array(id)
     }
