@@ -340,7 +340,9 @@ Both [date constructors](date_input.blood) accept `@` timestamps and four-digit 
 
 Array casts, JSON, dumps and exports show `date`, `timezone_type` and `timezone` without creating those properties. A subclass can store a different value under the same public name. `serialize` and `__serialize` put the three date fields first, ahead of other subclass properties.
 
-`unserialize`, `__unserialize` and `__set_state` restore four-digit dates in the supported zones. PHP skips reference-valued subclass properties during restoration even when it serialized the reference. Ordinary properties survive the round trip.
+`unserialize`, `__unserialize` and `__set_state` restore dates in the supported zones, including signed years at both ends of the 64-bit timestamp range. PHP skips reference-valued subclass properties during restoration even when it serialized the reference. Ordinary properties survive the round trip.
+
+The parser accepts signed years with four to twelve digits and ISO week dates like `2020-W01-0`. PHP takes weekday zero to mean the Sunday before Monday of week one. That puts this date in **2019**, on December 29. Month and day zero also roll back: `0000-00-00` becomes `-0001-11-30`.
 
 `date_create`, `date_create_immutable` and `strtotime` share this parser. It also reads `YYYY-MM`, ordinal dates like `2024.060`, and `MM/DD/YY` or `MM/DD/YYYY` with compact times like `0045`. `date_format`, `date_offset_get` and `date_timestamp_get` read either kind of object. `date_timestamp_set` takes only a mutable date.
 
