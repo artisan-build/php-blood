@@ -110,10 +110,11 @@ priv fn parameter_target(mut h: Heap, code: Vec<Instruction>, input: Value, mut 
         internal = internal_signature(owner, key)
         return code.len()
     }
-    if date_reflector(owner) {
-        for name in internal_methods(owner) {
+    if date_reflector(owner) || owner == "Closure" {
+        let names = if owner == "Closure" { closure_methods() } else { internal_methods(owner) }
+        for name in names {
             if std.text.eq_ignore_ascii_case(name, key) {
-                internal = date_signature(owner, name)
+                internal = internal_signature(owner, name)
                 return code.len()
             }
         }
@@ -273,6 +274,14 @@ priv fn initializer_text(mut h: Heap, code: Vec<Instruction>, owner: str, fallba
     text
 }
 
+// The user closure's invoke trampoline retains optionality but loses its defaults.
+priv fn invoke_header(mut w: Vec<str>) {
+    w[0] = "invoke"
+    for i in required_parameters(w)..(w.len()-4)/3 {
+        if w[5+i*3] != "..." { w[5+i*3] = "<default>" }
+    }
+}
+
 priv fn parameter_text(mut h: Heap, code: Vec<Instruction>, owner: str, w: Vec<str>, index: u64, mut out: Output) -> str {
     let optional = index >= required_parameters(w)
     let kind = if optional { "optional" } else { "required" }
@@ -288,7 +297,7 @@ priv fn parameter_text(mut h: Heap, code: Vec<Instruction>, owner: str, w: Vec<s
         let internal = w[0] == "internal_method" || w[0] == "internal_function"
         let expression = if internal && fallback.starts_with("i") { native_expression("${w[1]}:$index") } else { "" }
         if !expression.is_empty() { text.push(expression) }
-        else if internal && fallback == "<default>" { text.push(fallback) }
+        else if fallback == "<default>" { text.push(fallback) }
         else if internal && fallback == "n" { text.push("null") }
         else if internal && fallback.starts_with("s") {
             let bytes = std.bytes.of_str(binary_text(literal(fallback)))
@@ -311,6 +320,7 @@ priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
         else { native_signature(h.tables[id].attribute_scope) }
     } else { parameter_header(h, code, target, h.cells[closure].value) }
     if w.is_empty() { out.unsupported = true; return .Null }
+    if snapshot && target < code.len() && method == "__tostring" { invoke_header(mut w) }
     let name = binary_text(detail(h, id, 0))
     let index = parameter_offset(w, name)
     let fallback = w[5+index*3]
