@@ -1112,6 +1112,13 @@ catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsStrin
                  'isInstantiable_basic', 'isInstantiable_variation', 'isInstance_basic', 'isCloneable_002']:
         compare_source('ReflectionClass '+case, *fixture_parts(reflection / ('ReflectionClass_'+case+'.phpt')))
     spl = root.parents[1] / 'ext/spl/tests'
+    compare_source('fixed slot increments detach but compound updates write back', b'''<?php
+        $a = SplFixedArray::fromArray([4]); $b = [$a];
+        var_dump(++$a[0], $a[0], $b[0][0] += 3, $a[0]);
+        try { $b[0][2] += 1; } catch (Error $e) {
+            var_dump($e->getMessage(), $e->getPrevious()->getMessage());
+        }
+        unset($b[0][0]); var_dump(isset($b[0][0]), $a->toArray());''')
     compare_source('fixed iterators share live slots but own independent positions', b'''<?php
         $a = SplFixedArray::fromArray([2, 5]); $i = $a->getIterator(); $j = $a->getIterator();
         $i->next(); $a->setSize(1); var_dump($i->key(), $i->valid(), $j->current());
@@ -1222,7 +1229,8 @@ for ($i = 0; $i < 2; ++$i) {
                  'SplFixedArray_immediate_gc', 'SplFixedArray_nested_foreach', 'SplFixedArray_offsetUnset_string',
                  'SplFixedArray_setSize_destruct', 'SplFixedArray_setSize_filled_to_smaller',
                  'SplFixedArray_setSize_reduce', 'SplFixedArray_setsize_001', 'SplFixedArray_setsize_shrink',
-                 'SplFixedArray_toArray_empty', 'fixedarray_001', 'fixedarray_004', 'fixedarray_010',
+                 'SplFixedArray_setSize_destruct_grow_during_clear', 'SplFixedArray_toArray_empty',
+                 'fixedarray_001', 'fixedarray_004', 'fixedarray_008', 'fixedarray_010', 'fixedarray_020',
                  'fixedarray_012', 'fixedarray_013', 'splfixedarray_json_encode',
                  'ArrayObject/array_014', 'iterator_count_array', 'iterator_to_array_array',
                  'spl_autoload_called_scope', 'spl_autoload_throw_with_spl_autoloader_call_as_autoloader',

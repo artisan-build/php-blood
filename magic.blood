@@ -208,6 +208,13 @@ priv fn is_set(h: Heap, path: str, mut out: Output) -> bool {
             c = h.tables[obj].entries[field].cell
             continue
         }
+        if h.cells[c].value is .Object(id) && h.tables[id].lineage[0] == "SplFixedArray" {
+            let src = iterator_storage(h, id)
+            let key = raw_key(h, parts[i], mut out)
+            let .Some(index) = fixed_index(h, src, "isset", key, mut out) else { return false }
+            c = h.tables[src].entries[index].cell
+            continue
+        }
         let key = key_of(h, parts[i], mut out)
         if h.cells[c].value is .Binary(b) && key is .Int(n) {
             return i+1 == parts.len() && n >= -b.len().to_i64() && n < b.len().to_i64()
