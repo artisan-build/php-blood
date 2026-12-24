@@ -905,6 +905,18 @@ def composition():
         diagnostics(f'{kind} contract {count}', source, 0 if valid else 255)
     print(f'{count} composition comparisons passed')
 
+    for parents, method, status in [('Wrap, Narrow', '', 0), ('Narrow, Wrap', '', 255),
+                                    ('Narrow, Wrap', 'function Apply($v);', 0)]:
+        diagnostics(f'inherited signatures {parents} {method}', f'''<?php
+            interface Wide {{ function apply($v); }}
+            interface Wrap extends Wide {{}}
+            interface Narrow {{ function APPLY(int $v); }}
+            interface Combined extends {parents} {{ {method} }} echo 'ok';'''.encode(), status)
+    diagnostics('literal array scope fails before execution',
+                b'<?php echo "before"; var_dump([1,2]::class);', 255)
+    diagnostics('variable array scope fails at runtime',
+                b'<?php $a=[1,2]; echo "before"; var_dump($a::class);', 255)
+
     compare_source('interface diamond, abstract base and clone', b'''<?php
         interface Root { const N=7; function work(int $x): int; }
         interface Left extends Root {} interface Right extends Root {}
