@@ -367,9 +367,9 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
         if frame.resume is .Autoload(load) && load.op == "is_callable" && code[frame.caller].words.len() == 5 {
             write_slot(mut h, code[frame.caller].words[4], .Binary(std.bytes.of_str(load.argument)), mut out)
         }
-        if frame.resume is .Autoload(_) && code[frame.caller].words[0] == "bound_class" {
+        if frame.resume is .Autoload(load) && (load.op == "variance" || code[frame.caller].words[0] == "bound_class") {
             out.line = frame.line
-            inheritance_failure(mut h, code[frame.caller+1].words[1], mut out)
+            inheritance_failure(mut h, code[frame.caller+1].words[1], if load.op == "variance" { load.name.clone() } else { "" }, mut out)
             return frame.caller
         }
         // Property and constant reflectors wrap a failed lookup. Class and
@@ -428,10 +428,11 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
     next
 }
 
-priv fn inheritance_failure(mut h: Heap, owner: str, mut out: Output) {
+priv fn inheritance_failure(mut h: Heap, owner: str, loading: str, mut out: Output) {
     let root = h.raised
     let .Object(id) = h.cells[root].value else { assert false; return }
-    out.fatal = "Fatal error: During inheritance of $owner with variance dependencies: Uncaught ${exception_text(h, id)}"
+    let context = if loading.is_empty() { " with variance dependencies" } else { ", while autoloading $loading" }
+    out.fatal = "Fatal error: During inheritance of $owner$context: Uncaught ${exception_text(h, id)}"
     h.raised = 0
     release(mut h, root)
 }
