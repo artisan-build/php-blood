@@ -3,6 +3,8 @@ namespace php_blood
 priv struct Notice { level: i64, text: str, line: u64 }
 @derive(Copy)
 priv struct Callback { root: u64, mask: i64 }
+@derive(Copy)
+priv struct ShutdownCall { first: u64, end: u64 }
 
 priv fn error_constant(name: str) -> i64 {
     match name {
@@ -58,27 +60,60 @@ priv fn callback_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, cell: u64, 
     let source = closure_source(h, h.cells[cell].value)
     let b = resolve_callable(h, code, source, mut out)
     let target = b.target
-    if target == code.len() || !b.magic.is_empty() || h.frames.len() >= 256 { out.unsupported = true; return pc }
+    if target == code.len() || h.frames.len() >= 256 { out.unsupported = true; return pc }
     let line = if resume is .Warning(notice) { notice.line } else { 0 }
     warn_call(mut h, code, code.len(), target, line, mut out)
-    let count = (code[target].words.len()-4)/3
-    if count > args.len() || variadic(code[target].words) { out.unsupported = true; return pc }
+    if !b.magic.is_empty() {
+        let list = allocate(mut h)
+        for arg in args {
+            let c = create(mut h, arg.clone())
+            append_dense(mut h, list, c)
+        }
+        args = [.Binary(std.bytes.of_str(b.magic)), .Array(list)]
+    }
+    let header = code[target].words
+    let count = fixed_parameters(header)
     let locals = slots()
-    for i in 0..count { locals[i] = create(mut h, args[i].clone()) }
+    let saved = out.line
+    out.line = code[target].line
+    for i in 0..count {
+        if i < args.len() {
+            let c = create(mut h, args[i].clone())
+            check_parameter(mut h, code, target, b.scope, b.called, i, c, false, 0, mut out)
+            locals[i] = c
+            continue
+        }
+        let default = header[5+3*i]
+        if default.is_empty() {
+            let required = i+1
+            while required < count && header[5+3*required].is_empty() { required += 1 }
+            let qualifier = if required == count { "exactly" } else { "at least" }
+            if out.fatal.is_empty() { out.fatal = "ArgumentCountError: Too few arguments to function ${header[1]}(), $i passed and $qualifier $required expected" }
+            break
+        }
+        if default == "#new" { continue }
+        let active: Vec<str> = []
+        let value = class_default(mut h, code, b.scope, default, mut active, mut out)
+        locals[i] = create(mut h, move value)
+    }
     // Engine callbacks have no PHP argument operands to read back later.
-    if count < args.len() {
+    if count < args.len() || variadic(header) {
         let extra = allocate(mut h)
         for i in count..args.len() {
             let argument = create(mut h, args[i].clone())
+            if variadic(header) { check_parameter(mut h, code, target, b.scope, b.called, i, argument, false, 0, mut out) }
             append_dense(mut h, extra, argument)
         }
         locals[callback_extras_slot()] = create(mut h, .Array(extra))
+        if variadic(header) { locals[count] = create(mut h, .Array(extra)) }
     }
     let frame = Frame { vars: std.mem.take(mut h.vars), caller: pc, target, scope: "", called: "",
-        resume: move resume, argc: args.len(), line: out.line, pending_base: h.pending.len() }
+        resume: move resume, argc: args.len(), line: saved, pending_base: h.pending.len() }
     h.frames.push(move frame)
     h.vars = move locals
     install_binding(mut h, b, source, code[target].words, mut out)
+    if !out.fatal.is_empty() { engine_error(mut h, code, mut out) }
+    out.line = saved
     target+1
 }
 
@@ -194,8 +229,12 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Va
         root = h.callbacks.len()
     }
     if shutdown {
-        if args.len() != 1 { out.unsupported = true; return .Null }
-        out.shutdown.push(root)
+        // Keep arguments rooted alongside the callback until shutdown, even after unset().
+        for i in 1..args.len() {
+            let c = create(mut h, args[i].clone())
+            h.callbacks.push(c)
+        }
+        out.shutdown.push(ShutdownCall { first: root-1, end: h.callbacks.len() })
         return .Null
     }
     let item = Callback { root, mask: level }
