@@ -740,7 +740,7 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
     } else if array_callback(peek(p)) {
         map_expression(mut p, line, dst)?
     } else if p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" && p.tokens[p.cursor+2].text == "..." &&
-        ((peek(p) != "var_dump" && peek(p) != "array_multisort" && peek(p) != "parse_str" && peek(p) != "getopt" && !variadic_window(peek(p))) || (p.cursor+3 < p.tokens.len() && p.tokens[p.cursor+3].text == ")")) {
+        ((peek(p) != "var_dump" && peek(p) != "array_multisort" && peek(p) != "parse_str" && peek(p) != "getopt" && peek(p) != "similar_text" && !variadic_window(peek(p))) || (p.cursor+3 < p.tokens.len() && p.tokens[p.cursor+3].text == ")")) {
         let name = identifier(mut p)?
         arguments(mut p, line, ["call", move name, dst.clone()])?
     } else if peek(p) == "var_dump" || peek(p) == "debug_zval_dump" {
@@ -1006,7 +1006,8 @@ priv fn output_argument(mut p: Parser, op: str, dst: str, position: u64, label: 
         }
     }
     let at = row(p)
-    let path = !bare_globals(p) && (peek(p).starts_with("$$") || static_access(p))
+    let assigning = p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "="
+    let path = !assigning && !bare_globals(p) && (peek(p).starts_with("$$") || static_access(p))
     let value = if path { reference_path(mut p, at)? } else { expression(mut p)? }
     if path && (peek(p) == "->" || peek(p) == "(" || peek(p) == "::") {
         value = members(mut p, move value)?
@@ -1025,7 +1026,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
     let count: u64 = 0
     let unpacked = false
     let named = named_lookup(p, mut count, mut unpacked)
-    if (op == "clone" || op == "parse_str" || op == "getopt") && unpacked {
+    if (op == "clone" || op == "parse_str" || op == "getopt" || op == "similar_text") && unpacked {
         p.cursor -= 1
         let callback = temporary(mut p)
         emit(mut p, line, ["set", callback.clone(), "s${std.enc.hex_str(op)}"])
@@ -1088,7 +1089,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             continue
         }
         let output = ((array_edit(op) && op != "array_multisort" || op == "settype") && index == base) || (replacement_call(op) && index == base+3) ||
-            (op == "headers_sent" && index < base+2) || (op == "parse_str" && index == base+1) || ((op == "getopt" || preg_builtin(op)) && index == base+2) || (preg_replace_op(op) && index == base+4)
+            (op == "headers_sent" && index < base+2) || (op == "parse_str" && index == base+1) || ((op == "getopt" || op == "similar_text" || preg_builtin(op)) && index == base+2) || (preg_replace_op(op) && index == base+4)
         let spread = (variadic_window(op) || op == "array_multisort" || (array_edit(op) && index > base)) && accept(mut p, "...")
         let reference = op == "array_multisort" && !bare_globals(p) && (peek(p).starts_with("$$") || static_access(p))
         let arg = if output {

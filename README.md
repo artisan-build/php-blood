@@ -59,12 +59,12 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,479 selected programs in three groups, including all 21 `traits/constant_*` programs.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,480 selected programs in three groups, including all 21 `traits/constant_*` programs.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,967 Zend programs against literal `--EXPECT--` bytes.
-  They also check 418 standard extension tests (193 array, 147 string, thirteen HTTP, six path, four file, five stream, four object, 23 general functions, five math, three versioning, twelve serialization and three URL tests), 107 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Literal tests](source_tests.py) compare 1,968 Zend programs against literal `--EXPECT--` bytes.
+  They also check 419 standard extension tests (193 array, 148 string, thirteen HTTP, six path, four file, five stream, four object, 23 general functions, five math, three versioning, twelve serialization and three URL tests), 107 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 298 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 2,214 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
@@ -774,6 +774,8 @@ The first argument also depends on how the caller produced it. `array_walk([1, 2
 [`strip_tags()`](markup.blood) accepts tag names as an array or a string of tags. Allowing `b` keeps `<B title='a<b>c'>` as `<B title='abc'>`. PHP drops the angle brackets inside the quotes but preserves the attribute. Never use this as an HTML sanitizer. `nl2br()` inserts one break before either CRLF or LFCR and keeps both original bytes.
 
 `levenshtein()` works on bytes and accepts negative edit costs. Even identical inputs can have a negative distance: `levenshtein('a', 'a', -1, 1, -1)` returns `-2`. Kin limits the product of the input lengths to one million and stores only one row of costs.
+
+`similar_text('bafoobar', 'barfoo')` scores 5, while swapping the arguments scores 3. Both `foo` and `bar` tie for longest match. PHP picks the first one in the first argument, then looks for more matches on either side. Kin limits the combined search to one million byte pairs and writes the percentage through the optional third argument.
 
 `strtok()` keeps a snapshot across calls. After `strtok('a:', ':')`, two more calls with `':'` quietly return false. Start with `'a::'` instead and the second follow-up warns that tokenization never started. Skipping the extra separator cleared PHP’s saved input. `soundex()` skips punctuation without resetting the previous sound: `b-b` gives `B000`, while `bhb` gives `B100`.
 
