@@ -928,6 +928,9 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     let .Some(dst) = destination(mut h, code[caller].words[2], .Assign, mut out) else { assert !out.fatal.is_empty(); return caller }
     bind(mut h, dst, result)
     release(mut h, result)
+    if op == "invoke" && code[caller].words[3].starts_with("@") && code[caller].words[3] != code[caller].words[2] {
+        bind(mut h, .Var(variable(code[caller].words[3])), 0)
+    }
     if op == "isset" && code[caller].target != 0 && (code[frame.target].words[0] == "hook" || derives(code, frame.called, "SplFixedArray")) { return code[caller].target }
     caller+1
 }
@@ -1539,6 +1542,11 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         else if op == "fetch" || op == "isset" || ((op == "copy" || op == "unset") && ins.words[1].contains("/.")) {
             next = property_op(mut h, code, pc, mut out)
+            // Leave fetch adjacent to its consumer so a reference argument
+            // can still take the live property rather than the copied value.
+            if op == "fetch" && next == pc+1 && ins.words.len() == 4 && ins.words[1].starts_with("@") && !ins.words[1].contains("/") {
+                bind(mut h, .Var(variable(ins.words[1])), 0)
+            }
         } else if op == "copy" && variable(ins.words[1]) < h.vars.len() && !h.cells[h.vars[variable(ins.words[1])]].sources.is_empty() && !ins.words[2].contains("/") {
             let cell = h.vars[variable(ins.words[1])]
             let src = variable(ins.words[2])
