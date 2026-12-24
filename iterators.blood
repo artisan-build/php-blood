@@ -157,10 +157,13 @@ priv fn collection_methods(name: str) -> Vec<str> {
 
 priv fn collection_signature(code: Vec<Instruction>, target: u64, owner: str, contract: str, method: str, mut out: Output) {
     let header = code[target].words
+    let fixed = contract == "SplFixedArray"
     let hint = match method {
         "next" | "rewind" | "attach" | "detach" | "notify" | "update" => "void",
         "offsetSet" | "offsetUnset" => "void",
-        "valid" | "offsetExists" => "bool", "count" => "int", "getIterator" => "Traversable", _ => "mixed",
+        "valid" | "offsetExists" => "bool", "count" | "getSize" => "int", "toArray" => "array",
+        "getIterator" => if fixed { "Iterator" } else { "Traversable" },
+        "jsonSerialize" => if fixed { "array" } else { "mixed" }, _ => "mixed",
     }
     if header[0] == "static_method" { out.fatal = "Fatal error: Cannot make non static method $contract::$method() static in class $owner"; return }
     if header[2] != "public" { out.fatal = "Fatal error: Access level to ${header[1]}() must be public (as in class $contract)"; return }
@@ -173,6 +176,7 @@ priv fn collection_signature(code: Vec<Instruction>, target: u64, owner: str, co
     if method.starts_with("offset") { required.push("$$offset"); required.push(""); required.push("mixed") }
     if method == "offsetSet" { required.push("$$value"); required.push(""); required.push("mixed") }
     let spec = signature(required)
+    if fixed && (method == "getIterator" || method == "jsonSerialize") { required[3] = hint.clone() }
     if !compatible(code, header, required, false) {
         out.fatal = "Fatal error: Declaration of ${signature(header)} must be compatible with $spec: $hint"
         return
