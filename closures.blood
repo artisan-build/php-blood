@@ -256,7 +256,7 @@ priv fn function_extension(key: str) -> str {
         "method_exists" | "property_exists" | "get_class_methods" | "get_class_vars" | "get_object_vars" |
         "get_mangled_object_vars" | "get_class" | "get_parent_class" | "get_called_class" | "class_alias" |
         "define" | "defined" | "error_reporting" | "trigger_error" | "set_error_handler" | "set_exception_handler" |
-        "exit" | "die" | "restore_error_handler" | "restore_exception_handler" => "Core",
+        "exit" | "die" | "clone" | "restore_error_handler" | "restore_exception_handler" => "Core",
         "forward_static_call" | "chr" | "ord" | "bin2hex" | "str_increment" | "str_decrement" | "is_callable" |
         "strtolower" | "strtoupper" | "count" | "sizeof" | "call_user_func" | "call_user_func_array" | "forward_static_call_array" |
         "var_dump" | "print_r" | "gettype" | "settype" | "pow" | "constant" | "compact" | "extract" | "range" | "array_column" |
@@ -370,7 +370,7 @@ priv fn resolve_callable(h: Heap, code: Vec<Instruction>, input: Value, mut out:
         let b = binding(callback_at(h, code, name))
         if b.target == code.len() {
             let lower = std.text.ascii_lower_str(name)
-            if scope_builtin(lower) || lower == "debug_backtrace" || lower == "debug_print_backtrace" { b.builtin = lower.clone(); return b }
+            if scope_builtin(lower) || lower == "clone" || lower == "debug_backtrace" || lower == "debug_print_backtrace" { b.builtin = lower.clone(); return b }
             if window_builtin(lower) || array_reader(lower) || array_mutator(lower) || array_lookup(lower) || type_predicate(lower) || lower == "strlen" || lower == "strtoupper" || lower == "strtolower" || counting(lower) || lower == "call_user_func" || lower == "chr" || lower == "ord" || lower == "bin2hex" || lower == "var_dump" || lower == "str_increment" || lower == "str_decrement" { b.builtin = lower.clone() }
             else if lower == "exit" || lower == "die" { b.builtin = "exit" }
             else { out.fatal = "Error: Call to undefined function $name()" }
@@ -800,6 +800,7 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         return pc+1
     }
     if b.builtin == "exit" { return exit_request(mut h, code, pc, offset, mut out) }
+    if b.builtin == "clone" { return clone_callback(mut h, code, pc, offset, mut out) }
     if array_callback(w[1]) && !b.builtin.is_empty() {
         let result = map_builtin(mut h, code, pc, b.builtin, mut out)
         write_slot(mut h, w[2], move result, mut out)
