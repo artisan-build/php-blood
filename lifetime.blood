@@ -84,7 +84,10 @@ priv fn enter_destructor(mut h: Heap, code: Vec<Instruction>, caller: u64, base:
     }
     let prior = h.raised
     h.raised = 0
-    warn_call(mut h, code, code.len(), target, if shutdown { 0 } else { out.line }, mut out)
+    // A final statement can release a temporary with the same return PC as
+    // shutdown. Only shutdown lacks a source line.
+    let line = if shutdown { 0 } else { out.line }
+    warn_call(mut h, code, code.len(), target, line, mut out)
     if h.raised != 0 || !out.fatal.is_empty() {
         if prior != 0 {
             if h.raised != 0 && h.cells[h.raised].value is .Object(error) { chain_previous(mut h, error, h.cells[prior].value.clone()) }
@@ -94,7 +97,7 @@ priv fn enter_destructor(mut h: Heap, code: Vec<Instruction>, caller: u64, base:
         return caller
     }
     let frame = Frame { vars: std.mem.take(mut h.vars), caller, target, scope: move scope, called: move called,
-        resume: .Destructor(prior), argc: 0, line: out.line, pending_base: h.pending.len() }
+        resume: .Destructor(prior), argc: 0, line, pending_base: h.pending.len() }
     h.frames.push(move frame)
     h.vars = slots()
     h.vars[receiver_slot()] = root

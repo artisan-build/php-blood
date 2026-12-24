@@ -325,6 +325,12 @@ if __name__ == '__main__':
     diagnostics('open buffers survive through shutdown', b'''<?php
         register_shutdown_function(function(){echo ob_get_level();});
         echo 'outer'; ob_start(); echo 'middle'; ob_start(); exit('inner');''')
+    diagnostics('destructor distinguishes caller cleanup, last statement and shutdown', b'''<?php
+        class A { function __destruct() { debug_print_backtrace(); } }
+        function f() { $local = new A; }
+        f();
+        $keep = new A;
+        new A;''')
     diagnostics('shutdown snapshots arrays and retains live objects', b'''<?php
         $a=[1];$o=new stdClass;$o->x=2;
         register_shutdown_function(function($a,$o){var_dump($a,$o->x);},$a,$o);
