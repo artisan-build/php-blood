@@ -262,7 +262,7 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
     if op == "random_bytes" || op == "random_int" || math_builtin(op) {
         let value = if math_builtin(op) { math_call(mut h, op, inputs, mut out) } else { random_call(mut h, op, inputs, mut out) }
         if out.fatal.is_empty() { write_slot(mut h, dst, move value, mut out) }
-        else { window_error(mut h, code, op, inputs, mut out) }
+        else { callback_error(mut h, code, pc, op, inputs, mut out) }
         return pc+1
     }
     let call = WindowCall { op: op.clone(), dst: dst.clone(), inputs: move inputs, pending: 0, trace: [], join: empty_join(), replace: empty_replacement() }
@@ -397,7 +397,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         return pc
     }
     let assertion = out.fatal.starts_with("AssertionError:")
-    window_error(mut h, code, call.op, call.trace, mut out)
+    callback_error(mut h, code, pc, call.op, call.trace, mut out)
     // PHP's exception message stops at NUL, but its trace holds every byte.
     if assertion && call.inputs.len() == 2 && call.inputs[1] is .Binary(bytes) && h.cells[h.raised].value is .Object(error) {
         let end = for i in 0..bytes.len() { if bytes[i] == 0 { break i } } else { bytes.len() }

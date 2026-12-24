@@ -20,6 +20,17 @@ def environments():
 
 
 if __name__ == '__main__':
+    compare_source('a namespace fallback adds a weak callback frame to a strict call', br'''<?php
+        declare(strict_types=1); namespace N;
+        function f(string $arg){debug_print_backtrace();}
+        call_user_func('N\f',false);
+        try{\call_user_func('N\f',false);}catch(\TypeError $e){echo $e->getMessage();}
+        try{call_user_func('strlen',[]);}catch(\TypeError $e){echo $e->getTraceAsString();}''')
+    compare_source('a borrowed receiver changes the reason closure creation failed', b'''<?php
+        class C {private function f(){}}
+        class D extends C {function test(){try{Closure::fromCallable('C::f');}
+            catch(TypeError $e){echo $e->getMessage(),$e->getTraceAsString();}}}
+        (new D)->test();try{Closure::fromCallable('C::f');}catch(TypeError $e){echo $e->getMessage();}''')
     compare_source('native date closures retain their original receiver after call', b'''<?php
         $a=new DateTimeImmutable('@12'); $b=new DateTimeImmutable('@34');
         $f=$a->format(...); unset($a);
