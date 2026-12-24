@@ -13,6 +13,8 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 PHPT_EXPECT = '''
 attributes/001_placement attributes/003_ast_nodes attributes/009_doctrine_annotations_example
 attributes/028_grouped attributes/gh8421
+attributes/override/001 attributes/override/018 attributes/override/gh12189
+attributes/override/gh12189_5 attributes/override/properties_01
 magic_methods/constructor_args magic_methods/magic_methods_inheritance_rules magic_methods/bug34893
 inheritance/bug38772 inheritance/bug43200_2 inheritance/bug62609 inheritance/bug71414
 get_resource_id constants/halt_compiler/halt02
