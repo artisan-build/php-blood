@@ -7,6 +7,9 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    for gap in [b' ', b'\n']:
+        diagnostics(f'constant expression trace with separator {gap!r}',
+                    b'<?php class A {const X=self::MISSING;}' + gap + b'echo A::X;', 255)
     bodies = ['echo 1;', 'return 2;', 'throw new RuntimeException("x");', 'echo 1/0;', 'throw 4;']
     handlers = ['Exception', 'ArithmeticError', 'LogicException|Error', 'Throwable']
     endings = ['echo 3;', 'return 4;', 'throw new LogicException("z");']
