@@ -592,8 +592,8 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 need
         if frame.resume is .Json { dst: _, inputs: _, state } && !json_throws(state.flags) {
             h.json_error = state.error
         }
-        if frame.resume is .Warning(_) {
-            out.handling = false
+        if frame.resume is .Warning(context) {
+            finish_warning(mut h, context, mut out)
             // A throwing handler interrupts the operation before its next warning.
             out.notices = []
             out.byte_write = .None
@@ -624,7 +624,7 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 need
         out.line = frame.line
         // PHP finishes binding declarations after a compiler warning handler
         // throws, but never executes the file's statements.
-        if frame.resume is .Warning(origin) && origin.linking { return frame.caller }
+        if frame.resume is .Warning(context) && context.origin.linking { return frame.caller }
         if frame.resume is .Warning(_) && frame.caller > 0 && frame.caller < code.len() {
             let prior = code[frame.caller-1].words[0]
             if prior == "check_update" { return frame.caller-1 }

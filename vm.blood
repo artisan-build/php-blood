@@ -849,7 +849,7 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
             release(mut h, result)
             return caller+1
         }
-        if capture != Value.Bool(true) && !out.handling && !out.notices.is_empty() {
+        if capture != Value.Bool(true) && !out.notices.is_empty() {
             out.pending_debug = debug_text.into_vec()
             if !dst.is_empty() { write_slot(mut h, dst, .Bool(true), mut out) }
             release(mut h, result)
@@ -931,10 +931,10 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         release(mut h, result)
         return next
     }
-    if frame.resume is .Warning(origin) {
-        let notice = origin.notice
-        out.file = origin.file.clone()
-        out.handling = false
+    if frame.resume is .Warning(context) {
+        let notice = context.origin.notice
+        out.file = context.origin.file.clone()
+        finish_warning(mut h, context, mut out)
         if h.cells[result].value == Value.Bool(false) { fallback(mut out, notice) }
         release(mut h, result)
         if out.notices.is_empty() { finish_debug(mut out) }
@@ -1486,7 +1486,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             }
             continue
         }
-        if !out.handling && !out.notices.is_empty() {
+        if !out.notices.is_empty() {
             pc = dispatch_notice(mut h, code, pc, mut out)
             continue
         }

@@ -7,6 +7,14 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    compare_source('a replacement survives the throwing handler that installed it', b'''<?php
+        function inner(){var_dump(get_error_handler());}
+        set_error_handler(function(){
+            var_dump(set_error_handler('inner'));
+            trigger_error('nested');throw new Exception;
+        });
+        try {trigger_error('outer');} catch(Exception $e) {var_dump(get_error_handler());}
+        restore_error_handler();var_dump(get_error_handler());''')
     compare_source('compiled variable updates finish while a missing symbol lookup stops', b'''<?php
         set_error_handler(function(){throw new Exception('warning');});
         try {$x+=3;} catch(Exception $e) {var_dump($x);}

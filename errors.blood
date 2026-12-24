@@ -2,6 +2,9 @@ namespace php_blood
 
 priv struct Notice { level: i64, text: Vec<u8>, line: u64 }
 priv struct PendingNotice { notice: Notice, file: str, builtin: str, inputs: Vec<Value>, before_call: bool, linking: bool }
+priv struct WarningContext {
+    origin: PendingNotice, handler: Callback, remaining: Vec<PendingNotice>, debug: Vec<u8>, write: Option<ByteWrite>
+}
 
 // Only converted scalar arguments can outlive the instruction without heap roots.
 priv fn notice_origin(mut out: Output, first: u64, op: str, inputs: Vec<Value>) {
@@ -68,7 +71,7 @@ priv fn fallback(mut out: Output, notice: Notice) {
 }
 
 priv fn report(mut out: Output, move notice: Notice) {
-    if !out.handling && !out.handlers.is_empty() {
+    if !out.handlers.is_empty() {
         let handler = out.handlers[out.handlers.len()-1]
         if handler.root != 0 && (handler.mask & notice.level) != 0 {
             out.notices.push(PendingNotice { notice: move notice, file: out.file.clone(), builtin: "", inputs: [], before_call: false, linking: false })
@@ -90,7 +93,7 @@ priv fn callback_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, cell: u64, 
     let b = resolve_callable(h, code, source, mut out)
     let target = b.target
     if target == code.len() || h.frames.len() >= 256 { out.unsupported = true; return pc }
-    let line = if resume is .Warning(pending) { pending.notice.line } else { 0 }
+    let line = if resume is .Warning(pending) { pending.origin.notice.line } else { 0 }
     warn_call(mut h, code, code.len(), target, line, mut out)
     if b.magic is .Some(name) {
         let list = allocate(mut h)
@@ -150,13 +153,35 @@ priv fn dispatch_notice(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     let pending = out.notices[0].clone()
     for i in 1..out.notices.len() { out.notices[i-1] = out.notices[i].clone() }
     let _ = out.notices.pop() catch { std.NotFound => { assert false; return pc } }
-    let root = out.handlers[out.handlers.len()-1].root
-    out.handling = true
+    // Hide the executing handler, not the entire stack. Its replacement can
+    // receive new warnings without consuming the interrupted operation's queue.
+    let last = out.handlers.len()-1
+    let handler = out.handlers[last]
+    out.handlers[last].root = 0
     let notice = pending.notice
     let file = if notice.line == 0 { "Unknown" } else { pending.file.clone() }
     let args: Vec<Value> = [.Int(notice.level), .Binary(notice.text.clone()), .Binary(std.bytes.of_str(file)), .Int(notice.line.to_i64())]
-    let cell = h.callbacks[root-1]
-    callback_frame(mut h, code, pc, cell, .Warning(move pending), move args, mut out)
+    let cell = h.callbacks[handler.root-1]
+    let context = WarningContext { origin: move pending, handler, remaining: std.mem.take(mut out.notices),
+        debug: std.mem.take(mut out.pending_debug), write: out.byte_write.clone() }
+    out.byte_write = .None
+    callback_frame(mut h, code, pc, cell, .Warning(move context), move args, mut out)
+}
+
+priv fn finish_warning(mut h: Heap, context: WarningContext, mut out: Output) {
+    out.notices = context.remaining.clone()
+    out.pending_debug = context.debug.clone()
+    out.byte_write = context.write.clone()
+    if out.handlers.is_empty() { out.handlers.push(context.handler) }
+    else if out.handlers[out.handlers.len()-1].root == 0 {
+        let last = out.handlers.len()-1
+        out.handlers[last].root = context.handler.root
+    } else {
+        let index = context.handler.root-1
+        let cell = h.callbacks[index]
+        h.callbacks[index] = 0
+        release(mut h, cell)
+    }
 }
 
 priv fn callback_stack(mut h: Heap, mut stack: Vec<Callback>, op: str, move item: Callback) -> Value {
@@ -314,6 +339,6 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Va
     }
     let item = Callback { root, mask: level }
     if op.contains("exception") { return callback_stack(mut h, mut out.exceptions, op, move item) }
-    if out.handling && op == "get_error_handler" { return .Null }
+    if root == 0 && op == "set_error_handler" && !out.handlers.is_empty() { item.mask = out.handlers[out.handlers.len()-1].mask }
     callback_stack(mut h, mut out.handlers, op, move item)
 }

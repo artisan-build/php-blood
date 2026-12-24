@@ -41,9 +41,14 @@ priv fn exit_request(mut h: Heap, code: Vec<Instruction>, pc: u64, offset: u64, 
 // Both exit and a fatal bailout bypass active catch and finally blocks.
 priv fn abandon_stack(mut h: Heap, code: Vec<Instruction>, fatal: bool, mut out: Output) {
     h.regions = []
-    out.handling = false
     while !h.frames.is_empty() {
         let frame = h.frames.pop() catch { std.NotFound => { assert false; return } }
+        if frame.resume is .Warning(context) {
+            finish_warning(mut h, context, mut out)
+            out.notices = []
+            out.pending_debug = []
+            out.byte_write = .None
+        }
         if frame.resume is .Header { finish_headers(mut h, mut out) }
         if frame.resume is .Shutdown { out.shutdown_index = out.shutdown.len() }
         if frame.resume is .Fiber(root) {
