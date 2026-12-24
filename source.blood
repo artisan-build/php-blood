@@ -1028,15 +1028,55 @@ priv fn include_unit(mut p: Parser, units: Vec<SourceUnit>, move directive: str)
     compile_unit(mut p, unit, line, move file, move directive)?
 }
 
-// A literal can be parsed ahead of time, but its effects and declarations
-// belong to the eval site. Never interpret a computed string as source.
+priv fn eval_strings(mut p: Parser, mut line: u64) -> Vec<u8> fails { std.Malformed } {
+    let bytes: Vec<u8> = []
+    let groups: Vec<bool> = []
+    let concat = false
+    loop {
+        while accept(mut p, "(") { groups.push(concat); concat = false }
+        line = row(p)
+        let token = take_token(mut p)?
+        if !token.starts_with("'") && !token.starts_with("\"") { fail std.Malformed { at: line } }
+        let part = quoted_bytes(mut p.code, token, line)?
+        for byte in part { bytes.push(byte) }
+        while peek(p) == ")" && !groups.is_empty() {
+            if concat { line = row(p) }
+            concat = groups[groups.len()-1]
+            groups.truncate(groups.len()-1)
+            p.cursor += 1
+        }
+        if !accept(mut p, ".") { break }
+        concat = true
+    }
+    if !groups.is_empty() { fail std.Malformed { at: row(p) } }
+    // Zend assigns a folded concatenation the line of its lookahead token.
+    if concat { line = row(p) }
+    move bytes
+}
+
+// The preceding assignment supplies a candidate, not a guarantee. A tick
+// callback or a write through a reference can change it before eval runs.
+priv fn eval_variable(mut p: Parser, line: u64) -> Vec<u8> fails { std.Malformed } {
+    let end = p.cursor
+    while end > 0 && p.tokens[end-1].text != ";" { end -= 1 }
+    if end < 4 || p.tokens[end-4].text != peek(p) || p.tokens[end-3].text != "=" {
+        fail std.Malformed { at: line }
+    }
+    let token = p.tokens[end-2].text
+    if !token.starts_with("'") && !token.starts_with("\"") { fail std.Malformed { at: line } }
+    let errors: Vec<Instruction> = []
+    let bytes = quoted_bytes(mut errors, token, p.tokens[end-2].line)?
+    if !errors.is_empty() { fail std.Malformed { at: line } }
+    let slot = name_of(mut p)?
+    emit(mut p, line, ["guard_eval", move slot, "s${std.enc.hex_str(bytes)}"])
+    move bytes
+}
+
 priv fn eval_literal(mut p: Parser) -> str fails { std.Malformed } {
     p.cursor += 1
     expect(mut p, "(")?
     let line = row(p)
-    let token = take_token(mut p)?
-    if !token.starts_with("'") && !token.starts_with("\"") { fail std.Malformed { at: line } }
-    let bytes = quoted_bytes(mut p.code, token, line)?
+    let bytes = if is_variable(p) { eval_variable(mut p, line)? } else { eval_strings(mut p, mut line)? }
     let text = std.text.from_utf8_slice(bytes)?
     expect(mut p, ")")?
     if text.is_empty() {

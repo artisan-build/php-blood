@@ -79,6 +79,15 @@ def transfers():
         });
         eval('trigger_error("note", E_USER_WARNING);');
         var_dump(error_get_last());ini_parse_quantity("2MB");''')
+    compare_source('folded eval uses the closing line of its concatenation', b'''<?php
+        var_dump(eval(
+            'return __FILE__;'
+        ),eval(
+            'return __FILE__;' . ''
+        ),eval(('return ' . 'debug_backtrace(2);'
+        )
+        ));
+        $code='return __FILE__;';var_dump(eval($code));''')
     compare_source('empty eval differs from whitespace and leaves no included file', b'''<?php
         var_dump(eval(''),eval(' '),eval('return 42;'),get_included_files());
         eval('function f(){return debug_backtrace();} var_dump(f());');''')
