@@ -167,6 +167,12 @@ def parse_fixture(data, path=None):
                 elif name == b'opcache.optimization_level' and value == b'0':
                     # Pass the explicit disable to PHP. Kin has no OPcache.
                     options[name] = 0
+                elif name == b'disable_functions':
+                    if len(value) > 512 or not re.fullmatch(rb'[a-z_][a-z0-9_]*(?:,[a-z_][a-z0-9_]*)*', value):
+                        return None
+                    if not set(value.split(b',')) <= fixture_functions():
+                        return None
+                    options[name] = value.decode('ascii')
                 elif name == b'register_argc_argv' and value in (b'On', b'1', b'0'):
                     options[name] = int(value != b'0')
                 elif name == b'variables_order' and re.fullmatch(rb'(?i)[egpcs]{1,5}|"[egpcs]{1,5}"', value):
@@ -203,6 +209,9 @@ def parse_fixture(data, path=None):
                     options[name] = 'off' if value.lower() == b'off' else int(value != b'0')
                 elif fixture_defaults().get(name) != value:
                     return None
+    # A function guard queried the default CLI inventory, before INI overrides.
+    if b'disable_functions' in options and b'SKIPIF' in seen:
+        return None
     source, expected = sections[-2:]
     if not source[2] or not expected[2]:
         return None

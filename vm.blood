@@ -1314,7 +1314,7 @@ priv fn register_function(mut h: Heap, code: Vec<Instruction>, at: u64, mut out:
     let prev = callback_at(h, code, name)
     if prev < code.len() {
         out.fatal = "Fatal error: Cannot redeclare function $name() (previously declared in ${source_file(h, code, prev)}:${code[prev].line})"
-    } else if !function_extension(std.text.ascii_lower_str(name)).is_empty() {
+    } else if registered_function(h, std.text.ascii_lower_str(name)) {
         out.fatal = "Fatal error: Cannot redeclare function $name()"
     } else { h.functions.push(at); return }
     out.line = code[at].line
@@ -1657,7 +1657,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             // PHP caches the first successful resolution per call site.
             let index = if ins.target != 0 { ins.target }
                 else if callback_at(h, code, ins.words[2]) < code.len() { 2 }
-                else if callback_at(h, code, ins.words[3]) < code.len() || !function_extension(std.text.ascii_lower_str(ins.words[3])).is_empty() { 3 }
+                else if callback_at(h, code, ins.words[3]) < code.len() || registered_function(h, std.text.ascii_lower_str(ins.words[3])) { 3 }
                 else { 0 }
             if index == 0 { out.fatal = "Error: Call to undefined function ${ins.words[2]}()" }
             else {
@@ -1703,7 +1703,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if !(v is .Binary(_)) { out.unsupported = true; break }
             let name = std.text.ascii_lower_str(binary_text(v))
             let key = if name.starts_with("\\") { name[1..].clone() } else { name.clone() }
-            let present = !function_extension(key).is_empty() || callback_at(h, code, key) < code.len()
+            let present = registered_function(h, key) || callback_at(h, code, key) < code.len()
             write_slot(mut h, ins.words[1], .Bool(present), mut out)
         }
         else if op == "skip_null" {

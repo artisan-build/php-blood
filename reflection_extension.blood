@@ -19,11 +19,15 @@ priv fn function_extension(key: str) -> str {
     ""
 }
 
-priv fn registered_functions(extension: str) -> Vec<str> {
+priv fn registered_function(h: Heap, name: str) -> bool {
+    !h.disabled.contains(name) && !function_extension(name).is_empty()
+}
+
+priv fn registered_functions(h: Heap, extension: str) -> Vec<str> {
     let names: Vec<str> = []
     for group in function_groups() {
         if !extension.is_empty() && extension != group.extension { continue }
-        for name in group.names.split(" ") { if !name.is_empty() { names.push(name.clone()) } }
+        for name in group.names.split(" ") { if !name.is_empty() && !h.disabled.contains(name) { names.push(name.clone()) } }
     }
     names
 }
@@ -48,7 +52,7 @@ priv fn inventory_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         let users: Vec<str> = []
         for at in h.functions { users.push(std.text.ascii_lower_str(code[at].words[1])) }
         let result = allocate(mut h)
-        let internal = inventory_array(mut h, registered_functions(""))
+        let internal = inventory_array(mut h, registered_functions(h, ""))
         debug_item(mut h, result, "internal", move internal)
         let declared = inventory_array(mut h, users)
         debug_item(mut h, result, "user", move declared)
@@ -60,7 +64,7 @@ priv fn inventory_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     for extension in extension_names() {
         if !std.text.eq_ignore_ascii_case(name, extension) { continue }
         if op == "extension_loaded" { return .Bool(true) }
-        let names = registered_functions(extension)
+        let names = registered_functions(h, extension)
         if !names.is_empty() { return inventory_array(mut h, names) }
         break
     }
@@ -162,7 +166,7 @@ priv fn extension_metadata(mut h: Heap, end: u64, id: u64, method: str, mut args
         },
         "getfunctions" => {
             let result = allocate(mut h)
-            for key in registered_functions(name) {
+            for key in registered_functions(h, name) {
                 let item = reflector(mut h, "ReflectionFunction", .Binary(std.bytes.of_str(key)), "")
                 if item is .Object(obj) { h.tables[obj].reflected_scope = end }
                 debug_item(mut h, result, key, move item)

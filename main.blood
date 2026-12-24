@@ -792,6 +792,28 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             h.internal_encoding = ini_setting(args[offset+1])
             offset += 2
         }
+        if args.len() > offset && args[offset] == "--disable-functions" {
+            if offset+1 >= args.len() || args[offset+1].len() > 512 { return 2 }
+            let list = args[offset+1]
+            let start: u64 = 0
+            for end in 0..list.len()+1 {
+                if end < list.len() && list.byte(end) != ',' && list.byte(end) != ' ' {
+                    if !std.text.is_ascii_alnum(list.byte(end)) && list.byte(end) != '_' { return 2 }
+                    continue
+                }
+                let name = list[start..end].clone()
+                if name == "exit" || name == "die" {
+                    // The startup diagnostic prints the remaining list, not just the token.
+                    if (reporting & 2) != 0 {
+                        display_error(mut result, "Warning: ", std.bytes.of_str("Cannot disable function ${list[start..]}()"), 0)
+                    }
+                } else if !function_extension(name).is_empty() { h.disabled.push(move name) }
+                start = end+1
+            }
+            h.disable_functions = list.clone()
+            result.direct_prefix = std.mem.take(mut result.data)
+            offset += 2
+        }
         while args.len() > offset && args[offset] == "--env" {
             if offset+2 >= args.len() || args[offset+1].is_empty() || args[offset+1].contains("=") { return 2 }
             let key = std.bytes.of_str(args[offset+1])
@@ -839,7 +861,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 h.script_args.push(args[i].clone())
             }
         }
-        let code = compile_in(text, move directory, h.filename, units, short_tags) catch {
+        let code = compile_in(text, move directory, h.filename, units, short_tags, h.disabled) catch {
             std.Malformed { at } => {
                 std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line $at\n")?
                 return 2

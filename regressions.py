@@ -90,6 +90,26 @@ echo count($opts['a']), ':', $opts['name'], ':', $i;
     windows = braced.replace(b'PHP_INT_SIZE === 4', b'substr(PHP_OS, 0, 3) == "WIN"')
     preload = braced.replace(b'PHP_INT_SIZE === 4', b'getenv("SKIP_PRELOAD")')
     function = braced.replace(b'PHP_INT_SIZE === 4', b'!function_exists("STRLEN")')
+    disabled = b'--INI--\ndisable_functions=strlen\n'
+    startup = title + b'''--INI--
+disable_functions=exit,strlen,die
+--FILE--
+<?php
+$i=0;
+try { strlen($i++); } catch (Error $e) { echo $e->getMessage(), ":", $i; }
+var_dump(headers_sent());
+--EXPECT--
+Warning: Cannot disable function exit,strlen,die() in Unknown on line 0
+
+Warning: Cannot disable function die() in Unknown on line 0
+Call to undefined function strlen():0bool(true)
+'''
+    if check_fixture(Path('startup.phpt'), parse_fixture(startup)) != 'pass':
+        raise SystemExit('Startup warnings or disabled call argument timing changed')
+    for section in [function + disabled, disabled + function, disabled.replace(b'strlen', b'unknown_kin_function'),
+                    disabled.replace(b'strlen', b'strlen;foo'), disabled.replace(b'strlen', b'strlen,' * 80 + b'exit')]:
+        if parse_fixture(title + section + body) is not None:
+            raise SystemExit('Accepted an unchecked disabled function list or a stale function guard')
     maximum = braced.replace(b'PHP_INT_SIZE === 4', b'PHP_INT_MAX !== 9223372036854775807')
     shifted = b'--SKIPIF--\n<?php if ((1 << 31) < 0) print "skip 64_bit only"; ?>\n'
     extensions = b'--EXTENSIONS--\r\nstandard\r\nspl\r\n'
