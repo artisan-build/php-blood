@@ -59,14 +59,14 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,060 selected programs in three groups, including all 58 in `Zend/tests/list`, all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump` and all 10 in `Zend/tests/line_numbers`.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,067 selected programs in three groups, including all 58 in `Zend/tests/list`, all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,790 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 1,792 Zend programs against literal `--EXPECT--` bytes.
   They also check 357 standard extension tests (193 array, 114 string, six path, four object, nineteen general functions, five math, three versioning, twelve serialization and one URL test), 68 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* Another 246 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
+* Another 248 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 2,024 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 2,027 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 128 standard extension tests, 35 SPL tests and five core output tests. Seven additional SPL programs and ten standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
@@ -82,7 +82,9 @@ Inside a helper, `debug_backtrace()` shows the include without arguments. Call i
 
 Run `python3 formatted_tests.py --survey attributes/override` to see a directory breakdown. Surveys return a nonzero status for exclusions or disagreements. The [oracle matcher](tests/phpt_match.php) uses PHP's PCRE for whole patterns and embedded `%r…%r` groups. `%a` requires at least one byte across lines; `%A` can match nothing.
 
-The runner also checks 130 [core language programs](https://github.com/php/php-src/tree/php-8.5.7/tests/lang) separately from the Zend count. These include 24 `foreach` cases and every argument inspection, assignment order and pass-by-reference fixture. If `f` expects a reference, [PHP rejects `f($b = $a)` but accepts `f($b =& $a)`](https://github.com/php/php-src/blob/php-8.5.7/tests/lang/passByReference_010.phpt). The first assignment still happens before the error. The second lets the function change both variables.
+The runner also checks 200 [core language programs](https://github.com/php/php-src/tree/php-8.5.7/tests/lang) separately from the Zend count. These include 57 operator cases, 24 `foreach` cases and every argument inspection, assignment order and pass-by-reference fixture. If `f` expects a reference, [PHP rejects `f($b = $a)` but accepts `f($b =& $a)`](https://github.com/php/php-src/blob/php-8.5.7/tests/lang/passByReference_010.phpt). The first assignment still happens before the error. The second lets the function change both variables.
+
+All nine [Unicode escape fixtures](https://github.com/php/php-src/tree/php-8.5.7/tests/lang/string) run as byte comparisons. PHP accepts surrogate halves individually: `"\u{D801}\u{DC00}"` produces six bytes, unlike the four bytes of `"\u{10400}"`. A complete `\u{110000}` is too large. An extra character before the closing brace makes the escape malformed before PHP checks its size.
 
 Both readers accept `CREDITS`, `DESCRIPTION` and the empty `WHITESPACE_SENSITIVE` marker. `FILE` preserves every byte. For `FILEEOF`, [PHP’s runner](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L3841) removes trailing CR and LF bytes before either executable reads the program. Spaces and tabs stay intact.
 

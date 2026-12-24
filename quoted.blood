@@ -250,6 +250,14 @@ priv fn codepoint_bytes(mut bytes: Vec<u8>, n: u64) {
     bytes.push((128 | (n & 63)).to_u8())
 }
 
+priv fn escape_lines(s: str, start: u64, end: u64) -> u64 {
+    let lines: u64 = 0
+    for j in start..end {
+        if s.byte(j) == '\n' || (s.byte(j) == '\r' && s.byte(j+1) != '\n') { lines += 1 }
+    }
+    lines
+}
+
 priv fn quoted_bytes(mut errors: Vec<Instruction>, s: str, line: u64) -> Vec<u8> fails { std.Malformed } {
     let bytes: Vec<u8> = []
     let end = s.len()-1
@@ -273,9 +281,11 @@ priv fn quoted_bytes(mut errors: Vec<Instruction>, s: str, line: u64) -> Vec<u8>
                 if n <= 1114111 { n = n*16+hex_value(s.byte(i)) }
                 i += 1
             }
-            if i == begin || i == end || s.byte(i) != '}' || n > 1114111 {
-                let detail = if n > 1114111 { ": Codepoint too large" } else { "" }
-                errors.push(Instruction { line, target: 0, words: ["parse_error", "Invalid UTF-8 codepoint escape sequence$detail"] })
+            let complete = i != begin && i < end && s.byte(i) == '}'
+            if !complete || n > 1114111 {
+                let detail = if complete { ": Codepoint too large" } else { "" }
+                at += escape_lines(s, counted, begin)
+                errors.push(Instruction { line: at, target: 0, words: ["parse_error", "Invalid UTF-8 codepoint escape sequence$detail"] })
                 return []
             }
             codepoint_bytes(mut bytes, n)
@@ -290,9 +300,7 @@ priv fn quoted_bytes(mut errors: Vec<Instruction>, s: str, line: u64) -> Vec<u8>
             let n = hex_value(c)
             while i < end && i-begin < 3 && hex_value(s.byte(i)) < 8 { n = n*8+hex_value(s.byte(i)); i += 1 }
             if n > 255 {
-                for j in counted..begin {
-                    if s.byte(j) == '\n' || (s.byte(j) == '\r' && s.byte(j+1) != '\n') { at += 1 }
-                }
+                at += escape_lines(s, counted, begin)
                 counted = begin
                 errors.push(Instruction { line: at, target: 0, words: ["lex_warning", "Warning: Octal escape sequence overflow \\${s[begin..i]} is greater than \\377"] })
             }
