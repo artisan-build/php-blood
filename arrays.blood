@@ -376,12 +376,13 @@ priv fn combine(mut h: Heap, dst: u64, a: u64, op: str, mut out: Output) {
     }
 }
 
-priv fn identical(h: Heap, left: Value, right: Value, mut seen: Vec<u64>) -> bool {
+priv fn identical(h: Heap, left: Value, right: Value, mut seen: Vec<u64>, mut out: Output) -> bool {
     if left is .Double(x) && right is .Double(y) { return std.f64.from_bits(x) == std.f64.from_bits(y) }
     if left == right { return true }
     let .Array(a) = left else { return false }
     let .Array(b) = right else { return false }
-    if seen.contains(a) { return false }
+    if seen.contains(a) { out.fatal = "Error: Nesting level too deep - recursive dependency?"; return false }
+    if live_count(h.tables[a]) != live_count(h.tables[b]) { return false }
     seen.push(a)
     let j: u64 = 0
     for entry in h.tables[a].entries {
@@ -390,7 +391,7 @@ priv fn identical(h: Heap, left: Value, right: Value, mut seen: Vec<u64>) -> boo
         if j == h.tables[b].entries.len() { return false }
         let other = h.tables[b].entries[j].cell
         if entry.key != h.tables[b].entries[j].key { return false }
-        if !identical(h, h.cells[entry.cell].value, h.cells[other].value, mut seen) { return false }
+        if !identical(h, h.cells[entry.cell].value, h.cells[other].value, mut seen, mut out) { return false }
         j += 1
     }
     while j < h.tables[b].entries.len() {

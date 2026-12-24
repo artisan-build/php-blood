@@ -29,11 +29,18 @@ priv fn string_order(a: Vec<u8>, b: Vec<u8>) -> i64 {
 
 priv fn array_order(h: Heap, a: u64, b: u64, mut seen: Vec<u64>, mut out: Output) -> i64 {
     if a == b { return 0 }
-    if seen.contains(a) { out.unsupported = true; return 1 }
+    if seen.contains(a) { out.fatal = "Error: Nesting level too deep - recursive dependency?"; return 1 }
     let x = live_count(h.tables[a])
     let y = live_count(h.tables[b])
     if x != y { return if x < y { -1 } else { 1 } }
     seen.push(a)
+    let order = compare_entries(h, a, b, mut seen, mut out)
+    let last = seen.pop() ?? std.u64.MAX
+    assert last == a
+    order
+}
+
+priv fn compare_entries(h: Heap, a: u64, b: u64, mut seen: Vec<u64>, mut out: Output) -> i64 {
     for e in h.tables[a].entries {
         if e.cell == 0 { continue }
         let i = position(h.tables[b], e.key)
@@ -45,8 +52,6 @@ priv fn array_order(h: Heap, a: u64, b: u64, mut seen: Vec<u64>, mut out: Output
         let order = loose(h, h.cells[e.cell].value, h.cells[other].value, mut seen, mut out)
         if order != 0 { return order }
     }
-    let last = seen.pop() ?? std.u64.MAX
-    assert last == a
     0
 }
 
@@ -192,7 +197,7 @@ priv fn compare_paths(h: Heap, words: Vec<str>, mut out: Output) -> Value {
 
 priv fn compare_values(h: Heap, op: str, a: Value, b: Value, mut out: Output) -> Value {
     let seen: Vec<u64> = []
-    if op == "===" || op == "!==" { return .Bool(identical(h, a, b, mut seen) == (op == "===")) }
+    if op == "===" || op == "!==" { return .Bool(identical(h, a, b, mut seen, mut out) == (op == "===")) }
     // PHP evaluates > as reversed <. Missing array keys and NaN make it
     // incorrect to assume that reversing a comparison negates its result.
     let result = if op == ">" || op == ">=" { loose(h, b, a, mut seen, mut out) }
