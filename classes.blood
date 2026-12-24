@@ -312,6 +312,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             let error = validate_markers(attrs.records, 0, 16, false)
             if !error.is_empty() { let at = row(p); emit(mut p, at, ["declaration_error", move error]) }
             let key = constant_identifier(mut p, member_line)?
+            record_doc(mut member_attrs, attrs.doc, "16", key, member_line)
             member_attributes(mut member_attrs, attrs.records, owner, "16", key)
             let value = if accept(mut p, "=") { class_initializer(mut p)? } else { "" }
             expect(mut p, ";")?
@@ -343,8 +344,12 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             if locked { emit(mut p, member_line, ["modifier_error", "Cannot use the readonly modifier on a class constant"]) }
             let hint_line = row(p)
             let hint = if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "=" { "" } else { type_hint(mut p, start, hint_line)? }
+            let doc = attrs.doc.clone()
             loop {
+                let local = doc_at(p, p.cursor)
                 let key = constant_identifier(mut p, hint_line)?
+                record_doc(mut member_attrs, if local.is_empty() { doc.clone() } else { move local }, "16", key, member_line)
+                doc = ""
                 member_attributes(mut member_attrs, attrs.records, owner, "16", key)
                 expect(mut p, "=")?
                 let expression_line = row(p)
@@ -405,6 +410,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
         let hint = if is_variable(p) { "" } else { type_hint(mut p, start, hint_line)? }
         let first = p.code[start].words.len()
         let hooked = false
+        let doc = attrs.doc.clone()
         loop {
             if !is_variable(p) && !peek(p).is_empty() && identifier_start(peek(p).byte(0)) {
                 let at = row(p)
@@ -415,7 +421,10 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             }
             if !is_variable(p) { fail std.Malformed { at: row(p) } }
             if kind == "enum" { emit(mut p, member_line, ["declaration_error", "Enum $owner cannot include properties"]) }
+            let local = doc_at(p, p.cursor)
             let field = take_token(mut p)?
+            record_doc(mut member_attrs, if local.is_empty() { doc.clone() } else { move local }, "8", field[1..].clone(), member_line)
+            doc = ""
             member_attributes(mut member_attrs, attrs.records, owner, "8", field[1..].clone())
             if check_override { emit(mut p, line, ["property_override", field.clone()]) }
             if static_method && (locked || readonly) { emit(mut p, member_line, ["declaration_error", "Static property $owner::$field cannot be readonly"]) }
@@ -466,7 +475,9 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
     }
     compose(mut p, start, mut member_attrs)
     emit(mut p, p.tokens[p.cursor-1].line, ["class_end"])
-    for attr in member_attrs { p.code.push(attr.clone()) }
+    record_doc(mut p.code, attributes.doc, "1", "", line)
+    for attr in member_attrs { if attr.words[0] == "doc" { p.code.push(attr.clone()) } }
+    for attr in member_attrs { if attr.words[0] == "attribute" { p.code.push(attr.clone()) } }
     member_attributes(mut p.code, records, owner, "1", "")
     patch_here(mut p, start)
 }

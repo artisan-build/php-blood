@@ -12,7 +12,7 @@ from source_tests import survey
 def fixture_controls():
     title = b'--TEST--\r\nmetadata\r\n'
     body = b'--FILE--\r\n<?php echo "x";\r\n--EXPECT--\r\nx\x00\r\n'
-    metadata = b'--DESCRIPTION--\ntext\n--CREDITS--\nname\n--INI--\nprecision = 14\nserialize_precision=-1\nzend.assertions=1\ndate.timezone=UTC\nallow_url_fopen=1\n'
+    metadata = b'--DESCRIPTION--\ntext\n--CREDITS--\nname\n--INI--\nprecision = 14\nserialize_precision=-1\nzend.assertions=1\ndate.timezone=UTC\nallow_url_fopen=1\nopcache.save_comments=1\n'
     if parse_fixture(title + metadata + body) != (b'EXPECT', b'<?php echo "x";\r\n', b'x\x00\r\n', None):
         raise SystemExit('PHPT metadata changed source or expectation bytes')
     eof = b'--FILEEOF--\n<?php\r\necho "x"; ?> \t\r\n\n--EXPECT--\nx \t\r\n'
@@ -55,7 +55,7 @@ def fixture_controls():
             raise SystemExit(f'Accepted unsafe or inapplicable guard: {invalid!r}')
     for section in [b'--INI--\nallow_url_fopen=0', b'--INI--\nprecision=12', b'--INI--\nserialize_precision=14', b'--INI--\nprecision=14\nauto_prepend_file=x',
                     b'--INI--\ndate.timezone=Europe/London', b'--INI--\nzend.assertions=2', b'--INI--\nzend.assertions=1\nzend.assertions=0',
-                    b'--INI--\nzend.assertions=-1;foo', b'--SKIPIF--', b'--CLEAN--', b'--CREDITS--\n--CREDITS--']:
+                    b'--INI--\nopcache.save_comments=0', b'--INI--\nzend.assertions=-1;foo', b'--SKIPIF--', b'--CLEAN--', b'--CREDITS--\n--CREDITS--']:
         if parse_fixture(title + section + b'\n' + body) is not None:
             raise SystemExit(f'Accepted unsupported PHPT section: {section!r}')
 

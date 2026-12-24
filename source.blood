@@ -3,8 +3,10 @@ namespace php_blood
 // Compile the supported PHP subset before executing any of it. Unsupported
 // syntax is a frontend error, never a request to fall back to the PHP CLI.
 priv struct Token { text: str, line: u64 }
+priv struct DocComment { before: u64, text: str }
 priv struct Instruction { words: Vec<str>, line: u64, target: u64 }
 priv struct Parser {
+    docs: Vec<DocComment>,
     unit: Option<SourceUnit>, included_bytes: u64,
     ticks: u64,
     probe_end: u64,
@@ -38,7 +40,7 @@ priv fn halt_directive(tokens: Vec<Token>) -> bool {
     n == 3 || tokens[n-4].text == ";" || tokens[n-4].text == "}" || tokens[n-4].text == "{" || tokens[n-4].text.starts_with("?>")
 }
 
-priv fn lex(source: str, mut cursor: StringEnd, nesting: u64, short_tags: bool, mut errors: Vec<Instruction>, mut prelude: Vec<Instruction>) -> Vec<Token> fails { std.Malformed } {
+priv fn lex(source: str, mut cursor: StringEnd, nesting: u64, short_tags: bool, mut errors: Vec<Instruction>, mut prelude: Vec<Instruction>, mut docs: Vec<DocComment>) -> Vec<Token> fails { std.Malformed } {
     let tokens: Vec<Token> = []
     let pairs: Vec<str> = ["=>", "->", "::", "++", "--", "<=", ">=", "==", "!=", "<>", "&&", "||", "|>", "+=", "-=", ".=", "??", "<<", ">>", "&=", "|=", "^=", "%=", "*=", "/=", "**"]
     let line = cursor.line
@@ -148,6 +150,10 @@ priv fn lex(source: str, mut cursor: StringEnd, nesting: u64, short_tags: bool, 
             }
             if i+1 >= source.len() { fail std.Malformed { at: line } }
             i += 2
+            let next = source.byte(start+3)
+            if nesting == 0 && source.byte(start+2) == '*' && (next == ' ' || next == '\t' || next == '\r' || next == '\n') {
+                docs.push(DocComment { before: tokens.len(), text: source[start..i].clone() })
+            }
             continue
         }
         if ch == '#' && i < source.len() && source.byte(i) == '[' {
@@ -987,7 +993,8 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, move directive: str) fails
     let cursor = StringEnd { pos: 0, line: 1 }
     let errors: Vec<Instruction> = []
     let prelude: Vec<Instruction> = []
-    let body = lex(unit.source, mut cursor, 0, unit.short_tags, mut errors, mut prelude)?
+    let docs: Vec<DocComment> = []
+    let body = lex(unit.source, mut cursor, 0, unit.short_tags, mut errors, mut prelude, mut docs)?
     if !errors.is_empty() || !prelude.is_empty() { fail std.Malformed { at: line } }
     for token in body {
         if std.text.eq_ignore_ascii_case(token.text, "goto") { fail std.Malformed { at: token.line } }
@@ -995,6 +1002,8 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, move directive: str) fails
     let dir = if p.directory.is_empty() { "" } else { binary_text(literal(p.directory)) }
     let file = if dir.is_empty() { unit.name.clone() } else if dir == "/" { "/${unit.name}" } else { "$dir/${unit.name}" }
     let saved = std.mem.take(mut p.tokens)
+    let saved_docs = std.mem.take(mut p.docs)
+    p.docs = move docs
     let resume = p.cursor
     let caller = std.mem.take(mut p.filename)
     let caller_scope = p.scope.clone()
@@ -1025,6 +1034,7 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, move directive: str) fails
         if op == "constant" && p.code[i].words[6] != "case" { p.code[i].words.push(file.clone()) }
     }
     p.tokens = move saved
+    p.docs = move saved_docs
     p.cursor = resume
     p.context = caller.clone()
     p.filename = move caller
@@ -1049,14 +1059,15 @@ priv fn compile_program(source: str, move directory: str, filename: str, unit: O
     let errors: Vec<Instruction> = []
     let prelude: Vec<Instruction> = []
     let cursor = StringEnd { pos: 0, line: 1 }
-    let tokens = lex(source, mut cursor, 0, short_tags, mut errors, mut prelude)?
+    let docs: Vec<DocComment> = []
+    let tokens = lex(source, mut cursor, 0, short_tags, mut errors, mut prelude, mut docs)?
     if !errors.is_empty() { return errors }
     if unit is .Some(_) {
         for token in tokens {
             if std.text.eq_ignore_ascii_case(token.text, "goto") { fail std.Malformed { at: token.line } }
         }
     }
-    let p = Parser { unit: unit.clone(), included_bytes: 0, ticks: 0, probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
+    let p = Parser { docs: move docs, unit: unit.clone(), included_bytes: 0, ticks: 0, probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
     p.tokens = move tokens
     top_level(mut p) catch {
         std.Malformed { at } => {

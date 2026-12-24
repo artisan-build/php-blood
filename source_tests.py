@@ -108,6 +108,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+bug50174 bug55156
 abstract-static add_001 add_optional_by_ref_arg and_001 array_add_indirect
 array_append_COW array_unshift_COW assign_to_var_004 call_to_abstract_method_args
 const_eval_and constexpr/new_allowed double_array_cast empty_with_expr
@@ -1338,7 +1339,15 @@ catch (ReflectionException $e) { echo $e->getMessage(), $e->getPrevious()->getMe
 try { new ReflectionMethod('Other', 'run'); }
 catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsString(); }
 ''')
-    for case in ['construct', 'getBackingType', 'getCase', 'getCases', 'hasCase', 'isBacked',
+    compare_source('doc comments require scanner whitespace', b'''<?php
+/**\f ignored */ class A {}
+/**\v ignored */ class B {}
+/**\t kept */ class C {}
+foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass($name))->getDocComment());
+''')
+    for case in ['005', 'bug71767', 'gh20895', 'bug79062', 'ReflectionMethod_getDocComment_property_list']:
+        compare_source(case, *fixture_parts(reflection / (case+'.phpt')))
+    for case in ['construct', 'getBackingType', 'getCase', 'getCases', 'hasCase', 'isBacked', 'UnitCase_getDocComment',
                  'UnitCase_construct', 'UnitCase_getValue', 'BackedCase_getBackingValue', 'BackedCase_getBackingValue_002']:
         prefix = 'ReflectionEnum' if case.startswith(('UnitCase', 'BackedCase')) else 'ReflectionEnum_'
         compare_source(prefix+case, *fixture_parts(reflection / (prefix+case+'.phpt')))
@@ -1428,7 +1437,7 @@ catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsStrin
                  'isDefaultValueConstant', 'toString']:
         path = reflection / 'internal_parameter_default_value' / ('ReflectionParameter_'+case+'_Internal.phpt')
         compare_source(path.stem, *fixture_parts(path))
-    for case in ['ReflectionAttribute_toString', 'ReflectionClass_toString_004', 'ReflectionClass_toString_007',
+    for case in ['bug36308', 'ReflectionAttribute_toString', 'ReflectionClass_toString_004', 'ReflectionClass_toString_007',
                  'ReflectionProperty_toString_001', 'ReflectionClassConstant_toString_error']:
         path = reflection / (case+'.phpt')
         parts = read_fixture(path)
