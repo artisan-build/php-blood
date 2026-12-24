@@ -70,15 +70,40 @@ def fixture_extensions():
     return set(values.lower().splitlines()) - {b'core', b'zend opcache'}
 
 
+ARCHIVE = Path('.tools/php-8.5.7')
+EXTERNAL_SECTIONS = {
+    (ARCHIVE / 'Zend/tests/php_tag_only.phpt', b'FILE_EXTERNAL'):
+        ('php_tag_only.inc', 'fe5bcb54c56e0b9f456a060364dd28b2248f3a0e21c168d4ce9d009b73e83e3c'),
+    (ARCHIVE / 'tests/run-test/test011.phpt', b'EXPECT_EXTERNAL'):
+        ('test011.txt', 'edeaaff3f1774ad2888673770c6d64097e391bc362d7d6fb34982ddf0efd18cb'),
+    (ARCHIVE / 'tests/run-test/test012.phpt', b'EXPECTF_EXTERNAL'):
+        ('test012.txt', 'ce01197541f5b46658571a47d820841ce38bab4a2a6ae3ee9b0c59d038de9337'),
+    (ARCHIVE / 'tests/run-test/test013.phpt', b'EXPECTREGEX_EXTERNAL'):
+        ('test013.txt', '3ccc235edeee4131888c297d0fa7d606b0ccafe19e711f2ba8c2fb279b5ae221'),
+}
+
+
+def external_section(path, kind, reference):
+    # Never use fixture bytes as a filesystem path or rescan external data as PHPT.
+    entry = EXTERNAL_SECTIONS.get((path, kind))
+    if not entry or reference.strip() != entry[0].encode():
+        return None
+    target = path.with_name(entry[0])
+    if target.is_symlink() or not target.is_file():
+        return None
+    data = target.read_bytes()
+    return data if hashlib.sha256(data).hexdigest() == entry[1] else None
+
+
 def read_fixture(path):
-    return parse_fixture(path.read_bytes())
+    return parse_fixture(path.read_bytes(), path)
 
 
-def parse_fixture(data):
+def parse_fixture(data, path=None):
     # Match section headers, not output such as '-- Iteration 1 --'. Strip
     # only header terminators: both executables must see the original bytes.
     sections = list(re.finditer(rb'^--([_A-Z]+)--(\r?\n)?', data, re.M))
-    if len(sections) < 3 or sections[0][1] != b'TEST' or sections[-2][1] not in (b'FILE', b'FILEEOF'):
+    if len(sections) < 3 or sections[0][1] != b'TEST' or sections[-2][1] not in (b'FILE', b'FILEEOF', b'FILE_EXTERNAL'):
         return None
     seen = set()
     options = {}
@@ -154,7 +179,17 @@ def parse_fixture(data):
     # run-tests.php removes only trailing line breaks from FILEEOF, before execution.
     if source[1] == b'FILEEOF':
         program = program.rstrip(b'\r\n')
-    return expected[1], program, data[expected.end():], options or None
+    elif source[1] == b'FILE_EXTERNAL':
+        program = external_section(path, source[1], program)
+        if program is None:
+            return None
+    kind, output = expected[1], data[expected.end():]
+    if kind.endswith(b'_EXTERNAL'):
+        output = external_section(path, kind, output)
+        if output is None:
+            return None
+        kind = kind.removesuffix(b'_EXTERNAL')
+    return kind, program, output, options or None
 
 
 def fixture_parts(path, expectation=b'EXPECT'):
