@@ -50,9 +50,80 @@ priv fn object_offset(mut h: Heap, src: u64, op: str, key: Value, move value: Va
     0
 }
 
+// The wire format flattens the debug pairs into alternating objects and
+// metadata. The second array contains only ordinary instance properties.
+priv fn storage_payload(mut h: Heap, id: u64) -> u64 {
+    let src = iterator_storage(h, id)
+    let pairs = allocate(mut h)
+    for i in 0..h.tables[src].entries.len() {
+        let pair = storage_pair(h, src, i)
+        for j in 0..2 {
+            let item = detail(h, pair, j)
+            let copy = create(mut h, move item)
+            append_dense(mut h, pairs, copy)
+        }
+    }
+    let properties = allocate(mut h)
+    for i in 1..h.tables[id].fields.len() {
+        let cell = h.tables[id].entries[i].cell
+        if cell == 0 || h.cells[cell].value == Value.Undefined { continue }
+        let key = property_key(h.tables[id].fields[i])
+        copy_property(mut h, properties, move key, cell)
+    }
+    let data = allocate(mut h)
+    for table in [pairs, properties] {
+        let cell = create(mut h, .Array(table))
+        append_dense(mut h, data, cell)
+    }
+    data
+}
+
+priv fn restore_storage(mut h: Heap, id: u64, data: u64, mut out: Output) {
+    let parts: Vec<u64> = []
+    for i in 0..2 {
+        let index = position(h.tables[data], .Int(i.to_i64()))
+        if index < h.tables[data].entries.len() && detail(h, data, index) is .Array(part) {
+            parts.push(part)
+        } else {
+            out.fatal = "UnexpectedValueException: Incomplete or ill-typed serialization data"
+            return
+        }
+    }
+    let src = iterator_storage(h, id)
+    if live_count(h.tables[parts[0]])%2 != 0 { out.fatal = "UnexpectedValueException: Odd number of elements"; return }
+    let key = Value.Undefined
+    for i in 0..h.tables[parts[0]].entries.len() {
+        if h.tables[parts[0]].entries[i].cell == 0 { continue }
+        let value = detail(h, parts[0], i)
+        if key == Value.Undefined {
+            if !(value is .Object(_)) { out.fatal = "UnexpectedValueException: Non-object key"; return }
+            key = move value
+        } else {
+            let _ = object_offset(mut h, src, "offsetset", key, move value, mut out)
+            key = .Undefined
+        }
+    }
+    for i in 0..h.tables[parts[1]].entries.len() {
+        let entry = h.tables[parts[1]].entries[i].clone()
+        if entry.cell == 0 { continue }
+        let name = if entry.key is .Int(n) { "$n" } else { binary_text(entry.key) }
+        if name.contains("\0") { out.unsupported = true; return }
+        let .Some(place) = property_write(mut h, id, name, .Assign, mut out) else { return }
+        let value = detail(h, parts[1], i)
+        assign(mut h, lookup(h, place), move value)
+    }
+}
+
 priv fn object_storage_call(mut h: Heap, id: u64, w: Vec<str>, mut out: Output) -> Value {
     if w[0] == "construct" { return .Null }
     let method = std.text.ascii_lower_str(w[1])
+    if method == "__serialize" && w.len() == 4 { return .Array(storage_payload(mut h, id)) }
+    if method == "__unserialize" && w.len() == 5 {
+        let arg = read_value(h, w[4], mut out)
+        if arg is .Array(data) { restore_storage(mut h, id, data, mut out) }
+        else { out.fatal = "TypeError: SplObjectStorage::__unserialize(): Argument #1 ($$data) must be of type array, ${given_type(h, arg)} given" }
+        return .Null
+    }
     let src = iterator_storage(h, id)
     let size = h.tables[src].entries.len()
     // Removing an earlier entry changes the physical position but not key().

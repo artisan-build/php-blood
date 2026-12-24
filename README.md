@@ -59,11 +59,11 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,942 selected programs in three groups.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,943 selected programs in three groups.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,747 Zend programs against literal `--EXPECT--` bytes.
-  They also check 344 standard extension tests (184 array, 114 string, six path, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 52 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Literal tests](source_tests.py) compare 1,748 Zend programs against literal `--EXPECT--` bytes.
+  They also check 344 standard extension tests (184 array, 114 string, six path, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 54 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 232 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 1,963 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
@@ -124,7 +124,7 @@ Run `python3 closure_tests.py` for 36 combinations of captures, aliases, clones 
 
 [`WeakMap`](weak_map.blood) stores object keys without owning them. Each clone drops its entry when the key dies. Direct `foreach` supports reference values. Replacing an entry detaches an existing reference: after `$m[$k]=10; $r=&$m[$k]; $m[$k]=20;`, `$r` is still 10. Explicit `getIterator()` and serialization remain outside this slice.
 
-[`SplObjectStorage`](object_storage.blood) retains its keys. Iteration yields the objects, and `getInfo()` reads their associated values. `isset($s[$o])` tests membership even when the value is null. Kin covers identity lookup, cloning, seeking and bulk operations. Custom hashes, serialization and reentrant bulk mutations remain outside this slice.
+[`SplObjectStorage`](object_storage.blood) retains its keys. Iteration yields the objects, and `getInfo()` reads their associated values. `isset($s[$o])` tests membership even when the value is null. Kin covers identity lookup, cloning, seeking and bulk operations. `__serialize()` flattens the object and info pairs into one array and puts ordinary properties in a second array. `__unserialize()` keeps pairs it has already accepted if a later key is invalid. Custom hashes, the old `C` payload and reentrant bulk mutations remain outside this slice.
 
 To reproduce a tracker row, run `python3 source_tests.py` with its flag. Each file gets one verdict across `EXPECT`, `EXPECTF` and `EXPECTREGEX`. A match requires exact stdout, stderr and status in both diagnostic modes. A Blood failure includes unsupported PHP, a mismatch, a timeout or a crash. Excluded files need unsupported PHPT sections or settings. CLI disagreements include unstable PHP output and expectations PHP cannot reproduce on stdin.
 
@@ -687,11 +687,11 @@ PHP rejects writes through `?->` before execution, even inside `if (false)`. Pas
 
 [`json_decode` and `json_validate`](json_reader.blood) share a parser bounded to 1 MiB and 256 nested containers. Validation skips object construction. A key beginning with `\u0000` passes validation and works in an associative array, but decoding it as a `stdClass` property fails. Kin checks 66 [JSON extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/json/tests).
 
-[`serialize`](serialize.blood) encodes scalars, binary strings, arrays, ordinary stored properties and enum cases. Repeated objects use `r` and take a position in the stream. References use `R` and do not advance that counter. A direct call runs nested `__serialize()` hooks once per object, including when a hook returns the object itself inside its data. Without that hook, `__sleep()` can select properties. An inherited `__sleep()` resolves private names against the runtime class. Hooks through `array_map` and SPL storage are outside this slice.
+[`serialize`](serialize.blood) encodes scalars, binary strings, arrays, ordinary stored properties and enum cases. Repeated objects use `r` and take a position in the stream. References use `R` and do not advance that counter. A direct call runs nested `__serialize()` hooks once per object, including when a hook returns the object itself inside its data. Without that hook, `__sleep()` can select properties. An inherited `__sleep()` resolves private names against the runtime class. Hooks through `array_map` are outside this slice.
 
 [`unserialize`](unserialize.blood) reads scalars, binary strings, arrays, ordinary objects, enum cases and both reference forms. A reference to an overwritten key sees its replacement. Even a child of the discarded value can still be referenced later in the stream. PHP resolves enum cases even with `allowed_classes` set to `false`. The decoder checks byte offsets and `max_depth`. Both directions are bounded to 1 MiB and 256 levels. Use trusted examples only.
 
-Object restoration skips the constructor. `__unserialize()` receives an array instead of automatic property writes and takes precedence over `__wakeup()`. Nested hooks run inside out. PHP queues a hook after the last declared value, even if the closing brace is missing and `unserialize()` returns `false`. Hooks through `array_map` and SPL storage are outside this slice.
+Object restoration skips the constructor. `__unserialize()` receives an array instead of automatic property writes and takes precedence over `__wakeup()`. Nested hooks run inside out. PHP queues a hook after the last declared value, even if the closing brace is missing and `unserialize()` returns `false`. Hooks through `array_map` are outside this slice.
 
 Legacy `Serializable` classes can return raw bytes, including embedded braces and NULs. Returning `null` serializes every occurrence as `N;` with one callback. Modern `__serialize()` takes priority when writing, but a legacy `C` record still calls `unserialize(string $data)` before deferred wakeups. Kin queues these callbacks after parsing, so it cannot yet reproduce side effects during parsing or share reference numbers with nested calls.
 
