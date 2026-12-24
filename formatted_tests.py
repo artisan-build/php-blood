@@ -286,6 +286,7 @@ if __name__ == '__main__':
                          'array/array_push_error2', 'array/array_unshift_object',
                          'general_functions/head', 'general_functions/intval_variation1', 'strings/strval', 'strings/bug22224',
                          'general_functions/error_get_last', 'general_functions/error_clear_last',
+                         'general_functions/closures_002',
                          'general_functions/var_export_error2', 'general_functions/var_export_error3',
                          'serialize/sleep_mangled_name_clash', 'serialize/sleep_undefined_declared_properties',
                          'serialize/__serialize_006', 'serialize/unserialize_extra_data_002',

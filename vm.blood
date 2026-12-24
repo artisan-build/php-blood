@@ -888,6 +888,11 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     }
     if frame.resume is .Header { finish_headers(mut h, mut out); release(mut h, result); return caller }
     if frame.resume is .Shutdown || frame.resume is .Uncaught { release(mut h, result); return caller }
+    if frame.resume is .Tick(index) {
+        release(mut h, result)
+        out.line = frame.line
+        return next_tick(mut h, code, caller, index+1, mut out)
+    }
     if frame.resume is .Autoload(_) {
         let .Autoload(call) = move frame.resume else { assert false; return caller }
         release(mut h, result)
@@ -1390,6 +1395,13 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         if steps > 100000 { return false }
         let next = pc+1
         if op == "yield" || op == "relay" { next = pause_generator(mut h, code, pc, mut out) }
+        else if op == "tick" {
+            out.tick_count += 1
+            if out.tick_count >= ins.target {
+                out.tick_count = 0
+                next = next_tick(mut h, code, pc, 0, mut out)
+            }
+        }
         else if op == "conditional_class" || op == "bound_class" { next = declare_class(mut h, mut code, pc, mut out) }
         else if op == "early_class" { next = ins.target }
         else if op == "lookup_const" {

@@ -21,7 +21,7 @@ priv fn error_builtin(name: str) -> bool {
     match name {
         "ini_get" | "ini_set" | "ini_restore" | "ini_alter" | "header_register_callback" |
         "trigger_error" | "user_error" | "error_reporting" | "error_get_last" | "error_clear_last" | "register_shutdown_function" |
-        "set_exception_handler" | "restore_exception_handler" | "get_exception_handler" |
+        "register_tick_function" | "unregister_tick_function" | "set_exception_handler" | "restore_exception_handler" | "get_exception_handler" |
         "set_error_handler" | "restore_error_handler" | "get_error_handler" => true,
         _ => false,
     }
@@ -168,9 +168,10 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Va
     if op.starts_with("ini_") { return trace_ini(mut h, op, args, mut out) }
     let trigger = op == "trigger_error" || op == "user_error"
     let shutdown = op == "register_shutdown_function"
+    let tick = op == "register_tick_function" || op == "unregister_tick_function"
     let header = op == "header_register_callback"
-    let required: u64 = if trigger || shutdown || header || op.starts_with("set") { 1 } else { 0 }
-    let maximum: u64 = if shutdown { std.u64.MAX } else if trigger || op == "set_error_handler" { 2 }
+    let required: u64 = if trigger || shutdown || tick || header || op.starts_with("set") { 1 } else { 0 }
+    let maximum: u64 = if shutdown || op == "register_tick_function" { std.u64.MAX } else if trigger || op == "set_error_handler" { 2 }
         else if op == "error_reporting" { 1 } else { required }
     if args.len() < required || args.len() > maximum {
         let expected = if maximum == 0 { "exactly 0 arguments" } else if maximum == required { "exactly 1 argument" }
@@ -228,13 +229,14 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Va
             }
             args[0] = move text
         }
-    } else if (shutdown || header || arg != Value.Null) && !callable_value(h, code, arg) {
-        let nullable = if shutdown || header { "" } else { " or null" }
+    } else if (shutdown || tick || header || arg != Value.Null) && !callable_value(h, code, arg) {
+        let nullable = if shutdown || tick || header { "" } else { " or null" }
         out.fatal = "TypeError: $op(): Argument #1 ($$callback) must be a valid callback$nullable, ${loader_reason(h, code, arg)}"
         return .Null
     }
     let level: i64 = if trigger { 1024 } else { 30719 }
-    if args.len() > 1 && !shutdown {
+    if op == "unregister_tick_function" { return remove_tick(mut h, arg, mut out) }
+    if args.len() > 1 && !shutdown && !tick {
         let label = if trigger { "error_level" } else { "error_levels" }
         if args[1] == Value.Null && !strict {
             diagnose(mut out, "Deprecated: $op(): Passing null to parameter #2 ($$$label) of type int is deprecated")
@@ -258,7 +260,7 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Va
         return .Bool(true)
     }
     let root: u64 = 0
-    if arg != Value.Null && (op.starts_with("set") || shutdown || header) {
+    if arg != Value.Null && (op.starts_with("set") || shutdown || tick || header) {
         warn_relative_callback(h, code, arg, mut out)
         // Deferred callbacks run outside the registering scope.
         if (shutdown || header) && !(arg is .Object(_)) {
@@ -282,13 +284,15 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Va
         out.header_root = root
         return .Bool(true)
     }
-    if shutdown {
-        // Keep arguments rooted alongside the callback until shutdown, even after unset().
+    if shutdown || tick {
+        // Keep arguments rooted alongside the deferred callback, even after unset().
         for i in 1..args.len() {
             let c = create(mut h, args[i].clone())
             h.callbacks.push(c)
         }
-        out.shutdown.push(ShutdownCall { first: root-1, end: h.callbacks.len() })
+        let call = ShutdownCall { first: root-1, end: h.callbacks.len() }
+        if tick { out.ticks.push(call); return .Bool(true) }
+        out.shutdown.push(call)
         return .Null
     }
     let item = Callback { root, mask: level }

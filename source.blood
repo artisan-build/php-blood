@@ -5,6 +5,7 @@ namespace php_blood
 priv struct Token { text: str, line: u64 }
 priv struct Instruction { words: Vec<str>, line: u64, target: u64 }
 priv struct Parser {
+    ticks: u64,
     probe_end: u64,
     scope: NameScope,
     filename: str,
@@ -374,6 +375,12 @@ priv fn assignment(mut p: Parser) fails { std.Malformed } {
     let start = p.code.len()
     let value = statement_operand(mut p)?
     let result = logical_tail(mut p, move value, 1)?
+    // A discarded literal emits no Zend opcode to separate adjacent ticks.
+    if p.ticks != 0 && p.code.len() == start+1 && result.starts_with("@") && tick_literal(p.code[start].words) {
+        let _ = p.code.pop() catch { _ => fail std.Malformed { at: row(p) } }
+        p.temps -= 1
+        return
+    }
     discard_result(mut p, start, result)
 }
 
@@ -583,10 +590,17 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
     if accept(mut p, ";") { return }
     if peek(p).starts_with("?>") {
         let text = take_token(mut p)?
-        emit(mut p, line, ["html", text[2..].clone()])
+        if text.len() > 2 {
+            emit(mut p, line, ["html", text[2..].clone()])
+            tick_point(mut p, line)
+        }
         return
     }
     if parse_label(mut p) { return }
+    if peek(p) == "declare" {
+        if tick_directive(p) { tick_declaration(mut p)? } else { strict_declaration(mut p, false)? }
+        return
+    }
     if std.text.eq_ignore_ascii_case(peek(p), "goto") {
         p.cursor += 1
         let at = row(p)
@@ -620,7 +634,7 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
     if accept(mut p, "try") { try_statement(mut p, line)?; return }
     if accept(mut p, "if") { conditional(mut p, false)?; return }
     if accept(mut p, "switch") { switch_statement(mut p, line)?; return }
-    if peek(p) == "foreach" || peek(p) == "while" || peek(p) == "for" || peek(p) == "do" { repetition(mut p)?; return }
+    if peek(p) == "foreach" || peek(p) == "while" || peek(p) == "for" || peek(p) == "do" { repetition(mut p)?; tick_point(mut p, line); return }
     if peek(p) == "break" || peek(p) == "continue" {
         loop_exit(mut p, line)?
     } else if accept(mut p, "global") {
@@ -755,12 +769,14 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
             let value = stringify(mut p, line, move path)
             emit(mut p, line, ["echo", move value])
             if !accept(mut p, ",") { break }
+            tick_point(mut p, line)
         }
     } else if void_cast(mut p) {
         let _ = expression(mut p)?
     } else { assignment(mut p)? }
     expect(mut p, ";")?
     cleanup(mut p, base, line)
+    tick_point(mut p, line)
 }
 
 priv fn dump_header() -> Vec<str> {
@@ -932,6 +948,8 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, skip: bool, move directive
     let saved = std.mem.take(mut p.tokens)
     let resume = p.cursor
     let caller = std.mem.take(mut p.filename)
+    let caller_ticks = p.ticks
+    p.ticks = 0
     p.filename = file.clone()
     p.context = file.clone()
     p.tokens = move body
@@ -957,6 +975,8 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, skip: bool, move directive
     p.cursor = resume
     p.context = caller.clone()
     p.filename = move caller
+    p.ticks = caller_ticks
+    tick_point(mut p, line)
 }
 
 priv fn compile_in(source: str, move directory: str, filename: str, unit: Option<SourceUnit>) -> Vec<Instruction> fails { std.Malformed } {
@@ -983,7 +1003,7 @@ priv fn compile_program(source: str, move directory: str, filename: str, unit: O
             if std.text.eq_ignore_ascii_case(token.text, "goto") { fail std.Malformed { at: token.line } }
         }
     }
-    let p = Parser { probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
+    let p = Parser { ticks: 0, probe_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
     p.tokens = move tokens
     top_level(mut p, unit)?
     finish_program(move p)?
@@ -996,7 +1016,7 @@ priv fn top_level(mut p: Parser, unit: Option<SourceUnit>) fails { std.Malformed
     let includes: u64 = 0
     while accept(mut p, ";") {}
     while peek(p) == "declare" && p.tokens[p.cursor+1].text != ":" {
-        strict_declaration(mut p, true)?
+        if tick_directive(p) { tick_declaration(mut p)? } else { strict_declaration(mut p, true)? }
         while accept(mut p, ";") {}
     }
     let first = p.cursor
@@ -1016,6 +1036,7 @@ priv fn top_level(mut p: Parser, unit: Option<SourceUnit>) fails { std.Malformed
                 continue
             }
         }
+        if tick_directive(p) { tick_declaration(mut p)?; continue }
         if peek(p) == "declare" { strict_declaration(mut p, false)?; break }
         if std.text.eq_ignore_ascii_case(peek(p), "namespace") {
             let at = row(p)
