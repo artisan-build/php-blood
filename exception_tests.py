@@ -7,6 +7,9 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    for arm in [b'self', b'parent', b'static']:
+        diagnostics(f'redundant iterable union with {arm!r}',
+                    b'<?php class P {} class C extends P {function f(): object|iterable|' + arm + b' {}}', 255)
     for call in [b'accept([])', b'produce()']:
         diagnostics(f'anonymous class diagnostic for {call!r}', b'''<?php
             $o = new class extends stdClass {
