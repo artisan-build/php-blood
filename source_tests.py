@@ -1181,6 +1181,20 @@ catch (Throwable $e) { echo get_class($e), $e->getMessage(), $e->getTraceAsStrin
         compare_source('ReflectionFunction '+case, *fixture_parts(reflection / ('ReflectionFunction_'+case+'.phpt')))
     compare_source('reflection traits003', *fixture_parts(reflection / 'traits003.phpt'))
     compare_source('reflection enum case', *fixture_parts(reflection / 'ReflectionClassConstant_isEnumCase.phpt'))
+    compare_source('callable descriptions and class boundaries', b'''<?php
+        class ParentType {
+            public function f(string $a = 'hi'): string { return $a; }
+        }
+        class ChildType extends ParentType {}
+        function g(int &$a, ...$more) {}
+        $class = new ReflectionClass(ParentType::class);
+        var_dump($class->getFileName(), $class->getStartLine(), $class->getEndLine());
+        echo new ReflectionMethod(ChildType::class, 'f');
+        echo (new ReflectionFunction('g'))->__toString();
+        echo new ReflectionFunction(fn(int $x): int => $x);''')
+    for case in ['ReflectionClass_toString_004', 'ReflectionClass_toString_007',
+                 'ReflectionProperty_toString_001', 'ReflectionClassConstant_toString_error']:
+        compare_source(case, *fixture_parts(reflection / (case+'.phpt')))
     for case in ['constructor_basic', 'constructor_error', 'double_construct', 'getClassNames_basic',
                  'getName_basic', 'isPersistant', 'isTemporary']:
         compare_source('ReflectionExtension '+case, *fixture_parts(reflection / ('ReflectionExtension_'+case+'.phpt')))

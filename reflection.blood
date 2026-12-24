@@ -102,6 +102,9 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
     }
     match method {
         "getname" => .Binary(std.bytes.of_str(owner)),
+        "getfilename" => if internal { .Bool(false) } else { .Binary(std.bytes.of_str(h.filename)) },
+        "getstartline" => if internal { .Bool(false) } else { .Int(code[at].line.to_i64()) },
+        "getendline" => if internal { .Bool(false) } else { .Int(code[code[at].target-1].line.to_i64()) },
         "getinterfaces" | "getinterfacenames" => {
             let result = allocate(mut h)
             let cache: Vec<InterfaceList> = []
@@ -263,6 +266,8 @@ priv fn reflection_values(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, rece
     if factory {
         label = "createFromMethodName"
         result = method_from_name(mut h, code, mut actual, mut out)
+    } else if method == "__tostring" && actual.is_empty() && describes_reflector(kind) {
+        result = reflector_text(mut h, code, id, mut out)
     } else if kind == "ReflectionExtension" {
         result = extension_metadata(mut h, id, method, mut actual, mut out)
     } else if kind == "ReflectionGenerator" {
