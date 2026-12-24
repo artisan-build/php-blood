@@ -164,6 +164,9 @@ def parse_fixture(data, path=None):
                 directives.add(name)
                 if name == b'zend.assertions' and value in (b'0', b'-1'):
                     options[name] = int(value)
+                elif name == b'opcache.optimization_level' and value == b'0':
+                    # Pass the explicit disable to PHP. Kin has no OPcache.
+                    options[name] = 0
                 elif name == b'register_argc_argv' and value in (b'On', b'1', b'0'):
                     options[name] = int(value != b'0')
                 elif name == b'variables_order' and re.fullmatch(rb'(?i)[egpcs]{1,5}|"[egpcs]{1,5}"', value):

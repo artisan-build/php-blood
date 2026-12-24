@@ -357,6 +357,12 @@ if __name__ == '__main__':
     compare_source('throwing during a string dump preserves the complete dump', b'''<?php
         ob_start(function($s){fwrite(STDOUT,"[$s]");throw new Exception;},1);
         try{var_dump("abc");}catch(Throwable){echo "caught";}''')
+    diagnostics('a forbidden flush discards buffers but preserves direct writes and the caller', b'''<?php
+        function f($s){fwrite(STDOUT,'direct');ob_flush();}
+        echo 'sent';ob_start();echo 'outer';ob_start('f');echo 'inner';ob_end_clean();''', 255)
+    diagnostics('buffer status includes its own inline deprecation', b'''<?php
+        ob_start();echo 'A';$used=ob_get_status(null)['buffer_used'];
+        $text=ob_get_clean();var_dump($used,strlen($text));''')
     diagnostics('chunk thresholds flush complete writes through parents', b'''<?php
         ob_start(); ob_start(null,5); echo 'a'; ob_start(null,3); echo 'bc';
         $before=ob_get_status(true); echo 'de'; $after=ob_get_status(true);

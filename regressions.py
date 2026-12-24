@@ -119,7 +119,8 @@ echo count($opts['a']), ':', $opts['name'], ':', $i;
         fixture = parse_fixture(title + f'--INI--\nprecision={digits}\n'.encode() + body)
         if not fixture or fixture[3] != {b'precision': digits}:
             raise SystemExit(f'Lost PHPT precision: {digits}')
-    for section in [b'--INI--\nallow_url_fopen=0', b'--INI--\nprecision=-2', b'--INI--\nprecision=1076',
+    for section in [b'--INI--\nopcache.optimization_level=-1', b'--INI--\nopcache.optimization_level=0;foo',
+                    b'--INI--\nallow_url_fopen=0', b'--INI--\nprecision=-2', b'--INI--\nprecision=1076',
                     b'--INI--\nprecision=01', b'--INI--\nprecision=1;foo', b'--INI--\nserialize_precision=-2', b'--INI--\nprecision=14\nauto_prepend_file=x',
                     b'--INI--\ndate.timezone=Europe/London', b'--INI--\nzend.assertions=2', b'--INI--\nzend.assertions=1\nzend.assertions=0',
                     b'--INI--\nopcache.save_comments=0', b'--INI--\nzend.assertions=-1;foo', b'--SKIPIF--', b'--CLEAN--', b'--CREDITS--\n--CREDITS--']:
