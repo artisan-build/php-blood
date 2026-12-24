@@ -320,6 +320,16 @@ if __name__ == '__main__':
         function g(){try{$a=yield 1;yield $a;}catch(Throwable $e){yield $e->getMessage();}return 9;}
         function f($g){return yield from $g;}
         $g=f(f(g()));echo $g->send(7),$g->throw(new Exception('ok'));$g->next();echo $g->getReturn();''', b'7ok9')
+    compare_source('first direct send through an indirectly primed relay', b'''<?php
+        function leaf(){var_dump(yield 1); yield 2;}
+        function relay($g){yield from $g;}
+        $a=leaf(); $b=relay($a); $c=relay($b);
+        var_dump($c->current(), $b->send(9)); $b->next(); var_dump($b->current());''')
+    compare_source('a running generator can inspect its own yield', b'''<?php
+        function g() { $g=yield 7=>1; var_dump($g->current(), $g->key(), $g->valid()); }
+        $g=g(); $g->send($g);''')
+    diagnostics('generator checks arity before priming', b'''<?php
+        function g() { echo "entered"; yield 1; } g()->getReturn(1);''', 255)
     compare_source('closing a delegate runs inner finally first', b'''<?php
         function g(){try{yield 10;yield 20;}finally{echo 'i';}}
         function f(){try{yield from g();}finally{echo 'o';}}
