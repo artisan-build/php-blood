@@ -883,30 +883,57 @@ priv fn check_class_name(h: Heap, code: Vec<Instruction>, at: u64, conditional: 
     if !builtin.is_empty() { out.fatal = "Fatal error: Cannot redeclare ${class_kind([], builtin)} $builtin" }
 }
 
+priv fn reveal_declaration(mut code: Vec<Instruction>, guard: u64) {
+    for i in guard+1..code[guard].target {
+        let op = std.mem.take(mut code[guard].words[i-guard])
+        code[i].words[0] = move op
+    }
+    code[guard].words.truncate(1)
+}
+
 priv fn declare_class(mut h: Heap, mut code: Vec<Instruction>, guard: u64, mut out: Output) -> u64 {
     let at = guard+1
     let end = code[guard].target
     check_class_name(h, code, at, true, mut out)
     if !out.fatal.is_empty() { return end }
+    let parent = code.len()
     if !h.loaders.is_empty() {
-        let dependency = missing_dependency(h, code, guard)
+        // A parent waiting for a covariant return type may itself be the
+        // parent of that type. Finish both before the inner loader returns.
+        for frame in h.frames {
+            if frame.resume is .Autoload(active) && active.op == "variance" && code[frame.caller+1].words[0].is_empty() &&
+                std.text.eq_ignore_ascii_case(code[frame.caller+1].words[1], code[at].words[2]) { parent = frame.caller; break }
+        }
+        let dependency = missing_dependency(h, code, guard, parent < code.len())
         if !dependency.name.is_empty() {
             let call = AutoloadCall { op: "conditional_class", dst: "", name: move dependency.name, argument: move dependency.argument, inputs: [], roots: h.loaders.clone(), cursor: 0 }
             return autoload_next(mut h, code, guard, move call, mut out)
         }
     }
-    for i in at..end {
-        let op = std.mem.take(mut code[guard].words[i-guard])
-        code[i].words[0] = move op
-    }
     let attempted: Vec<str> = []
     for i in end-guard..code[guard].words.len() { attempted.push(code[guard].words[i].clone()) }
-    code[guard].words.truncate(1)
+    reveal_declaration(mut code, guard)
+    if parent < code.len() { reveal_declaration(mut code, parent) }
+    // A pending declaration can prove a subtype relationship without being
+    // available to class_exists or new. Borrow its header only for this check.
+    let borrowed: Vec<u64> = []
+    for frame in h.frames {
+        if frame.resume is .Autoload(active) && (active.op == "variance" || active.op == "conditional_class") {
+            let pending = frame.caller+1
+            if !code[pending].words[0].is_empty() { continue }
+            code[pending].words[0] = "class"
+            borrowed.push(pending)
+        }
+    }
     if !h.loaders.is_empty() {
-        for name in variance_names(code, at) {
+        let names = variance_names(code, at)
+        if parent < code.len() { for name in variance_names(code, parent+1) { names.push(name.clone()) } }
+        for name in names {
             if attempted.contains(name) || !can_autoload(h, name) { continue }
             // A loader may return without defining the type. Remember that miss
             // while trying the remaining types, then let validation diagnose it.
+            for pending in borrowed { code[pending].words[0] = "" }
+            if parent < code.len() { hide_declaration(mut code, parent) }
             hide_declaration(mut code, guard)
             for previous in attempted { code[guard].words.push(previous.clone()) }
             code[guard].words.push(name.clone())
@@ -914,7 +941,13 @@ priv fn declare_class(mut h: Heap, mut code: Vec<Instruction>, guard: u64, mut o
             return autoload_next(mut h, code, guard, move call, mut out)
         }
     }
-    validate_class(mut h, code, at, mut out)
+    if parent < code.len() {
+        validate_class(mut h, code, parent+1, mut out)
+        if out.fatal.is_empty() && !out.unsupported { register_scope(mut h, code[parent+1]) }
+        else { hide_declaration(mut code, parent) }
+    }
+    if out.fatal.is_empty() && !out.unsupported { validate_class(mut h, code, at, mut out) }
+    for pending in borrowed { code[pending].words[0] = "" }
     if !out.fatal.is_empty() || out.unsupported { hide_declaration(mut code, guard); return end }
     register_scope(mut h, code[at])
     end

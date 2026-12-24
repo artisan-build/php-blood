@@ -127,10 +127,10 @@ priv struct Lookup { name: str, argument: str }
 
 // Keep the declaration hidden until the parent, traits and interfaces have
 // loaded in that order. A throwing callback leaves the guard intact for retry.
-priv fn missing_dependency(h: Heap, code: Vec<Instruction>, guard: u64) -> Lookup {
+priv fn missing_dependency(h: Heap, code: Vec<Instruction>, guard: u64, pending_parent: bool) -> Lookup {
     let lookup = Lookup { name: "", argument: "" }
     let parent = code[guard+1].words[2]
-    if !parent.is_empty() && defer_lookup(h, code, parent, "Class", mut lookup) { return lookup }
+    if !pending_parent && !parent.is_empty() && defer_lookup(h, code, parent, "Class", mut lookup) { return lookup }
     for kind in ["use", "implements"] {
         let i = guard+2
         while i < code[guard].target {
@@ -196,7 +196,7 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
         }
     }
     let owner = unalias(h, call.name)
-    if call.op == "variance" { return pc }
+    if call.op == "variance" { return if code[pc+1].words[0] == "class" { code[pc].target } else { pc } }
     if call.op == "conditional_class" {
         if kind.is_empty() { out.fatal = "Error: ${call.argument} \"${call.name}\" not found"; return code[pc].target }
         return pc
