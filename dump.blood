@@ -312,6 +312,7 @@ priv fn display_object(h: Heap, id: u64, properties: u64, indent: str, mut seen:
         if dormant(obj) || obj.reflected_object != 0 && obj.proxy { out.push_str(if obj.proxy { "lazy proxy " } else { "lazy ghost " }) }
         count += visible_field_count(h, view)
         if id == view && linked_backed(t) { count += 1 }
+        if id == view && heap_backed(t) { count += 2 }
         if calendar_object(t) { count += extra_instant_fields(h, t).len() }
         out.push_str("object($label)#${obj.handle} ($count) {\n")
     } else { out.push_str("$indent(\n") }
@@ -337,14 +338,19 @@ priv fn display_object(h: Heap, id: u64, properties: u64, indent: str, mut seen:
         let quote = if verbose { "\"" } else { "" }
         if id == view {
             if undefined && (!verbose || t.fields[i].hint.is_empty()) { continue }
-            if i == 0 && linked_backed(t) {
+            if i == 0 && (linked_backed(t) || heap_backed(t)) {
                 let field = dynamic_field("flags")
                 field.access = "private"
-                field.owner = "SplDoublyLinkedList"
+                field.owner = if linked_backed(t) { "SplDoublyLinkedList" } else if t.fields[0].owner == "SplPriorityQueue" { "SplPriorityQueue" } else { "SplHeap" }
                 field_label(field, quote, pad, mut out)
                 if verbose { out.push_str("]=>\n${pad}int(${t.spl_flags})\n") }
                 else { out.push_str("] => ${t.spl_flags}\n") }
-                field.name = "dllist"
+                if heap_backed(t) {
+                    field.name = "isCorrupted"
+                    field_label(field, quote, pad, mut out)
+                    if verbose { out.push_str("]=>\n${pad}bool(false)\n") } else { out.push_str("] => \n") }
+                    field.name = "heap"
+                } else { field.name = "dllist" }
                 field_label(field, quote, pad, mut out)
             } else { field_label(t.fields[i], quote, pad, mut out) }
         } else {

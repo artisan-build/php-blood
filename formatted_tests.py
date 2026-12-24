@@ -439,7 +439,7 @@ if __name__ == '__main__':
                          'strings/sprintf_f_2', 'strings/vprintf_variation15_64bit'],
             'spl': ['SplFixedArray__construct_param_null', 'SplFixedArray_setSize_param_null',
                     'SplDoublyLinkedList_offsetGet_param_array', 'SplDoublyLinkedList_offsetGet_param_string',
-                    'SplDoublyLinkedList_serialization',
+                    'SplDoublyLinkedList_serialization', 'heap_012', 'SplPriorityQueue_setExtractFlags_zero',
                     'iterator_count', 'iterator_count_exception', 'iterator_to_array', 'iterator_to_array_nonscalar_keys',
                     'SplFixedArray_indirect_modification', 'SplFixedArray_serialize', 'fixedarray_016', 'fixedarray_021',
                     'ArrayObject/array_001', 'ArrayObject/array_002', 'ArrayObject/array_010',

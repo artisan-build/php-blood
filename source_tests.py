@@ -1698,7 +1698,15 @@ for ($i = 0; $i < 2; ++$i) {
         $q=new SplQueue;$q->enqueue(new stdClass);$q->enqueue(2);$q->enqueue(3);
         $first=$q->dequeue();$q->setIteratorMode(SplQueue::IT_MODE_DELETE);
         foreach($q as $k=>$v)var_dump($k,$v,count($q));var_dump($first,$q->isEmpty());''')
-    for case in ['SplDoublyLinkedList_bottom_empty', 'SplDoublyLinkedList_lifoMode',
+    compare_source('equal priorities extract the first entry and then the remaining entries backwards', b'''<?php
+        $q=new SplPriorityQueue;foreach(range(1,6) as $i)$q->insert($i,1);
+        $copy=clone $q;foreach($copy as $k=>$v){var_dump($k,$v);break;}
+        var_dump(count($copy),$copy->current());foreach($q as $k=>$v)var_dump($k,$v);''')
+    compare_source('a failed priority queue restore leaves earlier entries in the queue', b'''<?php
+        $q=new SplPriorityQueue;$q->insert('old',1);
+        try{$q->__unserialize([[],['flags'=>3,'heap_elements'=>[['priority'=>2,'data'=>'new'],[]]]]);}
+        catch(Throwable $e){echo $e->getMessage();}var_dump($q,$q->extract());''')
+    for case in ['heap_top_variation_003', 'SplDoublyLinkedList_bottom_empty', 'SplDoublyLinkedList_lifoMode',
                  'SplDoublyLinkedList_offsetUnset_greater_than_elements', 'SplDoublyLinkedList_top_empty',
                  'SplQueue_setIteratorMode', 'SplQueue_setIteratorMode_param_lifo', 'SplStack_setIteratorMode',
                  'spl_iterator_to_array_error', 'SplFixedArray_change_size_during_iteration', 'SplFixedArray_offsetExists_less_than_zero',
@@ -1709,7 +1717,13 @@ for ($i = 0; $i < 2; ++$i) {
         if result != 'pass':
             raise SystemExit(f'SPL/{case}: {result}')
         print('PASS SPL', case)
-    for case in ['SPLDoublyLinkedList_iterate_by_reference', 'SplDoublyLinkedList_add_invalid_offset',
+    for case in ['SplHeap_isEmpty', 'heap_001', 'heap_002', 'heap_007', 'heap_008', 'heap_009',
+                 'heap_it_current_empty', 'spl_heap_isempty', 'pqueue_001', 'pqueue_003', 'pqueue_004',
+                 'pqueue_compare_basic', 'pqueue_current_error', 'spl_pq_top_basic', 'spl_pq_top_error_empty',
+                 'SplHeap_serialize_error_handling', 'SplPriorityQueue_unserialize_invalid_flags',
+                 'SplMaxHeap_serialize_complex', 'SplMinHeap_serialize_complex', 'SplPriorityQueue_serialize_complex',
+                 'SplHeap_serialize_format', 'SplHeap_serialize_indexed_format',
+                 'SPLDoublyLinkedList_iterate_by_reference', 'SplDoublyLinkedList_add_invalid_offset',
                  'SplDoublyLinkedList_add_null_offset', 'SplDoublyLinkedList_consistent_iterator_mode',
                  'SplDoublyLinkedList_current', 'SplDoublyLinkedList_current_empty', 'SplDoublyLinkedList_debug-info',
                  'SplDoublyLinkedList_getIteratorMode', 'SplDoublyLinkedList_isEmpty_empty', 'SplDoublyLinkedList_isEmpty_not-empty',

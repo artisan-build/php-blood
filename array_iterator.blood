@@ -7,7 +7,7 @@ priv fn spl_array(name: str) -> bool {
 }
 
 priv fn spl_container(name: str) -> bool {
-    spl_array(name) || std.text.eq_ignore_ascii_case(name, "SplFixedArray") || linked_type(name)
+    spl_array(name) || std.text.eq_ignore_ascii_case(name, "SplFixedArray") || linked_type(name) || heap_type(name)
 }
 
 priv fn fixed_backed(t: Table) -> bool {
@@ -97,7 +97,7 @@ priv fn restore_array(mut h: Heap, code: Vec<Instruction>, id: u64, data: u64, m
 }
 
 priv fn projects_storage(t: Table) -> bool {
-    spl_backed(t) && !linked_backed(t) && (t.spl_flags & 1) == 0
+    (array_backed(t) || fixed_backed(t)) && (t.spl_flags & 1) == 0
 }
 
 priv fn array_iterator(mut h: Heap, move name: str) -> Value {
@@ -111,6 +111,8 @@ priv fn array_iterator(mut h: Heap, move name: str) -> Value {
 
 priv fn init_iterator_storage(mut h: Heap, id: u64, move name: str) {
     h.tables[id].interfaces = iterator_contracts(name)
+    if name == "SplPriorityQueue" { h.tables[id].spl_flags = 1 }
+    if name == "SplMinHeap" || name == "SplMaxHeap" { h.tables[id].lineage.push("SplHeap") }
     if linked_type(name) {
         if name != "SplDoublyLinkedList" { h.tables[id].lineage.push("SplDoublyLinkedList") }
         h.tables[id].spl_flags = if name == "SplStack" { 6 } else if name == "SplQueue" { 4 } else { 0 }
@@ -278,6 +280,12 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
     if !weak && !spl_backed(h.tables[id]) { return false }
     let aggregate = h.tables[id].fields[0].owner == "ArrayObject"
     let method = std.text.ascii_lower_str(w[1])
+    if heap_backed(h.tables[id]) {
+        if implementation(code, h.tables[id].lineage[0], method) < code.len() { return false }
+        if implementation(code, h.tables[id].lineage[0], "compare") < code.len() { out.unsupported = true; return true }
+        heap_call(mut h, code, pc, id, method, mut out)
+        return true
+    }
     if linked_backed(h.tables[id]) {
         if implementation(code, h.tables[id].lineage[0], method) < code.len() { return false }
         linked_call(mut h, code, pc, id, method, 4, mut out)
