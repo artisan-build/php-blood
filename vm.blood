@@ -899,7 +899,21 @@ priv fn declare_class(mut h: Heap, mut code: Vec<Instruction>, guard: u64, mut o
         let op = std.mem.take(mut code[guard].words[i-guard])
         code[i].words[0] = move op
     }
+    let attempted: Vec<str> = []
+    for i in end-guard..code[guard].words.len() { attempted.push(code[guard].words[i].clone()) }
     code[guard].words.truncate(1)
+    if !h.loaders.is_empty() {
+        for name in variance_names(code, at) {
+            if attempted.contains(name) || !can_autoload(h, name) { continue }
+            // A loader may return without defining the type. Remember that miss
+            // while trying the remaining types, then let validation diagnose it.
+            hide_declaration(mut code, guard)
+            for previous in attempted { code[guard].words.push(previous.clone()) }
+            code[guard].words.push(name.clone())
+            let call = AutoloadCall { op: "variance", dst: "", name: name.clone(), argument: "", inputs: [], roots: h.loaders.clone(), cursor: 0 }
+            return autoload_next(mut h, code, guard, move call, mut out)
+        }
+    }
     validate_class(mut h, code, at, mut out)
     if !out.fatal.is_empty() || out.unsupported { hide_declaration(mut code, guard); return end }
     register_scope(mut h, code[at])
@@ -909,7 +923,6 @@ priv fn declare_class(mut h: Heap, mut code: Vec<Instruction>, guard: u64, mut o
 priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> bool needs { LibMath, Entropy } {
     // PHP emits compile-time diagnostics even in branches that never run.
     let guards: Vec<u64> = []
-    let hidden_until: u64 = 0
     for index in 0..code.len() {
         let ins = code[index]
         if ins.words[0] == "halt_offset" {
@@ -917,8 +930,7 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
             h.constants.push(Constant { name: "__COMPILER_HALT_OFFSET__", cell, warning: [], declaration: 0 })
         }
         if ins.words[0] == "function" { h.functions.push(index) }
-        if ins.words[0] == "conditional_class" { guards.push(index); hidden_until = ins.target }
-        if ins.words[0] == "class" && index >= hidden_until { register_scope(mut h, ins) }
+        if ins.words[0] == "conditional_class" { guards.push(index) }
         if ins.words[0] == "compile_warning" { out.line = ins.line; diagnose(mut out, ins.words[1].clone()) }
         if ins.words[0] == "parse_error" {
             out.parser_error = true
@@ -968,6 +980,15 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
         }
     }
     for guard in guards { hide_declaration(mut code, guard) }
+    // A type declared inside a loader cannot satisfy an early variance check.
+    // Only consider definitions still visible after parking conditional bodies.
+    for at in 0..code.len() {
+        if code[at].words[0] != "class" { continue }
+        if at > 0 && code[at-1].words[0] == "early_class" && !code[at].words[2].is_empty() && !early_class(code, at) {
+            code[at-1].words[0] = "conditional_class"
+            hide_declaration(mut code, at-1)
+        } else { register_scope(mut h, code[at]) }
+    }
     let strict = !code.is_empty() && code[0].words[0] == "strict"
     h.strict = strict
     execute_code(mut h, mut code, if strict { 1 } else { 0 }, mut out)

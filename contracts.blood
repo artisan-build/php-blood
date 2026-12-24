@@ -217,27 +217,56 @@ priv fn implementation(code: Vec<Instruction>, owner: str, name: str) -> u64 {
 }
 
 // A scalar mismatch settles the question without loading any classes. If the
-// answer depends on class ancestry, PHP reports the first unavailable name.
-priv fn unresolved_return(code: Vec<Instruction>, child: str, parent: str) -> str {
-    if child.is_empty() || parent.is_empty() { return "" }
+// answer depends on ancestry, PHP tries the narrow side first.
+priv fn unresolved_types(code: Vec<Instruction>, child: str, parent: str, mut names: Vec<str>) {
+    if child.is_empty() || parent.is_empty() || subtype(code, child, parent) { return }
     let scalar: Vec<str> = ["int", "string", "float", "bool", "true", "false", "array", "null", "void", "never", "mixed", "callable", "static", "object"]
     let requires_class = false
     for part in type_members(parent) {
         if part == "object" || !scalar.contains(part) { requires_class = true }
     }
-    if !requires_class { return "" }
+    if !requires_class { return }
     for part in type_members(child) {
-        if scalar.contains(part) && !subtype(code, part, parent) { return "" }
+        if scalar.contains(part) && !subtype(code, part, parent) { return }
     }
     for hint in [child.clone(), parent.clone()] {
         for part in type_members(hint) {
             if scalar.contains(part) { continue }
             for name in intersection(part) {
-                if class_kind(code, name).is_empty() { return name.clone() }
+                if class_kind(code, name).is_empty() && !names.contains(name) { names.push(name.clone()) }
             }
         }
     }
-    ""
+}
+
+priv fn signature_dependencies(code: Vec<Instruction>, spec: Vec<str>, impl: Vec<str>, trait: bool, mut names: Vec<str>) {
+    let child = impl[1].split("::")[0].clone()
+    let parent = if trait { child.clone() } else { spec[1].split("::")[0].clone() }
+    for j in 0..(spec.len()-4)/3 {
+        let k = 6+3*j
+        if k >= impl.len() { break }
+        unresolved_types(code, scoped_hint(code, parent, spec[k]), scoped_hint(code, child, impl[k]), mut names)
+    }
+    if impl[3] != "never" { unresolved_types(code, scoped_hint(code, child, impl[3]), scoped_hint(code, parent, spec[3]), mut names) }
+}
+
+priv fn variance_names(code: Vec<Instruction>, at: u64) -> Vec<str> {
+    let names: Vec<str> = []
+    let owner = code[at].words[1]
+    for base in bases(code, owner, []) {
+        if base == at { continue }
+        let trait = code[base].words[3] == "trait"
+        for i in class_members(code, base, code[base].target) {
+            let spec = code[i].words
+            if concrete(spec[0]) {
+                if trait || spec[2] == "private" || std.text.ascii_lower_str(spec[1]).ends_with("::__construct") { continue }
+            } else if spec[0] != "abstract_method" && spec[0] != "abstract_static" { continue }
+            let target = implementation(code, owner, spec[1].split("::")[1])
+            if target == code.len() || target == i { continue }
+            signature_dependencies(code, spec, code[target].words, trait, mut names)
+        }
+    }
+    names
 }
 
 priv fn contract_error(code: Vec<Instruction>, parent: u64, child: u64, origin: str, from_trait: bool) -> str {
@@ -262,10 +291,9 @@ priv fn contract_error(code: Vec<Instruction>, parent: u64, child: u64, origin: 
         let required = contract_signature(code, scope, spec)
         if supplies_ref { actual = "& $actual" }
         if requires_ref { required = "& $required" }
-        if !covariant(code, impl, spec, from_trait) {
-            let missing = unresolved_return(code, resolved_hint(code, owner, "static", impl[3]), resolved_hint(code, scope, "static", spec[3]))
-            if !missing.is_empty() { return "Could not check compatibility between $actual and $required, because class $missing is not available" }
-        }
+        let missing: Vec<str> = []
+        signature_dependencies(code, spec, impl, from_trait, mut missing)
+        if !missing.is_empty() { return "Could not check compatibility between $actual and $required, because class ${missing[0]} is not available" }
         return "Declaration of $actual must be compatible with $required"
     }
     ""
