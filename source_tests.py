@@ -121,6 +121,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+get_defined_functions_basic
 string_offset_as_object string_offset_errors
 frameless_jmp_004 no_class_const_propagation_in_closures use_no_eval_conflict
 constants/gh10709 constants/gh10709_2 unary_minus_const_expr_consistency
@@ -1753,6 +1754,7 @@ for ($i = 0; $i < 2; ++$i) {
         strings/get_html_translation_table_basic1 strings/get_html_translation_table_basic3
         strings/get_html_translation_table_basic7 strings/get_html_translation_table_basic8
         math/intdiv math/floorceil math/log math/fdiv math/fpow
+        general_functions/get_extension_funcs_basic
         general_functions/is_callable_abstract_method general_functions/is_callable_anon
         general_functions/settype_typed_property general_functions/gettype_settype_error
         general_functions/var_export_basic2 general_functions/var_export_basic4 general_functions/var_export_basic7
@@ -2096,6 +2098,14 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('defined variables separate plain values but keep reference groups', b'''<?php
         function f($x){$y=&$x;$z=4;$name='dynamic';$$name=2;$t=get_defined_vars();
             $t['y']++;$t['z']++;var_dump($x,$z,$t);}f(1);''')
+    compare_source('the internal function list preserves registration order across extensions', b'''<?php
+        var_dump(get_defined_functions()['internal']);
+        foreach(get_loaded_extensions() as $name){var_dump($name,get_extension_funcs($name));}
+        var_dump(get_loaded_extensions(true),extension_loaded('Zend'),get_extension_funcs('Zend')===get_extension_funcs('Core'));
+        var_dump(function_exists('PREG_MATCH'),function_exists('strlen strcmp'));''')
+    compare_source('function lists include conditional definitions only after registration', b'''<?php
+        namespace Test; function Alpha(){} var_dump(get_defined_functions()['user']);
+        if(true){function Beta(){}} function Gamma(){} var_dump(get_defined_functions()['user']);''')
     compare_source('CLI arguments are ordinary globals and snapshots separate argv', b'''<?php
         $before=get_defined_vars(); $alias=&$argc;
         function change(){global $argc; $argc++; $GLOBALS['argv'][0]='edited';}

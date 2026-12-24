@@ -18,6 +18,7 @@ priv fn class_probe(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
+    if inventory_builtin(op) { return true }
     if op == "parse_str" || op == "http_build_query" || op == "parse_url" { return true }
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return true }
     if op == "random_bytes" || op == "random_int" { return true }
@@ -37,6 +38,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if inventory_builtin(op) { return if op == "get_extension_funcs" || op == "extension_loaded" { 1 } else { 0 } }
     if path_builtin(op) { return 1 }
     if op == "header" || op == "random_bytes" { return 1 }
     if op == "header_remove" || op == "http_response_code" { return 0 }
@@ -72,6 +74,9 @@ priv fn window_required(op: str) -> u64 {
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if op == "get_loaded_extensions" { return ["zend_extensions"] }
+    if op == "get_defined_functions" { return ["exclude_disabled"] }
+    if op == "extension_loaded" || op == "get_extension_funcs" { return ["extension"] }
     if op == "ord" { return ["character"] }
     if unary_string(op) { return ["string"] }
     if op == "parse_str" { return ["string", "result"] }
@@ -582,6 +587,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "table" => "int", "encoding" => if op == "get_html_translation_table" { "string" } else { "?string" },
             "resource" | "stream" => "resource",
             "response_code" => "int", "header" | "constant_name" => "string",
+            "extension" => "string",
             "name" => if op == "header_remove" { "?string" } else { "string" },
             "version1" | "version2" => "string", "operator" => "?string",
             "data" => "string", "options" => "array",
@@ -623,6 +629,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         args[i] = move value
     }
+    if inventory_builtin(op) { return inventory_result(mut h, code, op, args, mut out) }
     if unary_string(op) { return internal_call(mut h, op, args[0], mut out) }
     if op == "strtr" { return translate_bytes(mut h, args, mut join, mut out) }
     if replacement_call(op) {

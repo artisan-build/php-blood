@@ -6,6 +6,66 @@ priv fn extension_names() -> Vec<str> {
     ["Core", "date", "pcre", "hash", "json", "lexbor", "Zend OPcache", "random", "Reflection", "uri", "SPL", "standard"]
 }
 
+priv fn inventory_builtin(op: str) -> bool {
+    op == "get_defined_functions" || op == "get_loaded_extensions" || op == "get_extension_funcs" || op == "extension_loaded"
+}
+
+priv struct FunctionGroup { extension: str, names: str }
+
+priv fn registered_function(key: str) -> bool {
+    if key.is_empty() || key.contains(" ") || key.contains("\\") { return false }
+    let token = " $key "
+    for group in function_groups() { if group.names.contains(token) { return true } }
+    false
+}
+
+priv fn registered_functions(extension: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for group in function_groups() {
+        if !extension.is_empty() && extension != group.extension { continue }
+        for name in group.names.split(" ") { if !name.is_empty() { names.push(name.clone()) } }
+    }
+    names
+}
+
+priv fn inventory_array(mut h: Heap, names: Vec<str>) -> Value {
+    let id = allocate(mut h)
+    for name in names {
+        let cell = create(mut h, .Binary(std.bytes.of_str(name)))
+        append_dense(mut h, id, cell)
+    }
+    .Array(id)
+}
+
+priv fn inventory_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    if op == "get_loaded_extensions" {
+        if !args.is_empty() && args[0] == Value.Bool(true) { return inventory_array(mut h, ["Zend OPcache"]) }
+        return inventory_array(mut h, extension_names())
+    }
+    if op == "get_defined_functions" {
+        if !args.is_empty() { diagnose(mut out, "Deprecated: get_defined_functions(): The $$exclude_disabled parameter has no effect since PHP 8.0") }
+        let users: Vec<str> = []
+        for at in h.functions { users.push(std.text.ascii_lower_str(code[at].words[1])) }
+        let result = allocate(mut h)
+        let internal = inventory_array(mut h, registered_functions(""))
+        debug_item(mut h, result, "internal", move internal)
+        let declared = inventory_array(mut h, users)
+        debug_item(mut h, result, "user", move declared)
+        return .Array(result)
+    }
+    let name = binary_text(args[0])
+    // Only get_extension_funcs accepts the historical Zend alias for Core.
+    if op == "get_extension_funcs" && std.text.eq_ignore_ascii_case(name, "zend") { name = "Core" }
+    for extension in extension_names() {
+        if !std.text.eq_ignore_ascii_case(name, extension) { continue }
+        if op == "extension_loaded" { return .Bool(true) }
+        let names = registered_functions(extension)
+        if !names.is_empty() { return inventory_array(mut h, names) }
+        break
+    }
+    .Bool(false)
+}
+
 priv fn extension_classes(name: str) -> Vec<str> {
     match name {
         "Reflection" => ["ReflectionException", "Reflection", "Reflector", "ReflectionFunctionAbstract", "ReflectionFunction",
