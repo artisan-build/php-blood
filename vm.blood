@@ -247,7 +247,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         else if !date.is_empty() { move date }
         else if internal.ends_with("::cases") { ["static_method", internal.clone(), "public", "array"] }
         else if internal.contains("::") { ["static_method", internal.clone(), "public", "", "$$value", "", "string|int"] }
-        else if internal == "array_multisort" { ["function", internal.clone(), "copy", "bool", "&$$array", "", "", "&$$rest", "...", ""] }
+        else if internal == "array_multisort" { multisort_header() }
         else if internal == "clone" { clone_header() }
         else if scope_builtin(internal) { scope_header(internal) }
         else if !internal.is_empty() { window_header(internal) } else { code[target].words.clone() }
@@ -937,6 +937,12 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         release(mut h, result)
         out.line = frame.line
         return write_exception(mut h, code, caller, move state, mut out)
+    }
+    if frame.resume is .ParameterCast(cell) {
+        let text = h.cells[result].value.clone()
+        assign(mut h, cell, move text)
+        release(mut h, result)
+        return caller
     }
     if frame.resume is .Argument(slot) {
         bind(mut h, .Var(slot), result)

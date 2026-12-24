@@ -124,19 +124,31 @@ priv fn hook_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, target: u64, re
     target+1
 }
 
-// Convert a captured argument, then resume the original call. Replacing the
-// captured cell must not replace the object in the caller's variable.
+// The send instructions already separate by-value arguments and capture
+// references. Convert those cells in parameter order, including named extras.
 priv fn string_argument(mut h: Heap, code: Vec<Instruction>, pc: u64, target: u64, offset: u64, mut out: Output) -> u64 {
     let header = code[target].words
     let call = code[pc].words
-    for i in 0..call.len()-offset {
+    let fixed = call.len()-offset
+    let spread: Vec<Entry> = []
+    if fixed > 0 && call[call.len()-1].starts_with("...") {
+        let typed = for i in 0..(header.len()-4)/3 { if header[6+3*i].contains("string") { break true } } else { false }
+        if !typed { return pc }
+        fixed -= 1
+        let .Array(id) = h.cells[h.vars[variable(call[offset+fixed][3..])]].value else { return pc }
+        // Reordering the real table here would lose func_num_args() across retries.
+        let args = h.tables[id].clone()
+        let _ = order_arguments(mut args, header, fixed)
+        spread = move args.entries
+    }
+    for i in 0..fixed+spread.len() {
         let pos = parameter_index(header, i)
         if pos >= header.len() { break }
         let kind = header[pos+2]
-        if !kind.contains("string") || header[pos].starts_with("&") { continue }
-        let slot = call[i+offset]
-        if slot.starts_with("...") { break }
-        let v = h.cells[h.vars[variable(slot)]].value.clone()
+        if !kind.contains("string") { continue }
+        let cell = if i < fixed { h.vars[variable(call[i+offset])] } else { spread[i-fixed].cell }
+        if cell == 0 || !h.cells[cell].sources.is_empty() { continue }
+        let v = h.cells[cell].value.clone()
         if v is .Object(id) {
             let members = type_members(kind)
             if !members.contains("string") { continue }
@@ -145,7 +157,7 @@ priv fn string_argument(mut h: Heap, code: Vec<Instruction>, pc: u64, target: u6
             if exact { continue }
             let owner = h.tables[id].lineage[0].clone()
             let method = implementation(code, owner, "__toString")
-            if method < code.len() { return hook_frame(mut h, code, pc, method, v, owner, .Argument(variable(slot)), [], mut out) }
+            if method < code.len() { return hook_frame(mut h, code, pc, method, v, owner, .ParameterCast(cell), [], mut out) }
         }
     }
     pc

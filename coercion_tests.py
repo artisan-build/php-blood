@@ -491,6 +491,14 @@ if __name__ == '__main__':
         $n='45345some'; $n <<= 3;
         try { $n >>= -1; } catch (ArithmeticError $e) { echo $e->getMessage(); }
         var_dump($n);''')
+    compare_source('named string casts follow parameter order and retain references', b'''<?php
+        class Word { function __construct(public $s) {} function __toString(){echo $this->s; return $this->s;} }
+        function take(string &$a, string $b, string ...$rest) {
+            var_dump(func_num_args(), $a, $b, $rest); $a = 'changed';
+        }
+        $x = new Word('x'); $y = new Word('y');
+        $args = ['b' => $y, 'a' => &$x, 'extra' => $y];
+        take(...$args); var_dump($x, $y, $args);''')
     compare_source('exact union arm wins before __toString', b'''<?php
         class Text { function __toString() { echo 'converted'; return 'hello'; } }
         function preserve(string|Text $value) { return $value; }
