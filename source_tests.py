@@ -12,6 +12,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
 throw/001 throw/002 throw/exit_in_finally throw/leaks
+error_reporting/bug81652 foreach/foreach_017 foreach/bug34065
 attributes/001_placement attributes/003_ast_nodes attributes/009_doctrine_annotations_example
 attributes/028_grouped attributes/029_reflect_internal_symbols attributes/gh8421
 attributes/override/001 attributes/override/018 attributes/override/gh12189
@@ -868,6 +869,17 @@ if __name__ == '__main__':
         $a=[[2]];$before=$a;$x=5;
         try { snapshot()[0][0] =& $x; } catch (Error $e) { echo $e->getMessage(); }
         live()[0][0] =& $x; $x++; var_dump($a,$before);''')
+    compare_source('saving the removed slice changes the next foreach position', b'''<?php
+        function cut(&$a, $save) {
+            if ($save) { $removed = array_splice($a, 1, 2); }
+            else { array_splice($a, 1, 2); }
+        }
+        foreach ([false, true] as $save) {
+            $a = [0,1,2,3,4];
+            foreach ($a as &$v) { echo $v; if ($v === 0) cut($a, $save); }
+            unset($v);
+            echo ':';
+        }''', b'034:0:')
     compare_source('prepend through an alias moves both active reference loops', b'''<?php
         function prepend(&$a){array_unshift($a,8,9);}
         $a=[1,2,3];$once=true;
@@ -959,8 +971,18 @@ if __name__ == '__main__':
         }''')
     output = root.parents[1] / 'tests/output'
     random_tests = root.parents[1] / 'ext/random/tests/01_functions'
-    for case in ['random_bytes', 'random_bytes_error']:
+    for case in ['random_bytes', 'random_bytes_error', 'random_int', 'random_int_error']:
         compare_source('random '+case, *fixture_parts(random_tests / (case+'.phpt')))
+    compare_source('random integer intervals at signed boundaries', b'''<?php
+        $f = random_int(...);
+        foreach ([[PHP_INT_MIN, PHP_INT_MIN+4], [PHP_INT_MAX-6, PHP_INT_MAX], [-1, 1],
+                  [PHP_INT_MIN, 0], [PHP_INT_MIN, PHP_INT_MAX]] as [$lo, $hi]) {
+            for ($i=0; $i<32; $i++) {
+                $v = $f($lo, $hi);
+                if (!is_int($v) || $v < $lo || $v > $hi) echo 'out of range';
+            }
+        }
+        var_dump(random_int(max: PHP_INT_MIN, min: PHP_INT_MIN), $f('42', 42));''')
     compare_source('random bytes cross the OS request boundary through both call paths', b'''<?php
         $f=random_bytes(...);
         var_dump(strlen(random_bytes(length:256)),strlen($f(257)),strlen($f('513')));
@@ -2044,10 +2066,17 @@ for ($i = 0; $i < 2; ++$i) {
         status, output, error = run(['./php_blood', '--php'], source)
         if (status, output, error) != (2, b'', b'Unsupported PHP syntax on line 2\n'):
             raise SystemExit(f'Expected rejection before execution: {status}, {output!r}, {error!r}')
-    for path in ['README.md', 'file:///example', 'https://example.invalid', 'php://stdin']:
-        source = f'<?php var_dump(file_get_contents("{path}"));'.encode()
+    compare_source('file checks empty lines after applying newline flags', b'''<?php
+        $path='data:,a%0D%0A%0A%0D%0A%00%FF%0Ab%0D';
+        foreach ([0, FILE_SKIP_EMPTY_LINES, FILE_IGNORE_NEW_LINES,
+                  FILE_SKIP_EMPTY_LINES | FILE_IGNORE_NEW_LINES] as $flags) {
+            var_dump(file($path, $flags));
+        }
+        try { file($path, FILE_APPEND); } catch (ValueError $e) { echo $e->getMessage(); }''')
+    for call, path in product(['file_get_contents', 'file'], ['README.md', 'file:///example', 'https://example.invalid', 'php://stdin']):
+        source = f'<?php var_dump({call}("{path}"));'.encode()
         if run(['./php_blood', '--php'], source) != (2, b'', b'Unsupported PHP operands on line 1\n'):
-            raise SystemExit(f'Expected rejection of external stream: {path}')
+            raise SystemExit(f'Expected {call} to reject external stream: {path}')
     for source in [b'<?php for (;;) {}', b'<?php function f() { f(); } f();']:
         actual = run(['./php_blood', '--php'], source)
         if actual != (2, b'', b'Prototype execution limit on line 1\n'):

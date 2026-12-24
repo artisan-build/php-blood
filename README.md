@@ -59,14 +59,14 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,676 selected programs in three groups.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,680 selected programs in three groups.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 35 in `Zend/tests/match`, all 20 in `Zend/tests/varSyntax` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 1,684 Zend programs against literal `--EXPECT--` bytes.
-  They also check 344 standard extension tests (184 array, 114 string, six path, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 52 SPL tests, two random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* Another 195 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
+  They also check 344 standard extension tests (184 array, 114 string, six path, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 52 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* Another 198 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 1,797 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 1,798 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 117 standard extension tests, 20 SPL tests and five core output tests. Six additional SPL programs and two standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
@@ -417,6 +417,8 @@ Three [date extension tests](https://github.com/php/php-src/tree/php-8.5.7/ext/d
 
 [`random_bytes`](entropy.blood) uses the same OS source in chunks of at most 256 bytes. Kin refuses requests above 1 MiB or a failed OS read. The suite includes four `settype` tests where an error handler writes random data that the conversion then replaces. It excludes two others where PHP prints that random data.
 
+`random_int` samples the inclusive interval, even from `PHP_INT_MIN` to `PHP_INT_MAX`. Kin masks OS randomness to the required number of bits and retries values beyond the last offset. Tests compare bounds, types and diagnostics. They cannot expect two independent draws to match.
+
 [`ReflectionType`](reflection_types.blood) describes property, setter, class constant and method return types. `?iterable` stays a named type, while `iterable|string` expands to `Traversable|array|string`. Two named type objects for `int` and `string` compare equal with `==`. Use `getName()` to tell them apart.
 
 Kin and PHP print the same bytes for `traits004`, `traits005`, `ReflectionClass_getDefaultProperties_001`, `ReflectionClass_hasMethod_001`, `ReflectionMethod_invokeArgs_error3`, `ReflectionProperty_constructor_error`, `ReflectionProperty_getValue_error` and `ReflectionProperty_setValue_error` in the reflection extension. Whitespace differs from the literal expectations, so none of these count toward the total.
@@ -653,7 +655,9 @@ The CLI skips a leading `#!` line but counts its bytes in `__COMPILER_HALT_OFFSE
 
 With `ENT_QUOTES | ENT_XHTML`, [`htmlspecialchars`](html.blood) writes `&apos;` for an apostrophe but `htmlentities` writes `&#039;`. Kin covers HTML 4.01, XML and XHTML references, UTF-8 and ISO-8859-1, including single-pass decoding and malformed UTF-8 substitution. The full HTML5 entity table, `ENT_DISALLOWED` encoding and other character sets remain unsupported.
 
-[`file_get_contents` and `fopen`](data_urls.blood) read inline `data:` URLs and the exact name supplied by `--source-name`. The latter returns the original stdin bytes, including any binary trailer after `__halt_compiler()`. Kin never opens a filesystem path or network URL. For `data:` URLs it decodes percent escapes or Base64 before applying offsets and lengths. An unescaped `+` becomes a space in plain data.
+[`file`, `file_get_contents` and `fopen`](data_urls.blood) read inline `data:` URLs and the exact name supplied by `--source-name`. The latter returns the original stdin bytes, including any binary trailer after `__halt_compiler()`. Kin never opens a filesystem path or network URL. For `data:` URLs it decodes percent escapes or Base64 before applying offsets and lengths. An unescaped `+` becomes a space in plain data.
+
+`file()` with `FILE_SKIP_EMPTY_LINES` keeps blank lines because the newline itself counts as content. Add `FILE_IGNORE_NEW_LINES` to strip LF or CRLF before PHP checks for empty lines. A lone CR remains part of the line.
 
 `fopen` accepts `r`, `rb` and `rt` with a cumulative 1 MiB of decoded content per request. `fread`, `ftell`, `feof`, `rewind`, `fseek` and `stream_get_contents` share a cursor across aliases. Reading exactly the last byte leaves `feof` false until a read asks for more. A successful seek clears it. Kin supports `SEEK_SET`, `SEEK_CUR` and `SEEK_END` for nonnegative destinations. `fclose` invalidates all aliases, but `get_resource_id` still returns the original number. Writes remain unsupported.
 

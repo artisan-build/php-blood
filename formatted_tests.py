@@ -28,7 +28,7 @@ def check_fixture(path, parts):
     name = path.with_suffix('.php').name
     needs_filename = name.encode() in expected or (kind == b'EXPECTF' and (b'%s.php' in expected or b'%d.php' in expected))
     needs_directory = b'__DIR__' in source and path.is_relative_to(ROOT.parents[1])
-    reads_source = b'__FILE__' in source and (b'fopen(' in source or b'file_get_contents(' in source)
+    reads_source = b'__FILE__' in source and any(call in source for call in (b'fopen(', b'file_get_contents(', b'file('))
     if not (needs_filename or reads_source or needs_directory):
         return check_output(*parts)
     # Preserve the archive-relative directory for __DIR__ without writing into

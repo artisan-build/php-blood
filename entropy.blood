@@ -4,17 +4,24 @@ priv extern service Entropy {
     fn fill(mut bytes: [u8]) -> i32 = "getentropy"
 }
 
-priv fn random_bytes(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value needs { Entropy } {
-    if !window_arity("random_bytes", window_labels("random_bytes"), args.len(), mut out) { return .Null }
+priv fn random_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value needs { Entropy } {
+    let labels = window_labels(op)
+    if !window_arity(op, labels, args.len(), mut out) { return .Null }
     let strict = h.strict
-    let length = if args[0] == Value.Null && !strict {
-        diagnose(mut out, "Deprecated: random_bytes(): Passing null to parameter #1 ($$length) of type int is deprecated")
-        Value.Int(0)
-    } else { declared_value(mut h, args[0], "int", strict, mut out) }
-    let .Int(n) = length else {
-        out.fatal = "TypeError: random_bytes(): Argument #1 ($$length) must be of type int, ${given_type(h, args[0])} given"
-        return .Null
+    let numbers: Vec<i64> = []
+    for i in 0..args.len() {
+        let value = if args[i] == Value.Null && !strict {
+            diagnose(mut out, "Deprecated: $op(): Passing null to parameter #${i+1} ($$${labels[i]}) of type int is deprecated")
+            Value.Int(0)
+        } else { declared_value(mut h, args[i], "int", strict, mut out) }
+        let .Int(n) = value else {
+            out.fatal = "TypeError: $op(): Argument #${i+1} ($$${labels[i]}) must be of type int, ${given_type(h, args[i])} given"
+            return .Null
+        }
+        numbers.push(n)
     }
+    if op == "random_int" { return random_integer(numbers[0], numbers[1], mut out) }
+    let n = numbers[0]
     if n <= 0 { out.fatal = "ValueError: random_bytes(): Argument #1 ($$length) must be greater than 0"; return .Null }
     if n > 1048576 { out.unsupported = true; return .Null }
     let bytes = std.bytes.of_str(std.text.repeat(" ", n.to_u64()))
@@ -26,4 +33,30 @@ priv fn random_bytes(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value ne
         start = end
     }
     .Binary(move bytes)
+}
+
+priv fn random_integer(low: i64, high: i64, mut out: Output) -> Value needs { Entropy } {
+    if low > high {
+        out.fatal = "ValueError: random_int(): Argument #1 ($$min) must be less than or equal to argument #2 ($$max)"
+        return .Null
+    }
+    if low == high { return .Int(low) }
+    // Flipping the sign bit preserves signed order in unsigned space. The
+    // inclusive maximum offset fits even when the interval has 2^64 values.
+    let sign: u64 = 1 << 63
+    let base = unsigned_bits(low) ^ sign
+    let limit = (unsigned_bits(high) ^ sign) - base
+    let mask: u64 = 1
+    while mask < limit { mask = (mask << 1) | 1 }
+    let bytes: Vec<u8> = [0,0,0,0,0,0,0,0]
+    loop {
+        if Entropy.fill(mut bytes[..]) != 0 { out.unsupported = true; return .Null }
+        let bits: u64 = 0
+        for byte in bytes { bits = (bits << 8) | byte.to_u64() }
+        // Reject the unused tail rather than biasing the range with modulo.
+        let offset = bits & mask
+        if offset > limit { continue }
+        let rank = base + offset
+        return .Int(if rank < sign { std.i64.MIN + rank.to_i64() } else { (rank-sign).to_i64() })
+    }
 }
