@@ -15,6 +15,13 @@ def fixture_controls():
     metadata = b'--DESCRIPTION--\ntext\n--CREDITS--\nname\n--INI--\nprecision = 14\nserialize_precision=-1\nzend.assertions=1\ndate.timezone=UTC\n'
     if parse_fixture(title + metadata + body) != (b'EXPECT', b'<?php echo "x";\r\n', b'x\x00\r\n', None):
         raise SystemExit('PHPT metadata changed source or expectation bytes')
+    eof = b'--FILEEOF--\n<?php\r\necho "x"; ?> \t\r\n\n--EXPECT--\nx \t\r\n'
+    marker = b'--WHITESPACE_SENSITIVE--\n'
+    if parse_fixture(title + marker + eof) != (b'EXPECT', b'<?php\r\necho "x"; ?> \t', b'x \t\r\n', None):
+        raise SystemExit('FILEEOF changed interior whitespace, trailing blanks or expected bytes')
+    for extra in [b'--FILE--\n', b'--FILEEOF--\n', marker * 2, marker + b'bad\n', b'--FILE_EXTERNAL--\nx.php\n']:
+        if parse_fixture(title + extra + eof) is not None:
+            raise SystemExit('Accepted conflicting PHPT sections')
     for invalid in [b'0', b'08191', b'8191;foo', b'65535', b'8191\nerror_reporting=4095', b'E_ALL', b'8191\x00']:
         if parse_fixture(title + b'--INI--\nerror_reporting=' + invalid + b'\n' + body) is not None:
             raise SystemExit(f'Accepted unsafe or unsupported reporting mask: {invalid!r}')

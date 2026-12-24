@@ -58,15 +58,17 @@ def parse_fixture(data):
     # Match section headers, not output such as '-- Iteration 1 --'. Strip
     # only header terminators: both executables must see the original bytes.
     sections = list(re.finditer(rb'^--([_A-Z]+)--(\r?\n)?', data, re.M))
-    if len(sections) < 3 or sections[0][1] != b'TEST' or sections[-2][1] != b'FILE':
+    if len(sections) < 3 or sections[0][1] != b'TEST' or sections[-2][1] not in (b'FILE', b'FILEEOF'):
         return None
     seen = set()
     reporting = None
     for index, header in enumerate(sections[1:-2], 1):
         kind = header[1]
-        if not header[2] or kind not in (b'CREDITS', b'DESCRIPTION', b'INI', b'SKIPIF', b'EXTENSIONS') or kind in seen:
+        if not header[2] or kind not in (b'CREDITS', b'DESCRIPTION', b'INI', b'SKIPIF', b'EXTENSIONS', b'WHITESPACE_SENSITIVE') or kind in seen:
             return None
         seen.add(kind)
+        if kind == b'WHITESPACE_SENSITIVE' and data[header.end():sections[index+1].start()].strip():
+            return None
         if kind == b'EXTENSIONS':
             required = data[header.end():sections[index+1].start()].strip().splitlines()
             if not required or any(not re.fullmatch(rb'[a-z0-9_]+', name) or name not in fixture_extensions()
@@ -95,7 +97,11 @@ def parse_fixture(data):
     source, expected = sections[-2:]
     if not source[2] or not expected[2]:
         return None
-    return expected[1], data[source.end():expected.start()], data[expected.end():], reporting
+    program = data[source.end():expected.start()]
+    # run-tests.php removes only trailing line breaks from FILEEOF, before execution.
+    if source[1] == b'FILEEOF':
+        program = program.rstrip(b'\r\n')
+    return expected[1], program, data[expected.end():], reporting
 
 
 def fixture_parts(path, expectation=b'EXPECT'):

@@ -776,6 +776,26 @@ if __name__ == '__main__':
         print('PASS', case)
     total = sum(1 for _ in root.rglob('*.phpt'))
     print(f'{len(set(ZEND_CASES + PHPT_EXPECT))} selected Zend tests passed out of {total} files in Zend/tests')
+    language = root.parents[1] / 'tests/lang'
+    for case in '''001 002 003 004 005 006 007 008 009 010 011 012 017 020 021 022 026 027
+                   030 032 033 035 036 037 040 041 042 043 044 comments comments2
+                   array_shortcut_001 array_shortcut_002 array_shortcut_003 array_shortcut_005
+                   bison1 bug18872 bug21094 bug21600 bug21669 bug21849 bug22510'''.split():
+        path = language / (case + '.phpt')
+        parts = read_fixture(path)
+        result = check_fixture(path, parts) if parts else 'excluded'
+        if result != 'pass':
+            raise SystemExit(f'lang/{case}: {result}')
+        print('PASS lang', case)
+    compare_source('dynamic static calls resolve the class before the method and arguments', br'''<?php
+        class Target {}
+        function argument() { echo 'evaluated'; }
+        spl_autoload_register(function($name) { echo $name, "\n"; });
+        foreach (['\Missing', 'target', null] as $class) {
+            foreach ([1, 'absent'] as $method) {
+                try { $class::$method(argument()); } catch (Error $e) { echo $e->getMessage(), "\n"; }
+            }
+        }''')
     output = root.parents[1] / 'tests/output'
     date_tests = root.parents[1] / 'ext/date/tests'
     for case in ['gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',

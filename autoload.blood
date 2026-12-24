@@ -233,7 +233,12 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
         return pc+1
     }
     if call.op == "load_scope" {
-        if kind.is_empty() { out.fatal = "Error: Class \"${call.name}\" not found" }
+        if kind.is_empty() {
+            // The loader sees the unqualified lookup key. The error keeps a leading slash.
+            let scope = code[pc].words[1]
+            let spelling = if scope.starts_with(":") { binary_text(read_value(h, scope[1..].clone(), mut out)) } else { call.name.clone() }
+            out.fatal = "Error: Class \"$spelling\" not found"
+        }
         return pc+1
     }
     if call.op == "variance" { return if code[pc+1].words[0] == "class" { code[pc].target } else { pc } }
