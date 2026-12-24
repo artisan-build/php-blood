@@ -11,7 +11,12 @@ priv fn static_scope(mut p: Parser, line: u64) -> str fails { std.Malformed } {
     let name = peek(p).to_owned()
     let slot = name_of(mut p)?
     if slot != "this" { emit(mut p, line, ["check_var", slot.clone(), move name]) }
-    ":$slot"
+    // PHP fetches a variable class before evaluating the RHS. A literal
+    // class is resolved later, at the static property instruction itself.
+    let receiver = temporary(mut p)
+    emit(mut p, line, ["copy", receiver.clone(), move slot])
+    emit(mut p, line, ["load_scope", ":$receiver"])
+    ":$receiver"
 }
 
 priv fn static_field_name(mut p: Parser) -> str fails { std.Malformed } {
@@ -115,7 +120,8 @@ priv fn static_property(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
     if !out.fatal.is_empty() { return }
     let declaration = class_at(code, name)
     let canonical = if declaration < code.len() { code[declaration].words[1].clone() } else { internal_type(name) }
-    if !canonical.is_empty() { name = canonical.clone() }
+    if canonical.is_empty() { out.fatal = "Error: Class \"$name\" not found"; return }
+    name = canonical.clone()
     let field_name = if w[2].starts_with(":") { "$$${property_name(h, w[2], mut out)}" } else { w[2].clone() }
     if w[3] == "unset" { out.fatal = "Error: Attempt to unset static property $name::$field_name"; return }
     let scope = scope_of(h)
@@ -135,8 +141,7 @@ priv fn static_property(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
     let value = Value.Undefined
     if at == code.len() {
         if !quiet {
-            out.fatal = if canonical.is_empty() { "Error: Class \"$name\" not found" }
-                else { "Error: Access to undeclared static property $name::$field_name" }
+            out.fatal = "Error: Access to undeclared static property $name::$field_name"
             return
         }
     } else {
