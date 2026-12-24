@@ -152,8 +152,8 @@ def parse_fixture(data, path=None):
                     options[name] = int(value)
                 elif name == b'register_argc_argv' and value in (b'On', b'1', b'0'):
                     options[name] = int(value != b'0')
-                elif name == b'variables_order' and value == b'GPS':
-                    options[name] = 'GPS'
+                elif name == b'variables_order' and re.fullmatch(rb'(?i)[egpcs]{1,5}|"[egpcs]{1,5}"', value):
+                    options[name] = value.strip(b'"').decode('ascii')
                 elif name in (b'precision', b'serialize_precision') and value != fixture_defaults()[name]:
                     if not re.fullmatch(rb'-1|0|[1-9][0-9]{0,3}', value) or int(value) > 1075:
                         return None

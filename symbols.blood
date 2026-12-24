@@ -27,6 +27,13 @@ priv fn bare_globals(p: Parser) -> bool {
     peek(p) == "$$GLOBALS" && p.tokens[p.cursor+1].text != "["
 }
 
+priv fn global_operand(p: Parser) -> bool {
+    match peek(p) {
+        "$$GLOBALS" | "$$_SERVER" | "$$_GET" | "$$_POST" | "$$_COOKIE" | "$$_FILES" | "$$_ENV" | "$$_REQUEST" => true,
+        _ => false,
+    }
+}
+
 priv fn symbol_key(mut p: Parser, line: u64, quiet: bool) -> str fails { std.Malformed } {
     if accept(mut p, "$$GLOBALS") {
         expect(mut p, "[")?
@@ -36,6 +43,12 @@ priv fn symbol_key(mut p: Parser, line: u64, quiet: bool) -> str fails { std.Mal
         }
         let key = expression(mut p)?
         expect(mut p, "]")?
+        return key
+    }
+    if global_operand(p) {
+        let key = temporary(mut p)
+        let name = take_token(mut p)?
+        emit(mut p, line, ["set", key.clone(), "s${std.enc.hex_str(name[1..])}"])
         return key
     }
     expect(mut p, "$$")?
@@ -165,8 +178,38 @@ priv fn symbol_place(mut h: Heap, w: Vec<str>, start: u64, end: u64, key: Value,
     .Some(.Item { table, index })
 }
 
+priv fn cli_array(mut h: Heap, name: str, args: u64) -> Value needs { WallClock } {
+    let table = allocate(mut h)
+    if name == "_SERVER" && !h.variables_order.contains("S") && !h.variables_order.contains("s") { return .Array(table) }
+    if name == "_SERVER" || (name == "_ENV" && (h.variables_order.contains("E") || h.variables_order.contains("e"))) {
+        let i: u64 = 0
+        while i < h.environment.len() {
+            let key = h.environment[i].clone()
+            let value = std.bytes.of_str(h.environment[i+1])
+            debug_item(mut h, table, key, .Binary(move value))
+            i += 2
+        }
+    }
+    if name == "_SERVER" {
+        let file = h.filename.clone()
+        let path = if file == "Standard input code" { "" } else { file.clone() }
+        for key in ["PHP_SELF", "SCRIPT_NAME"] { debug_item(mut h, table, key, .Binary(std.bytes.of_str(file))) }
+        for key in ["SCRIPT_FILENAME", "PATH_TRANSLATED"] { debug_item(mut h, table, key, .Binary(std.bytes.of_str(path))) }
+        debug_item(mut h, table, "DOCUMENT_ROOT", .Binary([]))
+        if current_instant(.Utc) is .Some(now) {
+            let time = now.seconds.to_f64()+now.micros.to_f64()/1000000.0
+            debug_item(mut h, table, "REQUEST_TIME_FLOAT", .Double(time.to_bits()))
+            debug_item(mut h, table, "REQUEST_TIME", .Int(now.seconds))
+        }
+        let count = h.script_args.len().to_i64()+1
+        debug_item(mut h, table, "argv", .Array(args))
+        debug_item(mut h, table, "argc", .Int(count))
+    }
+    .Array(table)
+}
+
 // Keep the CLI snapshot separate: changing $argv does not affect getopt().
-priv fn seed_arguments(mut h: Heap, names: Vec<str>) {
+priv fn seed_arguments(mut h: Heap, ins: Instruction) needs { WallClock } {
     let args = allocate(mut h)
     let file = Value.Binary(std.bytes.of_str(h.filename))
     let first = create(mut h, move file)
@@ -176,10 +219,13 @@ priv fn seed_arguments(mut h: Heap, names: Vec<str>) {
         let cell = create(mut h, .Binary(move bytes))
         append_dense(mut h, args, cell)
     }
-    for name in ["argv", "argc"] {
+    let globals: Vec<str> = ["argv", "argc", "_GET", "_POST", "_COOKIE", "_FILES", "_SERVER"]
+    for i in ins.target..ins.words.len() { globals.push(ins.words[i].clone()) }
+    for name in globals {
         let key = Value.Binary(std.bytes.of_str(name))
-        let .Some(place) = symbol_place(mut h, names, 1, names.len(), key, true, false) else { assert false; return }
-        let value = if name == "argv" { Value.Array(args) } else { Value.Int(h.script_args.len().to_i64()+1) }
+        let .Some(place) = symbol_place(mut h, ins.words, 1, ins.target, key, true, false) else { assert false; return }
+        let value = if name == "argv" { Value.Array(args) } else if name == "argc" { Value.Int(h.script_args.len().to_i64()+1) }
+            else { cli_array(mut h, name, args) }
         if place is .Var(slot) {
             let cell = create(mut h, move value)
             h.vars[slot] = cell
@@ -188,6 +234,7 @@ priv fn seed_arguments(mut h: Heap, names: Vec<str>) {
             assign(mut h, cell, move value)
         }
     }
+    h.cli_names = move globals
 }
 
 // Snapshot the selected scope, retaining only actual reference groups.
@@ -196,7 +243,7 @@ priv fn symbol_view(mut h: Heap, w: Vec<str>, mut out: Output) {
     let result = allocate(mut h)
     let global = outer || h.frames.is_empty()
     if global {
-        for name in ["argv", "argc"] {
+        for name in h.cli_names.clone() {
             let key = Value.Binary(std.bytes.of_str(name))
             let .Some(place) = symbol_place(mut h, w, 4, w.len(), key, false, outer) else { continue }
             let cell = if outer && place is .Var(slot) { h.frames[0].vars[slot] } else { lookup(h, place) }
@@ -206,7 +253,7 @@ priv fn symbol_view(mut h: Heap, w: Vec<str>, mut out: Output) {
         }
     }
     for i in 4..w.len() {
-        if global && (w[i] == "$$argv" || w[i] == "$$argc") { continue }
+        if global && h.cli_names.contains(w[i][1..]) { continue }
         let cell = if outer { h.frames[0].vars[i-4] } else { h.vars[i-4] }
         if cell == 0 || h.cells[cell].value == Value.Undefined { continue }
         let key = Value.Binary(std.bytes.of_str(w[i][1..]))
@@ -219,7 +266,7 @@ priv fn symbol_view(mut h: Heap, w: Vec<str>, mut out: Output) {
             let cell = h.tables[extra].entries[i].cell
             if cell == 0 { continue }
             let key = h.tables[extra].entries[i].key.clone()
-            if global && (binary_text(key) == "argv" || binary_text(key) == "argc") { continue }
+            if global && h.cli_names.contains(binary_text(key)) { continue }
             let copy = copy_element(mut h, cell)
             insert(mut h, result, move key, copy)
         }

@@ -690,6 +690,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             return 2
         }
         let h = fresh()
+        // Do not pass arbitrary host credentials to interpreted code.
+        for key in ["LC_ALL", "TZ"] {
+            let value = std.os.env(key) catch { std.NotFound { .. } => continue }
+            h.environment.push(key.clone())
+            h.environment.push(move value)
+        }
         let inline_errors = args.len() >= 2 && args[1] == "--inline"
         let offset: u64 = if inline_errors { 2 } else { 1 }
         let reporting: i64 = -1
@@ -764,7 +770,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         }
         if args.len() > offset && args[offset] == "--register-args" { h.register_args = true; offset += 1 }
         if args.len() > offset && args[offset] == "--variables-order" {
-            if args.len() <= offset+1 || args[offset+1] != "GPS" { return 2 }
+            if args.len() <= offset+1 || args[offset+1].is_empty() || args[offset+1].len() > 5 { return 2 }
+            for letter in std.bytes.of_str(args[offset+1]) {
+                if !std.bytes.of_str("EGPCSegpcs").contains(letter) { return 2 }
+            }
             h.variables_order = args[offset+1].clone()
             offset += 2
         }
