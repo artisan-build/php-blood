@@ -12,7 +12,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
 throw/001 throw/002 throw/exit_in_finally throw/leaks
-error_reporting/bug81652
+error_reporting/bug81652 foreach/foreach_017
 attributes/001_placement attributes/003_ast_nodes attributes/009_doctrine_annotations_example
 attributes/028_grouped attributes/029_reflect_internal_symbols attributes/gh8421
 attributes/override/001 attributes/override/018 attributes/override/gh12189
@@ -869,6 +869,17 @@ if __name__ == '__main__':
         $a=[[2]];$before=$a;$x=5;
         try { snapshot()[0][0] =& $x; } catch (Error $e) { echo $e->getMessage(); }
         live()[0][0] =& $x; $x++; var_dump($a,$before);''')
+    compare_source('saving the removed slice changes the next foreach position', b'''<?php
+        function cut(&$a, $save) {
+            if ($save) { $removed = array_splice($a, 1, 2); }
+            else { array_splice($a, 1, 2); }
+        }
+        foreach ([false, true] as $save) {
+            $a = [0,1,2,3,4];
+            foreach ($a as &$v) { echo $v; if ($v === 0) cut($a, $save); }
+            unset($v);
+            echo ':';
+        }''', b'034:0:')
     compare_source('prepend through an alias moves both active reference loops', b'''<?php
         function prepend(&$a){array_unshift($a,8,9);}
         $a=[1,2,3];$once=true;

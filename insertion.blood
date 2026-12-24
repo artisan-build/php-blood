@@ -49,18 +49,18 @@ priv fn edit_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u
     } else if extras { out.fatal = "ArgumentCountError: $op() does not accept unknown named parameters" }
     else {
         let cell = h.vars[variable(w[base])]
-        if op == "array_unshift" && argc > 1 { advance_prepend(mut h, code, pc, cell, (argc-1).to_i64()) }
         let result = if array_sort(op) { sort_array(mut h, op, cell, args, mut out) }
-            else { insert_values(mut h, op, cell, args, mut out) }
+            else { insert_values(mut h, code, pc, op, cell, args, mut out) }
         if out.fatal.is_empty() { write_slot(mut h, dst, move result, mut out); return }
     }
     if extras { builtin_error(mut h, code, pc, op, base, mut out) }
     else { window_error(mut h, code, op, args, mut out) }
 }
 
-// An unshift moves the next element of every live by-reference loop, even
-// when a helper prepends through an alias. Value loops own separate snapshots.
-priv fn advance_prepend(mut h: Heap, code: Vec<Instruction>, pc: u64, cell: u64, count: i64) {
+// Helpers can edit the loop's array through an alias in an earlier frame.
+// Value loops own separate snapshots and must keep their original positions.
+priv fn reference_cursors(h: Heap, code: Vec<Instruction>, pc: u64, cell: u64) -> Vec<u64> {
+    let cursors: Vec<u64> = []
     for i in 0..code.len() {
         let ins = code[i]
         if ins.words[0] != "next_ref" { continue }
@@ -73,9 +73,18 @@ priv fn advance_prepend(mut h: Heap, code: Vec<Instruction>, pc: u64, cell: u64,
             let source = if current { h.vars[root] } else { h.frames[j].vars[root] }
             if source != cell { continue }
             let cursor = if current { h.vars[slot] } else { h.frames[j].vars[slot] }
-            if h.cells[cursor].value is .Int(n) { assign(mut h, cursor, .Int(n+count)) }
+            if h.cells[cursor].value is .Int(_) { cursors.push(cursor) }
         }
     }
+    cursors
+}
+
+priv fn next_cursor(h: Heap, cursors: Vec<u64>, start: u64) -> u64 {
+    let next = std.u64.MAX
+    for cursor in cursors {
+        if h.cells[cursor].value is .Int(n) && n.to_u64() >= start && n.to_u64() < next { next = n.to_u64() }
+    }
+    next
 }
 
 // Both splice outputs start dense and can acquire string keys, never holes.
@@ -89,7 +98,7 @@ priv fn splice_item(mut h: Heap, target: u64, move key: Value, c: u64) {
     insert(mut h, target, move key, item)
 }
 
-priv fn insert_values(mut h: Heap, op: str, cell: u64, args: Vec<Value>, mut out: Output) -> Value {
+priv fn insert_values(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, cell: u64, args: Vec<Value>, mut out: Output) -> Value {
     if op == "array_push" {
         let id = writable(mut h, cell)
         // A failed second append leaves the first one in the array.
@@ -126,9 +135,19 @@ priv fn insert_values(mut h: Heap, op: str, cell: u64, args: Vec<Value>, mut out
             } else if n < 0 { stop = size+n } else if n < size-first { stop = first+n }
         }
     }
+    let cursors = reference_cursors(h, code, pc, cell)
+    if !splice {
+        for cursor in cursors {
+            if h.cells[cursor].value is .Int(n) { assign(mut h, cursor, .Int(n+args.len().to_i64()-1)) }
+        }
+        cursors.clear()
+    }
+    let next = next_cursor(h, cursors, 0)
+    let used = pc+1 == code.len() || code[pc+1].words[0] != "discard"
     let dst = allocate(mut h)
     let removed = if splice { allocate(mut h) } else { dst }
     let ordinal: i64 = 0
+    let tail: i64 = 0
     let count = h.tables[src].entries.len()
     for i in 0..count+1 {
         if i < count && h.tables[src].entries[i].cell == 0 { continue }
@@ -152,6 +171,25 @@ priv fn insert_values(mut h: Heap, op: str, cell: u64, args: Vec<Value>, mut out
         }
         if i == count { break }
         let target = if ordinal >= first && ordinal < stop { removed } else { dst }
+        if ordinal < first { tail = i.to_i64()+1 }
+        // Zend moves cursors while copying buckets. A cursor moved forward
+        // can be moved again. Saving the removed slice also advances the
+        // output position used for cursor updates, even for a deletion.
+        if splice && target == removed && ordinal+1 == size {
+            for cursor in cursors {
+                if h.cells[cursor].value is .Int(n) && n > tail { assign(mut h, cursor, .Int(tail)) }
+            }
+        }
+        // A mixed array leaves its first deleted cursor in place, so the
+        // forward scan never reaches any later nested cursor either.
+        if i == next && (target == dst || h.tables[src].packed_capacity != 0) {
+            let saved = if used { h.tables[removed].entries.len() } else { 0 }
+            let pos = if target == removed { stop } else { (h.tables[dst].entries.len()+saved).to_i64() }
+            for cursor in cursors {
+                if h.cells[cursor].value == Value.Int(i.to_i64()) { assign(mut h, cursor, .Int(pos)) }
+            }
+            next = next_cursor(h, cursors, i+1)
+        }
         let key = h.tables[src].entries[i].key.clone()
         let c = h.tables[src].entries[i].cell
         splice_item(mut h, target, move key, c)
