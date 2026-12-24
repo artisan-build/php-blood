@@ -100,6 +100,10 @@ priv fn parent_access(mut p: Parser, line: u64, dst: str) fails { std.Malformed 
         else if parts[2] != "$op()" { "Must not use $label in a different property hook (${parts[2][0..3]})" }
         else { "" }
     if !error.is_empty() { emit(mut p, line, ["declaration_error", move error]) }
+    if callable_placeholder(mut p) {
+        emit(mut p, line, ["declaration_error", "Cannot create Closure for parent property hook call"])
+        return
+    }
     arguments(mut p, line, ["parent_hook", field[1..].clone(), dst.clone(), "this"])?
 }
 
@@ -160,6 +164,17 @@ priv fn call_parent_hook(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     pc+1
 }
 
+// After a declaration error, consume the remainder of this list without
+// compiling an invalid hook body as a class member.
+priv fn discard_hooks(mut p: Parser) fails { std.Malformed } {
+    let depth: u64 = 1
+    while depth > 0 {
+        let token = take_token(mut p)?
+        if token == "{" { depth += 1 }
+        if token == "}" { depth -= 1 }
+    }
+}
+
 // The presence of a literal $this->name in either body determines storage,
 // even when the expression is unreachable. A short setter implies that write.
 priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, prototype: bool, access: str, setter: str) -> bool fails { std.Malformed } {
@@ -169,6 +184,7 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
     let from_trait = p.code[class_index].words[3] == "trait"
     let required = false
     let backed = false
+    let opening = p.tokens[p.cursor-1].line
     while !accept(mut p, "}") {
         let attrs = declaration_attributes(mut p)?
         let line = row(p)
@@ -184,26 +200,29 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
         let is_final = accept(mut p, "final")
         if is_final && accept(mut p, "final") { emit(mut p, line, ["modifier_error", "Multiple final modifiers are not allowed"]) }
         if is_final && access == "private" { emit(mut p, line, ["declaration_error", "Property hook cannot be both final and private"]) }
+        if peek(p) == "public" || peek(p) == "private" || peek(p) == "protected" || peek(p) == "static" || peek(p) == "abstract" || peek(p) == "readonly" {
+            let modifier = take_token(mut p)?
+            emit(mut p, line, ["modifier_error", "Cannot use the $modifier modifier on a property hook"])
+            discard_hooks(mut p)?
+            return false
+        }
         let by_ref = accept(mut p, "&")
-        let op = std.text.ascii_lower_str(identifier(mut p)?)
-        if op != "get" && op != "set" { fail std.Malformed { at: line } }
-        if by_ref && op != "get" { fail std.Malformed { at: line } }
+        let spelling = identifier(mut p)?
+        let op = std.text.ascii_lower_str(spelling)
+        if op != "get" && op != "set" {
+            emit(mut p, line, ["declaration_error", "Unknown hook \"$spelling\" for property $owner::$field, expected \"get\" or \"set\""])
+            discard_hooks(mut p)?
+            return false
+        }
+        if op == "get" && peek(p) == "(" {
+            emit(mut p, line, ["declaration_error", "get hook of property $owner::$field must not have a parameter list"])
+            discard_hooks(mut p)?
+            return false
+        }
+        if by_ref && op == "set" { emit(mut p, line, ["compile_warning", "Deprecated: $owner::$field::set(): Returning by reference from a void function is deprecated"]) }
         if check_override { emit(mut p, line, ["hook_override", field.clone(), op.clone()]) }
         if seen.contains(op) { emit(mut p, line, ["declaration_error", "Cannot redeclare property hook \"$op\""]) }
         seen.push(op.clone())
-        if accept(mut p, ";") {
-            if !prototype { emit(mut p, line, ["declaration_error", "Non-abstract property hook must have a body"]) }
-            if is_final { emit(mut p, line, ["declaration_error", "Property hook cannot be both abstract and final"]) }
-            required = true
-            let start = p.code.len()
-            let header: Vec<str> = ["abstract_hook", "$owner::$field::$op", if by_ref { "ref" } else { "" }, if op == "get" { hint.clone() } else { "void" }]
-            if op == "set" { header.push("$$value"); header.push(""); header.push(hint.clone()) }
-            emit(mut p, line, move header)
-            member_attributes(mut p.code, attrs.records, owner, "4", "$field::$op")
-            patch_here(mut p, start)
-            continue
-        }
-        if interface { emit(mut p, line, ["declaration_error", "Abstract property hook cannot have body"]) }
         let globals = std.mem.take(mut p.names)
         let outer_statics = std.mem.take(mut p.static_names)
         let context = std.mem.take(mut p.context)
@@ -212,25 +231,65 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
         p.context = "$full()"
         let flags = if is_final { if by_ref { "final_ref" } else { "final" } } else if by_ref { "ref" } else { "" }
         let header: Vec<str> = ["hook", full.clone(), move flags, if op == "get" { hint.clone() } else { "void" }]
+        let records: Vec<Instruction> = []
+        let sensitive = false
         if op == "set" {
             let param = "$$value"
             let kind = hint.clone()
             if accept(mut p, "(") {
-                kind = if is_variable(p) { "" } else { type_hint(mut p, class_index, line)? }
-                param = take_token(mut p)?
-                expect(mut p, ")")?
-                if !subtype(p.code, hint, kind) { fail std.Malformed { at: line } }
+                let attrs_param = declaration_attributes(mut p)?
+                let invalid = validate_markers(attrs_param.records, 0, 32, false)
+                if !invalid.is_empty() { emit(mut p, line, ["declaration_error", move invalid]) }
+                kind = if is_variable(p) || peek(p) == "&" || peek(p) == "..." || peek(p) == ")" { "" } else { type_hint(mut p, class_index, line)? }
+                let ref = accept(mut p, "&")
+                let rest = accept(mut p, "...")
+                let present = is_variable(p)
+                if present { param = take_token(mut p)? }
+                let label = "Parameter $param of set hook $owner::$field"
+                let reason = if ref { "$label must not be pass-by-reference" }
+                    else if rest { "$label must not be variadic" }
+                    else if peek(p) == "=" { "$label must not have a default value" }
+                    else {
+                        let _ = accept(mut p, ",")
+                        if !present || !accept(mut p, ")") { "set hook of property $owner::$field must accept exactly one parameters" } else { "" }
+                    }
+                if !reason.is_empty() {
+                    emit(mut p, line, ["declaration_error", move reason])
+                    discard_hooks(mut p)?
+                    p.context = move context
+                    p.names = move globals
+                    p.static_names = move outer_statics
+                    return false
+                }
+                if hint.is_empty() != kind.is_empty() || !subtype(p.code, hint, kind) {
+                    let names: Vec<str> = []
+                    unresolved_types(p.code, hint, kind, mut names)
+                    let message = "Type of parameter $param of hook $full must be compatible with property type"
+                    if names.is_empty() { emit(mut p, line, ["declaration_error", move message]) }
+                    else { emit(mut p, line, ["setter_contract", hint.clone(), kind.clone(), move message]) }
+                }
+                for record in attrs_param.records {
+                    if std.text.eq_ignore_ascii_case(record.words[1], "SensitiveParameter") { sensitive = true }
+                }
+                member_attributes(mut records, attrs_param.records, owner, "32", param[1..].clone())
             }
             if slot_for(mut p, param.clone())? != "a" { fail std.Malformed { at: line } }
             header.push(move param)
             header.push("")
             header.push(move kind)
         }
+        if peek(p) == ";" {
+            if !prototype { emit(mut p, line, ["declaration_error", "Non-abstract property hook must have a body"]) }
+            if is_final { emit(mut p, line, ["declaration_error", "Property hook cannot be both abstract and final"]) }
+            required = true
+            header[0] = "abstract_hook"
+        } else if interface { emit(mut p, line, ["declaration_error", "Abstract property hook cannot have body"]) }
         let start = p.code.len()
         emit(mut p, line, move header)
         if !attrs.deprecated.is_empty() { emit(mut p, line, ["deprecated", attrs.deprecated.clone(), attrs.since.clone()]) }
         let begin = p.cursor
-        if accept(mut p, "=>") {
+        if peek(p) == ";" { p.cursor += 1 }
+        else if accept(mut p, "=>") {
             let result = expression(mut p)?
             expect(mut p, ";")?
             if op == "set" {
@@ -250,6 +309,8 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
         }
         link_labels(mut p, start+1)
         member_attributes(mut p.code, attrs.records, owner, "4", "$field::$op")
+        for record in records { p.code.push(record.clone()) }
+        if sensitive { emit(mut p, line, ["sensitive", "0"]) }
         patch_here(mut p, start)
         if from_trait { trait_magic(mut p, start) }
         link_symbols(mut p, start)
@@ -258,7 +319,7 @@ priv fn property_hooks(mut p: Parser, class_index: u64, field: str, hint: str, p
         p.static_names = move outer_statics
         p.context = move context
     }
-    if seen.is_empty() { fail std.Malformed { at: row(p) } }
+    if seen.is_empty() { emit(mut p, opening, ["declaration_error", "Property hook list must not be empty"]) }
     if !backed && seen.len() == 1 && !setter.is_empty() && setter != access && resolve_hooks(p.code, owner, field[1..]).virtual {
         let label = if seen[0] == "get" { "Read" } else { "Write" }
         let end = p.tokens[p.cursor-2].line

@@ -1,11 +1,22 @@
 namespace php_blood
 
 priv fn member_attributes(mut dst: Vec<Instruction>, records: Vec<Instruction>, owner: str, target: str, name: str) {
+    if records.is_empty() { return }
+    // The parser encounters these arguments before the field name.
+    let field = if target == "8" { name.clone() }
+        else if target == "4" && name.starts_with("$$") { name.split("::")[0][1..].clone() } else { "" }
+    let encoded = "s${std.enc.hex_str(field)}"
     for record in records {
         let attr = record.clone()
         attr.words[2] = target.clone()
         attr.words[3] = owner.clone()
         attr.words[4] = name.clone()
+        if !field.is_empty() {
+            for i in 0..(attr.words.len()-5)/2 {
+                let arg = attr.words[6+2*i].replace("#@property", encoded)
+                attr.words[6+2*i] = move arg
+            }
+        }
         dst.push(move attr)
     }
 }
