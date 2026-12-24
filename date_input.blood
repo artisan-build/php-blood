@@ -39,6 +39,39 @@ priv fn date_fraction(bytes: Vec<u8>, mut pos: u64) -> i64 {
     micros
 }
 
+priv fn civil_day(bytes: Vec<u8>, mut pos: u64) -> Option<i64> {
+    if bytes.len() < 7 { return .None }
+    if bytes.len() >= 8 && bytes[2] == '/' && bytes[5] == '/' {
+        let month = date_number(bytes, 0, 2)
+        let day = date_number(bytes, 3, 2)
+        pos = if bytes.len() >= 10 && date_number(bytes, 6, 4) >= 0 { 10 } else { 8 }
+        let year = date_number(bytes, 6, pos-6)
+        if year < 0 || month < 1 || month > 12 || day < 1 || day > 31 { return .None }
+        if pos == 8 { year += if year < 70 { 2000 } else { 1900 } }
+        return .Some(calendar_day(year, month, day))
+    }
+    let y = date_number(bytes, 0, 4)
+    if y < 0 { return .None }
+    if bytes.len() == 7 && bytes[4] == '-' {
+        let m = date_number(bytes, 5, 2)
+        if m < 1 || m > 12 { return .None }
+        pos = 7
+        return .Some(calendar_day(y, m, 1))
+    }
+    if bytes.len() == 7 || (bytes.len() == 8 && bytes[4] == '.') {
+        let day = date_number(bytes, bytes.len()-3, 3)
+        if day < 1 || day > 366 { return .None }
+        pos = bytes.len()
+        return .Some(january(y)+day-1)
+    }
+    if bytes.len() < 10 || bytes[4] != '-' || bytes[7] != '-' { return .None }
+    let m = date_number(bytes, 5, 2)
+    let d = date_number(bytes, 8, 2)
+    if m < 1 || m > 12 || d < 1 || d > 31 { return .None }
+    pos = 10
+    .Some(calendar_day(y, m, d))
+}
+
 priv fn parse_instant(bytes: Vec<u8>) -> Option<Instant> {
     if bytes.is_empty() || bytes.len() > 40 { return .None }
     if bytes[0] == '@' {
@@ -60,27 +93,35 @@ priv fn parse_instant(bytes: Vec<u8>) -> Option<Instant> {
         }
         return .Some(Instant { seconds, micros, zone: .Offset(0) })
     }
-    if bytes.len() < 10 || bytes[4] != '-' || bytes[7] != '-' { return .None }
-    let y = date_number(bytes, 0, 4)
-    let m = date_number(bytes, 5, 2)
-    let d = date_number(bytes, 8, 2)
-    if y < 0 || m < 1 || m > 12 || d < 1 || d > 31 { return .None }
-    let seconds = calendar_day(y, m, d)*86400
-    let pos: u64 = 10
-    if bytes.len() >= 16 && (bytes[10] == 'T' || bytes[10] == ' ') && bytes[13] == ':' {
-        let hour = date_number(bytes, 11, 2)
-        let minute = date_number(bytes, 14, 2)
+    let pos: u64 = 0
+    let .Some(day) = civil_day(bytes, mut pos) else { return .None }
+    let seconds = day*86400
+    let micros: i64 = 0
+    if pos < bytes.len() && (bytes[pos] == 'T' || bytes[pos] == ' ') && date_number(bytes, pos+1, 1) >= 0 {
+        pos += 1
+        let end = bytes.len()
+        if (end-pos == 3 || end-pos == 4) && (bytes[end-1] == 'm' || bytes[end-1] == 'M') {
+            let hour = date_number(bytes, pos, end-pos-2)
+            let suffix = bytes[end-2] | 32
+            if hour < 1 || hour > 12 || (suffix != 'a' && suffix != 'p') { return .None }
+            seconds += hour%12*3600+if suffix == 'p' { 43200 } else { 0 }
+            return .Some(Instant { seconds, micros, zone: .Utc })
+        }
+        let hour = date_number(bytes, pos, 2)
+        pos += 2
+        if pos < end && bytes[pos] == ':' { pos += 1 }
+        let minute = date_number(bytes, pos, 2)
         if hour < 0 || hour > 24 || minute < 0 || minute > 59 { return .None }
         seconds += hour*3600+minute*60
-        pos = 16
+        pos += 2
         if pos < bytes.len() && bytes[pos] == ':' {
-            let second = date_number(bytes, 17, 2)
+            let second = date_number(bytes, pos+1, 2)
             if second < 0 || second > 60 { return .None }
             seconds += second
-            pos = 19
+            pos += 3
+            micros = date_fraction(bytes, mut pos)
         }
     }
-    let micros = if pos == 19 { date_fraction(bytes, mut pos) } else { 0 }
     if micros < 0 { return .None }
     if pos < bytes.len() && bytes[pos] == ' ' { pos += 1 }
     let zone = DateZone.Utc

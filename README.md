@@ -334,6 +334,8 @@ Kin recognizes the date extension's classes, interfaces and exception hierarchy.
 
 Both [date constructors](date_input.blood) accept `@` timestamps and four-digit `YYYY-MM-DD` dates with optional time, up to six fractional digits and a numeric `±HH:MM` offset, `Z` or `UTC`. PHP keeps `Z`, `UTC` and `+00:00` distinct even when the dates compare equal. Relative dates, regional timezone rules, general parse diagnostics, subclass factories and date serialization remain unsupported.
 
+`date_create`, `date_create_immutable` and `strtotime` share this parser. It also reads `YYYY-MM`, ordinal dates like `2024.060`, and `MM/DD/YY` or `MM/DD/YYYY` with compact times like `0045`. `date_format`, `date_offset_get` and `date_timestamp_get` read either kind of object. `date_timestamp_set` takes only a mutable date.
+
 `createFromMutable`, `createFromImmutable` and `createFromInterface` copy the instant. `setTimestamp` clears microseconds, while `setMicrosecond` preserves the second. Both setters return the original `DateTime` or a new `DateTimeImmutable`. PHP 8.5 warns when an immutable result goes unused, even when the call then throws `DateRangeError`. An explicit `(void)` cast suppresses only the warning.
 
 The [UTC calendar](calendar.blood) supports `checkdate`, `date` and `gmdate` with explicit timestamps, and `mktime` and `gmmktime` with all six components supplied (each bounded to ±10¹²). Kin accepts only UTC as the default timezone and never reads the clock. Three upstream programs check timestamp construction and formatting. PHP can report a 29-day February in a non-leap year: `L` narrows the year to 32 bits, but `t` uses the full year.

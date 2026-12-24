@@ -703,8 +703,18 @@ if __name__ == '__main__':
     output = root.parents[1] / 'tests/output'
     date_tests = root.parents[1] / 'ext/date/tests'
     for case in ['gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
-                 'localtime_variation4', 'localtime_variation5', 'gh14383', 'gh7758']:
+                 'localtime_variation4', 'localtime_variation5', 'gh14383', 'gh7758',
+                 'date_timestamp_get', 'timestamp-in-dst', 'bug70245', 'bug74652']:
         compare_source('date '+case, *fixture_parts(date_tests / (case+'.phpt')))
+    compare_source('procedural dates keep mutable identity and resolve two-digit years', b'''<?php
+foreach (['02/28/69 0045', '03/01/70 12am', '2023.366', '2024-01-01T01:23:45.678+05:45'] as $s) {
+    $a = date_create($s);
+    $b = date_create_immutable(timezone: null, datetime: $s);
+    var_dump(date_timestamp_get($a), strtotime($s, 0), date_offset_get($b), date_format($b, 'c u T'));
+    var_dump(date_timestamp_set($a, -1) === $a, $a, $b);
+    try { date_timestamp_set($b, 0); } catch (TypeError $e) { echo $e->getMessage(); }
+}
+''')
     compare_source('equal instants retain distinct timezone representations', b'''<?php
 $a = new DateTime('@-0.125');
 foreach (['1969-12-31 23:59:59.875 UTC', '1969-12-31T23:59:59.875Z',

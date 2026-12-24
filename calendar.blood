@@ -1,6 +1,8 @@
 namespace php_blood
 
 priv fn calendar_builtin(op: str) -> bool {
+    if op == "strtotime" || op == "date_create" || op == "date_create_immutable" || op == "date_format" ||
+        op == "date_timestamp_get" || op == "date_timestamp_set" || op == "date_offset_get" { return true }
     if op == "getdate" || op == "localtime" || op == "idate" { return true }
     op == "checkdate" || op == "gmmktime" || op == "gmdate" || op == "date" || op == "mktime" ||
         op == "date_default_timezone_get" || op == "date_default_timezone_set"
@@ -27,6 +29,22 @@ priv fn january(y: i64) -> i64 {
 }
 
 priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    if op == "strtotime" || op == "date_create" || op == "date_create_immutable" {
+        if args.is_empty() || (op != "strtotime" && args.len() == 2 && args[1] != Value.Null) { out.unsupported = true; return .Null }
+        let .Binary(input) = args[0] else { assert false; return .Null }
+        if op == "strtotime" && input.is_empty() { return .Bool(false) }
+        let .Some(moment) = parse_instant(input) else { out.unsupported = true; return .Null }
+        if op == "strtotime" { return .Int(moment.seconds) }
+        return new_instant(mut h, if op == "date_create" { "DateTime" } else { "DateTimeImmutable" }, moment)
+    }
+    if op == "date_format" || op == "date_timestamp_get" || op == "date_timestamp_set" || op == "date_offset_get" {
+        let .Object(id) = args[0] else { assert false; return .Null }
+        let .Some(time) = h.tables[id].instant else { out.unsupported = true; return .Null }
+        if op == "date_timestamp_get" { return .Int(time.seconds) }
+        if op == "date_offset_get" { return .Int(zone_seconds(time.zone)) }
+        if op == "date_format" { return utc_fields(mut h, "format", [args[1].clone()], time, mut out) }
+        return update_instant(mut h, id, "DateTime", "setTimestamp", args[1], mut out)
+    }
     if op == "date_default_timezone_get" { return .Binary(std.bytes.of_str("UTC")) }
     if op == "date_default_timezone_set" {
         if binary_text(args[0]) == "UTC" { return .Bool(true) }

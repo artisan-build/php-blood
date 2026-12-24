@@ -77,9 +77,8 @@ priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) ->
     }
 }
 
-priv fn update_instant(mut h: Heap, receiver: u64, owner: str, method: str, value: Value, mut out: Output) -> Value {
+priv fn update_instant(mut h: Heap, id: u64, owner: str, method: str, value: Value, mut out: Output) -> Value {
     let .Int(n) = value else { assert false; return .Null }
-    let .Object(id) = h.cells[receiver].value else { assert false; return .Null }
     let .Some(time) = h.tables[id].instant else { assert false; return .Null }
     let updated = if method == "setTimestamp" { Instant { seconds: n, micros: 0, zone: time.zone } } else {
         if n < 0 || n > 999999 {
@@ -147,11 +146,11 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
                 let .Some(time) = h.tables[src].instant else { out.unsupported = true; return true }
                 new_instant(mut h, owner, time)
             } else if factory { timestamp_object(mut h, owner, v, mut out) }
-            else if setter { update_instant(mut h, receiver, owner, method, v, mut out) }
             else {
                 let .Object(id) = h.cells[receiver].value else { assert false; return true }
                 let .Some(moment) = h.tables[id].instant else { assert false; return true }
-                utc_fields(mut h, "format", [move v], moment, mut out)
+                if setter { update_instant(mut h, id, owner, method, v, mut out) }
+                else { utc_fields(mut h, "format", [move v], moment, mut out) }
             }
         }
     } else if !args.is_empty() {
