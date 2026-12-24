@@ -1327,6 +1327,10 @@ if __name__ == '__main__':
             function f(string $x=B::Y,$y=4){var_dump($x,$y);}
             f('given');
             try{f(y:7);}catch(TypeError $e){echo $e->getMessage();}''')
+    compare_source('failed property writes leave their intermediate offsets in place', b'''<?php
+        try { $a[][2]->field=3; } catch(Error $e) { echo $e->getMessage(); }
+        var_dump($a);
+        $obj=new stdClass;$a=[[$obj]];$a[0][0]->field=4;var_dump($obj);''')
     compare_source('static access freezes the field name before loading the default', b'''<?php
         class A { static $x=B::Y; static $y=3; }
         $field='x';$owner='A';

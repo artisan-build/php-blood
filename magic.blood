@@ -386,7 +386,14 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let field = if op == "fetch" { w[3].clone() } else { parts[1].clone() }
     let name = property_name(h, field, mut out)
     let updating = op == "copy" || op == "unset" || (op == "fetch" && w.len() > 4 && w[4] == "update")
-    let obj = if updating && parts[0].contains("/") {
+    let obj = if op == "copy" && parts[0].contains("/") && !(h.cells[h.vars[variable(parts[0])]].value is .Object(_)) {
+        // Fetching the receiver for a write creates missing array slots even
+        // if the subsequent property assignment fails on the resulting null.
+        let path = w[1].split("/")
+        let root = write_root(mut h, path[0], .Nested)
+        let .Some(place) = walk_destination(mut h, root, path, 1, path.len()-1, .Nested, mut out) else { return pc+1 }
+        h.cells[lookup(h, place)].value.clone()
+    } else if updating && parts[0].contains("/") {
         let fixed = ""
         read_dimensions(h, parts[0].split("/"), if op == "unset" { "unset" } else { "property" }, mut fixed, mut out)
     } else { read_value(h, parts[0], mut out) }
