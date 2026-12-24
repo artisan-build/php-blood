@@ -1379,6 +1379,17 @@ test "forward a typed method result into a reference parameter" {
     }
 }
 
+test "rebound internal methods release the closure and exception frames" {
+    let code = compile_php("<?php $$d=new DateTime('@5'); $$f=$$d->getTimestamp(...); try { $$f->call(new DateTime('@2'), 1); } catch (ArgumentCountError $$e) { echo $$f(); }")?
+    provide { Allocator, LibMath, Entropy, WallClock } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "current dates release clock buffers and temporary receivers" {
     let code = compile_php("<?php $$d=new DateTimeImmutable(); echo $$d->setTimestamp(5)->getTimestamp();")?
     provide { Allocator, LibMath, Entropy, WallClock } {
