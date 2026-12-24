@@ -616,6 +616,11 @@ if __name__ == '__main__':
             }
         }
         var_dump(substr_count('ababa','aba',length:5),array_map(strrpos(...),['ababa'],['aba']));''')
+    compare_source('span masks use literal bytes and clamp both ends', br'''<?php
+        var_dump(strspn('abc','a..z',length:PHP_INT_MAX),strpbrk("a\0b","\0"));
+        foreach ([PHP_INT_MIN,-1,0,PHP_INT_MAX] as $offset) {
+            var_dump(strcspn('abc','', $offset, PHP_INT_MIN),strspn('abc','abc',$offset,PHP_INT_MAX));
+        }''')
     for call in ['str_contains("x")', 'strpos("x","",PHP_INT_MIN)', 'strrpos("x","x",2)',
                  'substr_count("a","",2)', 'substr_count("a","a",1,PHP_INT_MAX)',
                  'substr_count("a","a",1,PHP_INT_MIN)']:

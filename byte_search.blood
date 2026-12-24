@@ -2,7 +2,7 @@ namespace php_blood
 
 priv fn byte_search(op: str) -> bool {
     match op {
-        "strstr" | "stristr" | "strchr" | "strrchr" => true,
+        "strstr" | "stristr" | "strchr" | "strrchr" | "strspn" | "strcspn" | "strpbrk" => true,
         "str_contains" | "str_starts_with" | "str_ends_with" | "strpos" | "stripos" | "strrpos" | "strripos" | "substr_count" => true,
         _ => false,
     }
@@ -36,9 +36,38 @@ priv fn byte_prefix(pattern: Vec<u8>, fold: bool) -> Vec<u64> {
     prefix
 }
 
+// These masks are literal byte sets. Unlike trim(), they never expand ranges.
+priv fn byte_set(chars: Vec<u8>) -> Vec<bool> {
+    let mask: Vec<bool> = []
+    for _ in 0..256 { mask.push(false) }
+    for b in chars { mask[b.to_u64()] = true }
+    mask
+}
+
 priv fn search_bytes(op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(text) = args[0] else { assert false; return .Null }
     let .Binary(pattern) = args[1] else { assert false; return .Null }
+    if op == "strspn" || op == "strcspn" || op == "strpbrk" {
+        if op == "strpbrk" && pattern.is_empty() {
+            out.fatal = "ValueError: strpbrk(): Argument #2 ($$characters) must be a non-empty string"
+            return .Null
+        }
+        let size = text.len().to_i64()
+        let start: i64 = 0
+        let stop = size
+        if args.len() > 2 && args[2] is .Int(n) {
+            start = if n < -size { 0 } else if n < 0 { size+n } else if n > size { size } else { n }
+        }
+        if args.len() > 3 && args[3] is .Int(n) {
+            if n < 0 { stop = size+n } else if n < size-start { stop = start+n }
+        }
+        let mask = byte_set(pattern)
+        let at = start
+        while at < stop && mask[text[at.to_u64()].to_u64()] == (op == "strspn") { at += 1 }
+        if op != "strpbrk" { return .Int(at-start) }
+        if at == size { return .Bool(false) }
+        return byte_window(text, at.to_u64(), text.len())
+    }
     if op == "str_starts_with" || op == "str_ends_with" {
         if pattern.len() > text.len() { return .Bool(false) }
         let base = if op == "str_starts_with" { 0 } else { text.len()-pattern.len() }
