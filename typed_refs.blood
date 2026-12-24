@@ -15,6 +15,25 @@ priv fn source_field(h: Heap, src: SourceProperty) -> Field {
     h.tables[src.table].fields[src.index].clone()
 }
 
+// A write through an alias can outlive its original property during __toString.
+// Pin the destination cell and keep its diagnostic before running user code.
+priv fn string_reference(mut h: Heap, code: Vec<Instruction>, pc: u64, cell: u64, raw: Value, mut out: Output) -> u64 {
+    let .Object(id) = raw else { return pc }
+    if h.strict || h.cells[cell].sources.is_empty() { return pc }
+    let first = source_field(h, h.cells[cell].sources[0])
+    let members = type_members(first.hint)
+    if !members.contains("string") { return pc }
+    for member in members { if exact_type(h, raw, member) { return pc } }
+    let class = h.tables[id].lineage[0].clone()
+    let method = implementation(code, class, "__toString")
+    if method == code.len() { return pc }
+    let failure = "TypeError: Cannot assign ${given_type(h, raw)} to reference held by ${property_label(first)}"
+    h.cells[cell].owners += 1
+    let next = hook_frame(mut h, code, pc, method, raw, class, .ReferenceWrite { cell, failure: move failure }, [], mut out)
+    if next == pc { release(mut h, cell) }
+    next
+}
+
 // Taking a reference to an object without write access returns a detached
 // cell. Its object still aliases the original, but rebinding it cannot write back.
 priv fn reference_cell(mut h: Heap, path: str, mut out: Output) -> u64 {

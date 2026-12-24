@@ -7,6 +7,15 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    compare_source('failed catch binding crosses finally without chaining the caught exception', b'''<?php
+        class C { public int $v = 1; }
+        $c = new C; $x =& $c->v;
+        try {
+            try { throw new Exception('original'); }
+            catch (Exception $x) { echo 'caught'; }
+            catch (TypeError) { echo 'sibling'; }
+            finally { echo 'cleanup'; }
+        } catch (TypeError $e) { var_dump($x, $e->getPrevious(), $e->getLine()); }''')
     for arm in [b'self', b'parent', b'static']:
         diagnostics(f'redundant iterable union with {arm!r}',
                     b'<?php class P {} class C extends P {function f(): object|iterable|' + arm + b' {}}', 255)

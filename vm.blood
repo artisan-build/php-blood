@@ -776,15 +776,29 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         release(mut h, result)
         return caller
     }
-    if frame.resume is .StringWrite { root, index } {
-        let .Object(id) = h.cells[root].value else { assert false; return caller }
+    if frame.resume is .ReferenceWrite { cell, failure: _ } {
         let text = h.cells[result].value.clone()
         out.line = frame.line
-        if allow_write(h, id, index, .Assign, mut out) {
-            store_property(mut h, id, index, text.clone(), mut out)
+        store_cell(mut h, cell, text.clone(), mut out)
+        let w = code[caller].words
+        if out.fatal.is_empty() && (w[0] == "static_access" || w.len() == 4) {
+            write_slot(mut h, if w[0] == "copy" { w[2] } else { w[4] }, move text, mut out)
         }
-        if code[caller].words.len() == 4 && out.fatal.is_empty() {
-            write_slot(mut h, code[caller].words[2], move text, mut out)
+        release(mut h, result)
+        release(mut h, cell)
+        return caller+1
+    }
+    if frame.resume is .StringWrite { root, index } {
+        let text = h.cells[result].value.clone()
+        out.line = frame.line
+        if h.cells[root].value is .Array(table) {
+            store_property(mut h, table, index, text.clone(), mut out)
+            if out.fatal.is_empty() { write_slot(mut h, code[caller].words[4], move text, mut out) }
+        } else if h.cells[root].value is .Object(id) && allow_write(h, id, index, .Assign, mut out) {
+            store_property(mut h, id, index, text.clone(), mut out)
+            if code[caller].words.len() == 4 && out.fatal.is_empty() {
+                write_slot(mut h, code[caller].words[2], move text, mut out)
+            }
         }
         release(mut h, result)
         release(mut h, root)
@@ -1283,7 +1297,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if next < code.len() && code[next].words[0] != "constant_first" { warn_trait_call(h, code, ins.words, mut out) }
         }
         else if op == "trait_property" { warn_trait_property(h, code, ins.words, mut out) }
-        else if op == "static_access" { static_property(mut h, code, ins.words, mut out) }
+        else if op == "static_access" { static_property(mut h, code, pc, mut next, mut out) }
         else if (op == "invoke" || op == "construct") && fiber_call(h, ins.words) { next = drive_fiber(mut h, code, pc, mut out) }
         else if (op == "invoke" || op == "construct") && instant_call(mut h, code, pc, mut out) { next = pc+1 }
         else if (op == "invoke" || op == "construct") && weak_call(mut h, code, ins.words, mut out) { next = pc+1 }
@@ -1495,6 +1509,12 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         else if op == "fetch" || op == "isset" || ((op == "copy" || op == "unset") && ins.words[1].contains("/.")) {
             next = property_op(mut h, code, pc, mut out)
+        } else if op == "copy" && variable(ins.words[1]) < h.vars.len() && !h.cells[h.vars[variable(ins.words[1])]].sources.is_empty() && !ins.words[2].contains("/") {
+            let cell = h.vars[variable(ins.words[1])]
+            let src = variable(ins.words[2])
+            let raw = if src < h.vars.len() { h.cells[h.vars[src]].value.clone() } else { Value.Undefined }
+            let resume = string_reference(mut h, code, pc, cell, raw, mut out)
+            if resume != pc { next = resume } else { execute(mut h, ins.words, mut out) }
         } else if op == "prepare_type" { next = prepare_type(mut h, code, pc, mut out) }
         else if op == "settype" { finish_type(mut h, code, pc, mut out) }
         else if op == "stringify" {

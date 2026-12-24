@@ -7,6 +7,14 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('only writes through aliases wrap a throwing string conversion', b'''<?php
+        class S { function __toString() { throw new Exception('original'); } }
+        class C { public static string $v = 'old'; public static $alias; }
+        $ref =& C::$v; C::$alias =& $ref;
+        try { C::$v = new S; } catch (Throwable $e) { echo $e; }
+        try { $ref = new S; } catch (Throwable $e) { echo $e; }
+        try { C::$alias = new S; } catch (Throwable $e) { echo $e; }
+        var_dump(C::$v);''')
     compare_source('property aliases load child first and preserve declared names', b'''<?php
         class X {}
         spl_autoload_register(function($name) { echo $name; class_alias(X::class, $name); });

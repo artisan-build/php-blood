@@ -419,6 +419,9 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
                     let root = h.raised
                     h.raised = 0
                     release(mut h, root)
+                    // A typed alias can reject the catch assignment. The new
+                    // error skips sibling catches but still crosses finally.
+                    if !out.fatal.is_empty() { engine_error(mut h, code, mut out) }
                     return handler+1
                 }
                 handler = code[handler].target
@@ -475,6 +478,15 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 {
         }
         h.vars = move frame.vars
         out.line = frame.line
+        if frame.resume is .ReferenceWrite { cell, failure } {
+            release(mut h, cell)
+            let prior = h.raised
+            out.fatal = failure.clone()
+            engine_error(mut h, code, mut out)
+            if h.cells[h.raised].value is .Object(error) { chain_previous(mut h, error, thrown) }
+            release(mut h, prior)
+            return frame.caller
+        }
         if frame.resume is .Warning(_) && frame.caller < code.len() && code[frame.caller].words[0] == "verify_callback" {
             // An interrupted callback lookup has no failure reason. PHP chains the handler's exception.
             let prior = h.raised

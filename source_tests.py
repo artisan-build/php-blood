@@ -48,9 +48,14 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+type_declarations/typed_properties_073
+type_declarations/typed_properties_074
+type_declarations/typed_properties_076
+type_declarations/typed_properties_094
 type_declarations/variance/property_types_early_bind
 type_declarations/typed_properties_069
 type_declarations/typed_properties_070
+type_declarations/typed_properties_107
 type_declarations/iterable/iterable_alias_redundancy_object_1
 type_declarations/iterable/iterable_alias_redundancy_object_2
 type_declarations/iterable/iterable_alias_redundancy_object_variance
