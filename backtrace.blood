@@ -100,7 +100,8 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let closing = h.frames[index].resume is .Generator(g) && h.generators[generator_index(h, g)].closing
         let consuming = !closing && iterator_consumer(code, caller) && (h.frames[index].resume is .Generator(_) || h.frames[index].resume is .Iteration(_))
         let explicit = !closing && h.frames[index].resume is .Generator(_) && caller < code.len() && code[caller].words[0] == "invoke"
-        let mapping = caller < code.len() && code[caller].words[0] == "callable" && array_callback(code[caller].words[1])
+        let fallback = caller < code.len() && code[caller].words[0] == "callable" && code[caller].words[1] == "fallback_callback"
+        let mapping = fallback || (caller < code.len() && code[caller].words[0] == "callable" && array_callback(code[caller].words[1]))
         let cloning = h.frames[index].resume is .Cloning(_) && (code[caller].words[0] == "callable" ||
             (caller > 0 && code[caller-1].words[0] == "clone" && code[caller-1].target != 0))
         let column = if caller < code.len() {
@@ -199,6 +200,9 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             let words = code[caller].words
             for j in 4..words.len() { values.push(h.cells[h.frames[index].vars[variable(words[j])]].value.clone()) }
             trace_row(mut h, dst, at, std.text.ascii_lower_str(words[1]), if explicit { "Generator" } else { "Fiber" }, driver, options)
+        } else if fallback {
+            values = callback_inputs(h, code[caller].words, h.frames[index].vars)
+            trace_row(mut h, dst, at, "call_user_func", "", 0, options)
         } else if mapping {
             let slot = variable(code[caller-1].words[1])
             if h.cells[h.frames[index].vars[slot]].value is .Array(inputs) {
@@ -291,6 +295,32 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         trace_unit(mut h, dst, code[unit-1], depth != 0)
     }
     dst
+}
+
+priv fn callback_inputs(h: Heap, words: Vec<str>, vars: Vec<u64>) -> Vec<Value> {
+    let values: Vec<Value> = []
+    for j in 3..words.len() {
+        let arg = words[j]
+        if arg.starts_with("...") {
+            if h.cells[vars[variable(arg[3..])]].value is .Array(inputs) {
+                for k in 0..h.tables[inputs].entries.len() { values.push(detail(h, inputs, k)) }
+            }
+        } else { values.push(h.cells[vars[variable(arg)]].value.clone()) }
+    }
+    values
+}
+
+priv fn callback_error(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, inputs: Vec<Value>, mut out: Output) {
+    let w = code[pc].words
+    if w[0] != "callable" || w[1] != "fallback_callback" {
+        window_error(mut h, code, op, inputs, mut out)
+        return
+    }
+    let original = callback_inputs(h, w, h.vars)
+    let outer = trace_inputs(mut h, original)
+    internal_exception(mut h, code, "call_user_func", "", 0, outer, mut out)
+    let inner = trace_inputs(mut h, inputs)
+    prepend_internal_frame(mut h, 0, op, "", 0, inner)
 }
 
 priv fn builtin_exception(mut h: Heap, code: Vec<Instruction>, op: str, args: u64, mut out: Output) {

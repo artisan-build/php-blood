@@ -223,16 +223,21 @@ priv fn invoke_receiver(h: Heap, words: Vec<str>, vars: Vec<u64>) -> u64 {
     0
 }
 
+// PHP can supply $this only when the calling scope also qualifies.
+priv fn callback_receiver(h: Heap, code: Vec<Instruction>, owner: str) -> Value {
+    let receiver = h.vars[receiver_slot()]
+    if receiver != 0 && derives(code, scope_of(h), owner) && h.cells[receiver].value is .Object(id) && inherits(h.tables[id], owner) {
+        return .Object(id)
+    }
+    .Null
+}
+
 priv fn qualified_callback(h: Heap, code: Vec<Instruction>, name: str, mut out: Output) -> Binding {
     let parts = name.split("::")
     let lower = std.text.ascii_lower_str(parts[0])
     let target = if parts.len() == 2 && (lower == "self" || lower == "parent" || lower == "static") { "$lower::${parts[1]}" } else { name.clone() }
     let owner = class_name(h, code, target.split("::")[0])
-    // PHP can supply $this only when the calling scope also qualifies.
-    if h.vars[receiver_slot()] != 0 && derives(code, scope_of(h), owner) && h.cells[h.vars[receiver_slot()]].value is .Object(id) && inherits(h.tables[id], owner) {
-        return resolve_method(h, code, .Object(id), target, mut out)
-    }
-    resolve_method(h, code, .Null, target, mut out)
+    resolve_method(h, code, callback_receiver(h, code, owner), target, mut out)
 }
 
 priv fn callback_class(h: Heap, code: Vec<Instruction>, receiver: Value) -> str {
@@ -546,11 +551,14 @@ priv fn first_class(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
         }
     }
     b.opaque_magic = w[1] == "Closure::fromCallable" && b.magic is .Some(_)
-    if w[1] == "Closure::fromCallable" && out.fatal.starts_with("Error: Non-static method ") {
-        out.fatal = out.fatal.replace("Error: Non-static method ", "TypeError: Failed to create closure from callable: non-static method ")
-    }
-    if w[1] == "Closure::fromCallable" && out.fatal.starts_with("Error: Call to undefined function ") {
-        out.fatal = "TypeError: Failed to create closure from callable: function \"${binary_text(v)}\" not found or invalid function name"
+    if w[1] == "Closure::fromCallable" {
+        warn_relative_callback(h, code, v, mut out)
+        if !out.fatal.is_empty() {
+            out.fatal = "TypeError: Failed to create closure from callable: ${loader_reason(h, code, v)}"
+            let args = trace_inputs(mut h, [move v])
+            internal_exception(mut h, code, "fromCallable", "Closure", 0, args, mut out)
+            return .Null
+        }
     }
     if !out.fatal.is_empty() { return .Null }
     if b.target >= code.len() && b.builtin.is_empty() { out.unsupported = true; return .Null }
@@ -768,6 +776,7 @@ priv fn warn_relative_callback(h: Heap, code: Vec<Instruction>, input: Value, mu
 priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 needs { LibMath, Entropy, WallClock } {
     let call = code[pc].clone()
     let w = code[pc].words
+    if w[1] == "fallback_callback" { h.strict = false }
     let input = read_value(h, w[3], mut out)
     let source = closure_source(h, input)
     let b = invocation(h, code, source, w[1], mut out)
@@ -921,7 +930,7 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
                 out.fatal = "Error: ${b.builtin}(): Argument #1 ($$array) could not be passed by reference"
                 return pc+1
             }
-            if w[1] == "call_user_func" || offset == 5 {
+            if w[1] == "call_user_func" || w[1] == "fallback_callback" || offset == 5 {
                 diagnose(mut out, "Warning: ${b.builtin}(): Argument #1 ($$array) must be passed by reference, value given")
             }
             if array_edit(b.builtin) { edit_call(mut h, code, pc, b.builtin, offset, w[2], mut out) }
@@ -930,11 +939,12 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         }
         let arg = read_value(h, w[offset], mut out)
         let result = internal_call(mut h, b.builtin, arg, mut out)
+        if !out.fatal.is_empty() { callback_error(mut h, code, pc, b.builtin, [move arg], mut out) }
         write_slot(mut h, w[2], move result, mut out)
         return pc+1
     }
     if b.target >= code.len() { out.unsupported = true; return pc }
-    if direct || w[1] == "call_user_func" || call.words[0] == "bound_call" {
+    if direct || w[1] == "call_user_func" || w[1] == "fallback_callback" || call.words[0] == "bound_call" {
         let header = code[b.target].words
         let name = if input is .Array(_) && source is .Object(_) { "Closure::__invoke" } else { header[1].clone() }
         for i in 0..w.len()-offset {

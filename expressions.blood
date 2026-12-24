@@ -397,6 +397,8 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
         emit(mut p, line, ["parse_error", "syntax error, unexpected token \"(void)\""])
         return primary(mut p)?
     }
+    let fallback_callback = !p.scope.name.is_empty() && peek(p) == "call_user_func" &&
+        !(for item in p.scope.imports { if item.kind == "function" && std.text.eq_ignore_ascii_case(item.alias, "call_user_func") { break true } } else { false })
     if peek(p) == "\\" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "(" { p.cursor += 1 }
     else if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" && !peek(p).is_empty() &&
         identifier_start(peek(p).byte(0)) {
@@ -850,7 +852,16 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
     } else if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" {
         let name = take_token(mut p)?
         let op = if error_builtin(name) { "error_api" } else if name == "call_user_func" || name == "forward_static_call" { "callable" } else { "call" }
+        let start = p.code.len()
         arguments(mut p, line, [op, move name, dst.clone()])?
+        // A namespace fallback goes through the internal wrapper. An explicit
+        // global call is compiled as a direct invocation of the target.
+        if fallback_callback && p.code.len() > start {
+            let last = p.code.len()-1
+            if p.code[last].words[0] == "callable" && p.code[last].words[1] == "call_user_func" {
+                p.code[last].words[1] = "fallback_callback"
+            }
+        }
     } else {
         let item = scalar(mut p)?
         emit(mut p, line, ["set", dst.clone(), move item])
