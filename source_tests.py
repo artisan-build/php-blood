@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+bug71067 gc/gc_022
 ErrorException_getSeverity
 assert/bug70241 assert/expect_008 assert/expect_013 assert/expect_014 assert/expect_019 pipe_operator/gh18965
 match/046
@@ -1280,11 +1281,12 @@ for ($i = 0; $i < 2; ++$i) {
                  'SplObjectStorage/SplObjectStorage_seek']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
-    late = standard / 'general_functions/bug71891.phpt'
-    parts = read_fixture(late)
-    if not parts or check_fixture(late, parts) != 'pass':
-        raise SystemExit('Header callback registered shutdown work after shutdown finished')
-    print('PASS', late.name)
+    for case in ['general_functions/bug71891', 'array/bug43505']:
+        path = standard / (case + '.phpt')
+        parts = read_fixture(path)
+        if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
+            raise SystemExit(f'Failed standard extension PHPT: {case}')
+        print('PASS', case)
     cases = '''
         url/base64_encode_basic_002
         strings/htmlspecialchars strings/htmlspecialchars_basic
