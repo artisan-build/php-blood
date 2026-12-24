@@ -7,6 +7,14 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('binary exception messages reach shutdown with the full chain', br'''<?php
+        register_shutdown_function(function(){var_dump(error_get_last());});
+        throw new TypeError("a\0, called in b", 0, new Exception("\xff"));''', 255)
+    compare_source('missing class errors preserve bytes up to the first NUL', br'''<?php
+        foreach (["\xff", "A\0B"] as $name) {
+            try { $name::X; } catch (Error $e) { var_dump($e->getMessage()); }
+            try { $name::f(); } catch (Error $e) { var_dump($e->getMessage()); }
+        }''')
     diagnostics('folding a scalar class receiver prevents earlier output',
                 b'<?php echo "before"; (1 / 2)::class;', 255)
     diagnostics('a numeric warning keeps the class receiver at runtime',

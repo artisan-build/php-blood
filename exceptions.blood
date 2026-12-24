@@ -136,11 +136,11 @@ priv fn exception_trace(h: Heap, id: u64) -> str {
 }
 
 priv struct MessageRender {
-    dst: str, getter: bool, current: u64, seen: Vec<u64>, text: str
+    dst: str, getter: bool, current: u64, seen: Vec<u64>, text: Vec<u8>
 }
 
-priv fn exception_text(mut h: Heap, id: u64, mut out: Output) -> str {
-    let state = MessageRender { dst: "", getter: false, current: id, seen: [], text: "" }
+priv fn exception_text(mut h: Heap, id: u64, mut out: Output) -> Vec<u8> {
+    let state = MessageRender { dst: "", getter: false, current: id, seen: [], text: [] }
     let _ = render_exception(mut h, id, mut state, .Undefined, false, mut out)
     move state.text
 }
@@ -156,30 +156,39 @@ priv fn render_exception(mut h: Heap, id: u64, mut state: MessageRender, resumed
         if !out.fatal.is_empty() { return .Undefined }
         if state.getter { write_slot(mut h, state.dst, move value, mut out); return .Undefined }
         state.seen.push(current)
-        let message = binary_text(value)
         let name = h.tables[current].lineage[0]
-        // Zend adds these words while formatting, even for user-written text.
-        if (name == "TypeError" || name == "ArgumentCountError") && message.contains(", called in ") {
-            message.push(" and defined")
+        let text = std.bytes.Bytes.new()
+        text.push_str(name)
+        if value is .Binary(message) && !message.is_empty() {
+            text.push_str(": ")
+            text.push_bytes(message)
+            // Zend scans a C string for this phrase but prints every message byte.
+            if name == "TypeError" || name == "ArgumentCountError" {
+                let phrase = std.bytes.of_str(", called in ")
+                for i in 0..message.len() {
+                    if message[i] == 0 || i+phrase.len() > message.len() { break }
+                    if message[i] == ',' && message[i..i+phrase.len()] == phrase { text.push_str(" and defined"); break }
+                }
+            }
         }
-        let suffix = if message.is_empty() { "" } else { ": $message" }
         let .Int(line) = detail(h, current, 4) else { break }
         let file = binary_text(detail(h, current, 3))
         let trace = exception_trace(h, current)
-        if !state.text.is_empty() { state.text = "\n\nNext ${state.text}" }
-        state.text = "$name$suffix in $file:$line\nStack trace:\n$trace${state.text}"
+        text.push_str(" in $file:$line\nStack trace:\n$trace")
+        if !state.text.is_empty() { text.push_str("\n\nNext "); text.push_bytes(state.text) }
+        state.text = text.into_vec()
         let .Object(prev) = detail(h, current, 6) else { break }
         state.current = prev
     }
     // Only the receiver remembers the rendered chain, not its ancestors.
-    set_detail(mut h, id, 1, .Binary(std.bytes.of_str(state.text)))
+    set_detail(mut h, id, 1, .Binary(state.text.clone()))
     .Undefined
 }
 
 // The protected message field is untyped. Reading it as text can run PHP code
 // even after the last user frame has unwound, and can replace the field itself.
 priv fn read_message(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, dst: str, getter: bool, mut out: Output) -> u64 needs { WallClock } {
-    let state = MessageRender { dst: dst.clone(), getter, current: id, seen: [], text: "" }
+    let state = MessageRender { dst: dst.clone(), getter, current: id, seen: [], text: [] }
     continue_message(mut h, code, pc, id, move state, .Undefined, mut out)
 }
 
@@ -209,7 +218,7 @@ priv fn continue_message(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, 
             return unwind(mut h, code, mut out)
         }
     } else if pc == code.len() { uncaught_error(h, id, state.text, mut out) }
-    else if !state.getter { write_slot(mut h, state.dst, .Binary(std.bytes.of_str(state.text)), mut out) }
+    else if !state.getter { write_slot(mut h, state.dst, .Binary(move state.text), mut out) }
     if pc == code.len() { pc } else { pc+1 }
 }
 
@@ -242,7 +251,7 @@ priv fn exception_constructor(mut h: Heap, code: Vec<Instruction>, pc: u64, id: 
             let class = h.tables[obj].lineage[0].clone()
             let target = implementation(code, class, "__toString")
             if target < code.len() { return hook_frame(mut h, code, pc, target, raw, class, .Argument(variable(w[j+4])), [], mut out) }
-            if inherits(h.tables[obj], "Throwable") { raw = .Binary(std.bytes.of_str(exception_text(mut h, obj, mut out))) }
+            if inherits(h.tables[obj], "Throwable") { raw = .Binary(exception_text(mut h, obj, mut out)) }
         }
         let value = if raw == Value.Null && !h.strict && !kind.starts_with("?") {
             diagnose(mut out, "Deprecated: $owner::__construct(): Passing null to parameter $parameter of type $kind is deprecated")
@@ -434,12 +443,27 @@ priv fn raise_value(mut h: Heap, move v: Value, mut out: Output) {
     } else { out.fatal = "Error: Can only throw objects" }
 }
 
+priv fn missing_runtime_class(value: Value, mut out: Output) {
+    let message = std.bytes.Bytes.new()
+    message.push_str("Class \"")
+    if value is .Binary(bytes) {
+        for byte in bytes {
+            if byte == 0 { break }
+            message.push_byte(byte)
+        }
+    }
+    message.push_str("\" not found")
+    out.fatal = "Error: Class not found"
+    out.engine_message = message.into_vec()
+}
+
 priv fn engine_error(mut h: Heap, code: Vec<Instruction>, mut out: Output) {
     let name = out.fatal.split(":")[0].clone()
     if exception_type(name).is_empty() { return }
     let text = std.mem.take(mut out.fatal)
     let .Object(id) = instantiate(mut h, code, name, mut out) else { out.unsupported = true; return }
-    set_detail(mut h, id, 0, .Binary(std.bytes.of_str(text[name.len()+2..])))
+    let message = if out.engine_message.is_empty() { std.bytes.of_str(text[name.len()+2..]) } else { std.mem.take(mut out.engine_message) }
+    set_detail(mut h, id, 0, .Binary(move message))
     h.raised = create(mut h, .Object(id))
 }
 
@@ -669,18 +693,22 @@ priv fn inheritance_failure(mut h: Heap, owner: str, loading: str, mut out: Outp
     let root = h.raised
     let .Object(id) = h.cells[root].value else { assert false; return }
     let context = if loading.is_empty() { " with variance dependencies" } else { ", while autoloading $loading" }
-    let text = exception_text(mut h, id, mut out)
-    out.fatal = "Fatal error: During inheritance of $owner$context: Uncaught $text"
+    let bytes = exception_text(mut h, id, mut out)
     h.raised = 0
     release(mut h, root)
+    let text = std.text.from_utf8_slice(bytes) catch {
+        std.Malformed { .. } => { out.unsupported = true; return },
+    }
+    out.fatal = "Fatal error: During inheritance of $owner$context: Uncaught $text"
 }
 
 // The final diagnostic uses a C filename and an unsigned 32-bit line.
 // The exception string above it retains the original property values.
-priv fn uncaught_error(h: Heap, id: u64, description: str, mut out: Output) {
+priv fn uncaught_error(h: Heap, id: u64, description: Vec<u8>, mut out: Output) {
     if detail(h, id, 4) is .Int(line) { out.line = (line & 4294967295).to_u64() }
     let file = binary_text(detail(h, id, 3))
     out.file = if file.is_empty() { "Unknown" } else { display_class(file) }
-    out.uncaught = "Uncaught $description"
+    out.uncaught = "Uncaught "
+    out.uncaught_detail = description.clone()
     out.fatal = h.tables[id].lineage[0].clone()
 }
