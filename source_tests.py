@@ -122,6 +122,9 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+invalid_parent_const_ref_leak bug66252 inheritance/bug39721
+dynamic_prop_name_leak property_access_errors_for_guarded_properties assign_dim_obj_null_return
+__debugInfo_reference overloaded_assign_prop_return_value
 bug68887
 enum/cases-refcount enum/unserialize-refcount weakrefs/weakrefs_001
 float_prec_001 string_to_number_comparison zend_strtod
@@ -2324,6 +2327,21 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('recursive constant reports the referring expression', b'''<?php
         class Cycle { const A = self::B; const B = self::A; }
         try { echo Cycle::A; } catch (Error $e) { echo $e->getMessage(); }''')
+    compare_source('defaults resolve relative constants only when omitted', b'''<?php
+        function f($x = self::N) { return $x; }
+        class A { static function g($x = parent::N) { return $x; } }
+        class B extends A { const N = 7; }
+        var_dump(f(2), B::g(3));
+        try { f(); } catch (Error $e) { echo $e->getMessage(); }
+        try { B::g(); } catch (Error $e) { echo $e->getMessage(); }''')
+    compare_source('nullsafe fetch skips dynamic names but not literal conversion warnings', b'''<?php
+        $o = null; $k = 2; echo 'start'; var_dump($o?->{[1]}, $o?->{[$k]});
+        $o = new stdClass; $o->Array = 5; var_dump($o->{[$k]}++,$o->Array);''')
+    compare_source('invalid property writes distinguish step and indirect modification', b'''<?php
+        $x = false; unset($x->a);
+        try { $x->a++; } catch (Error $e) { echo $e->getMessage(); }
+        try { $x->a[2] += 3; } catch (Error $e) { echo $e->getMessage(); }
+        try { $r =& $x->a; } catch (Error $e) { echo $e->getMessage(); }''')
     compare_source('computed key evaluated once and live key read on insertion', b'''<?php
         $i = 0; $a = []; $a[++$i] ??= 42; var_dump($a, $i);
         $x = 1; var_dump([$x => ++$x]);

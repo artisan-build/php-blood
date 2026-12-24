@@ -173,8 +173,11 @@ priv fn walk_destination(mut h: Heap, root: Place, parts: Vec<str>, start: u64, 
     for i in start..end {
         let parent = lookup(h, p)
         if parts[i].starts_with(".") {
-            let .Object(obj) = h.cells[parent].value else { out.unsupported = true; return .Some(p) }
             let name = property_name(h, parts[i][1..].clone(), mut out)
+            let .Object(obj) = h.cells[parent].value else {
+                if !removing { out.fatal = "Error: Attempt to modify property \"$name\" on ${given_type(h, h.cells[parent].value)}" }
+                return .None
+            }
             let access = if i+1 == parts.len() { mode } else if removing { WriteMode.NestedRemove } else { WriteMode.Nested }
             let .Some(field) = property_write(mut h, obj, name, access, mut out) else { return .None }
             p = field

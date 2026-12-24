@@ -331,6 +331,32 @@ priv fn path_tail(mut p: Parser, move path: str) -> str fails { std.Malformed } 
     read_path(mut p, move path, false)?
 }
 
+// PHP coerces a literal array property name while compiling, even if the
+// receiver turns out to be null. A variable inside it delays the warning.
+priv fn literal_property_array(code: Vec<Instruction>, begin: u64, slot: str) -> bool {
+    if begin == code.len() || code[begin].words[0] != "array" || code[begin].words[1] != slot { return false }
+    for i in begin+1..code.len() {
+        let w = code[i].words
+        if w[0] == "array" || scalar_literal(w) { continue }
+        if w[0] != "element" || !w[2].starts_with("@") || w[2].contains("/") { return false }
+        let parts = w[1].split("/")
+        if parts.len() != 2 || (parts[1] != "+" && !parts[1].starts_with(":@")) { return false }
+    }
+    true
+}
+
+priv fn property_slot(mut p: Parser, line: u64, begin: u64, move slot: str) -> str {
+    let dst = temporary(mut p)
+    if literal_property_array(p.code, begin, slot) {
+        emit(mut p, line, ["compile_warning", "Warning: Array to string conversion"])
+        emit(mut p, line, ["set", dst.clone(), "s${std.enc.hex_str("Array")}"])
+    } else {
+        let text = stringify(mut p, line, move slot)
+        emit(mut p, line, ["cast", dst.clone(), move text, "string", "string"])
+    }
+    dst
+}
+
 priv fn read_path(mut p: Parser, move path: str, class_name: bool) -> str fails { std.Malformed } {
     let skips: Vec<u64> = []
     while peek(p) == "[" || peek(p) == "->" || (class_name && peek(p) == "?->") {
@@ -357,12 +383,13 @@ priv fn read_path(mut p: Parser, move path: str, class_name: bool) -> str fails 
             p.cursor += 1
             let field = if braced || is_variable(p) {
                 let line = row(p)
+                let begin = p.code.len()
                 let slot = if accept(mut p, "{") {
                     let result = expression(mut p)?
                     expect(mut p, "}")?
                     move result
                 } else { method_slot(mut p, line)? }
-                let key = stringify(mut p, line, move slot)
+                let key = property_slot(mut p, line, begin, move slot)
                 ":$key"
             } else { identifier(mut p)? }
             path.push("/.$field")
