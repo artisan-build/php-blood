@@ -1,6 +1,8 @@
 namespace php_blood
 
 priv fn byte_transform(op: str) -> bool {
+    if op == "convert_uuencode" || op == "convert_uudecode" { return true }
+    if op == "quoted_printable_encode" || op == "quoted_printable_decode" { return true }
     if op == "strtok" || op == "soundex" { return true }
     if op == "count_chars" || op == "str_word_count" || op == "wordwrap" { return true }
     op == "str_split" || op == "chunk_split" || op == "strrev" || op == "str_repeat" || op == "str_pad" || trimming(op) ||
@@ -185,8 +187,117 @@ priv fn soundex_code(text: Vec<u8>) -> Value {
     .Binary(move result)
 }
 
+priv fn uuencode(text: Vec<u8>, mut out: Output) -> Value {
+    let bytes: Vec<u8> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let end = if text.len()-i > 45 { i+45 } else { text.len() }
+        bytes.push((32+end-i).to_u8())
+        while i < end {
+            let block = text[i].to_u64() << 16
+            if i+1 < end { block |= text[i+1].to_u64() << 8 }
+            if i+2 < end { block |= text[i+2].to_u64() }
+            for j in 0..4 {
+                let digit = ((block >> (18-j*6)) & 63).to_u8()
+                bytes.push(if digit == 0 { 96 } else { digit+32 })
+            }
+            i += 3
+        }
+        bytes.push(10)
+        if bytes.len()+2 > 1048576 { out.unsupported = true; return .Null }
+    }
+    bytes.push(96); bytes.push(10)
+    .Binary(move bytes)
+}
+
+priv fn uudecode(text: Vec<u8>, mut out: Output) -> Value {
+    let bytes: Vec<u8> = []
+    let size: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let count = (text[i].to_u64()+32) & 63
+        i += 1
+        let end = i+((count+2)/3)*4
+        if end > text.len() { break }
+        size += count
+        while i < end {
+            let block: u64 = 0
+            for _ in 0..4 {
+                block = (block << 6) | ((text[i].to_u64()+32) & 63)
+                i += 1
+            }
+            bytes.push((block >> 16).to_u8()); bytes.push((block >> 8).to_u8()); bytes.push(block.to_u8())
+        }
+        // A short line ends the stream. PHP skips one separator byte otherwise.
+        if count < 45 || i+1 >= text.len() {
+            bytes.truncate(size)
+            return .Binary(move bytes)
+        }
+        i += 1
+    }
+    diagnose(mut out, "Warning: convert_uudecode(): Argument #1 ($$data) is not a valid uuencoded string")
+    .Bool(false)
+}
+
+priv fn unquote_printable(text: Vec<u8>) -> Value {
+    let bytes: Vec<u8> = []
+    let i: u64 = 0
+    // A literal NUL ends the input. An escaped =00 only adds an output byte.
+    while i < text.len() && text[i] != 0 {
+        if text[i] != '=' { bytes.push(text[i]); i += 1; continue }
+        i += 1
+        if i+1 < text.len() && hex_value(text[i]) < 16 && hex_value(text[i+1]) < 16 {
+            bytes.push((hex_value(text[i])*16+hex_value(text[i+1])).to_u8())
+            i += 2
+            continue
+        }
+        let end = i
+        while end < text.len() && (text[end] == 32 || text[end] == 9) { end += 1 }
+        if end == text.len() || text[end] == 0 { break }
+        if text[end] == 13 || text[end] == 10 {
+            i = end+1
+            if text[end] == 13 && i < text.len() && text[i] == 10 { i += 1 }
+        } else { bytes.push('=') }
+    }
+    .Binary(move bytes)
+}
+
+priv fn quote_printable(text: Vec<u8>, mut out: Output) -> Value {
+    let hex = "0123456789ABCDEF"
+    let bytes: Vec<u8> = []
+    let column: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text[i]
+        i += 1
+        let next = if i < text.len() { text[i] } else { 0 }
+        if b == 13 && next == 10 {
+            bytes.push(13); bytes.push(10); i += 1; column = 0
+        } else {
+            let escape = b < 32 || b >= 127 || b == '=' || (b == 32 && next == 13)
+            let width: u64 = if escape { 3 } else { 1 }
+            // PHP guesses the remaining UTF-8 width anew for every byte,
+            // including continuation bytes. Bytes above F4 skip wrapping.
+            let reserve: u64 = if b < 128 { 0 } else if b < 224 { 3 } else if b < 240 { 6 } else { 9 }
+            if b <= 244 && column+width+reserve > 75 {
+                bytes.push('='); bytes.push(13); bytes.push(10); column = 0
+            }
+            if escape {
+                bytes.push('='); bytes.push(hex.byte(b.to_u64()/16)); bytes.push(hex.byte(b.to_u64()%16))
+            } else { bytes.push(b) }
+            column += width
+        }
+        if bytes.len() > 1048576 { out.unsupported = true; return .Null }
+    }
+    .Binary(move bytes)
+}
+
 priv fn transform_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(text) = args[0] else { assert false; return .Null }
+    if op == "convert_uuencode" { return uuencode(text, mut out) }
+    if op == "convert_uudecode" { return uudecode(text, mut out) }
+    if op == "quoted_printable_encode" { return quote_printable(text, mut out) }
+    if op == "quoted_printable_decode" { return unquote_printable(text) }
     if op == "soundex" { return soundex_code(text) }
     if op == "strtok" {
         if args.len() == 2 && args[1] is .Binary(separators) {
