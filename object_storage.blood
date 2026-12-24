@@ -108,13 +108,17 @@ priv fn restore_storage(mut h: Heap, id: u64, data: u64, mut out: Output) {
             key = .Undefined
         }
     }
-    for i in 0..h.tables[parts[1]].entries.len() {
-        let entry = h.tables[parts[1]].entries[i].clone()
+    restore_spl_members(mut h, id, parts[1], mut out)
+}
+
+priv fn restore_spl_members(mut h: Heap, id: u64, members: u64, mut out: Output) {
+    for i in 0..h.tables[members].entries.len() {
+        let entry = h.tables[members].entries[i].clone()
         if entry.cell == 0 { continue }
         let name = if entry.key is .Int(n) { "$n" } else { binary_text(entry.key) }
         if name.contains("\0") { out.unsupported = true; return }
         let .Some(place) = property_write(mut h, id, name, .Assign, mut out) else { return }
-        let value = detail(h, parts[1], i)
+        let value = detail(h, members, i)
         assign(mut h, lookup(h, place), move value)
     }
 }

@@ -141,6 +141,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     if internal_attribute_flags(marker) != 0 { return .Object(marker_object(mut h, marker)) }
     if std.text.eq_ignore_ascii_case(name, "WeakMap") { return array_iterator(mut h, "WeakMap") }
     if std.text.eq_ignore_ascii_case(name, "SplFixedArray") { return array_iterator(mut h, "SplFixedArray") }
+    if linked_type(marker) { return array_iterator(mut h, move marker) }
     if std.text.eq_ignore_ascii_case(name, "SplObjectStorage") { return array_iterator(mut h, "SplObjectStorage") }
     if std.text.eq_ignore_ascii_case(name, "ArrayObject") { return array_iterator(mut h, "ArrayObject") }
     if std.text.eq_ignore_ascii_case(name, "ArrayIterator") { return array_iterator(mut h, "ArrayIterator") }
@@ -238,6 +239,10 @@ priv fn clone_object(mut h: Heap, src: u64) -> Value {
         h.tables[id].cursor = 0
     } else if spl_backed(h.tables[src]) || h.tables[src].lineage[0] == "WeakMap" || h.tables[src].lineage[0] == "SplObjectStorage" {
         let copy = storage_copy(mut h, iterator_storage(h, src))
+        if linked_backed(h.tables[src]) {
+            h.tables[copy].cursor = 1
+            h.tables[id].cursor = if h.tables[copy].entries.is_empty() { 0 } else { 1 }
+        }
         if h.tables[src].lineage[0] == "SplObjectStorage" { h.tables[copy].cursor = 0; h.tables[id].cursor = 0 }
         if h.tables[src].lineage[0] == "WeakMap" {
             for i in 0..h.tables[copy].entries.len() {

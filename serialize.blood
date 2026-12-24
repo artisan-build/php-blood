@@ -65,7 +65,7 @@ priv fn serialize_container(h: Heap, code: Vec<Instruction>, wrapper: u64, objec
             return
         }
         let fallback = if inherits(t, "Serializable") { "serialize" } else { "__sleep" }
-        if name == "SplObjectStorage" || array_backed(t) || implementation(code, name, "__serialize") < code.len() || implementation(code, name, fallback) < code.len() || (dormant(t) && !t.skip_serialization_init) {
+        if name == "SplObjectStorage" || array_backed(t) || linked_backed(t) || implementation(code, name, "__serialize") < code.len() || implementation(code, name, fallback) < code.len() || (dormant(t) && !t.skip_serialization_init) {
             state.hook = .Some(wrapper)
             return
         }
@@ -253,8 +253,9 @@ priv fn serialize_continue(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: st
         append_dense(mut h, roots, receiver)
         let name = h.tables[id].lineage[0].clone()
         let target = implementation(code, name, "__serialize")
-        if name == "SplObjectStorage" || (array_backed(h.tables[id]) && target == code.len()) {
-            let fields = if name == "SplObjectStorage" { storage_payload(mut h, id) } else { array_payload(mut h, id) }
+        if name == "SplObjectStorage" || ((array_backed(h.tables[id]) || linked_backed(h.tables[id])) && target == code.len()) {
+            let fields = if name == "SplObjectStorage" { storage_payload(mut h, id) }
+                else if linked_backed(h.tables[id]) { linked_payload(mut h, id) } else { array_payload(mut h, id) }
             let payload = create(mut h, .Array(fields))
             append_dense(mut h, roots, payload)
             state.text.push_str("O:${name.len()}:\"$name\":${live_count(h.tables[fields])}:{")

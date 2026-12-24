@@ -37,6 +37,17 @@ test "nested heredocs share a marker without retaining embedded tokens" {
     }
 }
 
+test "dequeued objects survive list removal and round trips" {
+    let code = compile_php("<?php $$q=new SplQueue;$$q->enqueue((object)['v'=>5]);$$q->enqueue(9);$$c=unserialize(serialize($$q));$$o=$$c->dequeue();unset($$q,$$c);echo $$o->v;")?
+    provide { Allocator, LibMath, Entropy, WallClock } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "CSV field callbacks release the partial row and the decoded fields" {
     let code = compile_php("<?php class C {function __toString(){return 'a,b c';}} $$f=fopen('php://memory','w+');fputcsv($$f,[1,new C],escape:'');rewind($$f);echo strlen(fgetcsv($$f,escape:'')[1]);")?
     provide { Allocator, LibMath, Entropy, WallClock } {
