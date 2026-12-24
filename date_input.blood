@@ -217,6 +217,21 @@ priv fn input_zone(h: Heap, args: Vec<Value>) -> Option<DateZone> {
     .None
 }
 
+// A two-digit field outside the grammar leaves its second digit unconsumed.
+// Impossible calendar dates inside the grammar instead roll over with a warning.
+priv fn invalid_calendar_field(mut h: Heap, bytes: Vec<u8>, remember: bool) -> Option<u64> {
+    if bytes.len() != 10 || bytes[4] != '-' || bytes[7] != '-' || date_number(bytes, 0, 4) < 0 { return .None }
+    let month = date_number(bytes, 5, 2)
+    let day = date_number(bytes, 8, 2)
+    if month < 0 || day < 0 || (month <= 12 && day <= 31) { return .None }
+    let pos: u64 = if month > 12 { 6 } else { 9 }
+    if remember {
+        h.date_issues = [DateIssue { pos, message: "Unexpected character", error: true }]
+        if month == 0 { h.date_issues.push(DateIssue { pos: 11, message: "The parsed date was invalid", error: false }) }
+    }
+    .Some(pos)
+}
+
 priv fn parse_instant(mut h: Heap, bytes: Vec<u8>, fallback: DateZone, remember: bool) -> Option<Instant> {
     let warnings = DateWarnings { end: bytes.len()+1, duplicate: 0, date: false, time: false }
     let result = read_instant(bytes, fallback, mut warnings)
