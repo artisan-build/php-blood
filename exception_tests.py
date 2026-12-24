@@ -7,6 +7,13 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    for call in [b'accept([])', b'produce()']:
+        diagnostics(f'anonymous class diagnostic for {call!r}', b'''<?php
+            $o = new class extends stdClass {
+                function accept(self|string $x) {}
+                function produce(): self|string { return new stdClass; }
+            };
+            $o->''' + call + b';', 255)
     for arg in [b'false', b'object: false']:
         diagnostics(f'get_class frame for {arg!r}', b'<?php get_class(' + arg + b');', 255)
     diagnostics('arity captures each argument before the next', b'<?php $a=1; func_num_args($a, $a=2);', 255)

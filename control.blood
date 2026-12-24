@@ -389,6 +389,7 @@ priv fn type_atom(mut p: Parser, scope: u64, line: u64, intersecting: bool) -> s
 
 priv fn type_hint(mut p: Parser, scope: u64, line: u64) -> str fails { std.Malformed } {
     let returning = p.cursor > 0 && p.tokens[p.cursor-1].text == ":"
+    let allow_static = returning || (p.cursor > 0 && p.tokens[p.cursor-1].text == "const")
     let nullable = accept(mut p, "?")
     // Zend prints class names in source order, then built-ins in mask order.
     let order: Vec<str> = ["callable", "object", "array", "string", "int", "float", "bool", "true", "false", "null"]
@@ -397,6 +398,9 @@ priv fn type_hint(mut p: Parser, scope: u64, line: u64) -> str fails { std.Malfo
     if nullable { types.push("null") }
     loop {
         let grouped = accept(mut p, "(")
+        if !allow_static && std.text.eq_ignore_ascii_case(peek(p), "static") {
+            emit(mut p, row(p), ["parse_error", "syntax error, unexpected token \"${peek(p)}\""])
+        }
         let intersecting = p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "&" && !p.tokens[p.cursor+2].text.starts_with("$$") && p.tokens[p.cursor+2].text != "..."
         let name = type_atom(mut p, scope, line, intersecting)?
         if nullable && (intersecting || peek(p) == "|") {
@@ -410,6 +414,10 @@ priv fn type_hint(mut p: Parser, scope: u64, line: u64) -> str fails { std.Malfo
             if !nullable && !grouped && !types.is_empty() { fail std.Malformed { at: line } }
             if parts.is_empty() { parts.push(std.text.ascii_lower_str(name)) }
             p.cursor += 1
+            if peek(p) == "#[" || (!allow_static && std.text.eq_ignore_ascii_case(peek(p), "static")) {
+                emit(mut p, row(p), ["parse_error", "syntax error, unexpected token \"${peek(p)}\""])
+                if peek(p) == "#[" { let _ = declaration_attributes(mut p)? }
+            }
             let next = type_atom(mut p, scope, line, true)?
             let lower = std.text.ascii_lower_str(next)
             if parts.contains(lower) && !order.contains(lower) { emit(mut p, line, ["declaration_error", "Duplicate type $next is redundant"]) }

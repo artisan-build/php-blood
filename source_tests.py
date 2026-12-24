@@ -42,6 +42,11 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+type_declarations/dnf_types/gh9500
+type_declarations/dnf_types/redundant_types/duplicate_class_alias_type_runtime
+type_declarations/intersection_types/redundant_types/duplicate_class_alias_type_runtime
+type_declarations/literal_types/false_no_coercion_on_overload type_declarations/literal_types/false_standalone
+type_declarations/literal_types/true_no_coercion_on_overload type_declarations/literal_types/true_standalone
 typehints/fq_nullable
 errmsg/errmsg_024 errmsg/errmsg_040 errmsg/bug43344_1
 this-reserved/bug34358
