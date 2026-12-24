@@ -352,6 +352,7 @@ if __name__ == '__main__':
                          'strings/join_variation5', 'strings/join_variation6',
                          'strings/chop_basic', 'strings/chop_variation3', 'strings/chop_variation4',
                          'strings/chunk_split_variation7', 'strings/chunk_split_variation9',
+                         'strings/str_word_count1',
                          'strings/ltrim_error', 'strings/rtrim_error', 'strings/trim_error', 'strings/trim1', 'strings/rtrim',
                          'strings/str_split_variation3', 'strings/strrev_variation1',
                          'strings/strrev_variation2', 'strings/strrev_variation3',
