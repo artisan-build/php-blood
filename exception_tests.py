@@ -643,6 +643,12 @@ if __name__ == '__main__':
         ini_restore('ignore_repeated_errors');trigger_error('same');var_dump(error_get_last());''')
     diagnostics('undefined variable and missing offset', b'''<?php
         var_dump($missing);echo $absent[0];var_dump(@$muted,error_get_last());''')
+    diagnostics('undefined symbol updates wait for the warning handler', b'''<?php
+        $n='x';
+        set_error_handler(function(){var_dump(array_key_exists('x',$GLOBALS));$GLOBALS['x']=10;});
+        $$n+=3;var_dump($x);unset($x);
+        set_error_handler(function(){throw new Exception;});
+        try{$GLOBALS[$n]++;}catch(Exception $e){var_dump(array_key_exists('x',$GLOBALS));}''')
     diagnostics('user fatal bypasses catch', b'''<?php
         function f(){trigger_error('bad',E_USER_ERROR);}
         try{f();}catch(Throwable $e){echo 'wrong';}''', 255)

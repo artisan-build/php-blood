@@ -73,6 +73,15 @@ priv fn indirect_expression(mut p: Parser, line: u64, move path: str, move prefi
     let step = !prefix.is_empty() || peek(p) == "++" || peek(p) == "--"
     let write = step || peek(p) == "=" || peek(p) == "??=" || compound_operator(peek(p))
     fetch[mode] = if write && !path.contains("/") { "update" } else if write { "nested" } else if peek(p) == "??" { "quiet" } else { "read" }
+    if mode == 1 && fetch[mode] == "update" {
+        // A warning handler can throw before PHP creates the missing symbol.
+        // Freeze the converted key across the callback, not the symbol table.
+        let key = temporary(mut p)
+        emit(mut p, line, ["cast", key.clone(), fetch[2].clone(), "string", "string"])
+        fetch[2] = move key
+        emit(mut p, line, fetch.clone())
+        fetch[mode] = "initialize"
+    }
     emit(mut p, line, move fetch)
     if step {
         let postfix = prefix.is_empty()
@@ -203,14 +212,15 @@ priv fn symbol_view(mut h: Heap, w: Vec<str>, mut out: Output) {
 priv fn symbol_op(mut h: Heap, w: Vec<str>, end: u64, mut out: Output) {
     let action = w[1]
     if action == "view" { symbol_view(mut h, w, mut out); return }
+    if action == "initialize" && h.vars[variable(w[3])] != 0 { return }
     let raw = read_value(h, w[2], mut out)
     let key = convert(mut h, raw, "string", mut out)
     if !out.fatal.is_empty() { return }
-    let live = action == "nested" || action == "update"
+    let live = action == "nested" || action == "initialize"
     let writing = action == "write" || action == "bind" || action == "global" || live
     let global = w[0] == "global_symbol"
     let outer = global && !h.frames.is_empty()
-    let place = symbol_place(mut h, w, 4, end, key, writing && action != "update", global)
+    let place = symbol_place(mut h, w, 4, end, key, writing, global)
     let c = if place is .Some(local) {
         if outer && local is .Var(slot) { h.frames[0].vars[slot] } else { lookup(h, local) }
     } else { 0 }
@@ -218,14 +228,16 @@ priv fn symbol_op(mut h: Heap, w: Vec<str>, end: u64, mut out: Output) {
         let kind = if global { "global variable" } else { "variable" }
         diagnose(mut out, "Warning: Undefined $kind $$${binary_text(key)}")
     }
+    if action == "update" {
+        bind(mut h, .Var(variable(w[3])), c)
+        return
+    }
     if action == "remove" || live {
-        if action == "update" && place is .None {
-            place = symbol_place(mut h, w, 4, end, key, true, global)
-            if place is .Some(item) { c = lookup(h, item) }
-        }
-        if c == 0 && live && place is .Some(.Var(slot)) {
-            c = create(mut h, .Null)
-            if outer { h.frames[0].vars[slot] = c } else { h.vars[slot] = c }
+        if (action == "initialize" || (c == 0 && live)) && place is .Some(dst) {
+            let fresh = create(mut h, .Null)
+            if outer && dst is .Var(slot) { h.frames[0].vars[slot] = fresh; release(mut h, c) }
+            else { bind(mut h, dst, fresh); release(mut h, fresh) }
+            c = fresh
         }
         let .Some(temp) = destination(mut h, w[3], .Bind, mut out) else { return }
         if c != 0 { bind(mut h, temp, c) }
