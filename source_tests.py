@@ -1632,7 +1632,12 @@ for ($i = 0; $i < 2; ++$i) {
             try { echo http_build_query($input); } catch (Throwable $e) { echo $e->getMessage(); }
         }''')
     query = 'http/http_build_query/'
-    for case in [query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
+    compare_source('URL ports accept decimal prefixes and distinguish missing components', b'''<?php
+        foreach (['//h:1a','//h:0','//h:','//h:65536','//h:123456','//h?#'] as $u) {
+            var_dump(parse_url($u),parse_url($u, PHP_URL_PORT));
+        }''')
+    for case in ['url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,10)),
+                 query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
                  'strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',
                  'array/sort/uasort_variation8', 'array/sort/uasort_variation10', 'array/sort/uasort_variation11']:
@@ -1642,7 +1647,7 @@ for ($i = 0; $i < 2; ++$i) {
             raise SystemExit(f'Failed standard extension PHPT: {case}')
         print('PASS', case)
     cases = '''
-        url/base64_encode_basic_002
+        url/base64_encode_basic_002 url/parse_url_relative_scheme url/parse_url_basic_011
         strings/parse_str_basic1
         file/basename_basic file/basename_variation1 file/basename_variation2
         file/dirname_basic file/pathinfo_basic1 file/pathinfo_basic2

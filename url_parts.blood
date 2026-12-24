@@ -1,0 +1,114 @@
+namespace php_blood
+
+priv fn url_part(bytes: Vec<u8>, start: u64, end: u64) -> Value {
+    let data: Vec<u8> = []
+    for i in start..end { data.push(if bytes[i] < 32 || bytes[i] == 127 { '_' } else { bytes[i] }) }
+    .Binary(move data)
+}
+
+// The five-byte limit applies before parsing a signed decimal prefix.
+priv fn url_port(bytes: Vec<u8>, start: u64, end: u64) -> i64 {
+    if end-start > 5 { return -1 }
+    let i = start
+    while i < end && (bytes[i] == 32 || (bytes[i] >= 9 && bytes[i] <= 13)) { i += 1 }
+    let negative = i < end && bytes[i] == '-'
+    if negative || (i < end && bytes[i] == '+') { i += 1 }
+    let first = i
+    let port: i64 = 0
+    while i < end && bytes[i] >= '0' && bytes[i] <= '9' {
+        port = port*10+(bytes[i]-'0').to_i64()
+        i += 1
+    }
+    if first == i || port > 65535 || (negative && port > 0) { -1 } else { port }
+}
+
+priv fn url_authority(bytes: Vec<u8>, start: u64, end: u64, mut parts: Vec<Value>) -> bool {
+    let host = start
+    for i in start..end { if bytes[i] == '@' { host = i+1 } }
+    if host == end { return false }
+    if host > start {
+        let split = for i in start..host-1 { if bytes[i] == ':' { break i } } else { host-1 }
+        parts[3] = url_part(bytes, start, split)
+        if split < host-1 { parts[4] = url_part(bytes, split+1, host-1) }
+    }
+    let stop = end
+    if bytes[host] != '[' || bytes[end-1] != ']' {
+        for i in host..end { if bytes[i] == ':' { stop = i } }
+        if stop == host { return false }
+        if stop+1 < end && (parts[2] == Value.Null || parts[2] == Value.Int(0)) {
+            let port = url_port(bytes, stop+1, end)
+            if port < 0 { return false }
+            parts[2] = .Int(port)
+        }
+    }
+    parts[1] = url_part(bytes, host, stop)
+    true
+}
+
+priv fn split_url(bytes: Vec<u8>, mut parts: Vec<Value>) -> bool {
+    let n = bytes.len()
+    let colon = for i in 0..n { if bytes[i] == ':' { break i } } else { n }
+    let authority = n >= 2 && bytes[0] == '/' && bytes[1] == '/'
+    let start: u64 = if authority { 2 } else { 0 }
+    if colon < n {
+        let scheme = colon > 0
+        let suffix = false
+        for i in 0..colon {
+            let b = bytes[i]
+            if b == '?' || b == '#' { suffix = true }
+            if !std.text.is_ascii_alnum(b) && b != '+' && b != '-' && b != '.' { scheme = false }
+        }
+        let after = colon+1
+        let digit = after
+        while digit < n && bytes[digit] >= '0' && bytes[digit] <= '9' { digit += 1 }
+        // A bare host:port takes precedence over a scheme only before a slash
+        // or end of input. A following '?' changes the interpretation.
+        if !suffix && digit > after && digit-after <= 5 && (digit == n || bytes[digit] == '/') {
+            let port = url_port(bytes, after, digit)
+            if port < 0 { return false }
+            parts[2] = .Int(port)
+            authority = true
+        } else if scheme {
+            parts[0] = url_part(bytes, 0, colon)
+            if after == n { return true }
+            start = after
+            if after+1 < n && bytes[after] == '/' && bytes[after+1] == '/' {
+                start += 2
+                authority = true
+                if start < n && bytes[start] == '/' && std.text.eq_ignore_ascii_case(binary_text(parts[0]), "file") {
+                    authority = false
+                    if start+2 < n && bytes[start+2] == ':' { start += 1 }
+                }
+            }
+        } else if colon == 0 && n == 1 { return false }
+    }
+    if authority {
+        let end = for i in start..n { if bytes[i] == '/' || bytes[i] == '?' || bytes[i] == '#' { break i } } else { n }
+        if !url_authority(bytes, start, end, mut parts) { return false }
+        if end == n { return true }
+        start = end
+    }
+    let fragment = for i in start..n { if bytes[i] == '#' { break i } } else { n }
+    let query = for i in start..fragment { if bytes[i] == '?' { break i } } else { fragment }
+    if query > start || n == 0 { parts[5] = url_part(bytes, start, query) }
+    if query < fragment { parts[6] = url_part(bytes, query+1, fragment) }
+    if fragment < n { parts[7] = url_part(bytes, fragment+1, n) }
+    true
+}
+
+priv fn parse_url(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
+    let .Binary(bytes) = args[0] else { assert false; return .Null }
+    let names = ["scheme", "host", "port", "user", "pass", "path", "query", "fragment"]
+    let parts: Vec<Value> = [.Null, .Null, .Null, .Null, .Null, .Null, .Null, .Null]
+    if !split_url(bytes, mut parts) { return .Bool(false) }
+    if args.len() == 2 && args[1] is .Int(index) && index >= 0 {
+        if index < 8 { return parts[index.to_u64()].clone() }
+        out.fatal = "ValueError: parse_url(): Argument #2 ($$component) must be a valid URL component identifier, $index given"
+        return .Null
+    }
+    let id = allocate(mut h)
+    for i in 0..parts.len() {
+        if parts[i] != Value.Null { debug_item(mut h, id, names[i], parts[i].clone()) }
+    }
+    .Array(id)
+}
