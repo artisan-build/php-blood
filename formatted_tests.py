@@ -84,18 +84,19 @@ def check(path):
 
 
 def check_fixture(path, parts):
-    kind, source, expected, _ = parts
+    kind, source, expected, options = parts
+    prepend = (options or {}).get(b'auto_prepend_file')
     name = path.with_suffix('.php').name
     lists_files = b'get_included_files(' in source or b'get_required_files(' in source
     needs_filename = lists_files or name.encode() in expected or (kind == b'EXPECTF' and (b'%s.php' in expected or b'%d.php' in expected))
     needs_directory = b'__DIR__' in source and path.is_relative_to(ROOT.parents[1])
     reads_source = b'__FILE__' in source and any(call in source for call in (b'fopen(', b'file_get_contents(', b'file('))
-    units = []
+    units = [prepend] if prepend else []
     for helper, digest in COMPANIONS.items():
         if not helper.is_relative_to(path.parent):
             continue
         relative = helper.relative_to(path.parent).as_posix()
-        if relative.encode() not in source:
+        if (prepend and relative == prepend[0]) or relative.encode() not in source:
             continue
         expressions = [f'{q}{relative}{q}' for q in ('"', "'")]
         expressions.extend(f'__DIR__ . DIRECTORY_SEPARATOR . {q}{relative}{q}' for q in ('"', "'"))
@@ -130,11 +131,16 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
     options = {b'error_reporting': 30719, **(options or {})}
     arguments = options.pop(b'ARGS', [])
     environment = options.pop(b'ENV', {})
+    prepend = options.pop(b'auto_prepend_file', None)
+    if prepend and (not script or not units or units[0] != prepend):
+        return 'excluded'
 
     def oracle(*settings):
         cmd = [PHP, *FLAGS]
         if units:
             cmd.extend(['-d', f'include_path={script.parent}'])
+        if prepend:
+            cmd.extend(['-d', f'auto_prepend_file={script.parent / prepend[0]}'])
         for name, value in options.items():
             if name == b'arg_separator.input':
                 value = f'"{value}"'
@@ -193,7 +199,7 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
         for name, value in environment.items():
             args.extend(['--env', name, value])
         for unit in units:
-            args.extend(['--source-unit', *unit])
+            args.extend(['--prepend-unit' if unit == prepend else '--source-unit', *unit])
         if script:
             args.extend(['--source-name', script])
         if arguments:
@@ -211,6 +217,11 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
 
 
 def controls():
+    startup = b'<?php $v=7; var_dump(ini_get("auto_prepend_file")===__FILE__, function_exists("later"), debug_backtrace()); return;'
+    program = b'<?php declare(strict_types=1); later($v); function later(int $x){echo $x;}'
+    parts = (b'EXPECT', program, b'bool(true)\nbool(false)\narray(0) {\n}\n7', {b'auto_prepend_file': ('start.inc', startup)})
+    if check_fixture(Path('startup.phpt'), parts) != 'pass':
+        raise SystemExit('Startup file lost its scope, trace or declaration boundary')
     for source, message in [(b'<?php echo [1,\n2);', "Unclosed '[' on line 1 does not match ')'"),
                             (b'<?php echo 1; }', "Unmatched '}'"),
                             (b'<?php function f(){\n echo "}";\n', "Unclosed '{' on line 1")]:

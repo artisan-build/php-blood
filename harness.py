@@ -72,6 +72,10 @@ def fixture_extensions():
 
 ARCHIVE = Path('.tools/php-8.5.7')
 EXTERNAL_SECTIONS = {
+    (ARCHIVE / 'Zend/tests/exit/bug79948.phpt', b'auto_prepend_file'):
+        ('bug79948.inc', '51cb60b449eca0607ce1edd6baeb6d44a96bed6950e6dfa27f33ac21b895f54f'),
+    (ARCHIVE / 'tests/lang/bug32924.phpt', b'auto_prepend_file'):
+        ('inc.inc', '6f3df4b440a8cbe108df6d5ca79283f23d7a1fb44440da153566ee3fbe1a4787'),
     (ARCHIVE / 'Zend/tests/php_tag_only.phpt', b'FILE_EXTERNAL'):
         ('php_tag_only.inc', 'fe5bcb54c56e0b9f456a060364dd28b2248f3a0e21c168d4ce9d009b73e83e3c'),
     (ARCHIVE / 'tests/run-test/test011.phpt', b'EXPECT_EXTERNAL'):
@@ -164,6 +168,14 @@ def parse_fixture(data, path=None):
                 directives.add(name)
                 if name == b'zend.assertions' and value in (b'0', b'-1'):
                     options[name] = int(value)
+                elif name == b'include_path' and value == b'{PWD}' and (path, b'auto_prepend_file') in EXTERNAL_SECTIONS:
+                    # The oracle already restricts include_path to the private fixture directory.
+                    continue
+                elif name == b'auto_prepend_file':
+                    helper = external_section(path, name, value.removeprefix(b'{PWD}/'))
+                    if helper is None:
+                        return None
+                    options[name] = (EXTERNAL_SECTIONS[path, name][0], helper)
                 elif name == b'opcache.optimization_level' and value == b'0':
                     # Pass the explicit disable to PHP. Kin has no OPcache.
                     options[name] = 0
@@ -209,6 +221,8 @@ def parse_fixture(data, path=None):
                     options[name] = 'off' if value.lower() == b'off' else int(value != b'0')
                 elif fixture_defaults().get(name) != value:
                     return None
+            if b'include_path' in directives and b'auto_prepend_file' not in options:
+                return None
     # A function guard queried the default CLI inventory, before INI overrides.
     if b'disable_functions' in options and b'SKIPIF' in seen:
         return None

@@ -823,8 +823,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         }
         let units: Vec<SourceUnit> = []
         let supplied = input.len()
-        while args.len() > offset && args[offset] == "--source-unit" {
+        while args.len() > offset && (args[offset] == "--source-unit" || args[offset] == "--prepend-unit") {
             if args.len() <= offset+2 { return 2 }
+            let prepend = args[offset] == "--prepend-unit"
+            if prepend && !units.is_empty() { return 2 }
             let name = args[offset+1]
             supplied += name.len()+args[offset+2].len()
             if supplied > 1048576 || units.len() >= 64 { return 2 }
@@ -835,7 +837,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             for b in std.bytes.of_str(name) {
                 if !identifier_byte(b) && b != '.' && b != '-' && b != '/' { return 2 }
             }
-            units.push(SourceUnit { name: name.clone(), source: args[offset+2].clone(), short_tags })
+            units.push(SourceUnit { name: name.clone(), source: args[offset+2].clone(), short_tags, prepend })
             offset += 3
         }
         // Source identity only. Kin never opens the supplied path.
