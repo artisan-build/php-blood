@@ -363,10 +363,9 @@ priv fn resolve_callable(h: Heap, code: Vec<Instruction>, input: Value, mut out:
         let b = binding(callback_at(h, code, name))
         if b.target == code.len() {
             let lower = std.text.ascii_lower_str(name)
-            if lower == "iterator_count" || lower == "iterator_to_array" { b.builtin = lower.clone(); return b }
-            if scope_builtin(lower) || lower == "clone" || lower == "debug_backtrace" || lower == "debug_print_backtrace" { b.builtin = lower.clone(); return b }
-            if window_builtin(lower) || array_reader(lower) || array_mutator(lower) || array_lookup(lower) || type_predicate(lower) || lower == "strlen" || lower == "strtoupper" || lower == "strtolower" || counting(lower) || lower == "call_user_func" || lower == "chr" || lower == "ord" || lower == "bin2hex" || lower == "var_dump" || lower == "str_increment" || lower == "str_decrement" { b.builtin = lower.clone() }
-            else if lower == "exit" || lower == "die" { b.builtin = "exit" }
+            // A registered function can be captured and inspected even if
+            // invoking its body still takes the unsupported-call path.
+            if !function_extension(lower).is_empty() { b.builtin = move lower }
             else { out.fatal = "Error: Call to undefined function $name()" }
         }
         return b
@@ -800,7 +799,7 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         release(mut h, receiver)
         return pc+1
     }
-    if b.builtin == "exit" { return exit_request(mut h, code, pc, offset, mut out) }
+    if b.builtin == "exit" || b.builtin == "die" { return exit_request(mut h, code, pc, offset, b.builtin, mut out) }
     if b.builtin == "clone" { return clone_callback(mut h, code, pc, offset, mut out) }
     if array_callback(w[1]) && !b.builtin.is_empty() {
         let result = map_builtin(mut h, code, pc, b.builtin, mut out)

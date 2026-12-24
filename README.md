@@ -64,11 +64,11 @@ The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/object
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 1,871 Zend programs against literal `--EXPECT--` bytes.
-  They also check 401 standard extension tests (193 array, 142 string, thirteen HTTP, six path, four object, twenty general functions, five math, three versioning, twelve serialization and three URL tests), 68 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+  They also check 402 standard extension tests (193 array, 142 string, thirteen HTTP, six path, four object, 21 general functions, five math, three versioning, twelve serialization and three URL tests), 68 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 281 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 2,160 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
-  They also check 147 standard extension tests, 35 SPL tests and five core output tests. Seven additional SPL programs and 43 standard extension programs use the literal PHPT rules above.
+  They also check 147 standard extension tests, 35 SPL tests and five core output tests. Seven additional SPL programs and 44 standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Some patterns require the original script basename, such as `double-start.php`, or a filename ending in `.php` (`%s.php`). Other programs read their own source through `__FILE__`. The runner writes these programs into a temporary directory for PHP. Kin reads the same bytes on stdin with `--php --source-name /absolute/path/double-start.php`. This sets `__FILE__`, `__DIR__`, closure names and diagnostic locations without opening the path or rewriting output. Other cases still use stdin on both sides.
@@ -379,6 +379,8 @@ PHP discards defaults before the last required parameter, even for [named calls]
 
 Native closures can keep their defaults. Reflecting `iterator_to_array(...)` through `__invoke` still exposes `true` for `$preserve_keys`. Kin uses the [native signatures](function_inventory.blood) for these snapshots. The two iterator consumers accept arrays through a closure. Traversable objects still require a direct call or a direct pipe stage.
 
+An attribute can survive the trip from a function to `Closure::__invoke` and become invalid along the way. A function-only attribute still appears in `getAttributes()`, but `getTarget()` now says method. Calling `newInstance()` rejects it. PHP also keeps native `Deprecated` and `SensitiveParameter` metadata when it builds the closure.
+
 `getDefaultValueConstantName()` reports the name before lookup. In namespace `Demo`, the default `PHP_INT_MAX` reports `Demo\PHP_INT_MAX` even if PHP uses the global value. Asking for the name of a missing constant also succeeds.
 
 The deprecated `ReflectionParameter` checks can give two positive answers for the same parameter. For `A|array`, `getClass()` returns a reflector for `A` and `isArray()` returns true. For `int|array`, `isArray()` returns false.
@@ -390,6 +392,8 @@ For a missing method handled by `__callStatic`, `A::missing(...)` exposes `mixed
 An anonymous closure has no namespace even when its name includes a qualified enclosing method. A first-class callable for a named function keeps that function's namespace. Binding a builtin like `strlen(...)` to an object changes the called class but leaves `getClosureThis()` null.
 
 `get_defined_functions()` and `function_exists()` describe the pinned CLI's 718 internal functions. The [inventory generator](tests/function_inventory.php) records their registration order and signatures without copying implementations. Kin can reflect those signatures but only call a subset. `get_extension_funcs('Zend')` returns Core's functions even though `extension_loaded('Zend')` is false. A loaded extension with no functions, such as Reflection, returns false from `get_extension_funcs()` too.
+
+`get_defined_constants()` lists 548 [reference CLI constants](tests/constant_inventory.php) before user declarations. Its last four builtins belong to Core even though most Core constants come first. Grouping by extension moves them back to the first group. The build date and installation settings describe the reference build. `PHP_BINARY` uses Linux's `/proc/self/exe` for Kin rather than the path to the PHP oracle.
 
 An optional internal parameter can have **no default value**. `array_keys()` treats an omitted filter differently from an explicit `null`. Its second parameter reports `isOptional()` as true, `isDefaultValueAvailable()` as false and prints `= <default>`. The default permissions for `mkdir()` print as `0777` even though `getDefaultValue()` returns the integer 511.
 

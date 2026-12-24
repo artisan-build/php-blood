@@ -1759,7 +1759,7 @@ for ($i = 0; $i < 2; ++$i) {
         foreach (['//h:1a','//h:0','//h:','//h:65536','//h:123456','//h?#'] as $u) {
             var_dump(parse_url($u),parse_url($u, PHP_URL_PORT));
         }''')
-    for case in ['url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,10)),
+    for case in ['url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
                  'strings/bug62462', 'strings/bin2hex_001',
                  'strings/strtr_basic', *(f'strings/strtr_variation{i}' for i in (1, 2, 3, 4, 8)),
                  *(f'strings/{op}_{suffix}' for op in ('strspn', 'strcspn')
@@ -1786,7 +1786,7 @@ for ($i = 0; $i < 2; ++$i) {
         strings/get_html_translation_table_basic1 strings/get_html_translation_table_basic3
         strings/get_html_translation_table_basic7 strings/get_html_translation_table_basic8
         math/intdiv math/floorceil math/log math/fdiv math/fpow
-        general_functions/get_extension_funcs_basic
+        general_functions/get_extension_funcs_basic general_functions/get_defined_constants_basic
         general_functions/is_callable_abstract_method general_functions/is_callable_anon
         general_functions/settype_typed_property general_functions/gettype_settype_error
         general_functions/var_export_basic2 general_functions/var_export_basic4 general_functions/var_export_basic7
@@ -2130,6 +2130,17 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('defined variables separate plain values but keep reference groups', b'''<?php
         function f($x){$y=&$x;$z=4;$name='dynamic';$$name=2;$t=get_defined_vars();
             $t['y']++;$t['z']++;var_dump($x,$z,$t);}f(1);''')
+    compare_source('constant snapshots keep CLI order and separate user arrays', b'''<?php
+        var_dump(array_keys(get_defined_constants()),array_keys(get_defined_constants(true)));
+        define('Values',[5]);$groups=get_defined_constants(categorize:true);
+        $groups['user']['Values'][0]++;var_dump(Values,$groups['user']);
+        foreach(get_loaded_extensions() as $ext){
+            $constants=(new ReflectionExtension($ext))->getConstants();
+            var_dump($ext,array_keys($constants),$constants===($groups[$ext]??[]));
+        }
+        foreach(['PHP_OUTPUT_HANDLER_START','PHP_URL_PORT','PREG_OFFSET_CAPTURE','MT_RAND_PHP','Values'] as $name){
+            $r=new ReflectionConstant($name);var_dump($r->getExtensionName(),$r->getValue(),$r->isDeprecated());
+        }''')
     compare_source('the internal function list preserves registration order across extensions', b'''<?php
         var_dump(get_defined_functions()['internal']);
         foreach(get_loaded_extensions() as $name){var_dump($name,get_extension_funcs($name));}

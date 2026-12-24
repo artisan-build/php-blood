@@ -7,7 +7,7 @@ priv fn extension_names() -> Vec<str> {
 }
 
 priv fn inventory_builtin(op: str) -> bool {
-    op == "get_defined_functions" || op == "get_loaded_extensions" || op == "get_extension_funcs" || op == "extension_loaded"
+    op == "get_defined_constants" || op == "get_defined_functions" || op == "get_loaded_extensions" || op == "get_extension_funcs" || op == "extension_loaded"
 }
 
 priv struct FunctionGroup { extension: str, names: str }
@@ -38,6 +38,7 @@ priv fn inventory_array(mut h: Heap, names: Vec<str>) -> Value {
 }
 
 priv fn inventory_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    if op == "get_defined_constants" { return constant_list(mut h, "", !args.is_empty() && args[0] == Value.Bool(true)) }
     if op == "get_loaded_extensions" {
         if !args.is_empty() && args[0] == Value.Bool(true) { return inventory_array(mut h, ["Zend OPcache"]) }
         return inventory_array(mut h, extension_names())
@@ -151,18 +152,7 @@ priv fn extension_metadata(mut h: Heap, end: u64, id: u64, method: str, mut args
     match method {
         "getname" => .Binary(std.bytes.of_str(name)), "getversion" => named_constant(h, "PHP_VERSION"),
         "ispersistent" => .Bool(true), "istemporary" => .Bool(false),
-        "getconstants" => {
-            if name != "date" { out.unsupported = true; return .Null }
-            let result = allocate(mut h)
-            for key in date_keys("DateTimeInterface") {
-                debug_item(mut h, result, "DATE_$key", date_constant("DateTimeInterface", key))
-            }
-            for key in ["SUNFUNCS_RET_TIMESTAMP", "SUNFUNCS_RET_STRING", "SUNFUNCS_RET_DOUBLE"] {
-                let value = named_constant(h, key)
-                debug_item(mut h, result, key, move value)
-            }
-            .Array(result)
-        },
+        "getconstants" => constant_list(mut h, name, false),
         "getdependencies" => {
             let result = allocate(mut h)
             let dependency = match name { "SPL" => "json", "uri" => "lexbor", "standard" => "uri", _ => "" }

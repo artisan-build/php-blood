@@ -1,6 +1,6 @@
 namespace php_blood
 
-priv fn exit_request(mut h: Heap, code: Vec<Instruction>, pc: u64, offset: u64, mut out: Output) -> u64 {
+priv fn exit_request(mut h: Heap, code: Vec<Instruction>, pc: u64, offset: u64, name: str, mut out: Output) -> u64 {
     let w = code[pc].words
     let packed = offset < w.len() && w[offset].starts_with("...")
     let raw = Value.Int(0)
@@ -11,8 +11,8 @@ priv fn exit_request(mut h: Heap, code: Vec<Instruction>, pc: u64, offset: u64, 
         raw = detail(h, row, 0)
         if raw is .Object(_) { out.unsupported = true; return pc }
     } else if w.len() > offset+1 {
-        out.fatal = "ArgumentCountError: exit() expects at most 1 argument, ${w.len()-offset} given"
-        builtin_error(mut h, code, pc, "exit", offset, mut out)
+        out.fatal = "ArgumentCountError: $name() expects at most 1 argument, ${w.len()-offset} given"
+        builtin_error(mut h, code, pc, name, offset, mut out)
         return pc+1
     } else if w.len() > offset { raw = read_value(h, w[offset], mut out) }
     let strict = h.strict && !array_callback(w[1])
@@ -23,15 +23,15 @@ priv fn exit_request(mut h: Heap, code: Vec<Instruction>, pc: u64, offset: u64, 
         if inherits(h.tables[id], "Throwable") { raw = .Binary(exception_text(mut h, id, mut out)) }
     }
     let status = if raw == Value.Null && !strict {
-        diagnose(mut out, "Deprecated: exit(): Passing null to parameter #1 ($$status) of type string|int is deprecated")
+        diagnose(mut out, "Deprecated: $name(): Passing null to parameter #1 ($$status) of type string|int is deprecated")
         Value.Int(0)
     } else { declared_value(mut h, raw, "string|int", strict, mut out) }
     if status is .Int(n) { out.status = (n & 255).to_u8() }
     else if status is .Binary(bytes) { out.data.push_bytes(bytes) }
     else {
         if packed { out.unsupported = true; return pc }
-        out.fatal = "TypeError: exit(): Argument #1 ($$status) must be of type string|int, ${given_type(h, raw)} given"
-        builtin_error(mut h, code, pc, "exit", offset, mut out)
+        out.fatal = "TypeError: $name(): Argument #1 ($$status) must be of type string|int, ${given_type(h, raw)} given"
+        builtin_error(mut h, code, pc, name, offset, mut out)
         return pc+1
     }
     abandon_stack(mut h, code, false, mut out)

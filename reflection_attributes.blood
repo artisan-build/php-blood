@@ -274,9 +274,14 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
         bound = b.scope.clone()
     }
     if kind == "ReflectionClass" { site = class_at(code, name) }
-    let symbol = if kind == "ReflectionConstant" { h.tables[id].attribute_scope.clone() }
+    let snapshot = kind == "ReflectionMethod" && h.tables[id].invoke_snapshot
+    let native = site == code.len() && (kind == "ReflectionFunction" || snapshot)
+    let symbol = if native { if snapshot { h.tables[id].attribute_scope.clone() } else { name.clone() } }
+        else if kind == "ReflectionConstant" { h.tables[id].attribute_scope.clone() }
         else if kind == "ReflectionClassConstant" || kind == "ReflectionMethod" { "${binary_text(detail(h, id, 1))}::$name" } else { name.clone() }
-    let marker = if (kind == "ReflectionConstant" || kind == "ReflectionClassConstant" || kind == "ReflectionMethod") && !builtin_deprecation(symbol).is_empty() { "Deprecated" }
+    let marker = if native && !function_deprecation(symbol).is_empty() { "Deprecated" }
+        else if kind == "ReflectionParameter" && site == code.len() && sensitive_parameters().contains("${h.tables[id].attribute_scope}:$name") { "SensitiveParameter" }
+        else if (kind == "ReflectionConstant" || kind == "ReflectionClassConstant" || kind == "ReflectionMethod") && !builtin_deprecation(symbol).is_empty() { "Deprecated" }
         else if kind == "ReflectionClass" && site == code.len() && name == "stdClass" { "AllowDynamicProperties" }
         else if kind == "ReflectionClass" && site == code.len() && internal_attribute_flags(name) != 0 { "Attribute" }
         else { "" }
@@ -288,6 +293,7 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
             if item is .Object(obj) {
                 h.tables[obj].reflected_scope = code.len()
                 h.tables[obj].attribute_scope = symbol.clone()
+                h.tables[obj].invoke_snapshot = snapshot
             }
             let root = create(mut h, move item)
             append_dense(mut h, dst, root)
@@ -297,8 +303,8 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
     let target = match kind {
         "ReflectionClass" => "1",
         "ReflectionFunction" | "ReflectionMethod" => {
-            if h.tables[id].invoke_snapshot { return empty_metadata(mut h, doc) }
-            if kind == "ReflectionMethod" && cell == 0 && !name.starts_with("$$") {
+            if snapshot && (doc || site >= code.len()) { return empty_metadata(mut h, doc) }
+            if !snapshot && kind == "ReflectionMethod" && cell == 0 && !name.starts_with("$$") {
                 let owner = binary_text(detail(h, id, 1))
                 if enum_methods(code, owner).contains(name) { return empty_metadata(mut h, doc) }
                 // Abstract methods have metadata even though they have no implementation.
@@ -306,7 +312,7 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
                     if std.text.eq_ignore_ascii_case(code[at].words[1], "$owner::$name") { break at }
                 } else { code.len() }
             }
-            if kind == "ReflectionMethod" || (site < code.len() && concrete(code[site].words[0])) { "4" } else { "2" }
+            if (kind == "ReflectionMethod" && !snapshot) || (site < code.len() && concrete(code[site].words[0])) { "4" } else { "2" }
         },
         "ReflectionParameter" => "32",
         "ReflectionConstant" => {
@@ -358,6 +364,7 @@ priv fn reflected_attributes(mut h: Heap, code: Vec<Instruction>, id: u64, kind:
         let value = reflector(mut h, "ReflectionAttribute", .Binary(std.bytes.of_str(w[1])), "")
         if value is .Object(obj) {
             h.tables[obj].reflected_scope = i
+            h.tables[obj].invoke_snapshot = snapshot
             // A rebound closure changes self:: without retaining its receiver.
             h.tables[obj].attribute_scope = if cell != 0 || !bound.is_empty() { bound.clone() } else { w[3].clone() }
         }
@@ -411,7 +418,7 @@ priv fn attribute_arguments(mut h: Heap, code: Vec<Instruction>, id: u64, owner:
     let flags = if site == code.len() { internal_attribute_flags(owner) } else { attribute_flags(mut h, code, site, name, mut out) }
     if site == code.len() && flags == 0 { out.fatal = "Error: Attempting to use non-attribute class \"$name\" as attribute"; return .Null }
     if !out.fatal.is_empty() || out.unsupported { return .Null }
-    let target = std.num.parse_i64(record[2]) ?? 0
+    let target = if h.tables[id].invoke_snapshot { 4 } else { std.num.parse_i64(record[2]) ?? 0 }
     if (flags & target) == 0 {
         out.fatal = "Error: Attribute \"$name\" cannot target ${target_list(target)} (allowed targets: ${target_list(flags)})"
         return .Null
@@ -434,12 +441,21 @@ priv fn attribute_arguments(mut h: Heap, code: Vec<Instruction>, id: u64, owner:
     attribute_metadata(mut h, code, id, "getarguments", mut out)
 }
 
+priv fn marker_deprecation(symbol: str) -> Vec<str> {
+    let info = function_deprecation(symbol)
+    if info.is_empty() { builtin_deprecation(symbol) } else { move info }
+}
+
 priv fn attribute_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
     let at = h.tables[id].reflected_scope
     if at == code.len() {
         let flags = internal_attribute_flags(h.tables[id].attribute_scope)
-        let info = builtin_deprecation(h.tables[id].attribute_scope)
-        let target: i64 = if info.is_empty() { 1 } else if h.tables[id].attribute_scope.ends_with("::__wakeup") { 4 } else if h.tables[id].attribute_scope.contains("::") { 16 } else { 64 }
+        let info = marker_deprecation(h.tables[id].attribute_scope)
+        let target: i64 = if h.tables[id].invoke_snapshot { 4 }
+            else if binary_text(detail(h, id, 0)) == "SensitiveParameter" { 32 }
+            else if info.is_empty() { 1 } else if h.tables[id].attribute_scope.ends_with("::__wakeup") { 4 }
+            else if h.tables[id].attribute_scope.contains("::") { 16 }
+            else if !function_deprecation(h.tables[id].attribute_scope).is_empty() { 2 } else { 64 }
         return match method {
             "getname" => detail(h, id, 0).clone(), "gettarget" => .Int(target), "isrepeated" => .Bool(false),
             "getarguments" => {
@@ -447,6 +463,8 @@ priv fn attribute_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
                 if !info.is_empty() {
                     let since = create(mut h, .Binary(std.bytes.of_str(info[0])))
                     insert(mut h, dst, .Binary(std.bytes.of_str("since")), since)
+                }
+                if info.len() == 2 {
                     let message = create(mut h, .Binary(std.bytes.of_str(info[1])))
                     insert(mut h, dst, .Binary(std.bytes.of_str("message")), message)
                 }
@@ -459,7 +477,7 @@ priv fn attribute_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
     let w = code[at].words
     match method {
         "getname" => detail(h, id, 0).clone(),
-        "gettarget" => .Int(std.num.parse_i64(w[2]) ?? 0),
+        "gettarget" => .Int(if h.tables[id].invoke_snapshot { 4 } else { std.num.parse_i64(w[2]) ?? 0 }),
         "isrepeated" => {
             let start = at
             while start > 0 && code[start-1].words[0] == "attribute" { start -= 1 }
