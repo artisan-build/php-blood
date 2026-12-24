@@ -1,5 +1,29 @@
 namespace php_blood
 
+priv fn native_enum(name: str) -> str {
+    for owner in ["PropertyHookType", "RoundingMode", "Random\\IntervalBoundary", "Uri\\UriComparisonMode", "Uri\\WhatWg\\UrlValidationErrorType"] {
+        if std.text.eq_ignore_ascii_case(name, owner) { return owner.clone() }
+    }
+    ""
+}
+
+priv fn native_cases(owner: str) -> Vec<str> {
+    match owner {
+        "PropertyHookType" => ["Get", "Set"],
+        "RoundingMode" => ["HalfAwayFromZero", "HalfTowardsZero", "HalfEven", "HalfOdd", "TowardsZero", "AwayFromZero", "NegativeInfinity", "PositiveInfinity"],
+        "Random\\IntervalBoundary" => ["ClosedOpen", "ClosedClosed", "OpenClosed", "OpenOpen"],
+        "Uri\\UriComparisonMode" => ["IncludeFragment", "ExcludeFragment"],
+        "Uri\\WhatWg\\UrlValidationErrorType" => [
+            "DomainToAscii", "DomainToUnicode", "DomainInvalidCodePoint", "HostInvalidCodePoint", "Ipv4EmptyPart",
+            "Ipv4TooManyParts", "Ipv4NonNumericPart", "Ipv4NonDecimalPart", "Ipv4OutOfRangePart", "Ipv6Unclosed",
+            "Ipv6InvalidCompression", "Ipv6TooManyPieces", "Ipv6MultipleCompression", "Ipv6InvalidCodePoint", "Ipv6TooFewPieces",
+            "Ipv4InIpv6TooManyPieces", "Ipv4InIpv6InvalidCodePoint", "Ipv4InIpv6OutOfRangePart", "Ipv4InIpv6TooFewParts",
+            "InvalidUrlUnit", "SpecialSchemeMissingFollowingSolidus", "MissingSchemeNonRelativeUrl", "InvalidReverseSoldius",
+            "InvalidCredentials", "HostMissing", "PortOutOfRange", "PortInvalid", "FileInvalidWindowsDriveLetter", "FileInvalidWindowsDriveLetterHost"],
+        _ => [],
+    }
+}
+
 priv fn enum_declaration(code: Vec<Instruction>, at: u64, mut out: Output) -> str {
     let owner = code[at].words[1]
     let backing = code[at+1].words[2]
@@ -120,18 +144,21 @@ priv fn enum_arguments(h: Heap, src: u64, method: str, mut values: Vec<Value>, m
 
 priv fn enum_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
     let parts = w[1].split("::")
-    if parts.len() != 2 { return false }
-    let list = std.text.eq_ignore_ascii_case(parts[1], "cases")
-    let optional = std.text.eq_ignore_ascii_case(parts[1], "tryFrom")
-    if !list && !optional && !std.text.eq_ignore_ascii_case(parts[1], "from") { return false }
-    let raw = class_name(h, code, parts[0])
+    let name = parts[parts.len()-1]
+    let list = std.text.eq_ignore_ascii_case(name, "cases")
+    let optional = std.text.eq_ignore_ascii_case(name, "tryFrom")
+    if !list && !optional && !std.text.eq_ignore_ascii_case(name, "from") { return false }
+    let raw = if parts.len() == 2 { class_name(h, code, parts[0]) }
+        else if h.cells[h.vars[variable(w[3])]].value is .Object(id) && inherits(h.tables[id], "UnitEnum") { h.tables[id].lineage[0].clone() }
+        else { return false }
     let at = class_at(code, raw)
-    let builtin = std.text.eq_ignore_ascii_case(raw, "PropertyHookType")
-    if !builtin && (at == code.len() || code[at].words[3] != "enum") { return false }
-    let owner = if builtin { "PropertyHookType" } else { code[at].words[1].clone() }
+    let builtin = native_enum(raw)
+    if builtin.is_empty() && (at == code.len() || code[at].words[3] != "enum") { return false }
+    let owner = if !builtin.is_empty() { move builtin } else { code[at].words[1].clone() }
     if !list && enum_backing(code, owner).is_empty() { return false }
     let method = if list { "cases" } else if optional { "tryFrom" } else { "from" }
     invoke_enum(mut h, code, owner, method, w, 4, mut out)
+    if parts.len() == 1 && w[3].starts_with("@") { bind(mut h, .Var(variable(w[3])), 0) }
     true
 }
 
@@ -177,8 +204,11 @@ priv fn enum_result(mut h: Heap, code: Vec<Instruction>, owner: str, method: str
         if backing == "string" && value is .Int(n) { value = .Binary(std.bytes.of_str("$n")) }
     }
     let active: Vec<str> = []
-    let cases: Vec<u64> = if owner == "PropertyHookType" { [enum_singleton(mut h, owner, "Get"), enum_singleton(mut h, owner, "Set")] }
-        else { enum_cases(mut h, code, class_at(code, owner), "", list, mut active, mut out) }
+    let cases: Vec<u64> = []
+    let at = class_at(code, owner)
+    if at == code.len() {
+        for key in native_cases(owner) { cases.push(enum_singleton(mut h, owner, key)) }
+    } else { cases = enum_cases(mut h, code, at, "", list, mut active, mut out) }
     if !out.fatal.is_empty() || out.unsupported { return .Null }
     let result = Value.Null
     if list { result = .Array(allocate(mut h)) }

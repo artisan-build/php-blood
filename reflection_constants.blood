@@ -70,14 +70,13 @@ priv fn constant_members(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<Ref
     let date = date_constant_owner(owner)
     for key in date_keys(date) { members.push(ReflectedConstant { owner: date.clone(), name: key.clone(), at: code.len(), flags: 1 }) }
     let builtins: Vec<str> = match owner {
-        "PropertyHookType" => ["Get", "Set"],
         "ReflectionAttribute" => ["IS_INSTANCEOF"],
         "Attribute" => ["TARGET_CLASS", "TARGET_FUNCTION", "TARGET_METHOD", "TARGET_PROPERTY", "TARGET_CLASS_CONSTANT", "TARGET_PARAMETER", "TARGET_CONSTANT", "TARGET_ALL", "IS_REPEATABLE"],
         "ReflectionClass" | "ReflectionObject" => ["IS_IMPLICIT_ABSTRACT", "IS_EXPLICIT_ABSTRACT", "IS_FINAL", "IS_READONLY", "SKIP_INITIALIZATION_ON_SERIALIZE", "SKIP_DESTRUCTOR"],
         "ReflectionClassConstant" => ["IS_PUBLIC", "IS_PROTECTED", "IS_PRIVATE", "IS_FINAL"],
         "ReflectionMethod" => ["IS_STATIC", "IS_PUBLIC", "IS_PROTECTED", "IS_PRIVATE", "IS_ABSTRACT", "IS_FINAL"],
         "ReflectionProperty" => ["IS_STATIC", "IS_READONLY", "IS_PUBLIC", "IS_PROTECTED", "IS_PRIVATE", "IS_ABSTRACT", "IS_PROTECTED_SET", "IS_PRIVATE_SET", "IS_VIRTUAL", "IS_FINAL"],
-        _ => if spl_array(owner) { ["STD_PROP_LIST", "ARRAY_AS_PROPS"] } else { [] },
+        _ => if spl_array(owner) { ["STD_PROP_LIST", "ARRAY_AS_PROPS"] } else { native_cases(owner) },
     }
     for key in builtins { members.push(ReflectedConstant { owner: owner.clone(), name: key.clone(), at: code.len(), flags: 1 }) }
     // Trait constants are already flattened. Visit the entire parent chain
@@ -110,6 +109,7 @@ priv fn constant_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name:
     for member in constant_members(h, code, owner) {
         if member.name != name { continue }
         let user = member.at < code.len()
+        let builtin_case = !user && !native_enum(owner).is_empty()
         return match method {
             "getname" => .Binary(std.bytes.of_str(name)),
             "getdeclaringclass" => declaring_reflector(mut h, code, owner),
@@ -119,10 +119,10 @@ priv fn constant_metadata(mut h: Heap, code: Vec<Instruction>, owner: str, name:
             "isprotected" => .Bool((member.flags & 2) != 0),
             "isprivate" => .Bool((member.flags & 4) != 0),
             "isfinal" => .Bool((member.flags & 32) != 0),
-            "isenumcase" => .Bool(owner == "PropertyHookType" || (user && code[member.at].words[6] == "case")),
+            "isenumcase" => .Bool(builtin_case || (user && code[member.at].words[6] == "case")),
             "isdeprecated" => .Bool(if user { !code[member.at].words[8].is_empty() } else { !builtin_deprecation("$owner::$name").is_empty() }),
-            "hastype" => .Bool(owner != "PropertyHookType" && (!user || !code[member.at].words[5].is_empty())),
-            "gettype" => type_reflector(mut h, code, owner, if user { code[member.at].words[5].clone() } else if owner == "PropertyHookType" { "" } else if owner == "DateTimeInterface" { "string" } else { "int" }),
+            "hastype" => .Bool(!builtin_case && (!user || !code[member.at].words[5].is_empty())),
+            "gettype" => type_reflector(mut h, code, owner, if user { code[member.at].words[5].clone() } else if builtin_case { "" } else if owner == "DateTimeInterface" { "string" } else { "int" }),
             _ => { out.unsupported = true; .Null },
         }
     }
@@ -136,7 +136,8 @@ priv fn case_reflector(kind: str) -> bool {
 
 priv fn enum_backing(code: Vec<Instruction>, owner: str) -> str {
     if owner == "PropertyHookType" { return "string" }
-    code[class_at(code, owner)+1].words[2].clone()
+    let at = class_at(code, owner)
+    if at == code.len() { "" } else { code[at+1].words[2].clone() }
 }
 
 priv fn reflected_cases(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, mut args: Vec<Value>, mut out: Output) -> Value {
@@ -158,7 +159,7 @@ priv fn reflected_cases(mut h: Heap, code: Vec<Instruction>, owner: str, label: 
     let dst = if many { allocate(mut h) } else { 0 }
     for member in constant_members(h, code, owner) {
         if !many && key != member.name { continue }
-        if owner != "PropertyHookType" && code[member.at].words[6] != "case" {
+        if member.at < code.len() && code[member.at].words[6] != "case" {
             if label == "getCase" { out.fatal = "ReflectionException: $owner::$key is not a case"; return .Null }
             continue
         }
@@ -176,7 +177,7 @@ priv fn reflected_cases(mut h: Heap, code: Vec<Instruction>, owner: str, label: 
 
 priv fn reflected_case_value(mut h: Heap, code: Vec<Instruction>, owner: str, key: str, scalar: bool, mut out: Output) -> Value {
     let active: Vec<str> = []
-    let cases: Vec<u64> = if owner == "PropertyHookType" { [enum_singleton(mut h, owner, key)] }
+    let cases: Vec<u64> = if !native_enum(owner).is_empty() { [enum_singleton(mut h, owner, key)] }
         else { enum_cases(mut h, code, class_at(code, owner), key, true, mut active, mut out) }
     if cases.is_empty() { return .Null }
     if scalar { detail(h, cases[0], 1) } else { .Object(cases[0]) }
