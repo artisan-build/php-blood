@@ -16,8 +16,8 @@ priv fn document_tokens(s: str, start: u64, first: u64, mut tokens: Vec<Token>, 
     let quote: u8 = if s.byte(i) == 39 || s.byte(i) == 34 { s.byte(i) } else { 0 }
     if quote != 0 { i += 1 }
     let label = i
-    if i == s.len() || (s.byte(i) < 128 && !std.text.is_ascii_alpha(s.byte(i)) && s.byte(i) != '_') { fail std.Malformed { at: first } }
-    while i < s.len() && (std.text.is_ascii_alnum(s.byte(i)) || s.byte(i) == '_' || s.byte(i) >= 128) { i += 1 }
+    if i == s.len() || !identifier_start(s.byte(i)) { fail std.Malformed { at: first } }
+    while i < s.len() && identifier_byte(s.byte(i)) { i += 1 }
     let name = s[label..i].clone()
     if quote != 0 {
         if i == s.len() || s.byte(i) != quote { fail std.Malformed { at: first } }
@@ -33,7 +33,7 @@ priv fn document_tokens(s: str, start: u64, first: u64, mut tokens: Vec<Token>, 
         while i < s.len() && horizontal(s.byte(i)) { i += 1 }
         if s[i..].starts_with(name) {
             let after = i+name.len()
-            if after == s.len() || (!std.text.is_ascii_alnum(s.byte(after)) && s.byte(after) != '_' && s.byte(after) < 128) { break }
+            if after == s.len() || !identifier_byte(s.byte(after)) { break }
         }
         while i < s.len() && s.byte(i) != '\n' && s.byte(i) != '\r' { i += 1 }
         if i == s.len() {

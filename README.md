@@ -571,6 +571,8 @@ The first argument also depends on how the caller produced it. `array_walk([1, 2
 
 [`array_map`](map.blood) accepts user callbacks, selected built-ins and null. A single input keeps its keys. Multiple arrays pair by position and pad shorter inputs with null. The prototype limits the number of input columns times the longest column's slot count to one million for mapped rows. [Array scans](scan.blood) support `array_filter` with either key mode, `array_reduce` with an optional initial value, and early exits for `array_find`, `array_find_key`, `array_any` and `array_all`. Direct calls accept named inputs. Invalid method diagnostics and internal callbacks remain incomplete.
 
+In UTF-8 source, the [lexer](source.blood) accepts high bytes in identifiers, including `$🐘`. Names keep their original bytes. A precomposed `é` and an `e` followed by a combining acute accent name two different variables. Class lookup folds ASCII letters only: `École` matches `ÉCOLE` but differs from `école`.
+
 [Quoted strings](quoted.blood) support multiline literals, single- and double-quote escapes, octal and hexadecimal bytes, Unicode code point escapes and `.=`. Double quotes interpolate `$a[key]`, `$o->x` and braced paths like `{$a['nested']['key']}`. The legacy `${name}` syntax emits a deprecation before execution. Arbitrary expressions remain unsupported.
 
 [Heredoc and nowdoc](heredoc.blood) use the closing marker to strip indentation. Heredocs interpolate variables and decode escapes. Nowdocs preserve both literally. Kin accepts UTF-8 labels and counts CR, LF and CRLF as one line break each. It preserves the original bytes between body lines and drops the break immediately before the marker. Nested documents and complex interpolation remain unsupported.
