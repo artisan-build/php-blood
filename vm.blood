@@ -64,6 +64,18 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let by_ref = words[0] == "next_ref"
     let id = if h.cells[root].value is .Object(obj) {
         if h.tables[obj].closure is .Some(_) { return done }
+        if heap_backed(h.tables[obj]) {
+            if by_ref { out.fatal = "Error: An iterator cannot be used with foreach by reference"; return done }
+            if n != 0 { heap_pop(mut h, obj, mut out) }
+            let src = iterator_storage(h, obj)
+            let size = h.tables[src].entries.len()
+            if size == 0 { return done }
+            let value = heap_item(h, h.tables[src].entries[0].cell, h.tables[obj].spl_flags)
+            assign(mut h, cursor, .Int(1))
+            if !words[4].is_empty() { write_slot(mut h, words[4], move value, mut out) }
+            if !words[3].is_empty() { write_slot(mut h, words[3], .Int(size.to_i64()-1), mut out) }
+            return pc+1
+        }
         if linked_backed(h.tables[obj]) {
             if by_ref { out.fatal = "Error: An iterator cannot be used with foreach by reference"; return done }
             let src = iterator_storage(h, obj)

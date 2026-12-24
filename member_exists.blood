@@ -148,6 +148,7 @@ priv fn visible_methods(mut h: Heap, code: Vec<Instruction>, owner: str, subject
         return .Null
     }
     for name in inherited {
+        if name == "compare" && heap_type(internal) && !std.text.eq_ignore_ascii_case(internal, "SplPriorityQueue") && !derives(code, scope, internal) { continue }
         if !seen.contains(std.text.ascii_lower_str(name)) { methods.push(name.clone()) }
     }
     let dst = allocate(mut h)
@@ -162,6 +163,10 @@ priv fn internal_methods(owner: str) -> Vec<str> {
     let enumeration = native_enum(owner)
     if !enumeration.is_empty() { return if enumeration == "PropertyHookType" { ["cases", "from", "tryFrom"] } else { ["cases"] } }
     if collection_interface(owner) { return collection_methods(owner) }
+    if std.text.eq_ignore_ascii_case(owner, "SplPriorityQueue") {
+        return "compare insert setExtractFlags top extract count isEmpty rewind current key next valid recoverFromCorruption isCorrupted getExtractFlags __debugInfo __serialize __unserialize".split(" ")
+    }
+    if heap_type(owner) { return "extract insert top count isEmpty rewind current key next valid recoverFromCorruption compare isCorrupted __debugInfo __serialize __unserialize".split(" ") }
     if linked_type(owner) {
         let methods = "add pop shift push unshift top bottom __debugInfo count isEmpty setIteratorMode getIteratorMode offsetExists offsetGet offsetSet offsetUnset rewind current key prev next valid unserialize serialize __serialize __unserialize"
         if std.text.eq_ignore_ascii_case(owner, "SplQueue") { return "enqueue dequeue $methods".split(" ") }

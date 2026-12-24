@@ -1,0 +1,192 @@
+namespace php_blood
+
+priv fn heap_type(name: str) -> bool {
+    std.text.eq_ignore_ascii_case(name, "SplMaxHeap") || std.text.eq_ignore_ascii_case(name, "SplMinHeap") ||
+        std.text.eq_ignore_ascii_case(name, "SplHeap") || std.text.eq_ignore_ascii_case(name, "SplPriorityQueue")
+}
+
+priv fn heap_backed(t: Table) -> bool {
+    !t.fields.is_empty() && heap_type(t.fields[0].owner)
+}
+
+priv fn heap_item(h: Heap, cell: u64, flags: i64) -> Value {
+    let value = h.cells[cell].value
+    if (flags == 1 || flags == 2) && value is .Array(pair) { return detail(h, pair, (flags-1).to_u64()) }
+    value.clone()
+}
+
+priv fn higher_priority(h: Heap, owner: str, a: u64, b: u64, mut out: Output) -> bool {
+    let flags: i64 = if owner == "SplPriorityQueue" { 2 } else { 0 }
+    let x = heap_item(h, a, flags)
+    let y = heap_item(h, b, flags)
+    let seen: Vec<u64> = []
+    if owner == "SplMinHeap" { loose(h, y, x, mut seen, mut out) > 0 }
+    else { loose(h, x, y, mut seen, mut out) > 0 }
+}
+
+priv fn heap_push(mut h: Heap, id: u64, move value: Value, mut out: Output) {
+    let src = iterator_storage(h, id)
+    let owner = h.tables[id].fields[0].owner.clone()
+    let pos = h.tables[src].entries.len()
+    let cell = create(mut h, move value)
+    append_dense(mut h, src, cell)
+    while pos > 0 {
+        let parent = (pos-1)/2
+        let other = h.tables[src].entries[parent].cell
+        if !higher_priority(h, owner, cell, other, mut out) { break }
+        h.tables[src].entries[pos].cell = other
+        pos = parent
+    }
+    h.tables[src].entries[pos].cell = cell
+}
+
+// Replace the root with the last entry. Equal priorities do not move up,
+// so an all-equal queue yields its first insertion and then the rest backwards.
+priv fn heap_pop(mut h: Heap, id: u64, mut out: Output) {
+    let src = iterator_storage(h, id)
+    if h.tables[src].entries.is_empty() { return }
+    let owner = h.tables[id].fields[0].owner.clone()
+    let last = h.tables[src].entries.len()-1
+    let root = h.tables[src].entries[0].cell
+    let tail = h.tables[src].entries[last].cell
+    h.tables[src].entries.truncate(last)
+    h.tables[src].next = last.to_i64()
+    let pos: u64 = 0
+    while pos*2+1 < last {
+        let child = pos*2+1
+        if child+1 < last && higher_priority(h, owner, h.tables[src].entries[child+1].cell, h.tables[src].entries[child].cell, mut out) { child += 1 }
+        let other = h.tables[src].entries[child].cell
+        if !higher_priority(h, owner, other, tail, mut out) { break }
+        h.tables[src].entries[pos].cell = other
+        pos = child
+    }
+    if last > 0 { h.tables[src].entries[pos].cell = tail }
+    release(mut h, root)
+}
+
+priv fn heap_payload(mut h: Heap, id: u64, debug: bool) -> u64 {
+    let members = spl_members(mut h, id)
+    let src = iterator_storage(h, id)
+    let items = duplicate(mut h, src)
+    let flags = h.tables[id].spl_flags
+    if debug {
+        let owner = if h.tables[id].fields[0].owner == "SplPriorityQueue" { "SplPriorityQueue" } else { "SplHeap" }
+        debug_item(mut h, members, "\0$owner\0flags", .Int(flags))
+        debug_item(mut h, members, "\0$owner\0isCorrupted", .Bool(false))
+        debug_item(mut h, members, "\0$owner\0heap", .Array(items))
+        return members
+    }
+    let state = allocate(mut h)
+    debug_item(mut h, state, "flags", .Int(flags))
+    debug_item(mut h, state, "heap_elements", .Array(items))
+    trace_inputs(mut h, [.Array(members), .Array(state)])
+}
+
+priv fn heap_part(h: Heap, data: u64, key: Value) -> Value {
+    let at = position(h.tables[data], key)
+    if at == h.tables[data].entries.len() { return .Undefined }
+    detail(h, data, at)
+}
+
+priv fn restore_heap(mut h: Heap, id: u64, data: u64, mut out: Output) {
+    let invalid = "Exception: Invalid serialization data for ${h.tables[id].lineage[0]} object"
+    if live_count(h.tables[data]) != 2 { out.fatal = invalid; return }
+    let .Array(members) = heap_part(h, data, .Int(0)) else { out.fatal = invalid; return }
+    let .Array(state) = heap_part(h, data, .Int(1)) else { out.fatal = invalid; return }
+    let .Int(flags) = heap_part(h, state, .Binary(std.bytes.of_str("flags"))) else { out.fatal = invalid; return }
+    let .Array(items) = heap_part(h, state, .Binary(std.bytes.of_str("heap_elements"))) else { out.fatal = invalid; return }
+    let queue = h.tables[id].fields[0].owner == "SplPriorityQueue"
+    if (queue && (flags & 3) == 0) || (!queue && flags != 0) { out.fatal = invalid; return }
+    h.tables[id].spl_flags = flags & 3
+    restore_spl_members(mut h, id, members, mut out)
+    if !out.fatal.is_empty() || out.unsupported { return }
+    for i in 0..h.tables[items].entries.len() {
+        if h.tables[items].entries[i].cell == 0 { continue }
+        let item = detail(h, items, i)
+        if queue {
+            let .Array(pair) = item else { out.fatal = invalid; return }
+            let value = heap_part(h, pair, .Binary(std.bytes.of_str("data")))
+            let priority = heap_part(h, pair, .Binary(std.bytes.of_str("priority")))
+            if value == Value.Undefined || priority == Value.Undefined { out.fatal = invalid; return }
+            let normalized = allocate(mut h)
+            debug_item(mut h, normalized, "data", move value)
+            debug_item(mut h, normalized, "priority", move priority)
+            item = .Array(normalized)
+        }
+        heap_push(mut h, id, move item, mut out)
+    }
+}
+
+priv fn heap_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, mut out: Output) {
+    if method == "__construct" || method == "__clone" { return }
+    let w = code[pc].words
+    let src = iterator_storage(h, id)
+    let size = h.tables[src].entries.len()
+    let queue = h.tables[id].fields[0].owner == "SplPriorityQueue"
+    let owner = if queue { "SplPriorityQueue" } else { "SplHeap" }
+    if method == "compare" && !queue {
+        let scope = scope_of(h)
+        let base = h.tables[id].fields[0].owner
+        if derives(code, scope, base) { out.unsupported = true; return }
+        let from = if scope.is_empty() { "global scope" } else { "scope $scope" }
+        out.fatal = "Error: Call to protected method $base::compare() from $from"
+        return
+    }
+    let label = ""
+    for name in internal_methods(owner) {
+        if std.text.eq_ignore_ascii_case(name, method) { label = name.clone(); break }
+    }
+    if label.is_empty() || w[w.len()-1].starts_with("...") { out.unsupported = true; return }
+    let argc = w.len()-4
+    let count: u64 = match method {
+        "insert" => if queue { 2 } else { 1 }, "compare" => 2, "setextractflags" | "__unserialize" => 1, _ => 0,
+    }
+    let result = Value.Null
+    if argc != count {
+        let expected = if count == 1 { "1 argument" } else { "$count arguments" }
+        out.fatal = "ArgumentCountError: $owner::$label() expects exactly $expected, $argc given"
+    } else if method == "__serialize" || method == "__debuginfo" {
+        result = .Array(heap_payload(mut h, id, method == "__debuginfo"))
+    } else if method == "__unserialize" {
+        let arg = read_value(h, w[4], mut out)
+        if arg is .Array(data) { restore_heap(mut h, id, data, mut out) }
+        else { out.fatal = "TypeError: $owner::$label(): Argument #1 ($$data) must be of type array, ${given_type(h, arg)} given" }
+    } else if method == "insert" {
+        let value = read_value(h, w[4], mut out)
+        if queue {
+            let priority = read_value(h, w[5], mut out)
+            let pair = allocate(mut h)
+            debug_item(mut h, pair, "data", move value)
+            debug_item(mut h, pair, "priority", move priority)
+            value = .Array(pair)
+        }
+        heap_push(mut h, id, move value, mut out)
+        result = .Bool(true)
+    } else if method == "top" || method == "extract" || method == "current" {
+        if size > 0 { result = heap_item(h, h.tables[src].entries[0].cell, h.tables[id].spl_flags) }
+        else if method == "top" { out.fatal = "RuntimeException: Can't peek at an empty heap" }
+        else if method == "extract" { out.fatal = "RuntimeException: Can't extract from an empty heap" }
+    } else if method == "compare" && queue {
+        let a = read_value(h, w[4], mut out)
+        let b = read_value(h, w[5], mut out)
+        let seen: Vec<u64> = []
+        result = .Int(loose(h, a, b, mut seen, mut out))
+    } else if method == "setextractflags" {
+        let arg = read_value(h, w[4], mut out)
+        let flags = spl_integer(mut h, arg, "$owner::$label", 1, "flags", mut out) & 3
+        if out.fatal.is_empty() {
+            if flags == 0 { out.fatal = "RuntimeException: Must specify at least one extract flag" }
+            else { h.tables[id].spl_flags = flags; result = .Int(flags) }
+        }
+    } else {
+        result = match method {
+            "getextractflags" => .Int(h.tables[id].spl_flags), "count" => .Int(size.to_i64()),
+            "key" => .Int(size.to_i64()-1), "isempty" => .Bool(size == 0), "valid" => .Bool(size != 0),
+            "rewind" | "next" => .Null, "iscorrupted" => .Bool(false), "recoverfromcorruption" => .Bool(true),
+            _ => { out.unsupported = true; return },
+        }
+    }
+    if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "$owner->$label", 4, mut out); return }
+    write_slot(mut h, w[2], move result, mut out)
+    if method == "extract" || method == "next" { heap_pop(mut h, id, mut out) }
+}
