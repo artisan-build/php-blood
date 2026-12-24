@@ -38,8 +38,16 @@ priv fn ini_quantity(bytes: Vec<u8>, setting: str, mut out: Output) -> i64 {
             }
         } else if std.text.is_ascii_digit(b) || quantity_shift(b) != 0 { base = 8 }
         else {
-            let ch = std.text.from_utf8_slice(bytes[i+1..i+2]) ?? ""
-            diagnose(mut out, "${prefix}Invalid prefix \"0$ch\", interpreting as \"0\" for backwards compatibility")
+            // Unlike the escaped quantity, PHP formats this byte with %c
+            // and passes the result through %s, which stops at NUL.
+            let message = std.bytes.Bytes.new()
+            if !setting.is_empty() { message.push_str("Invalid \"$setting\" setting. ") }
+            message.push_str("Invalid prefix \"0")
+            if b != 0 {
+                message.push_byte(b)
+                message.push_str("\", interpreting as \"0\" for backwards compatibility")
+            }
+            report(mut out, Notice { level: 2, text: message.into_vec(), line: out.line })
             return 0
         }
     }

@@ -8,7 +8,7 @@ priv struct Output {
     pending_debug: Vec<u8>,
     byte_write: Option<ByteWrite>,
     status: u8, fatal_call: str, fatal_args: Vec<Value>, uncaught_file: str,
-    engine_message: Vec<u8>, uncaught_detail: Vec<u8>, last_fatal: Vec<u8>,
+    engine_message: Vec<u8>, uncaught_detail: Vec<u8>,
     buffers: Vec<OutputBuffer>,
     data: std.bytes.Bytes, errors: std.bytes.Bytes, inline_errors: bool, line: u64, unsupported: bool, fatal: str,
     uncaught: str, file: str, reporting: i64, reporting_setting: IniSetting, suppression: Vec<i64>, handling: bool, handlers: Vec<Callback>, exceptions: Vec<Callback>,
@@ -21,24 +21,25 @@ priv fn output(inline_errors: bool) -> Output {
         header_root: 0, sent_line: 0, sending: .None, pending_debug: [], byte_write: .None, buffers: [], data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1, unsupported: false, fatal: "",
         uncaught: "", file: "Standard input code", reporting: -1, reporting_setting: ini_setting("-1"), suppression: [], handling: false, handlers: [], exceptions: [], notices: [], last: .None,
         shutdown: [], shutdown_index: 0, parser_error: false, status: 0, fatal_call: "", fatal_args: [], uncaught_file: "",
-        engine_message: [], uncaught_detail: [], last_fatal: [] }
+        engine_message: [], uncaught_detail: [] }
 }
 
 priv fn diagnose(mut out: Output, message: str) {
     let level: i64 = if message.starts_with("Deprecated:") { 8192 } else if message.starts_with("Warning:") { 2 }
         else if message.starts_with("Notice:") { 8 } else { 1 }
-    if level == 1 { display_error(mut out, message, out.line); return }
+    if level == 1 { display_error(mut out, "", std.bytes.of_str(message), out.line); return }
     let split = if level == 2 { 9 } else if level == 8 { 8 } else { 12 }
-    report(mut out, Notice { level, text: message[split..].clone(), line: out.line })
+    report(mut out, Notice { level, text: std.bytes.of_str(message[split..]), line: out.line })
 }
 
-priv fn display_error(mut out: Output, message: str, line: u64) {
+priv fn display_error(mut out: Output, prefix: str, message: Vec<u8>, line: u64) {
     let file = if line != 0 || !out.uncaught.is_empty() { out.file.clone() } else if out.parser_error { "[no active file]" } else { "Unknown" }
-    let text = "$message in $file on line $line\n"
-    if out.inline_errors {
-        out.data.push_str("\n")
-        out.data.push_str(text)
-    } else { out.errors.push_str(text) }
+    let text = std.bytes.Bytes.new()
+    if out.inline_errors { text.push_byte(10) }
+    text.push_str(prefix)
+    text.push_bytes(message)
+    text.push_str(" in $file on line $line\n")
+    if out.inline_errors { out.data.push_bytes(text.into_vec()) } else { out.errors.push_bytes(text.into_vec()) }
 }
 
 priv fn literal(s: str) -> Value {
@@ -619,17 +620,12 @@ priv fn report_uncaught(mut h: Heap, code: Vec<Instruction>, mut result: Output)
     text.push_bytes(result.uncaught_detail)
     text.push_str("\n  thrown")
     result.uncaught_detail = []
-    result.last_fatal = text.into_vec()
+    let detail = text.into_vec()
     result.uncaught_file = result.file.clone()
-    result.last = .Some(Notice { level: 1, text: "", line: result.line })
     if (result.reporting & 1) != 0 {
-        let message = std.bytes.Bytes.new()
-        message.push_str("Fatal error: ")
-        message.push_bytes(result.last_fatal)
-        message.push_str(" in ${result.file} on line ${result.line}\n")
-        if result.inline_errors { result.data.push_str("\n"); result.data.push_bytes(message.into_vec()) }
-        else { result.errors.push_bytes(message.into_vec()) }
+        display_error(mut result, "Fatal error: ", detail, result.line)
     }
+    result.last = .Some(Notice { level: 1, text: move detail, line: result.line })
     result.uncaught = ""
     result.file = h.filename.clone()
 }
@@ -796,8 +792,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 h.fatal_trace = create(mut h, .Array(frames))
             }
             if (result.reporting & level) != 0 {
-                let message = result.fatal.clone()
-                diagnose(mut result, message)
+                if result.last is .Some(n) && level == 256 {
+                    let message = n.text.clone()
+                    display_error(mut result, "Fatal error: ", message, result.line)
+                } else {
+                    let message = result.fatal.clone()
+                    diagnose(mut result, message)
+                }
                 let trace = if !trace_enabled { "" } else if !result.uncaught.is_empty() { "Stack trace:\n${result.uncaught}\n" }
                 else if h.fatal_trace != 0 && h.cells[h.fatal_trace].value is .Array(frames) {
                     "Stack trace:\n${render_trace(h, frames, 0)}#${h.tables[frames].entries.len()} {main}\n"

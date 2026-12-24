@@ -7,6 +7,13 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('user notices retain binary messages through handler fallback', br'''<?php
+        set_error_handler(function($n,$m){var_dump($m);return false;});
+        trigger_error("a\0b\xff");var_dump(error_get_last());
+        ini_parse_quantity("0\xff");ini_parse_quantity("0\0");''')
+    diagnostics('binary user fatal reaches shutdown intact', br'''<?php
+        register_shutdown_function(function(){var_dump(error_get_last());});
+        trigger_error("a\xff\0b", E_USER_ERROR);''', 255)
     diagnostics('binary exception messages reach shutdown with the full chain', br'''<?php
         register_shutdown_function(function(){var_dump(error_get_last());});
         throw new TypeError("a\0, called in b", 0, new Exception("\xff"));''', 255)
