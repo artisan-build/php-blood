@@ -387,7 +387,9 @@ For a missing method handled by `__callStatic`, `A::missing(...)` exposes `mixed
 
 An anonymous closure has no namespace even when its name includes a qualified enclosing method. A first-class callable for a named function keeps that function's namespace. Binding a builtin like `strlen(...)` to an object changes the called class but leaves `getClosureThis()` null.
 
-`get_defined_functions()` and `function_exists()` describe the pinned CLI's 718 internal functions. The [inventory generator](tests/function_inventory.php) records their names and registration order without copying implementations. Kin still supports calling and reflecting only a subset. `get_extension_funcs('Zend')` returns Core's functions even though `extension_loaded('Zend')` is false. A loaded extension with no functions, such as Reflection, returns false from `get_extension_funcs()` too.
+`get_defined_functions()` and `function_exists()` describe the pinned CLI's 718 internal functions. The [inventory generator](tests/function_inventory.php) records their registration order and signatures without copying implementations. Kin can reflect those signatures but only call a subset. `get_extension_funcs('Zend')` returns Core's functions even though `extension_loaded('Zend')` is false. A loaded extension with no functions, such as Reflection, returns false from `get_extension_funcs()` too.
+
+An optional internal parameter can have **no default value**. `array_keys()` treats an omitted filter differently from an explicit `null`. Its second parameter reports `isOptional()` as true, `isDefaultValueAvailable()` as false and prints `= <default>`. The default permissions for `mkdir()` print as `0777` even though `getDefaultValue()` returns the integer 511.
 
 For supported internal functions, file and line queries return `false`. A user function has source locations instead. For a multiline arrow function the closing expression determines the end line and the location of a failed return type check.
 

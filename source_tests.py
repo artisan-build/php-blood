@@ -1507,6 +1507,16 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
     for case in ['constructor_basic', 'constructor_error', 'double_construct', 'getClassNames_basic',
                  'getName_basic', 'isPersistant', 'isTemporary']:
         compare_source('ReflectionExtension '+case, *fixture_parts(reflection / ('ReflectionExtension_'+case+'.phpt')))
+    compare_source('internal signatures preserve default expressions and optional parameters without defaults', b'''<?php
+        foreach (['array_keys','array_multisort','set_error_handler','trim','mkdir','htmlspecialchars','round','hash'] as $name) {
+            $f=new ReflectionFunction($name);
+            echo $f;
+            var_dump($f->isVariadic(),$f->hasReturnType(),$f->getNumberOfRequiredParameters());
+            foreach ($f->getParameters() as $p) {
+                var_dump($p->isOptional(),$p->canBePassedByValue(),$p->isDefaultValueAvailable());
+                if ($p->isDefaultValueAvailable()) var_dump($p->getDefaultValueConstantName(),$p->getDefaultValue());
+            }
+        }''')
     compare_source('extension reflection retains the module and deprecation flag on each function', b'''<?php
         foreach (['Reflection','pcre','date','random'] as $name) {
             $functions=(new ReflectionExtension($name))->getFunctions();

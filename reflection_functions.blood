@@ -1,54 +1,15 @@
 namespace php_blood
 
-// A native closure has no user instruction to point to. Keep its canonical
-// name so an __invoke snapshot can recover the signature after it dies.
-priv fn native_signature(name: str) -> Vec<str> {
-    if name == "parse_str" { return ["internal_function", name.clone(), "copy", "void", "$$string", "", "string", "&$$result", "", ""] }
-    if user_sort(name) {
-        let header = map_header(name)
-        header[0] = "internal_function"
-        return header
-    }
-    if array_sort(name) {
-        let header: Vec<str> = ["internal_function", name.clone(), "copy", "true", "&$$array", "", "array"]
-        if name != "natsort" && name != "natcasesort" {
-            header.push("$$flags")
-            header.push("#SORT_REGULAR")
-            header.push("int")
-        }
-        return header
-    }
-    match name {
-        "ini_parse_quantity" => ["internal_function", name.clone(), "copy", "int", "$$shorthand", "", "string"],
-        "soundex" => ["internal_function", name.clone(), "copy", "string", "$$string", "", "string"],
-        "strtok" => ["internal_function", name.clone(), "copy", "string|false", "$$string", "", "string", "$$token", "n", "?string"],
-        "levenshtein" => ["internal_function", name.clone(), "copy", "int", "$$string1", "", "string", "$$string2", "", "string", "$$insertion_cost", "i1", "int", "$$replacement_cost", "i1", "int", "$$deletion_cost", "i1", "int"],
-        "count_chars" => ["internal_function", name.clone(), "copy", "array|string", "$$string", "", "string", "$$mode", "i0", "int"],
-        "wordwrap" => ["internal_function", name.clone(), "copy", "string", "$$string", "", "string", "$$width", "i75", "int", "$$break", "s0a", "string", "$$cut_long_words", "f", "bool"],
-        "str_word_count" => ["internal_function", name.clone(), "copy", "array|int", "$$string", "", "string", "$$format", "i0", "int", "$$characters", "n", "?string"],
-        "parse_url" => ["internal_function", name.clone(), "copy", "array|string|int|false|null", "$$url", "", "string", "$$component", "i-1", "int"],
-        "http_build_query" => ["internal_function", name.clone(), "copy", "string", "$$data", "", "object|array", "$$numeric_prefix", "s", "string", "$$arg_separator", "n", "?string", "$$encoding_type", "#PHP_QUERY_RFC1738", "int"],
-        "iterator_to_array" => ["internal_function", name.clone(), "copy", "array", "$$iterator", "", "Traversable|array", "$$preserve_keys", "t", "bool"],
-        "iterator_count" => ["internal_function", name.clone(), "copy", "int", "$$iterator", "", "Traversable|array"],
-        "strlen" => ["internal_function", name.clone(), "copy", "int", "$$string", "", "string"],
-        "strtolower" | "strtoupper" | "bin2hex" => ["internal_function", name.clone(), "copy", "string", "$$string", "", "string"],
-        "ord" => ["internal_function", name.clone(), "copy", "int", "$$character", "", "string"],
-        "chr" => ["internal_function", name.clone(), "copy", "string", "$$codepoint", "", "int"],
-        "array_values" => ["internal_function", name.clone(), "copy", "array", "$$array", "", "array"],
-        "time" => ["internal_function", name.clone(), "copy", "int"],
-        _ => if type_predicate(name) { ["internal_function", name.clone(), "copy", "bool", "$$value", "", "mixed"] } else { [] },
-    }
-}
-
 priv fn native_metadata(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, cell: u64, snapshot: bool, method: str, mut out: Output) -> Value {
     match method {
         "getparameters" => reflected_parameters(mut h, w, code.len(), cell, snapshot),
         "getnumberofparameters" => .Int(((w.len()-4)/3).to_i64()),
         "getnumberofrequiredparameters" => .Int(required_parameters(w).to_i64()),
-        "hasreturntype" => .Bool(true), "getreturntype" => type_reflector(mut h, code, "", w[3]),
+        "hasreturntype" => .Bool(!w[3].is_empty()), "getreturntype" => type_reflector(mut h, code, "", w[3]),
         "gettentativereturntype" => .Null,
         "getextensionname" | "getextension" => extension_result(mut h, method, if snapshot { "" } else { function_extension(w[1]) }),
-        "returnsreference" | "isvariadic" | "hastentativereturntype" => .Bool(false),
+        "isvariadic" => .Bool(variadic(w)),
+        "returnsreference" | "hastentativereturntype" => .Bool(false),
         _ => .Undefined,
     }
 }

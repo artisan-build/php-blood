@@ -286,8 +286,15 @@ priv fn parameter_text(mut h: Heap, code: Vec<Instruction>, owner: str, w: Vec<s
     if optional && fallback != "..." {
         text.push(" = ")
         let internal = w[0] == "internal_method" || w[0] == "internal_function"
-        if internal && fallback == "n" { text.push("null") }
-        else if internal && fallback.starts_with("s") { text.push("\"${binary_text(literal(fallback))}\"") }
+        let expression = if internal && fallback.starts_with("i") { native_expression("${w[1]}:$index") } else { "" }
+        if !expression.is_empty() { text.push(expression) }
+        else if internal && fallback == "<default>" { text.push(fallback) }
+        else if internal && fallback == "n" { text.push("null") }
+        else if internal && fallback.starts_with("s") {
+            let bytes = std.bytes.of_str(binary_text(literal(fallback)))
+            let escaped = escaped_bytes(bytes, bytes.len()).replace("\"", "\\\"")
+            text.push("\"$escaped\"")
+        }
         else { text.push(initializer_text(mut h, code, owner, fallback, mut out)) }
     }
     text.push(" ]")
@@ -318,7 +325,7 @@ priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
         "__tostring" => .Binary(std.bytes.of_str(parameter_text(mut h, code, owner, w, index, mut out))),
         "getname" => .Binary(std.bytes.of_str(name)), "getposition" => .Int(index.to_i64()),
         "ispassedbyreference" => .Bool(reference_parameter(w, index)),
-        "canbepassedbyvalue" => .Bool(!reference_parameter(w, index)),
+        "canbepassedbyvalue" => .Bool(!reference_parameter(w, index) || (w[0] == "internal_function" && (w[1] == "extract" || w[1] == "array_multisort"))),
         "isvariadic" => .Bool(fallback == "..."), "isoptional" => .Bool(optional),
         "ispromoted" => .Bool(!snapshot && promoted_member(code, target, name)),
         "hastype" => .Bool(!hint.is_empty()), "gettype" => type_reflector(mut h, code, owner, hint),
@@ -356,9 +363,9 @@ priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
             }
             value
         },
-        "isdefaultvalueavailable" => .Bool((!snapshot || target == code.len()) && optional && fallback != "..."),
+        "isdefaultvalueavailable" => .Bool((!snapshot || target == code.len()) && optional && fallback != "..." && fallback != "<default>"),
         "getdefaultvalue" | "isdefaultvalueconstant" | "getdefaultvalueconstantname" => {
-            if (snapshot && target < code.len()) || !optional || fallback == "..." {
+            if (snapshot && target < code.len()) || !optional || fallback == "..." || fallback == "<default>" {
                 out.fatal = "ReflectionException: Internal error: Failed to retrieve the default value"
                 return .Null
             }
