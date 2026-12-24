@@ -25,6 +25,17 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath, Entropy } {
     audit(h)
 }
 
+test "recursive variance linking releases suspended declarations" {
+    let code = compile_php("<?php class A{function f():B{}}spl_autoload_register(function($$name){if($$name==='B'){class B extends A{function f():C{return new C;}}}else{class C extends B{public $$x=5;}}});echo (new B)->f()->x;")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "unregistered loaders release captured state after an exception" {
     let code = compile_php("<?php $$i=0;$$f=function($$name)use(&$$i){$$i+=strlen($$name);throw new Exception($$name);};spl_autoload_register($$f);try{new Ghost;}catch(Exception $$e){}spl_autoload_unregister($$f);echo $$i;")?
     provide { Allocator, LibMath, Entropy } {
