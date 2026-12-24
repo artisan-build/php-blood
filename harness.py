@@ -22,10 +22,16 @@ def pinned_cli():
 # A single false condition on the pinned CLI. Never run fixture PHP to
 # decide eligibility, including when it follows a recognized condition.
 PLATFORM_GUARD = re.compile(
-    rb'<\?php\s+if\s*\(\s*PHP_INT_SIZE\s*(?:!==?\s*8|===?\s*4|<\s*8)\s*\)\s*'
+    rb'<\?php\s+if\s*\(\s*(?:PHP_INT_SIZE\s*(?:!==?\s*8|===?\s*4|<\s*8)'
+    rb'|(?P<windows>substr\(PHP_OS,\s*0,\s*3\)\s*===?\s*(?P<osquote>[\x22\x27])WIN(?P=osquote)))\s*\)\s*'
     rb'(?P<brace>\{\s*)?die\s*\(\s*(?P<quote>[\x22\x27])(?i:skip)[a-zA-Z0-9 :=.-]*(?P=quote)\s*\)\s*;\s*'
     rb'(?(brace)\}\s*)\?>'
 )
+
+
+@cache
+def windows_guard_is_false():
+    return run([PHP, *FLAGS, '-r', 'echo (int) (substr(PHP_OS, 0, 3) == "WIN");'], b'') == (0, b'0', b'')
 
 
 @cache
@@ -76,7 +82,8 @@ def parse_fixture(data):
                 return None
         if kind == b'SKIPIF':
             guard = data[header.end():sections[index+1].start()].strip()
-            if not PLATFORM_GUARD.fullmatch(guard) or not pinned_cli():
+            match = PLATFORM_GUARD.fullmatch(guard)
+            if not match or not pinned_cli() or (match['windows'] and not windows_guard_is_false()):
                 return None
         if kind == b'INI':
             settings = data[header.end():sections[index+1].start()]

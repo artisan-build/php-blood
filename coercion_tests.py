@@ -422,6 +422,13 @@ if __name__ == '__main__':
                  r'use const B\C; const C=1;', 'const\n First=1,\n TrUe=2;', 'const false=0;']:
         diagnostics(body, ('<?php namespace A; '+body).encode(), 255)
     diagnostics('two bracketed namespaces cannot nest', b'<?php namespace A { namespace B {} }', 255)
+    diagnostics('dirname preserves different arguments in direct and named traces', b'''<?php
+        try { dirname(true,"0"); } catch (ValueError $e) { echo $e; }
+        try { dirname(path:true,levels:"0"); } catch (ValueError $e) { echo $e; }''')
+    compare_source('path flags prefer present fields and distinguish a trailing dot', br'''<?php
+        foreach (["file", "file.", ".env", "a\0b/file.ext"] as $p) {
+            var_dump(dirname($p),pathinfo($p),pathinfo($p,PATHINFO_EXTENSION|PATHINFO_FILENAME));
+        }''')
     compare_source('byte ranges, numeric endpoints and rounding', b'''<?php
         var_dump(range('1','3'),range('1','03'),range('1','3',0.5),range('a','f',2.0),
             range(end:1,start:5,step:-2),range(0,0.3,.1),range(4.5,4.2,.1),range(1,0,.1),

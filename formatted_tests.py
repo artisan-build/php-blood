@@ -27,13 +27,18 @@ def check_fixture(path, parts):
     kind, source, expected, _ = parts
     name = path.with_suffix('.php').name
     needs_filename = name.encode() in expected or (kind == b'EXPECTF' and (b'%s.php' in expected or b'%d.php' in expected))
+    needs_directory = b'__DIR__' in source and path.is_relative_to(ROOT.parents[1])
     reads_source = b'__FILE__' in source and (b'fopen(' in source or b'file_get_contents(' in source)
-    if not reads_source and (kind not in (b'EXPECTF', b'EXPECTREGEX') or not needs_filename):
+    if not (needs_filename or reads_source or needs_directory):
         return check_output(*parts)
-    # Some patterns require the basename or just its suffix. Keep the source isolated
-    # from the archive and use PHP's canonical filename on both sides.
+    # Preserve the archive-relative directory for __DIR__ without writing into
+    # the archive. Use PHP's canonical filename on both sides.
     with TemporaryDirectory(dir='.tools') as directory:
-        script = Path(directory).resolve() / name
+        folder = Path(directory).resolve()
+        if needs_directory:
+            folder = folder / path.parent.resolve().relative_to(ROOT.parents[1].resolve())
+            folder.mkdir(parents=True)
+        script = folder / name
         script.write_bytes(source)
         return check_output(*parts, script=script)
 
@@ -189,6 +194,7 @@ if __name__ == '__main__':
                            'ReflectionClass_getConstant_error', 'ReflectionClass_getConstants_filter',
                            'ReflectionClass_getReflectionConstants_filter', 'ReflectionClassConstant_isDeprecated_userland'],
             'standard': ['array/array_count_values2', 'array/array_flip', 'array/array_flip_variation2',
+                         'file/basename', 'file/pathinfo_basic',
                          'array/min_variation1', 'array/min_variation2', 'array/max_variation1', 'array/max_variation2',
                          'array/array_unique_variation8',
                          'array/array_shift_variation5', 'array/array_next_error1', 'array/prev_error2',

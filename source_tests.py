@@ -12,7 +12,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
 get_resource_id constants/halt_compiler/halt02
-namespaces/ns_093
+namespaces/ns_053 namespaces/ns_093
 type_coercion/settype/settype_string_nan_with_error_handler2
 type_coercion/settype/settype_bool type_coercion/settype/settype_null type_coercion/type_casts/cast_to_bool
 type_declarations/mixed/validation/mixed_property_strict_success type_declarations/mixed/validation/mixed_property_weak_success
@@ -1322,6 +1322,8 @@ for ($i = 0; $i < 2; ++$i) {
         print('PASS', case)
     cases = '''
         url/base64_encode_basic_002
+        file/basename_basic file/basename_variation1 file/basename_variation2
+        file/dirname_basic file/pathinfo_basic1 file/pathinfo_basic2
         strings/htmlspecialchars strings/htmlspecialchars_basic
         strings/htmlspecialchars_decode_variation3 strings/htmlspecialchars_decode_variation7
         strings/html_entity_decode1 strings/html_entity_decode_html4

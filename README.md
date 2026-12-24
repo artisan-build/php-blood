@@ -59,11 +59,15 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,511 selected programs in three groups, including all 47 programs in `Zend/tests/nullsafe_operator`, all 35 in `Zend/tests/match` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset` and `Zend/tests/debug_info`. This measures verified examples, not application compatibility.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,513 selected programs in three groups.
+These include all 47 programs in `Zend/tests/nullsafe_operator`, all 35 in `Zend/tests/match` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset` and `Zend/tests/debug_info`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,669 Zend programs, 338 standard extension tests (184 array, 114 string, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 52 SPL tests, two random extension tests and eight core output tests against literal `--EXPECT--` bytes. They also generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* Another 134 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602). PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 1,708 [selected Zend programs](formatted_cases.txt), 115 standard extension tests, 20 SPL tests and five core output tests with `--EXPECTF--` or `--EXPECTREGEX--`. Six additional SPL programs and two standard extension programs use the literal PHPT rules above.
+* [Literal tests](source_tests.py) compare 1,669 Zend programs against literal `--EXPECT--` bytes.
+  They also check 344 standard extension tests (184 array, 114 string, six path, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 52 SPL tests, two random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* Another 135 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
+  PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
+* [Formatted tests](formatted_tests.py) run 1,709 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+  They also check 117 standard extension tests, 20 SPL tests and five core output tests. Six additional SPL programs and two standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Some patterns require the original script basename, such as `double-start.php`, or a filename ending in `.php` (`%s.php`). Other programs read their own source through `__FILE__`. The runner writes these programs into a temporary directory for PHP. Kin reads the same bytes on stdin with `--php --source-name /absolute/path/double-start.php`. This sets `__FILE__`, `__DIR__`, closure names and diagnostic locations without opening the path or rewriting output. Other cases still use stdin on both sides.
@@ -88,7 +92,9 @@ For these trace settings, `error_reporting` and `zend.assertions`, PHP programs 
 
 `EXTENSIONS` requires one lowercase module name per line, already loaded in the PHP CLI. The runner excludes Core and disabled OPcache and never loads modules from the fixture. This admits 204 more files for review, including 189 URI tests and nine Zend tests. It says nothing about Kin's extension support.
 
-A `SKIPIF` section qualifies only if it contains a single recognized `PHP_INT_SIZE` guard that cannot trigger on the verified 64-bit PHP 8.5.7 CLI. This admits 155 additional files for review, including 23 Zend tests. Only selected and verified programs count toward the total.
+A `SKIPIF` section qualifies only if it contains a single recognized `PHP_INT_SIZE` or Windows exclusion guard that cannot trigger on the pinned CLI. The runner checks the platform itself and never executes the guard. Only selected and verified programs count toward the total.
+
+[`basename`, `dirname` and `pathinfo`](path_parts.blood) split Linux paths without touching the filesystem. `pathinfo('file', PATHINFO_EXTENSION | PATHINFO_FILENAME)` returns `file` because the extension is absent. Adding a trailing dot makes the extension present but empty, so `pathinfo('file.', PATHINFO_EXTENSION | PATHINFO_FILENAME)` returns `''`.
 
 Run `python3 coercion_tests.py` for 49 values in both operand positions across ten operators, plus 1,176 scalar calls, 2,352 union and literal type checks, casts and diagnostic controls. A PHP `TypeError` counts as a match only if Blood reproduces the exit status and both output streams, including the trace.
 
