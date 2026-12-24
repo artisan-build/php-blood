@@ -87,6 +87,9 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
     for i in 0..depth {
         if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
         let index = depth-i-1
+        // The VM has already reserved the callee's frame when the queued
+        // deprecation runs. PHP exposes only the caller until entry.
+        if index+1 < depth && h.frames[index+1].resume is .Warning(warning) && warning.before_call { continue }
         let caller = h.frames[index].caller
         let header = code[h.frames[index].target].words
         // A source unit shares the caller's variable slots. Insert its trace row
@@ -118,7 +121,9 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         // A handler receives the offending method's line, but its caller
         // is the statement linking the class, which can be several lines earlier.
         let native_notice = h.frames[index].resume is .Warning(origin) && !origin.builtin.is_empty()
-        let line = if dumping || consuming || native_notice { 0 } else if attribute || h.frames[index].resume is .Warning(_) { h.frames[index].line }
+        let line = if dumping || consuming || native_notice { 0 }
+            else if h.frames[index].resume is .Warning(warning) && warning.before_call { warning.notice.line }
+            else if attribute || h.frames[index].resume is .Warning(_) { h.frames[index].line }
             else if h.frames[index].resume is .Autoload(load) && load.inputs.is_empty() { at }
             else if h.frames[index].resume is .Destructor(prior) && prior != 0 { at }
             else if closing { at }
