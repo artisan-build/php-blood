@@ -336,6 +336,8 @@ Both [date constructors](date_input.blood) accept `@` timestamps and four-digit 
 
 `DateTimeZone` supports UTC, Z and fixed offsets, including `+0545` and `-03:00:30`. A zone in the input string overrides the constructor's timezone argument. `getTimezone()` returns a fresh object. `getName()` and the `e` token preserve offset seconds, while `P` and `p` omit them.
 
+`setTimezone()` preserves the timestamp and fractional second. Kin also supports `date_timezone_get`, `date_timezone_set`, `timezone_open` and the procedural name, offset, location and transition queries for these zones. Only UTC has location and transition records. Its transition list contains the state at the start of the requested range, even if the end comes first.
+
 Array casts, JSON, dumps and exports show `date`, `timezone_type` and `timezone` without creating those properties. A subclass can store a different value under the same public name. `serialize` and `__serialize` put the three date fields first, ahead of other subclass properties.
 
 `unserialize`, `__unserialize` and `__set_state` restore four-digit dates in the supported zones. PHP skips reference-valued subclass properties during restoration even when it serialized the reference. Ordinary properties survive the round trip.
