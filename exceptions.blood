@@ -46,8 +46,10 @@ priv fn try_statement(mut p: Parser, line: u64) fails { std.Malformed } {
     }
     patch_here(mut p, link)
     let end = p.code.len()
+    let last_tick = p.ticks != 0 && p.code[end-2].words[0] == "tick"
     emit(mut p, line, ["finally"])
-    if accept(mut p, "finally") {
+    let explicit = accept(mut p, "finally")
+    if explicit {
         p.code[end].words.push("explicit")
         if peek(p) != "{" { fail std.Malformed { at: line } }
         statement(mut p)?
@@ -64,6 +66,8 @@ priv fn try_statement(mut p: Parser, line: u64) fails { std.Malformed } {
     patch_here(mut p, end)
     emit(mut p, line, ["resume"])
     cleanup(mut p, base, line)
+    // Only an explicit finally emits a Zend return opcode after its last statement.
+    if explicit || !last_tick { tick_point(mut p, line) }
 }
 
 priv fn exception_type(name: str) -> str {

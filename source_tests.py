@@ -288,7 +288,8 @@ array_merge_recursive_next_key_overflow
 generators/yield_precedence type_coercion/type_casts/cast_to_void_destructor
 type_declarations/scalar_strict_declaration_placement_004 type_declarations/scalar_strict_declaration_placement_005
 group_use/ns_trailing_comma_01 group_use/ns_trailing_comma_02
-jump/jump01 jump/jump02 jump/jump03 jump/jump04 jump/jump05 jump/jump11
+declare/bug43027 declare/declare_005 declare/declare_007
+jump/jump01 jump/jump02 jump/jump03 jump/jump04 jump/jump05 jump/jump11 jump/jump12
 jump/jump14 jump/jump15 jump/jump16 jump/jump17 try/try_finally_018 try/try_finally_019
 ArrayAccess/bug30346 ArrayAccess/bug33710 ArrayAccess/bug39297 ArrayAccess/bug64417 ArrayAccess/bug68896
 ArrayAccess/bug78356
@@ -965,6 +966,16 @@ if __name__ == '__main__':
     compare_source('cast keys keep visibility bytes outside foreach', br'''<?php
         $o=(object)["\0A\0b"=>42,"\0*\0c"=>24];var_dump($o,(array)$o,get_object_vars($o));''')
     compare_source('short tags and newline swallowing', b'A<? echo 1;?>\r\n\r\n<?= __LINE__ ?>', b'A1\r\n3')
+    compare_source('nested tick rates share a counter and coalesce adjacent ticks', b'''<?php
+        function t(){ echo 'T'; }
+        register_tick_function('t');
+        declare(ticks=1); 42; $unused;
+        declare(ticks=2){ echo 'a'; echo 'b'; }
+        echo 'c';''', b'TabTcT')
+    compare_source('an active tick cannot unregister itself', b'''<?php
+        function t(){ unregister_tick_function('t'); }
+        register_tick_function('t');
+        try { declare(ticks=1){echo 'a';} } catch (Error $e) {echo $e->getMessage();}''')
     compare_source('literal and dynamic defined disagree on a file-local halt offset', b'''<?php
         $name='__COMPILER_HALT_OFFSET__';
         var_dump(defined('__COMPILER_HALT_OFFSET__'),defined($name),constant($name));
@@ -1554,7 +1565,7 @@ for ($i = 0; $i < 2; ++$i) {
                 if ($p->isOptional()) var_dump($p->getDefaultValueConstantName(),$p->getDefaultValue());
             }
         }''')
-    for case in ['general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
+    for case in ['general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',
                  'array/sort/uasort_variation8', 'array/sort/uasort_variation10', 'array/sort/uasort_variation11']:
         path = standard / (case + '.phpt')
@@ -1586,6 +1597,8 @@ for ($i = 0; $i < 2; ++$i) {
         general_functions/print_r_array_circular general_functions/print_r_object_circular
         general_functions/print_r_bools general_functions/print_r_null
         general_functions/register_shutdown_function_with_trampoline
+        general_functions/register_tick_function_error general_functions/unregister_tick_function_error
+        general_functions/tick_function_with_trampoline general_functions/tick_function_remove_trampoline_with_no_functions_set_up
         strings/str_ireplace strings/str_replace_array_refs2
         versioning/version_compare versioning/version_compare_invalid_operator versioning/version_compare_op_abbrev
         strings/printf_basic1 strings/printf_basic2 strings/printf_basic4 strings/printf_basic5
