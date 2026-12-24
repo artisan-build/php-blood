@@ -1385,11 +1385,20 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
     for case in '''preg_match_basic preg_match_basic_002 preg_match_basic_edit preg_match_frameless_leak
                    preg_match_latin preg_match_non_capture preg_match_variation1 bug26927 bug40195 bug41050
                    bug47229 bug47662 bug61780 bug67238 bug72688 bug74873 bug75355 bug76512 bug77827 bug78853
-                   bug79846 errors06 match_flags2 pcre_extended preg_quote_basic study ungreedy'''.split():
+                   bug79846 errors06 match_flags2 pcre_extended preg_quote_basic study ungreedy
+                   preg_match_all_basic preg_match_all_edit_basic bug34790 bug40909 bug41638 bug42298
+                   bug52971 dollar_endonly match_flags multiline request47456'''.split():
         path = pcre / (case+'.phpt')
         parts = read_fixture(path)
         if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
             raise SystemExit(f'failed {path}')
+    compare_source('PCRE retries empty matches before advancing a UTF-8 character', br'''<?php
+        foreach ([PREG_PATTERN_ORDER, PREG_SET_ORDER] as $order) {
+            preg_match_all('/(?=a)|(?<letter>a)(*MARK:hit)|$/u', "\xc3\xa9aa", $m,
+                $order | PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL);
+            var_dump($m);
+        }
+    ''')
     compare_source('PCRE duplicate MARK keys iterate in order but lookup finds the last', br'''<?php
         $match = preg_match(...);
         $match('/(?<MARK>a)(*MARK:second)/', 'a', $m, PREG_OFFSET_CAPTURE);

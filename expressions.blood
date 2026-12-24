@@ -1088,7 +1088,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             continue
         }
         let output = ((array_edit(op) && op != "array_multisort" || op == "settype") && index == base) || (replacement_call(op) && index == base+3) ||
-            (op == "headers_sent" && index < base+2) || (op == "parse_str" && index == base+1) || ((op == "getopt" || op == "preg_match") && index == base+2)
+            (op == "headers_sent" && index < base+2) || (op == "parse_str" && index == base+1) || ((op == "getopt" || preg_builtin(op)) && index == base+2)
         let spread = (variadic_window(op) || op == "array_multisort" || (array_edit(op) && index > base)) && accept(mut p, "...")
         let reference = op == "array_multisort" && !bare_globals(p) && (peek(p).starts_with("$$") || static_access(p))
         let arg = if output {
@@ -1103,7 +1103,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
         }
         if output { call[index] = move arg }
         else if op == "clone" && arg.starts_with("@") && !arg.contains("/") && !spread { call[index] = move arg }
-        else if spread || array_edit(op) || op == "settype" || op == "parse_str" || op == "getopt" || op == "preg_match" || replacement_call(op) {
+        else if spread || array_edit(op) || op == "settype" || op == "parse_str" || op == "getopt" || preg_builtin(op) || replacement_call(op) {
             let saved = temporary(mut p)
             emit(mut p, line, [if reference { "ref" } else { "copy" }, saved.clone(), move arg])
             call[index] = if spread { "...$saved" } else { move saved }

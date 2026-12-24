@@ -5,7 +5,7 @@
 #include <string.h>
 
 int32_t kin_match(const uint8_t *pattern, size_t length, const uint8_t *text, size_t size,
-                  const uint8_t *mods, size_t count, size_t start,
+                  const uint8_t *mods, size_t count, size_t start, int32_t global,
                   size_t *spans, size_t slots, uint8_t *names, size_t capacity) {
     uint32_t options = 0, extra = 0;
     for (size_t i = 0; i < count; i++) {
@@ -44,8 +44,8 @@ int32_t kin_match(const uint8_t *pattern, size_t length, const uint8_t *text, si
     PCRE2_SPTR table;
     pcre2_pattern_info(code, PCRE2_INFO_CAPTURECOUNT, &groups);
     pcre2_pattern_info(code, PCRE2_INFO_NAMECOUNT, &entries);
-    // Reserve the final slot for the group count and 256 bytes for (*MARK).
-    if (groups + 1 > (slots - 1) / 2 || groups + 1 > (capacity - 256) / 128) goto done;
+    if (groups >= 512 || groups + 1 > capacity / 128) goto done;
+    size_t mark_at = (groups + 1) * 128;
     if (entries) {
         pcre2_pattern_info(code, PCRE2_INFO_NAMEENTRYSIZE, &width);
         pcre2_pattern_info(code, PCRE2_INFO_NAMETABLE, &table);
@@ -62,12 +62,42 @@ int32_t kin_match(const uint8_t *pattern, size_t length, const uint8_t *text, si
     pcre2_set_match_limit(mc, 1000000);
     pcre2_set_depth_limit(mc, 100000);
     pcre2_set_heap_limit(mc, 8192);
-    result = pcre2_match(code, size ? text : (PCRE2_SPTR)"", size, start, 0, data, mc);
-    if (result > 0) {
-        memcpy(spans, pcre2_get_ovector_pointer(data), 2 * result * sizeof(size_t));
-        spans[slots - 1] = groups + 1;
+    // Header: groups including match zero, then number of matches. Each row
+    // records the participating group count, mark index and byte ranges.
+    spans[0] = groups + 1;
+    spans[1] = 0;
+    size_t next = 2, stride = 2 + 2 * (groups + 1);
+    uint32_t retry = 0;
+    pcre2_pattern_info(code, PCRE2_INFO_ALLOPTIONS, &options);
+    for (;;) {
+        result = pcre2_match(code, size ? text : (PCRE2_SPTR)"", size, start, retry, data, mc);
+        if (result == PCRE2_ERROR_NOMATCH && retry && start < size) {
+            // After an empty match, try a nonempty alternative at the same
+            // byte before advancing one code point.
+            start++;
+            if (options & PCRE2_UTF) while (start < size && (text[start] & 0xc0) == 0x80) start++;
+            retry = 0;
+            continue;
+        }
+        if (result <= 0) break;
+        if (stride > slots - next) { result = -1001; break; }
+        const size_t *offsets = pcre2_get_ovector_pointer(data);
+        spans[next] = result;
+        spans[next + 1] = 0;
+        memcpy(spans + next + 2, offsets, 2 * result * sizeof(size_t));
         PCRE2_SPTR mark = pcre2_get_mark(data);
-        if (mark) memcpy(names + capacity - 256, mark, mark[-1]);
+        if (mark) {
+            size_t len = mark[-1];
+            if (len + 1 > capacity - mark_at) { result = -1001; break; }
+            spans[next + 1] = mark_at;
+            memcpy(names + mark_at, mark, len);
+            mark_at += len + 1;
+        }
+        spans[1]++;
+        if (!global || (offsets[0] == size && offsets[1] == size)) break;
+        next += stride;
+        start = offsets[1];
+        retry = offsets[0] == start ? PCRE2_NOTEMPTY_ATSTART | PCRE2_ANCHORED : 0;
     }
 done:
     pcre2_match_context_free(mc);
