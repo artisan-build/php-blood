@@ -5,7 +5,7 @@
 #include <string.h>
 
 int32_t kin_match(const uint8_t *pattern, size_t length, const uint8_t *text, size_t size,
-                  const uint8_t *mods, size_t count, size_t start, int32_t global,
+                  const uint8_t *mods, size_t count, size_t start, size_t remaining, int32_t skip_empty,
                   size_t *spans, size_t slots, uint8_t *names, size_t capacity) {
     uint32_t options = 0, extra = 0;
     for (size_t i = 0; i < count; i++) {
@@ -69,7 +69,9 @@ int32_t kin_match(const uint8_t *pattern, size_t length, const uint8_t *text, si
     size_t next = 2, stride = 2 + 2 * (groups + 1);
     uint32_t retry = 0;
     pcre2_pattern_info(code, PCRE2_INFO_ALLOPTIONS, &options);
-    for (;;) {
+    size_t previous = start;
+    result = -1;
+    while (remaining) {
         result = pcre2_match(code, size ? text : (PCRE2_SPTR)"", size, start, retry, data, mc);
         if (result == PCRE2_ERROR_NOMATCH && retry && start < size) {
             // After an empty match, try a nonempty alternative at the same
@@ -94,7 +96,9 @@ int32_t kin_match(const uint8_t *pattern, size_t length, const uint8_t *text, si
             mark_at += len + 1;
         }
         spans[1]++;
-        if (!global || (offsets[0] == size && offsets[1] == size)) break;
+        if (!skip_empty || offsets[0] != previous) remaining--;
+        previous = offsets[1];
+        if (offsets[0] == size && offsets[1] == size) break;
         next += stride;
         start = offsets[1];
         retry = offsets[0] == start ? PCRE2_NOTEMPTY_ATSTART | PCRE2_ANCHORED : 0;
