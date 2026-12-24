@@ -1238,7 +1238,7 @@ priv fn load_unit(mut h: Heap, mut code: Vec<Instruction>, pc: u64, mut out: Out
         h.aliases_before_unit.push(h.aliases.len())
         h.included_units.push(code[pc].words[1].clone())
     }
-    for i in 4..code[pc].words.len() {
+    for i in 5..code[pc].words.len() {
         let at = std.num.parse_u64(code[pc].words[i]) ?? code.len()
         let name = code[at].words[1]
         let prev = callback_at(h, code, name)
@@ -1437,8 +1437,17 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         else if op == "include_unit" {
             // PHP records the unit before executing it, even if its body throws.
-            if ins.words[3].ends_with("_once") && (ins.words[1] == h.filename || h.included_units.contains(ins.words[1])) { next = ins.target }
+            let skip = ins.words[3].ends_with("_once") && (ins.words[1] == h.filename || h.included_units.contains(ins.words[1]))
+            write_slot(mut h, ins.words[4], if skip { .Bool(true) } else { .Int(1) }, mut out)
+            if skip { next = ins.target }
             else { load_unit(mut h, mut code, pc, mut out) }
+        }
+        else if op == "unit_return" {
+            let value = if ins.words[3].is_empty() { Value.Null } else { read_value(h, ins.words[3], mut out) }
+            if out.fatal.is_empty() {
+                write_slot(mut h, ins.words[2], move value, mut out)
+                next = transfer(mut h, code, .Jump(pc), "", mut out)
+            }
         }
         else if op == "declare_const" {
             let value = read_value(h, ins.words[3], mut out)

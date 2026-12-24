@@ -367,6 +367,15 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
 
 priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malformed } {
     let line = row(p)
+    if !p.units.is_empty() && p.context == p.filename {
+        let op = std.text.ascii_lower_str(peek(p).to_owned())
+        if op == "include" || op == "require" || op == "include_once" || op == "require_once" {
+            let units = std.mem.take(mut p.units)
+            let result = include_unit(mut p, units, move op)?
+            p.units = move units
+            return result
+        }
+    }
     if accept(mut p, "@legacy_name") {
         expect(mut p, "(")?
         emit(mut p, line, ["compile_warning", "Deprecated: Using $${expr} (variable variables) in strings is deprecated, use {$${expr}} instead"])

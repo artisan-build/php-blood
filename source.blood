@@ -624,16 +624,6 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         return
     }
     if parse_label(mut p) { return }
-    if p.context == p.filename && !p.units.is_empty() {
-        let token = peek(p).to_owned()
-        let op = std.text.ascii_lower_str(token)
-        if op == "include" || op == "require" || op == "include_once" || op == "require_once" {
-            let units = std.mem.take(mut p.units)
-            include_unit(mut p, units, move op)?
-            p.units = move units
-            return
-        }
-    }
     if peek(p) == "declare" {
         declare_statement(mut p, std.u64.MAX, false)?
         return
@@ -978,7 +968,7 @@ priv struct SourceUnit { name: str, source: str, short_tags: bool }
 
 // Top-level includes share globals but start their own line numbering.
 // Match only explicitly supplied relative names. Never open a host path.
-priv fn include_unit(mut p: Parser, units: Vec<SourceUnit>, move directive: str) fails { std.Malformed } {
+priv fn include_unit(mut p: Parser, units: Vec<SourceUnit>, move directive: str) -> str fails { std.Malformed } {
     let line = row(p)
     p.cursor += 1
     let wrapped = accept(mut p, "(")
@@ -996,7 +986,7 @@ priv fn include_unit(mut p: Parser, units: Vec<SourceUnit>, move directive: str)
     p.included_bytes += unit.source.len()
     if p.included_bytes > 1048576 { fail std.Malformed { at: line } }
     if wrapped { expect(mut p, ")")? }
-    expect(mut p, ";")?
+    if peek(p) != ";" && peek(p) != ")" && peek(p) != "," && peek(p) != "]" { fail std.Malformed { at: line } }
     let cursor = StringEnd { pos: 0, line: 1 }
     let errors: Vec<Instruction> = []
     let prelude: Vec<Instruction> = []
@@ -1028,7 +1018,9 @@ priv fn include_unit(mut p: Parser, units: Vec<SourceUnit>, move directive: str)
     p.context = file.clone()
     p.tokens = move body
     p.cursor = 0
-    emit(mut p, line, ["include_unit", file.clone(), "weak", move directive])
+    let result = temporary(mut p)
+    let boundary = "@${p.temps}"
+    emit(mut p, line, ["include_unit", file.clone(), "weak", move directive, result.clone()])
     let first = p.code.len()
     let loops = std.mem.take(mut p.loops)
     top_level(mut p)?
@@ -1044,7 +1036,13 @@ priv fn include_unit(mut p: Parser, units: Vec<SourceUnit>, move directive: str)
             p.code[i].words[0] = "conditional"
         }
         if i >= end && (op == "function" || op == "conditional" || op == "lambda" || concrete(op)) { end = p.code[i].target }
-        if op == "leave" && i >= end { fail std.Malformed { at: p.code[i].line } }
+        // Only a return outside a function exits the unit. Keep its value
+        // below the cleanup boundary while finally blocks run.
+        if op == "leave" && i >= end {
+            let src = p.code[i].words[1].clone()
+            p.code[i].words = ["unit_return", boundary.clone(), result.clone(), move src]
+            patch_here(mut p, i)
+        }
         if op == "constant" && p.code[i].words[6] != "case" { p.code[i].words.push(file.clone()) }
     }
     p.tokens = move saved
@@ -1055,7 +1053,7 @@ priv fn include_unit(mut p: Parser, units: Vec<SourceUnit>, move directive: str)
     p.directory = move directory
     p.scope = move caller_scope
     p.ticks = caller_ticks
-    tick_point(mut p, line)
+    move result
 }
 
 priv fn compile_in(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool) -> Vec<Instruction> fails { std.Malformed } {
