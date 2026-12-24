@@ -359,6 +359,15 @@ if __name__ == '__main__':
         catch(Exception $e){echo $e->getMessage();}''', b'stop')
     compare_source('pipe between concatenation and comparison', b'''<?php
         var_dump('a'.'bc' |> strlen(...) === 3, 123 |> strlen(...));''', b'bool(true)\nint(3)\n')
+    diagnostics('an ungrouped arrow points to the pipe input before execution', b'''<?php echo 'before';
+        (
+            42
+        )
+        |> static fn($v) => $v;''', 255)
+    compare_source('iterator stages distinguish yielded values from distinct keys', b'''<?php
+        function items(){yield 'x'=>1; yield 'x'=>2;}
+        var_dump(items() |> iterator_count(...), items() |> iterator_to_array(...) |> iterator_count(...));''',
+        b'int(2)\nint(1)\n')
     compare_source('nested arrow snapshots', b'''<?php
         $n=3; $f=fn($x)=>fn($y)=>$n+$x+$y; $n=99; $g=$f(4); unset($f); echo $g(5);''', b'12')
     compare_source('global lookup stays live in arrows', b'''<?php

@@ -1,16 +1,20 @@
 namespace php_blood
 
 priv fn truth(h: Heap, v: Value) -> bool {
+    if v is .Array(id) {
+        for e in h.tables[id].entries { if e.cell != 0 { return true } }
+        return false
+    }
+    non_array_truth(v)
+}
+
+priv fn non_array_truth(v: Value) -> bool {
     match v {
         .Bool(b) => b,
         .Int(i) => i != 0,
         .Double(bits) => std.f64.from_bits(bits) != 0.0,
         .Object(_) | .Stream(_) => true,
         .Binary(b) => !b.is_empty() && !(b.len() == 1 && b[0] == '0'),
-        .Array(id) => {
-            for e in h.tables[id].entries { if e.cell != 0 { return true } }
-            false
-        },
         _ => false,
     }
 }
@@ -880,8 +884,8 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
 }
 
 // A literal short circuit removes the right operand before compilation.
-// Lexer diagnostics and call linking still inspect the whole source.
-priv fn omitted_operand(h: Heap, code: Vec<Instruction>, index: u64) -> bool {
+// Lexer diagnostics still inspect the whole source.
+priv fn omitted_operand(code: Vec<Instruction>, index: u64) -> bool {
     if index < 3 { return false }
     for i in 2..index {
         if code[i].target <= index { continue }
@@ -891,7 +895,7 @@ priv fn omitted_operand(h: Heap, code: Vec<Instruction>, index: u64) -> bool {
         if predicate[0] != "bool" || predicate[1] != code[i].words[1] { continue }
         let src = code[i-2].words
         if (src[0] != "set" && src[0] != "lookup_const") || src[1] != predicate[2] { continue }
-        let yes = if src[0] == "set" { truth(h, literal(src[2])) } else {
+        let yes = if src[0] == "set" { non_array_truth(literal(src[2])) } else {
             let name = std.text.ascii_lower_str(src[2])
             if name != "true" && name != "false" && name != "null" { continue }
             name == "true"
@@ -1041,7 +1045,7 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
             return true
         }
         if ins.words[0] == "declaration_error" || ins.words[0] == "modifier_error" {
-            if ins.words[0] == "declaration_error" && omitted_operand(h, code, index) { continue }
+            if ins.words[0] == "declaration_error" && omitted_operand(code, index) { continue }
             out.parser_error = ins.words[0] == "modifier_error"
             out.line = ins.line
             out.fatal = "Fatal error: ${ins.words[1]}"

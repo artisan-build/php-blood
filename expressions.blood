@@ -302,6 +302,10 @@ priv fn closure_body(mut p: Parser, kind: str, attrs: CallAttributes) fails { st
 }
 
 priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
+    primary_operand(mut p, 0)?
+}
+
+priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malformed } {
     let line = row(p)
     if accept(mut p, "@legacy_name") {
         expect(mut p, "(")?
@@ -388,11 +392,14 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         emit(mut p, line, ["set", result.clone(), "i1"])
         return result
     }
-    if peek(p) == "#[" || peek(p) == "fn" || peek(p) == "function" || (peek(p) == "static" && p.tokens[p.cursor+1].text != "::") {
+    if peek(p) == "#[" || std.text.eq_ignore_ascii_case(peek(p), "fn") || peek(p) == "function" || (peek(p) == "static" && p.tokens[p.cursor+1].text != "::") {
         let attrs = declaration_attributes(mut p)?
         let unbound = accept(mut p, "static")
-        let kind = take_token(mut p)?
+        let kind = std.text.ascii_lower_str(take_token(mut p)?)
         if kind != "fn" && kind != "function" { fail std.Malformed { at: line } }
+        if kind == "fn" && pipe_line != 0 {
+            emit(mut p, pipe_line, ["declaration_error", "Arrow functions on the right hand side of |> must be parenthesized"])
+        }
         let dst = temporary(mut p)
         closure_body(mut p, kind, attrs)?
         let end = p.code.len()-1
@@ -1060,8 +1067,15 @@ priv fn arithmetic_name(op: str) -> str {
 priv fn comparison_level(level: u64) -> bool { level == 6 || level == 7 }
 
 priv fn binary_expr(mut p: Parser, minimum: u64) -> str fails { std.Malformed } {
+    let first = p.cursor
     let lhs = primary(mut p)?
-    binary_tail(mut p, move lhs, minimum)?
+    // Grouping parentheses do not contribute a source line to the operand.
+    while first+2 < p.cursor && p.tokens[first].text == "(" {
+        if p.tokens[first+2].text == ")" && cast_type(canonical_cast(p.tokens[first+1].text)) { break }
+        first += 1
+    }
+    let start = p.tokens[first].line
+    binary_tail(mut p, move lhs, minimum, start)?
 }
 
 // PHP fetches an offset before evaluating later operands, but a simple
@@ -1073,7 +1087,7 @@ priv fn evaluated_operand(mut p: Parser, line: u64, move expr: str) -> str {
     tmp
 }
 
-priv fn binary_tail(mut p: Parser, move lhs: str, minimum: u64) -> str fails { std.Malformed } {
+priv fn binary_tail(mut p: Parser, move lhs: str, minimum: u64, start: u64) -> str fails { std.Malformed } {
     while precedence(peek(p)) >= minimum {
         let line = row(p)
         let op = take_token(mut p)?
@@ -1086,8 +1100,16 @@ priv fn binary_tail(mut p: Parser, move lhs: str, minimum: u64) -> str fails { s
             // The callable expression can mutate the variable on the left.
             let arg = temporary(mut p)
             emit(mut p, line, ["copy", arg.clone(), move lhs])
-            let rhs = binary_expr(mut p, level+1)?
-            emit(mut p, line, ["callable", "|>", dst.clone(), move rhs, move arg])
+            let begin = p.code.len()
+            let stage = primary_operand(mut p, start)?
+            let rhs = binary_tail(mut p, move stage, level+1, line)?
+            // A direct iterator stage needs the same resumable loop as a named call.
+            if p.code.len() == begin+1 && p.code[begin].words[0] == "first" && p.code[begin].words[3].is_empty() &&
+                (p.code[begin].words[1] == "iterator_to_array" || p.code[begin].words[1] == "iterator_count") {
+                let name = p.code[begin].words[1].clone()
+                p.code.truncate(begin)
+                consumer_loop(mut p, line, [move name, dst.clone(), move arg])
+            } else { emit(mut p, line, ["callable", "|>", dst.clone(), move rhs, move arg]) }
         } else if level <= 2 {
             emit(mut p, line, ["bool", dst.clone(), move lhs])
             let branch = p.code.len()

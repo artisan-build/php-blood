@@ -421,6 +421,7 @@ pipe_operator/mixed_callable_call pipe_operator/optional_parameters pipe_operato
 pipe_operator/precedence_addition pipe_operator/precedence_coalesce pipe_operator/precedence_ternary
 pipe_operator/simple_builtin_call pipe_operator/simple_userland_call pipe_operator/void_return
 pipe_operator/wrapped_chains
+pipe_operator/ast pipe_operator/generators pipe_operator/namespaced_functions
 bug68163 bug71539_1 bug80194 object_array_cast gc/gc_044 zend_operators nullsafe_operator/038
 try/try_finally_012 foreach/bug33171 foreach/bug37046 foreach/bug39825 foreach/bug39990
 foreach/bug41929 foreach/foreach_005 foreach/foreach_006 foreach/foreach_007 foreach/foreach_008
