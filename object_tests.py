@@ -1101,6 +1101,12 @@ if __name__ == '__main__':
         class A extends ArrayObject {
             const STD_PROP_LIST=7;
         }''', 255)
+    compare_source('SPL flags change projections independently from property access', b'''<?php
+        class C extends ArrayObject {public $name='field';function __get($n){return 'magic';}}
+        $x=new C(['name'=>'item','value'=>3],2);$view=$x->getIterator();$y=clone $x;
+        $x->setFlags(65539);$x->value++;
+        var_dump($x->name,$x->value,$x->getFlags(),$y->getFlags(),$view->getFlags(),
+            (array)$x,json_encode($x),$x->getArrayCopy(),$view->value,$y->value);''')
     compare_source('SPL offset membership includes null while isset excludes it', b'''<?php
         $a=new ArrayObject(['x'=>null]);$a[null]=2;$a->offsetSet(null,3);
         var_dump($a->offsetExists('x'),isset($a['x']),count($a),(array)$a,
