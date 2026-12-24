@@ -223,6 +223,15 @@ priv fn reflected_literal(h: Heap, value: Value, mut out: Output) -> str {
 
 // Reflection describes unresolved arguments without looking them up or constructing objects.
 priv fn initializer_text(mut h: Heap, code: Vec<Instruction>, owner: str, fallback: str, mut out: Output) -> str {
+    if fallback.starts_with("#fresh:") || fallback.starts_with("#shared:") {
+        let parts = fallback.split(":")
+        if parts.len() == 6 {
+            if parts[3].is_empty() { return "${parts[5]}(...)" }
+            return "${parts[5]}::${parts[3]}(...)"
+        }
+        let target = std.num.parse_u64(parts[1]) ?? code.len()
+        if target < code.len() && code[target].words[0] == "lambda" { return "Closure(${code[target].words[1]})" }
+    }
     if fallback.starts_with("#object:") {
         let name = fallback[8..]
         if name.is_empty() { out.unsupported = true; return "" }

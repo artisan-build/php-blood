@@ -140,7 +140,12 @@ priv fn declared_initializer(mut p: Parser, shared: bool) -> str fails { std.Mal
         } else { "" }
         p.cursor += 3
         let kind = if shared { "shared" } else { "fresh" }
-        return "#$kind:$start:$name:$member:$line"
+        // Reflection prints the scoped spelling even when a bare function
+        // falls back to a global builtin at evaluation time.
+        let display = if method && (name == "self" || name == "parent") { name.clone() }
+            else if method || absolute || local.contains("\\") || name != local { "\\$name" }
+            else { qualified(p.scope, local) }
+        return "#$kind:$start:$name:$member:$line:$display"
     }
     if !closure_start(p) { return class_initializer(mut p)? }
     let target = constant_closure(mut p)?
@@ -318,15 +323,20 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
         let parts = text.split(":")
         let target = std.num.parse_u64(parts[1]) ?? code.len()
         // Callable sites use token offsets, distinct from lambda instruction IDs.
-        if parts.len() == 5 { target += code.len() }
+        if parts.len() == 6 { target += code.len() }
         let cached = named_static(h, target, target)
         if shared && cached != 0 { return h.cells[cached].value.clone() }
         let b = binding(target)
-        if parts.len() == 5 {
+        if parts.len() == 6 {
             let site = out.line
             let line = std.num.parse_u64(parts[4]) ?? site
             out.line = line
-            if parts[3].is_empty() { b = resolve_callable(h, code, .Binary(std.bytes.of_str(parts[2])), mut out) }
+            if parts[3].is_empty() {
+                b = resolve_callable(h, code, .Binary(std.bytes.of_str(parts[2])), mut out)
+                if !out.fatal.is_empty() && !parts[5].starts_with("\\") {
+                    out.fatal = "Error: Call to undefined function ${parts[5]}()"
+                }
+            }
             else { b = constant_method(h, code, owner, parts[2], parts[3], mut out) }
             out.line = site
             if !out.fatal.is_empty() {
@@ -468,7 +478,7 @@ priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
     while !accept(mut p, close) {
         let line = row(p)
         let spread = accept(mut p, "...")
-        let first = class_initializer(mut p)?
+        let first = declared_initializer(mut p, false)?
         if spread {
             let kind = spread_scalar(p.code, first)
             if !kind.is_empty() { emit(mut p, line, ["declaration_error", "Only arrays and Traversables can be unpacked, $kind given"]) }
@@ -476,7 +486,7 @@ priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
         } else if accept(mut p, "=>") {
             if first.starts_with("[") { fail std.Malformed { at: row(p) } }
             let at = row(p)
-            let value = class_initializer(mut p)?
+            let value = declared_initializer(mut p, false)?
             text.push(",${array_operand(move first, line)},${array_operand(move value, at)}")
         } else { text.push(",+,${array_operand(move first, line)}") }
         if !accept(mut p, ",") { expect(mut p, close)?; break }
