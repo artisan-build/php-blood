@@ -46,6 +46,18 @@ priv fn formatted_instant(mut h: Heap, owner: str, call: str, args: Vec<Value>, 
     new_instant(mut h, owner, moment)
 }
 
+priv fn named_date_field(input: Vec<u8>, mut pos: u64, weekday: bool) -> i64 {
+    let start = pos
+    while pos < input.len() && std.text.is_ascii_alpha(input[pos]) { pos += 1 }
+    let word = std.text.from_utf8_slice(input[start..pos]) ?? ""
+    if !weekday && std.text.eq_ignore_ascii_case(word, "Sept") { return 9 }
+    let names = if weekday { weekday_names() } else { month_names() }
+    for i in 0..names.len() {
+        if std.text.eq_ignore_ascii_case(word, names[i]) || std.text.eq_ignore_ascii_case(word, names[i][..3]) { return i.to_i64()+1 }
+    }
+    0
+}
+
 // Unspecified fields normally come from the wall clock. Only accept a
 // complete date and time or an explicit reset to the Unix epoch.
 priv fn read_date_format(format: Vec<u8>, input: Vec<u8>, fallback: DateZone, mut issues: Vec<DateIssue>) -> Option<Instant> {
@@ -56,6 +68,7 @@ priv fn read_date_format(format: Vec<u8>, input: Vec<u8>, fallback: DateZone, mu
     let minute: i64 = 0
     let second: i64 = 0
     let micros: i64 = 0
+    let weekday: i64 = 0
     let zone = fallback
     let have_year = false
     let have_month = false
@@ -70,7 +83,7 @@ priv fn read_date_format(format: Vec<u8>, input: Vec<u8>, fallback: DateZone, mu
             if token == '!' || token == '|' {
                 if token == '!' {
                     year = 1970; month = 1; day = 1; hour = 0; minute = 0; second = 0; micros = 0
-                    zone = fallback
+                    zone = fallback; weekday = 0
                 }
                 have_year = true; have_month = true; have_day = true; have_time = true
                 continue
@@ -92,6 +105,34 @@ priv fn read_date_format(format: Vec<u8>, input: Vec<u8>, fallback: DateZone, mu
                 continue
             }
             escaped = false; pos += 1; continue
+        }
+        if token == 'D' || token == 'l' || token == 'F' || token == 'M' {
+            let start = pos
+            let is_day = token == 'D' || token == 'l'
+            let n = named_date_field(input, mut pos, is_day)
+            if n == 0 {
+                let field = if is_day { "day" } else { "month" }
+                issues.push(DateIssue { pos: start, message: "A textual $field could not be found", error: true })
+            } else if is_day { weekday = n }
+            else { month = n; have_month = true }
+            continue
+        }
+        if token == 'S' {
+            if pos+2 <= input.len() {
+                let suffix = std.text.ascii_lower_str(std.text.from_utf8_slice(input[pos..pos+2]) ?? "")
+                if suffix == "st" || suffix == "nd" || suffix == "rd" || suffix == "th" { pos += 2 }
+            }
+            continue
+        }
+        if token == 'a' || token == 'A' {
+            let start = pos
+            while pos < input.len() && (std.text.is_ascii_alpha(input[pos]) || input[pos] == '.') { pos += 1 }
+            let word = std.text.ascii_lower_str(std.text.from_utf8_slice(input[start..pos]) ?? "")
+            if !have_time { issues.push(DateIssue { pos: start, message: "Meridian can only come after an hour has been found", error: true }) }
+            if word == "pm" || word == "p.m." { if hour != 12 { hour += 12 } }
+            else if word == "am" || word == "a.m." { if hour == 12 { hour = 0 } }
+            else { issues.push(DateIssue { pos: start, message: "A meridian could not be found", error: true }) }
+            continue
         }
         if token == 'P' || token == 'O' || token == 'T' || token == 'e' || token == 'p' {
             let start = pos
@@ -116,7 +157,7 @@ priv fn read_date_format(format: Vec<u8>, input: Vec<u8>, fallback: DateZone, mu
         }
         let width: u64 = match token {
             'Y' => 4, 'u' => 6, 'v' | 'z' => 3,
-            'y' | 'm' | 'n' | 'd' | 'j' | 'H' | 'G' | 'i' | 's' => 2,
+            'y' | 'm' | 'n' | 'd' | 'j' | 'H' | 'G' | 'h' | 'g' | 'i' | 's' => 2,
             _ => return .None,
         }
         if !std.text.is_ascii_digit(input[pos]) {
@@ -126,7 +167,7 @@ priv fn read_date_format(format: Vec<u8>, input: Vec<u8>, fallback: DateZone, mu
             if pos == input.len() {
                 let field = match token {
                     'Y' => "four digit year", 'y' => "two digit year", 'm' | 'n' => "two digit month",
-                    'd' | 'j' => "two digit day", 'H' | 'G' => "two digit hour", 'i' => "two digit minute",
+                    'd' | 'j' => "two digit day", 'H' | 'G' | 'h' | 'g' => "two digit hour", 'i' => "two digit minute",
                     's' => "two digit second", 'u' => "six digit microsecond", 'v' => "three digit millisecond",
                     _ => "three digit day-of-year",
                 }
@@ -156,7 +197,12 @@ priv fn read_date_format(format: Vec<u8>, input: Vec<u8>, fallback: DateZone, mu
                 let civil = civil_time(Instant { seconds: (january(year)+n)*86400, micros: 0, zone: .Utc })
                 year = civil.year; month = civil.month; day = civil.day; have_month = true; have_day = true
             },
-            'H' | 'G' => { hour = n; have_time = true },
+            'H' | 'G' | 'h' | 'g' => {
+                if n > 12 && (token == 'h' || token == 'g') {
+                    issues.push(DateIssue { pos: start, message: "Hour cannot be higher than 12", error: true })
+                }
+                hour = n; have_time = true
+            },
             'i' => { minute = n; have_time = true },
             's' => { second = n; have_time = true },
             _ => { micros = n; for _ in (pos-start)..6 { micros *= 10 } },
@@ -169,6 +215,12 @@ priv fn read_date_format(format: Vec<u8>, input: Vec<u8>, fallback: DateZone, mu
     if !have_year || !have_month || !have_day || !have_time { return .None }
     let carry = floor_div(month-1, 12)
     let days = calendar_day(year+carry, month-12*carry, day)
-    let seconds = calendar_seconds(days, hour*3600+minute*60+second-zone_seconds(zone))
+    let clock = hour*3600+minute*60+second
+    if weekday != 0 {
+        // Match the next requested weekday after normalizing the local clock.
+        let actual = ((days+clock/86400+3)%7+7)%7+1
+        days += (weekday-actual+7)%7
+    }
+    let seconds = calendar_seconds(days, clock-zone_seconds(zone))
     .Some(Instant { seconds, micros, zone })
 }
