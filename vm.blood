@@ -1502,12 +1502,21 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         } else if op == "new" || op == "class_name" || op == "class_const" {
             let name = if op == "class_name" && ins.words[2] != "static" { lexical_class(code, scope_of(h), ins.words[2]) }
                 else { runtime_class(h, code, ins.words[2], mut out) }
+            let relative = ins.words[2] == "static" || ins.words[2] == "self" || ins.words[2] == "parent"
+            if relative && op == "class_name" && scope_of(h).is_empty() {
+                out.fatal = if ins.words.len() > 3 { "Error: Cannot use \"self\" when no class scope is active" }
+                    else { "Error: Cannot use \"${ins.words[2]}\" in the global scope" }
+            } else if op == "class_name" && ins.words[2] == "parent" && name.is_empty() {
+                out.fatal = "Error: Cannot use \"parent\" when current class scope has no parent"
+            } else if relative && op == "class_const" && scope_of(h).is_empty() {
+                out.fatal = "Error: Cannot access \"${ins.words[2]}\" when no class scope is active"
+            }
             if op == "new" && name.is_empty() && (ins.words[2] == "self" || ins.words[2] == "parent") {
                 let why = if scope_of(h).is_empty() { "no class scope is active" } else { "current class scope has no parent" }
                 out.fatal = "Error: Cannot access \"${ins.words[2]}\" when $why"
             }
             if name.is_empty() && out.fatal.is_empty() { out.unsupported = true; break }
-            let v = if op == "new" {
+            let v = if !out.fatal.is_empty() { Value.Null } else if op == "new" {
                 if ins.target != 0 { validate_class(mut h, code, ins.target, mut out) }
                 if out.fatal.is_empty() { instantiate(mut h, code, name, mut out) } else { Value.Null }
             }

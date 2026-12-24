@@ -708,6 +708,7 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
             continue
         }
         if !direct && (qualified || is_variable(p) || peek(p) == "{") {
+            let variable_scope = !path.starts_with("@")
             let receiver = temporary(mut p)
             emit(mut p, line, ["copy", receiver.clone(), move path])
             if qualified && is_variable(p) && p.tokens[p.cursor+1].text != "(" {
@@ -739,6 +740,7 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
                         if token.byte(0) != 39 && token.byte(0) != 34 { break false }
                     } else { true }
                     emit(mut p, line, ["class_const", path.clone(), ":$receiver", ":$slot", if folded { "literal" } else { "dynamic" }])
+                    if variable_scope { p.code[p.code.len()-1].words.push("variable_scope") }
                 }
                 else { emit(mut p, line, ["fetch", move receiver, path.clone(), ":$slot"]) }
                 continue
