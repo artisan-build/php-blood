@@ -8,6 +8,7 @@ priv struct Output {
     pending_debug: Vec<u8>,
     byte_write: Option<ByteWrite>,
     status: u8, fatal_call: str, fatal_args: Vec<Value>, uncaught_file: str,
+    engine_message: Vec<u8>, uncaught_detail: Vec<u8>, last_fatal: Vec<u8>,
     buffers: Vec<OutputBuffer>,
     data: std.bytes.Bytes, errors: std.bytes.Bytes, inline_errors: bool, line: u64, unsupported: bool, fatal: str,
     uncaught: str, file: str, reporting: i64, reporting_setting: IniSetting, suppression: Vec<i64>, handling: bool, handlers: Vec<Callback>, exceptions: Vec<Callback>,
@@ -19,7 +20,8 @@ priv fn output(inline_errors: bool) -> Output {
         ignore_repeated_errors: ini_setting("0"), ignore_repeated_source: ini_setting("0"), last_file: "",
         header_root: 0, sent_line: 0, sending: .None, pending_debug: [], byte_write: .None, buffers: [], data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1, unsupported: false, fatal: "",
         uncaught: "", file: "Standard input code", reporting: -1, reporting_setting: ini_setting("-1"), suppression: [], handling: false, handlers: [], exceptions: [], notices: [], last: .None,
-        shutdown: [], shutdown_index: 0, parser_error: false, status: 0, fatal_call: "", fatal_args: [], uncaught_file: "" }
+        shutdown: [], shutdown_index: 0, parser_error: false, status: 0, fatal_call: "", fatal_args: [], uncaught_file: "",
+        engine_message: [], uncaught_detail: [], last_fatal: [] }
 }
 
 priv fn diagnose(mut out: Output, message: str) {
@@ -612,10 +614,22 @@ priv fn run(lines: Vec<str>) -> Output {
 
 priv fn report_uncaught(mut h: Heap, code: Vec<Instruction>, mut result: Output) {
     let description = if result.uncaught.is_empty() { "Uncaught ${result.fatal} in ${h.filename}:${result.line}\nStack trace:\n${numbered_trace(mut h, code, 0)}" } else { result.uncaught.clone() }
-    let text = "$description\n  thrown"
+    let text = std.bytes.Bytes.new()
+    text.push_str(description)
+    text.push_bytes(result.uncaught_detail)
+    text.push_str("\n  thrown")
+    result.uncaught_detail = []
+    result.last_fatal = text.into_vec()
     result.uncaught_file = result.file.clone()
-    result.last = .Some(Notice { level: 1, text: text.clone(), line: result.line })
-    if (result.reporting & 1) != 0 { diagnose(mut result, "Fatal error: $text") }
+    result.last = .Some(Notice { level: 1, text: "", line: result.line })
+    if (result.reporting & 1) != 0 {
+        let message = std.bytes.Bytes.new()
+        message.push_str("Fatal error: ")
+        message.push_bytes(result.last_fatal)
+        message.push_str(" in ${result.file} on line ${result.line}\n")
+        if result.inline_errors { result.data.push_str("\n"); result.data.push_bytes(message.into_vec()) }
+        else { result.errors.push_bytes(message.into_vec()) }
+    }
     result.uncaught = ""
     result.file = h.filename.clone()
 }

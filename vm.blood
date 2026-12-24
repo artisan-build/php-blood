@@ -636,7 +636,7 @@ priv fn begin_return(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
                 }
                 if inherits(h.tables[id], "Throwable") {
                     let text = exception_text(mut h, id, mut out)
-                    return return_snapshot(mut h, code, pc, .Binary(std.bytes.of_str(text)), mut out)
+                    return return_snapshot(mut h, code, pc, .Binary(move text), mut out)
                 }
             }
             if nested { return return_snapshot(mut h, code, pc, move value, mut out) }
@@ -735,7 +735,8 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     }
     if frame.resume is .Uncaught {
         let .Object(id) = h.cells[h.vars[receiver_slot()]].value else { assert false; return caller }
-        uncaught_error(h, id, binary_text(h.cells[result].value), mut out)
+        let .Binary(description) = h.cells[result].value else { out.unsupported = true; return caller }
+        uncaught_error(h, id, description, mut out)
     }
     if frame.resume is .Debug { dst, capture } {
         let .Object(id) = h.cells[h.vars[receiver_slot()]].value else { assert false; return caller }
@@ -1549,6 +1550,10 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 out.fatal = "TypeError: ${ins.words[1]}(): Argument #1 ($$callback) must be a valid callback, ${loader_reason(h, code, input)}"
             }
         }
+        else if op == "check_scope" {
+            let value = read_value(h, ins.words[1], mut out)
+            if !(value is .Binary(_) || value is .Object(_)) { out.fatal = "Error: Class name must be a valid object or a string" }
+        }
         else if op == "load_scope" {
             let scope = ins.words[1]
             if !h.loaders.is_empty() && scope != "self" && scope != "parent" && scope != "static" {
@@ -1899,7 +1904,10 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 let why = if scope_of(h).is_empty() { "no class scope is active" } else { "current class scope has no parent" }
                 out.fatal = "Error: Cannot access \"${ins.words[2]}\" when $why"
             }
-            if name.is_empty() && out.fatal.is_empty() && ins.words[2].starts_with(":") { out.fatal = "Error: Class \"\" not found" }
+            if out.fatal.is_empty() && ins.words[2].starts_with(":") && (name.is_empty() || (name.contains("\0") && class_kind(code, name).is_empty())) {
+                let receiver = read_value(h, ins.words[2][1..].clone(), mut out)
+                missing_runtime_class(receiver, mut out)
+            }
             if name.is_empty() && out.fatal.is_empty() { out.unsupported = true; break }
             let v = if !out.fatal.is_empty() { Value.Null } else if op == "new" {
                 if ins.target != 0 { validate_class(mut h, code, ins.target, mut out) }
