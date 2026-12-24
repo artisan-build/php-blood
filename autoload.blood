@@ -216,6 +216,7 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
     if call.op == "get_class_vars" { return visible_vars(mut h, code, pc, owner, call.inputs[0].clone(), mut out) }
     let result = match call.op {
         "new" => instantiate(mut h, code, owner, mut out),
+        "constant" | "defined" => constant_call(mut h, code, call.op, binary_text(call.inputs[0]), false, mut out),
         "class_alias" => Value.Bool(register_alias(mut h, code, binary_text(call.inputs[0]), call.argument, mut out)),
         "is_a" | "is_subclass_of" => Value.Bool(related_names(h, code, owner, unalias(h, call.argument), call.op == "is_subclass_of")),
         "method_exists" | "property_exists" => Value.Bool(declared_member(h, code, owner, call.argument, call.op == "method_exists", false)),
@@ -223,7 +224,7 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
         "spl_autoload_call" => Value.Null,
         _ => if class_listing(call.op) { list_relations(mut h, code, call.op, call.inputs, mut out) } else { probe_kind(call.op, kind) },
     }
-    if !out.fatal.is_empty() && call.op != "new" { builtin_error(mut h, code, pc, call.op, 2, mut out); return pc+1 }
+    if !out.fatal.is_empty() && call.op != "new" { window_error(mut h, code, call.op, call.inputs, mut out); return pc+1 }
     write_slot(mut h, call.dst, move result, mut out)
     pc+1
 }

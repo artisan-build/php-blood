@@ -570,6 +570,8 @@ The CLI skips a leading `#!` line but counts its bytes in `__COMPILER_HALT_OFFSE
 
 [`define`, `defined` and `constant`](constants.blood) accept named arguments, first-class calls and weak `Stringable` conversions. The third argument to `define` still accepts a boolean, but passing true warns and leaves names case-sensitive. Even with `strict_types=1`, a direct `defined(1)` in global scope looks for the string `"1"`. Passing the same integer in a variable throws `TypeError`.
 
+`defined('C::X')` and `constant('C::X')` can autoload `C`. If the loader registers an alias, PHP uses the alias in errors about private or missing constants. Kin preserves that spelling. Nested autoloading through `array_map` remains unsupported.
+
 [Destructuring](destructure.blood) evaluates the source before computed keys and destinations, reads each nested parent once and calls `ArrayAccess::offsetGet` with the original key. If `replace` expects a reference, `replace(list($x) = $a)` fails after assigning `$x`. Adding `&` in `list(&$x)` lets `replace` overwrite the entire source array.
 
 [`pack` and `unpack`](packing.blood) handle integer and floating-point byte order, padded strings, hex digits and cursor movement on the pinned little-endian platform. `unpack('C/C', 'AB')` returns only `[1 => 66]`: each slash starts numbering again. `C2` keeps both bytes. Kin limits output to 1 MiB of string data and 4,096 unpacked fields. String conversion hooks for packed values remain unsupported.
