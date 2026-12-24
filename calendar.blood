@@ -1,0 +1,145 @@
+namespace php_blood
+
+priv fn calendar_builtin(op: str) -> bool {
+    op == "checkdate" || op == "gmmktime" || op == "gmdate" || op == "date" || op == "mktime" ||
+        op == "date_default_timezone_get" || op == "date_default_timezone_set"
+}
+
+priv fn floor_div(n: i64, base: i64) -> i64 {
+    if n%base < 0 { n/base-1 } else { n/base }
+}
+
+priv fn leap_year(y: i64) -> bool { y%4 == 0 && (y%100 != 0 || y%400 == 0) }
+
+priv fn month_days(y: i64, m: i64) -> i64 {
+    match m {
+        2 => if leap_year(y) { 29 } else { 28 },
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+// Days since the Unix epoch, using the proleptic Gregorian calendar.
+priv fn january(y: i64) -> i64 {
+    let n = y-1
+    n*365+floor_div(n, 4)-floor_div(n, 100)+floor_div(n, 400)-719162
+}
+
+priv fn calendar_call(op: str, args: Vec<Value>, mut out: Output) -> Value {
+    if op == "date_default_timezone_get" { return .Binary(std.bytes.of_str("UTC")) }
+    if op == "date_default_timezone_set" {
+        if binary_text(args[0]) == "UTC" { return .Bool(true) }
+        out.unsupported = true
+        return .Null
+    }
+    if op == "gmdate" || op == "date" {
+        if args.len() == 2 && args[1] is .Int(stamp) {
+            if args[0] is .Binary(format) { return utc_format(format, stamp, op == "gmdate", mut out) }
+        }
+        out.unsupported = true
+        return .Null
+    }
+    // Omitted components default to the wall clock, which Kin does not read.
+    if op != "checkdate" && args.len() != 6 { out.unsupported = true; return .Null }
+    let n: Vec<i64> = []
+    for v in args {
+        let .Int(i) = v else { out.unsupported = true; return .Null }
+        n.push(i)
+    }
+    if op == "checkdate" {
+        return .Bool(n[2] >= 1 && n[2] <= 32767 && n[0] >= 1 && n[0] <= 12 && n[1] >= 1 && n[1] <= month_days(n[2], n[0]))
+    }
+    for i in n { if i < -1000000000000 || i > 1000000000000 { out.unsupported = true; return .Null } }
+    let y = n[5]
+    if y >= 0 && y <= 100 { y += if y < 70 { 2000 } else { 1900 } }
+    let carry = floor_div(n[3]-1, 12)
+    y += carry
+    let month = n[3]-carry*12
+    let days = january(y)+n[4]-1
+    for i in 1..month.to_u64() { days += month_days(y, i.to_i64()) }
+    let clock = n[0]*3600+n[1]*60+n[2]
+    days += floor_div(clock, 86400)
+    let seconds = (clock%86400+86400)%86400
+    // PHP wraps timestamps across the signed 64-bit boundary. Multiply in
+    // two limbs so neither an intermediate nor the final sum can overflow.
+    let low = (days & 4294967295)*86400+seconds
+    let high = floor_div(days, 4294967296)*86400+low/4294967296
+    .Int(signed_low_word(high)*4294967296+(low & 4294967295))
+}
+
+priv fn signed_low_word(n: i64) -> i64 {
+    let word = n & 4294967295
+    if word >= 2147483648 { word-4294967296 } else { word }
+}
+
+priv fn date_digits(value: i64, width: u64) -> str {
+    let digits = "$value"
+    if digits.len() >= width { return digits.clone() }
+    let zeros = std.text.repeat("0", width-digits.len())
+    if value < 0 { "-$zeros${digits[1..]}" } else { "$zeros$digits" }
+}
+
+priv fn utc_format(format: Vec<u8>, stamp: i64, gmt: bool, mut out: Output) -> Value {
+    let days = floor_div(stamp, 86400)
+    let time = (stamp%86400+86400)%86400
+    let hour = time/3600
+    let minute = time/60%60
+    let second = time%60
+    let small = (hour+11)%12+1
+    let weekday = ((days+3)%7+7)%7+1
+    // One Gregorian cycle spans 146097 days, including 97 leap days.
+    let y = floor_div(days, 146097)*400+1970
+    let end = y+400
+    while y+1 < end {
+        let mid = y+(end-y)/2
+        if january(mid) <= days { y = mid } else { end = mid }
+    }
+    let ordinal = days-january(y)
+    let d = ordinal+1
+    let m: i64 = 1
+    while d > month_days(y, m) { d -= month_days(y, m); m += 1 }
+    let months: Vec<str> = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    let names: Vec<str> = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    let month = months[m.to_u64()-1]
+    let name = names[weekday.to_u64()-1]
+    let thursday = days+4-weekday
+    let iso = if thursday < january(y) { y-1 } else if thursday >= january(y+1) { y+1 } else { y }
+    let week = (thursday-january(iso))/7+1
+    let year = if y < 0 { "-${date_digits(-y, 4)}" } else { date_digits(y, 4) }
+    let clock = "${date_digits(hour, 2)}:${date_digits(minute, 2)}:${date_digits(second, 2)}"
+    let text = std.bytes.Bytes.new()
+    let escape = false
+    for c in format {
+        if text.len() > 1048576 { out.unsupported = true; return .Null }
+        if escape { text.push_byte(c); escape = false; continue }
+        if c == '\\' { escape = true; continue }
+        let part = match c {
+            'd' => date_digits(d, 2), 'j' => "$d",
+            'D' => { text.push_str(name[..3]); continue }, 'l' => { text.push_str(name); continue },
+            'N' => "$weekday", 'w' => "${weekday%7}", 'z' => "$ordinal",
+            'S' => match d { 1 | 21 | 31 => "st", 2 | 22 => "nd", 3 | 23 => "rd", _ => "th" },
+            'W' => date_digits(week, 2), 'o' => "$iso",
+            'F' => { text.push_str(month); continue }, 'M' => { text.push_str(month[..3]); continue },
+            'm' => date_digits(m, 2), 'n' => "$m", 't' => "${month_days(y, m)}",
+            // Only L narrows the year to a C int before checking leap years.
+            'L' => if leap_year(signed_low_word(y)) { "1" } else { "0" },
+            'y' => date_digits(y%100, 2),
+            'Y' | 'X' | 'x' => {
+                if y >= 0 && (c == 'X' || (c == 'x' && y >= 10000)) { text.push_byte('+') }
+                text.push_str(year)
+                continue
+            },
+            'a' => if hour < 12 { "am" } else { "pm" }, 'A' => if hour < 12 { "AM" } else { "PM" },
+            'B' => date_digits((time+3600)%86400*1000/86400, 3),
+            'g' => "$small", 'G' => "$hour", 'h' => date_digits(small, 2), 'H' => date_digits(hour, 2),
+            'i' => date_digits(minute, 2), 's' => date_digits(second, 2), 'u' => "000000", 'v' => "000",
+            'e' => "UTC", 'I' | 'Z' => "0", 'O' => "+0000", 'P' => "+00:00", 'p' => "Z", 'T' => if gmt { "GMT" } else { "UTC" },
+            'c' => "${date_digits(y, 4)}-${date_digits(m, 2)}-${date_digits(d, 2)}T$clock+00:00",
+            'r' => "${name[..3]}, ${date_digits(d, 2)} ${month[..3]} ${date_digits(y, 4)} $clock +0000",
+            'U' => "$stamp", _ => { text.push_byte(c); continue },
+        }
+        text.push_str(part)
+    }
+    if escape { text.push_byte(0) }
+    .Binary(text.into_vec())
+}

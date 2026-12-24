@@ -701,6 +701,22 @@ if __name__ == '__main__':
     total = sum(1 for _ in root.rglob('*.phpt'))
     print(f'{len(set(ZEND_CASES))} selected Zend tests passed out of {total} files in Zend/tests')
     output = root.parents[1] / 'tests/output'
+    date_tests = root.parents[1] / 'ext/date/tests'
+    for case in ['gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits']:
+        compare_source('date '+case, *fixture_parts(date_tests / (case+'.phpt')))
+    compare_source('Gregorian validation and two-digit year normalization', b'''<?php
+foreach ([0, 69, 70, 100, 101, 1900, 2000, 32767, 32768] as $y) {
+    var_dump(checkdate(year: $y, month: 2, day: 29), checkdate(1, 1, $y));
+    var_dump(date('Y-m-d H:i:s', mktime(24, -1, 60, 3, 0, $y)));
+}
+''')
+    compare_source('UTC formats, ISO week boundaries and narrowed leap years', b'''<?php
+var_dump(date_default_timezone_get(), date('e T', 0), gmdate('e T', 0));
+foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,4294967396),
+          gmmktime(0,0,0,2,1,292277026597)] as $t) {
+    var_dump(gmdate('d D j l N S w z W F m M n t L o X x Y y a A B g G h H i s u v e I O P p T Z c r U', $t));
+}
+''')
     json_tests = root.parents[1] / 'ext/json/tests'
     for case in ['002', '005', '006', 'bug40503', 'bug41034', 'bug43941', 'bug46215', 'bug46944', 'bug53946',
                  'bug55543', 'bug64695', 'bug68567', 'bug81532', 'inf_nan_error', 'json_last_error_error',

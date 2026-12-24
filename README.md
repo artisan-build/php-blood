@@ -328,7 +328,9 @@ A `final static` property can still change. A subclass can write the inherited v
 
 [`ReflectionExtension`](reflection_extension.blood) describes the pinned PHP CLI's module names, versions, dependencies and registered classes. `Error` belongs to Core, but `AssertionError` belongs to standard. A listed class need not be executable in Kin. Module function lists, INI entries and `info()` remain unsupported. Kin recognizes JSON constants independently of the JSON codec.
 
-Kin recognizes the date extension's classes, interfaces and exception hierarchy. It rejects lazy creation for `DateTime` and its subclasses, even through multiple generations of user classes. `stdClass` is exempt from the internal class restriction. Date and time construction, parsing and arithmetic remain unsupported.
+Kin recognizes the date extension's classes, interfaces and exception hierarchy. It rejects lazy creation for `DateTime` and its subclasses, even through multiple generations of user classes. `stdClass` is exempt from the internal class restriction. Date object construction and parsing remain unsupported.
+
+The [UTC calendar](calendar.blood) supports `checkdate`, `date` and `gmdate` with explicit timestamps, and `mktime` and `gmmktime` with all six components supplied (each bounded to ±10¹²). Kin accepts only UTC as the default timezone and never reads the clock. Three upstream programs check timestamp construction and formatting. PHP can report a 29-day February in a non-leap year: `L` narrows the year to 32 bits, but `t` uses the full year.
 
 Three [date extension tests](https://github.com/php/php-src/tree/php-8.5.7/ext/date/tests) check the format constants on `DateTimeInterface`, `DateTime` and `DateTimeImmutable`. The RFC7231 format always prints the letters GMT, regardless of the timezone. PHP 8.5 deprecates it. Reading `DateTime::RFC7231` warns about `DateTimeInterface`, where PHP declared the constant. Reflection can inspect the value and its `Deprecated` attribute without producing the warning.
 
