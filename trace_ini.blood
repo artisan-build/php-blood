@@ -61,6 +61,7 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
     let reporting = name == "error_reporting"
     let fatal = name == "fatal_error_backtraces"
     let setting = match name {
+        "fiber.stack_size" => h.fiber_stack_setting,
         "arg_separator.output" => h.output_separator,
         "error_reporting" => out.reporting_setting,
         "zend.assertions" => h.assertion_setting,
@@ -80,6 +81,13 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
     if name == "arg_separator.output" {
         if bytes.is_empty() { return .Bool(false) }
         h.output_separator.current = move bytes
+    } else if name == "fiber.stack_size" {
+        // Kin saves VM frames, so this setting never sizes a native stack.
+        if write && ini_quantity(bytes, name, mut out) < 0 {
+            diagnose(mut out, "Warning: fiber.stack_size must be a positive number")
+            return .Bool(false)
+        }
+        h.fiber_stack_setting.current = move bytes
     } else if fatal {
         h.fatal_setting.current = move bytes
     } else if name == "ignore_repeated_errors" {
