@@ -139,10 +139,28 @@ priv fn stringify(mut p: Parser, line: u64, move path: str) -> str {
     dst
 }
 
+// A chained property assignment evaluates the RHS expression before calling
+// getters, but reads a bare RHS variable only after resolving the receiver.
+priv fn assignment_receiver(mut p: Parser, line: u64, move path: str) -> str {
+    if !path.contains("/.") || path.contains("/+") { return path }
+    let parts = path.split("/")
+    let field = parts[parts.len()-1]
+    if parts.len() < 3 || !parts[1].starts_with(".") || !field.starts_with(".") { return path }
+    let begin = p.code.len()
+    let receiver = fetch_fields(mut p, line, path[..path.len()-field.len()-1].clone(), false)
+    for i in begin..p.code.len() {
+        if p.code[i].words[0] == "fetch" && (i+1 == p.code.len() || p.code[i+1].words[0] == "fetch") {
+            p.code[i].words.push("receiver")
+        }
+    }
+    "$receiver/$field"
+}
+
 priv fn assign_path(mut p: Parser, line: u64, move path: str) -> str fails { std.Malformed } {
     if path == "this" { emit(mut p, line, ["declaration_error", "Cannot re-assign $$this"]) }
     if accept(mut p, "&") { return reference_assignment(mut p, line, move path, true)? }
     let rhs = assignment_expr(mut p)?
+    path = assignment_receiver(mut p, line, move path)
     let result = temporary(mut p)
     emit(mut p, line, ["copy", result.clone(), move rhs])
     emit(mut p, line, ["copy", move path, result.clone(), "expression"])
@@ -266,9 +284,10 @@ priv fn test_path(mut p: Parser, line: u64, dst: str, empty: bool, move path: st
     if path.contains("/+") { emit(mut p, line, ["declaration_error", "Cannot use [] for reading"]); return }
     if path.contains("/.") {
         let parts = path.split("/")
-        if parts.len() == 3 && parts[1].starts_with(".") && !parts[2].starts_with(".") {
-            let receiver = quiet_read(mut p, line, "${parts[0]}/${parts[1]}")
-            path = "$receiver/${parts[2]}"
+        if parts.len() > 2 {
+            let last = parts[parts.len()-1]
+            let receiver = quiet_read(mut p, line, path[..path.len()-last.len()-1].clone())
+            path = "$receiver/$last"
         }
     }
     let receiver = capture_probe(mut p, line, mut path, empty)

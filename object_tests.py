@@ -7,6 +7,17 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('only intermediate isset steps can use a lone magic getter', b'''<?php
+        class A {function __get($n){echo $n;return $this;}}
+        $x=new A;
+        var_dump(isset($x->a->b),empty($x->a->b),($x->a->b??null)===$x);''')
+    diagnostics('nested getters run after calls but before reading a bare assignment value', b'''<?php
+        class A {
+            function __get($name){ global $v; $v=99; echo 'get'; return $this; }
+            function __set($name,$value){ var_dump($name,$value); }
+        }
+        function f(){echo 'call'; return 6;}
+        $x=new A; $v=3; var_dump($x->a->b=$v); $x->a->b=f();''')
     diagnostics('quiet reads keep the original receiver and key through offsetExists', b'''<?php
         class A implements ArrayAccess {
             function offsetExists($n):bool { global $obj,$key; $obj=null; $key='new'; return $n==='old'; }

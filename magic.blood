@@ -335,6 +335,10 @@ priv fn static_collision(h: Heap, code: Vec<Instruction>, owner: str, name: str,
     diagnose(mut out, "Notice: Accessing static property $owner::$field as non static")
 }
 
+priv fn receiver_fetch(w: Vec<str>) -> bool {
+    w[0] == "fetch" && w.len() > 4 && w[4] == "receiver"
+}
+
 priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let op = w[0]
@@ -372,6 +376,9 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let obj = read_value(h, parts[0], mut out)
     let .Object(wrapper) = obj else {
         if op == "isset" { write_slot(mut h, w[2], .Bool(false), mut out) }
+        else if receiver_fetch(w) {
+            out.fatal = "Error: Attempt to modify property \"$name\" on ${given_type(h, obj)}"
+        }
         else if op == "fetch" {
             diagnose(mut out, "Warning: Attempt to read property \"$name\" on ${given_type(h, obj)}")
             write_slot(mut h, w[2], .Null, mut out)
@@ -443,11 +450,27 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
             }
             return hook_frame(mut h, code, pc, target, obj, owner, .Property { guard: move key, check: move check, indirect: .None }, move args, mut out)
         }
+        // A coalescing read can call __get alone. The final isset or empty
+        // test needs a successful __isset before it can consult a getter.
+        if op == "isset" && w.len() == 4 && target == code.len() && implementation(code, owner, "__get") < code.len() {
+            out.fatal = ""
+            write_slot(mut h, w[2], .Bool(true), mut out)
+            return pc+1
+        }
     }
     // Magic methods and virtual hooks can answer without touching storage.
     if !inaccessible && needs_initializer(h, id, index) { return start_lazy(mut h, code, pc, id, mut out) }
     let writeback = op == "copy" && w.len() > 3 && (w[3] == "++" || w[3] == "--" || w[3] == "compound")
     let quiet = op == "isset" || (op == "fetch" && w.len() > 4 && w[4] == "quiet")
+    if !quiet && !name.is_empty() && name.byte(0) == 0 {
+        out.fatal = "Error: Cannot access property starting with \"\\0\""
+        return pc+1
+    }
+    if op == "fetch" && quiet && (missing || inaccessible || undefined) {
+        out.fatal = ""
+        write_slot(mut h, w[2], .Null, mut out)
+        return pc+1
+    }
     if !quiet && !writeback && (missing || h.tables[id].fields[index].owner.is_empty()) {
         static_collision(h, code, owner, name, mut out)
         if !out.fatal.is_empty() { return pc+1 }
@@ -472,6 +495,11 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         out.fatal = ""
         let valid = !inaccessible && !missing && !undefined && h.cells[h.tables[id].entries[index].cell].value != Value.Null
         write_slot(mut h, w[2], .Bool(valid), mut out)
+    } else if receiver_fetch(w) {
+        let .Some(place) = property_write(mut h, id, name, .Nested, mut out) else { return pc+1 }
+        let cell = lookup(h, place)
+        let value = if undefined { Value.Null } else { h.cells[cell].value.clone() }
+        write_slot(mut h, w[2], move value, mut out)
     } else if op == "fetch" {
         // A read-modify-write creates a null slot even if the arithmetic throws.
         if missing && w.len() > 4 && w[4] == "update" {
