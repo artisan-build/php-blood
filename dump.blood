@@ -178,6 +178,103 @@ priv fn debug_key(key: Vec<u8>, quote: str, mut out: std.bytes.Bytes) {
     out.push_str(quote)
 }
 
+priv fn field_label(field: Field, quote: str, pad: str, mut out: std.bytes.Bytes) {
+    let f = displayed_field(field)
+    out.push_str("$pad[$quote${f.name}$quote")
+    if f.access == "private" { out.push_str(":$quote${display_class(f.owner)}$quote:private") }
+    if f.access == "protected" { out.push_str(":protected") }
+}
+
+// Kin keeps evaluation temporaries in suspended callers. PHP has already
+// transferred these arguments and receivers to the callee's frame.
+priv fn zval_owners(h: Heap, code: Vec<Instruction>, id: u64) -> u64 {
+    let owners = h.tables[id].owners
+    for i in 0..h.frames.len() {
+        let frame = h.frames[i]
+        if frame.caller >= code.len() { continue }
+        let w = code[frame.caller].words
+        if w[0] != "invoke" && w[0] != "call" && w[0] != "callable" { continue }
+        for j in first_temp()..frame.vars.len() {
+            let cell = frame.vars[j]
+            if cell != 0 && h.cells[cell].owners == 1 && h.cells[cell].value == Value.Object(id) { owners -= 1 }
+        }
+        let receiver = if i+1 < h.frames.len() { h.frames[i+1].vars[receiver_slot()] } else { h.vars[receiver_slot()] }
+        if h.cells[receiver].value != Value.Object(id) { continue }
+        // Calls on $this borrow the enclosing receiver. A bound closure
+        // already retains its receiver in the closure's own storage.
+        if h.cells[frame.vars[receiver_slot()]].value == Value.Object(id) { owners -= 1 }
+        else if w[0] == "callable" && w.len() > 3 && !w[3].is_empty() {
+            let slot = variable(w[3])
+            if slot >= frame.vars.len() { continue }
+            let src = frame.vars[slot]
+            if h.cells[src].value is .Object(obj) && h.tables[obj].closure is .Some(_) { owners -= 1 }
+            // A temporary callable pair releases its receiver before entry.
+            // A pair stored in a variable remains an independent owner.
+            if h.cells[src].value is .Array(pair) {
+                let copies: u64 = 0
+                for j in first_temp()..frame.vars.len() {
+                    if h.cells[frame.vars[j]].value == Value.Array(pair) { copies += 1 }
+                }
+                if copies == h.tables[pair].owners && detail(h, pair, 0) == Value.Object(id) { owners -= 1 }
+            }
+        }
+    }
+    owners
+}
+
+// Argument copies are already live. Temporary debug properties (a proxy's
+// instance or a weak reference's target) add one more owner while displayed.
+priv fn debug_zval(h: Heap, code: Vec<Instruction>, v: Value, indent: str, temporary: bool, mut seen: Vec<u64>, mut out: Output) {
+    let .Object(id) = v else {
+        if v is .Array(_) || v is .Binary(_) || v is .Stream(_) { out.unsupported = true; return }
+        dump(h, v, indent, mut seen, mut out.data)
+        return
+    }
+    if seen.contains(id) { out.data.push_str("*RECURSION*\n"); return }
+    let t = h.tables[id]
+    let name = display_class(t.lineage[0])
+    if implementation(code, t.lineage[0], "__debugInfo") < code.len() || t.closure is .Some(_) || calendar_object(t) || spl_backed(t) || t.generator != 0 { out.unsupported = true; return }
+    let hidden = name == "SensitiveParameterValue"
+    let instance = t.proxy && t.reflected_object != 0
+    if dormant(t) || instance { out.data.push_str(if t.proxy { "lazy proxy " } else { "lazy ghost " }) }
+    let count: u64 = if hidden { 0 } else if instance || t.weak_target is .Some(_) { 1 } else { visible_field_count(h, id) }
+    let owners = zval_owners(h, code, id)
+    if temporary { owners += 1 }
+    out.data.push_str("object($name)#${t.handle} ($count) refcount($owners){\n")
+    let pad = "$indent  "
+    seen.push(id)
+    if instance {
+        out.data.push_str("$pad[\"instance\"]=>\n$pad")
+        debug_zval(h, code, h.cells[t.reflected_object].value, pad, true, mut seen, mut out)
+    } else if t.weak_target is .Some(target) {
+        out.data.push_str("$pad[\"object\"]=>\n$pad")
+        debug_zval(h, code, weak_value(h, target), pad, true, mut seen, mut out)
+    } else if !hidden {
+        for i in 0..t.entries.len() {
+            let cell = t.entries[i].cell
+            if cell == 0 { continue }
+            let child = h.cells[cell].value
+            if i >= t.fields.len() { out.unsupported = true; break }
+            let field = t.fields[i]
+            if child == Value.Undefined && field.hint.is_empty() { continue }
+            field_label(field, "\"", pad, mut out.data)
+            out.data.push_str("]=>\n$pad")
+            if child == Value.Undefined { out.data.push_str("uninitialized(${field.hint})\n") }
+            else if i == 0 && inherits(t, "UnitEnum") && child is .Binary(bytes) {
+                out.data.push_str("string(${bytes.len()}) \"")
+                out.data.push_bytes(bytes)
+                out.data.push_str("\" interned\n")
+            } else if h.cells[cell].reference {
+                out.data.push_str("reference refcount(${h.cells[cell].owners}) {\n$pad  ")
+                debug_zval(h, code, child, "$pad  ", false, mut seen, mut out)
+                out.data.push_str("$pad}\n")
+            } else { debug_zval(h, code, child, pad, false, mut seen, mut out) }
+        }
+    }
+    let _ = seen.pop() ?? std.u64.MAX
+    out.data.push_str("$indent}\n")
+}
+
 priv fn display_object(h: Heap, id: u64, properties: u64, indent: str, mut seen: Vec<u64>, mut out: std.bytes.Bytes, verbose: bool) {
     let obj = h.tables[id]
     let view = if obj.debug_view == 0 { properties } else { obj.debug_view }
@@ -238,11 +335,8 @@ priv fn display_object(h: Heap, id: u64, properties: u64, indent: str, mut seen:
         let undefined = v == Value.Undefined
         let quote = if verbose { "\"" } else { "" }
         if id == view {
-            let f = displayed_field(t.fields[i])
-            if undefined && (!verbose || f.hint.is_empty()) { continue }
-            out.push_str("$pad[$quote${f.name}$quote")
-            if f.access == "private" { out.push_str(":$quote${display_class(f.owner)}$quote:private") }
-            if f.access == "protected" { out.push_str(":protected") }
+            if undefined && (!verbose || t.fields[i].hint.is_empty()) { continue }
+            field_label(t.fields[i], quote, pad, mut out)
         } else {
             out.push_str("$pad[")
             if t.entries[i].key is .Int(n) { out.push_i64(n) }
