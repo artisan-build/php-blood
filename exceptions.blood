@@ -503,7 +503,13 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 need
             h.regions[i].exit = .Raising
             return end+1
         }
-        if h.frames.is_empty() { break }
+        if h.frames.is_empty() {
+            // Drop temporary foreach cursors before dispatching the exception.
+            // Named variables still belong to the script until shutdown.
+            release_temporaries(mut h, first_temp())
+            if !h.pending.is_empty() { continue }
+            break
+        }
         let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
         if frame.resume is .Header { finish_headers(mut h, mut out) }
         if frame.resume is .Lazy { root, backup, after: _ } { rollback_lazy(mut h, root, backup) }

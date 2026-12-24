@@ -994,6 +994,17 @@ test "cloned property sources detach independently" {
     }
 }
 
+test "suspended getters retain backing storage until their last reader leaves" {
+    let code = compile_php("<?php class A{public $$x=3 {get{yield 2;yield $$this->x;}}}$$a=new A;if(isset($$a->x)){$$g=$$a->x;$$first=$$g->current();unset($$a);$$g->next();echo $$first+$$g->current();unset($$g);}")?
+    provide { Allocator, LibMath, Entropy, WallClock } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "hook frames release receivers after setter type failures" {
     let code = compile_php("<?php class A{public int $$x {set=> $$value+1;get=> $$this->x+1;}}$$a=new A;try{$$a->x=[];}catch(TypeError $$e){$$a->x=3;}echo $$a->x;")?
     provide { Allocator, LibMath, Entropy, WallClock } {

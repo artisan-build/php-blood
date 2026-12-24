@@ -11,6 +11,8 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+fibers/fiber-status generators/nested_calls_with_die
+property_hooks/isset property_hooks/gh16725
 asymmetric_visibility/ast_printing enum/ast-dumper
 throw/001 throw/002 throw/exit_in_finally throw/leaks
 error_reporting/bug81652 foreach/foreach_017 foreach/bug34065
@@ -544,6 +546,8 @@ variadic/legal_variadic_override magic_methods/magic_methods_021 inheritance/bug
 lazy_objects/clone_creates_object_with_independent_state_001 lazy_objects/clone_creates_object_with_independent_state_002
 lazy_objects/clone_creates_object_with_independent_state_003 lazy_objects/clone_preverves_object_class
 lazy_objects/dtor_not_called_if_not_init lazy_objects/get_initializer
+lazy_objects/gh18038-001 lazy_objects/gh18038-002 lazy_objects/gh18038-005 lazy_objects/gh18038-007
+lazy_objects/gh18038-008 lazy_objects/gh18038-009 lazy_objects/gh18038-012
 lazy_objects/get_properties lazy_objects/init_exception_reverts_initializer_changes_overridden_prop
 lazy_objects/init_trigger_compare lazy_objects/init_trigger_foreach lazy_objects/init_trigger_get_object_vars
 lazy_objects/init_trigger_foreach_hooks
@@ -680,6 +684,8 @@ property_hooks/parent_get_undefined_property property_hooks/parent_set property_
 property_hooks/parent_set_plain_zpp property_hooks/parent_superfluous_args property_hooks/parent_wrong_property_info
 property_hooks/override_attribute_backed property_hooks/override_attribute_plain property_hooks/override_attribute_virtual
 property_hooks/bug001 property_hooks/bug002 property_hooks/direct_hook_call property_hooks/gh15240 property_hooks/hooked_with_magic_method
+property_hooks/generator_hook property_hooks/generator_hook_002 property_hooks/explicit_iter property_hooks/gh18000 property_hooks/gh20270
+property_hooks/find_property_usage
 property_hooks/property_promotion property_hooks/trait_scope property_hooks/traits magic_methods/bug80037
 property_hooks/abstract_hook property_hooks/abstract_prop_hooks property_hooks/abstract_prop_plain property_hooks/bug006
 property_hooks/get_by_ref_implemented_by_plain property_hooks/gh19548 property_hooks/gh19548_002

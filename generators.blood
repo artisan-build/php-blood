@@ -37,9 +37,18 @@ priv fn generator_type(hint: str) -> bool {
     false
 }
 
+priv fn mark_generator(mut p: Parser, start: u64, line: u64) {
+    let hint = p.code[start].words[3].clone()
+    if !hint.is_empty() && !generator_type(hint) {
+        emit(mut p, line, ["declaration_error", "Generator return type must be a supertype of Generator, $hint given"])
+    }
+    emit(mut p, line, ["generator"])
+}
+
 // Suspended locals belong to the generator. While running they belong to
 // the VM instead, and the resume frame keeps the generator itself alive.
 priv struct Generator {
+    accessor: Option<u64>,
     suppression: Vec<i64>, suppression_base: u64,
     extra: Vec<u64>, factory: u64, closing: bool, prior: u64, child: u64,
     vars: Vec<u64>, regions: Vec<Region>, target: u64, pc: u64, argc: u64,
@@ -85,7 +94,8 @@ priv fn make_generator(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> 
     // The generator owns its closure even after the execution frame closes.
     let factory = h.vars[closure_slot()]
     if factory != 0 { h.cells[factory].owners += 1 }
-    let gen = Generator { suppression: [], suppression_base: 0, extra: move extra, factory, closing: false, prior: 0, child: 0, vars: std.mem.take(mut h.vars), regions: [], target: frame.target, pc: frame.target+1,
+    let accessor = active_accessor(h, frame)
+    let gen = Generator { accessor, suppression: [], suppression_base: 0, extra: move extra, factory, closing: false, prior: 0, child: 0, vars: std.mem.take(mut h.vars), regions: [], target: frame.target, pc: frame.target+1,
         argc: frame.argc, scope: move frame.scope, called: move frame.called, key, value, largest: -1,
         yields: 0, rewindable: false, pending_relay: false, recovering: false, running: false, closed: false, result: 0 }
     h.generators.push(move gen)
@@ -97,6 +107,10 @@ priv fn make_generator(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> 
         let next = resume_iteration(mut h, code, caller, method, c, mut out)
         release(mut h, c)
         return next
+    }
+    if code[caller].words[0] == "isset" {
+        let root = create(mut h, .Object(id))
+        return getter_probe(mut h, code[caller], caller, root, mut out)
     }
     write_slot(mut h, code[caller].words[2], .Object(id), mut out)
     caller+1
