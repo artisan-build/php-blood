@@ -42,6 +42,7 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
         let target = implementation(code, owner, method)
         if (spl_backed(h.tables[id]) && target == code.len()) || owner == "WeakMap" || owner == "SplObjectStorage" {
             if owner == "WeakMap" && parts[1] == "+" { out.fatal = "Error: Cannot append to WeakMap"; return pc }
+            if owner == "SplFixedArray" && parts[1] == "+" { out.fatal = "Error: [] operator not supported for SplFixedArray"; return pc }
             let op = if argument { "ref" } else if w[0] == "list_item" { "dimension" } else { w[0].clone() }
             let key = if parts[1] == "+" { Value.Null } else { raw_key(h, parts[1], mut out) }
             let value = if op == "copy" { read_value(h, w[2], mut out) } else { Value.Null }
@@ -49,8 +50,8 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
             if !out.fatal.is_empty() || out.unsupported { return pc }
             if op == "ref" {
                 let dst = code[if argument { pc+1 } else { pc }].words[1]
-                if owner == "SplObjectStorage" {
-                    diagnose(mut out, "Notice: Indirect modification of overloaded element of SplObjectStorage has no effect")
+                if owner == "SplObjectStorage" || owner == "SplFixedArray" {
+                    diagnose(mut out, "Notice: Indirect modification of overloaded element of $owner has no effect")
                     let copy = h.cells[cell].value.clone()
                     write_slot(mut h, dst, move copy, mut out)
                     return if argument { pc+2 } else { pc+1 }

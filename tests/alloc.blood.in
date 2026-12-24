@@ -1126,6 +1126,17 @@ test "ArrayAccess references outlive the object that provided them" {
     }
 }
 
+test "fixed array clones keep their own cells across shrink and regrowth" {
+    let code = compile_php("<?php $$a=SplFixedArray::fromArray([2=>new stdClass]); $$b=clone $$a; $$a->setSize(0); $$a->setSize(2); unset($$b[2]); echo count($$a)+count($$b);")?
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "an iterator owns its backing object across array exchange" {
     let code = compile_php("<?php $$a=new ArrayObject([1]); $$i=$$a->getIterator(); $$b=clone $$a; $$a->exchangeArray([4]); unset($$a); $$r=&$$i[0]; ++$$r; echo $$i->current();")?
     provide { Allocator, LibMath, Entropy } {
