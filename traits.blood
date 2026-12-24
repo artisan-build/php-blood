@@ -109,9 +109,16 @@ priv fn class_members(code: Vec<Instruction>, start: u64, end: u64) -> Vec<u64> 
 
 // Keep the flag outside the positional argument header and the executable body.
 priv fn mark_final(mut p: Parser, method: u64, line: u64, warn: bool) {
-    let name = p.code[method].words[1].clone()
     emit(mut p, line, ["final_method"])
-    if warn && p.code[method].words[2] == "private" && !std.text.eq_ignore_ascii_case(name.split("::")[1], "__construct") {
+    if warn {
+        let access = p.code[method].words[2].clone()
+        let name = p.code[method].words[1].split("::")[1].clone()
+        check_private_final(mut p, line, access, name)
+    }
+}
+
+priv fn check_private_final(mut p: Parser, line: u64, access: str, name: str) {
+    if access == "private" && !std.text.eq_ignore_ascii_case(name, "__construct") {
         emit(mut p, line, ["compile_warning", "Warning: Private methods cannot be final as they are never overridden by other classes"])
     }
 }
