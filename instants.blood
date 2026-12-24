@@ -211,6 +211,9 @@ priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) ->
     match std.text.ascii_lower_str(name) {
         "format" => ["method", "format", "public", "string", "$$format", "", "string"],
         "settimestamp" => ["method", "setTimestamp", "public", "static", "$$timestamp", "", "int"],
+        "setdate" => ["method", "setDate", "public", "static", "$$year", "", "int", "$$month", "", "int", "$$day", "", "int"],
+        "setisodate" => ["method", "setISODate", "public", "static", "$$year", "", "int", "$$week", "", "int", "$$dayOfWeek", "", "int"],
+        "settime" => ["method", "setTime", "public", "static", "$$hour", "", "int", "$$minute", "", "int", "$$second", "", "int", "$$microsecond", "", "int"],
         "settimezone" => ["method", "setTimezone", "public", "static", "$$timezone", "", "DateTimeZone"],
         "setmicrosecond" => ["method", "setMicrosecond", "public", "static", "$$microsecond", "", "int"],
         "gettimestamp" => ["method", "getTimestamp", "public", "int"],
@@ -235,7 +238,11 @@ priv fn update_instant(mut h: Heap, id: u64, owner: str, method: str, value: Val
             return .Null
         } else { Instant { seconds: time.seconds, micros: n, zone: time.zone } }
     }
-    let target = if owner == "DateTime" { id } else {
+    store_instant(mut h, id, updated)
+}
+
+priv fn store_instant(mut h: Heap, id: u64, updated: Instant) -> Value {
+    let target = if inherits(h.tables[id], "DateTime") { id } else {
         let .Object(copy) = clone_object(mut h, id) else { assert false; return .Null }
         copy
     }
@@ -265,7 +272,7 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
             }
         } else { args.push(read_value(h, w[i], mut out)) }
     }
-    let setter = method == "setMicrosecond" || method == "setTimestamp" || method == "setTimezone"
+    let setter = method.starts_with("set")
     if setter && owner == "DateTimeImmutable" && pc+1 < code.len() && code[pc+1].words[0] == "discard" {
         warn_discard("method", "$owner::$method", "as $owner::$method() does not modify the object itself", out.line, mut out)
     }
@@ -291,10 +298,9 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
         write_slot(mut h, w[2], .Null, mut out)
         return true
     }
-    let result = if method == "getTransitions" {
+    let result = if header.len() > 7 {
         let .Object(id) = h.cells[receiver].value else { assert false; return true }
-        let .Some(zone) = h.tables[id].timezone else { out.unsupported = true; return true }
-        transition_call(mut h, zone, args, mut out)
+        calendar_method(mut h, id, header, args, mut out)
     } else if header.len() > 4 {
         let hint = header[6]
         let label = header[4][1..]

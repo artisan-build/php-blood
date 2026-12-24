@@ -26,26 +26,3 @@ priv fn zone_transitions(mut h: Heap, zone: DateZone, start: i64, mut out: Outpu
     append_dense(mut h, list, c)
     .Array(list)
 }
-
-priv fn transition_call(mut h: Heap, zone: DateZone, args: Vec<Value>, mut out: Output) -> Value {
-    if args.len() > 2 {
-        out.fatal = "ArgumentCountError: DateTimeZone::getTransitions() expects at most 2 arguments, ${args.len()} given"
-        return .Null
-    }
-    let start = std.i64.MIN
-    for i in 0..args.len() {
-        if args[i] == Value.Undefined { continue }
-        let label = if i == 0 { "#1 ($$timestampBegin)" } else { "#2 ($$timestampEnd)" }
-        if args[i] == Value.Null && !h.strict {
-            diagnose(mut out, "Deprecated: DateTimeZone::getTransitions(): Passing null to parameter $label of type int is deprecated")
-            if i == 0 { start = 0 }
-            continue
-        }
-        let .Int(n) = declared_value(mut h, args[i], "int", h.strict, mut out) else {
-            out.fatal = "TypeError: DateTimeZone::getTransitions(): Argument $label must be of type int, ${given_type(h, args[i])} given"
-            return .Null
-        }
-        if i == 0 { start = n }
-    }
-    zone_transitions(mut h, zone, start, mut out)
-}
