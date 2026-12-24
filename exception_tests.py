@@ -7,6 +7,13 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    compare_source('handlers report native calls and restore eval origins', b'''<?php
+        set_error_handler(function($level,$message,$file,$line){
+            var_dump($file,$line,debug_backtrace(),debug_backtrace(2,1));
+            return false;
+        });
+        eval('trigger_error("note", E_USER_WARNING);');
+        var_dump(error_get_last());ini_parse_quantity("2MB");''')
     compare_source('empty eval differs from whitespace and leaves no included file', b'''<?php
         var_dump(eval(''),eval(' '),eval('return 42;'),get_included_files());
         eval('function f(){return debug_backtrace();} var_dump(f());');''')

@@ -23,6 +23,7 @@ def pinned_cli():
 # decide eligibility, including when it follows a recognized condition.
 PLATFORM_GUARD = re.compile(
     rb'<\?php\s+if\s*\(\s*(?:PHP_INT_SIZE\s*(?:!==?\s*8|===?\s*4|<\s*8)'
+    rb'|(?P<preload>getenv\((?P<envquote>[\x22\x27])SKIP_PRELOAD(?P=envquote)\))'
     rb'|(?P<windows>substr\(PHP_OS,\s*0,\s*3\)\s*===?\s*(?P<osquote>[\x22\x27])WIN(?P=osquote)))\s*\)\s*'
     rb'(?P<brace>\{\s*)?die\s*\(\s*(?P<quote>[\x22\x27])(?i:skip)[a-zA-Z0-9 :=.-]*(?P=quote)\s*\)\s*;\s*'
     rb'(?(brace)\}\s*)\?>'
@@ -85,6 +86,9 @@ def parse_fixture(data):
             guard = data[header.end():sections[index+1].start()].strip()
             match = PLATFORM_GUARD.fullmatch(guard)
             if not match or not pinned_cli() or (match['windows'] and not windows_guard_is_false()):
+                return None
+            # Both processes receive ENV instead of the host environment.
+            if match['preload'] and ENV.get('SKIP_PRELOAD') not in (None, '', '0'):
                 return None
         if kind == b'INI':
             settings = data[header.end():sections[index+1].start()]

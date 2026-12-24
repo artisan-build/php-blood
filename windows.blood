@@ -634,7 +634,12 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if stream_builtin(op) { return read_stream(mut h, op, args, mut out) }
     if op == "define" { return register_constant(mut h, binary_text(args[0]), args[1], false, [], mut out) }
     if op == "constant" || op == "defined" { return .Null }
-    if op == "ini_parse_quantity" && args[0] is .Binary(bytes) { return .Int(ini_quantity(bytes, "", mut out)) }
+    if op == "ini_parse_quantity" && args[0] is .Binary(bytes) {
+        let first = out.notices.len()
+        let result = ini_quantity(bytes, "", mut out)
+        notice_origin(mut out, first, op, args)
+        return .Int(result)
+    }
     if op == "unserialize" { return unserialize_value(mut h, code, args, mut hooks, mut out) }
     if op == "fdiv" { return .Double((as_float(args[0])/as_float(args[1])).to_bits()) }
     if op == "var_export" || op == "print_r" { return .Bool(args.len() == 2 && args[1] == Value.Bool(true)) }

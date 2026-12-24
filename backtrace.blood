@@ -92,7 +92,10 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let attribute = attribute_invoker(h, reflector)
         let at = if attribute { code[caller].line } else { h.frames[index].line }
         let dumping = h.frames[index].resume is .Header && caller > 0 && code[caller-1].words[0] == "dump" && code[caller-1].target > 0
-        let line = if dumping || consuming { 0 } else if attribute { h.frames[index].line } else if h.frames[index].resume is .Warning(notice) { notice.line }
+        // A handler receives the offending method's line, but its caller
+        // is the statement linking the class, which can be several lines earlier.
+        let native_notice = h.frames[index].resume is .Warning(origin) && !origin.builtin.is_empty()
+        let line = if dumping || consuming || native_notice { 0 } else if attribute || h.frames[index].resume is .Warning(_) { h.frames[index].line }
             else if h.frames[index].resume is .Autoload(load) && load.inputs.is_empty() { at }
             else if h.frames[index].resume is .Destructor(prior) && prior != 0 { at }
             else if closing { at }
@@ -116,6 +119,16 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             debug_item(mut h, row, "args", .Array(args))
         }
         if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
+        if h.frames[index].resume is .Warning(origin) && !origin.builtin.is_empty() {
+            let call = origin.clone()
+            let wrapper = trace_row(mut h, dst, at, call.builtin, "", 0, options)
+            if at != 0 { set_detail(mut h, wrapper, 0, .Binary(std.bytes.of_str(call.file))) }
+            if (options & 2) == 0 {
+                let args = trace_inputs(mut h, call.inputs)
+                debug_item(mut h, wrapper, "args", .Array(args))
+            }
+            continue
+        }
         if cloning {
             let wrapper = trace_row(mut h, dst, if mapping { 0 } else { at }, "clone", "", 0, options)
             if (options & 2) == 0 {
