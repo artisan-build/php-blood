@@ -411,8 +411,22 @@ priv fn reference_path(mut p: Parser, line: u64) -> str fails { std.Malformed } 
     } else { path_of(mut p)? }
 }
 
+priv fn builtin_temporary(ins: Instruction) -> bool {
+    let w = ins.words
+    match w[0] {
+        "strlen" | "gettype" => ins.target == 0,
+        "get_class" | "called_class" | "array_key_exists" => true,
+        "scope_class" => w[2] == "get_class",
+        "count" | "sizeof" => w.len() == 3,
+        "type_test" => ins.target == 0 && w[3] != "is_numeric" && w[3] != "is_iterable" && w[3] != "is_countable",
+        _ => false,
+    }
+}
+
 priv fn reference_assignment(mut p: Parser, line: u64, move dst: str, expression: bool, move returned: str) -> str fails { std.Malformed } {
     let start = p.code.len()
+    let call_line = row(p)
+    let builtin = false
     let src = if bare_globals(p) {
         p.cursor += 1
         emit(mut p, line, ["declaration_error", "Cannot acquire reference to $$GLOBALS"])
@@ -428,7 +442,15 @@ priv fn reference_assignment(mut p: Parser, line: u64, move dst: str, expression
         let last = p.code.len()-1
         if p.code[last].words[0] == "callable" { p.code[last].words[0] = "callable_ref" }
         else if p.code[last].words[0] == "call" { p.code[last].words[0] = "call_ref" }
-        else if p.code[last].words[0] != "invoke" && p.code[last].words[0] != "dimension" { fail std.Malformed { at: line } }
+        else if builtin_temporary(p.code[last]) {
+            emit(mut p, call_line, ["write_error", "Cannot use result of built-in function in write context"])
+        } else if p.code[last].words[0] != "invoke" && p.code[last].words[0] != "dimension" {
+            builtin = match p.code[last].words[0] {
+                "strlen" | "gettype" | "type_test" | "scope_class" | "count" | "sizeof" | "strtolower" | "strtoupper" |
+                "chr" | "ord" | "bin2hex" | "get_parent_class" | "named_get_class" | "named_lookup" => true,
+                _ => fail std.Malformed { at: line },
+            }
+        }
         move value
     }
     reject_nullsafe(mut p, line, src, "Cannot take reference of a nullsafe chain")?
@@ -439,15 +461,21 @@ priv fn reference_assignment(mut p: Parser, line: u64, move dst: str, expression
         if last[0] == "dimension" && last[2] == src {
             let _ = p.code.pop() catch { _ => fail std.Malformed { at: line } }
             src = last[1].clone()
+            for i in start..p.code.len() {
+                if builtin_temporary(p.code[i]) && src.starts_with("${p.code[i].words[1]}/") {
+                    emit(mut p, call_line, ["write_error", "Cannot use result of built-in function in write context"])
+                    break
+                }
+            }
         }
     }
     let op = if p.code.len() > start { p.code[p.code.len()-1].words[0].clone() } else { "" }
-    let call = (op == "invoke" || op == "call_ref" || op == "callable_ref") && src.starts_with("@") && !src.contains("/")
+    let call = (builtin || op == "invoke" || op == "call_ref" || op == "callable_ref") && src.starts_with("@") && !src.contains("/")
     let words: Vec<str> = ["ref", dst.clone(), move src, if call { "call" } else { "assignment" }]
     let result = if expression { temporary(mut p) } else { move dst }
     if expression { words.push(result.clone()) }
     if !returned.is_empty() { words.push(move returned) }
-    emit(mut p, line, move words)
+    emit(mut p, if builtin { call_line } else { line }, move words)
     if expression { emit(mut p, line, ["ref_result", result.clone()]) }
     result
 }
@@ -1041,9 +1069,9 @@ priv fn finish_program(move p: Parser) -> Vec<Instruction> fails { std.Malformed
     for ins in p.code {
         if ins.words[0] == "parse_error" { return [ins.clone()] }
     }
-    // A call in an invalid write position never needs a resolved function.
+    // These compile errors precede function resolution, even in a try body.
     for ins in p.code {
-        if ins.words[0] == "write_error" {
+        if ins.words[0] == "write_error" || ins.words[0] == "catch_error" {
             return [Instruction { line: ins.line, target: 0, words: ["declaration_error", ins.words[1].clone()] }]
         }
     }

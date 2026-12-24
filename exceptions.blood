@@ -24,6 +24,13 @@ priv fn try_statement(mut p: Parser, line: u64) fails { std.Malformed } {
         let type_line = row(p)
         let names: Vec<str> = ["catch", ""]
         loop {
+            let absolute = peek(p) == "\\"
+            let token = p.cursor + if absolute { 1 } else { 0 }
+            let kind = std.text.ascii_lower_str(p.tokens[token].text)
+            if kind == "static" || kind == "self" || kind == "parent" {
+                let reason = if absolute { "'\\${p.tokens[token].text}' is an invalid class name" } else { "Bad class name in the catch statement" }
+                emit(mut p, type_line, ["catch_error", move reason])
+            }
             names.push(class_reference(mut p)?)
             if !accept(mut p, "|") { break }
         }
