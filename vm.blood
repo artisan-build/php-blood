@@ -1010,7 +1010,7 @@ priv fn declare_class(mut h: Heap, mut code: Vec<Instruction>, guard: u64, mut o
         let names = variance_names(code, at)
         if parent < code.len() { for name in variance_names(code, parent+1) { names.push(name.clone()) } }
         for name in names {
-            if attempted.contains(name) || !can_autoload(h, name) { continue }
+            if attempted.contains(name) || !can_autoload(h, name) || unalias(h, name) != name { continue }
             // A loader may return without defining the type. Remember that miss
             // while trying the remaining types, then let validation diagnose it.
             for pending in borrowed { code[pending].words[0] = "" }
@@ -1108,7 +1108,14 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
         if at > 0 && code[at-1].words[0] == "early_class" && !code[at].words[2].is_empty() && !early_class(code, at) {
             code[at-1].words[0] = "conditional_class"
             hide_declaration(mut code, at-1)
-        } else { register_scope(mut h, code[at]) }
+            continue
+        }
+        if at > 0 && code[at-1].words[0] == "early_class" {
+            check_class_name(h, code, at, false, mut out)
+            if out.fatal.is_empty() { validate_class(mut h, code, at, mut out) }
+            if !out.fatal.is_empty() || out.unsupported { return !out.unsupported }
+        }
+        register_scope(mut h, code[at])
     }
     let strict = !code.is_empty() && code[0].words[0] == "strict"
     h.strict = strict
@@ -1155,11 +1162,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         let next = pc+1
         if op == "yield" || op == "relay" { next = pause_generator(mut h, code, pc, mut out) }
         else if op == "conditional_class" || op == "bound_class" { next = declare_class(mut h, mut code, pc, mut out) }
-        else if op == "early_class" {
-            check_class_name(h, code, pc+1, false, mut out)
-            if out.fatal.is_empty() { validate_class(mut h, code, pc+1, mut out) }
-            next = ins.target
-        }
+        else if op == "early_class" { next = ins.target }
         else if op == "lookup_const" {
             let value = read_global_constant(mut h, code, ins.words[2].split("|"), mut out)
             if out.fatal.is_empty() { write_slot(mut h, ins.words[1], move value, mut out) }

@@ -7,6 +7,18 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('property aliases load child first and preserve declared names', b'''<?php
+        class X {}
+        spl_autoload_register(function($name) { echo $name; class_alias(X::class, $name); });
+        class A { public Left|int $v; }
+        class B extends A { public Right|int $v; }
+        $b = new B; $b->v = new X;
+        echo (new ReflectionProperty(B::class, 'v'))->getType();''')
+    diagnostics('scalar mismatch prevents property autoload before execution', b'''<?php
+        echo "unreachable";
+        spl_autoload_register(function($name) { echo $name; });
+        class A { public static X $v; }
+        class B extends A { public static ?Y $v; }''', 255)
     compare_source('date exception ancestry and indirect internal lazy restrictions', b'''<?php
         class A extends DateMalformedStringException{}class B extends A{}
         $r=new ReflectionClass(B::class);
