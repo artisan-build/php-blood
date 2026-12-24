@@ -1213,6 +1213,10 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
             h.constants.push(Constant { name: "__COMPILER_HALT_OFFSET__", cell, warning: [], declaration: 0 })
         }
         if ins.words[0] == "function" { h.functions.push(index) }
+        if ins.words[0] == "include_unit" {
+            while h.unit_at.len() < code.len() { h.unit_at.push(0) }
+            for i in index+1..ins.target { h.unit_at[i] = index+1 }
+        }
         if ins.words[0] == "conditional_class" { guards.push(index) }
         if ins.words[0] == "compile_warning" && !omitted_operand(code, index) { out.line = ins.line; diagnose(mut out, ins.words[1].clone()) }
         if ins.words[0] == "parse_error" {
@@ -1290,7 +1294,7 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
 }
 
 priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut out: Output) -> bool needs { LibMath, Entropy, WallClock } {
-    let strict = h.strict
+    let main_strict = !code.is_empty() && code[0].words[0] == "strict"
     let pc = start
     let steps: u64 = 0
     let refs: Vec<u64> = []
@@ -1337,6 +1341,10 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         let ins = code[pc]
         let op = ins.words[0]
+        // Arguments follow the caller's file. Returns follow the callee's.
+        let unit = if h.unit_at.is_empty() { 0 } else { h.unit_at[pc] }
+        let strict = if unit == 0 { main_strict } else { code[unit-1].words[2] == "strict" }
+        h.strict = strict
         out.line = ins.line
         steps += 1
         if steps > 100000 { return false }

@@ -884,7 +884,13 @@ priv fn strict_declaration(mut p: Parser, leading: bool) fails { std.Malformed }
     else {
         let value = if std.text.is_ascii_digit(token.byte(0)) { number_literal(token, line)? } else { "" }
         if value != "i0" && value != "i1" { error = "strict_types declaration must have 0 or 1 as its value" }
-        if value == "i1" && p.code.is_empty() { emit(mut p, line, ["strict"]) }
+        if value == "i1" {
+            if p.code.is_empty() { emit(mut p, line, ["strict"]) }
+            else {
+                let last = p.code.len()-1
+                if p.code[last].words[0] == "include_unit" { p.code[last].words[2] = "strict" }
+            }
+        }
     }
     if !error.is_empty() {
         emit(mut p, line, ["declaration_error", move error])
@@ -917,7 +923,7 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, skip: bool) fails { std.Ma
     if !errors.is_empty() || !prelude.is_empty() { fail std.Malformed { at: line } }
     for token in body {
         match std.text.ascii_lower_str(token.text) {
-            "namespace" | "use" | "declare" | "return" | "goto" => fail std.Malformed { at: token.line },
+            "namespace" | "use" | "goto" => fail std.Malformed { at: token.line },
             _ => {},
         }
     }
@@ -930,11 +936,16 @@ priv fn include_unit(mut p: Parser, unit: SourceUnit, skip: bool) fails { std.Ma
     p.context = file.clone()
     p.tokens = move body
     p.cursor = 0
-    emit(mut p, line, ["include_unit", file.clone()])
+    emit(mut p, line, ["include_unit", file.clone(), "weak"])
     let first = p.code.len()
     top_level(mut p, .None)?
+    patch_here(mut p, first-1)
+    let end: u64 = first
     for i in first..p.code.len() {
-        if p.code[i].words[0] == "constant" && p.code[i].words[6] != "case" { p.code[i].words.push(file.clone()) }
+        let op = p.code[i].words[0].clone()
+        if i >= end && (op == "function" || op == "conditional" || op == "lambda" || concrete(op)) { end = p.code[i].target }
+        if op == "leave" && i >= end { fail std.Malformed { at: p.code[i].line } }
+        if op == "constant" && p.code[i].words[6] != "case" { p.code[i].words.push(file.clone()) }
     }
     p.tokens = move saved
     p.cursor = resume
