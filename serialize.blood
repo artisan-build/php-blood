@@ -27,6 +27,7 @@ priv fn serialize_item(h: Heap, code: Vec<Instruction>, v: Value, cell: u64, mut
     if v is .Object(obj) {
         let prior = state.objects[obj]
         if prior != 0 {
+            if prior == std.u64.MAX { state.text.push_str("N;"); state.next += 1; return }
             if alias { state.cells[cell] = prior; state.text.push_str("R:$prior;") }
             else { state.next += 1; state.text.push_str("r:$prior;") }
             return
@@ -63,7 +64,8 @@ priv fn serialize_container(h: Heap, code: Vec<Instruction>, wrapper: u64, objec
             out.fatal = "Exception: Serialization of '${display_class(name)}' is not allowed"
             return
         }
-        if implementation(code, name, "__serialize") < code.len() || (!inherits(t, "Serializable") && implementation(code, name, "__sleep") < code.len()) || (dormant(t) && !t.skip_serialization_init) {
+        let fallback = if inherits(t, "Serializable") { "serialize" } else { "__sleep" }
+        if implementation(code, name, "__serialize") < code.len() || implementation(code, name, fallback) < code.len() || (dormant(t) && !t.skip_serialization_init) {
             state.hook = .Some(wrapper)
             return
         }
@@ -182,7 +184,8 @@ priv fn serialize_call(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, i
         let .Some(id) = state.hook else { assert false; return pc }
         let name = h.tables[id].lineage[0].clone()
         let .Array(roots) = h.cells[h.vars[variable(dst)]].value else { assert false; return pc }
-        let sleep = implementation(code, name, "__serialize") == code.len()
+        let legacy = implementation(code, name, "__serialize") == code.len()
+        let sleep = legacy && !inherits(h.tables[id], "Serializable")
         // __sleep runs first. Only fetching its chosen properties needs storage.
         if sleep && dormant(h.tables[id]) && !h.tables[id].skip_serialization_init && h.cells[result].value is .Array(_) {
             append_dense(mut h, roots, result)
@@ -190,7 +193,17 @@ priv fn serialize_call(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, i
         }
         let real = real_instance(h, id)
         let data = if sleep { sleep_fields(mut h, real, result, mut out) } else { result }
-        if data == 0 { state.text.push_str("N;") }
+        if legacy && !sleep {
+            if h.cells[result].value is .Binary(bytes) {
+                state.text.push_str("C:${name.len()}:\"$name\":${bytes.len()}:{")
+                state.text.push_bytes(bytes)
+                state.text.push_str("}")
+            } else if h.cells[result].value == Value.Null {
+                state.objects[id] = std.u64.MAX
+                state.text.push_str("N;")
+            } else { out.fatal = "Exception: $name::serialize() must return a string or NULL" }
+            release(mut h, result)
+        } else if data == 0 { state.text.push_str("N;") }
         else if h.cells[data].value is .Array(fields) {
             append_dense(mut h, roots, data)
             state.text.push_str("O:${name.len()}:\"$name\":${live_count(h.tables[fields])}:{")
@@ -236,7 +249,7 @@ priv fn serialize_continue(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: st
         append_dense(mut h, roots, receiver)
         let name = h.tables[id].lineage[0].clone()
         let target = implementation(code, name, "__serialize")
-        if target == code.len() { target = implementation(code, name, "__sleep") }
+        if target == code.len() { target = implementation(code, name, if inherits(h.tables[id], "Serializable") { "serialize" } else { "__sleep" }) }
         if target == code.len() {
             return lazy_frame(mut h, code, pc, id, .Serialize { dst: dst.clone(), input: input.clone(), state: move state, names: 0 }, mut out)
         }

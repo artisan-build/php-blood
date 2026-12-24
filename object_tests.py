@@ -269,6 +269,29 @@ def dispatch():
         const A=[7=>1,'x'=>[2],-4=>3];
         function f($x=['x'=>0,...A,...[5]]){$x['x'][]=7;var_dump($x);}
         f(); f(); var_dump(A);''')
+    diagnostics('legacy payloads count bytes and keep repeated object identity', br'''<?php
+        class A implements Serializable {
+            public $x;
+            function serialize(){return "a}\0\xff";}
+            function unserialize($s){$this->x=$s;}
+        }
+        $a=new A;var_dump($s=serialize([$a,$a]));$v=unserialize($s);
+        var_dump($v[0]===$v[1],bin2hex($v[0]->x));''')
+    diagnostics('legacy unserialize precedes earlier siblings waiting for wakeup', b'''<?php
+        class A implements Serializable {
+            function serialize(){return 'data';}
+            function unserialize($s){echo $s;}
+        }
+        class B {function __wakeup(){echo 'wake';}}
+        unserialize(serialize([new B,new A]));''')
+    diagnostics('legacy null results suppress duplicate calls and invalid results throw', b'''<?php
+        class A implements Serializable {
+            function serialize(){echo "call";return null;}
+            function unserialize($s){}
+        }
+        class B extends A{function serialize(){return 2;}}
+        $a=new A;var_dump(serialize([$a,$a]));
+        try{serialize(new B);}catch(Exception $e){echo $e->getMessage();}''')
     diagnostics('custom restoration beats wakeup and preserves self identity', b'''<?php
         class A {function __wakeup(){echo 'wrong';}
             function __unserialize(array $data){var_dump($this===$data['x']);}}

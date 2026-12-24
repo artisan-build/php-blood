@@ -169,12 +169,13 @@ priv fn iterator_interface(name: str) -> bool {
 }
 
 priv fn collection_interface(name: str) -> bool {
-    iterator_interface(name) || std.text.eq_ignore_ascii_case(name, "JsonSerializable") ||
+    iterator_interface(name) || std.text.eq_ignore_ascii_case(name, "JsonSerializable") || std.text.eq_ignore_ascii_case(name, "Serializable") ||
         std.text.eq_ignore_ascii_case(name, "Countable") || std.text.eq_ignore_ascii_case(name, "Traversable") ||
         std.text.eq_ignore_ascii_case(name, "SplObserver") || std.text.eq_ignore_ascii_case(name, "SplSubject") || std.text.eq_ignore_ascii_case(name, "ArrayAccess")
 }
 
 priv fn collection_methods(name: str) -> Vec<str> {
+    if std.text.eq_ignore_ascii_case(name, "Serializable") { return ["serialize", "unserialize"] }
     if std.text.eq_ignore_ascii_case(name, "JsonSerializable") { return ["jsonSerialize"] }
     if std.text.eq_ignore_ascii_case(name, "Iterator") { return ["current", "next", "key", "valid", "rewind"] }
     if std.text.eq_ignore_ascii_case(name, "IteratorAggregate") { return ["getIterator"] }
@@ -189,6 +190,7 @@ priv fn collection_signature(code: Vec<Instruction>, target: u64, owner: str, co
     let header = code[target].words
     let fixed = contract == "SplFixedArray"
     let hint = match method {
+        "serialize" | "unserialize" => "",
         "next" | "rewind" | "attach" | "detach" | "notify" | "update" => "void",
         "offsetSet" | "offsetUnset" => "void",
         "valid" => if contract == "EmptyIterator" { "false" } else { "bool" },
@@ -201,6 +203,7 @@ priv fn collection_signature(code: Vec<Instruction>, target: u64, owner: str, co
     if header[2] != "public" { out.fatal = "Fatal error: Access level to ${header[1]}() must be public (as in class $contract)"; return }
     // Internal interfaces enforce parameters even when the return type is tentative.
     let required: Vec<str> = ["abstract_method", "$contract::$method", "public", move hint]
+    if method == "unserialize" { required.push("$$data"); required.push(""); required.push("string") }
     if method == "update" { required.push("$$subject"); required.push(""); required.push("SplSubject") }
     if method == "attach" || method == "detach" { required.push("$$observer"); required.push(""); required.push("SplObserver") }
     if method.starts_with("offset") { required.push("$$offset"); required.push(""); required.push("mixed") }

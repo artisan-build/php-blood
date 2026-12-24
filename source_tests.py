@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+enum/no-dynamic-properties enum/no-new enum/var_export
 heredoc_nowdoc/heredoc_001 heredoc_nowdoc/heredoc_002 heredoc_nowdoc/heredoc_003 heredoc_nowdoc/heredoc_004
 heredoc_nowdoc/heredoc_006 heredoc_nowdoc/heredoc_007 heredoc_nowdoc/heredoc_008 heredoc_nowdoc/heredoc_011
 heredoc_nowdoc/nowdoc_001 heredoc_nowdoc/nowdoc_002 heredoc_nowdoc/nowdoc_003 heredoc_nowdoc/nowdoc_004
@@ -197,6 +198,8 @@ enum/enum_exists
 enum/backed-int-const-expr enum/case-attributes enum/enum-attributes enum/weak-map
 enum/no-write-properties-through-foreach-reference enum/namespaces enum/reflectionclass enum/name-property enum/final
 enum/no-new-through-reflection enum/json_encode asymmetric_visibility/readonly
+enum/enum-reserved-non-modifiers enum/keyword-no-bc-break
+serialize/bug70187 serialize/bug70187_2
 ctor_promotion/bug79897 ctor_promotion/ctor_promotion_attributes
 attributes/004_name_resolution attributes/006_filter attributes/017_closure_scope
 attributes/007_self_reflect_attribute

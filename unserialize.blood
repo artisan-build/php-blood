@@ -2,7 +2,7 @@ namespace php_blood
 
 @derive(Copy)
 priv struct DecodeFrame { table: u64, remaining: u64, parent: SourceProperty, receiver: Option<u64>, payload: u64 }
-priv struct Decoder { at: u64, count: u64, limit: u64, filter: Value, stack: Vec<DecodeFrame>, refs: Vec<SourceProperty>, displaced: Vec<u64>, hooks: Vec<u64> }
+priv struct Decoder { at: u64, count: u64, limit: u64, filter: Value, stack: Vec<DecodeFrame>, refs: Vec<SourceProperty>, displaced: Vec<u64>, legacy: Vec<u64>, hooks: Vec<u64> }
 
 // A malformed token normally reports its start. Once PHP recognizes a string
 // header it reports the failing byte, or the length field for a short body.
@@ -191,7 +191,7 @@ priv fn decode_object(mut h: Heap, code: Vec<Instruction>, name: str, filter: Va
             return .Null
         }
     }
-    if custom || spl_array(owner) || std.text.eq_ignore_ascii_case(owner, "SplObjectStorage") { out.unsupported = true; return .Null }
+    if spl_array(owner) || std.text.eq_ignore_ascii_case(owner, "SplObjectStorage") { out.unsupported = true; return .Null }
     let result = instantiate(mut h, code, owner, mut out)
     if result is .Object(id) {
         constructed(mut h, code, id)
@@ -266,12 +266,37 @@ priv fn decode_tree(mut h: Heap, code: Vec<Instruction>, data: Vec<u8>, root: u6
                 let payload: u64 = 0
                 if value is .Object(obj) {
                     let name = h.tables[obj].lineage[0].clone()
+                    if data[start] == 'C' {
+                        if !inherits(h.tables[obj], "Serializable") || implementation(code, name, "unserialize") == code.len() {
+                            out.unsupported = true
+                        } else if d.count > data.len()-d.at {
+                            diagnose(mut out, "Warning: Insufficient data for unserializing - ${d.count} required, ${data.len()-d.at} present")
+                        } else {
+                            let begin = d.at
+                            d.at += d.count
+                            if d.at < data.len() && data[d.at] == '}' {
+                                payload = create(mut h, .Binary(data[begin..d.at].to_vec()))
+                                receiver = .Some(obj)
+                                d.count = 0
+                            }
+                        }
+                        if payload == 0 {
+                            let unused = create(mut h, move value)
+                            release(mut h, unused)
+                            return false
+                        }
+                    }
                     // References still point at the instance, even when the
                     // serialized entries belong to a separate argument array.
-                    if implementation(code, name, "__unserialize") < code.len() || fixed_backed(h.tables[obj]) || inherits(h.tables[obj], "DateTimeInterface") || inherits(h.tables[obj], "DateTimeZone") {
+                    else if implementation(code, name, "__unserialize") < code.len() || fixed_backed(h.tables[obj]) || inherits(h.tables[obj], "DateTimeInterface") || inherits(h.tables[obj], "DateTimeZone") {
                         id = allocate(mut h)
                         payload = create(mut h, .Array(id))
                         receiver = .Some(obj)
+                    } else if inherits(h.tables[obj], "Serializable") {
+                        diagnose(mut out, "Warning: Erroneous data format for unserializing '$name'")
+                        let unused = create(mut h, move value)
+                        release(mut h, unused)
+                        return false
                     } else if implementation(code, name, "__wakeup") < code.len() { receiver = .Some(obj) }
                     if receiver is .Some(_) { h.tables[obj].finalized = true }
                 }
@@ -300,8 +325,15 @@ priv fn decode_tree(mut h: Heap, code: Vec<Instruction>, data: Vec<u8>, root: u6
             // PHP queues the hook after the last value, before checking '}'.
             if finished.receiver is .Some(obj) {
                 let pin = create(mut h, .Object(obj))
-                d.hooks.push(pin)
-                d.hooks.push(finished.payload)
+                // Serializable callbacks precede all deferred wakeups, even
+                // when a sibling with __wakeup appeared earlier in the input.
+                if finished.payload != 0 && h.cells[finished.payload].value is .Binary(_) {
+                    d.legacy.push(pin)
+                    d.legacy.push(finished.payload)
+                } else {
+                    d.hooks.push(pin)
+                    d.hooks.push(finished.payload)
+                }
             }
             if d.at == data.len() || data[d.at] != '}' { return false }
             d.at += 1
@@ -381,14 +413,18 @@ priv fn unserialize_value(mut h: Heap, code: Vec<Instruction>, args: Vec<Value>,
             }
         }
     }
-    let d = Decoder { at: 0, count: 0, limit, filter: move allowed, stack: [], refs: [], displaced: [], hooks: [] }
+    let d = Decoder { at: 0, count: 0, limit, filter: move allowed, stack: [], refs: [], displaced: [], legacy: [], hooks: [] }
     let root = allocate(mut h)
     insert(mut h, root, .Int(0), 0)
     let ok = decode_tree(mut h, code, data, root, mut d, mut out)
     for frame in d.stack { release(mut h, frame.payload) }
     if !out.fatal.is_empty() || out.unsupported {
+        for c in d.legacy { release(mut h, c) }
         for c in d.hooks { release(mut h, c) }
-    } else { hooks = move d.hooks }
+    } else {
+        hooks = move d.legacy
+        for c in d.hooks { hooks.push(c) }
+    }
     for c in d.displaced { release(mut h, c) }
     let cell = h.tables[root].entries[0].cell
     h.tables[root].entries = []
@@ -432,7 +468,7 @@ priv fn restore_next(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, mov
         let name = h.tables[id].lineage[0].clone()
         let args: Vec<Value> = []
         if h.tables[roots].entries[cursor+1].cell != 0 { args.push(detail(h, roots, cursor+1)) }
-        let target = implementation(code, name, if args.is_empty() { "__wakeup" } else { "__unserialize" })
+        let target = implementation(code, name, if args.is_empty() { "__wakeup" } else if args[0] is .Binary(_) { "unserialize" } else { "__unserialize" })
         if target < code.len() {
             return hook_frame(mut h, code, pc, target, .Object(id), name, .Restore { dst: dst.clone(), inputs: move inputs, cursor: cursor+2 }, move args, mut out)
         }

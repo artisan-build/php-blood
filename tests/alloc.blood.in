@@ -455,6 +455,17 @@ test "uncaught exception holds its receiver through a reference return" {
     }
 }
 
+test "legacy bytes reach unserialize even when modern hooks exist" {
+    let code = compile_php("<?php class A implements Serializable{public $$n;function serialize(){return '';}function unserialize($$s){$$this->n=$$s;}function __serialize():array{return [];}function __unserialize(array $$d){}} echo unserialize('C:1:\"A\":1:{5}')->n;")?
+    provide { Allocator, LibMath, Entropy, WallClock } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "nested restoration pins payloads and cancels pending hooks on throw" {
     let code = compile_php("<?php class A{public $$n;function __unserialize(array $$d){$$this->n=$$d[0];}} class B{function __wakeup(){throw new Exception;}} $$a=unserialize('O:1:\"A\":1:{i:0;i:5;}');try{unserialize('a:2:{i:0;O:1:\"B\":0:{}i:1;O:1:\"A\":1:{i:0;i:2;}}');}catch(Exception $$e){echo $$a->n;}")?
     provide { Allocator, LibMath, Entropy, WallClock } {
