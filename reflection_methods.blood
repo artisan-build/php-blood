@@ -201,6 +201,16 @@ priv fn construct_method(mut h: Heap, code: Vec<Instruction>, id: u64, mut args:
     out.fatal = "ReflectionException: Method $owner::$key() does not exist"
 }
 
+priv fn hook_method_flags(h: Heap, code: Vec<Instruction>, owner: str, name: str, target: u64) -> i64 {
+    let flags: i64 = 1
+    for field in property_members(h, code, owner) {
+        if field.field.name == name.split("::")[0][1..] && field.field.access == "private" { flags = 4 }
+    }
+    if code[target].words[0] == "abstract_hook" { flags += 64 }
+    if code[target].words[2].starts_with("final") { flags += 32 }
+    flags
+}
+
 priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
     let owner = binary_text(detail(h, id, 1))
     let name = binary_text(detail(h, id, 0))
@@ -226,12 +236,7 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
         }
     } else if scope < code.len() && (code[scope].words[0] == "hook" || code[scope].words[0] == "abstract_hook") {
         target = scope
-        flags = 1
-        for field in property_members(h, code, owner) {
-            if field.field.name == name.split("::")[0][1..] && field.field.access == "private" { flags = 4 }
-        }
-        if code[target].words[0] == "abstract_hook" { flags += 64 }
-        if code[target].words[2].starts_with("final") { flags += 32 }
+        flags = hook_method_flags(h, code, owner, name, target)
     } else if h.tables[id].invoke_snapshot {
         target = scope
         flags = 1
