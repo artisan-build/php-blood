@@ -1622,7 +1622,18 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('query names and values have different byte rules', b'''<?php
         parse_str('a.b[c.d]=x%00y&a+b[+]=2&z%00x=3', $result); var_dump($result);
         $input='a[b]=x'; parse_str(result:$input,string:$input); var_dump($input);''')
-    for case in ['strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
+    compare_source('query recursion follows ancestors and repeats sibling aliases', b'''<?php
+        $x=['ok'=>false]; $x['self']=&$x;
+        ini_set('arg_separator.output',';'); echo http_build_query([$x,$x], 'p+');
+        ini_restore('arg_separator.output'); echo http_build_query([1,2]);''')
+    compare_source('query encoding distinguishes enum arguments from fields', b'''<?php
+        enum E:string { case A='a +'; } enum U { case B; }
+        foreach ([E::A,[E::A],[U::B]] as $input) {
+            try { echo http_build_query($input); } catch (Throwable $e) { echo $e->getMessage(); }
+        }''')
+    query = 'http/http_build_query/'
+    for case in [query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
+                 'strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',
                  'array/sort/uasort_variation8', 'array/sort/uasort_variation10', 'array/sort/uasort_variation11']:
         path = standard / (case + '.phpt')
@@ -1751,6 +1762,13 @@ for ($i = 0; $i < 2; ++$i) {
         usort_variation6 usort_variation8 usort_variation9 usort_variation10
     '''.split()
     cases.extend('array/sort/'+name for name in sorts)
+    cases.extend(query+name for name in '''
+        bug26817 bug26819 gh12745 http_build_query http_build_query_object_basic
+        http_build_query_object_empty http_build_query_object_just_stringable
+        http_build_query_object_key_val_stringable http_build_query_object_nested
+        http_build_query_object_recursif http_build_query_with_null
+        http_build_query_with_references http_build_query_with_resource
+    '''.split())
     for case in cases:
         path = standard / (case + '.phpt')
         parts = fixture_parts(path)

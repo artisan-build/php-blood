@@ -72,16 +72,19 @@ priv fn url_bytes(op: str, args: Vec<Value>, mut out: Output) -> Value {
         if text.len() > 786432 { out.unsupported = true; return .Null }
         return encode_base64(text)
     }
+    .Binary(encode_url(text, op == "rawurlencode", mut out))
+}
+
+priv fn encode_url(text: Vec<u8>, raw: bool, mut out: Output) -> Vec<u8> {
     let hex = "0123456789ABCDEF"
-    let raw = op == "rawurlencode"
     let bytes: Vec<u8> = []
     for b in text {
         if std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || (raw && b == '~') { bytes.push(b) }
         else if !raw && b == 32 { bytes.push('+') }
         else { bytes.push('%'); bytes.push(hex.byte(b.to_u64()/16)); bytes.push(hex.byte(b.to_u64()%16)) }
-        if bytes.len() > 1048576 { out.unsupported = true; return .Null }
+        if bytes.len() > 1048576 { out.unsupported = true; return [] }
     }
-    .Binary(move bytes)
+    bytes
 }
 
 priv struct DataStream { id: i64, bytes: Vec<u8>, position: u64, eof: bool, closed: bool }

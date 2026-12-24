@@ -88,3 +88,72 @@ priv fn parse_query(mut h: Heap, input: Value, mut out: Output) -> Value {
     }
     .Array(id)
 }
+
+@derive(Copy)
+priv struct QueryCursor { table: u64, index: u64, prefix: u64 }
+
+// Keep one encoded key, trimming it back to the parent's length between
+// siblings. Only an ancestor is recursive: aliases in other branches repeat.
+priv fn build_query(h: Heap, args: Vec<Value>, mut out: Output) -> Value {
+    let root = match args[0] { .Array(a) => a, .Object(o) => o, _ => { assert false; return .Null }, }
+    // PHP checks enum roots only after coercing the optional arguments.
+    if inherits(h.tables[root], "UnitEnum") {
+        out.fatal = "TypeError: http_build_query(): Argument #1 ($$data) must not be an enum, ${given_type(h, args[0])} given"
+        return .Null
+    }
+    let raw = args.len() == 4 && args[3] == Value.Int(2)
+    let sep = if args.len() >= 3 && args[2] is .Binary(s) { s.clone() } else { h.output_separator.current.clone() }
+    let stack: Vec<QueryCursor> = [QueryCursor { table: root, index: 0, prefix: 0 }]
+    let key: Vec<u8> = []
+    let result = std.bytes.Bytes.new()
+    let steps: u64 = 0
+    while !stack.is_empty() {
+        steps += 1
+        if steps > 1048576 || key.len() > 1048576 || result.len() > 1048576 || out.unsupported { out.unsupported = true; return .Null }
+        let at = stack.len()-1
+        let id = stack[at].table
+        let t = h.tables[id]
+        let i = stack[at].index
+        if i >= t.entries.len() {
+            let _ = stack.pop() catch { std.NotFound => { assert false; return .Null } }
+            continue
+        }
+        stack[at].index += 1
+        let entry = t.entries[i]
+        if entry.cell == 0 { continue }
+        if t.handle != 0 && (i >= t.fields.len() || !visible_property(h, id, i, mut out)) { continue }
+        let value = h.cells[entry.cell].value
+        if value == Value.Null || value == Value.Undefined || value is .Stream(_) { continue }
+        while key.len() > stack[at].prefix { let _ = key.pop() ?? 0 }
+        if at != 0 { for b in std.bytes.of_str("%5B") { key.push(b) } }
+        if t.handle != 0 {
+            for b in encode_url(std.bytes.of_str(t.fields[i].name), raw, mut out) { key.push(b) }
+        } else if entry.key is .Binary(name) {
+            for b in encode_url(name, raw, mut out) { key.push(b) }
+        } else {
+            if at == 0 && args.len() >= 2 && args[1] is .Binary(prefix) { for b in prefix { key.push(b) } }
+            for b in number_bytes(entry.key) { key.push(b) }
+        }
+        if at != 0 { for b in std.bytes.of_str("%5D") { key.push(b) } }
+        let child = match value { .Array(a) => a, .Object(o) => o, _ => h.tables.len(), }
+        if child < h.tables.len() && !inherits(h.tables[child], "UnitEnum") {
+            let recursive = for cursor in stack { if cursor.table == child { break true } } else { false }
+            if !recursive { stack.push(QueryCursor { table: child, index: 0, prefix: key.len() }) }
+            continue
+        }
+        if value is .Object(o) {
+            if !inherits(h.tables[o], "BackedEnum") {
+                out.fatal = "ValueError: Unbacked enum ${h.tables[o].lineage[0]} cannot be converted to a string"
+                return .Null
+            }
+            value = h.cells[h.tables[o].entries[1].cell].value
+        }
+        if result.len() != 0 { result.push_bytes(sep) }
+        result.push_bytes(key)
+        result.push_byte('=')
+        if value is .Bool(flag) { result.push_byte(if flag { '1' } else { '0' }) }
+        else if value is .Binary(bytes) { result.push_bytes(encode_url(bytes, raw, mut out)) }
+        else { result.push_bytes(encode_url(number_bytes(value), raw, mut out)) }
+    }
+    .Binary(result.into_vec())
+}
