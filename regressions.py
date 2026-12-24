@@ -25,7 +25,7 @@ def fixture_controls():
     for invalid in [b'1', b'340', b'00', b'08191', b'8191;foo', b'65535', b'8191\nerror_reporting=4095', b'E_ALL ^ E_ERROR', b'E_ALL;foo', b'8191\x00']:
         if parse_fixture(title + b'--INI--\nerror_reporting=' + invalid + b'\n' + body) is not None:
             raise SystemExit(f'Accepted unsafe or unsupported reporting mask: {invalid!r}')
-    for name in [b'fatal_error_backtraces', b'ignore_repeated_errors', b'ignore_repeated_source']:
+    for name in [b'fatal_error_backtraces', b'ignore_repeated_errors', b'ignore_repeated_source', b'short_open_tag']:
         for invalid in [b'2', b'on;foo', b'0\n' + name + b'=1', b'Off\x00']:
             if parse_fixture(title + b'--INI--\n' + name + b'=' + invalid + b'\n' + body) is not None:
                 raise SystemExit(f'Accepted unsupported {name!r} setting: {invalid!r}')

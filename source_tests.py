@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+grammar/bug55445
 namespaces/ns_022 namespaces/ns_027 namespaces/ns_028 namespaces/ns_065 namespaces/ns_066
 class_alias/bug76451 class_alias/bug76451_2
 list/list_keyed_evaluation_order list/list_keyed_evaluation_order_nested
@@ -1043,10 +1044,20 @@ if __name__ == '__main__':
         print('PASS', case)
     total = sum(1 for _ in root.rglob('*.phpt'))
     print(f'{len(set(ZEND_CASES + PHPT_EXPECT))} selected Zend tests passed out of {total} files in Zend/tests')
-    language = '''001 002 003 004 005 006 007 008 009 010 011 012 017 020 021 022 026 027
+    language = '''001 002 003 004 005 006 007 008 009 010 011 012 015 016 017 020 021 022 026 027
                    030 032 033 035 036 037 040 041 042 043 044 comments comments2
+                   short_tags.001 short_tags.002 short_tags.004 string_decimals_001
+                   catchable_error_001 catchable_error_002 type_hints_001 type_hints_002 type_hints_003
+                   static_basic_001 static_basic_002 zend_throw_exception_001 error_2_exception_001
+                   this_assignment invalid_octal
                    array_shortcut_001 array_shortcut_002 array_shortcut_003 array_shortcut_005
                    bison1 bug18872 bug19943 bug21094 bug21600 bug21669 bug21820 bug21849 bug22510'''.split()
+    language.extend(f'returnByReference.{i:03}' for i in range(1, 10))
+    language.extend(f'func_get_arg.{i:03}' for i in range(1, 6))
+    language.append('func_get_arg_variation')
+    language.extend(f'func_{name}.{i:03}' for name in ('get_args', 'num_args') for i in range(1, 5))
+    language.extend(f'engine_assignExecutionOrder_{i:03}' for i in range(1, 10))
+    language.extend(f'passByReference_{i:03}' for i in (*range(1, 11), 12))
     basic = '''001 006 007 008 009 010 array_key_exists_null_deprecation array_null_offset_deprecation
                ini_parse_quantity_basic ini_parse_quantity_warnings header_register_callback header_register_callback_after_output'''.split()
     core = ['lang/' + case for case in language] + ['basic/' + case for case in basic]
@@ -1057,6 +1068,13 @@ if __name__ == '__main__':
         if result != 'pass':
             raise SystemExit(f'{case}: {result}')
         print('PASS', case)
+    compare_source('named reference arguments bind offsets and retain failed update effects', br'''<?php
+        class C { static function change($y, &$x) { $x = $y; } }
+        C::change(x: $u[0], y: 3);
+        $f = [C::class, 'change'];
+        $f(x: $a =& $u[0], y: 4);
+        try { $f(x: $a += 10, y: 17); } catch (Error $e) { echo $e->getMessage(); }
+        var_dump($a, $u);''')
     compare_source('dynamic static calls resolve the class before the method and arguments', br'''<?php
         class Target {}
         function argument() { echo 'evaluated'; }
@@ -2181,13 +2199,15 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('binary and nested arrays', b'''<?php
         $a = array(); $a['key'][2] = hex2bin('6100ff');
         print_r($a); var_dump($a);''')
-    for hint in ['int|INT', 'false|true', '(B&A)|(A&B)', 'A|(A&B)', 'mixed|int', 'iterable&Iterator', '?int|float', '?A&B']:
-        source = f'<?php $a = [1]; var_dump($a);\nfunction f({hint} $x) {{}}'.encode()
+    invalid = [f'function f({hint} $x) {{}}' for hint in (
+        'int|INT', 'false|true', '(B&A)|(A&B)', 'A|(A&B)', 'mixed|int', 'iterable&Iterator', '?int|float', '?A&B')]
+    for suffix in [*invalid, '$a = [']:
+        source = f'<?php $a = [1]; var_dump($a);\n{suffix}'.encode()
         reference = run([PHP, *FLAGS, '-d', 'display_errors=stderr'], source)
         actual = run(['./php_blood', '--php'], source)
         if reference[:2] != (255, b'') or actual != reference:
-            raise SystemExit(f'{hint} must fail before execution: {reference!r} vs {actual!r}')
-    for suffix in [b'unsupported();', b'$a = [', b"$a = 'unterminated",
+            raise SystemExit(f'{suffix} must fail before execution: {reference!r} vs {actual!r}')
+    for suffix in [b'unsupported();', b"$a = 'unterminated",
                    b'function g() { yield from ; }',
                    b'if (false) { unknown(); }', b'if (true) { function f($x) {} } else { function f(&$x) {} } $v=3; f($v);',
                    b'function f() {} function F() {}']:

@@ -10,6 +10,8 @@ from harness import FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 COMPANIONS = {
+    ROOT.parents[1] / 'tests/lang/015.inc': '55ea543e0f584c719727fab676797601fa1ca5a8ec791ccd19b4710f3fbe116d',
+    ROOT.parents[1] / 'tests/lang/016.inc': 'a2b3040a39092dedb2fa3d9325718a2ced4f0c491b244a3551eebd64d5f8d002',
     ROOT / 'namespaces/ns_022.inc': '836295ae507426bf23e158f551b58992288d3a909b85692fd139bbd2428807b8',
     ROOT / 'namespaces/ns_027.inc': 'eb34d5df792f97b958f70a947c0a2f783b280bed0079eb9daaaad7dee2c7969f',
     ROOT / 'namespaces/ns_028.inc': '5212c0c2abf14e2c1666f1b6ae701fa9bb6a67ea7e9012a8b3f0564467c3674b',
@@ -51,7 +53,8 @@ def check_fixture(path, parts):
     unit = None
     for helper, digest in COMPANIONS.items():
         directives = (f"require_once '{helper.name}';", f'require_once "{helper.name}";',
-                      f"require '{helper.name}';", f'require "{helper.name}";', f"include __DIR__ . '/{helper.name}';",
+                      f"require '{helper.name}';", f'require "{helper.name}";', f'include "{helper.name}";',
+                      f"include __DIR__ . '/{helper.name}';",
                       f"require __DIR__ . '/{helper.name}';", f'require __DIR__ . "/{helper.name}";',
                       f'include(__DIR__."/{helper.name}");')
         if path.parent == helper.parent and any(d.encode() in source for d in directives):
@@ -116,7 +119,8 @@ def check_output(kind, source, expected, options=None, *, script=None, unit=None
             args.extend(['--assertions', str(options[b'zend.assertions'])])
         for name, flag in [(b'fatal_error_backtraces', '--fatal-backtraces'),
                            (b'ignore_repeated_errors', '--ignore-repeated-errors'),
-                           (b'ignore_repeated_source', '--ignore-repeated-source')]:
+                           (b'ignore_repeated_source', '--ignore-repeated-source'),
+                           (b'short_open_tag', '--short-open-tag')]:
             if name in options:
                 args.extend([flag, str(options[name])])
         if unit:
@@ -136,6 +140,12 @@ def check_output(kind, source, expected, options=None, *, script=None, unit=None
 
 
 def controls():
+    for source, message in [(b'<?php echo [1,\n2);', "Unclosed '[' on line 1 does not match ')'"),
+                            (b'<?php echo 1; }', "Unmatched '}'"),
+                            (b'<?php function f(){\n echo "}";\n', "Unclosed '{' on line 1")]:
+        expected = f'Parse error: {message} in %s on line %d'.encode()
+        if check_output(b'EXPECTF', source, expected) != 'pass':
+            raise SystemExit(f'Incorrect delimiter diagnostic for {source!r}')
     source = b'<?php require_once "setup.inc"; require_once \'setup.inc\';\necho $v, __LINE__;'
     for name, code, expected in [('setup.inc', b'<?php echo "once"; $v=__LINE__;', (0, b'once12')),
                                  ('../setup.inc', b'<?php echo 1;', (2, b'')),

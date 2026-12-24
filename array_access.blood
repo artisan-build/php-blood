@@ -18,10 +18,14 @@ priv fn dimension_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
     dimension_at(mut h, code, pc, root, parts, mut out)
 }
 
+priv fn reference_dimension(h: Heap, code: Vec<Instruction>, pc: u64) -> bool {
+    pc+1 < code.len() && code[pc].words[0] == "dimension" && code[pc+1].words[0] == "dynamic_arg" &&
+        code[pc+1].words[2] == code[pc].words[2] && dynamic_reference(h, code, code[pc+1])
+}
+
 priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, parts: Vec<str>, mut out: Output) -> u64 {
     let w = code[pc].words
-    let argument = w[0] == "dimension" && pc+1 < code.len() && code[pc+1].words[0] == "dynamic_arg" &&
-        code[pc+1].words[2] == w[2] && dynamic_reference(h, code, code[pc+1])
+    let argument = reference_dimension(h, code, pc)
     if !argument && w[0] == "dimension" && w.len() == 4 && w[3] == "append_read" {
         out.fatal = "Error: Cannot use [] for reading"
         return pc
