@@ -20,6 +20,14 @@ def environments():
 
 
 if __name__ == '__main__':
+    diagnostics('allocation failures can precede constructor argument evaluation', b'''<?php
+        foreach (['Closure','Generator','FiberError','Throwable','ReflectionType'] as $name) {
+            try {new $name(print 'arg');} catch (Error $e) {echo $e->getMessage(),$e->getTraceAsString();}
+        }
+        $r=new ReflectionClass(FiberError::class);
+        foreach ([[5=>1,7=>2],['a'=>1]] as $args) {
+            try {$r->newInstanceArgs($args);} catch (Error $e) {echo $e->getMessage();var_dump($e->getTrace());}
+        }''')
     diagnostics('private invocation handler and explicit method differ', b'''<?php
         class Base {private function __invoke($x){return [static::class,$x];}}
         class Child extends Base {}

@@ -151,7 +151,8 @@ priv fn exception_text(mut h: Heap, id: u64) -> str {
 priv fn exception_constructor(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let error = inherits(h.tables[id], "ErrorException")
-    let owner = if error { "ErrorException" } else if inherits(h.tables[id], "Error") { "Error" } else { "Exception" }
+    let owner = if error { "ErrorException" } else if inherits(h.tables[id], "FiberError") { "FiberError" }
+        else if inherits(h.tables[id], "Error") { "Error" } else { "Exception" }
     let order: Vec<u64> = if error { [0,2,7,3,4,6] } else { [0,2,6] }
     let names: Vec<str> = ["message", "", "code", "filename", "line", "", "previous", "severity"]
     let args: Vec<Value> = []
@@ -159,8 +160,8 @@ priv fn exception_constructor(mut h: Heap, code: Vec<Instruction>, pc: u64, id: 
         if w[j].starts_with("...") { out.unsupported = true; return pc }
         args.push(read_value(h, w[j], mut out))
     }
-    out.fatal = ""
-    if args.len() > order.len() { out.fatal = "ArgumentCountError: $owner::__construct() expects at most ${order.len()} arguments, ${args.len()} given" }
+    out.fatal = allocation_error(owner, "class")
+    if out.fatal.is_empty() && args.len() > order.len() { out.fatal = "ArgumentCountError: $owner::__construct() expects at most ${order.len()} arguments, ${args.len()} given" }
     // PHP parses the whole call before changing a previously constructed object.
     let fields: Vec<Value> = []
     for j in 0..args.len() {
