@@ -75,7 +75,12 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
                 if owner == "SplObjectStorage" || fixed {
                     diagnose(mut out, "Notice: Indirect modification of overloaded element of $owner has no effect")
                     let copy = h.cells[cell].value.clone()
-                    write_slot(mut h, dst, move copy, mut out)
+                    if argument { write_slot(mut h, dst, move copy, mut out) }
+                    else if destination(mut h, dst, .Bind, mut out) is .Some(place) {
+                        let detached = create(mut h, move copy)
+                        finish_reference(mut h, w, place, detached, mut out)
+                        release(mut h, detached)
+                    }
                     return if argument { pc+2 } else { pc+1 }
                 }
                 if destination(mut h, dst, .Bind, mut out) is .Some(place) {

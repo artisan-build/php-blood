@@ -315,6 +315,25 @@ priv fn indirect_write(mut h: Heap, w: Vec<str>, result: u64, owner: str, name: 
     release(mut h, slot)
 }
 
+// Static storage is never the target of ->. Once a dynamic slot exists,
+// ordinary access still reports the collision, while quiet probes do not.
+priv fn static_collision(h: Heap, code: Vec<Instruction>, owner: str, name: str, mut out: Output) {
+    let field = "$$$name"
+    let at = static_field_at(code, owner.clone(), field)
+    if at == code.len() { return }
+    let scope = scope_of(h)
+    let member = code[at].words
+    if !static_visible(code, member, scope) {
+        if member[3] == "private" && member[1] != owner { return }
+        let local = if !scope.is_empty() && derives(code, owner, scope) { static_field_at(code, scope.clone(), field) } else { code.len() }
+        if local == code.len() || code[local].words[1] != scope || code[local].words[3] != "private" {
+            out.fatal = "Error: Cannot access ${member[3]} property $owner::$field"
+            return
+        }
+    }
+    diagnose(mut out, "Notice: Accessing static property $owner::$field as non static")
+}
+
 priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let op = w[0]
@@ -426,6 +445,12 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     }
     // Magic methods and virtual hooks can answer without touching storage.
     if !inaccessible && needs_initializer(h, id, index) { return start_lazy(mut h, code, pc, id, mut out) }
+    let writeback = op == "copy" && w.len() > 3 && (w[3] == "++" || w[3] == "--" || w[3] == "compound")
+    let quiet = op == "isset" || (op == "fetch" && w.len() > 4 && w[4] == "quiet")
+    if !quiet && !writeback && (missing || h.tables[id].fields[index].owner.is_empty()) {
+        static_collision(h, code, owner, name, mut out)
+        if !out.fatal.is_empty() { return pc+1 }
+    }
     if op == "copy" && !missing && !inaccessible && !h.strict && !w[2].contains("/") && h.tables[id].fields[index].hint.contains("string") {
         let members = type_members(h.tables[id].fields[index].hint)
         let v = read_value(h, w[2], mut out)

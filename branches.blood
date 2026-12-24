@@ -60,6 +60,15 @@ priv fn quiet_read(mut p: Parser, line: u64, move path: str) -> str {
     quiet_offset(mut p, line, move path)
 }
 
+priv fn probed_fields(mut p: Parser, line: u64, move path: str) -> str {
+    let start = p.code.len()
+    let src = fetch_fields(mut p, line, move path, false)
+    for i in start..p.code.len() {
+        if p.code[i].words[0] == "fetch" { p.code[i].words.push("quiet") }
+    }
+    src
+}
+
 priv fn quiet_offset(mut p: Parser, line: u64, move path: str) -> str {
     let dst = temporary(mut p)
     let valid = temporary(mut p)
@@ -70,7 +79,7 @@ priv fn quiet_offset(mut p: Parser, line: u64, move path: str) -> str {
     if indexed { p.code[probe].words.push(dst.clone()) }
     let branch = p.code.len()
     emit(mut p, line, ["unless", move valid])
-    let src = fetch_fields(mut p, line, move path, false)
+    let src = probed_fields(mut p, line, move path)
     emit(mut p, line, ["copy", dst.clone(), move src])
     patch_here(mut p, branch)
     if indexed { patch_here(mut p, probe) }

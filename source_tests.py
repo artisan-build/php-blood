@@ -62,6 +62,11 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+gh10168/assign gh10168/assign_with_prop_ref gh10168/assign_ref gh10168/assign_ref_with_prop_ref
+gh10168/assign_dim gh10168/assign_dim_ref gh10168/assign_dim_ref_with_prop_ref gh10168/assign_dim_with_prop_ref
+gh10168/assign_prop gh10168/assign_prop_ref gh10168/assign_prop_with_prop_ref gh10168/assign_prop_ref_with_prop_ref
+gh10168/assign_untyped_prop gh10168/assign_untyped_prop_ref gh10168/assign_untyped_prop_with_prop_ref
+gh10168/assign_untyped_prop_ref_with_prop_ref gh10168/assign_static_prop
 exceptions/bug54043
 isset/bug62680 isset/bug63982 isset/bug68162 isset/isset_001 isset/isset_002 isset/this_in_isset
 error_reporting/bug27731 error_reporting/bug33771 error_reporting/error_reporting01 error_reporting/error_reporting02

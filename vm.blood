@@ -1443,6 +1443,13 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         else if op == "check_this" {
             if h.vars[receiver_slot()] == 0 { out.fatal = "Error: Using $$this when not in object context" }
         }
+        else if op == "ref_result" {
+            let slot = variable(ins.words[1])
+            let alias = h.vars[slot]
+            let value = h.cells[alias].value.clone()
+            h.vars[slot] = create(mut h, move value)
+            release(mut h, alias)
+        }
         else if op == "update_key" {
             let root = write_root(mut h, ins.words[1], .Assign)
             let cell = lookup(h, root)
@@ -1606,7 +1613,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             next = property_op(mut h, code, pc, mut out)
             // Leave fetch adjacent to its consumer so a reference argument
             // can still take the live property rather than the copied value.
-            if op == "fetch" && next == pc+1 && ins.words.len() == 4 && ins.words[1].starts_with("@") && !ins.words[1].contains("/") {
+            if op == "fetch" && next == pc+1 && (ins.words.len() == 4 || ins.words[4] == "quiet") && ins.words[1].starts_with("@") && !ins.words[1].contains("/") {
                 bind(mut h, .Var(variable(ins.words[1])), 0)
             }
         } else if op == "copy" && variable(ins.words[1]) < h.vars.len() && !h.cells[h.vars[variable(ins.words[1])]].sources.is_empty() && !ins.words[2].contains("/") {

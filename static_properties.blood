@@ -159,6 +159,23 @@ priv fn static_storage(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     root
 }
 
+priv fn static_field_at(code: Vec<Instruction>, move owner: str, field_name: str) -> u64 {
+    for _ in code {
+        let base = class_at(code, owner)
+        if base == code.len() { break }
+        for i in class_members(code, base, code[base].target) {
+            if code[i].words[0] == "static_field" && code[i].words[2] == field_name { return i }
+        }
+        owner = code[base].words[2].clone()
+        if owner.is_empty() { break }
+    }
+    code.len()
+}
+
+priv fn static_visible(code: Vec<Instruction>, field: Vec<str>, scope: str) -> bool {
+    field[3] == "public" || scope == field[1] || (field[3] == "protected" && (derives(code, scope, field[1]) || derives(code, field[1], scope)))
+}
+
 priv fn static_property(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: u64, mut out: Output) {
     let w = code[pc].words
     let name = runtime_class(h, code, w[1], mut out)
@@ -171,18 +188,7 @@ priv fn static_property(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: 
     if w[3] == "unset" { out.fatal = "Error: Attempt to unset static property $name::$field_name"; return }
     let scope = scope_of(h)
     let quiet = w[3] == "quiet" || w[3] == "isset" || w[3] == "empty"
-    let owner = name.clone()
-    let at = code.len()
-    for _ in code {
-        let base = class_at(code, owner)
-        if base == code.len() { break }
-        for i in class_members(code, base, code[base].target) {
-            if code[i].words[0] == "static_field" && code[i].words[2] == field_name { at = i; break }
-        }
-        if at != code.len() { break }
-        owner = code[base].words[2].clone()
-        if owner.is_empty() { break }
-    }
+    let at = static_field_at(code, name.clone(), field_name)
     let value = Value.Undefined
     if at == code.len() {
         if !quiet {
@@ -192,8 +198,7 @@ priv fn static_property(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: 
     } else {
         let field = code[at].words
         let access = field[3]
-        let allowed = access == "public" || scope == field[1] || (access == "protected" && (derives(code, scope, field[1]) || derives(code, field[1], scope)))
-        if !allowed {
+        if !static_visible(code, field, scope) {
             if !quiet { out.fatal = "Error: Cannot access $access property $name::$field_name"; return }
         } else {
             let root = static_storage(mut h, code, at, mut out)
