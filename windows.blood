@@ -18,7 +18,7 @@ priv fn class_probe(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
-    if op == "parse_str" { return true }
+    if op == "parse_str" || op == "http_build_query" { return true }
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return true }
     if op == "random_bytes" || op == "random_int" { return true }
     if op == "header" || op == "header_remove" || op == "http_response_code" { return true }
@@ -60,7 +60,7 @@ priv fn window_required(op: str) -> u64 {
     if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" { return 1 }
     if op == "constant" || op == "defined" || op == "ini_parse_quantity" { return 1 }
     if op == "addcslashes" { return 2 }
-    if op == "serialize" || op == "unserialize" { return 1 }
+    if op == "serialize" || op == "unserialize" || op == "http_build_query" { return 1 }
     if math_builtin(op) { return if op == "log" { 1 } else { window_labels(op).len() } }
     if replacement_call(op) { return 3 }
     if op == "assert" || op == "var_export" || op == "print_r" || value_conversion(op) { return 1 }
@@ -73,6 +73,7 @@ priv fn window_required(op: str) -> u64 {
 
 priv fn window_labels(op: str) -> Vec<str> {
     if op == "parse_str" { return ["string", "result"] }
+    if op == "http_build_query" { return ["data", "numeric_prefix", "arg_separator", "encoding_type"] }
     if op == "basename" { return ["path", "suffix"] }
     if op == "dirname" { return ["path", "levels"] }
     if op == "pathinfo" { return ["path", "flags"] }
@@ -457,6 +458,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let parameter = "#${i+1} ($$$label)"
         if label == "callback" && autoload_builtin(op) { continue }
         if args[i] == Value.Undefined {
+            if op == "http_build_query" && i == 1 { args[i] = .Binary([]); continue }
+            if op == "http_build_query" && i == 2 { args[i] = .Null; continue }
             if (op == "mktime" || op == "gmmktime") && i > 0 { args[i] = .Null; continue }
             if op == "localtime" && i == 0 { args[i] = .Null; continue }
             if (op == "date_create" || op == "date_create_immutable") && i == 0 { args[i] = .Binary([]); continue }
@@ -489,6 +492,13 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         let raw = args[i]
         if op == "parse_str" && i == 1 { continue }
+        if op == "http_build_query" && i == 0 {
+            if !(raw is .Object(_)) && !(raw is .Array(_)) {
+                out.fatal = "TypeError: $op(): Argument $parameter must be of type array, ${given_type(h, raw)} given"
+                return .Null
+            }
+            continue
+        }
         if label == "stream" && raw is .Stream(id) && stream_closed(h, id) {
             out.fatal = "TypeError: $op(): Argument $parameter must be an open stream resource"
             return .Null
@@ -515,6 +525,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let hint = match label {
+            "numeric_prefix" => "string", "arg_separator" => "?string", "encoding_type" => "int",
             "path" | "suffix" => "string", "levels" => "int",
             "datetime" => if op == "timezone_offset_get" { "DateTimeInterface" } else { "string" },
             "timezone" => if op == "timezone_open" { "string" } else if op == "date_timezone_set" { "DateTimeZone" } else { "?DateTimeZone" },
@@ -597,6 +608,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "json_decode" || op == "json_validate" { return read_json(mut h, code, op, args, mut out) }
     if html_codec(op) { return html_bytes(mut h, op, args, mut out) }
     if op == "parse_str" { return parse_query(mut h, args[0], mut out) }
+    if op == "http_build_query" { return build_query(h, args, mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }
     if op == "file_get_contents" || op == "fopen" || op == "file" { return inline_data(mut h, op, args, mut out) }
     if stream_builtin(op) { return read_stream(mut h, op, args, mut out) }
