@@ -59,15 +59,15 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,306 selected programs in three groups.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,312 selected programs in three groups.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,868 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 1,871 Zend programs against literal `--EXPECT--` bytes.
   They also check 401 standard extension tests (193 array, 142 string, thirteen HTTP, six path, four object, twenty general functions, five math, three versioning, twelve serialization and three URL tests), 68 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 281 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 2,157 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 2,160 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 147 standard extension tests, 35 SPL tests and five core output tests. Seven additional SPL programs and 43 standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
@@ -568,6 +568,8 @@ Calling a static method directly on a trait triggers a deprecation before argume
 At `PHP_INT_MAX`, incrementing a static `int` property with `++` reports an overflow. Using `+= 1` reports an attempted float assignment. Both leave the integer intact. Reference diagnostics show `class@anonymous` even though `get_class()` returns the full name including a NUL byte and source location.
 
 PHP counts fixed parameters when checking magic methods, including abstract and interface declarations. `__get(...$args)` fails at compile time, while `__get($name, ...$args)` receives an empty array after the name. The fixed parameter cannot be passed by reference.
+
+`debug_zval_dump($x)` adds an owner while it inspects the object. Passing `$x` twice adds two owners before either dump. Assigning `$alias =& $x` adds none. Kin reports counts for selected ordinary objects, enum cases, weak references and lazy objects. It hides the payload of `SensitiveParameterValue`. General string and array counts, custom debug views and complex call frames remain incomplete.
 
 [Object lifetime](lifetime.blood) covers `__destruct` at last release and request shutdown, including selected cycles and resurrection. [Magic dispatch](magic.blood) handles `__get`, `__set`, `__isset`, `__unset`, `__call`, `__callStatic`, `__invoke`, `__toString`, `Stringable` and direct `__debugInfo` views in `var_dump` and `print_r`. Use `isset` and `empty` with a single variable path. Literal-key writes to `$GLOBALS` let hooks replace a global binding. Nested overloaded paths, debug views inside arrays, serialization and export hooks, and cleanup during exception unwinding remain incomplete or unsupported.
 

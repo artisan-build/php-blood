@@ -832,7 +832,7 @@ priv fn missing_argument(mut p: Parser, start: u64) -> bool {
     true
 }
 
-priv fn dump_arguments(mut p: Parser, line: u64) fails { std.Malformed } {
+priv fn dump_arguments(mut p: Parser, line: u64, zval: bool) fails { std.Malformed } {
     expect(mut p, "(")?
     let start = p.cursor
     let begin = p.code.len()
@@ -840,6 +840,7 @@ priv fn dump_arguments(mut p: Parser, line: u64) fails { std.Malformed } {
     let spread = ""
     let spread_line = line
     if peek(p) == ")" {
+        if zval { emit(mut p, line, ["debug_zval_dump"]); p.cursor += 1; return }
         // An empty call fails at runtime, just like an empty unpack.
         spread = temporary(mut p)
         emit(mut p, line, ["array", spread.clone()])
@@ -847,6 +848,7 @@ priv fn dump_arguments(mut p: Parser, line: u64) fails { std.Malformed } {
     while peek(p) != ")" {
         if peek(p) == "," && missing_argument(mut p, start) { break }
         if accept(mut p, "...") {
+            if zval { fail std.Malformed { at: line } }
             if spread.is_empty() {
                 spread = temporary(mut p)
                 emit(mut p, line, ["array", spread.clone()])
@@ -876,7 +878,7 @@ priv fn dump_arguments(mut p: Parser, line: u64) fails { std.Malformed } {
         let base = p.temps
         let path = expression(mut p)?
         let more = accept(mut p, ",")
-        if args.is_empty() && !more && !path.contains("/") { args.push(move path); break }
+        if !zval && args.is_empty() && !more && !path.contains("/") { args.push(move path); break }
         emit(mut p, line, ["copy", captured.clone(), move path])
         cleanup(mut p, base, line)
         args.push(move captured)
@@ -889,10 +891,11 @@ priv fn dump_arguments(mut p: Parser, line: u64) fails { std.Malformed } {
         p.code.push(Instruction { words: move check, line, target: args.len() })
     }
     for i in 0..args.len() {
-        p.code.push(Instruction { words: ["dump", args[i].clone()], line, target: i+1 })
+        let op = if zval { "debug_zval_dump" } else { "dump" }
+        p.code.push(Instruction { words: [move op, args[i].clone()], line, target: i+1 })
     }
     // PHP releases the argument list in call order after the last dump.
-    if args.len() > 1 && spread.is_empty() {
+    if (zval || args.len() > 1) && spread.is_empty() {
         for arg in args { emit(mut p, line, ["unset", arg.clone()]) }
         p.temps -= args.len()
     }

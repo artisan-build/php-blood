@@ -121,6 +121,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+enum/cases-refcount enum/unserialize-refcount weakrefs/weakrefs_001
 float_prec_001
 get_defined_functions_basic
 string_offset_as_object string_offset_errors
@@ -1422,6 +1423,12 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
     for case in ['bug70674', 'closures_001', 'closures_002', 'closures_003', 'closures_004', 'closures_005',
                  'default_value_internal_userland_arginfo', 'parameters_001', 'ReflectionReference', 'ReflectionReference_bug78263']:
         compare_source('reflection '+case, *fixture_parts(reflection / (case+'.phpt')))
+    compare_source('zval inspection distinguishes argument copies, aliases and borrowed receivers', b'''<?php
+        class Counter {function inspect(){debug_zval_dump($this);} function nested(){$this->inspect();}}
+        $x=new Counter; $alias=&$x; debug_zval_dump($x,$alias);
+        $x->nested(); call_user_func([$x,'inspect']);
+        $pair=[$x,'inspect']; call_user_func($pair);
+        $o=new stdClass; $o->child=$x; $o->self=$o; debug_zval_dump($o);''')
     compare_source('invoke binds the inspected names but runs the supplied closure with its captures', b'''<?php
         $x=5; $f=fn($a)=>$x+$a;
         $class=(new ReflectionClass($f))->getMethod('__invoke');
