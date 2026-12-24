@@ -79,8 +79,12 @@ priv fn import_names(mut p: Parser) fails { std.Malformed } {
         let parts = target.split("\\")
         let renamed = std.text.eq_ignore_ascii_case(peek(p), "as")
         let alias = if renamed { p.cursor += 1; identifier(mut p)? } else { parts[parts.len()-1].clone() }
+        if renamed { check_declaration_name(mut p, alias, p.tokens[p.cursor-1].line, false) }
         if !renamed && parts.len() == 1 && p.scope.name.is_empty() {
             emit(mut p, line, ["compile_warning", "Warning: The use statement with non-compound name '$target' has no effect"])
+        }
+        if kind == "class" && reserved_class_name(alias) {
+            emit(mut p, line, ["declaration_error", "Cannot use $target as $alias because '$alias' is a special class name"])
         }
         let conflict = p.scope.declared.contains("$kind:${std.text.ascii_lower_str(alias)}") && !std.text.eq_ignore_ascii_case(target, qualified(p.scope, alias))
         for item in p.scope.imports {

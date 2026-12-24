@@ -41,6 +41,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+typehints/fq_nullable
 errmsg/errmsg_024 errmsg/errmsg_040 errmsg/bug43344_1
 this-reserved/bug34358
 traits/bug55372 traits/bugs/overridding-static-property-with-doc-block traits/gh12468_1 traits/gh12468_2 traits/trait_exists_002

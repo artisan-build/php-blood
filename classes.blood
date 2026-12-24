@@ -16,6 +16,12 @@ priv fn reserved_token(name: str) -> str {
     }
 }
 
+priv fn reserved_class_name(name: str) -> bool {
+    let parts = std.text.ascii_lower_str(name).split("\\")
+    let last = parts[parts.len()-1]
+    reflected_builtin(last) || last == "self" || last == "parent" || last == "static"
+}
+
 priv fn check_declaration_name(mut p: Parser, name: str, line: u64, function: bool) {
     let token = reserved_token(name)
     if token.is_empty() || (function && token == "readonly") { return }
@@ -167,10 +173,8 @@ priv fn class_decl(mut p: Parser, attrs: CallAttributes, conditional: bool) fail
     if owner == "_" {
         emit(mut p, kind_line, ["compile_warning", "Deprecated: Using \"_\" as $description name is deprecated since 8.4"])
     }
-    let reserved: Vec<str> = ["int", "float", "string", "bool", "true", "false", "null", "mixed", "never", "void", "object", "iterable", "self", "parent"]
-    let key = std.text.ascii_lower_str(owner)
     check_declaration_name(mut p, owner, name_line, false)
-    if reserved.contains(key) {
+    if reserved_class_name(owner) {
         emit(mut p, kind_line, ["declaration_error", "Cannot use \"$owner\" as $description name as it is reserved"])
     }
     let full = declaration_name(mut p, line, "class", owner)
