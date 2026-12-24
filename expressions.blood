@@ -688,31 +688,15 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         expect(mut p, ")")?
         emit(mut p, line, ["array", dst.clone()])
         emit(mut p, line, ["gc_collect_cycles", dst.clone()])
-    } else if accept(mut p, "get_defined_vars") {
-        expect(mut p, "(")?
-        expect(mut p, ")")?
-        emit(mut p, line, ["symbol", "view", "", dst.clone()])
-    } else if peek(p) == "func_get_args" || peek(p) == "func_num_args" || peek(p) == "func_get_arg" {
-        let op = take_token(mut p)?
-        expect(mut p, "(")?
-        let index = if op == "func_get_arg" { expression(mut p)? } else { "" }
-        expect(mut p, ")")?
-        emit(mut p, line, [move op, dst.clone(), move index])
-    } else if (peek(p) == "get_class" || peek(p) == "get_parent_class") && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == ")" {
-        let op = take_token(mut p)?
-        expect(mut p, "(")?
-        expect(mut p, ")")?
-        emit(mut p, line, ["scope_class", dst.clone(), move op])
-    } else if accept(mut p, "get_called_class") {
-        expect(mut p, "(")?
-        expect(mut p, ")")?
-        emit(mut p, line, ["called_class", dst.clone()])
+    } else if peek(p) == "get_defined_vars" || peek(p) == "get_called_class" || peek(p) == "get_class" || peek(p) == "get_parent_class" ||
+        peek(p) == "func_get_args" || peek(p) == "func_num_args" || peek(p) == "func_get_arg" {
+        inspection_arguments(mut p, line, dst)?
     } else if array_edit(peek(p)) || array_total(peek(p)) || window_builtin(peek(p)) || peek(p) == "array_column" || peek(p) == "range" || peek(p) == "settype" || array_forwarder(peek(p)) {
         lookup_arguments(mut p, line, dst)?
     } else if peek(p) == "gettype" || peek(p) == "strlen" || peek(p) == "strtolower" || peek(p) == "strtoupper" ||
         peek(p) == "chr" || peek(p) == "ord" || peek(p) == "bin2hex" || peek(p) == "str_increment" || peek(p) == "str_decrement" ||
         peek(p) == "is_callable" || peek(p) == "function_exists" ||
-        array_reader(peek(p)) || type_predicate(peek(p)) || peek(p) == "get_class" || peek(p) == "get_parent_class" || peek(p) == "spl_object_id" {
+        array_reader(peek(p)) || type_predicate(peek(p)) || peek(p) == "spl_object_id" {
         let builtin = take_token(mut p)?
         expect(mut p, "(")?
         let label = if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
@@ -804,11 +788,50 @@ priv fn precedence(op: str) -> u64 {
     0
 }
 
+// PHP evaluates positional arguments before rejecting an incorrect count.
+// Capture them in order so a later write cannot change an earlier trace value.
+priv fn inspection_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malformed } {
+    let op = take_token(mut p)?
+    let optional = op == "get_class" || op == "get_parent_class"
+    let single = op == "func_get_arg"
+    let named = false
+    let call: Vec<str> = [op.clone(), dst.clone()]
+    expect(mut p, "(")?
+    while !accept(mut p, ")") {
+        let error = ""
+        if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
+            let key = identifier(mut p)?
+            p.cursor += 1
+            named = true
+            if (!optional && !single) || key != primary_parameter(op) { error = "Error: Unknown named parameter $$$key" }
+            else if call.len() > 2 { error = "Error: Named parameter $$$key overwrites previous argument" }
+        } else if named { emit(mut p, line, ["declaration_error", "Cannot use positional argument after named argument"]) }
+        let value = expression(mut p)?
+        let saved = temporary(mut p)
+        emit(mut p, line, ["copy", saved.clone(), move value])
+        if !error.is_empty() { emit(mut p, line, ["argument_error", move error]) }
+        call.push(move saved)
+        if !accept(mut p, ",") { expect(mut p, ")")?; break }
+    }
+    let count = call.len()-2
+    if (single && count != 1) || (optional && count > 1) || (!single && !optional && count != 0) {
+        let expected = if single { "exactly 1 argument" } else if optional { "at most 1 argument" } else { "exactly 0 arguments" }
+        let failure: Vec<str> = ["inspection_error", "ArgumentCountError: $op() expects $expected, $count given", move op]
+        for i in 2..call.len() { failure.push(call[i].clone()) }
+        call = move failure
+    } else if optional && count == 0 { call = ["scope_class", dst.clone(), move op] }
+    else if op == "get_defined_vars" { call = ["symbol", "view", "", dst.clone()] }
+    else if op == "get_called_class" { call[0] = "called_class" }
+    else if named && op == "get_class" { call[0] = "named_get_class" }
+    emit(mut p, line, move call)
+}
+
 priv fn primary_parameter(op: str) -> str {
     if type_predicate(op) { return "value" }
     if array_reader(op) { return "array" }
     match op {
         "gettype" | "is_callable" => "value",
+        "func_get_arg" => "position",
         "get_class" | "spl_object_id" => "object", "get_parent_class" => "object_or_class",
         "chr" => "codepoint", "ord" => "character",
         "function_exists" => "function",
