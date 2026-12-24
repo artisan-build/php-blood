@@ -10,6 +10,7 @@ priv struct Output {
     status: u8, fatal_call: str, fatal_args: Vec<Value>, uncaught_file: str,
     engine_message: Vec<u8>, uncaught_detail: Vec<u8>,
     buffers: Vec<OutputBuffer>,
+    direct_prefix: std.bytes.Bytes,
     data: std.bytes.Bytes, errors: std.bytes.Bytes, inline_errors: bool, line: u64, unsupported: bool, fatal: str,
     uncaught: str, file: str, reporting: i64, reporting_setting: IniSetting, suppression: Vec<i64>, handlers: Vec<Callback>, exceptions: Vec<Callback>,
     notices: Vec<PendingNotice>, last: Option<Notice>, shutdown: Vec<ShutdownCall>, shutdown_index: u64, parser_error: bool
@@ -17,6 +18,7 @@ priv struct Output {
 
 priv fn output(inline_errors: bool) -> Output {
     Output { ticks: [], tick_count: 0, response_code: 0, status_line: false, final_headers: false,
+        direct_prefix: std.bytes.Bytes.new(),
         ignore_repeated_errors: ini_setting("0"), ignore_repeated_source: ini_setting("0"), last_file: "",
         header_root: 0, sent_line: 0, sent_file: "", sending: .None, pending_debug: [], byte_write: .None, buffers: [], data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1, unsupported: false, fatal: "",
         uncaught: "", file: "Standard input code", reporting: -1, reporting_setting: ini_setting("-1"), suppression: [], handlers: [], exceptions: [], notices: [], last: .None,
@@ -902,6 +904,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         if lines.is_empty() { return 0 }
         run(lines)
     }
+    std.sys.Stdio.write_out(out.direct_prefix)?
     for buffer in out.buffers { std.sys.Stdio.write_out(buffer.parent)? }
     std.sys.Stdio.write_out(out.data)?
     std.sys.Stdio.write_err_bytes(out.errors)?

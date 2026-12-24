@@ -811,6 +811,8 @@ Only `php://memory` and `php://temp` accept writes. Both stay in memory under th
 
 Kin models `STDIN`, `STDOUT` and `STDERR` as resource values, without opening or closing host streams. An explicit cast to string produces `Resource id #2` for `STDOUT`, but passing it to `strlen` throws. `serialize` writes integer zero and `var_export` writes `NULL`.
 
+Writes to `STDOUT` and `php://stdout` bypass output buffering and leave headers unsent. `php://output` writes through the active buffer like `echo`. `STDERR` and `php://stderr` go to the diagnostic stream. Kin models the pipes used by the harness: `ftell(STDOUT)` returns `false` before a write and `0` after one byte. A terminal or regular file can behave differently. Kin collects the bytes until the request finishes, so `fflush` cannot drive an interactive session.
+
 PHP rejects writes through `?->` before execution, even inside `if (false)`. Passing the result to a reference parameter instead raises a catchable `Error` at the call. And [iterating by reference](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/nullsafe_operator/023.phpt) is legal: `foreach ($o?->items as &$v)` works on a copy of the array, but entries already shared by reference still point to their original cells.
 
 [`range`](ranges.blood) accepts integer, floating-point and byte endpoints, optional steps and named arguments. The prototype stops at 4,096 elements. `str_repeat` limits its output to 1 MiB. Direct `pow` calls use the exponentiation operator and `gettype` reports PHP's legacy type names.

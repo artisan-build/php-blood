@@ -87,11 +87,26 @@ priv fn encode_url(text: Vec<u8>, raw: bool, mut out: Output) -> Vec<u8> {
     bytes
 }
 
+priv enum StreamSink { Memory, Output, Stdout, Stderr }
+
 priv struct DataStream {
+    sink: StreamSink,
     id: i64, wrapped: bool, data_url: bool, writable: bool, append: bool, bytes: Vec<u8>,
     // PHP's outer stream counts bytes transferred. The memory buffer's
     // cursor can move independently on truncate or an append-mode write.
     position: u64, cursor: u64, eof: bool, closed: bool
+}
+
+priv fn output_stream(id: i64, move sink: StreamSink) -> DataStream {
+    DataStream { id, sink: move sink, wrapped: false, data_url: false, writable: true, append: false,
+        bytes: [], position: 0, cursor: 0, eof: false, closed: false }
+}
+
+priv fn stream_index(mut h: Heap, id: i64) -> u64 {
+    for i in 0..h.streams.len() { if h.streams[i].id == id { return i } }
+    let index = h.streams.len()
+    if id == 2 || id == 3 { h.streams.push(output_stream(id, if id == 2 { .Stdout } else { .Stderr })) }
+    index
 }
 
 priv fn resource_live(h: Heap, id: i64) -> bool {
@@ -164,6 +179,17 @@ priv fn resize_stream(mut h: Heap, index: u64, size: u64, mut out: Output) {
 
 priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64, mut out: Output) -> Value {
     if count == 0 { return .Int(0) }
+    if !(h.streams[index].sink is .Memory) {
+        let bytes = data[..count]
+        if h.streams[index].sink is .Stderr { out.errors.push_bytes(bytes) }
+        else if h.streams[index].sink is .Output { out.data.push_bytes(bytes) }
+        // Direct stdout bypasses both buffering and the first-header callback.
+        else if out.sent_line == 0 { out.direct_prefix.push_bytes(bytes) }
+        else if out.buffers.is_empty() { out.data.push_bytes(bytes) }
+        else { out.buffers[0].parent.push_bytes(bytes) }
+        h.streams[index].position += count
+        return .Int(count.to_i64())
+    }
     if h.streams[index].data_url { diagnose(mut out, "Notice: $op(): Stream is not writable") }
     if !h.streams[index].writable { return .Bool(false) }
     let size = h.streams[index].bytes.len()
@@ -191,8 +217,10 @@ priv fn record_length(bytes: Vec<u8>, start: u64, count: u64, ending: Vec<u8>) -
 
 priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Stream(id) = args[0] else { assert false; return .Null }
-    let index = for i in 0..h.streams.len() { if h.streams[i].id == id { break i } } else { h.streams.len() }
+    let index = stream_index(mut h, id)
     if index == h.streams.len() { out.unsupported = true; return .Null }
+    if !(h.streams[index].sink is .Memory) && op != "fflush" && op != "fwrite" && op != "fputs" &&
+        op != "ftell" && op != "feof" && !(op == "fclose" && id > 3) { out.unsupported = true; return .Null }
     if op == "fgetcsv" { return csv_read(mut h, index, args, mut out) }
     if op == "fflush" { return .Bool(true) }
     if op == "ftruncate" {
@@ -226,7 +254,15 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
         h.streams[index].eof = false
         return .Int(0)
     }
-    if op == "ftell" { return .Int(h.streams[index].position.to_i64()) }
+    if op == "ftell" {
+        let pos = h.streams[index].position.to_i64()
+        // The CLI harness uses pipes. PHP starts a non-seekable descriptor
+        // at -1, then advances that position by the number of bytes written.
+        if h.streams[index].sink is .Stdout || h.streams[index].sink is .Stderr {
+            return if pos == 0 { .Bool(false) } else { .Int(pos-1) }
+        }
+        return .Int(pos)
+    }
     if op == "feof" { return .Bool(h.streams[index].eof) }
     if op == "rewind" {
         h.streams[index].position = 0
@@ -239,7 +275,7 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
     let destination = h.streams.len()
     if copy {
         let .Stream(target) = args[1] else { assert false; return .Null }
-        for i in 0..h.streams.len() { if h.streams[i].id == target { destination = i; break } }
+        destination = stream_index(mut h, target)
         if destination == index || destination == h.streams.len() { out.unsupported = true; return .Null }
         limit = if args.len() > 2 && args[2] is .Int(n) && n >= 0 { n } else { -1 }
         // A rejected write leaves the source one transfer buffer further on.
@@ -305,11 +341,21 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     let prefix = std.text.from_utf8_slice(input[0..comma]) ?? ""
     let source = !h.source_bytes.is_empty() && binary_text(args[0]) == h.filename
     let memory = !source && comma == input.len() && (prefix == "php://memory" || prefix == "php://temp")
-    if !source && !memory && !prefix.starts_with("data:") { out.unsupported = true; return .Null }
+    let sink = op == "fopen" && comma == input.len() && (prefix == "php://output" || prefix == "php://stdout" || prefix == "php://stderr")
+    if !source && !memory && !sink && !prefix.starts_with("data:") { out.unsupported = true; return .Null }
     let context: u64 = if op == "fopen" { 3 } else { 2 }
     if args.len() > context && args[context] != Value.Null && args[context] != Value.Stream(4) {
         out.fatal = "TypeError: $op(): supplied resource is not a valid Stream-Context resource"
         return .Null
+    }
+    if sink {
+        let modes: Vec<str> = ["w", "wb", "wt", "a", "ab", "at"]
+        if !modes.contains(binary_text(args[1])) { out.unsupported = true; return .Null }
+        let id = h.next_resource
+        h.next_resource += 1
+        let kind = if prefix == "php://output" { StreamSink.Output } else if prefix == "php://stdout" { StreamSink.Stdout } else { StreamSink.Stderr }
+        h.streams.push(output_stream(id, move kind))
+        return .Stream(id)
     }
     if op == "fopen" && !memory {
         let mode = binary_text(args[1])
@@ -393,7 +439,7 @@ priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, bytes: Vec<u8>, li
             if b == 'a' { append = true }
             if !data_url && (append || b == 'w' || b == '+') { writable = true }
         }
-        h.streams.push(DataStream { id, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
+        h.streams.push(DataStream { id, sink: .Memory, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
         return .Stream(id)
     }
     let offset = if args.len() > 3 && args[3] is .Int(n) { n } else { 0 }
