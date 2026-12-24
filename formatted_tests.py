@@ -27,7 +27,8 @@ def check_fixture(path, parts):
     kind, source, expected, _ = parts
     name = path.with_suffix('.php').name
     needs_filename = name.encode() in expected or (kind == b'EXPECTF' and b'%s.php' in expected)
-    if kind not in (b'EXPECTF', b'EXPECTREGEX') or not needs_filename:
+    reads_source = b'__FILE__' in source and (b'fopen(' in source or b'file_get_contents(' in source)
+    if not reads_source and (kind not in (b'EXPECTF', b'EXPECTREGEX') or not needs_filename):
         return check_output(*parts)
     # Some patterns require the basename or just its suffix. Keep the source isolated
     # from the archive and use PHP's canonical filename on both sides.
@@ -90,6 +91,17 @@ def check_output(kind, source, expected, options=None, *, script=None):
 
 
 def controls():
+    source = (b'<?php $f=fopen(__FILE__,"rb"); echo fread($f,5), ":", '
+              b'get_resource_id($f), ":", get_resource_id(fopen("data:,x","r")), ":", '
+              b'get_resource_id(fopen(__FILE__,"r")), ":", file_get_contents(__FILE__,offset:-3);'
+              b'__halt_compiler();A\x00\xff')
+    parts = (b'EXPECT', source, b'<?php:5:6:8:A\x00\xff', {})
+    if check_fixture(Path('named,source.phpt'), parts) != 'pass':
+        raise SystemExit('Named source did not preserve stream IDs and binary trailer')
+    for expr in [b'fopen(__FILE__,"w")', b'file_get_contents(__FILE__.".other")']:
+        status, output, _ = run(['./php_blood', '--php', '--source-name', '/virtual.php'], b'<?php echo '+expr+b';')
+        if status != 2 or output:
+            raise SystemExit(f'Accepted unsupported stream access: {expr!r}')
     for kind, expected, valid, invalid in [
         (b'EXPECT', b'\nfirst\nsecond\n', b' first\r\nsecond', b'first\n second'),
         (b'EXPECT', b'%d', b'%d\n', b'42'),

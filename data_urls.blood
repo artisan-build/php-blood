@@ -120,7 +120,7 @@ priv fn read_stream(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     .Binary(move bytes)
 }
 
-// Only inline content is readable. No path, network or wrapper fallback.
+// The source name is an exact key for stdin bytes, never a path to open.
 priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(input) = args[0] else { assert false; return .Null }
     if input.contains(0) {
@@ -129,7 +129,8 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     }
     let comma = for i in 0..input.len() { if input[i] == ',' { break i } } else { input.len() }
     let prefix = std.text.from_utf8_slice(input[0..comma]) ?? ""
-    if !prefix.starts_with("data:") { out.unsupported = true; return .Null }
+    let source = !h.source_bytes.is_empty() && binary_text(args[0]) == h.filename
+    if !source && !prefix.starts_with("data:") { out.unsupported = true; return .Null }
     let context: u64 = if op == "fopen" { 3 } else { 2 }
     if args.len() > context && args[context] != Value.Null {
         out.fatal = "TypeError: $op(): supplied resource is not a valid Stream-Context resource"
@@ -143,6 +144,10 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     if limit < 0 {
         out.fatal = "ValueError: file_get_contents(): Argument #5 ($$length) must be greater than or equal to 0"
         return .Null
+    }
+    if source {
+        let bytes = h.source_bytes.clone()
+        return stream_result(mut h, op, args, bytes, limit, 1, mut out)
     }
     let start: u64 = if prefix.starts_with("data://") { 7 } else { 5 }
     let error = ""
@@ -171,11 +176,15 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
         return .Bool(false)
     }
     // PHP opens an inner memory stream and its wrapper even for a one-shot read.
-    h.last_resource += 2
+    stream_result(mut h, op, args, bytes, limit, 2, mut out)
+}
+
+priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, bytes: Vec<u8>, limit: i64, resources: i64, mut out: Output) -> Value {
+    let id = h.next_resource
+    h.next_resource += resources
     if op == "fopen" {
         h.stream_bytes += bytes.len()
         if h.stream_bytes > 1048576 { out.unsupported = true; return .Null }
-        let id = h.last_resource
         h.streams.push(DataStream { id, bytes: bytes.clone(), position: 0, eof: false })
         return .Stream(id)
     }
