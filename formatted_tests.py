@@ -277,6 +277,10 @@ if __name__ == '__main__':
                     'SplObjectStorage/SplObjectStorage_coalesce', 'SplObjectStorage/SplObjectStorage_var_dump',
                     'ArrayObject/arrayObject_getFlags_basic2', 'ArrayObject/arrayObject_setFlags_basic1',
                     'ArrayObject/arrayObject_setFlags_basic2',
+                    'ArrayObject/ArrayObject_enum', 'ArrayObject/arrayObject_clone_basic2',
+                    'ArrayObject/arrayObject___construct_basic2', 'ArrayObject/arrayObject___construct_basic3',
+                    'ArrayObject/arrayObject___construct_basic4', 'ArrayObject/arrayObject___construct_basic5',
+                    'ArrayObject/arrayObject___construct_basic6',
                     'ArrayObject/arrayObject_asort_basic1', 'ArrayObject/arrayObject_ksort_basic1',
                     'ArrayObject/array_015', 'ArrayObject/arrayObject_exchangeArray_basic1'],
         }

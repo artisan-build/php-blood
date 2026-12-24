@@ -20,6 +20,30 @@ priv fn storage_offset(mut h: Heap, id: u64, op: str, move raw: Value, move valu
         out.fatal = "TypeError: Cannot $action offset of type ${given_type(h, key)} $where"
         return 0
     }
+    if h.tables[src].handle != 0 {
+        if append { out.unsupported = true; return 0 }
+        let name = if key is .Int(n) { "$n" } else { binary_text(key) }
+        let pos = position(h.tables[src], .Binary(std.bytes.of_str(name)))
+        if pos < h.tables[src].entries.len() && h.tables[src].fields[pos].access == "public" {
+            let cell = h.tables[src].entries[pos].cell
+            if remove { assign(mut h, cell, .Undefined); return 0 }
+            // Direct SPL writes bypass normal property coercion. A reference
+            // from foreach still carries its original type source.
+            if write { assign(mut h, cell, move value); return cell }
+            // Zend checks the indirect slot itself for a declared property,
+            // even when the slot points at null or an uninitialized value.
+            if (op == "isset" || op == "offsetexists") && !h.tables[src].fields[pos].owner.is_empty() { return cell }
+            if op == "isset" && h.cells[cell].value == Value.Null { return 0 }
+            if h.cells[cell].value != Value.Undefined { return cell }
+        }
+        if write || op == "ref" || op == "nested" {
+            if pos < h.tables[src].entries.len() || name.contains("\0") { out.unsupported = true; return 0 }
+            add_field(mut h, src, dynamic_field(move name), move value)
+            return h.tables[src].entries[pos].cell
+        }
+        if op == "dimension" || op == "offsetget" { missing_array_key(key, mut out) }
+        return 0
+    }
     let pos = position(h.tables[src], key)
     if pos == h.tables[src].entries.len() {
         if write || op == "ref" || op == "nested" {

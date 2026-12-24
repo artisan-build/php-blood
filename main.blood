@@ -213,7 +213,9 @@ priv fn walk_destination(mut h: Heap, root: Place, parts: Vec<str>, start: u64, 
         }
         let id = if h.cells[parent].value is .Array(_) { writable(mut h, parent) }
         else if h.cells[parent].value is .Object(container) && array_backed(h.tables[container]) {
-            iterator_storage(h, container)
+            let storage = iterator_storage(h, container)
+            if h.tables[storage].handle != 0 { out.unsupported = true; return .None }
+            storage
         } else {
             if h.cells[parent].value is .Binary(_) {
                 reject_string_update(h, parts[i], i+1 < parts.len(), if removing { "unset" } else { "reference" }, mut out)
@@ -560,7 +562,7 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
     } else { destination(mut h, path, .Assign, mut out) }
     let .Some(p) = target else {
         drop_value(mut h, v)
-        assert !out.fatal.is_empty()
+        assert out.unsupported || !out.fatal.is_empty()
         return
     }
     let c = lookup(h, p)

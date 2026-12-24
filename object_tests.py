@@ -180,6 +180,16 @@ def dispatch():
         try{strlen(text:side());}catch(Error $e){echo $e->getMessage();}
         try{ord('a',character:side());}catch(Error $e){echo $e->getMessage();}
         var_dump(chr(codepoint:65),array_first(array:[3,4]),is_int(value:4));''')
+    diagnostics('SPL direct and indirect loop references disagree on property types', b'''<?php
+        class Box { public string $a='x'; }
+        $x=new Box;$y=new Box;
+        foreach(new ArrayIterator($x) as &$v)$v=7;
+        foreach(new ArrayObject($y) as &$w)$w=7;
+        var_dump($x,$y);''')
+    diagnostics('SPL object offsets see declared null and skip uninitialized properties', b'''<?php
+        class Box { public $a=null; public int $b; private $c=1; }
+        $o=new Box;$s=new ArrayObject($o);
+        var_dump(isset($s['a']),isset($s['b']),count($s),iterator_to_array($s),$s->getArrayCopy());''')
     diagnostics('SPL sorting keeps the cursor position and separates exported storage', b'''<?php
         $a=new ArrayObject([3,1,2]);$data=$a->__serialize();$i=$a->getIterator();$i->next();
         $i->asort();var_dump($i->key(),$i->current(),$data[1],$a->getArrayCopy());''')

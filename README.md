@@ -59,15 +59,15 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,955 selected programs in three groups.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 3,958 selected programs in three groups.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 1,757 Zend programs against literal `--EXPECT--` bytes.
   They also check 344 standard extension tests (184 array, 114 string, six path, four object, fifteen general functions, five math, three versioning, twelve serialization and one URL test), 60 SPL tests, four random extension tests and eight core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 233 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 1,965 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
-  They also check 117 standard extension tests, 22 SPL tests and five core output tests. Six additional SPL programs and two standard extension programs use the literal PHPT rules above.
+* [Formatted tests](formatted_tests.py) run 1,968 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+  They also check 117 standard extension tests, 29 SPL tests and five core output tests. Six additional SPL programs and two standard extension programs use the literal PHPT rules above.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Some patterns require the original script basename, such as `double-start.php`, or a filename ending in `.php` (`%s.php`). Other programs read their own source through `__FILE__`. The runner writes these programs into a temporary directory for PHP. Kin reads the same bytes on stdin with `--php --source-name /absolute/path/double-start.php`. This sets `__FILE__`, `__DIR__`, closure names and diagnostic locations without opening the path or rewriting output. Other cases still use stdin on both sides.
@@ -283,7 +283,9 @@ Subclasses can override offset methods, counting and iteration. A property named
 
 SPL's [ArrayIterator and ArrayObject](array_iterator.blood) support direct offsets, by-reference loops, `append`, counting, cloning and `getArrayCopy`. An iterator from `getIterator()` follows its `ArrayObject` through `exchangeArray()` but keeps the flags from when it was created. `ArrayIterator` also supports cursor methods and integer `seek`. `ArrayObject` creates custom `ArrayIterator` subclasses without calling their constructors.
 
-The modern serialization hooks preserve the iterator class, flags, storage and members. Appending to the container changes the backing array returned by `__serialize()` until a write on the PHP array separates it. Sorting with `asort`, `ksort`, `natsort` or `natcasesort` separates the storage and preserves the iterator's position. Only arrays and these SPL containers can supply storage. Callback sorting, self-backed objects and legacy SPL payloads remain unsupported.
+The modern serialization hooks preserve the iterator class, flags, storage and members. Appending to the container changes the backing array returned by `__serialize()` until a write on the PHP array separates it. Sorting with `asort`, `ksort`, `natsort` or `natcasesort` separates the storage and preserves the iterator's position. Callback sorting, self-backed objects and legacy SPL payloads remain unsupported.
+
+PHP 8.5 deprecates using an object for storage. A by-reference loop over `new ArrayIterator($o)` coerces 7 to `"7"` for a public `string` property. The same loop over `new ArrayObject($o)` can leave an integer there. Kin checks these paths on ordinary objects. Hooked properties, sorting object storage, appending to it and nested offset writes remain gaps.
 
 Subclasses can override methods and declare properties separately from their backing storage. `get_mangled_object_vars()` reads those properties. An array cast, `var_export()` and ordinary JSON encoding use the stored items unless `STD_PROP_LIST` selects the properties. With `ARRAY_AS_PROPS`, a direct property access can reach an array key when the property is inaccessible or unset. Neither flag changes `getArrayCopy()`.
 
