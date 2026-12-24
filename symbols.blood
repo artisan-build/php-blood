@@ -142,11 +142,44 @@ priv fn symbol_place(mut h: Heap, w: Vec<str>, start: u64, end: u64, key: Value,
     .Some(.Item { table, index })
 }
 
+// Kin accepts one script and no script arguments. Never expose the host
+// process's flags or the source text of supplied companion units.
+priv fn seed_arguments(mut h: Heap, names: Vec<str>) {
+    let args = allocate(mut h)
+    let file = Value.Binary(std.bytes.of_str(h.filename))
+    let first = create(mut h, move file)
+    append_dense(mut h, args, first)
+    for name in ["argv", "argc"] {
+        let key = Value.Binary(std.bytes.of_str(name))
+        let .Some(place) = symbol_place(mut h, names, 1, names.len(), key, true, false) else { assert false; return }
+        let value = if name == "argv" { Value.Array(args) } else { Value.Int(1) }
+        if place is .Var(slot) {
+            let cell = create(mut h, move value)
+            h.vars[slot] = cell
+        } else {
+            let cell = lookup(h, place)
+            assign(mut h, cell, move value)
+        }
+    }
+}
+
 // Snapshot the selected scope, retaining only actual reference groups.
 priv fn symbol_view(mut h: Heap, w: Vec<str>, mut out: Output) {
     let outer = w[0] == "global_symbol" && !h.frames.is_empty()
     let result = allocate(mut h)
+    let global = outer || h.frames.is_empty()
+    if global {
+        for name in ["argv", "argc"] {
+            let key = Value.Binary(std.bytes.of_str(name))
+            let .Some(place) = symbol_place(mut h, w, 4, w.len(), key, false, outer) else { continue }
+            let cell = if outer && place is .Var(slot) { h.frames[0].vars[slot] } else { lookup(h, place) }
+            if cell == 0 || h.cells[cell].value == Value.Undefined { continue }
+            let copy = copy_element(mut h, cell)
+            insert(mut h, result, move key, copy)
+        }
+    }
     for i in 4..w.len() {
+        if global && (w[i] == "$$argv" || w[i] == "$$argc") { continue }
         let cell = if outer { h.frames[0].vars[i-4] } else { h.vars[i-4] }
         if cell == 0 || h.cells[cell].value == Value.Undefined { continue }
         let key = Value.Binary(std.bytes.of_str(w[i][1..]))
@@ -159,6 +192,7 @@ priv fn symbol_view(mut h: Heap, w: Vec<str>, mut out: Output) {
             let cell = h.tables[extra].entries[i].cell
             if cell == 0 { continue }
             let key = h.tables[extra].entries[i].key.clone()
+            if global && (binary_text(key) == "argv" || binary_text(key) == "argc") { continue }
             let copy = copy_element(mut h, cell)
             insert(mut h, result, move key, copy)
         }

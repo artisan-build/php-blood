@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+get_defined_vars
 constants/bug45910 constants/bug45910_2
 new_args_without_ctor
 attributes/deprecated/functions/deprecated_handler_001
@@ -2095,6 +2096,13 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('defined variables separate plain values but keep reference groups', b'''<?php
         function f($x){$y=&$x;$z=4;$name='dynamic';$$name=2;$t=get_defined_vars();
             $t['y']++;$t['z']++;var_dump($x,$z,$t);}f(1);''')
+    compare_source('CLI arguments are ordinary globals and snapshots separate argv', b'''<?php
+        $before=get_defined_vars(); $alias=&$argc;
+        function change(){global $argc; $argc++; $GLOBALS['argv'][0]='edited';}
+        change(); var_dump($alias,$argv,$before['argc'],$before['argv']);
+        unset($argc); var_dump(isset($GLOBALS['argc']),$alias);''')
+    compare_source('CLI argument lookup needs no directly spelled variable', b'''<?php
+        $name='argv';var_dump($$name,compact('argc'),array_slice(array_keys(get_defined_vars()),0,2));''')
     compare_source('foreach unsets a global without unsetting its alias or local', b'''<?php
         function remove(){ $x=3; foreach(['x','missing'] as $key) unset($GLOBALS[$key]); echo $x; }
         $x=7; $alias=&$x; remove(); var_dump(isset($x),$alias);''', b'3bool(false)\nint(7)\n')
