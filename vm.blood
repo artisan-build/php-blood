@@ -212,6 +212,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
             }
             magic = !b.magic.is_empty()
             opaque_magic = b.opaque_magic
+            if scope_builtin(b.builtin) { internal = b.builtin.clone() }
             if !b.builtin.is_empty() && class_kind(code, b.scope) == "enum" { internal = b.builtin.clone() }
             if callback && (b.builtin == "var_dump" || b.builtin == "array_multisort" || (window_builtin(b.builtin) && b.builtin != "var_export" && !array_set(b.builtin))) { internal = b.builtin.clone() }
             if !callback && window_builtin(b.builtin) && !variadic_window(b.builtin) && b.builtin != "var_export" && !replacement_call(b.builtin) { internal = b.builtin.clone() }
@@ -240,6 +241,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         else if internal.ends_with("::cases") { ["static_method", internal.clone(), "public", "array"] }
         else if internal.contains("::") { ["static_method", internal.clone(), "public", "", "$$value", "", "string|int"] }
         else if internal == "array_multisort" { ["function", internal.clone(), "copy", "bool", "&$$array", "", "", "&$$rest", "...", ""] }
+        else if scope_builtin(internal) { scope_header(internal) }
         else if !internal.is_empty() { window_header(internal) } else { code[target].words.clone() }
     if w[0] == "iterator_arg" {
         let raw = read_value(h, w[5], mut out)
@@ -1393,11 +1395,16 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         else if op == "check_var" {
             if h.vars[variable(ins.words[1])] == 0 {
+                // An unresolved static receiver fails before reading the method variable.
+                let resolved = if ins.words.len() == 4 {
+                    let receiver = h.cells[h.vars[variable(ins.words[3])]].value
+                    receiver is .Object(_) || (receiver is .Binary(_) && !reflected_name(h, code, binary_text(receiver)).is_empty())
+                } else { true }
                 let by_ref = next < code.len() && (code[next].words[0] == "ref" ||
                     (code[next].words[0] == "dynamic_arg" && dynamic_reference(h, code, code[next])) ||
                     (code[next].words[0] == "leave" && !h.frames.is_empty() && returns_reference(code, h.frames[h.frames.len()-1].target) &&
                         (ins.words[1].contains("/") || code[h.frames[h.frames.len()-1].target].words[3].is_empty())))
-                if !by_ref { diagnose(mut out, "Warning: Undefined variable ${ins.words[2]}") }
+                if resolved && !by_ref { diagnose(mut out, "Warning: Undefined variable ${ins.words[2]}") }
             }
         }
         else if op == "complete" { next = transfer(mut h, code, .Normal, "", mut out) }

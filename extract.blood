@@ -8,27 +8,24 @@ priv fn valid_symbol(name: str) -> bool {
     true
 }
 
-priv fn extract_call(mut h: Heap, ins: Instruction, mut out: Output) {
-    let argc = ins.target-2
+priv fn extract_options(mut h: Heap, args: Vec<Value>, mut flags: i64, mut prefix: str, mut out: Output) {
+    let argc = args.len()
     if argc == 0 || argc > 3 {
         let limit = if argc == 0 { "at least 1 argument" } else { "at most 3 arguments" }
         out.fatal = "ArgumentCountError: extract() expects $limit, $argc given"
         return
     }
-    let input = read_value(h, ins.words[2], mut out)
-    let .Array(src) = input else {
-        out.fatal = "TypeError: extract(): Argument #1 ($$array) must be of type array, ${given_type(h, input)} given"
+    if !(args[0] is .Array(_)) {
+        out.fatal = "TypeError: extract(): Argument #1 ($$array) must be of type array, ${given_type(h, args[0])} given"
         return
     }
-    let flags: i64 = 0
-    let prefix = ""
-    for i in 3..ins.target {
-        let raw = read_value(h, ins.words[i], mut out)
-        let hint = if i == 3 { "int" } else { "string" }
-        let param = if i == 3 { "#2 ($$flags)" } else { "#3 ($$prefix)" }
+    for i in 1..argc {
+        let raw = args[i]
+        let hint = if i == 1 { "int" } else { "string" }
+        let param = if i == 1 { "#2 ($$flags)" } else { "#3 ($$prefix)" }
         let value = if raw == Value.Null && !h.strict {
             diagnose(mut out, "Deprecated: extract(): Passing null to parameter $param of type $hint is deprecated")
-            if i == 3 { Value.Int(0) } else { Value.Binary([]) }
+            if i == 1 { Value.Int(0) } else { Value.Binary([]) }
         } else { declared_value(mut h, raw, hint, h.strict, mut out) }
         if value == Value.Undefined {
             out.fatal = "TypeError: extract(): Argument $param must be of type $hint, ${given_type(h, raw)} given"
@@ -44,8 +41,18 @@ priv fn extract_call(mut h: Heap, ins: Instruction, mut out: Output) {
     }
     if !prefix.is_empty() && !valid_symbol(prefix) {
         out.fatal = "ValueError: extract(): Argument #3 ($$prefix) must be a valid identifier"
-        return
     }
+}
+
+priv fn extract_call(mut h: Heap, ins: Instruction, mut out: Output) {
+    let flags: i64 = 0
+    let prefix = ""
+    let args: Vec<Value> = []
+    for i in 2..ins.target { args.push(read_value(h, ins.words[i], mut out)) }
+    extract_options(mut h, args, mut flags, mut prefix, mut out)
+    if !out.fatal.is_empty() { return }
+    let .Array(src) = args[0] else { assert false; return }
+    let mode = flags & 255
     let refs = (flags & 256) != 0
     let cell = h.vars[variable(ins.words[2])]
     let table = if refs { writable(mut h, cell) } else { src }

@@ -64,7 +64,7 @@ def check_output(kind, source, expected, options=None, *, script=None):
             return 'unstable'
         references.append((args, reference))
     for args, reference in references:
-        if b'error_reporting' in options:
+        if options.get(b'error_reporting', -1) != -1:
             args.extend(['--error-reporting', str(options[b'error_reporting'])])
         if b'zend.exception_string_param_max_len' in options:
             args.extend(['--trace-limit', str(options[b'zend.exception_string_param_max_len'])])
