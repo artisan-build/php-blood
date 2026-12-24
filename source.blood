@@ -403,7 +403,7 @@ priv fn reference_path(mut p: Parser, line: u64) -> str fails { std.Malformed } 
     } else { path_of(mut p)? }
 }
 
-priv fn reference_assignment(mut p: Parser, line: u64, move dst: str, expression: bool) -> str fails { std.Malformed } {
+priv fn reference_assignment(mut p: Parser, line: u64, move dst: str, expression: bool, move returned: str) -> str fails { std.Malformed } {
     let start = p.code.len()
     let src = if bare_globals(p) {
         p.cursor += 1
@@ -438,6 +438,7 @@ priv fn reference_assignment(mut p: Parser, line: u64, move dst: str, expression
     let words: Vec<str> = ["ref", dst.clone(), move src, if call { "call" } else { "assignment" }]
     let result = if expression { temporary(mut p) } else { move dst }
     if expression { words.push(result.clone()) }
+    if !returned.is_empty() { words.push(move returned) }
     emit(mut p, line, move words)
     if expression { emit(mut p, line, ["ref_result", result.clone()]) }
     result
@@ -465,7 +466,7 @@ priv fn statement_operand(mut p: Parser) -> str fails { std.Malformed } {
     if accept(mut p, "=") {
         if dst == "this" { emit(mut p, line, ["declaration_error", "Cannot re-assign $$this"]) }
         if accept(mut p, "&") {
-            return reference_assignment(mut p, line, move dst, false)?
+            return reference_assignment(mut p, line, move dst, false, "")?
         } else {
             let src = assignment_expr(mut p)?
             dst = assignment_receiver(mut p, line, move dst)
@@ -638,6 +639,25 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         let src = if peek(p) == ";" { "" } else { expression(mut p)? }
         if p.returns_ref && nullsafe_result(p.code, p.code.len(), src) {
             emit(mut p, line, ["declaration_error", "Cannot take reference of a nullsafe chain"])
+        } else if p.returns_ref && src.starts_with("@") && !p.code.is_empty() {
+            // The result of a symbol lookup or static access is normally a
+            // snapshot. Resolve the live cell only for the returned operand.
+            let last = p.code.len()-1
+            let w = p.code[last].words
+            let root = src.split("/")[0].clone()
+            let symbol = (w[0] == "global_symbol" || w[0] == "symbol") && w[1] == "read" && w[3] == root
+            let field = w[0] == "static_access" && w[3] == "read" && w[4] == root
+            if symbol || field {
+                if symbol { p.code[last].words[1] = "nested" }
+                else { p.code[last].words[3] = if root == src { "reference" } else { "nested" } }
+                if root == src {
+                    src = temporary(mut p)
+                    emit(mut p, line, ["ref", src.clone(), move root])
+                }
+            } else if w[0] == "dimension" && w.len() == 4 && w[3] == "append_read" && w[2] == src {
+                src = w[1].clone()
+                p.code.truncate(last)
+            }
         }
         emit(mut p, line, ["leave", move src])
     } else if accept(mut p, "unset") {
