@@ -11,6 +11,11 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+traits/bug71275 traits/bugs/abstract-methods02 traits/bugs/abstract-methods03 traits/bugs/abstract-methods04
+traits/bugs/overridding-conflicting-methods traits/flattening002 traits/flattening003 traits/inheritance001 traits/inheritance002
+traits/language002 traits/language003 traits/language004 traits/language007 traits/language009 traits/property002
+traits/static_003 traits/static_forward_static_call traits/static_get_called_class exceptions/bug64135 exceptions/exception_002
+exceptions/exception_handler/bug40815 closures/closure_063 first_class_callable/first_class_callable_004 foreach/foreach_by_ref_repacking_insert
 traits/bug63911 traits/bug74922a
 bug60350 class_properties_dynamic bug37251 inheritance/abstract_inheritance_001 inheritance/abstract_inheritance_002
 grammar/regression_009 backtrace/debug_print_backtrace_from_main assert/expect_empty_stmt_bug optimizer/nan_warning_switch
@@ -30,6 +35,9 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+traits/bug55372 traits/bugs/overridding-static-property-with-doc-block traits/gh12468_1 traits/gh12468_2 traits/trait_exists_002
+exceptions/exception_during_by_reference_magic_get exceptions/exception_handler/exit_exception_handler closures/bug50146
+foreach/bug67633 foreach/foreach_002 foreach/foreach_013 foreach/foreach_shadowed_property foreach/goto_in_foreach
 traits/bug60809 traits/bug61998 get_class_methods/bug64239_1
 fibers/exit-in-fiber
 fibers/unfinished-fiber-with-finally fibers/unfinished-fiber-with-nested-try-catch
