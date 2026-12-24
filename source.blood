@@ -598,7 +598,7 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
     }
     if parse_label(mut p) { return }
     if peek(p) == "declare" {
-        if tick_directive(p) { tick_declaration(mut p)? } else { strict_declaration(mut p, false)? }
+        declare_statement(mut p, std.u64.MAX, false)?
         return
     }
     if std.text.eq_ignore_ascii_case(peek(p), "goto") {
@@ -885,36 +885,56 @@ priv fn cleanup(mut p: Parser, base: u64, line: u64) {
     }
 }
 
-priv fn strict_declaration(mut p: Parser, leading: bool) fails { std.Malformed } {
+priv fn declare_statement(mut p: Parser, header: u64, encoding_allowed: bool) fails { std.Malformed } {
     let line = row(p)
     expect(mut p, "declare")?
     expect(mut p, "(")?
-    expect(mut p, "strict_types")?
-    expect(mut p, "=")?
-    let token = take_token(mut p)?
-    let error = ""
-    if !leading { error = "strict_types declaration must be the very first statement in the script" }
-    else if peek(p) != ")" || (!std.text.is_ascii_digit(token.byte(0)) && token.byte(0) != 39 && token.byte(0) != 34) {
-        error = "declare(strict_types) value must be a literal"
-    } else if p.tokens[p.cursor+1].text != ";" { error = "strict_types declaration must not use block mode" }
-    else {
-        let value = if std.text.is_ascii_digit(token.byte(0)) { number_literal(token, line)? } else { "" }
-        if value != "i0" && value != "i1" { error = "strict_types declaration must have 0 or 1 as its value" }
-        if value == "i1" {
-            if p.code.is_empty() { emit(mut p, line, ["strict"]) }
-            else {
-                let last = p.code.len()-1
-                if p.code[last].words[0] == "include_unit" { p.code[last].words[2] = "strict" }
-            }
+    let previous = p.ticks
+    let strict = false
+    let invalid_strict = false
+    loop {
+        let name = identifier(mut p)?
+        let kind = std.text.ascii_lower_str(name)
+        expect(mut p, "=")?
+        let token = take_token(mut p)?
+        let quoted = token.byte(0) == 39 || token.byte(0) == 34
+        if (peek(p) != ")" && peek(p) != ",") || (!quoted && !std.text.is_ascii_digit(token.byte(0)) && !token.starts_with(".")) {
+            if kind == "encoding" { emit(mut p, line, ["modifier_error", "Encoding must be a literal"]) }
+            else { emit(mut p, line, ["declaration_error", "declare($name) value must be a literal"]) }
+            while !peek(p).is_empty() && peek(p) != ")" { p.cursor += 1 }
+            break
         }
-    }
-    if !error.is_empty() {
-        emit(mut p, line, ["declaration_error", move error])
-        p.cursor = p.tokens.len()-1
-        return
+        if kind == "ticks" {
+            p.cursor -= 1
+            let value = scalar(mut p)?
+            p.ticks = tick_rate(literal(value))
+        } else if kind == "encoding" {
+            emit(mut p, line, ["lex_warning", "Warning: declare(encoding=...) ignored because Zend multibyte feature is turned off by settings"])
+            if !encoding_allowed { emit(mut p, line, ["declaration_error", "Encoding declaration pragma must be the very first statement in the script"]) }
+        } else if kind == "strict_types" {
+            strict = true
+            let value = if quoted { "" } else { number_literal(token, line)? }
+            if header == std.u64.MAX { emit(mut p, line, ["declaration_error", "strict_types declaration must be the very first statement in the script"]) }
+            else if value == "i1" {
+                if p.code[header].words[0] == "include_unit" { p.code[header].words[2] = "strict" }
+                else { p.code[header].words[0] = "strict" }
+            } else if value != "i0" { invalid_strict = true }
+        } else { emit(mut p, line, ["compile_warning", "Warning: Unsupported declare '$name'"]) }
+        if !accept(mut p, ",") { break }
     }
     expect(mut p, ")")?
-    expect(mut p, ";")?
+    if accept(mut p, ";") {
+        if invalid_strict { emit(mut p, line, ["declaration_error", "strict_types declaration must have 0 or 1 as its value"]) }
+    } else {
+        if strict { emit(mut p, line, ["declaration_error", "strict_types declaration must not use block mode"]) }
+        if accept(mut p, ":") {
+            alternative_body(mut p, "enddeclare", false)?
+            expect(mut p, "enddeclare")?
+            expect(mut p, ";")?
+        } else { statement(mut p)? }
+        p.ticks = previous
+    }
+    tick_point(mut p, line)
 }
 
 priv struct SourceUnit { name: str, source: str }
@@ -1014,10 +1034,22 @@ priv fn top_level(mut p: Parser, unit: Option<SourceUnit>) fails { std.Malformed
     let inside = false
     let plain = false
     let includes: u64 = 0
-    while accept(mut p, ";") {}
+    let encoding_allowed = true
+    while accept(mut p, ";") { encoding_allowed = false }
+    // Reserve the file's mode before any declare block emits jump targets.
+    let header: u64 = 0
+    if peek(p) == "declare" && p.tokens[p.cursor+1].text != ":" {
+        if !p.code.is_empty() && p.code[p.code.len()-1].words[0] == "include_unit" { header = p.code.len()-1 }
+        else {
+            let prelude = std.mem.take(mut p.code)
+            let line = row(p)
+            emit(mut p, line, ["weak"])
+            for ins in prelude { p.code.push(ins.clone()) }
+        }
+    }
     while peek(p) == "declare" && p.tokens[p.cursor+1].text != ":" {
-        if tick_directive(p) { tick_declaration(mut p)? } else { strict_declaration(mut p, true)? }
-        while accept(mut p, ";") {}
+        declare_statement(mut p, header, encoding_allowed)?
+        while accept(mut p, ";") { encoding_allowed = false }
     }
     let first = p.cursor
     while !peek(p).is_empty() {
@@ -1036,8 +1068,7 @@ priv fn top_level(mut p: Parser, unit: Option<SourceUnit>) fails { std.Malformed
                 continue
             }
         }
-        if tick_directive(p) { tick_declaration(mut p)?; continue }
-        if peek(p) == "declare" { strict_declaration(mut p, false)?; break }
+        if peek(p) == "declare" { declare_statement(mut p, std.u64.MAX, false)?; continue }
         if std.text.eq_ignore_ascii_case(peek(p), "namespace") {
             let at = row(p)
             if p.cursor != first && !bracketed && !plain {

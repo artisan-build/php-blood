@@ -967,6 +967,14 @@ if __name__ == '__main__':
     compare_source('cast keys keep visibility bytes outside foreach', br'''<?php
         $o=(object)["\0A\0b"=>42,"\0*\0c"=>24];var_dump($o,(array)$o,get_object_vars($o));''')
     compare_source('short tags and newline swallowing', b'A<? echo 1;?>\r\n\r\n<?= __LINE__ ?>', b'A1\r\n3')
+    compare_source('leading tick blocks preserve jumps before strict mode', b'''<?php
+        declare(ticks=1){for($i=0;$i<2;$i++) echo $i;}
+        declare(strict_types=1);
+        function f(int $i) {echo $i;}
+        try { f("3"); } catch (TypeError $e) {echo 'strict';}''', b'01strict')
+    compare_source('tick rates accept a numeric prefix in a literal string', b'''<?php
+        function t(){echo 'T';} register_tick_function('t');
+        declare(ticks="2x"); echo 'a','b','c';''', b'aTbcT')
     compare_source('nested tick rates share a counter and coalesce adjacent ticks', b'''<?php
         function t(){ echo 'T'; }
         register_tick_function('t');
