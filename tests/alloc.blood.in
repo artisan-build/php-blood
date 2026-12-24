@@ -25,6 +25,16 @@ priv fn call_request(code: Vec<Instruction>) needs { LibMath, Entropy } {
     audit(h)
 }
 
+test "nested heredocs share a marker without retaining embedded tokens" {
+    provide { Allocator, LibMath, Entropy } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(compile_php("<?php $$f='strlen';echo <<<END\n  {$$f(<<<END\nhello\nEND)}\n  END;")?)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "forced fiber close unwinds nested finally blocks without returning" {
     let code = compile_php("<?php function step($$n):int{try{if($$n)return step($$n-1);return Fiber::suspend();}finally{if(!$$n)echo 5;}}$$f=new Fiber(fn()=>step(3));$$f->start();unset($$f);")?
     provide { Allocator, LibMath, Entropy } {

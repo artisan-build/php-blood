@@ -115,6 +115,18 @@ var_dump(<<<E
 
 
 def quoted_strings():
+    diagnostics('space switches from a variable to a constant naming a variable', br'''<?php
+        const key = 'other'; $key = 'direct'; $other = 'indirect';
+        echo "${key}|${key }|{${key}}";
+    ''')
+    diagnostics('braced call with independent document indentation', br'''<?php
+        $f = 'substr';
+        var_dump(<<<END
+            {$f(<<<'END'
+  before
+  END, 2, 3)}
+            END, __LINE__);
+    ''')
     diagnostics('identifiers use original bytes', '''<?php
         $é = 1; $e\u0301 = 2; $🐘 = ['鍵' => 3];
         echo "$é $e\u0301 $🐘[鍵]";

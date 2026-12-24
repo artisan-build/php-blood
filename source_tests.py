@@ -23,6 +23,7 @@ exceptions/exception_handler/bug40815 closures/closure_063 first_class_callable/
 traits/bug63911 traits/bug74922a
 bug60350 class_properties_dynamic bug37251 inheritance/abstract_inheritance_001 inheritance/abstract_inheritance_002
 grammar/regression_009 backtrace/debug_print_backtrace_from_main assert/expect_empty_stmt_bug optimizer/nan_warning_switch
+heredoc_nowdoc/bug47516
 generators/yield_closure generators/ignored_send_leak enum/serialize type_declarations/typed_properties_024
 exceptions/bug48428 try/finally_goto_003 traits/static_002
 attributes/override/002 attributes/override/007 attributes/override/009 attributes/override/012 attributes/override/013
@@ -530,6 +531,7 @@ property_hooks/foreach_002 property_hooks/foreach_val_to_ref property_hooks/get_
 property_hooks/interface_get_by_ref_virtual property_hooks/interface_get_value_as_ref
 property_hooks/plain_to_hook foreach/bug76800 concat/bug32833 concat/bug68118 concat/bug79836_3 concat/concat_002
 foreach/foreach_temp_array_expr_with_refs magic_methods/class_toString_concat_with_itself
+grammar/regression_013
 heredoc_nowdoc/bug36037 heredoc_nowdoc/bug44830 heredoc_nowdoc/bug76439 heredoc_nowdoc/flexible-heredoc-nowdoc-lineno
 heredoc_nowdoc/heredoc_015 heredoc_nowdoc/heredoc_016 heredoc_nowdoc/nowdoc_015 heredoc_nowdoc/nowdoc_016 heredoc_nowdoc/nowdoc_017
 enum/backed-string-heredoc

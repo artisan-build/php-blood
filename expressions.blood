@@ -266,6 +266,14 @@ priv fn closure_body(mut p: Parser, kind: str, attrs: CallAttributes) fails { st
 
 priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     let line = row(p)
+    if accept(mut p, "@legacy_name") {
+        expect(mut p, "(")?
+        emit(mut p, line, ["compile_warning", "Deprecated: Using $${expr} (variable variables) in strings is deprecated, use {$${expr}} instead"])
+        let at = row(p)
+        let key = expression(mut p)?
+        expect(mut p, ")")?
+        return symbol_expr(mut p, at, move key, false, "")?
+    }
     if accept(mut p, "$${") {
         emit(mut p, line, ["compile_warning", "Deprecated: Using $${var} in strings is deprecated, use {$$var} instead"])
     }
@@ -570,6 +578,12 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     } else if accept(mut p, "!") {
         let arg = binary_expr(mut p, precedence("instanceof"))?
         emit(mut p, line, ["not", dst.clone(), move arg])
+    } else if !peek(p).is_empty() && (peek(p) == "\\" || identifier_start(peek(p).byte(0))) &&
+        !location_token(peek(p)) && p.tokens[p.cursor+1].text != "(" {
+        let absolute = peek(p) == "\\"
+        let name = identifier(mut p)?
+        if !absolute { name = resolve_name(p.scope, name, "const") }
+        emit(mut p, line, ["lookup_const", dst.clone(), move name])
     } else if array_callback(peek(p)) {
         map_expression(mut p, line, dst)?
     } else if p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" && p.tokens[p.cursor+2].text == "..." &&
@@ -724,12 +738,6 @@ priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
         let name = take_token(mut p)?
         let op = if error_builtin(name) { "error_api" } else if name == "call_user_func" || name == "forward_static_call" { "callable" } else { "call" }
         arguments(mut p, line, [op, move name, dst.clone()])?
-    } else if !peek(p).is_empty() && (peek(p) == "\\" || identifier_start(peek(p).byte(0))) &&
-        !location_token(peek(p)) {
-        let absolute = peek(p) == "\\"
-        let name = identifier(mut p)?
-        if !absolute { name = resolve_name(p.scope, name, "const") }
-        emit(mut p, line, ["lookup_const", dst.clone(), move name])
     } else {
         let item = scalar(mut p)?
         emit(mut p, line, ["set", dst.clone(), move item])
