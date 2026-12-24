@@ -6,7 +6,7 @@ priv extern service Regex {
 
 priv fn preg_builtin(op: str) -> bool { op == "preg_match" || op == "preg_match_all" }
 priv fn preg_replace_op(op: str) -> bool { op == "preg_replace" || op == "preg_filter" }
-priv fn preg_call(op: str) -> bool { preg_builtin(op) || op == "preg_split" || preg_replace_op(op) }
+priv fn preg_call(op: str) -> bool { preg_builtin(op) || op == "preg_split" || op == "preg_grep" || preg_replace_op(op) }
 
 priv fn preg_message(error: i64) -> str {
     match error {
@@ -35,12 +35,45 @@ priv fn preg_byte_warning(mut h: Heap, op: str, prefix: str, b: u8, suffix: str,
 
 priv fn preg_match(mut h: Heap, op: str, args: Vec<Value>, dest: str, mut out: Output) -> Value needs { Regex } {
     let count: i64 = 0
+    if op == "preg_grep" { return preg_grep(mut h, args, mut out) }
     if preg_replace_op(op) {
         let result = preg_replacements(mut h, op, args, mut count, mut out)
         if !dest.is_empty() && !out.unsupported && out.fatal.is_empty() { write_slot(mut h, dest, .Int(count), mut out) }
         return move result
     }
     preg_search(mut h, op, args, dest, mut count, mut out)
+}
+
+priv fn preg_grep(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value needs { Regex } {
+    let .Binary(pattern) = args[0] else { assert false; return .Null }
+    let .Array(src) = args[1] else { assert false; return .Null }
+    let invert = args.len() > 2 && args[2] is .Int(flags) && (unsigned_bits(flags) & 1) != 0
+    let count: i64 = 0
+    // Compile before converting any element, even when the input is empty.
+    let inputs: Vec<Value> = [args[0].clone(), .Binary([]), .Int(0)]
+    let check = preg_search(mut h, "preg_grep", inputs, "", mut count, mut out)
+    if check != Value.Int(0) { return move check }
+    inputs[2] = .Int(1)
+    let dst = allocate(mut h)
+    let work: u64 = 0
+    for i in 0..h.tables[src].entries.len() {
+        let cell = h.tables[src].entries[i].cell
+        if cell == 0 { continue }
+        let value = h.cells[cell].value.clone()
+        if value is .Object(_) { out.unsupported = true; break }
+        inputs[1] = convert(mut h, value, "string", mut out)
+        if !out.fatal.is_empty() || out.unsupported { break }
+        if inputs[1] is .Binary(text) { work += pattern.len()+text.len()+1 }
+        if work > 16777216 { out.unsupported = true; break }
+        let result = preg_search(mut h, "preg_grep", inputs, "", mut count, mut out)
+        // A matching error returns the prefix collected so far, even in inverted mode.
+        let .Int(found) = result else { break }
+        if (found != 0) == invert { continue }
+        let key = h.tables[src].entries[i].key.clone()
+        let copy = copy_element(mut h, cell)
+        insert(mut h, dst, move key, copy)
+    }
+    .Array(dst)
 }
 
 priv fn preg_replacements(mut h: Heap, op: str, args: Vec<Value>, mut count: i64, mut out: Output) -> Value needs { Regex } {
@@ -131,6 +164,7 @@ priv fn preg_search(mut h: Heap, op: str, args: Vec<Value>, dest: str, mut count
     let invalid = if all { order > 2 } else { !split && order != 0 }
     let rows = if (all && !invalid) || split || replace { text.len()*2+1 } else { 1 }
     let remaining = rows
+    if op == "preg_grep" && args[2] == Value.Int(0) { remaining = 0 }
     if replace && args.len() > 3 && args[3] is .Int(limit) && limit >= 0 { remaining = limit.to_u64() }
     if split && args.len() > 2 && args[2] is .Int(limit) {
         if limit < -1 { remaining = 0 }

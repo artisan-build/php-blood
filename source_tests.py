@@ -1390,11 +1390,18 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
                    bug52971 dollar_endonly match_flags multiline request47456 preg_split_basic
                    bug42737 bug80866 errors02 bug20528 bug42945 bug76127 bug37800 bug53823 bug66121
                    bug70232 bug79363 pcre_count preg_replace preg_replace_basic preg_replace_edit_basic
-                   preg_replace_error2 preg_filter preg_replace_variation1 bug41148'''.split():
+                   preg_replace_error2 preg_filter preg_replace_variation1 bug41148
+                   grep preg_grep_basic bug44191 bug75089'''.split():
         path = pcre / (case+'.phpt')
         parts = read_fixture(path)
         if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
             raise SystemExit(f'failed {path}')
+    compare_source('PCRE grep stops on malformed UTF-8 and preserves references in the prefix', br'''<?php
+        $n = 12;
+        $a = preg_grep('/./u', ['first'=>&$n, 8=>1, "\xff", 2]);
+        $n = 90;
+        var_dump($a, preg_last_error(), preg_grep('/./u', []), preg_last_error());
+    ''')
     compare_source('PCRE filter keeps unchanged matches and resets the limit per pattern and subject', br'''<?php
         $filter = preg_filter(...);
         var_dump($filter(['/a/', '/b/'], ['b', 'a'], ['first'=>'aa', 8=>'b', 'z'], 1, $n), $n);
