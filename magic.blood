@@ -531,6 +531,16 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         }
         let c = property_read(h, id, name, mut out)
         let v = if c == 0 { Value.Null } else { h.cells[c].value.clone() }
+        // A failed ++ or -- still attempts to write the original value back.
+        // A readonly error then takes precedence over the operand type error.
+        if w.len() == 6 && w[4] == "update" && !missing && !inaccessible && (v is .Array(_) || v is .Object(_) || v is .Stream(_)) {
+            if !allow_write(h, id, index, .Assign, mut out) {
+                let failure = std.mem.take(mut out.fatal)
+                let _ = step_value(h, v, w[5] == "++", mut out)
+                writeback_error(mut h, code, move failure, mut out)
+                return pc+1
+            }
+        }
         write_slot(mut h, w[2], move v, mut out)
     } else if !inaccessible {
         execute(mut h, w, mut out)

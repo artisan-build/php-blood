@@ -432,6 +432,16 @@ priv fn engine_error(mut h: Heap, code: Vec<Instruction>, mut out: Output) {
     h.raised = create(mut h, .Object(id))
 }
 
+priv fn writeback_error(mut h: Heap, code: Vec<Instruction>, move failure: str, mut out: Output) {
+    engine_error(mut h, code, mut out)
+    let prior = h.raised
+    h.raised = 0
+    out.fatal = move failure
+    engine_error(mut h, code, mut out)
+    if h.cells[h.raised].value is .Object(id) { chain_previous(mut h, id, h.cells[prior].value.clone()) }
+    release(mut h, prior)
+}
+
 priv fn chain_previous(mut h: Heap, id: u64, previous: Value) {
     let .Object(old) = previous else { return }
     let cursor = id
