@@ -12,6 +12,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
 get_resource_id constants/halt_compiler/halt02
+type_coercion/settype/settype_string_nan_with_error_handler2
 type_coercion/settype/settype_bool type_coercion/settype/settype_null type_coercion/type_casts/cast_to_bool
 type_declarations/mixed/validation/mixed_property_strict_success type_declarations/mixed/validation/mixed_property_weak_success
 bug71067 gc/gc_022
@@ -364,6 +365,8 @@ type_coercion/settype/settype_int_nan_with_error_handler type_coercion/settype/s
 type_coercion/settype/settype_null_nan_with_error_handler type_coercion/settype/settype_null_nan_with_error_handler2
 type_coercion/settype/settype_object_nan_with_error_handler type_coercion/settype/settype_object_nan_with_error_handler2
 type_coercion/settype/settype_string_nan_with_error_handler
+type_coercion/settype/settype_int_nan_with_error_handler3 type_coercion/settype/settype_string_nan_with_error_handler3
+type_coercion/settype/settype_null_nan_with_error_handler3 type_coercion/settype/settype_bool_nan_with_error_handler3
 enum/enum-in-var-export type_coercion/nan_comp_op try/bug72188
 bug78271 nullable_types/array nullable_types/float nullable_types/int nullable_types/string
 type_declarations/default_boolean_hint_values type_declarations/scalar_float_with_integer_default_weak
@@ -912,6 +915,13 @@ if __name__ == '__main__':
             }
         }''')
     output = root.parents[1] / 'tests/output'
+    random_tests = root.parents[1] / 'ext/random/tests/01_functions'
+    for case in ['random_bytes', 'random_bytes_error']:
+        compare_source('random '+case, *fixture_parts(random_tests / (case+'.phpt')))
+    compare_source('random bytes cross the OS request boundary through both call paths', b'''<?php
+        $f=random_bytes(...);
+        var_dump(strlen(random_bytes(length:256)),strlen($f(257)),strlen($f('513')));
+        try { $f(-1); } catch (ValueError $e) { echo $e->getMessage(); }''')
     date_tests = root.parents[1] / 'ext/date/tests'
     for case in ['gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
                  'localtime_variation4', 'localtime_variation5', 'gh14383', 'gh7758',
