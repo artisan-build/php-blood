@@ -124,7 +124,7 @@ priv struct ByteFilter {
     id: i64, mode: i64, kind: str, prepend: bool, removed: bool,
     width: u64, separator: Vec<u8>, binary: bool, force: bool,
     base64: Base64State, pending: Vec<u8>, column: u64,
-    quote: QuotePhase, explicit_break: bool, emitted: u64,
+    quote: QuotePhase, explicit_break: bool, emitted: u64, consumed_end: Option<u64>,
     read: ChunkState, write: ChunkState
 }
 
@@ -132,7 +132,7 @@ priv fn new_filter(id: i64, mode: i64, move kind: str, prepend: bool) -> ByteFil
     let state = ChunkState { phase: .Start, remaining: 0 }
     ByteFilter { id, mode, kind: move kind, prepend, removed: false, read: state, write: state,
         base64: Base64State { bits: 0, buffer: 0, padding: 0 }, pending: [], column: 0,
-        quote: .Text, explicit_break: false, emitted: 0,
+        quote: .Text, explicit_break: false, emitted: 0, consumed_end: .None,
         width: 0, separator: [13,10], binary: false, force: false }
 }
 
@@ -356,7 +356,7 @@ priv struct ByteMap { rotate: bool, upper: bool, lower: bool, active: bool }
 priv fn plain_bytes() -> ByteMap { ByteMap { rotate: false, upper: false, lower: false, active: false } }
 
 priv fn compose_filter(mut map: ByteMap, kind: str, prepend: bool) {
-    if kind == "dechunk" || kind.starts_with("convert.") { return }
+    if kind == "dechunk" || kind == "consumed" || kind.starts_with("convert.") { return }
     map.active = true
     if kind == "string.rot13" { map.rotate = !map.rotate }
     else if !prepend || (!map.upper && !map.lower) {
@@ -385,13 +385,13 @@ priv fn map_byte(map: ByteMap, byte: u8) -> u8 {
 }
 
 priv fn chunked(chain: Vec<ByteFilter>, mode: i64) -> bool {
-    for filter in chain { if (filter.mode & mode) != 0 && (filter.kind == "dechunk" || filter.kind.starts_with("convert.")) { return true } }
+    for filter in chain { if (filter.mode & mode) != 0 && (filter.kind == "dechunk" || filter.kind == "consumed" || filter.kind.starts_with("convert.")) { return true } }
     false
 }
 
 // Unlike a byte map, dechunk changes the length. Apply preceding byte
 // conversions to the headers too, in actual prepend/append order.
-priv fn filter_chunks(mut chain: Vec<ByteFilter>, mode: i64, mut bytes: Vec<u8>, op: str, flush: bool, mut out: Output) -> bool {
+priv fn filter_chunks(mut chain: Vec<ByteFilter>, mode: i64, mut bytes: Vec<u8>, op: str, offset: u64, flush: bool, mut out: Output) -> bool {
     // Removal flushes only the departing filter. Later filters process
     // its output normally and retain their own incomplete groups.
     let removing = op == "stream_filter_remove"
@@ -402,7 +402,10 @@ priv fn filter_chunks(mut chain: Vec<ByteFilter>, mode: i64, mut bytes: Vec<u8>,
             if chain[i].prepend != prepend || (chain[i].mode & mode) == 0 { continue }
             if !active && !chain[i].removed { continue }
             active = true
-            if chain[i].kind == "dechunk" {
+            if chain[i].kind == "consumed" {
+                let start = chain[i].consumed_end ?? offset
+                chain[i].consumed_end = .Some(start + bytes.len())
+            } else if chain[i].kind == "dechunk" {
                 if mode == 1 { dechunk(mut chain[i].read, mut bytes) }
                 else { dechunk(mut chain[i].write, mut bytes) }
             } else if chain[i].kind.starts_with("convert.") {
@@ -691,13 +694,13 @@ priv fn byte_filter(h: Heap, code: Vec<Instruction>, name: Vec<u8>, op: str, mut
     // Registration is binary-safe, but PHP looks up a C string here.
     let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
     let kind = std.text.from_utf8_slice(name[..end]) ?? ""
-    if kind == "string.rot13" || kind == "string.toupper" || kind == "string.tolower" || kind == "dechunk" { return kind }
+    if kind == "string.rot13" || kind == "string.toupper" || kind == "string.tolower" || kind == "dechunk" || kind == "consumed" { return kind }
     if kind.starts_with("convert.") {
         let lower = std.text.ascii_lower_str(kind)
         if lower == "convert.base64-encode" || lower == "convert.base64-decode" || lower == "convert.quoted-printable-encode" || lower == "convert.quoted-printable-decode" { return kind }
     }
     // Never report a missing filter for a known factory we cannot run.
-    if kind == "consumed" || kind.starts_with("convert.") { out.unsupported = true; return "" }
+    if kind.starts_with("convert.") { out.unsupported = true; return "" }
     let lookup = filter_factory(h, name)
     if lookup.index < h.filters.len() {
         let factory = h.filters[lookup.index]
@@ -760,6 +763,10 @@ priv fn resize_stream(mut h: Heap, index: u64, size: u64, mut out: Output) {
 priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64, mut out: Output) -> Value {
     let flush = op == "fflush" || op == "rewind" || op == "fseek" || op == "stream_filter_remove"
     if flush {
+        let offset = h.streams[index].position
+        for filter in mut h.streams[index].chain {
+            if filter.mode == 2 && filter.kind == "consumed" && filter.consumed_end is .None { filter.consumed_end = .Some(offset) }
+        }
         let pending = for filter in h.streams[index].chain { if (filter.mode & 2) != 0 && !filter.pending.is_empty() { break true } } else { false }
         if !pending { return .Int(0) }
     }
@@ -787,7 +794,8 @@ priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64,
     let chunks = chunked(h.streams[index].chain, 2)
     if chunks {
         decoded = data[..count].to_vec()
-        if !filter_chunks(mut h.streams[index].chain, 2, mut decoded, op, flush, mut out) { return .Bool(false) }
+        let offset = h.streams[index].position
+        if !filter_chunks(mut h.streams[index].chain, 2, mut decoded, op, offset, flush, mut out) { return .Bool(false) }
         if decoded.is_empty() { return .Int(count.to_i64()) }
     }
     let stored = if chunks { decoded.len() } else { count }
@@ -950,6 +958,28 @@ priv fn stream_read_ahead(mut stream: DataStream, map: ByteMap, start: u64, end:
     stream.buffered_end = if loaded > stream.bytes.len() { stream.bytes.len() } else { loaded }
 }
 
+// The consumed filter seeks on a closing flush, before counting the last
+// bucket. Seeking flushes the write chain and clears the EOF indication.
+priv fn consumed_seek(mut stream: DataStream, target: u64) {
+    let old = stream.position
+    let buffered = stream.buffered && target > old && target-old <= stream.decoded.len()-stream.consumed
+    if buffered {
+        stream.consumed += target-old
+    } else {
+        for filter in mut stream.chain {
+            if filter.mode == 2 && filter.kind == "consumed" && filter.consumed_end is .None { filter.consumed_end = .Some(old) }
+        }
+        stream.cursor = target
+        stream.buffered_end = 0
+    }
+    if !buffered || stream.consumed == stream.decoded.len() {
+        stream.decoded = []
+        stream.consumed = 0
+    }
+    stream.position = target
+    stream.eof = false
+}
+
 priv fn fill_decoded(mut stream: DataStream, op: str, count: u64, mut out: Output) -> bool {
     let chunk = if stream.wrapped { 8192 } else { stream.chunk_size }
     let want = if count < chunk { count } else { chunk }
@@ -963,13 +993,29 @@ priv fn fill_decoded(mut stream: DataStream, op: str, count: u64, mut out: Outpu
         let bucket = if start == end { [] } else { stream.bytes[start..end].to_vec() }
         stream.cursor = end
         if start == end || (stream.wrapped && end-start < chunk) { stream.eof = true }
-        if !filter_chunks(mut stream.chain, 1, mut bucket, op, stream.eof, mut out) {
+        let closing = stream.eof
+        let offset = stream.position
+        if closing {
+            for i in 0..stream.chain.len() {
+                if stream.chain[i].mode == 1 && stream.chain[i].kind == "consumed" {
+                    // A second length-changing filter can seek backwards
+                    // indefinitely while the wrapper reports a short read.
+                    for other in stream.chain {
+                        if (other.mode & 1) != 0 && (other.kind == "dechunk" || other.kind.starts_with("convert.")) { out.unsupported = true; return false }
+                    }
+                    let target = stream.chain[i].consumed_end ?? offset
+                    consumed_seek(mut stream, target)
+                }
+            }
+        }
+        if !filter_chunks(mut stream.chain, 1, mut bucket, op, offset, closing, mut out) {
             // A failed fill leaves earlier buckets for the next read.
             stream.eof = true
             return false
         }
         if stream.decoded.len()+bucket.len() > 1048576 { out.unsupported = true; break }
         for b in bucket { stream.decoded.push(b) }
+        if start == end { break }
     }
     true
 }
@@ -978,25 +1024,34 @@ priv fn fill_decoded(mut stream: DataStream, op: str, count: u64, mut out: Outpu
 // decoded position and may consume the same bucket across several calls.
 priv fn read_chunks(mut stream: DataStream, op: str, count: u64, mut out: Output) -> Option<Vec<u8>> {
     let result: Vec<u8> = []
+    let line = op == "fgets" || op == "fgetcsv"
     while result.len() < count {
         if stream.consumed == stream.decoded.len() {
             if !fill_decoded(mut stream, op, count-result.len(), mut out) {
-                if op == "fgets" || op == "fgetcsv" { stream.position += result.len(); return .None }
+                if line { return .None }
                 if result.is_empty() { return .None }
                 // Copy operations issue another read after a short success.
                 // fread returns immediately, leaving earlier buckets queued.
                 if op != "fread" && stream.consumed < stream.decoded.len() { continue }
                 break
             }
-            if stream.decoded.is_empty() { break }
+            // Copy operations finish with a separate empty read. Its seek
+            // supersedes the position from earlier successful reads.
+            if stream.decoded.is_empty() {
+                if !stream.eof && op != "fread" { return .Some(move result) }
+                break
+            }
         }
         if result.len() == 1048576 { out.unsupported = true; break }
         let b = stream.decoded[stream.consumed]
         stream.consumed += 1
         result.push(b)
-        if (op == "fgets" || op == "fgetcsv") && b == 10 { break }
+        if line {
+            stream.position += 1
+            if b == 10 { break }
+        }
     }
-    stream.position += result.len()
+    if !line { stream.position += result.len() }
     .Some(move result)
 }
 
@@ -1012,11 +1067,18 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
             for j in 0..h.streams[i].chain.len() {
                 if h.streams[i].chain[j].id != id { continue }
                 h.streams[i].chain[j].removed = true
+                if h.streams[i].chain[j].kind == "consumed" {
+                    // Closing the filter seeks past whole buckets, including
+                    // bytes fetched into the read buffer but never returned.
+                    let target = h.streams[i].chain[j].consumed_end ?? h.streams[i].position
+                    consumed_seek(mut h.streams[i], target)
+                }
                 if (h.streams[i].chain[j].mode & 2) != 0 && !h.streams[i].chain[j].pending.is_empty() {
                     let _ = write_bytes(mut h, i, op, [], 0, mut out)
                 } else if !h.streams[i].chain[j].pending.is_empty() {
                     let tail: Vec<u8> = []
-                    if !filter_chunks(mut h.streams[i].chain, 1, mut tail, op, true, mut out) {
+                    let offset = h.streams[i].position
+                    if !filter_chunks(mut h.streams[i].chain, 1, mut tail, op, offset, true, mut out) {
                         h.streams[i].chain[j].removed = false
                         return .Bool(false)
                     }
@@ -1080,8 +1142,12 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         let handle = h.next_resource
         let start = h.streams[index].cursor
         let end = h.streams[index].buffered_end
-        if kind == "dechunk" && (mode & 1) != 0 && end > start { out.unsupported = true; return .Null }
+        if (kind == "dechunk" || kind == "consumed") && (mode & 1) != 0 && end > start { out.unsupported = true; return .Null }
         let filter = new_filter(handle, mode, move kind, prepend)
+        if filter.kind == "consumed" && mode == 3 {
+            h.streams[index].chain.push(new_filter(0, 1, "consumed", prepend))
+            filter.mode = 2
+        }
         if filter.kind.starts_with("convert.") {
             if args.len() > 3 && args[3] is .Array(table) { conversion_options(mut h, mut filter, table, mut out) }
             if (mode & 1) != 0 && end > start {
@@ -1592,7 +1658,7 @@ priv fn stream_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Va
                     continue
                 }
                 // URL filters have no independently visible resource handles.
-                if mode == 3 && kind.starts_with("convert.") {
+                if mode == 3 && (kind.starts_with("convert.") || kind == "consumed") {
                     chain.push(new_filter(0, 1, kind.clone(), false))
                     chain.push(new_filter(0, 2, move kind, false))
                 } else { chain.push(new_filter(0, mode, move kind, false)) }
@@ -1611,7 +1677,7 @@ priv fn stream_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Va
         bytes = bytes[skip.to_u64()..].to_vec()
     }
     if op != "fopen" && !chain.is_empty() {
-        if !filter_chunks(mut chain, 1, mut bytes, op, true, mut out) && op == "readfile" { return .Int(-1) }
+        if !filter_chunks(mut chain, 1, mut bytes, op, 0, true, mut out) && op == "readfile" { return .Int(-1) }
     }
     if op == "readfile" {
         let end = bytes.len()
