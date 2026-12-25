@@ -103,6 +103,8 @@ def fixture_extensions():
 
 ARCHIVE = Path('.tools/php-8.5.7')
 EXTERNAL_SECTIONS = {
+    (ARCHIVE / 'ext/standard/tests/image/image_type_to_extension.phpt', b'SKIPIF'):
+        ('skipif_imagetype.inc', 'd31043b19d5dd1a27fec421387363f5b88e1c2db531d6e9e62fe0e5ad4590be3'),
     (ARCHIVE / 'Zend/tests/exit/bug79948.phpt', b'auto_prepend_file'):
         ('bug79948.inc', '51cb60b449eca0607ce1edd6baeb6d44a96bed6950e6dfa27f33ac21b895f54f'),
     (ARCHIVE / 'tests/lang/bug32924.phpt', b'auto_prepend_file'):
@@ -181,6 +183,14 @@ def parse_fixture(data, path=None):
                 return None
         if kind == b'SKIPIF':
             guard = data[header.end():sections[index+1].start()].strip()
+            if guard == b"<?php\n    require_once('skipif_imagetype.inc');\n?>":
+                if not external_section(path, kind, b'skipif_imagetype.inc') or not pinned_cli():
+                    return None
+                probe = '''foreach (explode(' ', 'GIF JPEG PNG SWF PSD BMP TIFF_II TIFF_MM JPC IFF') as $type)
+                    if (!defined('IMAGETYPE_'.$type)) exit(1);'''
+                if run([PHP, *FLAGS, '-r', probe], b'') != (0, b'', b''):
+                    return None
+                continue
             if hashlib.sha256(guard).hexdigest() in NETWORK_GUARDS:
                 probe = 'echo PHP_OS, ":", inet_ntop(str_repeat(chr(0), 15) . chr(1));'
                 if not pinned_cli() or run([PHP, *FLAGS, '-r', probe], b'') != (0, b'Linux:::1', b''):

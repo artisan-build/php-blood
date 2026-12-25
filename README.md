@@ -24,7 +24,7 @@ The hardest control is `L01`, inspired by [PHP bug #69376](https://github.com/ph
 
 Use x86-64 Linux with glibc, a Haswell or Zen CPU or newer, Python 3.13, GNU Make, a C build toolchain, OpenSSL 3 development headers and libcrypto, PCRE2 development headers and the 8-bit library (10.43 or newer), pkg-config, curl, tar, xz, clang-19 and lld-19. The [Makefile](Makefile) downloads the pinned Linux Blood 0.0.19 release and PHP 8.5.7 source, verifies both archive hashes and builds a minimal PHP CLI locally under `.tools/`. It does not change your system PHP. Allow several minutes for the C build.
 
-Kin uses [OpenSSL](digest.c) for `md5()` and `sha1()` compatibility. Blood binds PHP arguments and returns raw bytes or lowercase hex. A host provider that disables either algorithm leaves that operation unsupported. Neither algorithm is suitable for new security designs.
+Kin uses [OpenSSL](digest.c) for `md5()`, `sha1()`, `md5_file()` and `sha1_file()` compatibility. Blood binds PHP arguments and returns raw bytes or lowercase hex. The file variants accept supplied files, inline `data:` URLs and empty `php://memory` or `php://temp` streams. They never open host paths. A host provider that disables either algorithm leaves that operation unsupported. Neither algorithm is suitable for new security designs.
 
 ```sh
 make setup
@@ -66,7 +66,7 @@ The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/object
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 2,042 Zend programs against literal `--EXPECT--` bytes.
-  They also check 496 standard extension tests (219 array, 178 string, thirteen HTTP, six path, six file, fourteen stream, four object, 27 general functions, five math, five network, three versioning, twelve serialization, three URL tests and one top-level INI test), 155 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+  They also check 500 standard extension tests (219 array, 178 string, thirteen HTTP, six path, six file, fourteen stream, four object, 27 general functions, five math, five network, four image, three versioning, twelve serialization, three URL tests and one top-level INI test), 155 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 345 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 2,282 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.

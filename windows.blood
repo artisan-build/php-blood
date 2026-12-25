@@ -4,8 +4,10 @@ priv extern service Digest {
     fn compute(data: [u8], mut output: [u8]) -> i32 = "kin_digest"
 }
 
+priv fn file_digest(op: str) -> bool { op == "md5_file" || op == "sha1_file" }
+
 priv fn string_window(op: str) -> bool {
-    if op == "md5" || op == "sha1" { return true }
+    if op == "md5" || op == "sha1" || file_digest(op) { return true }
     if path_builtin(op) || op == "fnmatch" || op == "strtr" || op == "substr_replace" { return true }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" || op == "realpath" || op == "readfile" { return true }
     byte_search(op) || byte_transform(op) || byte_comparison(op) || base_string(op) || op == "implode" || op == "join" || op == "explode" || op == "substr" || op == "version_compare"
@@ -22,7 +24,10 @@ priv fn class_probe(op: str) -> bool {
     op == "class_exists" || op == "trait_exists" || op == "enum_exists" || op == "interface_exists" || class_listing(op)
 }
 
+priv fn image_label(op: str) -> bool { op == "image_type_to_extension" || op == "image_type_to_mime_type" }
+
 priv fn window_builtin(op: str) -> bool {
+    if image_label(op) { return true }
     if ip_builtin(op) { return true }
     if op == "bindec" || op == "octdec" || op == "hexdec" || op == "base_convert" { return true }
     if op == "number_format" || op == "round" { return true }
@@ -49,6 +54,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if image_label(op) { return 1 }
     if op == "fnmatch" { return 2 }
     if ip_builtin(op) { return 1 }
     if op == "array_rand" { return 1 }
@@ -87,7 +93,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" { return 0 }
     if op == "get_html_translation_table" || op == "localeconv" { return 0 }
     if class_probe(op) { return 1 }
-    if op == "md5" || op == "sha1" { return 1 }
+    if op == "md5" || op == "sha1" || file_digest(op) { return 1 }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" || op == "realpath" || op == "readfile" { return 1 }
     if op == "constant" || op == "defined" || op == "ini_parse_quantity" || op == "parse_ini_string" || op == "parse_ini_file" { return 1 }
     if op == "addcslashes" { return 2 }
@@ -244,6 +250,9 @@ priv fn window_labels(op: str) -> Vec<str> {
         "stream_copy_to_stream" => ["from", "to", "length", "offset"],
         "base64_decode" => ["string", "strict"],
         "md5" | "sha1" => ["string", "binary"],
+        "md5_file" | "sha1_file" => ["filename", "binary"],
+        "image_type_to_extension" => ["image_type", "include_dot"],
+        "image_type_to_mime_type" => ["image_type"],
         "htmlspecialchars_decode" => ["string", "flags"],
         "html_entity_decode" => ["string", "flags", "encoding"],
         "get_html_translation_table" => ["table", "flags", "encoding"],
@@ -433,7 +442,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
     let pending = call.inputs.len()
     let hooks: Vec<u64> = []
     if call.op == "setlocale" && call.trace.is_empty() && !call.inputs.is_empty() { call.trace.push(call.inputs[0].clone()) }
-    if (call.op == "number_format" || call.op == "round" || call.op == "base_convert") && call.trace.is_empty() && call.inputs.len() > 1 { call.trace = call.inputs.clone() }
+    if (call.op == "number_format" || call.op == "round" || call.op == "base_convert" || file_digest(call.op)) && call.trace.is_empty() && call.inputs.len() > 1 { call.trace = call.inputs.clone() }
     if !h.loaders.is_empty() && (class_probe(call.op) || call.op == "spl_autoload_call") {
         call.trace = call.inputs.clone()
     }
@@ -564,7 +573,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         // Only the category is converted in a local. Strings change in place.
         call.trace.truncate(1)
         for i in 1..call.inputs.len() { call.trace.push(call.inputs[i].clone()) }
-    } else if (call.op == "round" || call.op == "base_convert") && !call.trace.is_empty() {
+    } else if (call.op == "round" || call.op == "base_convert" || file_digest(call.op)) && !call.trace.is_empty() {
         call.trace[0] = call.inputs[0].clone()
     } else if call.op == "number_format" && !call.trace.is_empty() {
         // PHP converts the precision in a local, unlike the number and separators.
@@ -668,6 +677,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         return implode_bytes(mut h, op, mut args, direct, mut join, mut out)
     }
     let dividend: i64 = 0
+    let image_type: i64 = 0
     let wrapper_class = ""
     if op == "stream_context_set_option" && argc == 2 {
         diagnose(mut out, "Deprecated: Calling stream_context_set_option() with 2 arguments is deprecated, use stream_context_set_options() instead")
@@ -850,7 +860,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "option_name" => "?string",
             "table" => "int", "encoding" => if op == "get_html_translation_table" { "string" } else { "?string" },
             "resource" | "stream" => "resource", "type" => "?string", "ending" => "string",
-            "response_code" => "int", "header" | "constant_name" => "string",
+            "response_code" | "image_type" => "int", "header" | "constant_name" => "string",
             "extension" => if op == "phpversion" { "?string" } else { "string" }, "assignment" => "string",
             "name" => if op == "header_remove" || op == "getenv" { "?string" } else { "string" },
             "version1" | "version2" => "string", "operator" => "?string",
@@ -877,8 +887,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             out.fatal = "TypeError: $op(): Argument $parameter must be of type $expected, ${given_type(h, raw)} given"
             return .Null
         }
-        if op == "fnmatch" && value is .Binary(bytes) && bytes.contains(0) {
-            out.fatal = "ValueError: fnmatch(): Argument $parameter must not contain any null bytes"
+        if (op == "fnmatch" || file_digest(op)) && value is .Binary(bytes) && bytes.contains(0) {
+            out.fatal = "ValueError: $op(): Argument $parameter must not contain any null bytes"
             return .Null
         }
         // A bool parameter converts into a local. The trace keeps its input.
@@ -899,7 +909,29 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             if dividend == std.i64.MIN && n == -1 { out.fatal = "ArithmeticError: Division of PHP_INT_MIN by -1 is not an integer"; return .Null }
             return .Int(dividend/n)
         }
+        if label == "image_type" && value is .Int(kind) { image_type = kind; continue }
         args[i] = move value
+    }
+    if image_label(op) {
+        // Only the MIME lookup narrows PHP's integer to a C int.
+        let mime = op == "image_type_to_mime_type"
+        let index = if mime { signed_int32(image_type) } else { image_type }
+        let suffix = match index {
+            1 => "gif", 2 => "jpeg", 3 => "png", 4 | 13 => "swf", 5 => "psd",
+            6 | 15 => "bmp", 7 | 8 => "tiff", 9 => "jpc", 10 => "jp2", 11 => "jpx",
+            12 => "jb2", 14 => "iff", 16 => "xbm", 17 => "ico", 18 => "webp",
+            19 => "avif", 20 => "heif", _ => "",
+        }
+        if mime {
+            let name = match suffix {
+                "" | "jpc" | "jpx" | "jb2" => "application/octet-stream",
+                "swf" => "application/x-shockwave-flash", "ico" => "image/vnd.microsoft.icon",
+                "bmp" => if index == 15 { "image/vnd.wap.wbmp" } else { "image/bmp" }, _ => "image/$suffix",
+            }
+            return .Binary(std.bytes.of_str(name))
+        }
+        if suffix == "" { return .Bool(false) }
+        return .Binary(std.bytes.of_str(if argc == 1 || args[1] == Value.Bool(true) { ".$suffix" } else { suffix }))
     }
     if ip_builtin(op) { return ip_value(op, args[0], mut out) }
     if op == "number_format" { return number_format(args, mut out) }
@@ -957,9 +989,10 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "http_build_query" { return build_query(h, args, mut out) }
     if op == "parse_url" { return parse_url(mut h, args, mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }
-    if op == "md5" || op == "sha1" {
-        let .Binary(bytes) = args[0] else { assert false; return .Null }
-        let digest = std.bytes.of_str(std.text.repeat("\x00", if op == "md5" { 16 } else { 20 }))
+    if op == "md5" || op == "sha1" || file_digest(op) {
+        let input = if file_digest(op) { inline_data(mut h, op, args, mut out) } else { args[0].clone() }
+        let .Binary(bytes) = input else { return input }
+        let digest = std.bytes.of_str(std.text.repeat("\x00", if op.starts_with("md5") { 16 } else { 20 }))
         let ok = Digest.compute(bytes[..], mut digest)
         if ok != 1 { out.unsupported = true; return .Null }
         if args.len() == 2 && args[1] == Value.Bool(true) { return .Binary(move digest) }
