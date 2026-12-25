@@ -2555,7 +2555,7 @@ for ($i = 0; $i < 2; ++$i) {
             var_dump(parse_url($u),parse_url($u, PHP_URL_PORT));
         }''')
     for case in ['url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
-                 'url/base64_decode_basic_001', 'url/base64_decode_basic_002',
+                 'url/base64_decode_basic_001', 'url/base64_decode_basic_002', 'url/bug55273',
                  'array/sort/natcasesort_basic', *(f'array/sort/natcasesort_variation{i}' for i in (4, 5, 6, 7, 8, 10, 11)),
                  'general_functions/008', 'general_functions/highlight_heredoc', 'strings/005', 'math/constants',
                  'math/base_convert_error', 'math/base_convert_variation2', 'math/base_convert_variation3',
@@ -2623,6 +2623,8 @@ for ($i = 0; $i < 2; ++$i) {
         general_functions/bug47859 general_functions/parse_ini_numeric_entry_name
         url/base64_encode_basic_001 url/base64_encode_basic_002 url/base64_decode_basic_003 url/base64_loop_001
         url/parse_url_relative_scheme url/parse_url_basic_011
+        url/bug47174 url/bug52327 url/bug53248 url/bug54180 url/bug55399
+        url/bug63162 url/bug68917 url/bug69976 url/bug73192 url/bug74780
         strings/parse_str_basic1
         file/basename_basic file/basename_variation1 file/basename_variation2
         file/dirname_basic file/pathinfo_basic1 file/pathinfo_basic2
