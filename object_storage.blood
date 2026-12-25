@@ -201,7 +201,21 @@ priv fn object_storage_call(mut h: Heap, id: u64, w: Vec<str>, mut out: Output) 
     } else if method == "seek" && w.len() == 5 {
         let .Int(n) = read_value(h, w[4], mut out) else { out.unsupported = true; return .Null }
         if n < 0 || n >= size.to_i64() { out.fatal = "OutOfBoundsException: Seek position $n is out of range" }
-        else { h.tables[src].cursor = n.to_u64(); h.tables[id].cursor = n.to_u64() }
+        else {
+            let target = n.to_u64()
+            let index = h.tables[id].cursor
+            // PHP rewinds only when cheaper than stepping back. A backward
+            // step from the end leaves the physical cursor invalid.
+            if target == 0 || index > target * 2 { h.tables[src].cursor = target }
+            else if target > index {
+                let next = i + (target - index)
+                h.tables[src].cursor = if next < size { next } else { size }
+            } else if i < size {
+                let steps = index - target
+                h.tables[src].cursor = if i >= steps { i - steps } else { size }
+            }
+            h.tables[id].cursor = target
+        }
     } else if method == "setinfo" && w.len() == 5 {
         if i < size {
             let pair = writable(mut h, h.tables[src].entries[i].cell)

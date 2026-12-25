@@ -30,8 +30,9 @@ priv fn string_order(a: Vec<u8>, b: Vec<u8>) -> i64 {
 priv fn array_order(h: Heap, a: u64, b: u64, mut seen: Vec<u64>, mut out: Output) -> i64 {
     if a == b { return 0 }
     if seen.contains(a) { out.fatal = "Error: Nesting level too deep - recursive dependency?"; return 1 }
-    let x = live_count(h.tables[a])
-    let y = live_count(h.tables[b])
+    let storage = !h.tables[a].lineage.is_empty() && h.tables[a].lineage[0] == "SplObjectStorage"
+    let x = live_count(h.tables[if storage { iterator_storage(h, a) } else { a }])
+    let y = live_count(h.tables[if storage { iterator_storage(h, b) } else { b }])
     if x != y { return if x < y { -1 } else { 1 } }
     seen.push(a)
     let order = compare_entries(h, a, b, mut seen, mut out)
@@ -41,6 +42,23 @@ priv fn array_order(h: Heap, a: u64, b: u64, mut seen: Vec<u64>, mut out: Output
 }
 
 priv fn compare_entries(h: Heap, a: u64, b: u64, mut seen: Vec<u64>, mut out: Output) -> i64 {
+    // The debug pairs are ordered arrays, but PHP compares the native map
+    // by key identity and applies loose comparison only to the metadata.
+    if !h.tables[a].lineage.is_empty() && h.tables[a].lineage[0] == "SplObjectStorage" {
+        let left = iterator_storage(h, a)
+        let right = iterator_storage(h, b)
+        for i in 0..h.tables[left].entries.len() {
+            let pair = h.tables[storage_pair(h, left, i)].entries
+            let key = h.cells[pair[0].cell].value
+            let info = for j in 0..h.tables[right].entries.len() {
+                let other = h.tables[storage_pair(h, right, j)].entries
+                if h.cells[other[0].cell].value == key { break other[1].cell }
+            } else { return 1 }
+            let order = loose(h, h.cells[pair[1].cell].value, h.cells[info].value, mut seen, mut out)
+            if order != 0 { return order }
+        }
+        return 0
+    }
     for e in h.tables[a].entries {
         if e.cell == 0 { continue }
         let i = position(h.tables[b], e.key)
@@ -86,6 +104,7 @@ priv fn loose(h: Heap, a: Value, b: Value, mut seen: Vec<u64>, mut out: Output) 
                 return if first.micros == second.micros { 0 } else if first.micros < second.micros { -1 } else { 1 }
             }
             if h.tables[x].lineage[0] != h.tables[y].lineage[0] { return 1 }
+            if h.tables[x].lineage[0] != "SplObjectStorage" && inherits(h.tables[x], "SplObjectStorage") { return if x == y { 0 } else { 1 } }
             if inherits(h.tables[x], "UnitEnum") { return if x == y { 0 } else { 1 } }
             if h.tables[x].closure is .Some(left) && h.tables[y].closure is .Some(right) {
                 if x == y { return 0 }

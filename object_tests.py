@@ -269,6 +269,16 @@ def dispatch():
         $s=new SplObjectStorage; $t=new SplObjectStorage; $a=new stdClass; $b=new stdClass;
         $s[$a]=1; $s[$b]=2; $t[$b]=3; $s->next(); var_dump($s->addAll($t),$s->key(),$s->getInfo());
         foreach($s as $k=>$o){var_dump($k,$o,$s->getInfo());}''')
+    diagnostics('storage compares keys by identity and info loosely regardless of order', b'''<?php
+        class Bag extends SplObjectStorage {}
+        $s=new SplObjectStorage; $t=new SplObjectStorage; $a=new stdClass; $b=new stdClass;
+        $s[$a]=1; $s[$b]=2; $t[$b]=2; $t[$a]='1'; var_dump($s==$t);
+        unset($t[$a]); $t[clone $a]=1; var_dump($s==$t);
+        $bag=new Bag; var_dump($bag==$bag, $bag==clone $bag);''')
+    diagnostics('storage seeking from the end only restores validity on rewind', b'''<?php
+        $s=new SplObjectStorage; $s[new stdClass]=1; $s[new stdClass]=2;
+        $s->next(); $s->next(); $s->seek(1); var_dump($s->key(),$s->valid(),$s->getInfo());
+        $s->next(); $s->next(); $s->seek(1); var_dump($s->key(),$s->valid(),$s->getInfo());''')
     diagnostics('internal storage pairs do not inflate cycle counts', b'''<?php
         $s=new SplObjectStorage; $s[$s]=1; unset($s); var_dump(gc_collect_cycles());''')
     diagnostics('only runtime class keys resolve the canonical name', b'''<?php
