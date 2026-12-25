@@ -3467,6 +3467,9 @@ for ($i = 0; $i < 2; ++$i) {
     altered_hint = br'''<?php function f($s){$t=&$s;$t="bool";eval("return function($s \$x) {};");} f("int");'''
     if run(['./php_blood', '--php'], altered_hint) != (2, b'', b'Unsupported PHP operands on line 1\n'):
         raise SystemExit('A changed type must not select a stale closure')
+    mixed = br'''<?php function f($s){echo eval($s);} $rows=[['1','2'],['3','4']];foreach($rows as [$a,$b]){$b='4';f("return $a+$b;");}'''
+    if run(['./php_blood', '--php'], mixed) != (2, b'', b'Unsupported PHP operands on line 1\n'):
+        raise SystemExit('Eval candidates must not combine values from different rows')
     compare_source('eval reads a map offset once and ignores invalid unselected declarations', br'''<?php
         $map=[0=>'return 7;',1=>'return 19;',2=>'class C { const X="$x"; }'];
         $i=1; var_dump(eval($map[$i--]),eval($map[$i]),$i);''')
