@@ -261,10 +261,63 @@ priv fn spl_sort(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) 
     pc+1
 }
 
+priv fn recursive_child(mut h: Heap, code: Vec<Instruction>, id: u64, probe: bool, mut out: Output) -> Value {
+    let flags = h.tables[id].spl_flags
+    let value = native_step(mut h, id, "current", mut out)
+    let skip = value is .Object(_) && (flags & 4) != 0
+    if probe { return .Bool(value is .Array(_) || (value is .Object(_) && !skip)) }
+    // An exhausted cursor returns null. An actual null reaches the constructor.
+    if skip || native_step(mut h, id, "valid", mut out) == Value.Bool(false) { return .Null }
+    let class = h.tables[id].lineage[0].clone()
+    if value is .Object(child) && inherits(h.tables[child], class) { return move value }
+    if implementation(code, class, "__construct") < code.len() { out.unsupported = true; return .Null }
+    if !(value is .Object(_)) && !(value is .Array(_)) {
+        out.fatal = "TypeError: ArrayIterator::__construct(): Argument #1 ($$array) must be of type array, ${given_type(h, value)} given"
+        return .Null
+    }
+    let result = instantiate(mut h, code, class, mut out)
+    if result is .Object(view) {
+        let backing = array_backing(mut h, code, view, value, "__construct", mut out)
+        if backing == Value.Undefined { return .Null }
+        constructed(mut h, code, view)
+        h.tables[view].spl_flags = flags
+        assign(mut h, h.tables[view].entries[0].cell, move backing)
+    }
+    move result
+}
+
 priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> bool {
     let w = code[pc].words
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
     let native = h.tables[id].lineage[h.tables[id].lineage.len()-1].clone()
+    if native == "RecursiveIteratorIterator" {
+        if w[0] != "construct" && h.tables[id].reflected_object == 0 {
+            out.fatal = "Error: The RecursiveIteratorIterator instance wasn't initialized properly"
+            return true
+        }
+        for name in internal_methods(native) {
+            if !std.text.eq_ignore_ascii_case(name, w[1]) { continue }
+            let result = recursive_call(mut h, code, id, name, w, mut out)
+            if !out.fatal.is_empty() {
+                let receiver = h.vars[variable(w[3])]
+                let args = trace_inputs(mut h, callback_inputs(h, w, h.vars, 4))
+                internal_exception(mut h, code, name, native, receiver, args, mut out)
+                if name == "callGetChildren" && w.len() == 4 {
+                    let .Array(stack) = h.cells[h.tables[id].reflected_object].value else { assert false; return true }
+                    let .Object(inner) = detail(h, stack, h.tables[stack].entries.len()-1) else { assert false; return true }
+                    let empty = allocate(mut h)
+                    prepend_internal_frame(mut h, 0, "getChildren", "RecursiveArrayIterator", receiver, empty)
+                    child_constructor_trace(mut h, inner, receiver, mut out)
+                }
+            } else if w[0] != "construct" && !out.unsupported { write_slot(mut h, w[2], move result, mut out) }
+            return true
+        }
+        // SPL forwards methods absent on the wrapper to the active level.
+        let .Array(stack) = h.cells[h.tables[id].reflected_object].value else { return false }
+        let .Object(inner) = detail(h, stack, h.tables[stack].entries.len()-1) else { return false }
+        id = inner
+        native = "ArrayIterator"
+    }
     if w[0] == "invoke" && (native == "EmptyIterator" || native == "ArrayIterator") {
         let parts = w[1].split("::")
         let owner = if parts.len() == 2 { class_name(h, code, parts[0]) } else { h.tables[id].lineage[0].clone() }
@@ -327,50 +380,32 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
                 internal_exception(mut h, code, label, "RecursiveArrayIterator", h.vars[variable(w[3])], args, mut out)
                 return true
             }
-            let flags = h.tables[id].spl_flags
-            let value = native_step(mut h, id, "current", mut out)
-            let skip = value is .Object(_) && (flags & 4) != 0
-            let class = h.tables[id].lineage[0].clone()
-            if method == "haschildren" {
-                write_slot(mut h, w[2], .Bool(value is .Array(_) || (value is .Object(_) && !skip)), mut out)
-                return true
-            }
-            // An exhausted cursor returns null. An actual null reaches the constructor.
-            if skip || native_step(mut h, id, "valid", mut out) == Value.Bool(false) {
-                write_slot(mut h, w[2], .Null, mut out)
-                return true
-            }
-            if value is .Object(child) && inherits(h.tables[child], class) {
-                write_slot(mut h, w[2], move value, mut out)
-                return true
-            }
-            if implementation(code, class, "__construct") < code.len() { out.unsupported = true; return true }
-            if !(value is .Object(_)) && !(value is .Array(_)) {
-                out.fatal = "TypeError: ArrayIterator::__construct(): Argument #1 ($$array) must be of type array, ${given_type(h, value)} given"
-            } else {
-                let result = instantiate(mut h, code, class, mut out)
-                if result is .Object(view) {
-                    let backing = array_backing(mut h, code, view, value, "__construct", mut out)
-                    if backing != Value.Undefined {
-                        constructed(mut h, code, view)
-                        h.tables[view].spl_flags = flags
-                        assign(mut h, h.tables[view].entries[0].cell, move backing)
-                        write_slot(mut h, w[2], move result, mut out)
-                    }
-                }
-            }
+            let result = recursive_child(mut h, code, id, method == "haschildren", mut out)
             if !out.fatal.is_empty() {
                 let receiver = h.vars[variable(w[3])]
                 let outer = allocate(mut h)
                 internal_exception(mut h, code, label, "RecursiveArrayIterator", receiver, outer, mut out)
-                let inner = trace_inputs(mut h, [move value, .Int(flags)])
-                prepend_internal_frame(mut h, 0, "__construct", "ArrayIterator", receiver, inner)
-            }
+                child_constructor_trace(mut h, id, receiver, mut out)
+            } else if !out.unsupported { write_slot(mut h, w[2], move result, mut out) }
             return true
         }
         if method != "__clone" && !declared_member(h, code, h.tables[id].fields[0].owner, method, true, false) { return false }
     }
     if fixed_backed(h.tables[id]) { fixed_call(mut h, code, pc, id, method, mut out); return true }
+    if !weak && w.len() > 4 {
+        let label = match method {
+            "getflags" => "getFlags", "getarraycopy" => "getArrayCopy", "count" | "__serialize" => method.clone(),
+            "getiteratorclass" => if aggregate { "getIteratorClass" } else { "" },
+            "getiterator" => if aggregate { "getIterator" } else { "" },
+            _ => "",
+        }
+        if !label.is_empty() {
+            out.fatal = "ArgumentCountError: $native::$label() expects exactly 0 arguments, ${w.len()-4} given"
+            let args = trace_inputs(mut h, callback_inputs(h, w, h.vars, 4))
+            internal_exception(mut h, code, label, native, h.vars[variable(w[3])], args, mut out)
+            return true
+        }
+    }
     if !weak && (method == "asort" || method == "ksort" || method == "natsort" || method == "natcasesort") {
         let label = "$native::$method"
         let trace = "$native->$method"

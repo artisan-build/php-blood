@@ -64,6 +64,17 @@ test "scanned fields write back through unpacked references" {
     }
 }
 
+test "interrupted recursive traversal releases hidden cursors and preserves the returned child" {
+    let code = compile_php("<?php $$it=new RecursiveIteratorIterator(new RecursiveArrayIterator([[[5]],2]));foreach($$it as $$v){$$inner=$$it->getInnerIterator();break;}unset($$it);echo $$inner->current();")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "recursive array children outlive their parent and release nested objects" {
     let code = compile_php("<?php $$it=new RecursiveArrayIterator([[(object)['v'=>5]],null]);$$child=$$it->getChildren();$$it->next();try{$$it->getChildren();}catch(TypeError $$e){}unset($$it,$$e);echo $$child->current()->v;")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex } {

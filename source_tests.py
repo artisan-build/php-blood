@@ -2078,7 +2078,19 @@ for ($i = 0; $i < 2; ++$i) {
         $copy=$it->getChildren();$copy[0]=9;var_dump($copy->getFlags(),$it->current());$it->next();
         try{$it->getChildren();}catch(TypeError $e){echo $e->getTraceAsString();}
         $it->next();var_dump($it->getChildren());''')
-    for case in ['spl_007', 'spl_iterator_apply_error', 'spl_iterator_apply_with_trampoline',
+    compare_source('RecursiveIteratorIterator unwinds a broken loop before yielding its parent', b'''<?php
+        $a=new RecursiveArrayIterator([[3,5],7]);
+        $it=new RecursiveIteratorIterator($a,RecursiveIteratorIterator::CHILD_FIRST);
+        foreach($it as $v){$child=$it->getInnerIterator();break;}
+        var_dump($it->getDepth(),$child->current(),$it->getArrayCopy());
+        $it->next();var_dump($it->current());$it->next();var_dump($it->current());
+        try{$it->callGetChildren();}catch(TypeError $e){echo $e->getTraceAsString();}
+        $it->setMaxDepth(PHP_INT_MAX);var_dump($it->getMaxDepth());''')
+    for case in ['ArrayObject/array_009', 'iterator_024', 'iterator_028', 'iterator_070', 'spl_004',
+                 'spl_iterator_getcallchildren', 'spl_recursive_iterator_iterator_key_case',
+                 'recursiveiteratoriterator_getsubiterator_basic', 'recursiveiteratoriterator_getsubiterator_variation',
+                 'recursiveiteratoriterator_getsubiterator_variation_002', 'recursiveiteratoriterator_getsubiterator_variation_003',
+                 'RecursiveIteratorIterator_not_initialized', 'spl_007', 'spl_iterator_apply_error', 'spl_iterator_apply_with_trampoline',
                  'spl_classes', 'bug70053', 'SplHeap_isEmpty', 'heap_001', 'heap_002', 'heap_007', 'heap_008', 'heap_009',
                  'heap_it_current_empty', 'spl_heap_isempty', 'pqueue_001', 'pqueue_003', 'pqueue_004',
                  'pqueue_compare_basic', 'pqueue_current_error', 'spl_pq_top_basic', 'spl_pq_top_error_empty',
