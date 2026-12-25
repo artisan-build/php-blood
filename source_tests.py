@@ -3688,6 +3688,40 @@ for ($i = 0; $i < 2; ++$i) {
         }
         $s = fopen('php://filter/write=trace.x/resource=data:,abc', 'r');
         var_dump(stream_get_contents($s)); fclose($s);''')
+    compare_source('URL filter rejection keeps the stream but throwing cancels the open', br'''<?php
+        class Gate extends php_user_filter {
+            function onCreate(): bool {
+                global $attempt, $fail;
+                var_dump($this->filtername, $this->stream, count(get_resources('stream')));
+                if (++$attempt === 2 && $fail) throw new Exception('stop');
+                return $attempt !== 2;
+            }
+            function onClose(): void { echo "closed\n"; }
+        }
+        stream_filter_register('gate', Gate::class);
+        foreach ([false, true] as $fail) {
+            $attempt = 0;
+            try {
+                $s = fopen('php://filter/gate/resource=php://memory', 'w+');
+                var_dump(fwrite($s, 'abc')); fclose($s);
+            } catch (Exception $e) { echo $e->getMessage(), "\n"; }
+            var_dump(get_resources('stream filter'), count(get_resources('stream')));
+        }''')
+    compare_source('URL filter warnings finish before the next direction opens', br'''<?php
+        class Reject extends php_user_filter {
+            function onCreate(): bool { echo "create\n"; return false; }
+        }
+        stream_filter_register('deny.*', Reject::class);
+        foreach ([0, 1, 2, 3] as $stop) {
+            $seen = 0;
+            set_error_handler(function ($level, $message) use (&$seen, $stop) {
+                echo $message, ':', count(get_resources('stream')), "\n";
+                if (++$seen === $stop) throw new Exception('stop');
+            });
+            try { fclose(fopen('php://filter/deny.x/resource=php://temp', 'w+')); }
+            catch (Exception $e) { echo $e->getMessage(), "\n"; }
+            restore_error_handler(); var_dump(count(get_resources('stream')));
+        }''')
     compare_source('copy retries the original suffix after a partial filtered write', br'''<?php
         class Partial extends php_user_filter {
             function filter($in, $out, &$used, $closing): int {

@@ -1104,6 +1104,14 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
             out.line = notice.line
             let call = WindowCall { op: window.op.clone(), dst: window.dst.clone(), inputs: window.args.clone(),
                 pending: 0, trace: context.origin.inputs.clone(), join: empty_join(), replace: empty_replacement(), filter_attempt: 0 }
+            if window.op == "fopen" {
+                if !out.notices.is_empty() {
+                    if handles_notice(out, 2) { return caller }
+                    let next = out.notices.pop() catch { _ => { assert false; return caller } }
+                    fallback(mut out, next.notice)
+                }
+                return rejected_url_filter(mut h, code, caller-1, move call, mut out)
+            }
             return continue_window(mut h, code, caller-1, move call, mut out)
         }
         if context.origin.offset is .Converted(_) || context.origin.offset is .Promoted(_) {
