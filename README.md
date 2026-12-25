@@ -535,7 +535,7 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-Kin checks 251 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
+Kin checks 254 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
 
 `getDocComment()` returns the original bytes or `false`. PHP recognizes `/** text */` but ignores `/**text */`. In `/** first */ public $a, $b, /** third */ $c;` only `$a` and `$c` have documentation. Kin keeps doc comments separate from attributes, including comments on closures inside an attribute argument.
 

@@ -31,6 +31,7 @@ priv fn reflector_base(owner: str) -> str {
         "reflectionclass" | "reflectionobject" | "reflectionenum" => "ReflectionClass",
         "reflectionclassconstant" | "reflectionenumunitcase" | "reflectionenumbackedcase" => "ReflectionClassConstant",
         "reflectionconstant" => "ReflectionConstant",
+        "reflectionproperty" => "ReflectionProperty",
         _ => "",
     }
 }
@@ -54,10 +55,25 @@ priv fn internal_signature(owner: str, name: str) -> Vec<str> {
             _ => [],
         }
     }
-    if (owner == "ReflectionConstant" || reflector_base(owner) == "ReflectionClassConstant") && name != "__construct" {
+    if (owner == "ReflectionProperty" || owner == "ReflectionConstant" || reflector_base(owner) == "ReflectionClassConstant") && name != "__construct" {
         let base = synthetic_owner(owner, name)
         let label = "$base::$name"
+        if owner == "ReflectionProperty" {
+            match name {
+                "getValue" | "isInitialized" => return ["internal_method", label, "public", if name == "getValue" { "mixed" } else { "bool" }, "$$object", "n", "?object"],
+                "setValue" => return ["internal_method", label, "public", "void", "$$objectOrValue", "", "mixed", "$$value", "<default>", "mixed"],
+                "setRawValue" | "setRawValueWithoutLazyInitialization" => return ["internal_method", label, "public", "void", "$$object", "", "object", "$$value", "", "mixed"],
+                "getRawValue" | "skipLazyInitialization" | "isLazy" => {
+                    let result = if name == "getRawValue" { "mixed" } else if name == "isLazy" { "bool" } else { "void" }
+                    return ["internal_method", label, "public", move result, "$$object", "", "object"]
+                },
+                "setAccessible" => return ["internal_method", label, "public", "void", "$$accessible", "", "bool"],
+                "hasHook" | "getHook" => return ["internal_method", label, "public", if name == "hasHook" { "bool" } else { "?ReflectionMethod" }, "$$type", "", "PropertyHookType"],
+                _ => {},
+            }
+        }
         let result = match name {
+            "getHooks" => "array", "getSettableType" => "?ReflectionType", "getDefaultValue" => "mixed", "getMangledName" => "string",
             "__clone" => "void", "__toString" | "getName" | "getNamespaceName" | "getShortName" => "string",
             "getValue" => if case_reflector(base) { "UnitEnum" } else { "mixed" },
             "getEnum" => "ReflectionEnum", "getBackingValue" => "string|int",
