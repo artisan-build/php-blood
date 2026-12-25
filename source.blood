@@ -1061,6 +1061,16 @@ priv fn include_unit(mut p: Parser, move directive: str) -> str fails { std.Malf
     if (peek(p).starts_with("'") || peek(p).starts_with("\"")) && peek(p).contains("://") {
         let token = take_token(mut p)?
         let path = std.text.from_utf8_slice(quoted_bytes(mut p.code, token, line)?)?
+        if std.text.ascii_lower_str(path).starts_with("php://filter/") && path.ends_with("/resource=") && accept(mut p, ".") {
+            if !std.text.eq_ignore_ascii_case(peek(p), "__FILE__") || !p.filename.starts_with("/") { fail std.Malformed { at: line } }
+            p.cursor += 1
+            if wrapped { expect(mut p, ")")? }
+            let result = temporary(mut p)
+            let url = "$path${p.filename}"
+            emit(mut p, line, ["filter_include", directive.clone(), url.clone(), result.clone()])
+            emit(mut p, line, ["fail_include", move directive, move url, result.clone()])
+            return move result
+        }
         if wrapped { expect(mut p, ")")? }
         if path.contains("\0") || path.len() >= 4096 || !path.contains("://") || peek(p) != ";" && peek(p) != ")" { fail std.Malformed { at: line } }
         let result = temporary(mut p)

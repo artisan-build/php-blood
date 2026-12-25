@@ -120,7 +120,7 @@ def check_fixture(path, parts):
                'show_source', 'highlight_file', 'php_strip_whitespace')
     needs_filename |= b'basename(__FILE__)' in source
     reads_source = b'__FILE__' in source and (any(f'{op}('.encode() in source for op in readers)
-        or re.search(rb'\b(?:include|require)(?:_once)?\s*\(?\s*__FILE__\b', source, re.I))
+        or re.search(rb'''\b(?:include|require)(?:_once)?\s*\(?\s*(?:['"]php://filter/[^'"]*/resource=['"]\s*\.\s*)?__FILE__\b''', source, re.I))
     units = [prepend] if prepend else []
     for helper, digest in COMPANIONS.items():
         if not helper.is_relative_to(path.parent):
