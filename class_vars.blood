@@ -69,20 +69,15 @@ priv fn visible_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, owner: str, m
     if h.raised != 0 { return pc+1 }
     let dst = allocate(mut h)
     write_slot(mut h, w[1], .Array(dst), mut out)
-    if std.text.eq_ignore_ascii_case(owner, "Random\\Randomizer") {
-        let cell = create(mut h, .Null)
-        insert(mut h, dst, .Binary(std.bytes.of_str("engine")), cell)
+    if std.text.eq_ignore_ascii_case(owner, "Random\\Randomizer") || class_kind(code, owner) == "enum" {
+        for info in property_members(h, code, reflected_name(h, code, owner)) {
+            let cell = create(mut h, .Null)
+            insert(mut h, dst, .Binary(std.bytes.of_str(info.field.name)), cell)
+        }
     }
     // Walk child declarations first, with all statics after instance fields.
     for base in chain {
         let header = code[base].words
-        if header[3] == "enum" {
-            for field in ["name", "value"] {
-                if field == "value" && code[base+1].words[2].is_empty() { break }
-                let c = create(mut h, .Null)
-                insert(mut h, dst, .Binary(std.bytes.of_str(field)), c)
-            }
-        }
         for i in field_slots(header) {
             if header[i+3] == "virtual" { continue }
             class_var(mut h, code, dst, header, i, false, mut out)

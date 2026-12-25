@@ -2009,6 +2009,14 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
         compare_source('ReflectionFunction '+case, *fixture_parts(reflection / ('ReflectionFunction_'+case+'.phpt')))
     compare_source('reflection traits003', *fixture_parts(reflection / 'traits003.phpt'))
     compare_source('reflection enum case', *fixture_parts(reflection / 'ReflectionClassConstant_isEnumCase.phpt'))
+    compare_source('Built-in enum reflection distinguishes cases from constants and backing fields', br'''<?php
+        foreach ([PropertyHookType::Get, Random\IntervalBoundary::ClosedOpen] as $case) {
+            $r = new ReflectionEnum($case);
+            echo $r;
+            var_dump(get_class_vars($r->name), property_exists($r->name, 'value'),
+                is_subclass_of($r->name, BackedEnum::class));
+            foreach ($r->getProperties() as $p) var_dump($p->getValue($case));
+        }''')
     compare_source('enum descriptions list duplicate values before lookup validation', b'''<?php
         enum Choice: int { case First = 2; case Second = 2; }
         echo new ReflectionEnum(Choice::class);
@@ -2075,7 +2083,16 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
                  'isDefaultValueConstant', 'toString']:
         path = reflection / 'internal_parameter_default_value' / ('ReflectionParameter_'+case+'_Internal.phpt')
         compare_source(path.stem, *fixture_parts(path))
+    compare_source('Internal constants retain the declaring class when inherited', br'''<?php
+        foreach ([ReflectionEnum::class, RecursiveTreeIterator::class, SplStack::class] as $name) {
+            foreach ((new ReflectionClass($name))->getReflectionConstants() as $constant) {
+                echo $constant->class, ': ', $constant;
+            }
+        }
+        echo new ReflectionEnumBackedCase(PropertyHookType::class, 'Get');
+        var_dump(ReflectionEnum::IS_FINAL, ReflectionEnumBackedCase::IS_PUBLIC);''')
     for case in ['bug36308', 'ReflectionAttribute_toString', 'ReflectionClass_toString_004', 'ReflectionClass_toString_007',
+                 'ReflectionClassConstant_getValue_typed',
                  'ReflectionProperty_toString_001', 'ReflectionClassConstant_toString_error']:
         path = reflection / (case+'.phpt')
         parts = read_fixture(path)
