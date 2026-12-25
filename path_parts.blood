@@ -2,6 +2,46 @@ namespace php_blood
 
 priv fn path_builtin(op: str) -> bool { op == "basename" || op == "dirname" || op == "pathinfo" }
 
+priv fn stat_builtin(op: str) -> bool {
+    match op {
+        "file_exists" | "is_file" | "is_link" | "is_dir" | "is_readable" | "is_writable" | "is_writeable" | "is_executable" => true,
+        "stat" | "lstat" | "filetype" | "filesize" | "fileperms" | "fileowner" | "filegroup" | "fileinode" | "fileatime" | "filemtime" | "filectime" => true,
+        _ => false,
+    }
+}
+
+// Only answer from the request's file manifest or a failure determined
+// before PHP reaches the filesystem. Never infer absence from an unknown key.
+priv fn file_status(h: Heap, op: str, name: Value, mut out: Output) -> Value {
+    let .Binary(bytes) = name else { assert false; return .Null }
+    let quiet = op == "file_exists" || op.starts_with("is_")
+    if bytes.is_empty() { return .Bool(false) }
+    if bytes.contains(0) {
+        if !quiet { diagnose(mut out, "Warning: $op(): Filename contains null byte") }
+        return .Bool(false)
+    }
+    let wrapper = wrapper_index(h, "file")
+    if wrapper == h.wrappers.len() || !h.wrappers[wrapper].owner.is_empty() { out.unsupported = true; return .Null }
+    let path = binary_text(name)
+    let index = supplied_index(h, path)
+    if index < h.source_files.len() {
+        if op == "filesize" { return .Int(h.source_files[index].bytes.len().to_i64()) }
+        if op == "filetype" { return .Binary(std.bytes.of_str("file")) }
+        if op == "is_dir" || op == "is_link" { return .Bool(false) }
+        if op == "file_exists" || op == "is_file" || op == "is_readable" { return .Bool(true) }
+        out.unsupported = true
+        return .Null
+    }
+    let lower = std.text.ascii_lower_str(path)
+    let remote = lower.starts_with("file://") && lower.len() > 7 && !lower.starts_with("file:///") && !lower.starts_with("file://localhost/")
+    if !remote && !h.missing_files.contains(path) { out.unsupported = true; return .Null }
+    if !quiet {
+        let label = if op == "lstat" || op == "filetype" { "Lstat" } else { "stat" }
+        diagnose(mut out, "Warning: $op(): $label failed for $path")
+    }
+    .Bool(false)
+}
+
 priv fn filename_match(h: Heap, args: Vec<Value>, mut out: Output) -> Value needs { Regex } {
     let .Binary(pattern) = args[0] else { assert false; return .Null }
     let .Binary(filename) = args[1] else { assert false; return .Null }

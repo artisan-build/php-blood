@@ -8,7 +8,7 @@ priv fn file_digest(op: str) -> bool { op == "md5_file" || op == "sha1_file" }
 
 priv fn string_window(op: str) -> bool {
     if op == "md5" || op == "sha1" || file_digest(op) { return true }
-    if path_builtin(op) || op == "fnmatch" || op == "strtr" || op == "substr_replace" { return true }
+    if path_builtin(op) || stat_builtin(op) || op == "fnmatch" || op == "strtr" || op == "substr_replace" { return true }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" || op == "realpath" || op == "readfile" { return true }
     byte_search(op) || byte_transform(op) || byte_comparison(op) || base_string(op) || op == "implode" || op == "join" || op == "explode" || op == "substr" || op == "version_compare"
 }
@@ -68,7 +68,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "getenv" { return 0 }
     if op == "putenv" || op == "spl_object_hash" { return 1 }
     if inventory_builtin(op) { return if op == "get_extension_funcs" || op == "extension_loaded" { 1 } else { 0 } }
-    if op == "getopt" || op == "str_getcsv" || path_builtin(op) { return 1 }
+    if op == "getopt" || op == "str_getcsv" || path_builtin(op) || stat_builtin(op) { return 1 }
     if op == "header" || op == "random_bytes" { return 1 }
     if op == "tmpfile" || op == "stream_context_get_default" || op == "stream_context_create" { return 0 }
     if wrapper_builtin(op) { return if op == "stream_wrapper_register" || op == "stream_register_wrapper" { 2 } else { 1 } }
@@ -109,6 +109,7 @@ priv fn window_required(op: str) -> u64 {
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if stat_builtin(op) { return ["filename"] }
     if ip_builtin(op) { return ["ip"] }
     if op == "number_format" { return ["num", "decimals", "decimal_separator", "thousands_separator"] }
     if op == "round" { return ["num", "precision", "mode"] }
@@ -450,8 +451,15 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
     }
     let direct = w[0] == "implode" || (w[0] == "defined" && code[pc].target == 1) ||
         ((w[0] == "min" || w[0] == "max") && w.len() == 4 && !w[2].starts_with("...") && !w[3].starts_with("..."))
+    let first_notice = out.notices.len()
+    let null_filename = !call.inputs.is_empty() && call.inputs[0] == Value.Null
     let result = if call.join.cursor > 0 || call.replace.active { resume_elements(mut h, mut call, mut out) }
         else { window_result(mut h, code, call.op, mut call.inputs, direct, mut pending, mut call.join, mut hooks, mut out) }
+    if first_notice < out.notices.len() && stat_builtin(call.op) {
+        // The null deprecation runs before PHP converts the filename.
+        if null_filename { notice_origin(mut out, first_notice, call.op, [Value.Null]) }
+        else { notice_origin(mut out, first_notice, call.op, call.inputs) }
+    }
     if (call.op == "constant" || call.op == "defined") && pending == call.inputs.len() && out.fatal.is_empty() && !out.unsupported {
         let name = binary_text(call.inputs[0])
         let owner = missing_scope_owner(h, code, name)
@@ -1035,6 +1043,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "var_export" || op == "print_r" { return .Bool(args.len() == 2 && args[1] == Value.Bool(true)) }
     if value_conversion(op) { return converted_value(mut h, op, args, mut out) }
     if op == "fnmatch" { return filename_match(h, args, mut out) }
+    if stat_builtin(op) { return file_status(h, op, args[0], mut out) }
     if path_builtin(op) { return path_result(mut h, op, args) }
     if byte_search(op) { return search_bytes(op, args, mut out) }
     if byte_comparison(op) { return compare_bytes(op, args, mut out) }

@@ -13,6 +13,8 @@ ROOT = Path('.tools/php-8.5.7/Zend/tests')
 MISSING_UNITS = {
     ROOT / 'require_once_warning_to_exception.phpt': 'does-not-exist.php',
     ROOT / 'exceptions/exception_during_include_stat.phpt': 'doesnt_exist.php',
+    ROOT / 'include_stat_is_quiet.phpt': 'doesnt_exist.php',
+    ROOT / 'bug60909_1.phpt': 'notfound.php',
 }
 MATH_FUNCTIONS = 'sin cos tan asin acos atan log10 deg2rad rad2deg sinh cosh tanh asinh acosh atanh'.split()
 COMPANIONS = {
@@ -299,6 +301,19 @@ def controls():
         script.write_bytes(source)
         if check_output(b'EXPECT', source, expected, script=script, missing='missing.inc') != 'pass':
             raise SystemExit('Missing includes lost the replacement handler or required-file error')
+        source = b'''<?php
+            var_dump(is_file(__FILE__), filetype(__FILE__), filesize(__FILE__));
+            $absent = __DIR__.'/missing.inc';
+            var_dump(file_exists($absent));
+            set_error_handler(function($n,$s) { echo debug_backtrace()[1]['function'], ':', $s; });
+            var_dump(filetype($absent));'''
+        script.write_bytes(source)
+        expected = (f'bool(true)\nstring(4) "file"\nint({len(source)})\nbool(false)\n'
+                    f'filetype:filetype(): Lstat failed for {script.parent}/missing.incbool(false)').encode()
+        if check_output(b'EXPECT', source, expected, script=script, missing='missing.inc') != 'pass':
+            raise SystemExit('File probes must distinguish supplied and explicitly absent files')
+        if run(['./php_blood', '--php', '--source-name', script], source)[0] != 2:
+            raise SystemExit('A filename outside the manifest must remain unsupported')
         source = b'''<?php
             class Wrapper {
                 public $context;
