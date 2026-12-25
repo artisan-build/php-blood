@@ -4,21 +4,27 @@ priv fn callback_filter(name: str) -> bool {
     name == "CallbackFilterIterator" || name == "RecursiveCallbackFilterIterator"
 }
 
+priv fn recursive_filter(t: Table) -> bool {
+    t.lineage[0] == "RecursiveCallbackFilterIterator" || t.lineage.contains("RecursiveFilterIterator")
+}
+
 priv fn dual_iterator(name: str) -> bool {
-    name == "IteratorIterator" || callback_filter(name) || name == "InfiniteIterator" || name == "NoRewindIterator" || name == "LimitIterator" || name == "AppendIterator" || caching_iterator(name)
+    name == "IteratorIterator" || callback_filter(name) || name == "ParentIterator" || name == "InfiniteIterator" || name == "NoRewindIterator" || name == "LimitIterator" || name == "AppendIterator" || caching_iterator(name)
 }
 
 priv fn wrapper_base(t: Table) -> str {
     let owner = t.lineage[0]
     if !dual_iterator(owner) && t.lineage[t.lineage.len()-1] == "IteratorIterator" {
+        if t.lineage.contains("RecursiveFilterIterator") { return "RecursiveFilterIterator" }
         return if t.lineage.contains("FilterIterator") { "FilterIterator" } else { "IteratorIterator" }
     }
     owner.clone()
 }
 
 priv fn dual_owner(owner: str, name: str) -> str {
+    if owner == "ParentIterator" && name != "__construct" && name != "accept" { return dual_owner("RecursiveFilterIterator", name) }
     if callback_filter(owner) && name == "accept" { return "CallbackFilterIterator" }
-    if (callback_filter(owner) || owner == "FilterIterator") && name != "__construct" && name != "accept" && name != "getChildren" && name != "hasChildren" {
+    if (callback_filter(owner) || owner == "FilterIterator" || owner == "RecursiveFilterIterator") && name != "__construct" && name != "accept" && name != "getChildren" && name != "hasChildren" {
         return if name == "rewind" || name == "next" { "FilterIterator" } else { "IteratorIterator" }
     }
     if owner == "AppendIterator" && name == "key" { return "IteratorIterator" }
@@ -57,7 +63,7 @@ priv fn dual_error(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, name: 
         internal_exception(mut h, code, operation, "", 0, params, mut out)
         prepend_internal_frame(mut h, 0, name, owner, receiver, inputs)
     } else { internal_exception(mut h, code, name, owner, receiver, inputs, mut out) }
-    if name == "getChildren" && owner == "RecursiveCallbackFilterIterator" && args.is_empty() {
+    if name == "getChildren" && recursive_filter(h.tables[id]) && args.is_empty() && h.tables[id].reflected_object != 0 {
         child_error_trace(mut h, id, receiver, mut out)
     }
     if !nested { return }
@@ -95,7 +101,7 @@ priv fn dual_advance(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, 
     if out.unsupported || !out.fatal.is_empty() { return .Null }
     budget.remaining -= 1
     let owner = wrapper_base(h.tables[id])
-    if !dual_iterator(owner) && owner != "FilterIterator" {
+    if !dual_iterator(owner) && owner != "FilterIterator" && owner != "RecursiveFilterIterator" {
         if recursive_wrapper(owner) {
             let entry = code.len()
             return recursive_step(mut h, code, id, method, code.len(), mut entry, mut out)
@@ -120,17 +126,21 @@ priv fn wrapped_step(mut h: Heap, code: Vec<Instruction>, id: u64, state: u64, m
     let .Object(inner) = detail(h, state, 0) else { assert false; return .Null }
     if method == "getInnerIterator" { return .Object(inner) }
     set_detail(mut h, state, 5, .Null)
-    if owner == "RecursiveCallbackFilterIterator" && (method == "getChildren" || method == "hasChildren") {
+    if recursive_filter(h.tables[id]) && (method == "getChildren" || method == "hasChildren") {
+        if implementation(code, owner, method) < code.len() || (method == "getChildren" && implementation(code, owner, "__construct") < code.len()) { out.unsupported = true; return .Null }
         let child = recursive_child(mut h, code, inner, method == "hasChildren", mut out)
         if method == "hasChildren" || !out.fatal.is_empty() || out.unsupported { return move child }
         if !(child is .Object(_)) {
             set_detail(mut h, state, 5, .Binary(std.bytes.of_str("__construct")))
-            out.fatal = "TypeError: RecursiveCallbackFilterIterator::__construct(): Argument #1 ($$iterator) must be of type RecursiveIterator, null given"
+            out.fatal = "TypeError: ${wrapper_base(h.tables[id])}::__construct(): Argument #1 ($$iterator) must be of type RecursiveIterator, null given"
             return .Null
         }
         let .Object(wrapper) = instantiate(mut h, code, owner, mut out) else { return .Null }
-        let callback = detail(h, state, 6)
-        initialize_filter(mut h, code, wrapper, move child, move callback, mut out)
+        if callback_filter(owner) {
+            let callback = detail(h, state, 6)
+            initialize_filter(mut h, code, wrapper, move child, move callback, mut out)
+        } else { wrap_cursor(mut h, code, wrapper, move child, 0, -1, mut out) }
+        constructed(mut h, code, wrapper)
         return .Object(wrapper)
     }
     if owner == "NoRewindIterator" {
@@ -147,7 +157,8 @@ priv fn wrapped_step(mut h: Heap, code: Vec<Instruction>, id: u64, state: u64, m
         return if value == Value.Undefined { Value.Null } else { move value }
     }
     if caching_iterator(owner) { return cache_step(mut h, code, state, inner, method, false, mut budget, mut out) }
-    if inherits(h.tables[id], "FilterIterator") { out.unsupported = true; return .Null }
+    if owner == "ParentIterator" && method == "accept" { return recursive_child(mut h, code, inner, true, mut out) }
+    if owner != "ParentIterator" && inherits(h.tables[id], "FilterIterator") { out.unsupported = true; return .Null }
     let .Int(offset) = detail(h, state, 3) else { assert false; return .Null }
     let .Int(limit) = detail(h, state, 4) else { assert false; return .Null }
     set_detail(mut h, state, 1, .Undefined)
@@ -185,6 +196,12 @@ priv fn wrapped_step(mut h: Heap, code: Vec<Instruction>, id: u64, state: u64, m
         }
         h.tables[id].cursor = pos.to_u64()
     }
+    if owner == "ParentIterator" {
+        while dual_advance(mut h, code, inner, "valid", 0, mut budget, mut out) == Value.Bool(true) {
+            if recursive_child(mut h, code, inner, true, mut out) == Value.Bool(true) { break }
+            let _ = dual_advance(mut h, code, inner, "next", 0, mut budget, mut out)
+        }
+    }
     if dual_advance(mut h, code, inner, "valid", 0, mut budget, mut out) == Value.Bool(true) {
         let data = dual_advance(mut h, code, inner, "current", 0, mut budget, mut out)
         let key = dual_advance(mut h, code, inner, "key", 0, mut budget, mut out)
@@ -218,7 +235,7 @@ priv fn filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, method: str, l
     }
     let states: Vec<u64> = []
     let leaf = root
-    while inherits(h.tables[leaf], "FilterIterator") {
+    while h.tables[leaf].lineage[0] != "ParentIterator" && inherits(h.tables[leaf], "FilterIterator") {
         if states.len() >= 64 { out.unsupported = true; return pc }
         let .Array(state) = h.cells[h.tables[leaf].reflected_object].value else { out.unsupported = true; return pc }
         let .Object(inner) = detail(h, state, 0) else { out.unsupported = true; return pc }
@@ -289,6 +306,7 @@ priv fn filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, method: str, l
 // A user cursor runs one ordinary PHP frame at a time. PHP publishes the
 // value before asking for its key, so a throwing key() leaves valid() true.
 priv fn start_wrapped(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, mut out: Output) -> Option<u64> {
+    if h.tables[id].lineage[0] == "ParentIterator" { return .None }
     if inherits(h.tables[id], "FilterIterator") && h.tables[id].reflected_object != 0 && (method == "next" || method == "rewind" || method == "accept") {
         return .Some(filter_step(mut h, code, pc, method, 0, std.u64.MAX, 0, mut out))
     }
@@ -394,7 +412,7 @@ priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, pc: u
         if caching_iterator(owner) && (name == "rewind" || name == "next" || name == "__toString") {
             return cache_call(mut h, code, pc, id, name, mut next, mut out)
         }
-        if name == "accept" && dual_step(mut h, code, id, "valid", 0, mut out) == Value.Bool(false) { return .Bool(false) }
+        if name == "accept" && callback_filter(owner) && dual_step(mut h, code, id, "valid", 0, mut out) == Value.Bool(false) { return .Bool(false) }
         if start_wrapped(mut h, code, pc, id, name, mut out) is .Some(entry) { next = entry; return .Null }
         return dual_step(mut h, code, id, name, pos, mut out)
     }
@@ -409,7 +427,7 @@ priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, pc: u
         return .Null
     }
     let arg = read_value(h, w[4], mut out)
-    let type = if owner == "IteratorIterator" { "Traversable" } else if owner == "RecursiveCachingIterator" || owner == "RecursiveCallbackFilterIterator" { "RecursiveIterator" } else { "Iterator" }
+    let type = if owner == "IteratorIterator" { "Traversable" } else if owner == "RecursiveCachingIterator" || recursive_filter(h.tables[id]) { "RecursiveIterator" } else { "Iterator" }
     if !exact_type(h, arg, type) {
         out.fatal = "TypeError: $label(): Argument #1 ($$iterator) must be of type $type, ${given_type(h, arg)} given"
         return .Null

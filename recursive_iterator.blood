@@ -63,7 +63,7 @@ priv fn recursive_step(mut h: Heap, code: Vec<Instruction>, id: u64, method: str
         let phase = h.tables[stack].cursor
         if phase == 2 || phase == 4 {
             let action = if phase == 2 { "next" } else { "rewind" }
-            if h.tables[inner].lineage[0] == "RecursiveCallbackFilterIterator" {
+            if recursive_filter(h.tables[inner]) && h.tables[inner].lineage[0] != "ParentIterator" {
                 if pc >= code.len() { out.unsupported = true; return .Null }
                 // Resume by inspecting the accepted candidate, without moving twice.
                 h.tables[stack].cursor = 0
@@ -93,7 +93,7 @@ priv fn recursive_step(mut h: Heap, code: Vec<Instruction>, id: u64, method: str
         let child = recursive_child(mut h, code, inner, false, mut out)
         if !out.fatal.is_empty() || out.unsupported { return .Null }
         let .Object(next) = child else { out.unsupported = true; return .Null }
-        if h.tables[next].lineage[0] != "RecursiveArrayIterator" && h.tables[next].lineage[0] != "RecursiveCachingIterator" && h.tables[next].lineage[0] != "RecursiveCallbackFilterIterator" { out.unsupported = true; return .Null }
+        if h.tables[next].lineage[0] != "RecursiveArrayIterator" && h.tables[next].lineage[0] != "RecursiveCachingIterator" && !recursive_filter(h.tables[next]) { out.unsupported = true; return .Null }
         let cell = create(mut h, move child)
         let token = handle(mut h)
         h.cells[cell].iterator_handle = token
@@ -107,18 +107,20 @@ priv fn recursive_step(mut h: Heap, code: Vec<Instruction>, id: u64, method: str
 priv fn child_error_trace(mut h: Heap, id: u64, outer: u64, mut out: Output) {
     let receiver = outer
     let cursor = id
-    while h.tables[cursor].lineage[0] == "RecursiveCallbackFilterIterator" {
+    while recursive_filter(h.tables[cursor]) {
         let .Array(state) = h.cells[h.tables[cursor].reflected_object].value else { return }
         let .Object(inner) = detail(h, state, 0) else { return }
         if detail(h, state, 5) is .Binary(_) {
-            let callback = detail(h, state, 6)
-            let args = trace_inputs(mut h, [.Null, move callback])
-            prepend_internal_frame(mut h, 0, "__construct", "RecursiveCallbackFilterIterator", receiver, args)
+            let owner = wrapper_base(h.tables[cursor])
+            let values: Vec<Value> = [.Null]
+            if callback_filter(owner) { values.push(detail(h, state, 6)) }
+            let args = trace_inputs(mut h, values)
+            prepend_internal_frame(mut h, 0, "__construct", owner, receiver, args)
             return
         }
         receiver = h.tables[state].entries[0].cell
         let empty = allocate(mut h)
-        let class = h.tables[inner].lineage[0].clone()
+        let class = dual_owner(wrapper_base(h.tables[inner]), "getChildren")
         prepend_internal_frame(mut h, 0, "getChildren", class, receiver, empty)
         cursor = inner
     }
@@ -251,7 +253,7 @@ priv fn initialize_traversal(mut h: Heap, code: Vec<Instruction>, id: u64, w: Ve
     let .Object(root) = source else { return }
     let tree = h.tables[id].lineage[0] == "RecursiveTreeIterator"
     let flags: i64 = 0
-    if h.tables[root].lineage[0] != "RecursiveArrayIterator" && h.tables[root].lineage[0] != "RecursiveCachingIterator" && (tree || h.tables[root].lineage[0] != "RecursiveCallbackFilterIterator") {
+    if h.tables[root].lineage[0] != "RecursiveArrayIterator" && h.tables[root].lineage[0] != "RecursiveCachingIterator" && (tree || !recursive_filter(h.tables[root])) {
         if inherits(h.tables[root], "RecursiveIterator") { out.unsupported = true }
         else if tree { out.fatal = "TypeError: RecursiveCachingIterator::__construct(): Argument #1 ($$iterator) must be of type RecursiveIterator, ${given_type(h, source)} given" }
         else { out.fatal = "InvalidArgumentException: An instance of RecursiveIterator or IteratorAggregate creating it is required" }
