@@ -1,14 +1,14 @@
 namespace php_blood
 
 priv fn array_edit(op: str) -> bool {
-    op == "array_push" || op == "array_unshift" || op == "array_splice" || op == "array_multisort" || array_sort(op)
+    op == "array_push" || op == "array_unshift" || op == "array_splice" || op == "array_multisort" || op == "shuffle" || array_sort(op)
 }
 
 priv fn multisort_header() -> Vec<str> {
     ["function", "array_multisort", "copy", "bool", "&$$array", "", "", "&$$rest", "...", ""]
 }
 
-priv fn edit_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 {
+priv fn edit_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 needs { Entropy } {
     let w = code[pc].words
     let extras = w[0] == "named_lookup" && code[pc].target != 0
     let end = if extras { code[pc].target } else { w.len() }
@@ -16,13 +16,13 @@ priv fn edit_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u
     let cells: Vec<u64> = []
     for i in base..end {
         if w[i].starts_with("...") {
-            if (i == base && op != "array_multisort") || extras { out.unsupported = true; return pc+1 }
+            if (i == base && op != "array_multisort" && op != "shuffle") || extras { out.unsupported = true; return pc+1 }
             let input = read_value(h, w[i][3..].clone(), mut out)
             let .Array(id) = input else { out.unsupported = true; return pc+1 }
-            if op == "array_multisort" {
+            if op == "array_multisort" || op == "shuffle" {
                 let cell = h.vars[variable(w[i][3..])]
                 id = writable(mut h, cell)
-                if w[0] == "callable" && array_forwarder(w[1]) {
+                if op == "array_multisort" && w[0] == "callable" && array_forwarder(w[1]) {
                     let count = order_arguments(mut h.tables[id], multisort_header(), 0)
                     if count < h.tables[id].entries.len() {
                         out.fatal = if count == 0 { "ArgumentCountError: $op() expects at least 1 argument, 0 given" }
@@ -37,8 +37,8 @@ priv fn edit_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u
             }
             for entry in h.tables[id].entries {
                 if entry.cell == 0 { continue }
-                if !(entry.key is .Int(_)) { out.unsupported = true; return pc+1 }
-                if op == "array_multisort" { cells.push(entry.cell) }
+                if !(entry.key is .Int(_)) && !(op == "shuffle" && entry.key == Value.Binary(std.bytes.of_str("array"))) { out.unsupported = true; return pc+1 }
+                if op == "array_multisort" || op == "shuffle" { cells.push(entry.cell) }
                 args.push(h.cells[entry.cell].value.clone())
             }
         } else {
@@ -48,7 +48,7 @@ priv fn edit_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u
     }
     let splice = op == "array_splice"
     let argc = args.len()
-    if (op == "natsort" || op == "natcasesort") && argc != 1 {
+    if (op == "natsort" || op == "natcasesort" || op == "shuffle") && argc != 1 {
         out.fatal = "ArgumentCountError: $op() expects exactly 1 argument, $argc given"
     } else if array_sort(op) && argc > 2 {
         out.fatal = "ArgumentCountError: $op() expects at most 2 arguments, $argc given"
@@ -64,8 +64,11 @@ priv fn edit_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u
         out.fatal = "TypeError: $op(): Argument #1 ($$array) must be of type array, ${given_type(h, args[0])} given"
     } else if extras { out.fatal = "ArgumentCountError: $op() does not accept unknown named parameters" }
     else {
-        let cell = h.vars[variable(w[base])]
-        let result = if array_sort(op) {
+        let cell = if op == "shuffle" && !cells.is_empty() { cells[0] } else { h.vars[variable(w[base])] }
+        let result = if op == "shuffle" {
+            shuffle_array(mut h, code, pc, cell, mut out)
+            Value.Bool(true)
+        } else if array_sort(op) {
             let flags = sort_flags(mut h, op, if argc == 2 { args[1].clone() } else { Value.Undefined }, op, mut out)
             if !out.fatal.is_empty() { window_error(mut h, code, op, args, mut out); return pc+1 }
             let keys = array_sort_keys(mut h, op, cell, flags, mut out)

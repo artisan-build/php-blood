@@ -1248,11 +1248,25 @@ if __name__ == '__main__':
         $a = [rand(7,7)]; var_dump($a[0.5] ?? 99);
         $a = [rand(7,7)]; $copy = $a; var_dump(empty($a[0.5]));
         $a = [rand(7,7)]; var_dump(key_exists(0.5, $a));''')
-    for case in ['mt_getrandmax_basic', 'mt_rand_basic', 'mt_rand_value', 'mt_srand_unknown_mode', 'rand_basic', 'rand_inverted_order']:
+    for case in ['mt_getrandmax_basic', 'mt_rand_basic', 'mt_rand_value', 'mt_srand_unknown_mode',
+                 'rand_basic', 'rand_inverted_order', 'array_rand_mt_rand_php', 'bug75514']:
         path = random_tests / (case+'.phpt')
         if check_fixture(path, read_fixture(path)) != 'pass':
             raise SystemExit(f'Failed random extension PHPT: {case}')
         print('PASS', case)
+    compare_source('random keys and shuffle consume the same stream as rand', b'''<?php
+        srand(7);
+        $a = [1, 3=>2, 5=>3];
+        var_dump(array_rand($a), array_rand($a, 2), rand());
+        $copy = $a;
+        foreach ($a as $k => &$v) {
+            echo $v;
+            if ($k === 0) shuffle($a);
+        }
+        var_dump($copy, $a, array_rand($a, 3), mt_rand());
+        $args = ['array' => &$a];
+        call_user_func_array('shuffle', $args);
+        var_dump($a, str_shuffle("a\\0b\\xff"), rand());''')
     compare_source('seeded aliases share both narrow and wide interval draws', b'''<?php
         srand(-1);
         $draw = mt_rand(...);

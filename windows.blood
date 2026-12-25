@@ -42,6 +42,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if op == "array_rand" { return 1 }
     if op == "srand" || op == "mt_srand" || op == "getrandmax" || op == "mt_getrandmax" { return 0 }
     if op == "bindec" || op == "octdec" || op == "hexdec" { return 1 }
     if op == "base_convert" { return 3 }
@@ -120,6 +121,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "dirname" { return ["path", "levels"] }
     if op == "pathinfo" { return ["path", "flags"] }
     if op == "random_bytes" { return ["length"] }
+    if op == "array_rand" { return ["array", "num"] }
     if op == "random_int" || op == "rand" || op == "mt_rand" { return ["min", "max"] }
     if op == "srand" || op == "mt_srand" { return ["seed", "mode"] }
     if op == "getrandmax" || op == "mt_getrandmax" { return [] }
@@ -213,7 +215,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "base64_encode" | "rawurlencode" | "urlencode" | "rawurldecode" | "urldecode" => ["string"],
         "quoted_printable_encode" | "quoted_printable_decode" => ["string"],
         "convert_uuencode" | "convert_uudecode" => ["string"],
-        "hex2bin" | "strrev" | "lcfirst" | "ucfirst" | "str_rot13" => ["string"],
+        "hex2bin" | "strrev" | "str_shuffle" | "lcfirst" | "ucfirst" | "str_rot13" => ["string"],
         "addslashes" | "stripslashes" | "stripcslashes" | "quotemeta" => ["string"],
         "preg_quote" => ["str", "delimiter"],
         "strip_tags" => ["string", "allowed_tags"],
@@ -327,6 +329,7 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
         else { callback_error(mut h, code, pc, op, inputs, mut out) }
         return pc+1
     }
+    if op == "str_shuffle" && h.mt.words.is_empty() { seed_twister(mut h.mt, 0, true, false, mut out) }
     let call = WindowCall { op: op.clone(), dst: dst.clone(), inputs: move inputs, pending: 0, trace: [], join: empty_join(), replace: empty_replacement() }
     continue_window(mut h, code, pc, move call, mut out)
 }
