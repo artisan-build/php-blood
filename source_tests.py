@@ -513,6 +513,7 @@ foreach/bug35106 foreach/foreach gh11171 gh13178_1 gh13178_2 gh13178_5
 bug69891 bug80404 numeric_strings/explicit_cast_leading_numeric_must_work
 type_coercion/float_to_int/negative_zero_check
 type_coercion/float_to_int/non-rep-float-as-int-extra2
+type_coercion/float_to_int/non-rep-float-as-int-extra3 type_coercion/float_to_int/non-rep-float-as-int-extra4
 type_coercion/settype/settype_array_nan_with_error_handler type_coercion/settype/settype_array_nan_with_error_handler2
 type_coercion/settype/settype_bool_nan_with_error_handler type_coercion/settype/settype_bool_nan_with_error_handler2
 type_coercion/settype/settype_int_nan_with_error_handler type_coercion/settype/settype_int_nan_with_error_handler2
@@ -1241,6 +1242,12 @@ if __name__ == '__main__':
         }''')
     output = root.parents[1] / 'tests/output'
     random_tests = root.parents[1] / 'ext/random/tests/01_functions'
+    compare_source('quiet float offsets need an owner beyond the interrupted probe', b'''<?php
+        set_error_handler(function () use (&$a) { $a = null; });
+        $a = [7]; var_dump(isset($a[0.5]));
+        $a = [rand(7,7)]; var_dump($a[0.5] ?? 99);
+        $a = [rand(7,7)]; $copy = $a; var_dump(empty($a[0.5]));
+        $a = [rand(7,7)]; var_dump(key_exists(0.5, $a));''')
     for case in ['mt_getrandmax_basic', 'mt_rand_basic', 'mt_rand_value', 'mt_srand_unknown_mode', 'rand_basic', 'rand_inverted_order']:
         path = random_tests / (case+'.phpt')
         if check_fixture(path, read_fixture(path)) != 'pass':

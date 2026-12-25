@@ -148,22 +148,28 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
     }
     // For ordinary arrays the quiet lookup is also the value read. Repeating
     // it would run key conversion and any associated warning handler twice.
-    if w[0] == "isset" && parts.len() == 2 && code[pc].target != 0 && h.cells[root].value is .Array(_) {
+    if w[0] == "isset" && parts.len() == 2 && h.cells[root].value is .Array(id) {
         let key = raw_key(h, parts[1], mut out)
         if w.len() == 3 && (key is .Array(_) || key is .Object(_)) {
             out.fatal = "TypeError: Cannot access offset of type ${given_type(h, key)} in isset or empty"
             return pc
         }
+        let first = out.notices.len()
+        let float_probe = key is .Double(_)
         let cell = array_read_cell(h, h.cells[root].value, move key, true, mut out)
         if !out.fatal.is_empty() { return pc }
-        if w.len() == 4 {
-            let value = if cell == 0 { Value.Null } else { h.cells[cell].value.clone() }
-            write_slot(mut h, w[3], move value, mut out)
+        let kind = if code[pc].target == 0 { "isset" } else if w.len() == 4 { "coalesce" } else { "empty" }
+        let dst = if w.len() == 4 { w[3].clone() } else { w[2].clone() }
+        if float_probe && out.notices.len() > first {
+            // empty and ?? already captured the receiver. For isset, keep
+            // the original table in the result temporary across the call.
+            if kind == "isset" { write_slot(mut h, dst, .Array(id), mut out) }
+            out.notices[first].offset = .Probe { table: id, cell, dst: move dst, kind: move kind }
         } else {
-            let yes = cell != 0 && truth(h, h.cells[cell].value)
-            write_slot(mut h, w[2], .Bool(yes), mut out)
+            let value = probe_value(h, cell, kind)
+            write_slot(mut h, dst, move value, mut out)
         }
-        return code[pc].target
+        return if code[pc].target == 0 { pc+1 } else { code[pc].target }
     }
     if w[0] == "isset" && parts.len() == 2 && h.cells[root].value is .Binary(bytes) {
         let coalesce = w.len() == 4
@@ -341,6 +347,13 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
         write_slot(mut h, w[2], .Bool(valid), mut out)
     } else { execute(mut h, w, mut out) }
     pc+1
+}
+
+priv fn probe_value(h: Heap, cell: u64, kind: str) -> Value {
+    if kind == "exists" { return .Bool(cell != 0) }
+    if kind == "coalesce" { return if cell == 0 { Value.Null } else { h.cells[cell].value.clone() } }
+    if kind == "empty" { return .Bool(cell != 0 && truth(h, h.cells[cell].value)) }
+    .Bool(cell != 0 && h.cells[cell].value != Value.Null && h.cells[cell].value != Value.Undefined)
 }
 
 priv fn indirect_offset(w: Vec<str>) -> bool {
