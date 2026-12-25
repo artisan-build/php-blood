@@ -1612,7 +1612,11 @@ priv fn load_unit(mut h: Heap, mut code: Vec<Instruction>, pc: u64, mut out: Out
     let end = code[pc].target
     for i in pc+1..end {
         if code[i].words[0] != "early_class" || h.unit_at[i] != pc+1 { continue }
-        if !class_kind(code, unalias(h, code[i+1].words[1])).is_empty() {
+        // A parent seen while parsing another eval may still be hidden. Let
+        // the declaration request it after the unit's preceding statements.
+        let parent = code[i+1].words[2]
+        if !class_kind(code, unalias(h, code[i+1].words[1])).is_empty() ||
+            (!parent.is_empty() && class_kind(code, unalias(h, parent)).is_empty()) {
             code[i].words[0] = "conditional_class"
             continue
         }

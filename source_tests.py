@@ -4496,6 +4496,13 @@ foreach (['stdout', 'stderr', 'output'] as $name) {
         $map=['A'=>'class A { const OTHER=C::Y; const X=B::X; }','B'=>'class B { const X=42; }'];
         spl_autoload_register(function($n) use ($map) { echo $n; eval($map[$n]); });
         var_dump(A::X,A::X);''')
+    compare_source('a mapped parent stays hidden until its child reaches the declaration', br'''<?php
+        $map=['A'=>'class A { const X="base"; }',
+              'B'=>'echo "before"; class B extends A { const X=parent::X."!"; }'];
+        spl_autoload_register(function($n) use ($map) {
+            echo $n; var_dump(class_exists('B',false)); eval($map[$n]);
+        });
+        var_dump(B::X,class_exists('B',false));''')
     replaced = b'<?php $m=[0=>"echo 1;"]; $m[0]="echo 2;"; eval($m[0]);'
     if run(['./php_blood', '--php'], replaced) != (2, b'', b'Unsupported PHP operands on line 1\n'):
         raise SystemExit('A changed offset must not execute a stale eval body')
