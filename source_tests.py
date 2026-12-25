@@ -2517,6 +2517,12 @@ for ($i = 0; $i < 2; ++$i) {
                  'streams/stream_context_get_params_001', 'streams/stream_context_set_params_notification_error',
                  'streams/stream_context_set_params_notification_valid_then_invalid',
                  'strings/show_source_basic', 'strings/show_source_variation1', 'strings/show_source_variation2', 'strings/bug71806',
+                 'strings/chunk_split', 'strings/chunk_split_basic',
+                 *(f'strings/chunk_split_variation{i}' for i in (4,6,8,11,12,13)),
+                 'strings/stripos_error', 'strings/stripos_variation1', 'strings/strrpos_variation7',
+                 *(f'strings/{op}_basic{i}' for op in ('stripos','strrpos') for i in (1,2)),
+                 *(f'strings/{op}_variation{i}' for op in ('stripos','strrpos') for i in (2,3,4,5,6,8,12,13)),
+                 'strings/strrchr_basic', *(f'strings/strrchr_variation{i}' for i in range(2,8)),
                  'strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',
                  'array/sort/uasort_variation8', 'array/sort/uasort_variation10', 'array/sort/uasort_variation11']:

@@ -655,7 +655,7 @@ if __name__ == '__main__':
                          'strings/implode_basic', 'strings/join_variation3', 'strings/join_variation4',
                          'strings/join_variation5', 'strings/join_variation6',
                          'strings/chop_basic', 'strings/chop_variation3', 'strings/chop_variation4',
-                         'strings/chunk_split_variation7', 'strings/chunk_split_variation9',
+                         'strings/chunk_split_variation5', 'strings/chunk_split_variation7', 'strings/chunk_split_variation9',
                          'strings/ord_not_1_byte', 'strings/strtolower', 'strings/strtoupper1',
                          'strings/str_word_count1',
                          'strings/strtok_variation3', 'strings/strtok_variation4',
