@@ -501,6 +501,7 @@ bug55135 bug67985 bug69376 bug69376_2 bug69893 bug71539 bug71539_2 bug71539_3
 bug71539_4 bug71539_5 bug72543_1 bug79364 constants/line_const_in_array
 foreach/foreach_reference unset/bug34518 unset/unset_cv08 unset/unset_cv11
 unset/bug33512 unset/bug39346 unset/bug62653 unset/unset_cv10 unset/unset_cv12
+unset/unset_prop_recursion
 array_append_by_reference assign_dim_op_same_var bug30407 bug38469 bug44913 bug80255
 foreach/bug35106 foreach/foreach gh11171 gh13178_1 gh13178_2 gh13178_5
 bug69891 bug80404 numeric_strings/explicit_cast_leading_numeric_must_work
@@ -1121,6 +1122,14 @@ if __name__ == '__main__':
         namespace Mixed { const Key=1; use const other\Key; echo Key; }''', b'2')
     compare_source('short ternary chains and nested middle arms stay legal', b'''<?php
         var_dump(0 ?: false ?: 3, true ? false ? 1 : 2 : 3, (1 ? 0 : 1) ?: 4, 0 ?: (1 ? 5 : 6));''')
+    compare_source('only an inspected property table keeps its count during child destruction', b'''<?php
+        class Child { function __destruct() { global $p; var_dump($p); $p->children=2; } }
+        class ParentNode { public $a=1, $children; }
+        foreach ([false,true] as $inspect) {
+            $p=new ParentNode; $p->children=[new Child,new Child];
+            if ($inspect) get_object_vars($p);
+            unset($p->children); var_dump($p);
+        }''')
     compare_source('INI bitwise operators share precedence and use signed 32-bit words', br'''<?php
         $s = "a=1|2&4\nb=1|(2&4)\nc=2147483648|0\nd=E_ALL & ~E_WARNING";
         foreach ([INI_SCANNER_NORMAL, INI_SCANNER_RAW, INI_SCANNER_TYPED] as $mode) {
