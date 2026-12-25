@@ -1,0 +1,98 @@
+namespace php_blood
+
+// The attachment list compares labels strictly. Only the output arrays
+// collapse a decimal string and the corresponding integer into one key.
+priv fn multiple_step(mut h: Heap, id: u64, method: str, mut out: Output) -> Value {
+    let src = iterator_storage(h, id)
+    let size = h.tables[src].entries.len()
+    let all = (h.tables[id].spl_flags & 1) != 0
+    let assoc = (h.tables[id].spl_flags & 2) != 0
+    let keys: Vec<Value> = []
+    let values: Vec<Value> = []
+    for i in 0..size {
+        let pair = storage_pair(h, src, i)
+        let .Object(child) = detail(h, pair, 0) else { assert false; return .Null }
+        let name = h.tables[child].lineage[0]
+        if name != "ArrayIterator" && name != "EmptyIterator" { out.unsupported = true; return .Null }
+        if method == "rewind" || method == "next" {
+            let _ = native_step(mut h, child, method, mut out)
+            continue
+        }
+        let valid = native_step(mut h, child, "valid", mut out) == Value.Bool(true)
+        if method == "valid" {
+            if valid != all { return .Bool(valid) }
+            continue
+        }
+        if !valid && all { out.fatal = "RuntimeException: Called $method() with non valid sub iterator"; return .Null }
+        let label = if assoc { detail(h, pair, 1) } else { Value.Int(i.to_i64()) }
+        if label == Value.Null { out.fatal = "InvalidArgumentException: Sub-Iterator is associated with NULL"; return .Null }
+        keys.push(offset_key(move label, mut out))
+        values.push(if valid { native_step(mut h, child, method, mut out) } else { Value.Null })
+    }
+    if method == "valid" { return .Bool(all && size > 0) }
+    if method == "next" || method == "rewind" { return .Null }
+    if size == 0 { out.fatal = "RuntimeException: Called $method() on an invalid iterator"; return .Null }
+    let result = allocate(mut h)
+    for i in 0..size {
+        let pos = position(h.tables[result], keys[i])
+        if pos < h.tables[result].entries.len() { set_detail(mut h, result, pos, values[i].clone()) }
+        else {
+            let cell = create(mut h, values[i].clone())
+            insert(mut h, result, keys[i].clone(), cell)
+        }
+    }
+    .Array(result)
+}
+
+priv fn multiple_call(mut h: Heap, id: u64, w: Vec<str>, mut out: Output) -> Value {
+    let method = std.text.ascii_lower_str(w[1])
+    if w[0] == "construct" && method == "__clone" { h.tables[id].spl_flags = 0; return .Null }
+    let src = iterator_storage(h, id)
+    let count = w.len()-4
+    let name = match method {
+        "attachiterator" => "attachIterator", "detachiterator" => "detachIterator", "containsiterator" => "containsIterator",
+        "getflags" => "getFlags", "setflags" => "setFlags", "countiterators" => "countIterators",
+        _ => {
+            if method != "__construct" && !collection_methods("Iterator").contains(method) { out.unsupported = true; return .Null }
+            method.clone()
+        },
+    }
+    let min: u64 = if name == "setFlags" || name == "attachIterator" || name == "detachIterator" || name == "containsIterator" { 1 } else { 0 }
+    let max = if name == "__construct" { 1 } else if name == "attachIterator" { 2 } else { min }
+    if count < min || count > max {
+        let limit = if count < min { min } else { max }
+        let kind = if min == max { "exactly" } else if count < min { "at least" } else { "at most" }
+        let suffix = if limit == 1 { "" } else { "s" }
+        out.fatal = "ArgumentCountError: MultipleIterator::$name() expects $kind $limit argument$suffix, $count given"
+        return .Null
+    }
+    if name == "countIterators" { return .Int(h.tables[src].entries.len().to_i64()) }
+    if name == "getFlags" { return .Int(h.tables[id].spl_flags) }
+    if collection_methods("Iterator").contains(method) { return multiple_step(mut h, id, method, mut out) }
+    let arg = if count > 0 { read_value(h, w[4], mut out) } else { Value.Int(1) }
+    if name == "__construct" || name == "setFlags" {
+        let flags = spl_integer(mut h, arg, "MultipleIterator::$name", 1, "flags", mut out)
+        if out.fatal.is_empty() { h.tables[id].spl_flags = flags }
+        return .Null
+    }
+    if !(arg is .Object(child)) || !inherits(h.tables[child], "Iterator") {
+        out.fatal = "TypeError: MultipleIterator::$name(): Argument #1 ($$iterator) must be of type Iterator, ${given_type(h, arg)} given"
+        return .Null
+    }
+    if name == "containsIterator" { return .Bool(object_offset(mut h, src, "isset", arg, .Null, mut out) != 0) }
+    if name == "detachIterator" { let _ = object_offset(mut h, src, "unset", arg, .Null, mut out); return .Null }
+    let info = if count == 2 { read_value(h, w[5], mut out) } else { Value.Null }
+    if info != Value.Null {
+        let label = declared_value(mut h, info, "string|int|null", h.strict, mut out)
+        if label == Value.Undefined {
+            out.fatal = "TypeError: MultipleIterator::attachIterator(): Argument #2 ($$info) must be of type string|int|null, ${given_type(h, info)} given"
+            return .Null
+        }
+        info = move label
+        for i in 0..h.tables[src].entries.len() {
+            if detail(h, storage_pair(h, src, i), 1) == info { out.fatal = "InvalidArgumentException: Key duplication error"; return .Null }
+        }
+    }
+    let _ = object_offset(mut h, src, "copy", arg, move info, mut out)
+    .Null
+}

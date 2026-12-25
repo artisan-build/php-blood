@@ -111,14 +111,14 @@ priv fn array_iterator(mut h: Heap, move name: str) -> Value {
 
 priv fn init_iterator_storage(mut h: Heap, id: u64, move name: str) {
     h.tables[id].interfaces = iterator_contracts(name)
-    if name == "SplPriorityQueue" { h.tables[id].spl_flags = 1 }
+    if name == "SplPriorityQueue" || name == "MultipleIterator" { h.tables[id].spl_flags = 1 }
     if name == "SplMinHeap" || name == "SplMaxHeap" { h.tables[id].lineage.push("SplHeap") }
     if linked_type(name) {
         if name != "SplDoublyLinkedList" { h.tables[id].lineage.push("SplDoublyLinkedList") }
         h.tables[id].spl_flags = if name == "SplStack" { 6 } else if name == "SplQueue" { 4 } else { 0 }
     }
     let field = dynamic_field("storage")
-    field.owner = move name
+    field.owner = if name == "MultipleIterator" { "SplObjectStorage" } else { move name }
     field.access = "private"
     let empty = allocate(mut h)
     if linked_type(field.owner) { h.tables[empty].cursor = 1 }
@@ -191,6 +191,7 @@ priv fn storage_count(h: Heap, src: u64) -> i64 {
 }
 
 priv fn native_step(mut h: Heap, id: u64, method: str, mut out: Output) -> Value {
+    if h.tables[id].lineage[0] == "MultipleIterator" { return multiple_step(mut h, id, method, mut out) }
     if inherits(h.tables[id], "EmptyIterator") {
         if method == "valid" { return .Bool(false) }
         if method == "key" || method == "current" {
@@ -270,6 +271,12 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
             else { write_slot(mut h, w[2], move result, mut out) }
             return true
         }
+    }
+    if native == "MultipleIterator" {
+        let result = multiple_call(mut h, id, w, mut out)
+        if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "MultipleIterator->${w[1]}", 4, mut out) }
+        else if w[0] != "construct" && !out.unsupported { write_slot(mut h, w[2], move result, mut out) }
+        return true
     }
     if h.tables[id].lineage[0] == "SplObjectStorage" {
         let result = object_storage_call(mut h, id, w, mut out)
