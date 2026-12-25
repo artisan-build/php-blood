@@ -2009,6 +2009,12 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
         if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
             raise SystemExit(f'failed {path}')
     reflection = root.parents[1] / 'ext/reflection/tests'
+    for case in ['getDefaultProperties_001', 'getMethods_004', 'hasMethod_001', 'modifiers_001',
+                 'isIterable_gh20217', 'isIterateable_basic', 'isIterateable_variation1']:
+        path = reflection / ('ReflectionClass_'+case+'.phpt')
+        parts = read_fixture(path)
+        if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
+            raise SystemExit(f'failed {path}')
     compare_source('ReflectionClass autoload', *fixture_parts(reflection / 'bug26640.phpt'))
     compare_source('Deprecated method lookup runs the handler before choosing loaders', b'''<?php
         function loadMethod($name) {
@@ -4616,6 +4622,18 @@ foreach (['stdout', 'stderr', 'output'] as $name) {
         var_dump($r->getDefaultProperties(), $r->getStaticProperties());
         Box::$a = 'changed';
         var_dump(get_class_vars(Box::class), $r->getProperty('a')->getDefaultValue(), Box::$a);''')
+    compare_source('a missing reflected static name still initializes the class', br'''<?php
+        class Label {
+            function __toString(): string {
+                debug_print_backtrace();
+                static $i = 0;
+                return 'v' . ++$i;
+            }
+        }
+        const LABEL = new Label;
+        class Box { public static $a = LABEL . 'a'; public $b = LABEL . 'b'; }
+        $r = new ReflectionClass(Box::class);
+        var_dump($r->getStaticPropertyValue('missing', 9), Box::$a, $r->newInstanceWithoutConstructor());''')
     compare_source('a missing property name can finish a write despite a throwing handler', br'''<?php
         set_error_handler(function ($n, $message) { throw new Exception($message); });
         try { var_dump($missing->$key); } catch (Exception $e) { echo $e->getMessage(); }

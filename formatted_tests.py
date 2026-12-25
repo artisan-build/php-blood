@@ -709,6 +709,7 @@ if __name__ == '__main__':
                            'ReflectionMethod_constructor_error1', 'ReflectionMethod_getDeclaringClass_basic',
                            'ReflectionMethod_isDeprecated_interface', 'ReflectionMethod_isDeprecated_parent',
                            'ReflectionClass_getStaticPropertyValue_002', 'ReflectionClass_setStaticPropertyValue_002',
+                           'ReflectionClass_isIterateable_001',
                            'ReflectionClass_getInterfaces_003', 'ReflectionClass_implementsInterface_001',
                            'ReflectionClass_isSubclassOf_002', 'ReflectionClass_isSubclassOf_error1',
                            'ReflectionClass_getConstant_error', 'ReflectionClass_getConstants_filter',

@@ -544,7 +544,9 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-Kin checks 266 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
+Kin checks 274 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
+
+PHP accepts both `ReflectionClass::isIterable()` and `isIterateable()`. Both return false for `Iterator` itself and for an abstract class that implements it. A concrete iterator with a private constructor returns true. [Property hooks alone](https://github.com/php/php-src/blob/php-8.5.7/ext/reflection/tests/ReflectionClass_isIterable_gh20217.phpt) do not make a class iterable.
 
 In a trait method, `__CLASS__` and `self::class` both resolve to the consuming class. Only `__CLASS__` counts as a named constant for `ReflectionParameter::isDefaultValueConstant()`. Kin prints nested constructor arguments without creating the objects.
 

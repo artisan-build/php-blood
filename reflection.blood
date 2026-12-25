@@ -131,6 +131,13 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
             else { .Binary(std.bytes.of_str(owner[0..owner.len()-short.len()-1])) }
         },
         "isinternal" => .Bool(internal),
+        "isiterable" | "isiterateable" => {
+            // A private constructor does not rule out iteration. Abstract
+            // classes and interfaces do, even when they extend Iterator.
+            if kind == "abstract" || kind == "interface" || owner == "SplHeap" { return .Bool(false) }
+            let cache: Vec<InterfaceList> = []
+            .Bool(interface_order(h, code, owner, mut cache).contains("Traversable"))
+        },
         "getextension" | "getextensionname" => extension_result(mut h, method, if internal { class_extension(owner) } else { "" }),
         "iscloneable" => {
             if owner == "Directory" { return .Bool(false) }
@@ -518,7 +525,9 @@ priv fn reflection_values(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, rece
         label = lazy_method(method)
         let owner = binary_text(detail(h, id, 0))
         result = lazy_query(mut h, code, owner, label, actual, mut out)
-    } else if method == "newinstancewithoutconstructor" && !actual.is_empty() {
+    } else if (method == "newinstancewithoutconstructor" || method == "isiterable" || method == "isiterateable") && !actual.is_empty() {
+        if method == "isiterable" { label = "isIterable" }
+        if method == "isiterateable" { label = "isIterateable" }
         out.fatal = "ArgumentCountError: ReflectionClass::$label() expects exactly 0 arguments, ${actual.len()} given"
     } else if w.len() == 4 {
         let owner = binary_text(detail(h, id, 0))

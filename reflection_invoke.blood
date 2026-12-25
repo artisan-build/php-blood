@@ -72,7 +72,13 @@ priv fn reflection_invoker(h: Heap, words: Vec<str>, vars: Vec<u64>) -> u64 {
     if h.cells[c].value is .Object(id) {
         let kind = h.tables[id].lineage[0]
         if (kind == "ReflectionParameter" || kind == "ReflectionProperty") && words.len() == 4 && std.text.eq_ignore_ascii_case(words[1], "getDefaultValue") { return c }
-        if (kind == "ReflectionClass" || kind == "ReflectionObject") && words.len() == 4 && (std.text.eq_ignore_ascii_case(words[1], "getDefaultProperties") || std.text.eq_ignore_ascii_case(words[1], "getStaticProperties")) { return c }
+        if !h.constants.is_empty() && kind == "ReflectionProperty" && words.len() <= 5 && std.text.eq_ignore_ascii_case(words[1], "isInitialized") { return c }
+        if !h.constants.is_empty() && (kind == "ReflectionClass" || kind == "ReflectionObject") {
+            let op = std.text.ascii_lower_str(words[1])
+            if words.len() == 4 && (op == "getdefaultproperties" || op == "getstaticproperties" || op == "newinstancewithoutconstructor") { return c }
+            if (words.len() == 5 || words.len() == 6) && op == "getstaticpropertyvalue" { return c }
+            if words.len() == 6 && op == "setstaticpropertyvalue" { return c }
+        }
         if kind == "ReflectionAttribute" && std.text.eq_ignore_ascii_case(words[1], "newInstance") { return c }
         if kind == "ReflectionProperty" && (std.text.eq_ignore_ascii_case(words[1], "getValue") || std.text.eq_ignore_ascii_case(words[1], "setValue")) { return c }
         if (kind == "ReflectionMethod" || kind == "ReflectionFunction") && (std.text.eq_ignore_ascii_case(words[1], "invoke") || std.text.eq_ignore_ascii_case(words[1], "invokeArgs")) { return c }
@@ -122,12 +128,27 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let attribute = kind == "ReflectionAttribute"
     let parameter = kind == "ReflectionParameter"
     let constructing = kind == "ReflectionClass" || kind == "ReflectionObject"
-    let defaults = constructing && std.text.eq_ignore_ascii_case(w[1], "getDefaultProperties")
-    if (kind == "ReflectionProperty" && std.text.eq_ignore_ascii_case(w[1], "getDefaultValue")) || defaults || (constructing && std.text.eq_ignore_ascii_case(w[1], "getStaticProperties")) {
+    let op = std.text.ascii_lower_str(w[1])
+    let defaults = constructing && op == "getdefaultproperties"
+    if (kind == "ReflectionProperty" && (op == "getdefaultvalue" || op == "isinitialized")) || (constructing && op != "newinstance" && op != "newinstanceargs") {
         let owner = binary_text(detail(h, id, if constructing { 0 } else { 1 }))
-        let target = prepare_property_cast(mut h, code, pc, owner, false, mut out)
-        if target != pc { return target }
-        reflection_dispatch(mut h, code, w, receiver, false, mut out)
+        let initialize = true
+        if op == "isinitialized" {
+            let p = reflected_field(h, code, owner, binary_text(detail(h, id, 0)))
+            initialize = (p.flags & 16) != 0
+            if w.len() == 5 {
+                let arg = h.cells[h.vars[variable(w[4])]].value
+                if arg != Value.Null && !(arg is .Object(_)) { initialize = false }
+            }
+        } else if w.len() > 4 {
+            let arg = h.cells[h.vars[variable(w[4])]].value
+            initialize = arg is .Binary(_) || (!h.strict && (arg == Value.Null || arg is .Int(_) || arg is .Double(_) || arg is .Bool(_)))
+        }
+        if initialize {
+            let target = prepare_property_cast(mut h, code, pc, owner, false, mut out)
+            if target != pc { return target }
+        }
+        let _ = reflection_call(mut h, code, w, mut out)
         if defaults && out.fatal.is_empty() && h.raised == 0 && !out.unsupported && h.cells[h.vars[variable(w[2])]].value is .Array(dst) {
             return listed_static_cast(mut h, code, pc, owner, dst, 0, mut out)
         }
@@ -289,6 +310,8 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
                 return pc+1
             }
         } else {
+            let cast = prepare_property_cast(mut h, code, pc, owner, false, mut out)
+            if cast != pc { return cast }
             let supplied = if packed && !args.is_empty() && args[0] is .Array(src) { !h.tables[src].entries.is_empty() }
                 else if spread && h.cells[h.vars[variable(w[end][3..])]].value is .Array(list) { !args.is_empty() || !h.tables[list].entries.is_empty() }
                 else { !args.is_empty() }
