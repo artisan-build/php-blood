@@ -330,6 +330,11 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
 }
 
 // Supplied absolute names are exact keys, never paths to open on the host.
+priv fn supplied_index(h: Heap, path: str) -> u64 {
+    for i in 0..h.source_files.len() { if h.source_files[i].path == path { return i } }
+    h.source_files.len()
+}
+
 priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(input) = args[0] else { assert false; return .Null }
     if input.contains(0) {
@@ -344,7 +349,7 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     let comma = for i in 0..input.len() { if input[i] == ',' { break i } } else { input.len() }
     let prefix = std.text.from_utf8_slice(input[0..comma]) ?? ""
     let path = if prefix.starts_with("/") { binary_text(args[0]) } else { "" }
-    let index = for i in 0..h.source_files.len() { if h.source_files[i].path == path { break i } } else { h.source_files.len() }
+    let index = supplied_index(h, path)
     let source = index < h.source_files.len()
     if op == "realpath" {
         if !source || path.contains("//") || path.contains("/./") || path.contains("/../") { out.unsupported = true; return .Null }

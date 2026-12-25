@@ -101,7 +101,7 @@ def check_fixture(path, parts):
     lists_files = b'get_included_files(' in source or b'get_required_files(' in source
     needs_filename = lists_files or name.encode() in expected or (kind == b'EXPECTF' and (b'%s.php' in expected or b'%d.php' in expected))
     needs_directory = b'__DIR__' in source and path.is_relative_to(ROOT.parents[1])
-    reads_source = b'__FILE__' in source and any(call in source for call in (b'fopen(', b'file_get_contents(', b'file('))
+    reads_source = b'__FILE__' in source and any(call in source for call in (b'fopen(', b'file_get_contents(', b'file(', b'parse_ini_file(', b'realpath('))
     units = [prepend] if prepend else []
     for helper, digest in COMPANIONS.items():
         if not helper.is_relative_to(path.parent):
@@ -122,7 +122,7 @@ def check_fixture(path, parts):
                                   + re.escape(relative.encode()) + rb'\2\);', source)
         reads_helper = any(f'{op}({expr})'.encode() in source or f'{op}({expr},'.encode() in source
                            for expr in expressions if expr.startswith('__DIR__')
-                           for op in ('realpath', 'fopen', 'file_get_contents', 'file'))
+                           for op in ('realpath', 'fopen', 'file_get_contents', 'file', 'parse_ini_file'))
         if sibling or via_directory or reads_helper or any(d.encode() in source for d in directives):
             data = helper.read_bytes()
             if sha256(data).hexdigest() != digest:
@@ -380,11 +380,21 @@ def controls():
     if check_fixture(Path('named,source.phpt'), parts) != 'pass':
         raise SystemExit('Named source did not preserve stream IDs and binary trailer')
     companion = ['./php_blood', '--php', '--source-unit', 'sub/input.txt', 'abc', '--source-name', '/app/script.php']
-    for expr in [b'realpath("/app/other")', b'file_get_contents("/app/../app/sub/input.txt")',
+    for expr in [b'realpath("/app/other")', b'parse_ini_file("/app/other")', b'file_get_contents("/app/../app/sub/input.txt")',
                  b'fwrite(fopen("/app/sub/input.txt","r+"),"x")', b'ftruncate(fopen("/app/sub/input.txt","r+"),0)']:
         status, output, _ = run(companion, b'<?php echo '+expr+b';')
         if status != 2 or output:
             raise SystemExit(f'Accepted unsupported companion access: {expr!r}')
+    with TemporaryDirectory(dir='.tools') as directory:
+        script = Path(directory).resolve() / 'script.php'
+        source = (b'<?php var_dump(parse_ini_file(__DIR__."/config.ini", scanner_mode:2));'
+                  b'echo (int)fopen("php://memory","r");')
+        script.write_bytes(source)
+        for data, expected in [(b'x=42', b'array(1) {\n  ["x"]=>\n  int(42)\n}\n6'),
+                               (b'x=42\ny==', b"Warning: syntax error, unexpected '=' in %sconfig.ini on line 2\n in %sscript.php on line 1\nbool(false)\n6")]:
+            script.with_name('config.ini').write_bytes(data)
+            if check_output(b'EXPECTF', source, expected, script=script, units=[('config.ini', data)]) != 'pass':
+                raise SystemExit('Supplied INI files lost typed values, error locations or resource IDs')
     for expr in [b'fopen(__FILE__,"w")', b'file_get_contents(__FILE__.".other")']:
         status, output, _ = run(['./php_blood', '--php', '--source-name', '/virtual.php'], b'<?php echo '+expr+b';')
         if status != 2 or output:
