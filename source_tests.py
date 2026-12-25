@@ -3009,6 +3009,26 @@ for ($i = 0; $i < 2; ++$i) {
         echo fgetc($s); stream_filter_append($s,'string.rot13',STREAM_FILTER_READ);
         var_dump(stream_get_line($s,10,'Q')); fpassthru($s);
         rewind($s); fpassthru($s); fclose($s); var_dump(get_resource_type($b));''')
+    compare_source('URL filters keep the inner stream type but have no filter handles', b'''<?php
+        $s=fopen('php://filter/READ=string%2Erot13|string.toupper/resource=data:,aB%00z','r');
+        var_dump(stream_is_local($s),get_resources('stream filter'),fgetc($s),
+            stream_get_meta_data($s),stream_get_contents($s));
+        $s=fopen('php://filter/write=string.rot13/read=string.tolower/resource=php://temp','w+');
+        fwrite($s,'AbC'); rewind($s); var_dump(stream_get_contents($s));''')
+    compare_source('filter URL opens before looking up the filter list', b'''<?php
+        var_dump(file_get_contents('php://filter/resource=data:,ab'));
+        var_dump(file_get_contents('php://filter//resource=data:,ab'));
+        var_dump(file_get_contents('php://filter/missing/resource=data:bad'));
+        var_dump(file_get_contents('php://filter/string.rot13/resource=data:,ab',false,null,-3));''')
+    compare_source('filtered reads deliver each output chunk separately', b'''<?php
+        $u='php://filter/string.rot13/resource=data:,'.str_repeat('a',8193);
+        ob_start(function($s){return strlen($s).':'.substr($s,0,1);},1);
+        readfile($u); ob_end_flush();''')
+    compare_source('a write-only filter prevents mapped reads until removed', b'''<?php
+        $s=tmpfile(); fwrite($s,'abc'); rewind($s);
+        $f=stream_filter_append($s,'string.rot13',STREAM_FILTER_WRITE);
+        fpassthru($s); var_dump(feof($s));
+        stream_filter_remove($f); rewind($s); fpassthru($s); var_dump(feof($s));''')
     compare_source('CLI logging stops at NUL and preserves the original mode in traces', br'''<?php
         var_dump(error_log("a\0b"),error_log("c\n",4));
         try {error_log('d','2');} catch(ValueError $e){echo $e;}''')
