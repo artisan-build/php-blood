@@ -116,7 +116,7 @@ priv fn value_set_row(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut
     pc+1
 }
 
-priv fn value_set_result(mut h: Heap, i: u64, op: str, result: Value, mut out: Output) {
+priv fn value_set_result(mut h: Heap, i: u64, id: u64, op: str, result: Value, mut out: Output) {
     let retry = h.comparisons[i].retry
     if !retry && result is .Bool(value) {
         if !h.comparisons[i].warned {
@@ -148,6 +148,21 @@ priv fn value_set_result(mut h: Heap, i: u64, op: str, result: Value, mut out: O
             // Key difference searches from the beginning for each key. Key
             // intersection consumes a match and never groups equivalent keys.
             if key_set(op) {
+                if n == 0 && op.ends_with("_uassoc") {
+                    let .Array(a) = detail(h, id, 0) else { assert false; return }
+                    let .Array(b) = detail(h, id, col) else { assert false; return }
+                    let x = h.tables[a].entries[h.comparisons[i].lists[0][pos]].cell
+                    let y = h.tables[b].entries[h.comparisons[i].lists[col][h.comparisons[i].at[col]]].cell
+                    if h.cells[x].value is .Object(_) || h.cells[y].value is .Object(_) { out.unsupported = true; return }
+                    let left = set_string(mut h, x, mut out)
+                    if left != set_string(mut h, y, mut out) {
+                        if h.comparisons[i].intersect {
+                            h.comparisons[i].at[0] += 1
+                            h.comparisons[i].col = 1
+                        } else { h.comparisons[i].at[col] = 0; h.comparisons[i].col += 1 }
+                        return
+                    }
+                }
                 if h.comparisons[i].intersect {
                     if after || n == 0 { h.comparisons[i].at[col] += 1 }
                     if after { return }

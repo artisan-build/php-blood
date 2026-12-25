@@ -2444,6 +2444,11 @@ for ($i = 0; $i < 2; ++$i) {
         array/array_diff_ukey_variation8 array/array_diff_ukey_variation10
         array/array_intersect_ukey_basic array/array_intersect_ukey_variation5 array/array_intersect_ukey_variation6
         array/array_intersect_ukey_variation7 array/array_intersect_ukey_variation8 array/array_intersect_ukey_variation9
+        array/array_diff_uassoc_basic array/array_diff_uassoc_error array/array_diff_uassoc_variation5
+        array/array_diff_uassoc_variation6 array/array_diff_uassoc_variation7 array/array_diff_uassoc_variation8
+        array/array_diff_uassoc_variation9 array/array_diff_uassoc_variation11 array/array_diff_uassoc_variation13
+        array/array_intersect_uassoc_basic array/array_intersect_uassoc_variation5 array/array_intersect_uassoc_variation6
+        array/array_intersect_uassoc_variation7 array/array_intersect_uassoc_variation8 array/array_intersect_uassoc_variation10
         strings/str_contains strings/str_ends_with strings/str_starts_with strings/stripos
         strings/strnatcmp_basic strings/strncasecmp_error strings/strncasecmp_variation1
         strings/strncasecmp_variation3 strings/strncasecmp_variation6 strings/strncasecmp_variation7
