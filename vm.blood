@@ -556,6 +556,7 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
     let called = bound_class.clone()
     if call.words[0] == "invoke" || call.words[0] == "construct" || call.words[0] == "parent_hook" {
         let receiver = h.cells[h.vars[variable(call.words[3])]].value.clone()
+        if call.words[0] == "invoke" { receiver = forwarded_receiver(h, code, receiver, call.words[1]) }
         if call.words[0] == "construct" && call.words[1] == "__clone" && receiver is .Object(wrapper) {
             receiver = .Object(real_instance(h, wrapper))
         }
@@ -993,6 +994,12 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     }
     if frame.resume is .Iteration(method) {
         let next = resume_iteration(mut h, code, caller, method, result, mut out)
+        release(mut h, result)
+        return next
+    }
+    if frame.resume is .WrappedStep(method) {
+        let step = std.text.ascii_lower_str(code[frame.target].words[1].split("::")[1])
+        let next = resume_wrapped(mut h, code, caller, method, step, result, mut out)
         release(mut h, result)
         return next
     }
