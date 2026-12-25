@@ -138,6 +138,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+gh19280
 bug69388_2 bug78810 incompat_ctx_user jmpznz_relative_offsets
 instanceof catch
 bug67111 bug71470
@@ -2184,6 +2185,10 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('metaphone stops at NUL and checks its limit before expanding X', br'''<?php
         echo metaphone("ex\0tra", max_phonemes:2), ':', metaphone('xylophone',1);
         echo ':', metaphone('knight'), ':', metaphone('dough');''', b'EKS:S:NFT:T')
+    compare_source('digests retain NUL bytes and strict errors omit the anonymous class suffix', br'''<?php
+        declare(strict_types=1);
+        var_dump(md5(binary:true,string:"a\0b"),sha1("a\0b"));
+        try { md5(new class {function __toString(){return 'abc';}}); } catch (TypeError $e) { echo $e; }''')
     compare_source('fscanf checks format syntax after reading the line but not at EOF', br'''<?php
         $h=fopen('php://memory','w+'); fwrite($h,"abc\n42 next"); rewind($h);
         try { fscanf($h,'%z'); } catch (ValueError $e) { echo $e->getMessage(); }
@@ -2359,6 +2364,7 @@ for ($i = 0; $i < 2; ++$i) {
         strings/str_split_basic strings/str_split_variation6 strings/str_split_variation7
         strings/count_chars strings/count_chars_basic strings/str_word_count
         strings/strtok_basic strings/strtok_variation7 strings/soundex strings/soundex_basic strings/metaphone strings/strcoll
+        strings/md5 strings/md5_basic1 strings/md5_basic2 strings/md5raw strings/sha1_basic strings/sha1raw
         strings/substr_compare strings/bug77853 strings/bug54454 strings/bug55451 strings/bug40754
         strings/sscanf_basic1 strings/sscanf_basic2 strings/sscanf_basic3 strings/sscanf_basic4
         strings/sscanf_basic5 strings/sscanf_basic7 strings/sscanf_basic8 strings/sscanf_error

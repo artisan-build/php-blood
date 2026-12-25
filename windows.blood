@@ -1,6 +1,11 @@
 namespace php_blood
 
+priv extern service Digest {
+    fn compute(data: [u8], mut output: [u8]) -> i32 = "kin_digest"
+}
+
 priv fn string_window(op: str) -> bool {
+    if op == "md5" || op == "sha1" { return true }
     if path_builtin(op) || op == "strtr" || op == "substr_replace" { return true }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" { return true }
     byte_search(op) || byte_transform(op) || byte_comparison(op) || base_string(op) || op == "implode" || op == "join" || op == "explode" || op == "substr" || op == "version_compare"
@@ -75,6 +80,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" { return 0 }
     if op == "get_html_translation_table" || op == "localeconv" { return 0 }
     if class_probe(op) { return 1 }
+    if op == "md5" || op == "sha1" { return 1 }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" { return 1 }
     if op == "constant" || op == "defined" || op == "ini_parse_quantity" || op == "parse_ini_string" { return 1 }
     if op == "addcslashes" { return 2 }
@@ -212,6 +218,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "stream_get_line" => ["stream", "length", "ending"],
         "stream_copy_to_stream" => ["from", "to", "length", "offset"],
         "base64_decode" => ["string", "strict"],
+        "md5" | "sha1" => ["string", "binary"],
         "htmlspecialchars_decode" => ["string", "flags"],
         "html_entity_decode" => ["string", "flags", "encoding"],
         "get_html_translation_table" => ["table", "flags", "encoding"],
@@ -274,7 +281,7 @@ priv fn window_header(op: str) -> Vec<str> {
     header
 }
 
-priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 needs { LibMath, Entropy, WallClock, Regex } {
+priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 needs { LibMath, Entropy, WallClock, Regex, Digest } {
     let w = code[pc].words
     if w[0] == "named_lookup" && variadic_window(op) && code[pc].target != 0 {
         out.fatal = if (op == "array_diff" || op == "array_replace" || op == "array_replace_recursive" || op == "min" || op == "max") && code[pc].target == base { "ArgumentCountError: $op() expects at least 1 argument, 0 given" }
@@ -367,7 +374,7 @@ priv fn resume_elements(mut h: Heap, mut call: WindowCall, mut out: Output) -> V
     join_next(mut h, mut call.join, mut out)
 }
 
-priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, mut out: Output) -> u64 needs { LibMath, WallClock, Regex } {
+priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, mut out: Output) -> u64 needs { LibMath, WallClock, Regex, Digest } {
     let w = code[pc].words
     let pending = call.inputs.len()
     let hooks: Vec<u64> = []
@@ -564,7 +571,7 @@ priv fn window_arity(op: str, labels: Vec<str>, argc: u64, mut out: Output) -> b
     true
 }
 
-priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut join: JoinState, mut hooks: Vec<u64>, mut out: Output) -> Value needs { LibMath, WallClock } {
+priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut join: JoinState, mut hooks: Vec<u64>, mut out: Output) -> Value needs { LibMath, WallClock, Digest } {
     if op == "assert" && h.assertions <= 0 { return .Bool(true) }
     if array_set(op) { return array_set_result(mut h, op, args, mut out) }
     if op == "min" || op == "max" { return extremum(h, op, args, direct, mut out) }
@@ -857,6 +864,14 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "http_build_query" { return build_query(h, args, mut out) }
     if op == "parse_url" { return parse_url(mut h, args, mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }
+    if op == "md5" || op == "sha1" {
+        let .Binary(bytes) = args[0] else { assert false; return .Null }
+        let digest = std.bytes.of_str(std.text.repeat("\x00", if op == "md5" { 16 } else { 20 }))
+        let ok = Digest.compute(bytes[..], mut digest)
+        if ok != 1 { out.unsupported = true; return .Null }
+        if args.len() == 2 && args[1] == Value.Bool(true) { return .Binary(move digest) }
+        return .Binary(std.bytes.of_str(std.enc.hex_str(digest)))
+    }
     if op == "str_getcsv" && args[0] is .Binary(bytes) {
         let dialect = csv_dialect(op, args, mut out)
         if !out.fatal.is_empty() { return .Null }
