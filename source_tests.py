@@ -15,6 +15,7 @@ foreach/foreach_002 gc/gc_004 gc/gc_007
 constant_arrays gc/bug79900 gc/gc_001 gc/gc_002 gc/gc_003 gc/gc_015 gc/gc_018 gc/gc_019
 gc/gc_020 gc/gc_021 gc/gc_024 gc/gc_025 gc/gc_026 gc/gc_027 gc/gc_031
 gc/gc_035 gc/gc_036 gc/gc_041
+gc/gc_016 gc/gc_028 gc/gc_029 gc/bug69446_2
 backtrace/bug79108
 call_with_refs
 bug67368
@@ -459,7 +460,7 @@ generators/bug74157 generators/bug74840 generators/bug76946 generators/clone gen
 generators/errors/count_error generators/errors/resume_running_generator_error_002 generators/fibonacci
 generators/finally/finally_ran_on_close generators/finally/return_return generators/finally/return_yield generators/finally/yield_return
 weakrefs/weakrefs_002 weakrefs/weakrefs_debug_dump
-gc/bug78999 gc/gc_042 weakrefs/weakmap_weakness
+gc/bug78589 gc/bug78999 gc/gc_042 weakrefs/weakmap_weakness
 weakrefs/gh10043-006 weakrefs/gh10043-009 weakrefs/gh10043-010 weakrefs/gh10043-011
 weakrefs/gh10043-012 weakrefs/gh10043-014 weakrefs/gh10043-015 weakrefs/gh10043-016
 weakrefs/weakmap_basic_map_behavior weakrefs/weakmap_multiple_weakrefs weakrefs/weakmap_nested weakrefs/weakmap_object_reference

@@ -118,6 +118,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
                 (w[0] == "fetch" && w.len() == 5 && w[4] == "array_column")
         } else { false }
         let properties = caller < code.len() && code[caller].words[0] == "get_object_vars"
+        let collecting = caller < code.len() && code[caller].words[0] == "gc_collect_cycles" && h.frames[index].resume is .Destructor(_)
         let bound = caller < code.len() && code[caller].words[0] == "invoke" && code[caller].words[1] == "call" && header[0] == "lambda"
         let reflector = if caller < code.len() { reflection_invoker(h, code[caller].words, h.frames[index].vars) } else { 0 }
         let attribute = attribute_invoker(h, reflector)
@@ -131,7 +132,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         let native_notice = h.frames[index].resume is .Warning(context) && !context.origin.builtin.is_empty()
         // The direct strlen opcode invokes __toString without a native frame.
         let inline_length = caller < code.len() && code[caller].words[0] == "strlen"
-        let line = if dumping || flushing || exiting || consuming || native_notice || h.frames[index].resume is .ExitCast { name: _, offset: _ } { 0 }
+        let line = if collecting || dumping || flushing || exiting || consuming || native_notice || h.frames[index].resume is .ExitCast { name: _, offset: _ } { 0 }
             else if chunk { at }
             else if inline_length { at }
             else if h.frames[index].resume is .Warning(warning) && warning.origin.before_call { warning.origin.notice.line }
@@ -232,7 +233,9 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
             }
             if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
         }
-        let outer = if flushing {
+        let outer = if collecting {
+            trace_row(mut h, dst, code[caller].line, "gc_collect_cycles", "", 0, options)
+        } else if flushing {
             trace_row(mut h, dst, at, code[caller-1].words[2], "", 0, options)
         } else if exiting {
             values = callback_inputs(h, code[caller-1].words, h.frames[index].vars, 2)

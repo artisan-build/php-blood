@@ -735,6 +735,17 @@ test "collection unwinds generator frames and releases hidden yields" {
     }
 }
 
+test "nested cycle collection releases indirect destructors and pending exceptions" {
+    let code = compile_php("<?php class A {public $$x; function __destruct(){gc_collect_cycles();throw new Exception('x');}} $$a=new A; $$b=new A; $$a->x=$$b; $$b->x=$$a; unset($$a,$$b); try{gc_collect_cycles();}catch(Exception $$e){echo $$e->getPrevious()->getMessage();} echo gc_collect_cycles();")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "x0")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "collection severs cycles through weak keys and reference cells" {
     let code = compile_php("<?php $$m=new WeakMap; $$o=new stdClass; $$m[$$o]=[$$o]; $$a=[]; $$a[]=&$$a; unset($$o,$$a); echo 2+gc_collect_cycles()+count($$m);")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex } {
