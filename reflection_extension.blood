@@ -7,6 +7,7 @@ priv fn extension_names() -> Vec<str> {
 }
 
 priv fn inventory_builtin(op: str) -> bool {
+    if op == "phpversion" || op == "zend_version" || op == "php_ini_loaded_file" || op == "php_ini_scanned_files" { return true }
     op == "spl_classes" || op == "get_defined_constants" || op == "get_defined_functions" || op == "get_loaded_extensions" || op == "get_extension_funcs" || op == "extension_loaded"
 }
 
@@ -42,6 +43,10 @@ priv fn inventory_array(mut h: Heap, names: Vec<str>) -> Value {
 }
 
 priv fn inventory_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    // Pinned CLI with -n. Command-line settings do not load an INI file.
+    if op == "php_ini_loaded_file" || op == "php_ini_scanned_files" { return .Bool(false) }
+    if op == "zend_version" { return .Binary(std.bytes.of_str("4.5.7")) }
+    if op == "phpversion" && (args.is_empty() || args[0] == Value.Null) { return named_constant(h, "PHP_VERSION") }
     if op == "spl_classes" {
         // SPL publishes its own order, distinct from reflection and alphabetical order.
         let result = allocate(mut h)
@@ -75,10 +80,17 @@ priv fn inventory_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         return .Array(result)
     }
     let name = binary_text(args[0])
+    // phpversion looks up a C string, while extension_loaded uses the full key.
+    if op == "phpversion" && args[0] is .Binary(bytes) {
+        for i in 0..bytes.len() {
+            if bytes[i] == 0 { name = std.text.from_utf8_slice(bytes[..i]) ?? ""; break }
+        }
+    }
     // Only get_extension_funcs accepts the historical Zend alias for Core.
     if op == "get_extension_funcs" && std.text.eq_ignore_ascii_case(name, "zend") { name = "Core" }
     for extension in extension_names() {
         if !std.text.eq_ignore_ascii_case(name, extension) { continue }
+        if op == "phpversion" { return named_constant(h, "PHP_VERSION") }
         if op == "extension_loaded" { return .Bool(true) }
         let names = registered_functions(h, extension)
         if !names.is_empty() { return inventory_array(mut h, names) }

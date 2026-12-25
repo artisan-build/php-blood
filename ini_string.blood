@@ -11,22 +11,35 @@ priv fn ini_keyword(text: str) -> Value {
     }
 }
 
-priv fn ini_scalar(mut h: Heap, move bytes: Vec<u8>, typed: bool, mut out: Output) -> Value {
+priv fn ini_keyword_token(word: Value) -> str {
+    if word == Value.Null { "NULL_NULL" } else if word == Value.Bool(true) { "BOOL_TRUE" } else { "BOOL_FALSE" }
+}
+
+// Signed integers and unsigned decimal fractions only, never exponents.
+priv fn ini_number_token(bytes: Vec<u8>) -> bool {
+    if bytes.is_empty() { return false }
+    let negative = bytes[0] == '-'
+    let dot = false
+    let digit = false
+    for i in 0..bytes.len() {
+        if negative && i == 0 { continue }
+        if std.text.is_ascii_digit(bytes[i]) { digit = true }
+        else if bytes[i] == '.' && !negative && !dot { dot = true }
+        else { return false }
+    }
+    digit
+}
+
+priv fn ini_scalar(move bytes: Vec<u8>, typed: bool) -> Value {
     let text = std.text.from_utf8_slice(bytes) ?? ""
     let word = ini_keyword(text)
     if word != Value.Undefined {
         if typed { return word }
         return if word == Value.Bool(true) { .Binary([49]) } else { .Binary([]) }
     }
-    if !text.is_empty() && identifier_start(text.byte(0)) {
-        let constant = named_constant(h, text)
-        if constant != Value.Undefined { return convert(mut h, constant, "string", mut out) }
-    }
-    // The scanner accepts signed integers, but only unsigned decimal
-    // fractions. Exponents stay strings even when PHP would add them.
-    if typed && !bytes.is_empty() && bytes[0] != '+' && !bytes.contains('e') && !bytes.contains('E') {
+    if typed && ini_number_token(bytes) {
         let parsed = numeric(bytes)
-        if parsed.full && (parsed.value is .Int(_) || (bytes[0] != '-' && bytes.contains('.'))) { return parsed.value.clone() }
+        if parsed.full && (parsed.value is .Int(_) || bytes.contains('.')) { return parsed.value.clone() }
     }
     .Binary(move bytes)
 }
@@ -95,16 +108,20 @@ priv fn ini_expansion(mut h: Heap, input: Vec<u8>, mut i: u64, line: IniLine, mu
 priv fn ini_atom(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: IniLine, typed: bool, mut out: Output) -> Value {
     let bytes: Vec<u8> = []
     let quoted = false
+    let keyword = false
     let end: u64 = 0
     while i < input.len() && input[i] != 10 && input[i] != 13 && input[i] != ';' {
         let b = input[i]
         i += 1
         if b == '=' { return ini_problem(mut out, line, "'='") }
         if b == 36 && i < input.len() && input[i] == '{' {
+            if keyword { return ini_problem(mut out, line, "TC_DOLLAR_CURLY") }
             if !ini_expansion(mut h, input, mut i, line, mut bytes, mut out) { return .Undefined }
             quoted = true
             end = bytes.len()
         } else if b == 34 || b == 39 {
+            if keyword { return ini_problem(mut out, line, if b == 34 { "'\"'" } else { "TC_RAW" }) }
+            if b == 34 { bytes.truncate(end) }
             quoted = true
             while i < input.len() && input[i] != b {
                 if b == 34 && input[i] == 36 && i+1 < input.len() && input[i+1] == '{' {
@@ -127,17 +144,46 @@ priv fn ini_atom(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: IniLine, typ
                 i -= 1
                 break
             }
-            bytes.push(b)
-            if !ini_space(b) { end = bytes.len() }
+            if ini_space(b) { bytes.push(b); continue }
+            // A longer unquoted token wins over a constant prefix. E_ALL/x
+            // stays literal, but each word of E_ALL E_NOTICE resolves.
+            let start = i-1
+            let identifier = b < 128 && identifier_start(b)
+            while i < input.len() {
+                let c = input[i]
+                if ini_space(c) || c == 10 || c == 13 || c == ';' || c == '=' || c == 34 || c == 39 ||
+                    c == '|' || c == '&' || c == '~' || c == '!' || c == '^' || c == '(' || c == ')' ||
+                    (c == 36 && i+1 < input.len() && input[i+1] == '{') { break }
+                if c >= 128 || !identifier_byte(c) { identifier = false }
+                i += 1
+            }
+            let text = if identifier { std.text.from_utf8_slice(input[start..i]) ?? "" } else { "" }
+            let word = ini_keyword(text)
+            if word != Value.Undefined {
+                if end != 0 || quoted {
+                    return ini_problem(mut out, line, ini_keyword_token(word))
+                }
+                keyword = true
+            } else if keyword {
+                let numeric_token = ini_number_token(input[start..i].to_vec())
+                return ini_problem(mut out, line, if identifier { "TC_CONSTANT" } else if numeric_token { "TC_NUMBER" } else { "TC_STRING" })
+            }
+            let constant = if identifier && !keyword { named_constant(h, text) } else { Value.Undefined }
+            if constant != Value.Undefined {
+                let .Binary(value) = convert(mut h, constant, "string", mut out) else { return .Undefined }
+                if bytes.len()+value.len() > 1048576 { out.unsupported = true; return .Undefined }
+                for c in value { bytes.push(c) }
+                quoted = true
+            } else { for j in start..i { bytes.push(input[j]) } }
+            end = bytes.len()
         }
     }
     // A newline or semicolon absorbs trailing blanks. At EOF they are
     // their own token, except after keywords and double-quoted strings.
     let trailing = if i == input.len() { bytes.len()-end } else { 0 }
     bytes.truncate(end)
-    let reserved = trailing > 0 && !quoted && ini_keyword(std.text.from_utf8_slice(bytes) ?? "") != Value.Undefined
-    let result = if quoted { Value.Binary(move bytes) } else { ini_scalar(mut h, move bytes, typed, mut out) }
-    if trailing > 0 && !reserved && result is .Binary(text) {
+    let result = if quoted { Value.Binary(move bytes) } else { ini_scalar(move bytes, typed) }
+    if trailing > 0 && !keyword && result is .Binary(text) {
         let padded = text.clone()
         for j in i-trailing..i { padded.push(input[j]) }
         return .Binary(move padded)
@@ -208,8 +254,7 @@ priv fn ini_expression(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: IniLin
             let word = ini_keyword(text.trim())
             if word != Value.Undefined {
                 if depth == 0 && op == 0 && invert.is_empty() { return ini_problem(mut out, line, ini_token(next)) }
-                let token = if word == Value.Null { "NULL_NULL" } else if word == Value.Bool(true) { "BOOL_TRUE" } else { "BOOL_FALSE" }
-                return ini_problem(mut out, line, token)
+                return ini_problem(mut out, line, ini_keyword_token(word))
             }
         }
         if op == 0 && invert.is_empty() { left = move right }
@@ -303,8 +348,7 @@ priv fn parse_ini_text(mut h: Heap, args: Vec<Value>, file: bool, mut out: Outpu
         let name = std.text.from_utf8_slice(input[start..end]) ?? ""
         let word = ini_keyword(name)
         if word != Value.Undefined {
-            let token = if word == Value.Null { "NULL_NULL" } else if word == Value.Bool(true) { "BOOL_TRUE" } else { "BOOL_FALSE" }
-            let _ = ini_problem(mut out, line, token)
+            let _ = ini_problem(mut out, line, ini_keyword_token(word))
             break
         }
         let keys: Vec<Value> = []
