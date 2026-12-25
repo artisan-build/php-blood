@@ -2578,6 +2578,20 @@ for ($i = 0; $i < 2; ++$i) {
         @assert_options(5, 1);
         @assert_options(2, function() { throw new Exception('first'); });
         try { assert(false); } catch (AssertionError $e) { echo $e; }''')
+    compare_source('assertion deprecation can prevent an option change', b'''<?php
+        set_error_handler(function() {
+            echo ini_get('assert.active');
+            throw new Exception('stop');
+        }, E_DEPRECATED);
+        try { assert_options(1, 0); } catch (Exception $e) { echo $e; }
+        restore_error_handler();
+        var_dump(@assert_options(1));''')
+    compare_source('assertion warning handler can cancel bailout', b'''<?php
+        @assert_options(5, 0);
+        @assert_options(3, 1);
+        set_error_handler(function() { @assert_options(3, 0); }, E_WARNING);
+        var_dump(assert(false));
+        echo 'continued';''')
     for case in ['assert/gh18509', 'url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
                  'url/base64_decode_basic_001', 'url/base64_decode_basic_002', 'url/bug55273',
                  'array/sort/natcasesort_basic', *(f'array/sort/natcasesort_variation{i}' for i in (4, 5, 6, 7, 8, 10, 11)),

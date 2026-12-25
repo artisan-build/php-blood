@@ -416,7 +416,13 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
     }
     if op == "str_shuffle" && h.mt.words.is_empty() { seed_twister(mut h.mt, 0, true, false, mut out) }
     // A named call with a missing required slot fails before function entry.
+    let before = out.notices.len()
     if op != "assert_options" || inputs.is_empty() || inputs[0] != Value.Undefined { window_deprecation(op, mut out) }
+    if op == "assert_options" && before < out.notices.len() {
+        // The deprecation runs before entry, so the handler sees the old settings.
+        out.notices[before].window = .Some(WindowResume { op: op.clone(), dst: dst.clone(), args: move inputs })
+        return pc+1
+    }
     let call = WindowCall { op: op.clone(), dst: dst.clone(), inputs: move inputs, pending: 0, trace: [], join: empty_join(), replace: empty_replacement() }
     continue_window(mut h, code, pc, move call, mut out)
 }
@@ -487,7 +493,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         if null_filter && out.notices[first_notice].notice.level == 8192 { out.notices[first_notice].inputs[1] = .Null }
         if result == Value.Undefined && pending == call.inputs.len() && out.fatal.is_empty() && !out.unsupported {
             let last = out.notices.len()-1
-            out.notices[last].filter = .Some(FilterResume { dst: move call.dst, args: move call.inputs })
+            out.notices[last].window = .Some(WindowResume { op: move call.op, dst: move call.dst, args: move call.inputs })
             return pc+1
         }
     }
