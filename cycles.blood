@@ -83,30 +83,51 @@ priv fn unwind_collection(mut h: Heap, code: Vec<Instruction>, caller: u64, mut 
 }
 
 priv fn collect_cycles(mut h: Heap, deferred: u64) -> Option<i64> {
+    // The result slot is a fresh table for each explicit collection. PHP
+    // retries once. Destructors reached on that retry run now, but their
+    // graphs remain roots until the next explicit collection.
+    let pending = h.pending.len()
+    if h.gc_request != deferred {
+        h.gc_request = deferred
+        h.gc_count = 0
+        let parked = std.mem.take(mut h.gc_parked)
+        for root in parked {
+            if h.cells[root].value is .Object(id) && h.tables[id].owners == 1 { h.gc_count += 1 }
+            release(mut h, root)
+        }
+        if h.pending.len() != pending { return .None }
+    } else if !h.gc_parked.is_empty() { return .Some(h.gc_count) }
     let .Some(tracked) = h.gc_tracked else { return .Some(0) }
     let live = reachable_tables(h)
     let dead: Vec<u64> = []
-    let pending = h.pending.len()
-    let count: i64 = 0
+    let retry = !h.tables[deferred].entries.is_empty()
     for id in 0..live.len() {
         if live[id] || h.tables[id].owners == 0 { continue }
         if id < tracked.len() && !tracked[id] { continue }
         dead.push(id)
-        if !h.tables[id].internal_storage { count += 1 }
         if needs_cleanup(h, id) && !h.tables[id].finalized {
-            // Queue a table ID, not a strong edge. Removing a property in
-            // one destructor can immediately invoke another destructor.
+            if retry {
+                let root = create(mut h, .Object(id))
+                h.gc_parked.push(root)
+            }
+            // The queue itself never keeps a peer alive.
             let candidate = create(mut h, .Int(-1-id.to_i64()))
             h.pending.push(candidate)
         }
     }
     // The VM drains destructors before retrying. A destructor can publish
     // any part of the graph, so the next pass must start from fresh roots.
-    if h.pending.len() != pending { return .None }
+    if h.pending.len() != pending {
+        if !retry { return .None }
+        let protected = reachable_tables(h)
+        let candidates = std.mem.take(mut dead)
+        for id in candidates { if !protected[id] { dead.push(id) } }
+    }
+    for id in dead { if !h.tables[id].internal_storage { h.gc_count += 1 } }
     // A destructor or finally block can break its own cycle. Count that
     // object even if it already vanished, without counting rescued objects.
     for e in h.tables[deferred].entries {
-        if h.cells[e.cell].value is .Int(id) && id >= 0 && h.tables[id.to_u64()].owners == 0 { count += 1 }
+        if h.cells[e.cell].value is .Int(id) && id >= 0 && h.tables[id.to_u64()].owners == 0 { h.gc_count += 1 }
     }
     // Pin the entire component while severing edges. Releasing one table
     // must not recursively free another whose fields are still being read.
@@ -128,5 +149,5 @@ priv fn collect_cycles(mut h: Heap, deferred: u64) -> Option<i64> {
         }
     }
     for id in dead { release_table(mut h, id) }
-    .Some(count)
+    if h.gc_parked.is_empty() { .Some(h.gc_count) } else { .None }
 }
