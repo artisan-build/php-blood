@@ -1340,6 +1340,14 @@ if __name__ == '__main__':
             var_dump($i->f);
         }
     ''')
+    compare_source('partial interval restoration differs from a zero duration', b'''<?php
+        $i = new DateInterval('P0D');
+        foreach ([[], ['m' => 2, 'days' => false], ['y' => [], 'f' => 0.000249, 'invert' => 2]] as $data) {
+            $i->__unserialize($data);
+            $copy = unserialize(serialize([$i, $i]));
+            var_dump($copy[0] === $copy[1], $copy[0]->__serialize(), DateInterval::__set_state($data));
+        }
+    ''')
     for case in ['bug80998', 'bug76462', 'bug75222', 'bug69587', 'bug52738',
                  'date_add_basic', 'date_sub_basic', 'DateInterval_format', 'DateInterval_format_a', 'DateInterval_days_prop1',
                  'DateInterval_write_property_return',

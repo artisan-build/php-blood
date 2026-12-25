@@ -127,7 +127,10 @@ priv fn calendar_owner(t: Table) -> str {
 
 priv fn restore_instant(mut h: Heap, id: u64, data: u64, mut out: Output) {
     let owner = calendar_owner(h.tables[id])
-    if owner == "DateTimeZone" {
+    if owner == "DateInterval" {
+        restore_interval(mut h, id, data, mut out)
+        if out.unsupported || !out.fatal.is_empty() { return }
+    } else if owner == "DateTimeZone" {
         let .Some(zone) = serialized_timezone(h, data, mut out) else { return }
         h.tables[id].timezone = .Some(zone)
     } else {
@@ -140,7 +143,9 @@ priv fn restore_instant(mut h: Heap, id: u64, data: u64, mut out: Output) {
         if c == 0 || h.cells[c].reference || h.cells[c].owners > 1 || h.tables[data].entries[i].key is .Int(_) { continue }
         let key = h.tables[data].entries[i].key.clone()
         let label = binary_text(key)
-        if (label == "date" && owner != "DateTimeZone") || label == "timezone_type" || label == "timezone" { continue }
+        if owner == "DateInterval" {
+            if interval_component(label) || label == "days" || label == "from_string" { continue }
+        } else if (label == "date" && owner != "DateTimeZone") || label == "timezone_type" || label == "timezone" { continue }
         let index = decoded_property(mut h, id, key, mut out)
         if index >= h.tables[id].entries.len() || !out.fatal.is_empty() || out.unsupported { return }
         let value = h.cells[c].value.clone()
@@ -194,6 +199,7 @@ priv fn new_timezone(mut h: Heap, zone: DateZone) -> Value {
 
 priv fn static_date_header(name: str) -> Vec<str> {
     let pair = name.split("::")
+    if std.text.eq_ignore_ascii_case(name, "DateInterval::__set_state") { return ["static_method", "DateInterval::__set_state", "public", "DateInterval", "$$array", "", "array"] }
     if std.text.eq_ignore_ascii_case(name, "DateTimeZone::__set_state") { return ["static_method", "DateTimeZone::__set_state", "public", "DateTimeZone", "$$array", "", "array"] }
     let owner = match std.text.ascii_lower_str(pair[0]) {
         "datetime" => "DateTime", "datetimeimmutable" => "DateTimeImmutable", _ => return [],
@@ -218,7 +224,7 @@ priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) ->
     if inherits(h.tables[id], "DateInterval") {
         if implementation(code, h.tables[id].lineage[0], name) < code.len() { return [] }
         if std.text.eq_ignore_ascii_case(name, "__construct") { return ["method", "__construct", "public", "", "$$duration", "", "string"] }
-        if std.text.eq_ignore_ascii_case(name, "format") { return instant_method_header(name, false) }
+        if std.text.eq_ignore_ascii_case(name, "format") || std.text.eq_ignore_ascii_case(name, "__serialize") || std.text.eq_ignore_ascii_case(name, "__unserialize") { return instant_method_header(name, false) }
         return []
     }
     let zone = inherits(h.tables[id], "DateTimeZone")
@@ -421,7 +427,11 @@ priv fn invoke_instant(mut h: Heap, code: Vec<Instruction>, pc: u64, header: Vec
                 new_instant(mut h, owner, time)
             } else if method == "__set_state" {
                 let .Array(data) = v else { assert false; return true }
-                if owner == "DateTimeZone" {
+                if owner == "DateInterval" {
+                    let id = new_interval(mut h)
+                    restore_interval(mut h, id, data, mut out)
+                    Value.Object(id)
+                } else if owner == "DateTimeZone" {
                     if serialized_timezone(h, data, mut out) is .Some(zone) { new_timezone(mut h, zone) } else { Value.Null }
                 } else if serialized_instant(mut h, data, owner, mut out) is .Some(time) { new_instant(mut h, owner, time) } else { Value.Null }
             } else if method == "__unserialize" {
