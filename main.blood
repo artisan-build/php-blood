@@ -735,11 +735,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             }
             h.trace_limit = limit
             h.limit_setting = ini_setting("$limit")
+            h.startup.push(StartupSetting { name: "zend.exception_string_param_max_len", value: "$limit" })
             offset += 2
         }
         if args.len() > offset && args[offset] == "--ignore-args" {
             h.ignore_args = true
             h.ignore_setting = ini_setting("1")
+            h.startup.push(StartupSetting { name: "zend.exception_ignore_args", value: "1" })
             offset += 1
         }
         if args.len() > offset && args[offset] == "--assertions" {
@@ -748,6 +750,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 return 2
             }
             h.assertion_setting = ini_setting(args[offset+1])
+            h.startup.push(StartupSetting { name: "zend.assertions", value: args[offset+1].clone() })
             h.assertions = ini_decimal(h.assertion_setting.current)
             offset += 2
         }
@@ -756,6 +759,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             if args.len() <= offset+1 { return 2 }
             let digits = std.num.parse_i64(args[offset+1]) ?? -2
             if digits < -1 || digits > 1075 || "$digits" != args[offset+1] { return 2 }
+            h.startup.push(StartupSetting { name: flag[2..].clone().replace("-", "_"), value: "$digits" })
             if flag == "--precision" {
                 h.precision_setting = ini_setting(args[offset+1])
                 h.precision = digits
@@ -770,6 +774,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             if args.len() <= offset+1 { return 2 }
             let n = std.num.parse_i64(args[offset+1]) ?? -1
             if n < 0 || n > 1000000 || "$n" != args[offset+1] { return 2 }
+            let key = flag[2..].clone().replace("-", "_")
+            h.startup.push(StartupSetting { name: "pcre.$key", value: "$n" })
             if flag == "--backtrack-limit" {
                 h.backtrack_setting = ini_setting(args[offset+1])
                 h.backtrack_limit = n.to_u64()
@@ -789,6 +795,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 "1" => ini_setting("1"), "0" => ini_setting("0"), "off" => ini_setting(""),
                 _ => return 2,
             }
+            let name = if flag == "--fatal-backtraces" { "fatal_error_backtraces" } else { flag[2..].clone().replace("-", "_") }
+            h.startup.push(StartupSetting { name: move name, value: std.text.from_utf8_slice(setting.initial) ?? "" })
             if flag == "--fatal-backtraces" { h.fatal_setting = move setting }
             else if flag == "--ignore-repeated-errors" { result.ignore_repeated_errors = move setting }
             else if flag == "--ignore-repeated-source" { result.ignore_repeated_source = move setting }
@@ -799,20 +807,27 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         if args.len() > offset && args[offset] == "--input-separators" {
             if args.len() <= offset+1 || args[offset+1].is_empty() || args[offset+1].len() > 16 { return 2 }
             h.input_separators = std.bytes.of_str(args[offset+1])
+            h.startup.push(StartupSetting { name: "arg_separator.input", value: args[offset+1].clone() })
             offset += 2
         }
-        if args.len() > offset && args[offset] == "--register-args" { h.register_args = true; offset += 1 }
+        if args.len() > offset && args[offset] == "--register-args" {
+            h.register_args = true
+            h.startup.push(StartupSetting { name: "register_argc_argv", value: "1" })
+            offset += 1
+        }
         if args.len() > offset && args[offset] == "--variables-order" {
             if args.len() <= offset+1 || args[offset+1].is_empty() || args[offset+1].len() > 5 { return 2 }
             for letter in std.bytes.of_str(args[offset+1]) {
                 if !std.bytes.of_str("EGPCSegpcs").contains(letter) { return 2 }
             }
             h.variables_order = args[offset+1].clone()
+            h.startup.push(StartupSetting { name: "variables_order", value: args[offset+1].clone() })
             offset += 2
         }
         if args.len() > offset && args[offset] == "--internal-encoding" {
             if offset+1 >= args.len() || !std.text.eq_ignore_ascii_case(args[offset+1], "utf-8") { return 2 }
             h.internal_encoding = ini_setting(args[offset+1])
+            h.startup.push(StartupSetting { name: "internal_encoding", value: args[offset+1].clone() })
             offset += 2
         }
         if args.len() > offset && args[offset] == "--disable-functions" {
@@ -834,8 +849,16 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 start = end+1
             }
             h.disable_functions = list.clone()
+            h.startup.push(StartupSetting { name: "disable_functions", value: list.clone() })
             result.direct_prefix = std.mem.take(mut result.data)
             offset += 2
+        }
+        while args.len() > offset && args[offset] == "--config-only" {
+            if offset+2 >= args.len() || h.startup.len() >= 64 || args[offset+2].len() > 512 { return 2 }
+            let name = args[offset+1]
+            for entry in h.startup { if entry.name == name { return 2 } }
+            h.startup.push(StartupSetting { name: name.clone(), value: args[offset+2].clone() })
+            offset += 3
         }
         while args.len() > offset && args[offset] == "--env" {
             if offset+2 >= args.len() || args[offset+1].is_empty() || args[offset+1].contains("=") { return 2 }

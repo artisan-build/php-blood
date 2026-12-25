@@ -1,5 +1,25 @@
 namespace php_blood
 
+priv struct StartupSetting { name: str, value: str }
+
+// The CLI injects five settings even with -n. The other defaults here
+// mirror the diagnostic and caching flags of the pinned comparison CLI.
+priv fn startup_value(h: Heap, name: str, out: Output) -> Value {
+    for setting in h.startup {
+        if setting.name == name { return .Binary(std.bytes.of_str(setting.value)) }
+    }
+    let text = match name {
+        "html_errors" | "output_buffering" | "max_execution_time" | "log_errors" | "opcache.enable_cli" => "0",
+        "implicit_flush" => "1",
+        "max_input_time" => "-1",
+        "display_errors" => if out.inline_errors { "1" } else { "stderr" },
+        "error_reporting" => return .Binary(out.reporting_setting.initial.clone()),
+        "auto_prepend_file" => if h.prepend_file.is_empty() { return .Bool(false) } else { h.prepend_file.clone() },
+        _ => return .Bool(false),
+    }
+    .Binary(std.bytes.of_str(text))
+}
+
 // PHP returns the original bytes from ini_get(), even when the engine
 // consumes only a decimal prefix. ini_restore() uses the request baseline.
 priv struct IniSetting { initial: Vec<u8>, current: Vec<u8> }
@@ -48,6 +68,10 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
         return .Null
     }
     let name = binary_text(key)
+    if op == "get_cfg_var" { return startup_value(h, name, out) }
+    if name == "disable_classes" || name.starts_with("session.") {
+        return if op == "ini_restore" { .Null } else { .Bool(false) }
+    }
     if name == "auto_prepend_file" || name == "disable_functions" || name == "register_argc_argv" || name == "variables_order" || name == "short_open_tag" || name == "zend.multibyte" || name == "arg_separator.input" || name == "max_input_vars" || name == "max_input_nesting_level" {
         if write { return .Bool(false) }
         if op == "ini_restore" { return .Null }

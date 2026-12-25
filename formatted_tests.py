@@ -200,6 +200,10 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
             args.extend(['--internal-encoding', options[b'internal_encoding']])
         if b'disable_functions' in options:
             args.extend(['--disable-functions', options[b'disable_functions']])
+        for name, value in options.items():
+            if (name in (b'disable_classes', b'opcache.optimization_level', b'pcre.jit') or name.startswith(b'session.')
+                    or (name in (b'register_argc_argv', b'zend.exception_ignore_args') and not value)):
+                args.extend(['--config-only', name.decode(), str(value)])
         for name, value in environment.items():
             args.extend(['--env', name, value])
         for unit in units:

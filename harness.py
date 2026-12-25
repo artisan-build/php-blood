@@ -194,6 +194,18 @@ def parse_fixture(data, path=None):
                 elif name == b'opcache.optimization_level' and value == b'0':
                     # Pass the explicit disable to PHP. Kin has no OPcache.
                     options[name] = 0
+                elif name == b'disable_classes':
+                    # PHP 8.5 removed this directive. A nonzero integer (or
+                    # an INI boolean such as On) would abort startup.
+                    if len(value) > 512 or not re.fullmatch(rb'[A-Za-z_][A-Za-z0-9_]*(?:,[A-Za-z_][A-Za-z0-9_]*)*', value):
+                        return None
+                    if value.lower() in (b'on', b'off', b'yes', b'no', b'true', b'false', b'none', b'null'):
+                        return None
+                    options[name] = value.decode('ascii')
+                elif (name, value) in ((b'session.use_cookies', b'0'), (b'session.serialize_handler', b'php'),
+                                       (b'session.save_handler', b'files')):
+                    # No session module is loaded on the pinned CLI.
+                    options[name] = value.decode('ascii')
                 elif name == b'disable_functions':
                     if len(value) > 512 or not re.fullmatch(rb'[a-z_][a-z0-9_]*(?:,[a-z_][a-z0-9_]*)*', value):
                         return None
