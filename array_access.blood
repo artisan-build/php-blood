@@ -194,7 +194,7 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
         let method = match w[0] {
             "copy" => "offsetSet", "unset" => "offsetUnset", "isset" => "offsetExists", _ => "offsetGet",
         }
-        if owner == "CachingIterator" {
+        if caching_iterator(owner) {
             let .Array(state) = h.cells[h.tables[id].reflected_object].value else { out.unsupported = true; return pc }
             let key = if parts[1] == "+" { Value.Null } else { raw_key(h, parts[1], mut out) }
             let value = if w[0] == "copy" { read_value(h, w[2], mut out) } else { Value.Null }
@@ -202,7 +202,7 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
             if !out.fatal.is_empty() {
                 let param = if out.fatal.starts_with("BadMethodCallException:") { convert(mut h, key, "string", mut out) } else { key.clone() }
                 let args = trace_inputs(mut h, if w[0] == "copy" { [move param, move value] } else { [move param] })
-                internal_exception(mut h, code, method, owner, root, args, mut out)
+                internal_exception(mut h, code, method, "CachingIterator", root, args, mut out)
             } else if w[0] == "isset" || w[0] == "dimension" { write_slot(mut h, w[2], move result, mut out) }
             else if w[0] != "copy" && w[0] != "unset" { out.unsupported = true }
             return pc+1

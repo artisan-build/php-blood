@@ -272,6 +272,9 @@ priv fn spl_sort(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) 
 }
 
 priv fn recursive_child(mut h: Heap, code: Vec<Instruction>, id: u64, probe: bool, mut out: Output) -> Value {
+    if h.tables[id].lineage[0] == "RecursiveCachingIterator" {
+        return dual_step(mut h, code, id, if probe { "hasChildren" } else { "getChildren" }, 0, mut out)
+    }
     let flags = h.tables[id].spl_flags
     let value = native_step(mut h, id, "current", mut out)
     let skip = value is .Object(_) && (flags & 4) != 0
@@ -301,32 +304,22 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
     let native = h.tables[id].lineage[h.tables[id].lineage.len()-1].clone()
     let remaining: u64 = 65
-    while native == "IteratorIterator" {
+    while native == "IteratorIterator" || native == "RecursiveIteratorIterator" {
         if remaining == 0 { out.unsupported = true; return true }
         remaining -= 1
-        let owner = h.tables[id].lineage[0].clone()
-        for name in internal_methods(owner) {
-            if !std.text.eq_ignore_ascii_case(name, w[1]) { continue }
-            let result = dual_call(mut h, code, id, name, w, mut out)
-            if !out.fatal.is_empty() {
-                dual_error(mut h, code, pc, id, name, callback_inputs(h, w, h.vars, 4), mut out)
-            } else if w[0] != "construct" && !out.unsupported { write_slot(mut h, w[2], move result, mut out) }
-            return true
-        }
-        let .Array(state) = h.cells[h.tables[id].reflected_object].value else { return false }
-        let .Object(inner) = detail(h, state, 0) else { return false }
-        id = inner
-        native = h.tables[id].lineage[h.tables[id].lineage.len()-1].clone()
-    }
-    if native == "RecursiveIteratorIterator" {
-        if w[0] != "construct" && h.tables[id].reflected_object == 0 {
+        let recursive = native == "RecursiveIteratorIterator"
+        let owner = if recursive { native.clone() } else { h.tables[id].lineage[0].clone() }
+        if recursive && w[0] != "construct" && h.tables[id].reflected_object == 0 {
             out.fatal = "Error: The RecursiveIteratorIterator instance wasn't initialized properly"
             return true
         }
-        for name in internal_methods(native) {
+        for name in internal_methods(owner) {
             if !std.text.eq_ignore_ascii_case(name, w[1]) { continue }
-            let result = recursive_call(mut h, code, id, name, w, mut out)
-            if !out.fatal.is_empty() {
+            let result = if recursive { recursive_call(mut h, code, id, name, w, mut out) }
+                else { dual_call(mut h, code, id, name, w, mut out) }
+            if !out.fatal.is_empty() && !recursive {
+                dual_error(mut h, code, pc, id, name, callback_inputs(h, w, h.vars, 4), mut out)
+            } else if !out.fatal.is_empty() {
                 let receiver = h.vars[variable(w[3])]
                 let args = trace_inputs(mut h, callback_inputs(h, w, h.vars, 4))
                 internal_exception(mut h, code, name, native, receiver, args, mut out)
@@ -342,9 +335,10 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
         }
         // SPL forwards methods absent on the wrapper to the active level.
         let .Array(stack) = h.cells[h.tables[id].reflected_object].value else { return false }
-        let .Object(inner) = detail(h, stack, h.tables[stack].entries.len()-1) else { return false }
+        let level = if recursive { h.tables[stack].entries.len()-1 } else { 0 }
+        let .Object(inner) = detail(h, stack, level) else { return false }
         id = inner
-        native = "ArrayIterator"
+        native = h.tables[id].lineage[h.tables[id].lineage.len()-1].clone()
     }
     if w[0] == "invoke" && (native == "EmptyIterator" || native == "ArrayIterator") {
         let parts = w[1].split("::")

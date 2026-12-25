@@ -13,19 +13,20 @@ priv fn recursive_step(mut h: Heap, code: Vec<Instruction>, id: u64, method: str
     if method == "rewind" {
         while h.tables[stack].entries.len() > 1 { leave_level(mut h, stack) }
         let .Object(root) = detail(h, stack, 0) else { assert false; return .Null }
-        let _ = native_step(mut h, root, "rewind", mut out)
+        let _ = dual_step(mut h, code, root, "rewind", 0, mut out)
         h.tables[stack].cursor = 0
     }
     // Inspect, descend after SELF_FIRST, advance, or emit an interrupted parent.
     for _ in 0..100000 {
         let depth = h.tables[stack].entries.len()-1
         let .Object(inner) = detail(h, stack, depth) else { assert false; return .Null }
-        if method != "rewind" && method != "next" { return native_step(mut h, inner, method, mut out) }
+        if method != "rewind" && method != "next" { return dual_step(mut h, code, inner, method, 0, mut out) }
         let phase = h.tables[stack].cursor
-        if phase == 2 { let _ = native_step(mut h, inner, "next", mut out) }
+        if phase == 2 { let _ = dual_step(mut h, code, inner, "next", 0, mut out) }
+        if !out.fatal.is_empty() || out.unsupported { return .Null }
         h.tables[stack].cursor = 2
         if phase == 3 { return .Null }
-        if native_step(mut h, inner, "valid", mut out) == Value.Bool(false) {
+        if dual_step(mut h, code, inner, "valid", 0, mut out) == Value.Bool(false) {
             if depth == 0 { return .Null }
             leave_level(mut h, stack)
             if mode == 2 { return .Null }
@@ -44,12 +45,12 @@ priv fn recursive_step(mut h: Heap, code: Vec<Instruction>, id: u64, method: str
         let child = recursive_child(mut h, code, inner, false, mut out)
         if !out.fatal.is_empty() || out.unsupported { return .Null }
         let .Object(next) = child else { out.unsupported = true; return .Null }
-        if h.tables[next].lineage[0] != "RecursiveArrayIterator" { out.unsupported = true; return .Null }
+        if h.tables[next].lineage[0] != "RecursiveArrayIterator" && h.tables[next].lineage[0] != "RecursiveCachingIterator" { out.unsupported = true; return .Null }
         let cell = create(mut h, move child)
         let token = handle(mut h)
         h.cells[cell].iterator_handle = token
         append_dense(mut h, stack, cell)
-        let _ = native_step(mut h, next, "rewind", mut out)
+        let _ = dual_step(mut h, code, next, "rewind", 0, mut out)
         h.tables[stack].cursor = 0
     }
     out.unsupported = true
@@ -84,7 +85,7 @@ priv fn recursive_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, 
         if !out.fatal.is_empty() { return .Null }
         let source = if h.tables[obj].lineage[0] == "ArrayObject" { iterator_view(mut h, code, obj, mut out) } else { move arg }
         let .Object(root) = source else { return .Null }
-        if h.tables[root].lineage[0] != "RecursiveArrayIterator" {
+        if h.tables[root].lineage[0] != "RecursiveArrayIterator" && h.tables[root].lineage[0] != "RecursiveCachingIterator" {
             if inherits(h.tables[root], "RecursiveIterator") || inherits(h.tables[root], "IteratorAggregate") { out.unsupported = true }
             else { out.fatal = "InvalidArgumentException: An instance of RecursiveIterator or IteratorAggregate creating it is required" }
             let rejected = create(mut h, move source)
