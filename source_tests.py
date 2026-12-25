@@ -138,6 +138,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+bug76383
 lazy_objects/gh15999_001
 lazy_objects/gc_001 lazy_objects/gc_002 lazy_objects/gc_003 lazy_objects/gc_005
 bug36513 bug71086
@@ -2111,6 +2112,11 @@ for ($i = 0; $i < 2; ++$i) {
                  'SplObjectStorage/SplObjectStorage_seek']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
+    compare_source('associative callbacks stop per key and keep shared references', b'''<?php
+        $v=3;$a=['x'=>&$v,7=>2];$b=['x'=>3,7=>5];$c=['x'=>4,7=>2];
+        $cmp=function($a,$b){echo $a,':',$b,';';return $a-$b;};
+        $r=array_uintersect_assoc($a,$b,$c,$cmp);$s=array_udiff_assoc($a,$b,$c,$cmp);
+        $t=array_udiff_assoc($a,$cmp);$v=8;var_dump($r,$s,$t);''')
     compare_source('native sort signatures preserve the SORT_REGULAR constant', b'''<?php
         foreach (['sort','natcasesort','uksort'] as $name) {
             $r=new ReflectionFunction($name); echo $r;
@@ -2214,6 +2220,8 @@ for ($i = 0; $i < 2; ++$i) {
                  'strings/strtr_basic', *(f'strings/strtr_variation{i}' for i in (1, 2, 3, 4, 8)),
                  *(f'strings/{op}_{suffix}' for op in ('strspn', 'strcspn')
                    for suffix in ('basic', 'variation6', 'variation10', 'variation11', 'variation12')),
+                 'array/array_udiff_assoc_variation', 'array/array_uintersect_assoc_basic2',
+                 *(f'array/array_{op}_assoc_variation{i}' for op in ('udiff','uintersect') for i in (1,2,5)),
                  query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
                  'strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',

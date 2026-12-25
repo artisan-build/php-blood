@@ -150,10 +150,58 @@ priv fn walk_row(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out:
     pc+1
 }
 
+// The cursor is a row-major offset. Column zero supplies the value to keep;
+// reaching the callback column means every comparison allowed this key.
+priv fn assoc_row(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let width = h.tables[id].entries.len()
+    let intersect = w[7] == "array_uintersect_assoc"
+    let .Array(src) = detail(h, id, 0) else { assert false; return pc }
+    let .Array(dst) = h.cells[h.vars[variable(w[6])]].value else { assert false; return pc }
+    let cursor = h.vars[variable(w[2])]
+    let .Int(n) = h.cells[cursor].value else { assert false; return pc }
+    let pos = n.to_u64()/width
+    let col = n.to_u64()%width
+    while pos < h.tables[src].entries.len() {
+        let c = h.tables[src].entries[pos].cell
+        if c != 0 {
+            let key = h.tables[src].entries[pos].key.clone()
+            while col < width-1 {
+                let .Array(other) = detail(h, id, col) else { out.unsupported = true; return pc }
+                let index = position(h.tables[other], key)
+                if index == h.tables[other].entries.len() {
+                    if intersect { break }
+                    col += 1
+                    continue
+                }
+                assign(mut h, cursor, .Int((pos*width+col).to_i64()))
+                let row = allocate(mut h)
+                let right = h.tables[other].entries[index].cell
+                for cell in [c, right] {
+                    let item = copy_element(mut h, cell)
+                    append_dense(mut h, row, item)
+                }
+                write_slot(mut h, w[4], .Array(row), mut out)
+                let binding = resolve_callable(h, code, h.cells[h.vars[variable(code[pc+1].words[3])]].value, mut out)
+                callback_warnings(h, code, binding, row, mut out)
+                return pc+1
+            }
+            if col == width-1 {
+                let item = copy_element(mut h, c)
+                insert(mut h, dst, move key, item)
+            }
+        }
+        pos += 1
+        col = 1
+    }
+    code[pc].target
+}
+
 priv fn scan_row(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
     if user_sort(w[7]) { return sort_row(mut h, code, pc, id, mut out) }
+    if assoc_callback(w[7]) { return assoc_row(mut h, code, pc, id, mut out) }
     if walking(w[7]) {
         let next = walk_row(mut h, code, pc, id, mut out)
         if !out.fatal.is_empty() { builtin_error(mut h, code, pc-1, w[7], code[pc-1].words.len(), mut out) }
@@ -209,6 +257,16 @@ priv fn scan_result(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let w = code[pc].words
     let result = h.cells[h.vars[variable(w[3])]].value.clone()
     let op = w[5]
+    if assoc_callback(op) {
+        let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
+        let width = h.tables[id].entries.len().to_i64()
+        let cursor = h.vars[variable(w[2])]
+        let .Int(n) = h.cells[cursor].value else { assert false; return pc }
+        let .Int(order) = convert(mut h, result, "int", mut out) else { out.unsupported = true; return pc }
+        let keep = (order == 0) == (op == "array_uintersect_assoc")
+        assign(mut h, cursor, .Int(if keep { n+1 } else { n-n%width+width+1 }))
+        return pc+1
+    }
     if user_sort(op) {
         let .Int(index) = h.cells[h.vars[variable(w[2])]].value else { assert false; return pc }
         sort_result(mut h, index.to_u64(), op, result, mut out)
