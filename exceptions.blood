@@ -653,6 +653,20 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut ou
             release(mut h, root)
         }
         let second_filter = false
+        let closing_stream = if frame.resume is .FilterShutdown(index) { index }
+            else if frame.resume is .BuiltinArgument(call) && call.op == "fclose" && call.inputs[0] is .Stream(stream) { stream_index(mut h, stream) }
+            else { h.streams.len() }
+        if closing_stream < h.streams.len() {
+            // A throwing read hook suppresses the write hook, but PHP still
+            // releases its receiver and invalidates the public handle.
+            let i = closing_stream
+            for j in 0..h.streams[i].chain.len() {
+                let root = h.streams[i].chain[j].receiver
+                if root == 0 { continue }
+                h.streams[i].chain[j].receiver = 0
+                release(mut h, root)
+            }
+        }
         if frame.resume is .BuiltinArgument(call) && callback_read(call.op) {
             let .Object(obj) = h.cells[h.vars[receiver_slot()]].value else { assert false; return 0 }
             set_detail(mut h, obj, 2, .Null)

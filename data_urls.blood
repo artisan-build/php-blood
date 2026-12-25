@@ -460,7 +460,7 @@ priv fn stream_closed(h: Heap, id: i64) -> bool {
         if stream.id == id { return stream.closed }
         if stream.wrapped && stream.id+1 == id { return stream.closed || !resource_live(h, stream.id) }
         for filter in stream.chain {
-            if filter.id == id { return filter.removed || stream.closed || !resource_live(h, stream.id) }
+            if filter.id == id { return filter.removed || (stream.closed && filter.receiver == 0) || !resource_live(h, stream.id) }
         }
     }
     false
@@ -697,9 +697,7 @@ priv fn attach_inherited(mut h: Heap, code: Vec<Instruction>, call: WindowCall, 
     let .Stream(stream) = call.inputs[0] else { assert false; return 0 }
     let index = stream_index(mut h, stream)
     let owner = h.tables[obj].lineage[0]
-    for method in ["onClose", "__destruct"] {
-        if implementation(code, owner, method) < code.len() { out.unsupported = true; return 0 }
-    }
+    if implementation(code, owner, "__destruct") < code.len() { out.unsupported = true; return 0 }
     if index == h.streams.len() || h.streams[index].closed || h.streams[index].buffered_end > h.streams[index].cursor { out.unsupported = true; return 0 }
     let mode = if call.inputs.len() > 2 && call.inputs[2] is .Int(n) { n & 3 } else { 0 }
     if mode == 0 { mode = if h.streams[index].writable { 3 } else { 1 } }
@@ -1333,16 +1331,11 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     }
     if op == "fclose" {
         h.streams[index].closed = true
-        for j in 0..h.streams[index].chain.len() {
-            let root = h.streams[index].chain[j].receiver
-            if root == 0 { continue }
-            if h.streams[index].chain[j].mode == 2 { h.next_resource += 2 }
-            h.streams[index].chain[j].receiver = 0
-            release(mut h, root)
-        }
         h.streams[index].bytes = []
         h.streams[index].decoded = []
         h.streams[index].consumed = 0
+        for filter in h.streams[index].chain { if filter.receiver != 0 && filter.mode == 2 { h.next_resource += 2 } }
+        for filter in h.streams[index].chain { if filter.receiver != 0 { return .Undefined } }
         return .Bool(true)
     }
     if op == "fseek" {
