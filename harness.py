@@ -257,7 +257,8 @@ def parse_fixture(data, path=None):
                     options[name] = value[1:-1].decode('ascii')
                 elif name == b'error_reporting':
                     # PHP 8.5 excludes E_STRICT from E_ALL. Never evaluate fixture expressions.
-                    value = {b'E_ALL': b'30719', b'E_ALL ^ E_WARNING': b'30717'}.get(value, value)
+                    value = {b'E_ALL': b'30719', b'E_ALL ^ E_WARNING': b'30717',
+                             b'E_ALL&~E_NOTICE': b'30711'}.get(value, value)
                     if not re.fullmatch(rb'-1|0|[1-9][0-9]{0,4}', value):
                         return None
                     reporting = int(value)
