@@ -59,11 +59,11 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,615 selected programs in three groups, including all 21 `traits/constant_*` programs.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,616 selected programs in three groups, including all 21 `traits/constant_*` programs.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 2,019 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 2,020 Zend programs against literal `--EXPECT--` bytes.
   They also check 449 standard extension tests (193 array, 171 string, thirteen HTTP, six path, six file, five stream, four object, 27 general functions, five math, three versioning, twelve serialization, three URL tests and one top-level INI test), 109 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 337 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
@@ -444,6 +444,8 @@ Class, method, property, class constant and enum reflectors can autoload class n
 `var_dump()` alone does not wake an object, but reading a field inside `__debugInfo()` can. Array casts and `get_mangled_object_vars()` expose only live values. `get_object_vars()`, `foreach` and `var_export()` can run the initializer. Comparing two distinct lazy objects of the same class with `==` initializes the right side first; `>` reverses that order and `===` initializes neither.
 
 Dumping a ghost before initialization builds its property table. If the initializer then adds a dynamic property, PHP copies the declared values into that table. Later writes to declared fields can leave the table stale. With `public int $x=1` and an initializer that sets `$o->extra=2` before `$o->x=3`, `$o->x` reads 3 while `json_encode($o)` reports `{"x":1,"extra":2}`. Without the initial dump both report 3.
+
+An initializer that clears the last variable holding its object and throws can produce two different exceptions. With trace arguments enabled, the exception holds the object alive. With `zend.exception_ignore_args=1`, PHP can throw `Lazy object was released during initialization` and keep the original exception as its previous exception.
 
 `ReflectionClass::SKIP_INITIALIZATION_ON_SERIALIZE` lets `serialize()` use just the live fields. It doesn't suppress reads inside `__sleep()` or `__serialize()`, and it has no effect on `json_encode()`. Without the flag, `__sleep()` runs before initialization, then PHP fetches the fields it named. `__serialize()` can supply the entire payload without touching storage. Kin resumes nested encoders after callbacks without replaying earlier elements.
 

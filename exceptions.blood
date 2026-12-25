@@ -469,7 +469,7 @@ priv fn engine_error(mut h: Heap, code: Vec<Instruction>, mut out: Output) {
 }
 
 priv fn writeback_error(mut h: Heap, code: Vec<Instruction>, move failure: str, mut out: Output) {
-    engine_error(mut h, code, mut out)
+    if h.raised == 0 { engine_error(mut h, code, mut out) }
     let prior = h.raised
     h.raised = 0
     out.fatal = move failure
@@ -583,7 +583,6 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut ou
         let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
         if frame.resume is .OutputHandler(call) { finish_handler(mut h, code, frame.caller, call, 0, mut out) }
         if frame.resume is .Header { finish_headers(mut h, mut out) }
-        if frame.resume is .Lazy { root, backup, after: _ } { rollback_lazy(mut h, root, backup) }
         // These builtins report a failed lookup even as the loader's exception escapes.
         if frame.resume is .Autoload(load) && (load.op == "class_alias" || class_listing(load.op)) {
             out.line = frame.line
@@ -626,6 +625,11 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut ou
         unwind_slots(mut h, 0)
         h.vars = move frame.vars
         out.line = frame.line
+        if frame.resume is .Lazy { root, backup, after: _ } {
+            rollback_lazy(mut h, root, backup)
+            release_lazy(mut h, code, root, mut out)
+            if h.cells[h.raised].value != thrown { return frame.caller }
+        }
         if (frame.resume is .Destructor(_) || (frame.resume is .Fiber(worker) && worker == h.gc_fiber)) && frame.caller < code.len() && code[frame.caller].words[0] == "gc_collect_cycles" {
             return unwind_collection(mut h, code, frame.caller, mut out)
         }

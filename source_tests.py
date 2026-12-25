@@ -138,6 +138,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+lazy_objects/gh15999_001
 lazy_objects/gc_001 lazy_objects/gc_002 lazy_objects/gc_003 lazy_objects/gc_005
 bug36513 bug71086
 bug18556 bug34786 bug42143 bug43183
@@ -1008,6 +1009,14 @@ if __name__ == '__main__':
         if directory == 'array_map':
             raise SystemExit(survey(root.parents[1] / 'ext/standard/tests/array', 'array_map*.phpt'))
         raise SystemExit(survey(root / directory))
+    compare_source('trace arguments keep a released initializer receiver alive', b'''<?php
+        class C { public $x; }
+        $r=new ReflectionClass(C::class);
+        foreach ([0,1] as $ignore) {
+            ini_set('zend.exception_ignore_args',$ignore);
+            $o=$r->newLazyGhost(function($obj){global $o; $o=null; throw new Exception('failed');});
+            try { $o->x=4; } catch (Throwable $e) { echo $e; }
+        }''')
     compare_source('an inspected ghost can expose different direct and enumerated values', b'''<?php
         #[AllowDynamicProperties] class C { public int $x=1; }
         $r=new ReflectionClass(C::class);
