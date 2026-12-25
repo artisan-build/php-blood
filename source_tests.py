@@ -2407,6 +2407,7 @@ for ($i = 0; $i < 2; ++$i) {
                    for mode in ('ukey','uassoc') for i in (1,2)),
                  query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
                  'streams/bug46426', 'file/fnmatch_basic', 'general_functions/parse_ini_booleans', 'general_functions/parse_ini_basic',
+                 'streams/stream_get_transports', 'streams/stream_is_local', 'streams/stream_get_meta_data_file_error',
                  'strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',
                  'array/sort/uasort_variation8', 'array/sort/uasort_variation10', 'array/sort/uasort_variation11']:
@@ -2830,6 +2831,19 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump($snapshot,get_resources('Unknown'),get_debug_type($snapshot[4]));
         unset($snapshot,$f);var_dump(get_resources());
         try{get_resources('Stream');}catch(ValueError $e){echo $e;}''')
+    compare_source('stream inventories describe the pinned CLI, including missing wrappers', br'''<?php
+        var_dump(stream_get_filters(),stream_get_transports(),stream_get_wrappers());
+        foreach (['data:,a','DATA:,a','file://localhost/x','file://other/x','https://example.invalid'] as $s)
+            var_dump(stream_is_local($s));
+        foreach ([tmpfile(),fopen('data:,x','r'),fopen('php://memory','r')] as $f)
+            var_dump(stream_is_local($f),stream_isatty($f),stream_supports_lock($f));''')
+    compare_source('stream metadata keeps wrapper fields and counts buffered bytes', br'''<?php
+        foreach (['php://memory','php://temp'] as $url) {
+            $f=fopen($url,'w+'); fwrite($f,"a,b\nnext"); rewind($f);
+            fgetcsv($f,escape:''); var_dump(stream_get_meta_data($f));
+            rewind($f); fread($f,4); var_dump(socket_get_status($f));
+        }
+        var_dump(stream_get_meta_data(fopen('data:text/plain;mode=other;name=a;name=b;uri=ignored,abc','r')));''')
     compare_source('temporary files preserve the cursor and need no default context', br'''<?php
         $f=tmpfile();fwrite($f,'abc');ftruncate($f,1);fwrite($f,'z');
         var_dump($f,get_resources('stream-context'),bin2hex(stream_get_contents($f,-1,0)));

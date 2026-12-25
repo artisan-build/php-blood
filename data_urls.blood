@@ -92,6 +92,7 @@ priv enum StreamSink { Memory, Temporary, Input, Output, Stdout, Stderr }
 
 priv struct DataStream {
     sink: StreamSink,
+    uri: Vec<u8>, mode: str, buffered_end: u64,
     id: i64, wrapped: bool, data_url: bool, writable: bool, append: bool, bytes: Vec<u8>,
     // PHP's outer stream counts bytes transferred. The memory buffer's
     // cursor can move independently on truncate or an append-mode write.
@@ -99,7 +100,7 @@ priv struct DataStream {
 }
 
 priv fn empty_stream(id: i64, sink: StreamSink) -> DataStream {
-    DataStream { id, sink, wrapped: false, data_url: false, writable: true, append: false,
+    DataStream { id, sink, uri: [], mode: "wb", buffered_end: 0, wrapped: false, data_url: false, writable: true, append: false,
         bytes: [], position: 0, cursor: 0, eof: false, closed: false }
 }
 
@@ -168,7 +169,37 @@ priv fn resource_list(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
     .Array(result)
 }
 
+priv fn stream_wrappers() -> Vec<str> { ["php", "file", "glob", "data", "http", "ftp"] }
+
+// Classify the wrapper without opening the path. An unknown scheme warns
+// and then falls back to PHP's plain file wrapper.
+priv fn local_path(mut h: Heap, input: Value, mut out: Output) -> Value {
+    let .Binary(path) = convert(mut h, input, "string", mut out) else { return .Null }
+    let n: u64 = 0
+    while n < path.len() {
+        let b = path[n]
+        if !std.text.is_ascii_alpha(b) && !std.text.is_ascii_digit(b) && b != '+' && b != '-' && b != '.' { break }
+        n += 1
+    }
+    if n < 2 || n == path.len() || path[n] != ':' { return .Bool(true) }
+    let name = std.text.from_utf8_slice(path[..n]) ?? ""
+    if name == "data" { return .Bool(false) }
+    if n+3 > path.len() || path[n+1] != '/' || path[n+2] != '/' { return .Bool(true) }
+    let key = std.text.ascii_lower_str(name)
+    if !stream_wrappers().contains(key) {
+        let label = if n > 31 { name[..31].clone() } else { name.clone() }
+        diagnose(mut out, "Warning: stream_is_local(): Unable to find the wrapper \"$label\" - did you forget to enable it when you configured PHP?")
+        return .Bool(true)
+    }
+    if key == "file" && n+3 < path.len() && path[n+3] != 0 && path[n+3] != '/' {
+        return .Bool(path.len() >= 17 && std.text.eq_ignore_ascii_case(std.text.from_utf8_slice(path[7..17]) ?? "", "localhost/"))
+    }
+    .Bool(key != "http" && key != "ftp" && key != "data")
+}
+
 priv fn stream_builtin(op: str) -> bool {
+    if op == "stream_get_meta_data" || op == "socket_get_status" { return true }
+    if op == "stream_is_local" || op == "stream_supports_lock" || op == "stream_isatty" { return true }
     if op == "stream_copy_to_stream" || op == "stream_get_line" || op == "fpassthru" { return true }
     if op == "fgetcsv" || op == "fputcsv" { return true }
     if op == "fwrite" || op == "fputs" || op == "fflush" || op == "ftruncate" || op == "fgets" || op == "fgetc" { return true }
@@ -204,6 +235,7 @@ priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64,
     }
     if h.streams[index].data_url { diagnose(mut out, "Notice: $op(): Stream is not writable") }
     if !h.streams[index].writable { return .Bool(false) }
+    h.streams[index].buffered_end = 0
     let size = h.streams[index].bytes.len()
     let start = if h.streams[index].append { size } else { h.streams[index].cursor }
     if start+count > size { resize_stream(mut h, index, start+count, mut out) }
@@ -250,8 +282,90 @@ priv fn passthru_step(mut h: Heap, read: StreamRead, mut out: Output) {
     if count > 0 { out.data.push_bytes(h.streams[index].bytes[read.cursor..end]) }
 }
 
+// Data URL parameters can already occupy keys such as mode and uri. PHP
+// replaces those values without moving their original positions.
+priv fn metadata_field(mut h: Heap, table: u64, name: str, move value: Value) {
+    query_field(mut h, table, [.Binary(std.bytes.of_str(name))], move value)
+}
+
+priv fn stream_metadata(mut h: Heap, id: i64, mut out: Output) -> Value {
+    let index = stream_index(mut h, id)
+    let wrapper = "PHP"
+    let kind = "STDIO"
+    let mode = if id == 1 { "rb" } else { "wb" }
+    let uri = std.bytes.of_str(if id == 1 { "php://stdin" } else if id == 2 { "php://stdout" } else { "php://stderr" })
+    let eof = false
+    let unread: u64 = 0
+    if id > 3 {
+        // tmpfile() exposes a random absolute filename that Kin never creates.
+        if index >= h.streams.len() || h.streams[index].sink is .Temporary { out.unsupported = true; return .Null }
+        let stream = h.streams[index]
+        uri = stream.uri.clone()
+        mode = stream.mode.clone()
+        eof = stream.eof
+        if stream.buffered_end > stream.cursor { unread = stream.buffered_end-stream.cursor }
+        if stream.sink is .Input { wrapper = "plainfile" }
+        else if stream.sink is .Output { kind = "Output"; mode = "wb" }
+        else if stream.data_url { wrapper = "RFC2397"; kind = "RFC2397" }
+        else if stream.sink is .Memory {
+            kind = if stream.wrapped { "TEMP" } else { "MEMORY" }
+            mode = if stream.append { "a+b" } else if stream.writable { "w+b" } else { "rb" }
+        }
+    }
+    let result = allocate(mut h)
+    if wrapper == "RFC2397" {
+        let end = for i in 0..uri.len() { if uri[i] == ',' { break i } } else { uri.len() }
+        let header = std.text.from_utf8_slice(uri[..end]) ?? ""
+        let first: u64 = if header.starts_with("data://") { 7 } else { 5 }
+        let parts = header[first..].clone().split(";")
+        if !parts[0].is_empty() { debug_item(mut h, result, "mediatype", .Binary(std.bytes.of_str(parts[0]))) }
+        for i in 1..parts.len() {
+            let part = parts[i]
+            let name = part.split("=")[0].clone()
+            if name == "mediatype" || name.len() == part.len() { continue }
+            metadata_field(mut h, result, name, .Binary(std.bytes.of_str(part[name.len()+1..])))
+        }
+        metadata_field(mut h, result, "base64", .Bool(header.ends_with(";base64")))
+    } else if kind != "TEMP" {
+        debug_item(mut h, result, "timed_out", .Bool(false))
+        debug_item(mut h, result, "blocked", .Bool(true))
+        debug_item(mut h, result, "eof", .Bool(eof))
+    }
+    metadata_field(mut h, result, "wrapper_type", .Binary(std.bytes.of_str(wrapper)))
+    metadata_field(mut h, result, "stream_type", .Binary(std.bytes.of_str(kind)))
+    metadata_field(mut h, result, "mode", .Binary(std.bytes.of_str(mode)))
+    metadata_field(mut h, result, "unread_bytes", .Int(unread.to_i64()))
+    metadata_field(mut h, result, "seekable", .Bool(wrapper == "plainfile" || (kind != "STDIO" && kind != "Output")))
+    metadata_field(mut h, result, "uri", .Binary(move uri))
+    .Array(result)
+}
+
+priv fn stream_read_ahead(mut stream: DataStream, start: u64, end: u64) {
+    if start == end { return }
+    let loaded = stream.buffered_end
+    if loaded < start { loaded = start }
+    while loaded < end { loaded += 8192 }
+    stream.buffered_end = if loaded > stream.bytes.len() { stream.bytes.len() } else { loaded }
+}
+
 priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    if op == "stream_is_local" && !(args[0] is .Stream(_)) { return local_path(mut h, args[0], mut out) }
     let .Stream(id) = args[0] else { assert false; return .Null }
+    if op == "stream_get_meta_data" || op == "socket_get_status" { return stream_metadata(mut h, id, mut out) }
+    // The comparison CLI has pipes for all three standard descriptors.
+    if op == "stream_isatty" { return .Bool(false) }
+    if op == "stream_is_local" || op == "stream_supports_lock" {
+        if id <= 3 { return .Bool(true) }
+        for stream in h.streams {
+            if stream.id == id {
+                if op == "stream_is_local" { return .Bool(!stream.data_url) }
+                return .Bool(!(stream.sink is .Memory) && !(stream.sink is .Output))
+            }
+            if stream.wrapped && stream.id+1 == id { return .Bool(false) }
+        }
+        out.unsupported = true
+        return .Null
+    }
     let index = stream_index(mut h, id)
     if index == h.streams.len() { out.unsupported = true; return .Null }
     if h.streams[index].sink is .Input && h.streams[index].writable && op == "ftruncate" { out.unsupported = true; return .Null }
@@ -285,6 +399,7 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
             _ => { out.unsupported = true; return .Null },
         }
         if offset < -base || offset > std.i64.MAX-base { return .Int(-1) }
+        if !(h.streams[index].sink is .Input) || (base+offset).to_u64() < h.streams[index].cursor { h.streams[index].buffered_end = 0 }
         h.streams[index].position = (base+offset).to_u64()
         h.streams[index].cursor = (base+offset).to_u64()
         h.streams[index].eof = false
@@ -301,6 +416,7 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
     }
     if op == "feof" { return .Bool(h.streams[index].eof) }
     if op == "rewind" {
+        h.streams[index].buffered_end = 0
         h.streams[index].position = 0
         h.streams[index].cursor = 0
         h.streams[index].eof = false
@@ -370,6 +486,9 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
     }
     if short { h.streams[index].eof = true }
     if count+skip == 0 && (op == "fgets" || op == "fgetc" || op == "stream_get_line") { return .Bool(false) }
+    if op == "fgets" || op == "stream_get_line" || h.streams[index].sink is .Input {
+        stream_read_ahead(mut h.streams[index], start, start+count+skip)
+    }
     h.streams[index].position += count+skip
     h.streams[index].cursor += count+skip
     let bytes: Vec<u8> = []
@@ -420,7 +539,10 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
         let id = h.next_resource
         h.next_resource += 1
         let kind = if prefix == "php://output" { StreamSink.Output } else if prefix == "php://stdout" { StreamSink.Stdout } else { StreamSink.Stderr }
-        h.streams.push(empty_stream(id, kind))
+        let stream = empty_stream(id, kind)
+        stream.uri = input.clone()
+        stream.mode = binary_text(args[1])
+        h.streams.push(move stream)
         return .Stream(id)
     }
     if op == "fopen" && !memory {
@@ -506,7 +628,8 @@ priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, bytes: Vec<u8>, li
     }
     if op == "file" { return file_lines(mut h, bytes, if args.len() > 1 && args[1] is .Int(n) { n } else { 0 }) }
     if op == "fopen" {
-        h.stream_bytes += bytes.len()
+        let .Binary(uri) = args[0] else { assert false; return .Null }
+        h.stream_bytes += bytes.len()+uri.len()
         if h.stream_bytes > 1048576 { out.unsupported = true; return .Null }
         let .Binary(mode) = args[1] else { assert false; return .Null }
         let data_url = resources == 2 && binary_text(args[0]) != "php://temp"
@@ -518,7 +641,8 @@ priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, bytes: Vec<u8>, li
             if !data_url && (append || b == 'w' || b == '+') { writable = true }
         }
         let sink = if binary_text(args[0]).starts_with("/") { StreamSink.Input } else { StreamSink.Memory }
-        h.streams.push(DataStream { id, sink, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
+        let access = if sink is .Input || data_url { binary_text(args[1]) } else { "" }
+        h.streams.push(DataStream { id, sink, uri: uri.clone(), mode: move access, buffered_end: 0, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
         return .Stream(id)
     }
     let offset = if args.len() > 3 && args[3] is .Int(n) { n } else { 0 }
