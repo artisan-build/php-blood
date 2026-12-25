@@ -129,7 +129,30 @@ priv fn quoted_tokens(source: str, start: u64, quote: u8, first: u64, nesting: u
         if source.byte(i) == '\n' || (source.byte(i) == '\r' && (i+1 == source.len() || source.byte(i+1) != '\n')) { line += 1 }
         i += 1
     }
-    if !doc && i == source.len() { fail std.Malformed { at: line } }
+    if !doc && i == source.len() {
+        // A single quote produces one invalid content token at its opening
+        // line. Inside double quotes PHP reaches EOF in interpolation mode.
+        let detail = if quote == 39 {
+            line = first
+            let stop = start
+            while stop < i && source.byte(stop) != '\n' && source.byte(stop) != 0 { stop += 1 }
+            if stop < i && source.byte(stop) == 0 { fail std.Malformed { at: first } }
+            let sample = if stop-start > 33 {
+                if (source.byte(start+30) & 192) == 128 { fail std.Malformed { at: first } }
+                "${source[start..start+30]}..."
+            } else { source[start..stop].clone() }
+            let prior = if tokens.is_empty() { "" } else { tokens[tokens.len()-1].text.clone() }
+            let suffix = if prior.is_empty() || prior == ";" || prior == "}" { ", expecting end of file" }
+                else if std.text.eq_ignore_ascii_case(prior, "return") { ", expecting \";\"" } else { "" }
+            "string content \"$sample\"$suffix"
+        } else if segment != start { "end of file" }
+        else {
+            let extra = if i == start { "string content or " } else { "" }
+            "end of file, expecting variable or ${extra}\"$${\" or \"{$$\""
+        }
+        errors.push(Instruction { words: ["parse_error", "syntax error, unexpected $detail"], line, target: 0 })
+        return StringEnd { pos: i, line }
+    }
     if segment == start && !doc { tokens.push(token_at(source[start-1..i+1].clone(), first)) }
     else {
         tokens.push(token_at(string_segment(source[segment..i], doc), segment_line))

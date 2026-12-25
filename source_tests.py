@@ -820,7 +820,7 @@ grammar/bug31341 grammar/bug61095 grammar/bug61225 grammar/bug78441 grammar/gh14
 grammar/regression_001 grammar/regression_002 grammar/regression_006 grammar/regression_007 grammar/regression_008 grammar/regression_013
 grammar/semi_reserved_001 grammar/semi_reserved_002 grammar/semi_reserved_003 grammar/semi_reserved_004 grammar/semi_reserved_005
 grammar/semi_reserved_006 grammar/semi_reserved_007 grammar/semi_reserved_008 grammar/semi_reserved_009 grammar/semi_reserved_010
-heredoc_nowdoc/bug36037 heredoc_nowdoc/bug44830 heredoc_nowdoc/bug76439 heredoc_nowdoc/flexible-heredoc-nowdoc-lineno
+heredoc_nowdoc/bug36037 heredoc_nowdoc/bug44830 heredoc_nowdoc/bug76439 heredoc_nowdoc/bug79934 heredoc_nowdoc/flexible-heredoc-nowdoc-lineno
 heredoc_nowdoc/heredoc_015 heredoc_nowdoc/heredoc_016 heredoc_nowdoc/nowdoc_015 heredoc_nowdoc/nowdoc_016 heredoc_nowdoc/nowdoc_017
 enum/backed-string-heredoc
 '''.split()
@@ -2875,13 +2875,14 @@ for ($i = 0; $i < 2; ++$i) {
         print_r($a); var_dump($a);''')
     invalid = [f'function f({hint} $x) {{}}' for hint in (
         'int|INT', 'false|true', '(B&A)|(A&B)', 'A|(A&B)', 'mixed|int', 'iterable&Iterator', '?int|float', '?A&B')]
-    for suffix in [*invalid, 'function f() {} function F() {}', '$a = [', 'echo "first\r\n\\u{110000!}";', 'echo "first\n\\u{110000}";']:
+    for suffix in [*invalid, 'function f() {} function F() {}', '$a = [', "$a = 'unterminated", 'echo "open\nline',
+                   'echo "first\r\n\\u{110000!}";', 'echo "first\n\\u{110000}";']:
         source = f'<?php $a = [1]; var_dump($a);\n{suffix}'.encode()
         reference = run([PHP, *FLAGS, '-d', 'display_errors=stderr'], source)
         actual = run(['./php_blood', '--php'], source)
         if reference[:2] != (255, b'') or actual != reference:
             raise SystemExit(f'{suffix} must fail before execution: {reference!r} vs {actual!r}')
-    for suffix in [b'unsupported();', b"$a = 'unterminated",
+    for suffix in [b'unsupported();',
                    b'function g() { yield from ; }',
                    b'if (false) { unknown(); }', b'if (true) { function f($x) {} } else { function f(&$x) {} } $v=3; f($v);']:
         source = b'<?php $a = [1]; var_dump($a);\n' + suffix
@@ -2899,6 +2900,10 @@ for ($i = 0; $i < 2; ++$i) {
         source = f'<?php var_dump({call}("{path}"));'.encode()
         if run(['./php_blood', '--php'], source) != (2, b'', b'Unsupported PHP operands on line 1\n'):
             raise SystemExit(f'Expected {call} to reject external stream: {path}')
+    compare_source('lexical errors in eval are catchable only when reached', br'''<?php
+        if (false) eval('/* never reached');
+        try { eval('echo "unreachable"; function absent(){} /* open'); }
+        catch (ParseError $e) { var_dump($e->getMessage(), $e->getLine(), function_exists('absent')); }''')
     compare_source('eval resolves the namespaced const before the global fallback', br'''<?php
         namespace { const CODE='return 1;'; }
         namespace N { const CODE='return $x+1;'; $x=41; var_dump(eval(CODE),eval(\CODE)); }''')
