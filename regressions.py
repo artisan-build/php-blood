@@ -155,6 +155,8 @@ string(3) "red"
     windows = braced.replace(b'PHP_INT_SIZE === 4', b'substr(PHP_OS, 0, 3) == "WIN"')
     preload = braced.replace(b'PHP_INT_SIZE === 4', b'getenv("SKIP_PRELOAD")')
     function = braced.replace(b'PHP_INT_SIZE === 4', b'!function_exists("STRLEN")')
+    method = braced.replace(b'PHP_INT_SIZE === 4', b"!method_exists('ReflectionClass', 'newLazyGhost')")
+    minimum = braced.replace(b'PHP_INT_SIZE === 4', b"version_compare(PHP_VERSION, '8.5.7', '<')")
     disabled = b'--INI--\ndisable_functions=strlen\n'
     startup = title + b'''--INI--
 disable_functions=exit,strlen,die
@@ -204,7 +206,7 @@ bool(true)
 <?php if (@preg_match('/./u', '') === false) die('skip no utf8'); ?>
 '''
     extensions = b'--EXTENSIONS--\r\nstandard\r\nspl\r\n'
-    for section in [guard, braced, windows, preload, function, maximum, shifted, utf8, guard.replace(b'!=', b'<'), extensions, extensions + guard]:
+    for section in [guard, braced, windows, preload, function, method, minimum, maximum, shifted, utf8, guard.replace(b'!=', b'<'), extensions, extensions + guard]:
         if parse_fixture(title + section + metadata + body) != parse_fixture(title + body):
             raise SystemExit('Prerequisite changed the fixture')
     for invalid in [extensions * 2, b'--EXTENSIONS--\n', extensions + b'not_loaded\n',
@@ -216,6 +218,10 @@ bool(true)
                     utf8.replace(b'/./u', b'/x/u'), utf8.replace(b'false', b'false || true'),
                     utf8.replace(b'?>', b'echo 1; ?>'), utf8 + b'--INI--\ndisable_functions=preg_match\n',
                     function.replace(b'STRLEN', b'unknown_kin_function'), function.replace(b'!', b''),
+                    method.replace(b'newLazyGhost', b'missing'), method.replace(b'!', b''),
+                    method.replace(b'newLazyGhost', b"newLazyGhost') || true || ('x"),
+                    minimum.replace(b'8.5.7', b'8.5.8'), minimum.replace(b'8.5.7', b'8.5.7dev'),
+                    minimum.replace(b"'<'", b"'<='"), minimum.replace(b'?>', b'echo 1; ?>'),
                     function.replace(b'STRLEN', b'STRLEN") || true || ("x'), function.replace(b'?>', b'echo 1; ?>'),
                     maximum.replace(b'5807', b'5806'), shifted.replace(b'< 0', b'> 0'),
                     shifted.replace(b'31', b'63'), shifted.replace(b';', b'; echo 1;'),

@@ -141,7 +141,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
-gh19280
+gh19280 gh19305-003 bug66218
 bug69388_2 bug78810 incompat_ctx_user jmpznz_relative_offsets
 instanceof catch
 bug67111 bug71470
@@ -483,7 +483,7 @@ generators/func_get_args generators/gc_order generators/generator_closure genera
 generators/gh15330-001 generators/gh15330-002
 generators/gc_with_iterator_in_foreach generators/gc_with_root_parent_mismatch
 generators/gh9750-001 generators/gh9750-002 generators/gh9750-003 generators/gh9750-004 generators/gh9750-005
-generators/gh9750-006 generators/gh9750-007 generators/gh9750-009 generators/gh9750-010 generators/gh9750-011
+generators/gh9750-006 generators/gh9750-007 generators/gh9750-008 generators/gh9750-009 generators/gh9750-010 generators/gh9750-011
 generators/generator_closure_with_this generators/generator_method generators/generator_return_return_type
 generators/generator_returns_generator generators/generator_send generators/generator_throwing_exception
 generators/generator_throwing_during_function_call
