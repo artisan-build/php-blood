@@ -120,7 +120,7 @@ def check_fixture(path, parts):
                'filesize', 'filetype', 'file_exists', 'is_file', 'is_dir', 'is_link', 'is_readable',
                'show_source', 'highlight_file', 'php_strip_whitespace')
     needs_filename |= b'basename(__FILE__)' in source
-    reads_source = b'__FILE__' in source and (any(f'{op}('.encode() in source for op in readers)
+    reads_source = b'__FILE__' in source and (re.search(rb'\b(?:' + '|'.join(readers).encode() + rb')\s*\(', source, re.I)
         or re.search(rb'''\b(?:include|require)(?:_once)?\s*\(?\s*(?:['"]php://filter/[^'"]*/resource=['"]\s*\.\s*)?__FILE__\b''', source, re.I))
     units = [prepend] if prepend else []
     for helper, digest in COMPANIONS.items():
@@ -178,6 +178,9 @@ def check_fixture(path, parts):
 def check_output(kind, source, expected, options=None, *, script=None, units=(), missing=None):
     # run-tests.php sets E_ALL. Unlike -1, this is observable as 30719 on 8.5.
     options = {b'error_reporting': 30719, **(options or {})}
+    # The explicit inline setting is already applied for EXPECT validation.
+    # Keep the additional stderr comparison, without passing duplicate -d flags.
+    options.pop(b'display_errors', None)
     arguments = options.pop(b'ARGS', [])
     environment = options.pop(b'ENV', {})
     prepend = options.pop(b'auto_prepend_file', None)
@@ -642,8 +645,10 @@ if __name__ == '__main__':
                          'assert/assert', 'assert/assert03', 'assert/assert04', 'assert/assert_basic',
                          *(f'assert/assert_basic{i}' for i in range(1, 7)), 'assert/assert_variation',
                          'assert/assert_closures', 'assert/assert_closures_multiple',
-                         'assert/assert_custom_exception', 'assert/assert_options_error',
+                         'assert/assert_custom_exception', 'assert/assert_options_error', 'assert/assert_error2',
                          'assert/assert_return_value', 'assert/assert_warnings',
+                         'general_functions/is_callable_variation2', 'general_functions/is_callable_abstract_method-deprecated',
+                         'general_functions/call_user_func_array_variation_001',
                          'array/array_udiff_assoc_basic', 'array/array_uintersect_assoc_basic',
                          'array/array_udiff_basic', 'array/array_uintersect_basic',
                          'array/array_udiff_uassoc_basic', 'array/array_uintersect_uassoc_basic',

@@ -401,6 +401,20 @@ priv fn callable_value(h: Heap, code: Vec<Instruction>, v: Value) -> bool {
     b.target < code.len() || !b.builtin.is_empty()
 }
 
+priv fn array_callback_label(h: Heap, id: u64) -> Option<Value> {
+    if live_count(h.tables[id]) != 2 { return .None }
+    let x = position(h.tables[id], .Int(0))
+    let y = position(h.tables[id], .Int(1))
+    if x == h.tables[id].entries.len() || y == h.tables[id].entries.len() { return .None }
+    let .Binary(method) = detail(h, id, y) else { return .None }
+    let receiver = detail(h, id, x)
+    let bytes = if receiver is .Object(obj) { std.bytes.of_str(h.tables[obj].lineage[0]) }
+        else if receiver is .Binary(raw) { raw.clone() } else { return .None }
+    bytes.push(':'); bytes.push(':')
+    for byte in method { bytes.push(byte) }
+    .Some(.Binary(move bytes))
+}
+
 priv fn inspect_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let v = read_value(h, w[2], mut out)
@@ -425,17 +439,9 @@ priv fn inspect_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         name = .Binary(std.bytes.of_str(label))
     } else if v is .Array(id) {
         name = .Binary(std.bytes.of_str("Array"))
-        let x = position(h.tables[id], .Int(0))
-        let y = position(h.tables[id], .Int(1))
-        if live_count(h.tables[id]) == 2 && x < h.tables[id].entries.len() && y < h.tables[id].entries.len() && detail(h, id, y) is .Binary(method) {
-            let receiver = detail(h, id, x)
-            if receiver is .Object(_) || receiver is .Binary(_) {
-                valid = syntax || callable_value(h, code, v)
-                let bytes = if receiver is .Object(obj) { std.bytes.of_str(h.tables[obj].lineage[0]) } else if receiver is .Binary(raw) { raw.clone() } else { [] }
-                bytes.push(':'); bytes.push(':')
-                for byte in method { bytes.push(byte) }
-                name = .Binary(move bytes)
-            }
+        if array_callback_label(h, id) is .Some(label) {
+            valid = syntax || callable_value(h, code, v)
+            name = label.clone()
         }
     } else if w.len() == 5 { name = convert(mut h, v, "string", mut out) }
     if !syntax { warn_relative_callback(h, code, v, mut out) }

@@ -2592,7 +2592,15 @@ for ($i = 0; $i < 2; ++$i) {
         set_error_handler(function() { @assert_options(3, 0); }, E_WARNING);
         var_dump(assert(false));
         echo 'continued';''')
+    compare_source('native assertion callbacks receive three or four arguments before exception chaining', b'''<?php
+        foreach ([var_dump(...), 'strlen', [new stdClass, 'missing']] as $callback) {
+            @assert_options(2, $callback);
+            try { assert(false, null); } catch (AssertionError $e) { echo $e; }
+            try { assert(false); } catch (AssertionError $e) { echo $e; }
+        }''')
     for case in ['assert/gh18509', 'url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
+                 'general_functions/is_callable_basic1', 'general_functions/is_callable_basic2',
+                 'general_functions/is_callable_variation1', 'general_functions/call_user_func_return',
                  'url/base64_decode_basic_001', 'url/base64_decode_basic_002', 'url/bug55273',
                  'array/sort/natcasesort_basic', *(f'array/sort/natcasesort_variation{i}' for i in (4, 5, 6, 7, 8, 10, 11)),
                  'general_functions/008', 'general_functions/highlight_heredoc', 'strings/005', 'math/constants',
