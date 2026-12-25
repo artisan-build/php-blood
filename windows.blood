@@ -67,7 +67,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "preg_last_error" || op == "preg_last_error_msg" { return 0 }
     if op == "getenv" { return 0 }
     if op == "putenv" || op == "spl_object_hash" { return 1 }
-    if op == "stream_filter_register" { return 2 }
+    if op == "stream_filter_register" || op == "stream_filter_append" || op == "stream_filter_prepend" { return 2 }
     if inventory_builtin(op) { return if op == "get_extension_funcs" || op == "extension_loaded" { 1 } else { 0 } }
     if op == "getopt" || op == "str_getcsv" || path_builtin(op) || stat_builtin(op) { return 1 }
     if op == "header" || op == "random_bytes" { return 1 }
@@ -123,6 +123,8 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "putenv" { return ["assignment"] }
     if op == "localeconv" || op == "tmpfile" { return [] }
     if op == "stream_filter_register" { return ["filter_name", "class"] }
+    if op == "stream_filter_append" || op == "stream_filter_prepend" { return ["stream", "filter_name", "mode", "params"] }
+    if op == "stream_filter_remove" { return ["stream_filter"] }
     if op == "stream_wrapper_register" || op == "stream_register_wrapper" { return ["protocol", "class", "flags"] }
     if op == "stream_wrapper_restore" || op == "stream_wrapper_unregister" { return ["protocol"] }
     if op == "stream_context_get_default" || op == "stream_context_set_default" { return ["options"] }
@@ -699,6 +701,10 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let label = labels[i]
         let parameter = "#${i+1} ($$$label)"
         if label == "callback" && autoload_builtin(op) { continue }
+        if op == "stream_filter_append" || op == "stream_filter_prepend" {
+            if label == "params" { continue }
+            if label == "mode" && args[i] == Value.Undefined { args[i] = .Int(0); continue }
+        }
         if args[i] == Value.Undefined {
             if op == "stream_context_create" || label == "option_name" { args[i] = .Null; continue }
             if (preg_builtin(op) || op == "preg_split") && i >= 2 { args[i] = .Int(0); continue }
@@ -778,14 +784,14 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         let stream = label == "stream" || (op == "stream_copy_to_stream" && i < 2)
         if op == "stream_is_local" {
-            if raw is .Stream(id) && (context_resource(h, id) || stream_closed(h, id)) {
+            if raw is .Stream(id) && resource_kind(h, id) != "stream" {
                 out.fatal = "TypeError: stream_is_local(): supplied resource is not a valid stream resource"
                 return .Null
             }
             if raw is .Object(id) && inherits(h.tables[id], "Stringable") { pending = i; return .Null }
             continue
         }
-        if stream && op != "fscanf" && raw is .Stream(id) && (context_resource(h, id) || stream_closed(h, id)) {
+        if stream && op != "fscanf" && raw is .Stream(id) && resource_kind(h, id) != "stream" {
             out.fatal = "TypeError: $op(): Argument $parameter must be an open stream resource"
             return .Null
         }
@@ -862,7 +868,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "json" => "string", "associative" => if op == "localtime" { "bool" } else { "?bool" },
             "class" | "trait" | "enum" | "interface" | "protocol" | "filter_name" => "string",
             "format" => if op == "str_word_count" { "int" } else { "string" },
-            "mode" => if op == "round" { "RoundingMode|int" } else if op == "count_chars" { "int" } else { "string" },
+            "mode" => if op == "round" { "RoundingMode|int" } else if op == "fopen" { "string" } else { "int" },
             "characters" => if op == "str_word_count" { "?string" } else { "string" },
             "break" => "string", "width" => "int",
             "str" | "pattern" | "subject" => "string", "token" | "delimiter" => "?string",
@@ -871,7 +877,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "context" | "stream_or_context" => if context_builtin(op) { "resource" } else { "?resource" },
             "option_name" => "?string",
             "table" => "int", "encoding" => if op == "get_html_translation_table" { "string" } else { "?string" },
-            "resource" | "stream" => "resource", "type" => "?string", "ending" => "string",
+            "resource" | "stream" | "stream_filter" => "resource", "type" => "?string", "ending" => "string",
             "response_code" | "image_type" => "int", "header" | "constant_name" => "string",
             "extension" => if op == "phpversion" { "?string" } else { "string" }, "assignment" => "string",
             "name" => if op == "header_remove" || op == "getenv" { "?string" } else { "string" },
