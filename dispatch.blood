@@ -6,6 +6,7 @@ priv fn parent_name(code: Vec<Instruction>, name: str) -> str {
     }
     if std.text.eq_ignore_ascii_case(name, "SplStack") || std.text.eq_ignore_ascii_case(name, "SplQueue") { return "SplDoublyLinkedList" }
     if std.text.eq_ignore_ascii_case(name, "SplMinHeap") || std.text.eq_ignore_ascii_case(name, "SplMaxHeap") { return "SplHeap" }
+    if std.text.eq_ignore_ascii_case(name, "RecursiveArrayIterator") { return "ArrayIterator" }
     if std.text.eq_ignore_ascii_case(name, "ReflectionMethod") || std.text.eq_ignore_ascii_case(name, "ReflectionFunction") { return "ReflectionFunctionAbstract" }
     if std.text.eq_ignore_ascii_case(name, "ReflectionObject") || std.text.eq_ignore_ascii_case(name, "ReflectionEnum") { return "ReflectionClass" }
     if std.text.eq_ignore_ascii_case(name, "ReflectionEnumUnitCase") { return "ReflectionClassConstant" }
@@ -134,6 +135,7 @@ priv fn internal_constant(mut h: Heap, name: str, key: str) -> Value {
         }
     }
     if spl_array(name) {
+        if key == "CHILD_ARRAYS_ONLY" && std.text.eq_ignore_ascii_case(name, "RecursiveArrayIterator") { return .Int(4) }
         if key == "STD_PROP_LIST" { return .Int(1) }
         if key == "ARRAY_AS_PROPS" { return .Int(2) }
     }
@@ -141,10 +143,13 @@ priv fn internal_constant(mut h: Heap, name: str, key: str) -> Value {
 }
 
 priv fn spl_constant_owner(h: Heap, code: Vec<Instruction>, name: str, key: str) -> str {
-    if key != "STD_PROP_LIST" && key != "ARRAY_AS_PROPS" { return "" }
+    if key != "STD_PROP_LIST" && key != "ARRAY_AS_PROPS" && key != "CHILD_ARRAYS_ONLY" { return "" }
     let owner = name.clone()
     for _ in code {
-        if spl_array(owner) { return internal_type(owner) }
+        if spl_array(owner) {
+            if key == "CHILD_ARRAYS_ONLY" && !std.text.eq_ignore_ascii_case(owner, "RecursiveArrayIterator") { return "" }
+            return internal_type(owner)
+        }
         let at = class_at(code, owner)
         if at == code.len() { break }
         for i in class_members(code, at, code[at].target) {

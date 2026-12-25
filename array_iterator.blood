@@ -3,7 +3,7 @@ namespace php_blood
 // Store the array as a private field so references and object destruction
 // use the usual heap ownership rules. The iterator owns a separate cursor.
 priv fn spl_array(name: str) -> bool {
-    std.text.eq_ignore_ascii_case(name, "ArrayIterator") || std.text.eq_ignore_ascii_case(name, "ArrayObject")
+    std.text.eq_ignore_ascii_case(name, "ArrayIterator") || std.text.eq_ignore_ascii_case(name, "ArrayObject") || std.text.eq_ignore_ascii_case(name, "RecursiveArrayIterator")
 }
 
 priv fn spl_container(name: str) -> bool {
@@ -42,6 +42,7 @@ priv fn select_iterator(mut h: Heap, code: Vec<Instruction>, id: u64, arg: Value
     if !out.fatal.is_empty() { return }
     let name = unalias(h, if raw.starts_with("\\") { raw[1..].clone() } else { raw.clone() })
     if std.text.eq_ignore_ascii_case(name, "ArrayIterator") { h.tables[id].iterator_class = ""; return }
+    if std.text.eq_ignore_ascii_case(name, "RecursiveArrayIterator") { h.tables[id].iterator_class = "RecursiveArrayIterator"; return }
     let at = class_at(code, name)
     if at < code.len() && derives(code, name, "ArrayIterator") {
         h.tables[id].iterator_class = code[at].words[1].clone()
@@ -111,6 +112,7 @@ priv fn array_iterator(mut h: Heap, move name: str) -> Value {
 
 priv fn init_iterator_storage(mut h: Heap, id: u64, move name: str) {
     h.tables[id].interfaces = iterator_contracts(name)
+    if name == "RecursiveArrayIterator" { h.tables[id].lineage.push("ArrayIterator"); name = "ArrayIterator" }
     if name == "SplPriorityQueue" || name == "MultipleIterator" { h.tables[id].spl_flags = 1 }
     if name == "SplMinHeap" || name == "SplMaxHeap" { h.tables[id].lineage.push("SplHeap") }
     if linked_type(name) {
@@ -144,6 +146,14 @@ priv fn object_backing(h: Heap, code: Vec<Instruction>, id: u64, parent: u64, me
     }
     out.unsupported = true
     false
+}
+
+priv fn array_backing(mut h: Heap, code: Vec<Instruction>, id: u64, arg: Value, label: str, mut out: Output) -> Value {
+    if arg is .Array(input) { return .Array(duplicate(mut h, input)) }
+    if arg is .Object(parent) {
+        if object_backing(h, code, id, parent, label, mut out) { return .Object(parent) }
+    } else { out.unsupported = true }
+    .Undefined
 }
 
 priv fn backing_cell(h: Heap, id: u64) -> u64 {
@@ -309,6 +319,55 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
         if parts.len() == 2 { method = std.text.ascii_lower_str(parts[1]) }
         if implementation(code, owner, method) < code.len() { return false }
         if parts.len() == 2 && !spl_container(owner) { return false }
+        if (method == "haschildren" || method == "getchildren") && inherits(h.tables[id], "RecursiveArrayIterator") {
+            let label = if method == "haschildren" { "hasChildren" } else { "getChildren" }
+            if w.len() != 4 {
+                out.fatal = "ArgumentCountError: RecursiveArrayIterator::$label() expects exactly 0 arguments, ${w.len()-4} given"
+                let args = trace_inputs(mut h, callback_inputs(h, w, h.vars, 4))
+                internal_exception(mut h, code, label, "RecursiveArrayIterator", h.vars[variable(w[3])], args, mut out)
+                return true
+            }
+            let flags = h.tables[id].spl_flags
+            let value = native_step(mut h, id, "current", mut out)
+            let skip = value is .Object(_) && (flags & 4) != 0
+            let class = h.tables[id].lineage[0].clone()
+            if method == "haschildren" {
+                write_slot(mut h, w[2], .Bool(value is .Array(_) || (value is .Object(_) && !skip)), mut out)
+                return true
+            }
+            // An exhausted cursor returns null. An actual null reaches the constructor.
+            if skip || native_step(mut h, id, "valid", mut out) == Value.Bool(false) {
+                write_slot(mut h, w[2], .Null, mut out)
+                return true
+            }
+            if value is .Object(child) && inherits(h.tables[child], class) {
+                write_slot(mut h, w[2], move value, mut out)
+                return true
+            }
+            if implementation(code, class, "__construct") < code.len() { out.unsupported = true; return true }
+            if !(value is .Object(_)) && !(value is .Array(_)) {
+                out.fatal = "TypeError: ArrayIterator::__construct(): Argument #1 ($$array) must be of type array, ${given_type(h, value)} given"
+            } else {
+                let result = instantiate(mut h, code, class, mut out)
+                if result is .Object(view) {
+                    let backing = array_backing(mut h, code, view, value, "__construct", mut out)
+                    if backing != Value.Undefined {
+                        constructed(mut h, code, view)
+                        h.tables[view].spl_flags = flags
+                        assign(mut h, h.tables[view].entries[0].cell, move backing)
+                        write_slot(mut h, w[2], move result, mut out)
+                    }
+                }
+            }
+            if !out.fatal.is_empty() {
+                let receiver = h.vars[variable(w[3])]
+                let outer = allocate(mut h)
+                internal_exception(mut h, code, label, "RecursiveArrayIterator", receiver, outer, mut out)
+                let inner = trace_inputs(mut h, [move value, .Int(flags)])
+                prepend_internal_frame(mut h, 0, "__construct", "ArrayIterator", receiver, inner)
+            }
+            return true
+        }
         if method != "__clone" && !declared_member(h, code, h.tables[id].fields[0].owner, method, true, false) { return false }
     }
     if fixed_backed(h.tables[id]) { fixed_call(mut h, code, pc, id, method, mut out); return true }
@@ -365,15 +424,12 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
         if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "$native->$label", 4, mut out); return true }
         if count >= 2 { h.tables[id].spl_flags = flags & 65535 }
         if count > 0 {
-            let backing = if arg is .Array(input) { Value.Array(duplicate(mut h, input)) }
-                else if arg is .Object(parent) {
-                    if !object_backing(h, code, id, parent, label, mut out) {
-                        if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "$native->$label", 4, mut out) }
-                        return true
-                    }
-                    if method == "__construct" && count == 1 { h.tables[id].spl_flags = h.tables[parent].spl_flags }
-                    Value.Object(parent)
-                } else { out.unsupported = true; return true }
+            let backing = array_backing(mut h, code, id, arg, label, mut out)
+            if backing == Value.Undefined {
+                if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "$native->$label", 4, mut out) }
+                return true
+            }
+            if method == "__construct" && count == 1 && arg is .Object(parent) { h.tables[id].spl_flags = h.tables[parent].spl_flags }
             if method == "exchangearray" { result = .Array(storage_copy(mut h, src)) }
             assign(mut h, h.tables[id].entries[0].cell, move backing)
         }
