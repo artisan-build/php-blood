@@ -278,7 +278,8 @@ traits/bug60809 traits/bug61998 get_class_methods/bug64239_1
 fibers/exit-in-fiber
 fibers/unfinished-fiber-with-finally fibers/unfinished-fiber-with-nested-try-catch
 fibers/unfinished-fiber-with-suspend-in-finally fibers/unfinished-fiber-with-throw-in-finally
-fibers/suspend-in-force-close-fiber-catching-exception fibers/destructors_002 fibers/destructors_003 fibers/destructors_007
+fibers/suspend-in-force-close-fiber-catching-exception fibers/destructors_001 fibers/destructors_002 fibers/destructors_003
+fibers/destructors_005 fibers/destructors_006 fibers/destructors_007 fibers/destructors_009 fibers/destructors_010 fibers/destructors_011
 fibers/get-return fibers/fast-finish-fiber fibers/catch fibers/catch-then-suspend
 fibers/resume fibers/suspend-in-nested-function fibers/unfinished-fiber fibers/return-by-ref
 fibers/gc-cycle-callback fibers/gc-cycle-result fibers/fiber-error-construct fibers/fiber-in-shutdown-function
@@ -609,7 +610,7 @@ closures/closure_write_prop temporary_cleaning/temporary_cleaning_012
 closures/closure_const_expr/default_args
 closures/closure_compare
 closures/closure_024 closures/closure_028 closures/closure_029 closures/closure_036
-closures/closure_008 fibers/gh9735-004
+closures/closure_008 fibers/gh9735-001 fibers/gh9735-002 fibers/gh9735-003 fibers/gh9735-004
 closures/closure_037 closures/closure_045 closures/closure_047 closures/closure_048 closures/closure_049 closures/closure_050
 closures/closure_051 closures/closure_052 closures/closure_053 closures/closure_054
 closures/closure_055 closures/closure_056 closures/closure_bindTo_preserves_used_variables

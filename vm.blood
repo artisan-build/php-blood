@@ -812,6 +812,13 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
             out.fatal_call = "$name($args)"
         }
     }
+    // A resumed collector worker can break its own last cycle. The object
+    // remains visible to weak references until the next collection.
+    if frame.resume is .Fiber(root) && root != h.gc_fiber && h.cells[root].value is .Object(worker) &&
+        h.fibers[h.tables[worker].fiber-1].callback == 0 && h.cells[h.vars[receiver_slot()]].value is .Object(obj) && h.tables[obj].owners == 1 {
+        let held = create(mut h, .Object(obj))
+        h.gc_parked.push(held)
+    }
     for i in 0..h.vars.len() {
         let local = h.vars[i]
         release(mut h, local)
@@ -879,6 +886,10 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     if frame.resume is .Fiber(root) {
         let closing = closing_fiber(h, root)
         finish_fiber(mut h, root, result, mut out)
+        if root == h.gc_fiber {
+            if h.raised != 0 { return unwind_collection(mut h, code, caller, mut out) }
+            return caller
+        }
         if closing { return caller }
         write_slot(mut h, code[caller].words[2], .Null, mut out)
         return caller+1

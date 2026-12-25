@@ -251,6 +251,17 @@ test "dropping a suspended generator restores its saved reporting mask" {
     }
 }
 
+test "a suspended GC destructor releases its stack separately from the collector" {
+    let code = compile_php("<?php class C{public $$x;function __construct(){$$this->x=$$this;}function __destruct(){global $$d;if(!$$d){$$d=Fiber::getCurrent();echo Fiber::suspend();}}} $$d=null; $$f=new Fiber(function(){new C;new C;gc_collect_cycles();}); $$f->start();unset($$f);$$d->resume(5);unset($$d);gc_collect_cycles();")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "forced fiber close unwinds nested finally blocks without returning" {
     let code = compile_php("<?php function step($$n):int{try{if($$n)return step($$n-1);return Fiber::suspend();}finally{if(!$$n)echo 5;}}$$f=new Fiber(fn()=>step(3));$$f->start();unset($$f);")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex } {

@@ -43,6 +43,7 @@ priv fn enter_destructor(mut h: Heap, code: Vec<Instruction>, caller: u64, base:
         release(mut h, root)
         return caller
     }
+    let collected = h.cells[root].value is .Int(_)
     if h.cells[root].value is .Int(handle) {
         if handle >= 0 {
             h.handles.push(handle.to_u64())
@@ -118,6 +119,21 @@ priv fn enter_destructor(mut h: Heap, code: Vec<Instruction>, caller: u64, base:
     }
     let frame = Frame { vars: std.mem.take(mut h.vars), caller, target, scope: move scope, called: move called,
         resume: .Destructor(prior), argc: 0, line, pending_base: h.pending.len() }
+    if collected && (for active in h.frames { if active.resume is .Fiber(_) { break true } } else { false }) {
+        // A suspended destructor must not suspend the fiber collecting it.
+        if h.gc_fiber == 0 {
+            let worker = marker_object(mut h, "Fiber")
+            init_fiber(mut h, worker, 0)
+            h.gc_fiber = create(mut h, .Object(worker))
+        }
+        let .Object(worker) = h.cells[h.gc_fiber].value else { assert false; return caller }
+        let i = h.tables[worker].fiber-1
+        h.fibers[i].prior = prior
+        h.fibers[i].reporting = out.reporting
+        switch_suppression(mut h, i, mut out)
+        h.cells[h.gc_fiber].owners += 1
+        frame.resume = .Fiber(h.gc_fiber)
+    }
     h.frames.push(move frame)
     h.vars = slots()
     h.vars[receiver_slot()] = root
