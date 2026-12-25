@@ -127,6 +127,9 @@ bool(true)
 '''
     if check_fixture(Path('config.phpt'), parse_fixture(config)) != 'pass':
         raise SystemExit('Startup configuration changed during the request')
+    for entry in [b'extension[a]=x', b'precision[a]=1', b'foo[0]=${HOME}', b'foo[a][b]=3', b'foo[0]=on']:
+        if parse_fixture(config.replace(b'disable_classes=Exception', entry)) is not None:
+            raise SystemExit('Accepted active or malformed configuration array')
     for value in [b'1', b'On', b'Exception;other', b'${HOME}', b'A' * 513]:
         if parse_fixture(config.replace(b'disable_classes=Exception', b'disable_classes=' + value)) is not None:
             raise SystemExit('Accepted unsafe disable_classes directive')

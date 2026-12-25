@@ -856,7 +856,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         while args.len() > offset && args[offset] == "--config-only" {
             if offset+2 >= args.len() || h.startup.len() >= 64 || args[offset+2].len() > 512 { return 2 }
             let name = args[offset+1]
-            for entry in h.startup { if entry.name == name { return 2 } }
+            let parts = name.split("[")
+            if name.len() > 128 || parts[0].is_empty() || parts.len() > 2 || (parts.len() == 2 && !name.ends_with("]")) { return 2 }
+            for entry in h.startup {
+                let prior = entry.name.split("[")
+                if prior[0] == parts[0] && (parts.len() == 1 || prior.len() == 1) { return 2 }
+            }
             h.startup.push(StartupSetting { name: name.clone(), value: args[offset+2].clone() })
             offset += 3
         }

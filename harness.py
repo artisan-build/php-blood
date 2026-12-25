@@ -63,6 +63,15 @@ def fixture_defaults():
 
 
 @cache
+def registered_directives():
+    query = 'echo implode("\\n", array_keys(ini_get_all(null, false)));'
+    status, names, errors = run([PHP, *FLAGS, '-r', query], b'')
+    if status or errors or not names:
+        raise SystemExit('Cannot verify PHP directives')
+    return set(names.lower().splitlines())
+
+
+@cache
 def fixture_functions():
     query = 'echo implode("\\n", get_defined_functions()["internal"]);'
     status, names, errors = run([PHP, *FLAGS, '-r', query], b'')
@@ -194,6 +203,14 @@ def parse_fixture(data, path=None):
                 elif name == b'opcache.optimization_level' and value == b'0':
                     # Pass the explicit disable to PHP. Kin has no OPcache.
                     options[name] = 0
+                elif array := re.fullmatch(rb'([a-z][a-z0-9]{0,31})\[([a-z0-9]{1,32})\]', name):
+                    # Array entries are data only. Do not allow module loading,
+                    # startup flags, INI expressions or environment expansion.
+                    if (array[1] == b'extension' or array[1] in registered_directives()
+                            or len(directives) > 32 or not re.fullmatch(rb'[a-z0-9]{1,64}', value)
+                            or set((*array.groups(), value)) & {b'true', b'false', b'yes', b'no', b'on', b'off', b'none', b'null'}):
+                        return None
+                    options[name] = value.decode('ascii')
                 elif name == b'disable_classes':
                     # PHP 8.5 removed this directive. A nonzero integer (or
                     # an INI boolean such as On) would abort startup.
