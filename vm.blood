@@ -1522,6 +1522,18 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
         }
         if ins.words[0] == "declaration_error" || ins.words[0] == "modifier_error" {
             if ins.words[0] == "declaration_error" && omitted_operand(code, index) { continue }
+            // Some errors (notably [] reads) only become known when calls
+            // are linked. Fail at the eval boundary, before linking its names.
+            if unit != 0 && code[unit-1].words[3] == "eval" {
+                if code[unit-1].words[0] == "include_unit" {
+                    let message = "Fatal error: ${ins.words[1]}"
+                    let at = ins.line
+                    code[unit-1].words[0] = "eval_failure"
+                    code[unit-1].words[2] = move message
+                    code[unit-1].line = at
+                }
+                continue
+            }
             out.parser_error = ins.words[0] == "modifier_error"
             out.line = ins.line
             out.fatal = "Fatal error: ${ins.words[1]}"
@@ -1836,6 +1848,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if out.fatal.starts_with("ParseError:") {
                 engine_error(mut h, code, mut out)
                 out.file = h.filename.clone()
+            } else {
+                out.uncaught_file = out.file.clone()
+                out.last = .Some(Notice { level: 64, text: std.bytes.of_str(out.fatal[13..]), line: ins.line })
             }
         }
         else if op == "unit_return" {
