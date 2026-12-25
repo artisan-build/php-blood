@@ -12,6 +12,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
 bug67368
+gh16408
 binary bug46811 bug60362 bug66015 bug69568
 bug51827
 exit/bug79948
@@ -128,7 +129,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
-bug52614 bug72038 bug73960 bug79947 gh16408
+bug52614 bug72038 bug73960 bug79947
 gh12102_1 gh12102_3
 bug70804 bug72918 bug71724 bug74810 bug72335 bug76869 bug69957 bug75079 bug81159
 gh13145 gh18581 gh19044 gh8962 gh20672
