@@ -11,7 +11,7 @@ priv fn empty_brigades() -> Brigades {
 }
 
 priv fn callback_read(op: str) -> bool {
-    op == "stream_get_contents" || op == "fread" || op == "fgetc" || op == "fgets" || op == "fpassthru" || op == "stream_copy_to_stream"
+    op == "stream_get_contents" || op == "fread" || op == "fgetc" || op == "fgets" || op == "stream_get_line" || op == "fpassthru" || op == "stream_copy_to_stream"
 }
 
 // Explicit close invalidates each handle just before its callback. At
@@ -204,9 +204,28 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
     // positive short read get_contents retries and drains the pending tail.
     if status == 0 && (call.op != "stream_get_contents" || h.brigades.scanned == 0) { take = h.brigades.scanned }
     let ready = h.streams[index].eof || take == limit
+    let delimiter: u64 = 0
+    if call.op == "stream_get_line" {
+        // A refill targets at most one chunk of *buffered* output. A full
+        // chunk without a delimiter can stall even with more input left.
+        let full = available >= h.streams[index].chunk_size
+        if ready || full || h.brigades.input == 0 {
+            if call.inputs.len() == 3 && call.inputs[2] is .Binary(ending) {
+                let scanned: u64 = 0
+                let matched: u64 = 0
+                let prefix = byte_prefix(ending, false)
+                if scan_record(h.streams[index].decoded, first, take, ending, prefix, mut scanned, mut matched) {
+                    take = scanned
+                    delimiter = matched
+                    ready = true
+                }
+            }
+            if full && !ready { take = 0; ready = true }
+        }
+    }
     // fgets checks an existing buffer immediately. During a refill it waits
     // for a whole chunk of output (or EOF) before searching for a newline.
-    if ready || h.brigades.input == 0 || take-h.brigades.scanned >= h.streams[index].chunk_size {
+    if ready || (call.op != "stream_get_line" && (h.brigades.input == 0 || take-h.brigades.scanned >= h.streams[index].chunk_size)) {
         if call.op == "fgets" {
             for i in h.brigades.scanned..take {
                 if h.streams[index].decoded[first+i] == 10 { take = i+1; ready = true; break }
@@ -219,7 +238,7 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
         h.brigades.scanned = take
     }
     if ready && !removing {
-        let bytes = h.streams[index].decoded[first..first+take].to_vec()
+        let bytes = h.streams[index].decoded[first..first+take-delimiter].to_vec()
         if h.brigades.buffer_start != 0 {
             h.streams[index].decoded = h.streams[index].decoded[h.brigades.buffer_start..].to_vec()
             h.streams[index].consumed -= h.brigades.buffer_start
@@ -259,7 +278,8 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
             return pc+1
         }
         h.brigades = empty_brigades()
-        let failed = (call.op == "fgets" && status == 0) || (take == 0 && (call.op == "fgets" || call.op == "fgetc" || (call.op == "fread" && status == 0)))
+        let failed = if call.op == "fgets" { status == 0 || take == 0 }
+            else { take == 0 && (call.op == "stream_get_line" || call.op == "fgetc" || (call.op == "fread" && status == 0)) }
         write_slot(mut h, call.dst, if failed { .Bool(false) } else { .Binary(move bytes) }, mut out)
         return pc+1
     }
