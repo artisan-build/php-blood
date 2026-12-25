@@ -1158,7 +1158,9 @@ Appending `convert.base64-decode` can [fail before the first filtered read](http
 
 Kin supports these read filters in `php://filter` URLs over data, memory, temporary streams and absolute supplied paths. The [PHP wrapper](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/php_fopen_wrapper.c#L339-L383) opens the inner stream before looking up filters. `php://filter/resource=data:,ab` returns `ab` but also warns twice because PHP looks for a filter named `resource=data:,ab`. `php://filter//resource=data:,ab` returns the same bytes quietly. URL filters have no separate resource handles. Kin limits the filter list to 4,096 bytes and refuses nested filter URLs.
 
-`fopen()` also accepts a single PHP-defined URL filter without `onCreate()` or a destructor. A `w+` URL creates separate read and write objects. On [temporary and data streams](https://github.com/php/php-src/blob/php-8.5.7/main/streams/memory.c#L381-L396), the read callback gets 8,191 bytes with `$closing=true`. At exactly 8,192 bytes it gets `$closing=false`, then a separate empty closing call. A memory stream sends that empty call even for short input.
+`fopen()` also accepts a single PHP-defined URL filter without a destructor. A `w+` URL creates separate read and write objects. When `onCreate()` returns `false`, PHP warns twice for that direction but still opens the stream. Throwing instead cancels the open. Kin refuses custom warning handlers on rejected URL filters.
+
+On [temporary and data streams](https://github.com/php/php-src/blob/php-8.5.7/main/streams/memory.c#L381-L396), the read callback gets 8,191 bytes with `$closing=true`. At exactly 8,192 bytes it gets `$closing=false`, then a separate empty closing call. A memory stream sends that empty call even for short input.
 
 The [`consumed` filter](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/filters.c#L1620-L1637) counts whole buckets. With two-byte chunks, reading `a` from `abcdef` and removing the read filter leaves `cdef`. Its closing seek also clears EOF. Kin refuses closing reads that combine it with `dechunk` or a conversion filter.
 

@@ -553,6 +553,16 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
             call.trace = call.inputs.clone()
             return read_filter_step(mut h, code, pc, move call, 2, mut out)
         }
+        if call.op == "fopen" && result is .Stream(id) && !out.unsupported {
+            let index = stream_index(mut h, id)
+            if !h.streams[index].opening.is_empty() {
+                let direction = h.streams[index].chain[0].mode
+                h.streams[index].chain = []
+                call.trace = move call.inputs
+                call.inputs = [.Stream(id), .Binary(h.streams[index].opening.clone()), .Int(direction)]
+                return create_user_filter(mut h, code, pc, move call, mut out)
+            }
+        }
         if attaching && result == Value.Undefined && !out.unsupported {
             call.trace = call.inputs.clone()
             if mode != Value.Undefined { call.trace[2] = move mode }

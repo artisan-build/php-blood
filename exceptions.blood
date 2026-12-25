@@ -669,7 +669,13 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut ou
             if !h.brigades.incoming.is_empty() { out.unsupported = true }
             h.brigades = empty_brigades()
         }
-        if frame.resume is .BuiltinArgument(call) && call.filter_attempt > 0 {
+        if frame.resume is .BuiltinArgument(call) && call.op == "fopen" && call.filter_attempt > 0 && call.inputs[0] is .Stream(id) {
+            // Unlike explicit attachment, a throwing URL factory cancels
+            // the open and releases any previously accepted direction.
+            let index = stream_index(mut h, id)
+            h.streams[index].opening = []
+            abandon_filters(mut h, index)
+        } else if frame.resume is .BuiltinArgument(call) && call.filter_attempt > 0 {
             // An exception leaves the filter attached. PHP allocates the
             // other direction too, but skips its callback while unwinding.
             let .Object(obj) = h.cells[h.vars[receiver_slot()]].value else { assert false; return 0 }
