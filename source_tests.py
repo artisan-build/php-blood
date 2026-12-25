@@ -3102,6 +3102,15 @@ for ($i = 0; $i < 2; ++$i) {
         $s=fopen('php://memory','w+'); fwrite($s,'abcd'); rewind($s);
         stream_set_chunk_size($s,2); stream_filter_append($s,'convert.base64-encode',1);
         var_dump(fgetc($s),stream_get_meta_data($s)['unread_bytes'],stream_get_contents($s));''')
+    compare_source('removing a Base64 filter repeats buffered bytes and flushes only its own group', br'''<?php
+        $s=fopen('php://memory','w+'); fwrite($s,'abcd'); rewind($s);
+        $f=stream_filter_append($s,'convert.base64-encode',1);
+        var_dump(fgetc($s),stream_filter_remove($f),stream_get_contents($s));
+        $s=fopen('php://memory','w+');
+        $f=stream_filter_append($s,'convert.base64-encode',2);
+        stream_filter_append($s,'convert.base64-encode',2);
+        var_dump(fwrite($s,'f'),ftell($s),stream_filter_remove($f),ftell($s));
+        rewind($s); var_dump(stream_get_contents($s));''')
     compare_source('dechunk preserves parser state across writes and rewinds', br'''<?php
         $s=fopen('php://memory','w+');
         stream_filter_append($s,'dechunk',STREAM_FILTER_WRITE);
