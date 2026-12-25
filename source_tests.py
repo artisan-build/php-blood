@@ -583,7 +583,7 @@ magic_methods/bug75420.8 magic_methods/magic_get_destroy_object magic_methods/ma
 magic_methods/bug26166 magic_methods/bug29368 magic_methods/bug29368_1 magic_methods/bug29368_3
 magic_methods/bug38234 magic_methods/bug43175 traits/flattening001 traits/gh14009_001 traits/gh14009_004
 exceptions/bug26698 exceptions/bug30161 exceptions/bug30707 exceptions/bug33802 exceptions/bug47771
-exceptions/bug70012 exceptions/exception_during_property_assign_op
+exceptions/bug70012 exceptions/exception_during_property_assign_op exceptions/exception_from_toString
 bug20240 lsb/lsb_010
 traits/gh_17728 traits/bug55086
 methods-on-non-objects-call-user-func call_user_functions/call_user_func_001
@@ -2158,6 +2158,18 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump($cached->valid(),$cached->key(),$cached->current(),$direct->current());
         try{iterator_to_array(new IteratorIterator(new LimitIterator($a,3)));}
         catch(OutOfBoundsException $e){echo $e->getTraceAsString();}''')
+    compare_source('iterator class casts preserve flags and trace the original arguments', b'''<?php
+        class Name { function __toString() { return 'RecursiveArrayIterator'; } }
+        class Fail { function __toString() { throw new Exception('stop'); } }
+        $name=new Name; $a=new ArrayObject([7],1.2,$name);
+        var_dump($a->getFlags(),$a->getIteratorClass(),$a[0],is_object($name));
+        try {new ArrayObject([],0,new Fail);} catch(Exception $e){echo $e;}
+        try {$a->setIteratorClass(new Fail);} catch(Exception $e){echo $e;}
+        var_dump($a->getIteratorClass());''')
+    compare_source('string offset validation and replacement surround the cast', b'''<?php
+        class Byte { function __toString() { global $s; echo 'cast'; $s='xyz'; return 'R'; } }
+        $s='abc';$x=new Byte;
+        var_dump($s[-4]=$x,$s);var_dump($s[1]=$x,$s);''')
     compare_source('method_exists follows the live iterator but class names stay fixed', b'''<?php
         $i=new AppendIterator; var_dump(method_exists($i,'offsetGet'));
         $i->append(new LimitIterator(new ArrayIterator([3])));

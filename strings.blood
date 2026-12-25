@@ -189,6 +189,12 @@ priv fn write_byte(mut h: Heap, move write: ByteWrite, value: Value, mut out: Ou
         return
     }
     if offset >= 1048576 { out.unsupported = true; return }
+    // Validate the offset before invoking user code. The VM resumes this
+    // same write after __toString, including the revision check above.
+    if value is .Object(id) && inherits(h.tables[id], "Stringable") {
+        out.byte_write = .Some(move write)
+        return
+    }
     let result = original.clone()
     let byte = if write.byte is .Some(b) { b } else {
         let .Binary(bytes) = convert(mut h, value, "string", mut out) else { assert false; return }

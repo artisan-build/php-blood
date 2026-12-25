@@ -16,6 +16,11 @@ def fixture_controls():
                              '--source-name', '/example/main.php'], source)
     if status != 2 or output:
         raise SystemExit('A changed directory prefix reached a supplied helper')
+    for name, expected in [('main.php', 0), ('other.php', 2)]:
+        source = f'<?php $path="/example/{name}";var_dump(require_once $path);'.encode()
+        status, output, _ = run(['./php_blood', '--php', '--source-name', '/example/main.php'], source)
+        if status != expected or output != (b'bool(true)\n' if expected == 0 else b''):
+            raise SystemExit(f'Incorrect dynamic require_once handling for {name}')
     path = ARCHIVE / 'Zend/tests/exit/bug79948.phpt'
     for name in [b'../bug79948.inc', b'/tmp/bug79948.inc', b'php://stdin', b'other.inc']:
         if parse_fixture(path.read_bytes().replace(b'{PWD}/bug79948.inc', name), path) is not None:

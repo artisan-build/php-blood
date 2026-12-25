@@ -37,6 +37,41 @@ priv fn iterator_view(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Out
     move result
 }
 
+priv fn iterator_class_argument(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, flags: i64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let slot = w[w.len()-1]
+    let arg = read_value(h, slot, mut out)
+    if arg is .Object(obj) {
+        let owner = h.tables[obj].lineage[0].clone()
+        let target = implementation(code, owner, "__toString")
+        if target < code.len() {
+            if !slot.starts_with("@") || h.cells[h.vars[variable(slot)]].reference { out.unsupported = true; return pc }
+            return hook_frame(mut h, code, pc, target, arg, owner, .IteratorCast(flags), [], mut out)
+        }
+    }
+    finish_iterator_class(mut h, code, pc, id, flags, mut out)
+    pc+1
+}
+
+// PHP converts flags once, but keeps the original argument in the trace.
+priv fn finish_iterator_class(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, flags: i64, mut out: Output) {
+    let w = code[pc].words
+    let label = if w.len() == 7 { "__construct" } else { "setIteratorClass" }
+    let arg = read_value(h, w[w.len()-1], mut out)
+    select_iterator(mut h, code, id, arg, label, mut out)
+    if out.fatal.is_empty() && w.len() == 7 {
+        h.tables[id].spl_flags = flags & 65535
+        let input = read_value(h, w[4], mut out)
+        let backing = array_backing(mut h, code, id, input, label, mut out)
+        if backing != Value.Undefined {
+            assign(mut h, h.tables[id].entries[0].cell, move backing)
+            h.tables[id].cursor = 0
+        }
+    }
+    if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "ArrayObject->$label", 4, mut out) }
+    else { write_slot(mut h, w[2], .Null, mut out) }
+}
+
 priv fn select_iterator(mut h: Heap, code: Vec<Instruction>, id: u64, arg: Value, method: str, mut out: Output) {
     let raw = binary_text(convert(mut h, arg, "string", mut out))
     if !out.fatal.is_empty() { return }
@@ -471,8 +506,8 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ne
         if arg is .Array(data) { restore_array(mut h, code, id, data, mut out) }
         else { out.fatal = "TypeError: $native::__unserialize(): Argument #1 ($$data) must be of type array, ${given_type(h, arg)} given" }
     } else if aggregate && method == "setiteratorclass" && w.len() == 5 {
-        let arg = read_value(h, w[4], mut out)
-        select_iterator(mut h, code, id, arg, "setIteratorClass", mut out)
+        next = iterator_class_argument(mut h, code, pc, id, 0, mut out)
+        return true
     } else if !weak && (method == "__construct" || (method == "exchangearray" && aggregate)) {
         if method == "exchangearray" && sorting_locked(h, id, mut out) { return true }
         let label = if method == "__construct" { "__construct" } else { "exchangeArray" }
@@ -491,8 +526,8 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ne
             flags = spl_integer(mut h, raw, "$native::$label", 2, "flags", mut out)
         }
         if out.fatal.is_empty() && count == 3 {
-            let iterator = read_value(h, w[6], mut out)
-            select_iterator(mut h, code, id, iterator, "__construct", mut out)
+            next = iterator_class_argument(mut h, code, pc, id, flags, mut out)
+            return true
         }
         if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "$native->$label", 4, mut out); return true }
         if count >= 2 { h.tables[id].spl_flags = flags & 65535 }

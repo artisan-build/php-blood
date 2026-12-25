@@ -1037,6 +1037,17 @@ priv fn include_unit(mut p: Parser, move directive: str) -> str fails { std.Malf
     let line = row(p)
     p.cursor += 1
     let wrapped = accept(mut p, "(")
+    if is_variable(p) && p.tokens[p.cursor+1].text != "." {
+        // Conversion can throw before PHP tries to resolve a filename.
+        // A completed path may only identify an already loaded unit.
+        let slot = name_of(mut p)?
+        if wrapped { expect(mut p, ")")? }
+        if peek(p) != ";" && peek(p) != ")" && peek(p) != "," && peek(p) != "]" { fail std.Malformed { at: line } }
+        let text = stringify(mut p, line, move slot)
+        let result = temporary(mut p)
+        emit(mut p, line, ["include_path_value", move text, move directive, result.clone()])
+        return move result
+    }
     if std.text.eq_ignore_ascii_case(peek(p), "__FILE__") {
         if p.filename != p.main_unit.name || !p.filename.starts_with("/") { fail std.Malformed { at: line } }
         p.cursor += 1
