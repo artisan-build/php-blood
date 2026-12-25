@@ -71,6 +71,7 @@ priv fn reflection_invoker(h: Heap, words: Vec<str>, vars: Vec<u64>) -> u64 {
     let c = vars[variable(words[3])]
     if h.cells[c].value is .Object(id) {
         let kind = h.tables[id].lineage[0]
+        if kind == "ReflectionParameter" && words.len() == 4 && std.text.eq_ignore_ascii_case(words[1], "getDefaultValue") { return c }
         if kind == "ReflectionAttribute" && std.text.eq_ignore_ascii_case(words[1], "newInstance") { return c }
         if kind == "ReflectionProperty" && (std.text.eq_ignore_ascii_case(words[1], "getValue") || std.text.eq_ignore_ascii_case(words[1], "setValue")) { return c }
         if (kind == "ReflectionMethod" || kind == "ReflectionFunction") && (std.text.eq_ignore_ascii_case(words[1], "invoke") || std.text.eq_ignore_ascii_case(words[1], "invokeArgs")) { return c }
@@ -83,6 +84,31 @@ priv fn attribute_invoker(h: Heap, receiver: u64) -> bool {
     receiver != 0 && h.cells[receiver].value is .Object(obj) && h.tables[obj].lineage[0] == "ReflectionAttribute"
 }
 
+// PHP keeps the method's constant-expression location active even while
+// executing PHP called by the constructor. Free functions have no such scope.
+priv fn reflected_default_line(h: Heap, code: Vec<Instruction>, id: u64) -> u64 {
+    let site = h.tables[id].reflected_scope
+    if site >= code.len() || parameter_owner(h, id, code[site].words).is_empty() { return 0 }
+    let index = parameter_offset(code[site].words, binary_text(detail(h, id, 0)))
+    for i in site+1..code[site].target {
+        let w = code[i].words
+        if w[0] == "supplied" && variable(w[1]) == index { return code[i].line }
+    }
+    code[site].line
+}
+
+priv fn active_default_line(h: Heap, code: Vec<Instruction>) -> u64 {
+    for i in 0..h.frames.len() {
+        let frame = h.frames[h.frames.len()-1-i]
+        if frame.caller >= code.len() { continue }
+        let w = code[frame.caller].words
+        if w[0] != "invoke" || !std.text.eq_ignore_ascii_case(w[1], "getDefaultValue") { continue }
+        let c = reflection_invoker(h, w, frame.vars)
+        if c != 0 && h.cells[c].value is .Object(obj) { return reflected_default_line(h, code, obj) }
+    }
+    0
+}
+
 priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let call = code[pc].clone()
     let w = code[pc].words
@@ -92,9 +118,10 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let method = kind == "ReflectionMethod" || kind == "ReflectionProperty"
     let invoke = kind == "ReflectionMethod" && binary_text(detail(h, id, 1)) == "Closure" && binary_text(detail(h, id, 0)) == "__invoke"
     let attribute = kind == "ReflectionAttribute"
+    let parameter = kind == "ReflectionParameter"
     let constructing = kind == "ReflectionClass" || kind == "ReflectionObject"
-    let packed = attribute || std.text.eq_ignore_ascii_case(w[1], "invokeArgs") || std.text.eq_ignore_ascii_case(w[1], "newInstanceArgs")
-    let label = if attribute { "newInstance" } else if constructing { if packed { "newInstanceArgs" } else { "newInstance" } } else if packed { "invokeArgs" } else { "invoke" }
+    let packed = attribute || parameter || std.text.eq_ignore_ascii_case(w[1], "invokeArgs") || std.text.eq_ignore_ascii_case(w[1], "newInstanceArgs")
+    let label = if parameter { "getDefaultValue" } else if attribute { "newInstance" } else if constructing { if packed { "newInstanceArgs" } else { "newInstance" } } else if packed { "invokeArgs" } else { "invoke" }
     let spread = w[w.len()-1].starts_with("...")
     if spread && (packed || kind == "ReflectionProperty" || (method && w.len() < 6)) { out.unsupported = true; return pc }
     let source = Value.Null
@@ -104,7 +131,67 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let end = if spread { w.len()-1 } else { w.len() }
     for i in 4..end { args.push(read_value(h, w[i], mut out)) }
     let input: u64 = 0
-    if attribute {
+    if parameter {
+        let site = h.tables[id].reflected_scope
+        let fallback = ""
+        let scope = ""
+        if site < code.len() && !h.tables[id].invoke_snapshot {
+            let header = parameter_header(h, code, site, h.cells[h.tables[id].reflected_object].value)
+            let index = parameter_offset(header, binary_text(detail(h, id, 0)))
+            if index >= required_parameters(header) && 5+index*3 < header.len() {
+                fallback = header[5+index*3].clone()
+                scope = parameter_owner(h, id, header)
+            }
+        }
+        if !fallback.starts_with("#object:") {
+            reflection_dispatch(mut h, code, w, receiver, false, mut out)
+            if w[3].starts_with("@") { bind(mut h, .Var(variable(w[3])), 0) }
+            return pc+1
+        }
+        let parts = fallback.split(":")
+        let name = lexical_class(code, scope, parts[1])
+        let owner = reflected_name(h, code, name)
+        if name.is_empty() || (owner.is_empty() && !h.loaders.is_empty()) { out.unsupported = true; return pc+1 }
+        if owner.is_empty() { out.fatal = "Error: Class \"$name\" not found" }
+        else if owner != "stdClass" && class_at(code, owner) == code.len() { out.unsupported = true; return pc+1 }
+        else {
+            let ctor = implementation(code, owner, "__construct")
+            b = binding(ctor)
+            b.called = owner.clone()
+            b.receiver = instantiate(mut h, code, owner, mut out)
+            root = create(mut h, b.receiver.clone())
+            let list = allocate(mut h)
+            input = create(mut h, .Array(list))
+            let active: Vec<str> = []
+            for i in 0..(parts.len()-2)/2 {
+                if out.unsupported || h.raised != 0 || !out.fatal.is_empty() { break }
+                let key = parts[2+2*i]
+                let arg = binary_text(literal("s${parts[3+2*i]}"))
+                let value = array_default(mut h, code, scope, arg, mut active, mut out)
+                // Argument evaluation still permits destruction. Once binding
+                // starts, an invalid name or a throwing constructor prevents it.
+                if !out.fatal.is_empty() && b.receiver is .Object(obj) { constructed(mut h, code, obj) }
+                let cell = create(mut h, move value)
+                if key.is_empty() { append_dense(mut h, list, cell) }
+                else { insert(mut h, list, .Binary(std.bytes.of_str(key)), cell) }
+            }
+            if ctor == code.len() && out.fatal.is_empty() && !out.unsupported && h.raised == 0 {
+                if b.receiver is .Object(obj) { constructed(mut h, code, obj) }
+                write_slot(mut h, w[2], b.receiver.clone(), mut out)
+                release(mut h, input)
+                release(mut h, root)
+                if w[3].starts_with("@") { bind(mut h, .Var(variable(w[3])), 0) }
+                return pc+1
+            }
+            if ctor < code.len() {
+                b.scope = code[ctor].words[1].split("::")[0].clone()
+                if code[ctor].words[2] != "public" && out.fatal.is_empty() {
+                    out.fatal = "Error: Call to ${code[ctor].words[2]} ${code[ctor].words[1]}() from scope ReflectionParameter"
+                }
+                call.words.push("")
+            }
+        }
+    } else if attribute {
         if !args.is_empty() { out.fatal = "ArgumentCountError: ReflectionAttribute::newInstance() expects exactly 0 arguments, ${args.len()} given" }
         else {
             let at = h.tables[id].reflected_scope
@@ -341,10 +428,14 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         if spread && h.cells[h.vars[variable(w[end][3..])]].value is .Array(src) {
             trace_spread(mut h, list, src, 0)
         }
-        // Attribute evaluation can fail on the declaration line, while the
-        // reflection frame still belongs to the call site.
+        let line = if parameter { reflected_default_line(h, code, id) } else { 0 }
+        if line != 0 { out.line = line }
         engine_error(mut h, code, mut out)
         prepend_internal_frame(mut h, code[pc].line, label, kind, receiver, list)
+        if line != 0 && line != code[pc].line {
+            let empty = allocate(mut h)
+            prepend_internal_frame(mut h, code[pc].line, "[constant expression]", "", 0, empty)
+        }
         release(mut h, root)
         return pc+1
     }

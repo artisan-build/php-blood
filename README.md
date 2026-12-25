@@ -542,7 +542,9 @@ At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__
 
 Kin checks 266 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
 
-In a trait method, `__CLASS__` and `self::class` both resolve to the consuming class. Only `__CLASS__` counts as a named constant for `ReflectionParameter::isDefaultValueConstant()`. Kin also prints nested constructor arguments without creating the objects. Printing the expression does not imply that `getDefaultValue()` can invoke an arbitrary constructor.
+In a trait method, `__CLASS__` and `self::class` both resolve to the consuming class. Only `__CLASS__` counts as a named constant for `ReflectionParameter::isDefaultValueConstant()`. Kin prints nested constructor arguments without creating the objects.
+
+`ReflectionParameter::getDefaultValue()` creates a fresh object on each call. For a method parameter, PHP can report a constructor exception at the `new` expression and put the actual throw line in a `[constant expression]` trace entry. A free function lacks that extra frame. Kin supports direct user constructors with positional and named defaults. Nested user constructor calls and autoloading missing classes in these expressions remain unsupported.
 
 `getDocComment()` returns the original bytes or `false`. PHP recognizes `/** text */` but ignores `/**text */`. In `/** first */ public $a, $b, /** third */ $c;` only `$a` and `$c` have documentation. Kin keeps doc comments separate from attributes, including comments on closures inside an attribute argument.
 

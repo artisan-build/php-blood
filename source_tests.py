@@ -2105,6 +2105,30 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
         foreach ((new ReflectionMethod(Child::class, 'show'))->getParameters() as $p) {
             echo $p; var_dump($p->getDefaultValueConstantName(), $p->getDefaultValue());
         }''')
+    compare_source('reflection constructs fresh defaults and keeps the method expression in traces', b'''<?php
+        class Box {
+            function __construct(public $a, public $b = 9) {
+                if (!$a) throw new Exception('bad');
+            }
+        }
+        class Factory {
+            const K = 4;
+            function make($ok = new Box(b: [3], a: self::K),
+                          $bad = new Box(0)) {}
+        }
+        [$ok,$bad] = (new ReflectionMethod('Factory', 'make'))->getParameters();
+        $first = $ok->getDefaultValue();
+        var_dump($first, $first === $ok->getDefaultValue());
+        try { $bad->getDefaultValue(); } catch (Exception $e) { echo $e; }''')
+    compare_source('reflected defaults distinguish argument evaluation from binding failures', b'''<?php
+        class Item {
+            function __construct($v) {}
+            function __destruct() { echo 'destroyed '; }
+        }
+        function example($a = new Item(MISSING), $b = new Item(wrong: 2)) {}
+        foreach ((new ReflectionFunction('example'))->getParameters() as $p) {
+            try { $p->getDefaultValue(); } catch (Error $e) { echo $e->getMessage(), ';'; }
+        }''')
     for case in ['001', 'getExtensionName', 'isDeprecated_basic',
                  'construct.001', 'getClosureThis', 'getClosureUsedVariables', 'getClosure_basic',
                  'getNamespaceName', 'isAnonymous', 'isClosure_basic', 'isGenerator_basic', 'isVariadic_basic']:

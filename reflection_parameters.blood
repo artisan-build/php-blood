@@ -456,6 +456,15 @@ priv fn parameter_text(mut h: Heap, code: Vec<Instruction>, owner: str, w: Vec<s
     text
 }
 
+priv fn parameter_owner(h: Heap, id: u64, w: Vec<str>) -> str {
+    let closure = h.tables[id].reflected_object
+    if closure != 0 && h.cells[closure].value is .Object(obj) {
+        if h.tables[obj].closure is .Some(b) { return b.scope.clone() }
+    }
+    if h.tables[id].invoke_snapshot { return "Closure" }
+    if w[0] != "lambda" && w[1].contains("::") { w[1].split("::")[0].clone() } else { "" }
+}
+
 priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
     let target = h.tables[id].reflected_scope
     let closure = h.tables[id].reflected_object
@@ -472,11 +481,7 @@ priv fn parameter_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
     let fallback = w[5+index*3]
     let hint = w[6+index*3]
     let optional = index >= required_parameters(w)
-    let owner = if w[0] != "lambda" && w[1].contains("::") { w[1].split("::")[0].clone() } else { "" }
-    if snapshot { owner = "Closure" }
-    if closure != 0 && h.cells[closure].value is .Object(obj) {
-        if h.tables[obj].closure is .Some(b) { owner = b.scope.clone() }
-    }
+    let owner = parameter_owner(h, id, w)
     match method {
         "__tostring" => .Binary(std.bytes.of_str(parameter_text(mut h, code, owner, w, index, mut out))),
         "getname" => .Binary(std.bytes.of_str(name)), "getposition" => .Int(index.to_i64()),

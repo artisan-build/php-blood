@@ -627,6 +627,17 @@ test "reflected constructors release failed instances and packed arguments" {
     }
 }
 
+test "reflected defaults release constructor argument lists and exceptions" {
+    let code = compile_php("<?php class A{function __construct(public int $$x){if(!$$x)throw new Exception;}}\nclass B{function f($$a=new A(x:0),$$b=new A(x:5)){}}\n[$$p,$$q]=(new ReflectionMethod('B','f'))->getParameters(); try{$$p->getDefaultValue();}catch(Exception $$e){} echo $$q->getDefaultValue()->x;")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "object reflectors release replaced receivers and cycles" {
     let code = compile_php("<?php $$r=new ReflectionObject(new stdClass); $$o=new stdClass; $$r->__construct($$o); $$o->r=$$r; $$o->x=5; $$p=$$r->getProperties(); echo $$p[1]->getValue($$o); unset($$o,$$r,$$p); gc_collect_cycles();")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
