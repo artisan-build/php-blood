@@ -316,18 +316,24 @@ priv fn stream_setting(op: str) -> bool {
 priv fn filter_attach(op: str) -> bool { op == "stream_filter_append" || op == "stream_filter_prepend" }
 
 priv struct FilterFactory { name: Vec<u8>, owner: Vec<u8> }
+priv struct FilterLookup { index: u64, attempts: u64, located: bool }
 
 // Lookup stops at NUL, unlike registration. An exact match wins over the
 // most specific dotted wildcard, regardless of registration order.
-priv fn filter_factory(h: Heap, name: Vec<u8>) -> u64 {
+priv fn filter_factory(h: Heap, name: Vec<u8>) -> FilterLookup {
     let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
-    let best = h.filters.len()
+    let first = for i in 0..end { if name[i] == '.' { break i } } else { end }
+    let best = FilterLookup { index: h.filters.len(), attempts: 0, located: false }
     for i in 0..h.filters.len() {
         let pattern = h.filters[i].name
         let n = pattern.len()
-        if n == end && pattern == name[..end] { return i }
+        if n == end && pattern == name[..end] { return FilterLookup { index: i, attempts: 1, located: true } }
         if n >= 2 && n-1 <= end && pattern[n-1] == '*' && pattern[n-2] == '.' && pattern[..n-1] == name[..n-1] {
-            if best == h.filters.len() || n > h.filters[best].name.len() { best = i }
+            if best.index == h.filters.len() || n > h.filters[best.index].name.len() { best.index = i }
+            // After failure every matching wildcard retries the same class.
+            // The broadest lookup, even a miss, determines the final warning.
+            best.attempts += 1
+            if n == first+2 { best.located = true }
         }
     }
     best
@@ -343,9 +349,9 @@ priv fn inherited_filter_read(mut h: Heap, code: Vec<Instruction>, op: str, url:
     if group.contains("/") || group.contains("|") || std.text.ascii_lower_str(group).starts_with("write=") { return .None }
     let token = if std.text.ascii_lower_str(group).starts_with("read=") { group[5..].clone() } else { group.clone() }
     let .Binary(name) = decode_url(std.bytes.of_str(token), false) else { return .None }
-    let index = filter_factory(h, name)
-    if index == h.filters.len() { return .None }
-    let owner = std.text.from_utf8_slice(h.filters[index].owner) ?? ""
+    let lookup = filter_factory(h, name)
+    if lookup.index == h.filters.len() { return .None }
+    let owner = std.text.from_utf8_slice(h.filters[lookup.index].owner) ?? ""
     if owner.is_empty() || class_at(code, owner) == code.len() || !derives(code, owner, "php_user_filter") { return .None }
     for method in ["filter", "onCreate", "onClose", "__destruct"] {
         if implementation(code, owner, method) < code.len() { return .None }
@@ -356,7 +362,7 @@ priv fn inherited_filter_read(mut h: Heap, code: Vec<Instruction>, op: str, url:
     if !path.starts_with("/") && !path.starts_with("data:") { return .None }
     let including = op.starts_with("include") || op.starts_with("require")
     if including && (path != h.filename || !path.starts_with("/")) { return .None }
-    let input = terminal_stream(mut h, "file_get_contents", [.Binary(std.bytes.of_str(path))], "", mut out)
+    let input = terminal_stream(mut h, code, "file_get_contents", [.Binary(std.bytes.of_str(path))], "", mut out)
     let .Binary(bytes) = input else { out.unsupported = true; return .None }
     // PHP initializes the filter's properties at attachment, even for a
     // previously included file. A pending exception blocks user handlers.
@@ -368,10 +374,7 @@ priv fn inherited_filter_read(mut h: Heap, code: Vec<Instruction>, op: str, url:
             let label = if !including { op.clone() } else if h.frames.is_empty() { "main" }
                 else { code[h.frames[h.frames.len()-1].target].words[1].clone() }
             let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
-            let text = std.text.from_utf8_slice(name[..end]) ?? ""
-            if text.is_empty() { out.unsupported = true; return .None }
-            diagnose(mut out, "Warning: $label(): Unable to create or locate filter \"$text\"")
-            diagnose(mut out, "Warning: $label(): Unable to create filter ($text)")
+            filter_failure(label, name[..end].to_vec(), lookup.located, mut out)
         }
         return .Some(.Null)
     }
@@ -387,27 +390,47 @@ priv fn inherited_filter_read(mut h: Heap, code: Vec<Instruction>, op: str, url:
     .Some(.Binary([]))
 }
 
-priv fn byte_filter(h: Heap, name: Vec<u8>, op: str, mut out: Output) -> str {
+priv fn byte_filter(h: Heap, code: Vec<Instruction>, name: Vec<u8>, op: str, mut out: Output) -> str {
     // Registration is binary-safe, but PHP looks up a C string here.
     let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
     let kind = std.text.from_utf8_slice(name[..end]) ?? ""
     if kind == "string.rot13" || kind == "string.toupper" || kind == "string.tolower" { return kind }
     // Never report a missing filter for a known factory we cannot run.
     if kind == "consumed" || kind == "dechunk" || kind.starts_with("convert.") { out.unsupported = true; return "" }
-    if filter_factory(h, name) < h.filters.len() { out.unsupported = true; return "" }
+    let lookup = filter_factory(h, name)
+    if lookup.index < h.filters.len() {
+        let factory = h.filters[lookup.index]
+        let owner = std.text.from_utf8_slice(factory.owner) ?? ""
+        let resolved = unalias(h, if owner.starts_with("\\") { owner[1..].clone() } else { owner.clone() })
+        if owner.is_empty() || owner.contains("\0") || !h.loaders.is_empty() || !class_kind(code, resolved).is_empty() || !registered_kind(resolved).is_empty() {
+            out.unsupported = true
+            return ""
+        }
+        for _ in 0..lookup.attempts {
+            let warning = std.bytes.Bytes.new()
+            warning.push_str("$op(): User-filter \"")
+            warning.push_bytes(name[..end])
+            warning.push_str("\" requires class \"$owner\", but that class is not defined")
+            report(mut out, Notice { level: 2, text: warning.into_vec(), line: out.line })
+        }
+    }
+    filter_failure(op, name[..end].to_vec(), lookup.located, mut out)
+    ""
+}
+
+priv fn filter_failure(op: str, name: Vec<u8>, located: bool, mut out: Output) {
     let message = std.bytes.Bytes.new()
-    message.push_str("$op(): Unable to locate filter \"")
-    message.push_bytes(name[..end])
+    message.push_str(if located { "$op(): Unable to create or locate filter \"" } else { "$op(): Unable to locate filter \"" })
+    message.push_bytes(name)
     message.push_byte('"')
     report(mut out, Notice { level: 2, text: message.into_vec(), line: out.line })
     if !filter_attach(op) {
         let failure = std.bytes.Bytes.new()
         failure.push_str("$op(): Unable to create filter (")
-        failure.push_bytes(name[..end])
+        failure.push_bytes(name)
         failure.push_byte(')')
         report(mut out, Notice { level: 2, text: failure.into_vec(), line: out.line })
     }
-    ""
 }
 
 priv fn stream_builtin(op: str) -> bool {
@@ -601,7 +624,7 @@ priv fn stream_read_ahead(mut stream: DataStream, map: ByteMap, start: u64, end:
     stream.buffered_end = if loaded > stream.bytes.len() { stream.bytes.len() } else { loaded }
 }
 
-priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
+priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
     if op == "stream_is_local" && !(args[0] is .Stream(_)) { return local_path(mut h, args[0], mut out) }
     let .Stream(id) = args[0] else { assert false; return .Null }
     if op == "stream_filter_remove" {
@@ -645,7 +668,7 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
         let sink = h.streams[index].sink
         if !(sink is .Memory) && !(sink is .Input) && !(sink is .Temporary) { out.unsupported = true; return .Null }
         let .Binary(name) = args[1] else { assert false; return .Null }
-        let kind = byte_filter(h, name, op, mut out)
+        let kind = byte_filter(h, code, name, op, mut out)
         if kind.is_empty() { return .Bool(false) }
         let mode = if args.len() > 2 && args[2] is .Int(n) { n & 3 } else { 0 }
         if mode == 0 { mode = if h.streams[index].writable { 3 } else { 1 } }
@@ -846,7 +869,7 @@ priv fn supplied_search(h: Heap, name: str, directory: str, fallback: bool, mut 
     ""
 }
 
-priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
+priv fn inline_data(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(input) = args[0] else { assert false; return .Null }
     if input.is_empty() && (op == "readfile" || file_digest(op)) { out.fatal = "ValueError: Path must not be empty"; return .Null }
     if input.is_empty() && file_highlight(op) {
@@ -876,12 +899,18 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
         if resource != "php://memory" && resource != "php://temp" && !resource.starts_with("data:") && !resource.starts_with("/") { out.unsupported = true; return .Null }
         let inner = args.clone()
         inner[0] = .Binary(std.bytes.of_str(resource))
-        return terminal_stream(mut h, op, inner, url[..split+10].clone(), mut out)
+        let first = out.notices.len()
+        let result = terminal_stream(mut h, code, op, inner, url[..split+10].clone(), mut out)
+        if first < out.notices.len() {
+            for arg in args { if arg is .Array(_) || arg is .Object(_) { out.unsupported = true; return .Null } }
+            notice_origin(mut out, first, op, args)
+        }
+        return result
     }
-    terminal_stream(mut h, op, args, "", mut out)
+    terminal_stream(mut h, code, op, args, "", mut out)
 }
 
-priv fn terminal_stream(mut h: Heap, op: str, args: Vec<Value>, filters: str, mut out: Output) -> Value {
+priv fn terminal_stream(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, filters: str, mut out: Output) -> Value {
     let .Binary(input) = args[0] else { assert false; return .Null }
     let comma = for i in 0..input.len() { if input[i] == ',' { break i } } else { input.len() }
     let prefix = std.text.from_utf8_slice(input[0..comma]) ?? ""
@@ -979,15 +1008,15 @@ priv fn terminal_stream(mut h: Heap, op: str, args: Vec<Value>, filters: str, mu
         out.fatal = "ValueError: file_get_contents(): Argument #5 ($$length) must be greater than or equal to 0"
         return .Null
     }
-    if memory { return stream_result(mut h, op, args, [], limit, if prefix == "php://temp" { 2 } else { 1 }, filters, mut out) }
+    if memory { return stream_result(mut h, code, op, args, [], limit, if prefix == "php://temp" { 2 } else { 1 }, filters, mut out) }
     if source {
         let bytes = h.source_files[index].bytes.clone()
         if resolved && op == "fopen" {
             let opened = args.clone()
             opened[0] = .Binary(std.bytes.of_str(key))
-            return stream_result(mut h, op, opened, move bytes, limit, 1, filters, mut out)
+            return stream_result(mut h, code, op, opened, move bytes, limit, 1, filters, mut out)
         }
-        return stream_result(mut h, op, args, move bytes, limit, 1, filters, mut out)
+        return stream_result(mut h, code, op, args, move bytes, limit, 1, filters, mut out)
     }
     let start: u64 = if prefix.starts_with("data://") { 7 } else { 5 }
     let error = ""
@@ -1017,7 +1046,7 @@ priv fn terminal_stream(mut h: Heap, op: str, args: Vec<Value>, filters: str, mu
         return .Bool(false)
     }
     // PHP opens an inner memory stream and its wrapper even for a one-shot read.
-    stream_result(mut h, op, args, move bytes, limit, 2, filters, mut out)
+    stream_result(mut h, code, op, args, move bytes, limit, 2, filters, mut out)
 }
 
 priv fn file_lines(mut h: Heap, bytes: Vec<u8>, flags: i64) -> Value {
@@ -1041,11 +1070,12 @@ priv fn file_lines(mut h: Heap, bytes: Vec<u8>, flags: i64) -> Value {
     .Array(result)
 }
 
-priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, move bytes: Vec<u8>, limit: i64, resources: i64, filters: str, mut out: Output) -> Value {
+priv fn stream_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, move bytes: Vec<u8>, limit: i64, resources: i64, filters: str, mut out: Output) -> Value {
     let id = h.next_resource
     h.next_resource += resources
     let chain: Vec<ByteFilter> = []
     let map = plain_bytes()
+    let first_notice = out.notices.len()
     if !filters.is_empty() {
         let access = if op == "fopen" { binary_text(args[1]) } else { "r" }
         let mask: i64 = if access.contains("+") { 3 } else if access.contains("r") { 1 } else if access.contains("w") || access.contains("a") { 2 } else { 0 }
@@ -1060,10 +1090,10 @@ priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, move bytes: Vec<u8
             for token in group[skip..].clone().split("|") {
                 if token.is_empty() || mode == 0 { continue }
                 let .Binary(name) = decode_url(std.bytes.of_str(token), false) else { out.unsupported = true; return .Null }
-                let kind = byte_filter(h, name, op, mut out)
+                let kind = byte_filter(h, code, name, op, mut out)
                 if out.unsupported { return .Null }
                 if kind.is_empty() {
-                    if mode == 3 { let _ = byte_filter(h, name, op, mut out) }
+                    if mode == 3 { let _ = byte_filter(h, code, name, op, mut out) }
                     continue
                 }
                 if (mode & 1) != 0 { compose_filter(mut map, kind, false) }
@@ -1076,15 +1106,21 @@ priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, move bytes: Vec<u8
         }
     }
     if op == "readfile" {
-        if (resources == 2 || !chain.is_empty()) && !out.buffers.is_empty() && !out.handling_output && bytes.len() > 8192 {
-            let end = bytes.len()
+        let end = bytes.len()
+        if (resources == 2 || !chain.is_empty()) && !out.buffers.is_empty() && !out.handling_output && end > 8192 {
             while end > 8192 {
                 let start = (end-1)/8192*8192
                 out.pending_writes.push(bytes[start..end].to_vec())
                 end = start
             }
-            out.data.push_bytes(bytes[..end])
-        } else { out.data.push_bytes(bytes) }
+        }
+        // Only a normal return from the last attachment warning starts the read.
+        if first_notice < out.notices.len() {
+            if out.handling_output { out.unsupported = true; return .Null }
+            let last = out.notices.len()-1
+            out.pending_writes.push(bytes[..end].to_vec())
+            out.notices[last].writes = std.mem.take(mut out.pending_writes)
+        } else { out.data.push_bytes(bytes[..end]) }
         return .Int(bytes.len().to_i64())
     }
     if op == "file" { return file_lines(mut h, bytes, if args.len() > 1 && args[1] is .Int(n) { n } else { 0 }) }

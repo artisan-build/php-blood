@@ -3063,6 +3063,16 @@ for ($i = 0; $i < 2; ++$i) {
         set_error_handler(function($n,$s){throw new Exception($s);});
         try {file_get_contents($url.'abc');} catch(Throwable $e){echo $e;}
         var_dump(get_resource_id(fopen('php://memory','r')));''')
+    compare_source('failed wildcard filters retry the most specific class before output', b'''<?php
+        stream_filter_register('example.read.*', 'Specific');
+        $s=fopen('php://memory','w+');
+        var_dump(stream_filter_append($s,'example.read.text'));
+        stream_filter_register('example.*', 'General');
+        $url='php://filter/example.read.text|string.toupper/resource=data:,abc';
+        set_error_handler(function($n,$s){echo $s;});
+        var_dump(readfile($url));
+        set_error_handler(function($n,$s){throw new Exception($s);});
+        try {readfile($url);} catch(Throwable $e){echo $e;}''')
     compare_source('dual filter removal leaves the read chain intact', br'''<?php
         $s=fopen('php://memory','w+');
         $f=stream_filter_append($s,'string.rot13',params:[]);
