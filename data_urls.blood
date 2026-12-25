@@ -717,12 +717,20 @@ priv fn attach_inherited(mut h: Heap, code: Vec<Instruction>, call: WindowCall, 
     let custom = implementation(code, owner, "filter") < code.len()
     if !h.streams[index].chain.is_empty() {
         let first = h.streams[index].chain[0]
-        if mode != 3 || first.receiver == 0 || first.id != 0 || h.streams[index].chain.len() != 1 { out.unsupported = true; return 0 }
-        mode = 2
+        if mode == 3 && first.receiver != 0 && first.id == 0 && h.streams[index].chain.len() == 1 {
+            mode = 2
+        } else {
+            if !custom || mode != 1 || h.streams[index].data_url { out.unsupported = true; return 0 }
+            for prior in h.streams[index].chain {
+                if prior.kind != "callback" || prior.mode == 2 { out.unsupported = true; return 0 }
+            }
+            if call.op == "stream_filter_append" && h.streams[index].consumed < h.streams[index].decoded.len() { out.unsupported = true; return 0 }
+        }
     }
     let start = h.streams[index].cursor
     let end = h.streams[index].buffered_end
     let buffered = mode != 2 && end > start
+    if buffered && !h.streams[index].chain.is_empty() { out.unsupported = true; return 0 }
     if buffered && (!custom || h.raised != 0 || h.brigades.input != 0 || h.brigades.pending is .Some(_)) { out.unsupported = true; return 0 }
     let process = buffered && call.op == "stream_filter_append"
     let handle = if mode == 3 || call.op == "fopen" || process { 0 } else { h.next_resource }
@@ -732,6 +740,12 @@ priv fn attach_inherited(mut h: Heap, code: Vec<Instruction>, call: WindowCall, 
     if h.streams[index].data_url && filter.mode == 2 { filter.mode = 0 }
     filter.receiver = create(mut h, .Object(obj))
     h.streams[index].chain.push(move filter)
+    if call.op == "stream_filter_prepend" && mode == 1 {
+        let last = h.streams[index].chain.len()-1
+        let head = h.streams[index].chain[last].clone()
+        for j in 0..last { h.streams[index].chain[last-j] = h.streams[index].chain[last-j-1].clone() }
+        h.streams[index].chain[0] = move head
+    }
     if buffered {
         let bytes = h.streams[index].bytes[start..end].to_vec()
         if process {
@@ -1280,6 +1294,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
                 if h.streams[i].chain[j].kind == "callback" {
                     if h.brigades.input != 0 || h.brigades.pending is .Some(_) { out.unsupported = true; return .Null }
                     h.brigades.stream = i
+                    h.brigades.slot = j
                     h.brigades.writing = h.streams[i].chain[j].mode == 2
                     return .Undefined
                 }
@@ -1337,12 +1352,12 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     if (h.brigades.input != 0 || h.brigades.pending is .Some(_)) && h.brigades.stream == index && op != "ftell" && op != "feof" { out.unsupported = true; return .Null }
     if filter_attach(op) {
         if h.streams[index].closed { out.unsupported = true; return .Null }
-        for filter in h.streams[index].chain { if filter.receiver != 0 { out.unsupported = true; return .Null } }
         let sink = h.streams[index].sink
         let output = sink is .Stdout || sink is .Stderr || sink is .Output
         let .Binary(name) = args[1] else { assert false; return .Null }
         let kind = byte_filter(h, code, name, op, mut out)
         if kind == "user" { return .Undefined }
+        for filter in h.streams[index].chain { if filter.receiver != 0 { out.unsupported = true; return .Null } }
         if kind.is_empty() { return .Bool(false) }
         if output && !kind.starts_with("string.") { out.unsupported = true; return .Null }
         if kind.starts_with("convert.") && args.len() > 3 && !(args[3] is .Array(_)) {

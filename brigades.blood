@@ -2,13 +2,13 @@ namespace php_blood
 
 priv struct Bucket { handle: i64, bytes: Vec<u8> }
 priv struct Brigades {
-    input: i64, stream: u64, incoming: Vec<Bucket>, outgoing: Vec<Bucket>, refill: Vec<u8>,
+    input: i64, stream: u64, slot: u64, incoming: Vec<Bucket>, outgoing: Vec<Bucket>, refill: Vec<u8>,
     csv: Option<CsvContinuation>, writing: bool, depth: u64, copy_block: Vec<u8>,
     limit: u64, scanned: u64, buffer_start: u64, transferred: u64, output_block: u64, pending: Option<WindowCall>
 }
 
 priv fn empty_brigades() -> Brigades {
-    Brigades { input: 0, stream: 0, incoming: [], outgoing: [], refill: [], csv: .None, writing: false, depth: 0, copy_block: [], limit: 0, scanned: 0, buffer_start: 0, transferred: 0, output_block: 0, pending: .None }
+    Brigades { input: 0, stream: 0, slot: 0, incoming: [], outgoing: [], refill: [], csv: .None, writing: false, depth: 0, copy_block: [], limit: 0, scanned: 0, buffer_start: 0, transferred: 0, output_block: 0, pending: .None }
 }
 
 priv fn callback_read(op: str) -> bool {
@@ -153,11 +153,11 @@ priv fn append_filter_tail(mut stream: DataStream, tail: Vec<u8>, mut out: Outpu
 
 priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, status: i64, mut out: Output) -> u64 {
     let index = h.brigades.stream
-    let slot = if h.brigades.writing { h.streams[index].chain.len()-1 } else { 0 }
-    let root = h.streams[index].chain[slot].receiver
-    let .Object(obj) = h.cells[root].value else { assert false; return pc }
     let removing = call.op == "stream_filter_remove"
     if h.brigades.input != 0 {
+        let slot = h.brigades.slot
+        let root = h.streams[index].chain[slot].receiver
+        let .Object(obj) = h.cells[root].value else { assert false; return pc }
         let _ = filter_stream(mut h, obj, .Null, mut out)
         if !h.brigades.incoming.is_empty() {
             if handles_notice(out, 2) { out.unsupported = true; return pc }
@@ -186,6 +186,17 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
             write_slot(mut h, call.dst, .Bool(false), mut out)
             return pc+1
         }
+        // Each reader sees the preceding reader's output as individual buckets.
+        // Only the removed filter gets a closing flush; EOF closes every reader.
+        if status == 2 && !h.brigades.writing {
+            for next in slot+1..h.streams[index].chain.len() {
+                if h.streams[index].chain[next].mode != 1 { continue }
+                h.brigades.slot = next
+                h.brigades.incoming = std.mem.take(mut h.brigades.outgoing)
+                let closing = !removing && h.streams[index].eof
+                return invoke_filter(mut h, code, pc, .BuiltinArgument(move call), closing, mut out)
+            }
+        }
         if removing {
             if status == 2 {
                 for bucket in h.brigades.outgoing { append_filter_tail(mut h.streams[index], bucket.bytes, mut out) }
@@ -199,6 +210,10 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
                 return pc+1
             }
             if status != 1 && status != 2 { out.unsupported = true; return pc }
+            let .Stream(id) = call.inputs[0] else { assert false; return pc }
+            let slot = for j in 0..h.streams[index].chain.len() { if h.streams[index].chain[j].id == id { break j } } else { assert false; return pc }
+            let root = h.streams[index].chain[slot].receiver
+            let .Object(obj) = h.cells[root].value else { assert false; return pc }
             h.streams[index].chain[slot].removed = true
             h.streams[index].chain[slot].mode = 0
             h.streams[index].chain[slot].receiver = 0
@@ -384,7 +399,12 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
         h.streams[index].cursor += count
     }
     let closing = count == 0 || (h.streams[index].wrapped && count < chunk)
-    if !removing { h.streams[index].eof = closing }
+    if !removing {
+        h.streams[index].eof = closing
+        h.brigades.slot = for j in 0..h.streams[index].chain.len() {
+            if h.streams[index].chain[j].mode == 1 { break j }
+        } else { out.unsupported = true; return pc }
+    }
     return invoke_filter(mut h, code, pc, .BuiltinArgument(move call), closing, mut out)
 }
 
@@ -435,7 +455,8 @@ priv fn cancel_buffered_filter(mut h: Heap, mut out: Output) {
 
 priv fn invoke_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move resume: Resume, closing: bool, mut out: Output) -> u64 {
     let index = h.brigades.stream
-    let slot = if h.brigades.writing { h.streams[index].chain.len()-1 } else { 0 }
+    if h.brigades.writing { h.brigades.slot = h.streams[index].chain.len()-1 }
+    let slot = h.brigades.slot
     let root = h.streams[index].chain[slot].receiver
     let .Object(obj) = h.cells[root].value else { assert false; return pc }
     let stream = h.streams[index].id

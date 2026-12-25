@@ -3770,6 +3770,26 @@ for ($i = 0; $i < 2; ++$i) {
         $s = fopen('php://memory', 'w+'); fwrite($s, 'abcde'); rewind($s);
         stream_set_chunk_size($s, 3); stream_filter_append($s, 'wait', STREAM_FILTER_READ);
         var_dump(stream_get_contents($s));''')
+    compare_source('removing a reader flushes its buckets through later readers without closing them', br'''<?php
+        class Wrap extends php_user_filter {
+            function filter($in, $out, &$used, $closing): int {
+                echo $this->params, (int)$closing, ';';
+                while ($b = stream_bucket_make_writeable($in)) {
+                    $b->data = $this->params . '(' . $b->data . ')';
+                    stream_bucket_append($out, $b);
+                }
+                if ($closing) stream_bucket_append($out, stream_bucket_new($this->stream, '!'));
+                return PSFS_PASS_ON;
+            }
+            function onClose(): void { echo 'close:', $this->params, ';'; }
+        }
+        stream_filter_register('wrap', Wrap::class);
+        $s = fopen('php://memory', 'w+'); fwrite($s, 'abc'); rewind($s);
+        $middle = stream_filter_append($s, 'wrap', STREAM_FILTER_READ, 'B');
+        $head = stream_filter_prepend($s, 'wrap', STREAM_FILTER_READ, 'A');
+        $tail = stream_filter_append($s, 'wrap', STREAM_FILTER_READ, 'C');
+        var_dump(stream_filter_remove($middle), is_resource($tail));
+        var_dump(stream_get_contents($s)); unset($s); echo 'done';''')
     compare_source('copy retries the original suffix after a partial filtered write', br'''<?php
         class Partial extends php_user_filter {
             function filter($in, $out, &$used, $closing): int {
