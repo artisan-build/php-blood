@@ -76,31 +76,38 @@ priv fn generator_trace(mut h: Heap, code: Vec<Instruction>, chain: Vec<u64>, op
     .Array(dst)
 }
 
-priv fn generator_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, label: str, args: Vec<Value>, mut out: Output) -> Value {
+priv fn execution_metadata(mut h: Heap, code: Vec<Instruction>, receiver: u64, label: str, args: Vec<Value>, mut out: Output) -> Value {
     if label.is_empty() { out.unsupported = true; return .Null }
+    let .Object(id) = h.cells[receiver].value else { assert false; return .Null }
+    let kind = h.tables[id].lineage[0].clone()
+    let fiber = kind == "ReflectionFiber"
     let argc = args.len()
     if label == "__construct" {
-        if argc != 1 { out.fatal = "ArgumentCountError: ReflectionGenerator::__construct() expects exactly 1 argument, $argc given"; return .Null }
-        if args[0] is .Object(obj) && h.tables[obj].generator != 0 {
+        if argc != 1 { out.fatal = "ArgumentCountError: $kind::__construct() expects exactly 1 argument, $argc given"; return .Null }
+        if args[0] is .Object(obj) && ((fiber && h.tables[obj].fiber != 0) || (!fiber && h.tables[obj].generator != 0)) {
             let old = h.tables[id].reflected_object
             let cell = create(mut h, .Object(obj))
             h.tables[id].reflected_object = cell
             release(mut h, old)
-        } else { out.fatal = "TypeError: ReflectionGenerator::__construct(): Argument #1 ($$generator) must be of type Generator, ${given_type(h, args[0])} given" }
+        } else {
+            let signature = internal_signature(kind, label)
+            out.fatal = "TypeError: $kind::__construct(): Argument #1 (${signature[4]}) must be of type ${signature[6]}, ${given_type(h, args[0])} given"
+        }
         return .Null
     }
     let options: i64 = 1
     if label == "getTrace" {
-        if argc > 1 { out.fatal = "ArgumentCountError: ReflectionGenerator::getTrace() expects at most 1 argument, $argc given"; return .Null }
+        if argc > 1 { out.fatal = "ArgumentCountError: $kind::getTrace() expects at most 1 argument, $argc given"; return .Null }
         if argc == 1 {
             let .Int(flags) = declared_value(mut h, args[0], "int", h.strict, mut out) else {
-                out.fatal = "TypeError: ReflectionGenerator::getTrace(): Argument #1 ($$options) must be of type int, ${given_type(h, args[0])} given"
+                out.fatal = "TypeError: $kind::getTrace(): Argument #1 ($$options) must be of type int, ${given_type(h, args[0])} given"
                 return .Null
             }
             options = flags
         }
-    } else if argc != 0 { out.fatal = "ArgumentCountError: ReflectionGenerator::$label() expects exactly 0 arguments, $argc given"; return .Null }
+    } else if argc != 0 { out.fatal = "ArgumentCountError: $kind::$label() expects exactly 0 arguments, $argc given"; return .Null }
     let root = h.tables[id].reflected_object
+    if fiber { return fiber_metadata(mut h, code, root, receiver, label, args, options, mut out) }
     let g = generator_index(h, root)
     if label == "isClosed" { return .Bool(h.generators[g].closed) }
     if label == "getFunction" { return generator_function(mut h, code, g) }

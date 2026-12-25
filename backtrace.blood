@@ -84,6 +84,10 @@ priv fn trace_unit(mut h: Heap, dst: u64, entry: Instruction, nested: bool) {
 
 priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i64) -> u64 {
     let dst = allocate(mut h)
+    collect_trace(mut h, code, options, limit, dst, false)
+}
+
+priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i64, dst: u64, fiber_only: bool) -> u64 {
     let depth = h.frames.len()
     for i in 0..depth {
         if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
@@ -154,6 +158,7 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             let args = trace_args_array(mut h, code, index, false)
             debug_item(mut h, row, "args", .Array(args))
         }
+        if fiber_only && h.frames[index].resume is .Fiber(_) { return dst }
         if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
         if h.frames[index].resume is .Warning(context) && !context.origin.builtin.is_empty() {
             let call = context.origin.clone()

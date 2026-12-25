@@ -407,7 +407,7 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-Kin checks 247 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
+Kin checks 250 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
 
 `getDocComment()` returns the original bytes or `false`. PHP recognizes `/** text */` but ignores `/**text */`. In `/** first */ public $a, $b, /** third */ $c;` only `$a` and `$c` have documentation. Kin keeps doc comments separate from attributes, including comments on closures inside an attribute argument.
 
@@ -542,6 +542,8 @@ Three [date extension tests](https://github.com/php/php-src/tree/php-8.5.7/ext/d
 PHP refuses to extend any enum, yet `ReflectionEnum::isFinal()` returns false for its built-in enums and true for user enums. Kin checks case identity through reflection and serialization for `RoundingMode`, `Random\IntervalBoundary`, `PropertyHookType`, `Uri\UriComparisonMode` and `Uri\WhatWg\UrlValidationErrorType`.
 
 `ReflectionMethod` exposes the nine `Generator` methods and their declared return types. The five iteration methods have `Iterator` prototypes. A reflected `send` appears between the generator function and `ReflectionMethod::invokeArgs` in `debug_backtrace()`. The generator sees the value even when the caller passes it by name.
+
+[`ReflectionFiber`](reflection_fiber.blood) can inspect the current fiber or a suspended one. The trace starts with `getTrace()` inside the running fiber and `Fiber::suspend()` outside it. Neither trace includes the caller of `start()`. After termination `getFiber()` still works, but `getCallable()` throws. Inspecting a running parent from its child remains unsupported.
 
 [`ReflectionGenerator`](reflection_generator.blood) follows `yield from` to the executing child for `getExecutingGenerator()` and the innermost trace frame. `getFunction()` and `getExecutingLine()` describe the original generator. After it closes, PHP still accepts a new reflector and reports the function, but asking for the line throws. All seven upstream generator reflection programs match the pinned CLI directly. Four disagree with their file or whitespace expectations on stdin, so only three count above.
 
