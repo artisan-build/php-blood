@@ -52,6 +52,17 @@ test "streams retain both filter objects across a throwing creation callback" {
     }
 }
 
+test "read filter callbacks release brigade data and bucket objects" {
+    let code = compile_php("<?php class F extends php_user_filter{function filter($$in,$$out,&$$n,$$end):int{while($$b=stream_bucket_make_writeable($$in)){$$b->data=strtoupper($$b->data);stream_bucket_append($$out,$$b);}return PSFS_PASS_ON;}} stream_filter_register('demo','F'); $$s=fopen('php://memory','w+'); fwrite($$s,'abc'); rewind($$s); stream_set_chunk_size($$s,2); stream_filter_append($$s,'demo',1); echo stream_get_contents($$s); fclose($$s);")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "ABC")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "wrapper includes release partial text and the reader after close" {
     let code = compile_php("<?php class Reader{public $$context; public $$n=0; function stream_open(){return true;} function stream_set_option(){return false;} function stream_stat(){return ['size'=>2];} function stream_read($$n){return $$this->n++ ? 'bc' : 'a';} function stream_eof(){return true;} function stream_close(){echo 'C';}} stream_wrapper_register('demo',Reader::class); include 'demo://test';")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {

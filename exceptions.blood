@@ -653,6 +653,13 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut ou
             release(mut h, root)
         }
         let second_filter = false
+        if frame.resume is .BuiltinArgument(call) && callback_read(call.op) {
+            let .Object(obj) = h.cells[h.vars[receiver_slot()]].value else { assert false; return 0 }
+            set_detail(mut h, obj, 2, .Null)
+            h.streams[h.brigades.stream].eof = true
+            if !h.brigades.incoming.is_empty() { out.unsupported = true }
+            h.brigades = empty_brigades()
+        }
         if frame.resume is .BuiltinArgument(call) && call.filter_attempt > 0 {
             // An exception leaves the filter attached. PHP allocates the
             // other direction too, but skips its callback while unwinding.

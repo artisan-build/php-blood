@@ -476,6 +476,7 @@ priv fn default_context(mut h: Heap) -> i64 {
 
 priv fn resource_kind(h: Heap, id: i64) -> str {
     if context_resource(h, id) { return "stream-context" }
+    if h.brigades.input != 0 && (id == h.brigades.input || id == h.brigades.input+1) { return "userfilter.bucket brigade" }
     if h.bucket_ids.contains(id) { return "userfilter.bucket" }
     if stream_closed(h, id) { return "Unknown" }
     for stream in h.streams {
@@ -696,13 +697,16 @@ priv fn attach_inherited(mut h: Heap, code: Vec<Instruction>, call: WindowCall, 
     let .Stream(stream) = call.inputs[0] else { assert false; return 0 }
     let index = stream_index(mut h, stream)
     let owner = h.tables[obj].lineage[0]
-    for method in ["filter", "onClose", "__destruct"] {
+    for method in ["onClose", "__destruct"] {
         if implementation(code, owner, method) < code.len() { out.unsupported = true; return 0 }
     }
-    if index == h.streams.len() || h.streams[index].closed || !(h.streams[index].sink is .Memory) ||
-        h.streams[index].buffered_end > h.streams[index].cursor { out.unsupported = true; return 0 }
+    if index == h.streams.len() || h.streams[index].closed || h.streams[index].buffered_end > h.streams[index].cursor { out.unsupported = true; return 0 }
     let mode = if call.inputs.len() > 2 && call.inputs[2] is .Int(n) { n & 3 } else { 0 }
     if mode == 0 { mode = if h.streams[index].writable { 3 } else { 1 } }
+    let supplied = h.streams[index].sink is .Input && !h.streams[index].writable && mode == 1
+    if !supplied && !(h.streams[index].sink is .Memory) { out.unsupported = true; return 0 }
+    let custom = implementation(code, owner, "filter") < code.len()
+    if custom && mode != 1 { out.unsupported = true; return 0 }
     if !h.streams[index].chain.is_empty() {
         let first = h.streams[index].chain[0]
         if mode != 3 || first.receiver == 0 || first.id != 0 || h.streams[index].chain.len() != 1 { out.unsupported = true; return 0 }
@@ -710,7 +714,7 @@ priv fn attach_inherited(mut h: Heap, code: Vec<Instruction>, call: WindowCall, 
     }
     let handle = if mode == 3 { 0 } else { h.next_resource }
     if handle != 0 { h.next_resource += 1 }
-    let filter = new_filter(handle, if mode == 3 { 1 } else { mode }, "user", call.op == "stream_filter_prepend")
+    let filter = new_filter(handle, if mode == 3 { 1 } else { mode }, if custom { "callback" } else { "user" }, call.op == "stream_filter_prepend")
     filter.receiver = create(mut h, .Object(obj))
     h.streams[index].chain.push(move filter)
     handle
@@ -1150,21 +1154,9 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     let .Stream(id) = args[0] else { assert false; return .Null }
     if op == "stream_bucket_new" {
         let .Binary(bytes) = args[1] else { assert false; return .Null }
-        let .Object(obj) = instantiate(mut h, code, "StreamBucket", mut out) else { return .Null }
-        let bucket = h.next_resource
-        h.next_resource += 1
-        h.bucket_ids.push(bucket)
-        set_detail(mut h, obj, 0, .Stream(bucket))
-        set_detail(mut h, obj, 1, args[1].clone())
-        // Both lengths are ordinary properties, not views of the data field.
-        set_detail(mut h, obj, 2, .Int(bytes.len().to_i64()))
-        set_detail(mut h, obj, 3, .Int(bytes.len().to_i64()))
-        return .Object(obj)
+        return bucket_value(mut h, code, bytes.clone(), mut out)
     }
-    if op.starts_with("stream_bucket_") {
-        out.fatal = "TypeError: $op(): supplied resource is not a valid userfilter.bucket brigade resource"
-        return .Null
-    }
+    if op.starts_with("stream_bucket_") { return brigade_operation(mut h, code, op, id, args, mut out) }
     if op == "stream_filter_remove" {
         if resource_kind(h, id) != "stream filter" {
             out.fatal = "TypeError: stream_filter_remove(): supplied resource is not a valid stream filter resource"
@@ -1173,6 +1165,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         for i in 0..h.streams.len() {
             for j in 0..h.streams[i].chain.len() {
                 if h.streams[i].chain[j].id != id { continue }
+                if h.streams[i].chain[j].kind == "callback" { out.unsupported = true; return .Null }
                 if h.streams[i].chain[j].receiver != 0 {
                     h.next_resource += 2
                     diagnose(mut out, "Warning: stream_filter_remove(): Unable to flush filter, not removing")
@@ -1232,6 +1225,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     if op == "stream_set_blocking" || op == "socket_set_blocking" { return .Bool(true) }
     let index = stream_index(mut h, id)
     if index == h.streams.len() { out.unsupported = true; return .Null }
+    if h.brigades.input != 0 && h.brigades.stream == index && op != "ftell" && op != "feof" { out.unsupported = true; return .Null }
     if filter_attach(op) {
         if h.streams[index].closed { out.unsupported = true; return .Null }
         for filter in h.streams[index].chain { if filter.receiver != 0 { out.unsupported = true; return .Null } }
@@ -1317,6 +1311,8 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     let unread = h.streams[index].consumed < h.streams[index].decoded.len()
     if unread && (op == "fseek" || op == "ftruncate") { out.unsupported = true; return .Null }
     let inherited = for filter in h.streams[index].chain { if filter.receiver != 0 && filter.mode == 1 { break true } } else { false }
+    let custom = inherited && h.streams[index].chain[0].kind == "callback"
+    if custom && op == "fgetcsv" { out.unsupported = true; return .Null }
     if op == "fgetcsv" { return csv_read(mut h, index, args, inherited, mut out) }
     if op == "fflush" || op == "rewind" || op == "fseek" {
         let _ = write_bytes(mut h, index, op, [], 0, mut out)
@@ -1420,6 +1416,12 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         h.streams[index].eof = false
     }
     if inherited && limit != 0 {
+        if custom {
+            if !callback_read(op) || h.brigades.input != 0 { out.unsupported = true; return .Null }
+            h.brigades.stream = index
+            h.brigades.limit = if limit < 0 { std.u64.MAX } else { limit.to_u64() }
+            return .Undefined
+        }
         let failed = inherited_read_failure(mut h, index, op, mut out)
         if op == "fpassthru" { return .Int(if failed { -1 } else { 0 }) }
         if copy && !failed { return .Int(0) }
