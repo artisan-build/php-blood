@@ -3197,6 +3197,14 @@ for ($i = 0; $i < 2; ++$i) {
         ob_start(function($b)use($f){return strlen($b).':'.ftell($f).':'.(int)feof($f).';';},1);
         $n=fpassthru($f);ob_end_flush();var_dump($n,fpassthru($f));
         ob_start();$n=readfile('data:,A%00%FF');var_dump($n);echo bin2hex(ob_get_clean());''')
+    compare_source('chunked transfers expose decoded positions across record and output boundaries', br'''<?php
+        $s=fopen('php://memory','w+'); $d=fopen('php://memory','w+');
+        fwrite($s,"2\naB\n2004\nCxy".str_repeat('z',8193)."\n0\n"); rewind($s);
+        stream_filter_append($s,'dechunk',STREAM_FILTER_READ);
+        var_dump(stream_get_line($s,10,'BC'),stream_copy_to_stream($s,$d,2));
+        rewind($d); var_dump(stream_get_contents($d));
+        ob_start(function($b)use($s){return strlen($b).':'.ftell($s).':'.(int)feof($s).';';},1);
+        $n=fpassthru($s); ob_end_flush(); var_dump($n);''')
     compare_source('quoted CSV fields read past the first line limit', br'''<?php
         $f=fopen('php://memory','w+');fwrite($f,"\"ab\ncd\",z\r\n\n");rewind($f);
         for($i=0;$i<3;$i++)var_dump(fgetcsv($f,2,escape:''),ftell($f),feof($f));

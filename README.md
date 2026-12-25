@@ -1067,7 +1067,7 @@ Kin supports those three byte filters in `php://filter` URLs over data, memory, 
 
 The [`dechunk` filter](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/tests/filters/chunked_001.phpt) accepts bare LF as well as CRLF. A bad delimiter passes through the offending byte and everything after it. A zero chunk discards the rest, even if the script rewinds the underlying stream. On writes, `fwrite()` counts the encoded bytes it consumed while `ftell()` advances by the decoded length.
 
-`file_get_contents()` seeks in encoded bytes but limits the decoded result. Kin also decodes partial reads through `fread`, `fgetc`, `fgets`, `fgetcsv` and `stream_get_contents`. It refuses seeks and writes with unread decoded data, and does not yet support copying or passing through a chunked read stream.
+`file_get_contents()` seeks in encoded bytes but limits the decoded result. Kin also decodes partial reads through `fread`, `fgetc`, `fgets`, `fgetcsv`, `stream_get_line` and `stream_get_contents`. `stream_copy_to_stream` and `fpassthru` count decoded bytes. Output callbacks see the position after each 8 KiB transfer. Kin refuses seeks and writes with unread decoded data.
 
 For literal local wrapper URLs, Kin handles failed opens, [callback exceptions](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/exception_stream_wrapper.phpt) and failed or empty reads. It refuses nonempty source and replacement paths. PHP opens a URL again on the second `include_once`, sets the buffer mode and closes it without another read. Even if setting the mode throws on the first attempt, the URL appears in `get_included_files()`. An empty read succeeds even when `stream_eof()` returns false. Omit that method and PHP warns “Assuming EOF” but fails the include.
 
