@@ -27,7 +27,7 @@ priv fn startup_value(mut h: Heap, name: str, out: Output) -> Value {
         "html_errors" | "output_buffering" | "max_execution_time" | "log_errors" | "opcache.enable_cli" => "0",
         "implicit_flush" => "1",
         "max_input_time" => "-1",
-        "display_errors" => if out.inline_errors { "1" } else { "stderr" },
+        "display_errors" => return .Binary(out.display.initial.clone()),
         "error_reporting" => return .Binary(out.reporting_setting.initial.clone()),
         "auto_prepend_file" => if h.prepend_file.is_empty() { return .Bool(false) } else { h.prepend_file.clone() },
         _ => return .Bool(false),
@@ -158,8 +158,16 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
         "pcre.backtrack_limit" => h.backtrack_setting,
         "pcre.recursion_limit" => h.recursion_setting,
         "fiber.stack_size" => h.fiber_stack_setting,
-        "internal_encoding" => h.internal_encoding,
+        "internal_encoding" => out.internal_encoding,
         "arg_separator.output" => h.output_separator,
+        "display_errors" => out.display,
+        "default_charset" => out.charset,
+        "html_errors" => out.html_errors,
+        "error_prepend_string" => out.error_prepend,
+        "error_append_string" => out.error_append,
+        "docref_root" => out.docref_root,
+        "docref_ext" => out.docref_ext,
+        "user_agent" => out.user_agent,
         "error_reporting" => out.reporting_setting,
         "zend.assertions" => h.assertion_setting,
         "zend.enable_gc" => h.gc_setting,
@@ -198,7 +206,7 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
     } else if name == "zend.enable_gc" {
         configure_gc(mut h, move bytes)
     } else if name == "internal_encoding" {
-        h.internal_encoding.current = move bytes
+        out.internal_encoding.current = move bytes
     } else if name == "include_path" {
         if bytes.is_empty() { return .Bool(false) }
         h.include_path.current = move bytes
@@ -214,6 +222,23 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
         h.fiber_stack_setting.current = move bytes
     } else if fatal {
         h.fatal_setting.current = move bytes
+    } else if name == "display_errors" {
+        out.display.current = move bytes
+    } else if name == "default_charset" {
+        for b in bytes { if b == 0 || b == 10 || b == 13 { return .Bool(false) } }
+        out.charset.current = move bytes
+    } else if name == "html_errors" {
+        out.html_errors.current = move bytes
+    } else if name == "error_prepend_string" {
+        out.error_prepend.current = move bytes
+    } else if name == "error_append_string" {
+        out.error_append.current = move bytes
+    } else if name == "docref_root" {
+        out.docref_root.current = move bytes
+    } else if name == "docref_ext" {
+        out.docref_ext.current = move bytes
+    } else if name == "user_agent" {
+        out.user_agent.current = move bytes
     } else if name == "ignore_repeated_errors" {
         out.ignore_repeated_errors.current = move bytes
     } else if name == "ignore_repeated_source" {

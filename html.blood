@@ -119,15 +119,60 @@ priv fn html_table(mut h: Heap, flags: u64, latin: bool, names: Vec<str>, points
     .Array(table)
 }
 
+priv fn single_byte_html(encoding: str) -> bool {
+    match encoding {
+        "iso-8859-1" | "iso8859-1" | "iso-8859-15" | "iso8859-15" | "iso-8859-5" | "iso8859-5" |
+        "cp1251" | "windows-1251" | "win-1251" | "cp1252" | "windows-1252" | "1252" |
+        "cp866" | "866" | "ibm866" | "koi8-r" | "koi8-ru" | "koi8r" | "macroman" => true,
+        _ => false,
+    }
+}
+
+priv fn html_default(out: Output) -> str {
+    if !out.internal_encoding.current.is_empty() { return std.text.from_utf8_slice(out.internal_encoding.current) ?? "" }
+    std.text.from_utf8_slice(out.charset.current) ?? ""
+}
+
+priv fn escape_diagnostic(out: Output, message: Vec<u8>, mut text: std.bytes.Bytes) {
+    let single = single_byte_html(std.text.ascii_lower_str(html_default(out)))
+    let i: u64 = 0
+    while i < message.len() && message[i] != 0 {
+        let b = message[i]
+        if !single && b >= 128 {
+            let start = i
+            if html_scalar(message, mut i) == 1114112 { text.push_str("�") }
+            else { for j in start..i { text.push_byte(message[j]) } }
+            continue
+        }
+        i += 1
+        let name = special_name(b.to_u64(), 2)
+        if name.is_empty() { text.push_byte(b) } else { text.push_str("&$name;") }
+    }
+}
+
 priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let flags: u64 = if args.len() > 1 && args[1] is .Int(f) { (f & 255).to_u64() } else { 11 }
-    let encoding = if args.len() > 2 { std.text.ascii_lower_str(binary_text(args[2])) } else { "" }
-    let latin = encoding == "iso-8859-1" || encoding == "iso8859-1"
+    let hint = if args.len() > 2 { binary_text(args[2]) } else { "" }
+    if hint.is_empty() { hint = html_default(out) }
+    let encoding = std.text.ascii_lower_str(hint)
     let decode = op == "htmlspecialchars_decode" || op == "html_entity_decode"
     let preserve = args.len() == 4 && args[3] == Value.Bool(false)
     let table = op == "get_html_translation_table"
     let all = (op == "htmlentities" || op == "html_entity_decode" || (table && !args.is_empty() && args[0] != Value.Int(0))) && (flags & 48) != 16
-    if !latin && !encoding.is_empty() && encoding != "utf-8" && encoding != "utf8" { out.unsupported = true; return .Null }
+    let latin = encoding == "iso-8859-1" || encoding == "iso8859-1" || (!all && single_byte_html(encoding))
+    if !latin && !encoding.is_empty() && encoding != "utf-8" && op != "htmlspecialchars_decode" {
+        let multibyte: Vec<str> = ["big5","950","gb2312","936","big5-hkscs","shift_jis","sjis","932","sjis-win","cp932","eucjp","euc-jp","eucjp-win"]
+        if single_byte_html(encoding) || multibyte.contains(encoding) { out.unsupported = true; return .Null }
+        if table || (args[0] is .Binary(input) && !input.is_empty() && (!decode || input.contains('&'))) {
+            let message = "Charset \"$hint\" is not supported, assuming UTF-8"
+            if ini_enabled(out.html_errors.current) {
+                let text = std.bytes.Bytes.new()
+                escape_diagnostic(out, std.bytes.of_str(message), mut text)
+                message = std.text.from_utf8_slice(text.into_vec()) ?? ""
+            }
+            diagnose(mut out, "Warning: $op(): $message")
+        }
+    }
     if (!decode && !table && (flags & 128) != 0) || ((all || preserve) && (flags & 48) == 48) { out.unsupported = true; return .Null }
     let names = if all || (preserve && (flags & 48) != 16) { html_names() } else { [] }
     let points = if !names.is_empty() { html_points() } else { [] }

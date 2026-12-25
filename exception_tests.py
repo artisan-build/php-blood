@@ -7,6 +7,22 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('HTML errors override stderr but hidden warnings still update the last error', b'''<?php
+        ini_set('error_prepend_string', '[');
+        ini_set('error_append_string', ']');
+        ini_set('display_errors', 'stderr');
+        echo $first;
+        ini_set('html_errors', true);
+        echo $second;
+        ini_set('display_errors', 0);
+        echo $hidden;
+        var_dump(error_get_last());
+        ini_restore('html_errors');
+        ini_restore('display_errors');
+        echo $last;''')
+    diagnostics('HTML fatal error escapes exception text and replaces malformed UTF-8', br'''<?php
+        ini_set('html_errors', true);
+        throw new Exception("<a> & \" \xff");''', 255)
     diagnostics('assertion fatal bailout bypasses the exception handler', b'''<?php
         @assert_options(3, 1);
         set_exception_handler(function($e) { echo 'handled'; });
