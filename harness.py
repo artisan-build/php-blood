@@ -54,7 +54,6 @@ def windows_guard_is_false():
 def fixture_defaults():
     # Compare these settings to the pinned CLI without forwarding fixture text.
     names = ['precision', 'serialize_precision', 'arg_separator.output', 'zend.assertions', 'assert.exception',
-             'highlight.string', 'highlight.comment', 'highlight.keyword', 'highlight.default', 'highlight.html',
              'zend.multibyte', 'date.timezone', 'allow_url_fopen', 'opcache.save_comments', 'opcache.enable_cli']
     query = 'foreach (array_slice($argv, 1) as $key) echo ini_get($key), "\\n";'
     status, values, errors = run([PHP, *FLAGS, '-r', query, '--', *names], b'')
@@ -238,6 +237,10 @@ def parse_fixture(data, path=None):
                 elif name == b'variables_order' and re.fullmatch(rb'(?i)[egpcs]{1,5}|"[egpcs]{1,5}"', value):
                     options[name] = value.strip(b'"').decode('ascii')
                 elif name == b'internal_encoding' and value.lower() == b'utf-8':
+                    options[name] = value.decode('ascii')
+                elif name in (b'highlight.string', b'highlight.comment', b'highlight.keyword', b'highlight.default', b'highlight.html'):
+                    if not re.fullmatch(rb'#[0-9a-fA-F]{6}', value):
+                        return None
                     options[name] = value.decode('ascii')
                 elif name == b'pcre.jit' and value == b'0':
                     options[name] = 0  # Kin always uses the interpreter.

@@ -59,13 +59,13 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,597 selected programs in three groups, including all 21 `traits/constant_*` programs.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,600 selected programs in three groups, including all 21 `traits/constant_*` programs.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 2,013 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 2,015 Zend programs against literal `--EXPECT--` bytes.
   They also check 449 standard extension tests (193 array, 171 string, thirteen HTTP, six path, six file, five stream, four object, 27 general functions, five math, three versioning, twelve serialization, three URL tests and one top-level INI test), 109 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* Another 336 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
+* Another 337 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 2,248 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 189 standard extension tests, 41 SPL tests and 18 core output tests. Another 15 SPL programs, 166 standard extension programs and six core output programs use the literal PHPT rules above. The runner accepts `opcache.optimization_level=0` and passes it to PHP with CLI caching disabled. Kin has no OPcache.
@@ -589,7 +589,7 @@ PHP refuses to extend any enum, yet `ReflectionEnum::isFinal()` returns false fo
 
 `array_rand`, `shuffle` and `str_shuffle` draw from that same sequence. Asking for every key of a multi-element array consumes no draws: PHP picks the smaller of the requested and excluded sets and returns the chosen keys in their original order. `shuffle` renumbers keys, while `str_shuffle` moves individual bytes, even inside a UTF-8 character.
 
-[`highlight_string`](highlight.blood) keeps whitespace in the previous token’s color. A heredoc label and its body use different colors, and a tab becomes four spaces regardless of column. Kin supports the CLI default palette, UTF-8 input, simple interpolation and up to 1 MiB of rendered HTML. Complex nested expressions, custom colors and token-by-token output callbacks remain outside this subset.
+[`highlight_string`](highlight.blood) keeps whitespace in the previous token’s color. A heredoc label and its body use different colors, and a tab becomes four spaces regardless of column. Kin supports the five `highlight.*` settings, UTF-8 input, simple interpolation and up to 1 MiB of rendered HTML. The PHPT runner accepts six-digit hex colors. `ini_restore()` silently leaves a changed color in place. Kin merges equal colors by value. PHP compares string identity, so separately computed copies can produce extra spans. Complex nested expressions and token-by-token output callbacks remain outside this subset.
 
 `[7]` and `[rand(7, 7)]` can give different answers to `isset($a[0.5])`. If a handler clears `$a` during the conversion warning, the literal survives in the compiled program. The runtime array needs another owner to survive the probe. Kin models this distinction for float offsets in `isset`, `empty`, `??` and direct `array_key_exists` calls.
 
