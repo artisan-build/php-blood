@@ -54,7 +54,7 @@ def windows_guard_is_false():
 def fixture_defaults():
     # Compare these settings to the pinned CLI without forwarding fixture text.
     names = ['precision', 'serialize_precision', 'arg_separator.output', 'zend.assertions', 'assert.exception',
-             'zend.multibyte', 'date.timezone', 'allow_url_fopen', 'opcache.save_comments', 'opcache.enable_cli']
+             'date.timezone', 'allow_url_fopen', 'opcache.save_comments', 'opcache.enable_cli']
     query = 'foreach (array_slice($argv, 1) as $key) echo ini_get($key), "\\n";'
     status, values, errors = run([PHP, *FLAGS, '-r', query, '--', *names], b'')
     if status or errors or len(values.splitlines()) != len(names):
@@ -273,7 +273,7 @@ def parse_fixture(data, path=None):
                     if value.lower() not in (b'0', b'1', b'on', b'off'):
                         return None
                     options[name] = int(value.lower() in (b'1', b'on'))
-                elif name in (b'fatal_error_backtraces', b'ignore_repeated_errors', b'ignore_repeated_source', b'short_open_tag', b'zend.enable_gc'):
+                elif name in (b'fatal_error_backtraces', b'ignore_repeated_errors', b'ignore_repeated_source', b'short_open_tag', b'zend.enable_gc', b'zend.multibyte'):
                     # Off and 0 both disable the option but ini_get distinguishes them.
                     if value.lower() not in (b'0', b'1', b'on', b'off'):
                         return None

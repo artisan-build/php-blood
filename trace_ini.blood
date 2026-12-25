@@ -2,6 +2,11 @@ namespace php_blood
 
 priv struct StartupSetting { name: str, value: str }
 
+priv fn multibyte_setting(h: Heap) -> str {
+    for setting in h.startup { if setting.name == "zend.multibyte" { return setting.value.clone() } }
+    "0"
+}
+
 // The CLI injects five settings even with -n. The other defaults here
 // mirror the diagnostic and caching flags of the pinned comparison CLI.
 priv fn startup_value(mut h: Heap, name: str, out: Output) -> Value {
@@ -104,7 +109,8 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
         if name == "arg_separator.input" { return .Binary(h.input_separators.clone()) }
         if name == "max_input_vars" { return .Binary(std.bytes.of_str("1000")) }
         if name == "max_input_nesting_level" { return .Binary(std.bytes.of_str("64")) }
-        return if name == "short_open_tag" { .Binary(h.short_tag_setting.current.clone()) } else { .Binary(std.bytes.of_str("0")) }
+        if name == "zend.multibyte" { return .Binary(std.bytes.of_str(multibyte_setting(h))) }
+        return .Binary(h.short_tag_setting.current.clone())
     }
     let limit = name == "zend.exception_string_param_max_len"
     let assertions = name == "zend.assertions"

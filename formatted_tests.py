@@ -208,7 +208,8 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
                            (b'ignore_repeated_errors', '--ignore-repeated-errors'),
                            (b'ignore_repeated_source', '--ignore-repeated-source'),
                            (b'short_open_tag', '--short-open-tag'),
-                           (b'zend.enable_gc', '--enable-gc')]:
+                           (b'zend.enable_gc', '--enable-gc'),
+                           (b'zend.multibyte', '--multibyte')]:
             if name in options:
                 args.extend([flag, str(options[name])])
         if b'arg_separator.input' in options:
