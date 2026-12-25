@@ -107,14 +107,20 @@ priv fn engine_range(mut mt: Twister, low: i64, high: i64) -> i64 {
     }
 }
 
-priv fn random_keys(mut h: Heap, id: u64, count: i64, mut out: Output) -> Value needs { Entropy } {
+priv fn pick_index(mut h: Heap, engine: Option<u64>, last: i64, mut out: Output) -> i64 needs { Entropy } {
+    if engine is .Some(id) { return draw_range(mut h, id, 0, last, mut out) }
+    engine_range(mut h.mt, 0, last)
+}
+
+priv fn random_keys(mut h: Heap, id: u64, count: i64, engine: Option<u64>, mut out: Output) -> Value needs { Entropy } {
     let size = live_count(h.tables[id])
-    if size == 0 { out.fatal = "ValueError: array_rand(): Argument #1 ($$array) must not be empty"; return .Null }
+    let label = if engine is .None { "array_rand" } else { "Random\\Randomizer::pickArrayKeys" }
+    if size == 0 { out.fatal = "ValueError: $label(): Argument #1 ($$array) must not be empty"; return .Null }
     if count < 1 || count > size {
-        out.fatal = "ValueError: array_rand(): Argument #2 ($$num) must be between 1 and the number of elements in argument #1 ($$array)"
+        out.fatal = "ValueError: $label(): Argument #2 ($$num) must be between 1 and the number of elements in argument #1 ($$array)"
         return .Null
     }
-    if h.mt.words.is_empty() { seed_twister(mut h.mt, 0, true, false, mut out) }
+    if engine is .None && h.mt.words.is_empty() { seed_twister(mut h.mt, 0, true, false, mut out) }
     if out.unsupported { return .Null }
     if count == 1 {
         // PHP retries holes in physical buckets unless fewer than half are live.
@@ -123,13 +129,17 @@ priv fn random_keys(mut h: Heap, id: u64, count: i64, mut out: Output) -> Value 
         let used = last.to_i64()+1
         if packed && h.tables[id].entries[last].key is .Int(k) { used = k+1 }
         if size*2 >= used {
-            loop {
-                let pick = engine_range(mut h.mt, 0, used-1)
+            for _ in 0..1024 {
+                let pick = pick_index(mut h, engine, used-1, mut out)
+                if out.unsupported || !out.fatal.is_empty() { return .Null }
                 let i = if packed { position(h.tables[id], .Int(pick)) } else { pick.to_u64() }
                 if i <= last && h.tables[id].entries[i].cell != 0 { return h.tables[id].entries[i].key.clone() }
             }
+            out.unsupported = true
+            return .Null
         }
-        let n = engine_range(mut h.mt, 0, size-1)
+        let n = pick_index(mut h, engine, size-1, mut out)
+        if out.unsupported || !out.fatal.is_empty() { return .Null }
         for e in h.tables[id].entries {
             if e.cell == 0 { continue }
             if n == 0 { return e.key.clone() }
@@ -141,9 +151,12 @@ priv fn random_keys(mut h: Heap, id: u64, count: i64, mut out: Output) -> Value 
     let remaining = if inverse { size-count } else { count }
     let marked: Vec<bool> = []
     for i in 0..size.to_u64() { marked.push(false) }
+    let failures: u64 = 0
     while remaining > 0 {
-        let i = engine_range(mut h.mt, 0, size-1).to_u64()
-        if !marked[i] { marked[i] = true; remaining -= 1 }
+        let i = pick_index(mut h, engine, size-1, mut out).to_u64()
+        if out.unsupported || !out.fatal.is_empty() { return .Null }
+        if !marked[i] { marked[i] = true; remaining -= 1; failures = 0 }
+        else if rejected_draw(mut failures, mut out) { return .Null }
     }
     let result = allocate(mut h)
     let ordinal: u64 = 0
@@ -159,9 +172,7 @@ priv fn random_keys(mut h: Heap, id: u64, count: i64, mut out: Output) -> Value 
     .Array(result)
 }
 
-priv fn shuffle_array(mut h: Heap, cell: u64, mut out: Output) needs { Entropy } {
-    let id = writable(mut h, cell)
-    let cursors = reference_cursors(h, cell)
+priv fn shuffle_array(mut h: Heap, id: u64, cursors: Vec<u64>, engine: Option<u64>, mut out: Output) needs { Entropy } {
     let positions: Vec<u64> = []
     let order: Vec<u64> = []
     for i in 0..h.tables[id].entries.len() {
@@ -175,11 +186,12 @@ priv fn shuffle_array(mut h: Heap, cell: u64, mut out: Output) needs { Entropy }
     }
     let left = order.len()
     if left == 0 { return }
-    if h.mt.words.is_empty() { seed_twister(mut h.mt, 0, true, false, mut out) }
+    if engine is .None && h.mt.words.is_empty() { seed_twister(mut h.mt, 0, true, false, mut out) }
     if out.unsupported { return }
     while left > 1 {
         left -= 1
-        let pick = engine_range(mut h.mt, 0, left.to_i64()).to_u64()
+        let pick = pick_index(mut h, engine, left.to_i64(), mut out).to_u64()
+        if out.unsupported || !out.fatal.is_empty() { return }
         if pick == left { continue }
         let old = order[left]
         order[left] = order[pick]

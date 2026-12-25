@@ -29,6 +29,13 @@ priv fn restore_randomizer(mut h: Heap, id: u64, data: u64, mut out: Output) {
     out.fatal = ""
 }
 
+priv fn rejected_draw(mut failures: u64, mut out: Output) -> bool {
+    failures += 1
+    if failures <= 50 { return false }
+    out.fatal = "Random\\BrokenRandomEngineError: Failed to generate an acceptable random number in 50 attempts"
+    true
+}
+
 // A narrow interval consumes a whole word, even when only its low bits
 // participate. A wide interval combines two Mt19937 draws, low word first.
 priv fn draw_range(mut h: Heap, engine: u64, low: i64, high: i64, mut out: Output) -> i64 needs { Entropy } {
@@ -36,6 +43,7 @@ priv fn draw_range(mut h: Heap, engine: u64, low: i64, high: i64, mut out: Outpu
     let base = unsigned_bits(low) ^ sign
     let span = (unsigned_bits(high) ^ sign)-base
     let mask: u64 = if span > 0xffffffff { std.u64.MAX } else { 0xffffffff }
+    let failures: u64 = 0
     loop {
         let bits = engine_word(mut h, engine, mut out) & mask
         if span > 0xffffffff && h.tables[engine].lineage[0] == "Random\\Engine\\Mt19937" {
@@ -44,7 +52,10 @@ priv fn draw_range(mut h: Heap, engine: u64, low: i64, high: i64, mut out: Outpu
         if out.unsupported { return 0 }
         if span != mask {
             let size = span+1
-            if bits > mask-((mask%size+1)%size) { continue }
+            if bits > mask-((mask%size+1)%size) {
+                if rejected_draw(mut failures, mut out) { return 0 }
+                continue
+            }
             bits %= size
         }
         let rank = base+bits
@@ -88,6 +99,85 @@ priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
         let bits = engine_word(mut h, engine, mut out)
         if mt { bits = bits | (engine_word(mut h, engine, mut out) << 32) }
         return .Double(((bits >> 11).to_f64()/9007199254740992.0).to_bits())
+    }
+    if method == "shuffleArray" || method == "pickArrayKeys" {
+        let .Array(src) = args[0] else {
+            out.fatal = "TypeError: $label(): Argument #1 ($$array) must be of type array, ${given_type(h, args[0])} given"
+            return .Null
+        }
+        if method == "shuffleArray" {
+            let copy = duplicate(mut h, src)
+            shuffle_array(mut h, copy, [], .Some(engine), mut out)
+            if out.unsupported || !out.fatal.is_empty() {
+                let root = create(mut h, .Array(copy))
+                release(mut h, root)
+                return .Null
+            }
+            return .Array(copy)
+        }
+        let n = spl_integer(mut h, args[1], label, 2, "num", mut out)
+        if !out.fatal.is_empty() { return .Null }
+        let keys = random_keys(mut h, src, n, .Some(engine), mut out)
+        if n == 1 && !out.unsupported && out.fatal.is_empty() { return .Array(trace_inputs(mut h, [move keys])) }
+        return move keys
+    }
+    if method == "shuffleBytes" || method == "getBytesFromString" {
+        let name = if method == "shuffleBytes" { "bytes" } else { "string" }
+        let value = if args[0] == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: $label(): Passing null to parameter #1 ($$$name) of type string is deprecated")
+            Value.Binary([])
+        } else { declared_value(mut h, args[0], "string", h.strict, mut out) }
+        let .Binary(text) = value else {
+            out.fatal = "TypeError: $label(): Argument #1 ($$$name) must be of type string, ${given_type(h, args[0])} given"
+            return .Null
+        }
+        if method == "shuffleBytes" {
+            let result = text.clone()
+            let left = result.len()
+            while left > 1 {
+                left -= 1
+                let pick = draw_range(mut h, engine, 0, left.to_i64(), mut out).to_u64()
+                if out.unsupported || !out.fatal.is_empty() { return .Null }
+                let old = result[left]
+                result[left] = result[pick]
+                result[pick] = old
+            }
+            return .Binary(move result)
+        }
+        let n = spl_integer(mut h, args[1], label, 2, "length", mut out)
+        if !out.fatal.is_empty() { return .Null }
+        if text.is_empty() { out.fatal = "ValueError: $label(): Argument #1 ($$string) must not be empty"; return .Null }
+        if n <= 0 { out.fatal = "ValueError: $label(): Argument #2 ($$length) must be greater than 0"; return .Null }
+        if n > 1048576 { out.unsupported = true; return .Null }
+        let result: Vec<u8> = []
+        result.reserve(n.to_u64())
+        // Up to 256 choices, PHP tests each masked byte of a draw before
+        // asking the engine for another word. Larger strings use one range per byte.
+        let mask: u64 = 0
+        while mask+1 < text.len() && mask < 255 { mask = mask*2+1 }
+        let width: u64 = if mt { 4 } else { 8 }
+        let attempts: u64 = 0
+        while result.len() < n.to_u64() {
+            if text.len() > 256 {
+                let pick = draw_range(mut h, engine, 0, text.len().to_i64()-1, mut out)
+                if out.unsupported || !out.fatal.is_empty() { return .Null }
+                result.push(text[pick.to_u64()])
+                continue
+            }
+            let bits = engine_word(mut h, engine, mut out)
+            if out.unsupported { return .Null }
+            for i in 0..width {
+                let pick = (bits >> (8*i)) & mask
+                if pick >= text.len() {
+                    if rejected_draw(mut attempts, mut out) { return .Null }
+                    continue
+                }
+                attempts = 0
+                result.push(text[pick])
+                if result.len() == n.to_u64() { break }
+            }
+        }
+        return .Binary(move result)
     }
     if method == "getInt" {
         let low = spl_integer(mut h, args[0], label, 1, "min", mut out)
