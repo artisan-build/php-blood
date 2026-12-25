@@ -60,9 +60,15 @@ priv fn property_info(code: Vec<Instruction>, at: u64, slot: u64) -> PropertyInf
 }
 
 priv fn property_members(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<PropertyInfo> {
-    if class_reflector_type(owner) {
-        let field = Field { name: "name", owner: "ReflectionClass", access: "public", hint: "string", setter: "", locked: false, hooks: no_hooks() }
-        return [PropertyInfo { field: move field, flags: 1, initial: "", at: code.len() }]
+    let base = reflector_base(owner)
+    if !base.is_empty() {
+        let members: Vec<PropertyInfo> = []
+        for name in ["name", "class"] {
+            if name == "class" && !reflector_has_class(base) { continue }
+            let field = Field { name: name.clone(), owner: base.clone(), access: "public", hint: "string", setter: "", locked: false, hooks: no_hooks() }
+            members.push(PropertyInfo { field: move field, flags: 1, initial: "", at: code.len() })
+        }
+        return members
     }
     if owner == "Random\\Randomizer" {
         return [PropertyInfo { field: randomizer_field(), flags: 1 | 128 | 2048, initial: "", at: code.len() }]
@@ -143,7 +149,7 @@ priv fn property_declaration(h: Heap, code: Vec<Instruction>, owner: str, key: s
 }
 
 priv fn property_reflectors(mut h: Heap, code: Vec<Instruction>, owner: str, selector: Value, inspected: Value, mut out: Output) -> Value {
-    if class_at(code, owner) == code.len() && owner != "stdClass" && owner != "SensitiveParameterValue" && !class_reflector_type(owner) &&
+    if class_at(code, owner) == code.len() && owner != "stdClass" && owner != "SensitiveParameterValue" && reflector_base(owner).is_empty() &&
         native_enum(owner).is_empty() && !random_class(owner) && !engine_interface(owner) && exception_type(owner).is_empty() { out.unsupported = true; return .Null }
     if selector is .Int(mask) {
         let result = allocate(mut h)

@@ -535,7 +535,7 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-Kin checks 250 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
+Kin checks 251 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
 
 `getDocComment()` returns the original bytes or `false`. PHP recognizes `/** text */` but ignores `/**text */`. In `/** first */ public $a, $b, /** third */ $c;` only `$a` and `$c` have documentation. Kin keeps doc comments separate from attributes, including comments on closures inside an attribute argument.
 
@@ -682,6 +682,8 @@ The [relative date parser](relative_dates.blood) supports signed units, `ago`, n
 `ReflectionEnum` lists cases in declaration order and excludes constants that alias them. A case reflector can return its singleton or backing value without validating the entire enum. Two cases can both return `1` through reflection before a direct case read rejects the duplicate. Printing the reflector lists cases separately from constants and includes the readonly `name` property. Only backed enums also expose `value`.
 
 PHP refuses to extend any enum, yet `ReflectionEnum::isFinal()` returns false for its built-in enums and true for user enums. Kin checks case identity through reflection and serialization for `RoundingMode`, `Random\IntervalBoundary`, `PropertyHookType`, `Uri\UriComparisonMode` and `Uri\WhatWg\UrlValidationErrorType`.
+
+`ReflectionEnumBackedCase::getValue()` returns the enum object, even when the case has a scalar backing value. Inspect the method itself and PHP names `ReflectionEnumUnitCase` as its declaring class and `ReflectionClassConstant` as its prototype. The override declares `UnitEnum` where the prototype has a tentative `mixed` return type. Use `getBackingValue()` for the scalar.
 
 `ReflectionMethod` exposes the nine `Generator` methods and their declared return types. The five iteration methods have `Iterator` prototypes. A reflected `send` appears between the generator function and `ReflectionMethod::invokeArgs` in `debug_backtrace()`. The generator sees the value even when the caller passes it by name.
 
