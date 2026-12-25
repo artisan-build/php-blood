@@ -47,6 +47,14 @@ def transfers():
         var_dump($a[1]/=0,++$a[2],$a,$snapshot);
         restore_error_handler();
         try {@$a[3]/=0;} catch(DivisionByZeroError $e) {var_dump($a);}''')
+    compare_source('restoring the last handler inside itself leaves a visible but inactive callable', b'''<?php
+        function h($n){echo $n;restore_error_handler();}
+        foreach ([false,true] as $withNull) {
+            if ($withNull) set_error_handler(null,E_USER_WARNING);
+            set_error_handler('h');trigger_error('first');
+            var_dump(get_error_handler());trigger_error('second',E_USER_WARNING);
+            var_dump(get_error_handler(),restore_error_handler(),get_error_handler());
+        }''')
     compare_source('a replacement survives the throwing handler that installed it', b'''<?php
         function inner(){var_dump(get_error_handler());}
         set_error_handler(function(){

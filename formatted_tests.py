@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from harness import ENV, FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
+MISSING_UNITS = {ROOT / 'require_once_warning_to_exception.phpt': 'does-not-exist.php'}
 MATH_FUNCTIONS = 'sin cos tan asin acos atan log10 deg2rad rad2deg sinh cosh tanh asinh acosh atanh'.split()
 COMPANIONS = {
     ROOT / 'globals.inc': 'bf6c6b4708b0cebad0c35dcbb9faacd6d0ae18a1b2e625bfbdbbe30dabe4769f',
@@ -114,7 +115,8 @@ def check_fixture(path, parts):
             if sha256(data).hexdigest() != digest:
                 return 'excluded'
             units.append((relative, data))
-    if not (needs_filename or reads_source or needs_directory or units):
+    missing = MISSING_UNITS.get(path)
+    if not (needs_filename or reads_source or needs_directory or units or missing):
         return check_output(*parts)
     # Preserve the archive-relative directory for __DIR__ without writing into
     # the archive. Use PHP's canonical filename on both sides.
@@ -129,10 +131,10 @@ def check_fixture(path, parts):
             target = folder / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
-        return check_output(*parts, script=script, units=units)
+        return check_output(*parts, script=script, units=units, missing=missing)
 
 
-def check_output(kind, source, expected, options=None, *, script=None, units=()):
+def check_output(kind, source, expected, options=None, *, script=None, units=(), missing=None):
     # run-tests.php sets E_ALL. Unlike -1, this is observable as 30719 on 8.5.
     options = {b'error_reporting': 30719, **(options or {})}
     arguments = options.pop(b'ARGS', [])
@@ -143,6 +145,10 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
 
     def oracle(*settings):
         cmd = [PHP, *FLAGS]
+        if missing:
+            # Search only the empty fixture directory, never the checkout.
+            cmd[0] = Path(PHP).resolve()
+            cmd.extend(['-d', 'include_path=.:'])
         if units:
             cmd.extend(['-d', f'include_path={script.parent}'])
         if prepend:
@@ -153,7 +159,7 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
             cmd.extend(['-d', f'{name.decode()}={value}'])
         cmd.extend(settings)
         if script:
-            return run([*cmd, script, *arguments], b'', env=ENV | environment)
+            return run([*cmd, script, *arguments], b'', env=ENV | environment, cwd=script.parent if missing else None)
         return run([*cmd, '--', *arguments] if arguments else cmd, source, env=ENV | environment)
 
     if kind not in (b'EXPECT', b'EXPECTF', b'EXPECTREGEX'):
@@ -219,6 +225,8 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
             args.extend(['--env', name, value])
         for unit in units:
             args.extend(['--prepend-unit' if unit == prepend else '--source-unit', *unit])
+        if missing:
+            args.extend(['--missing-unit', missing])
         if script:
             args.extend(['--source-name', script])
         if arguments:
@@ -241,6 +249,19 @@ def controls():
     parts = (b'EXPECT', program, b'bool(true)\nbool(false)\narray(0) {\n}\n7', {b'auto_prepend_file': ('start.inc', startup)})
     if check_fixture(Path('startup.phpt'), parts) != 'pass':
         raise SystemExit('Startup file lost its scope, trace or declaration boundary')
+    source = b'''<?php
+        set_error_handler(function($level, $message) {
+            echo debug_backtrace()[1]['function'], ':';
+            set_error_handler(function() { echo 'replacement;'; });
+        });
+        var_dump(include_once 'missing.inc');
+        try { require 'missing.inc'; } catch (Error $e) { echo $e->getMessage(); }'''
+    expected = b"include_once:replacement;bool(false)\nreplacement;Failed opening required 'missing.inc' (include_path='.:')"
+    with TemporaryDirectory(dir='.tools') as directory:
+        script = Path(directory).resolve() / 'main.php'
+        script.write_bytes(source)
+        if check_output(b'EXPECT', source, expected, script=script, missing='missing.inc') != 'pass':
+            raise SystemExit('Missing includes lost the replacement handler or required-file error')
     for source, message in [(b'<?php echo [1,\n2);', "Unclosed '[' on line 1 does not match ')'"),
                             (b'<?php echo 1; }', "Unmatched '}'"),
                             (b'<?php function f(){\n echo "}";\n', "Unclosed '{' on line 1")]:

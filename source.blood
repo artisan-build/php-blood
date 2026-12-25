@@ -1021,7 +1021,7 @@ priv fn declare_statement(mut p: Parser, header: u64, encoding_allowed: bool) fa
     tick_point(mut p, line)
 }
 
-priv struct SourceUnit { name: str, source: str, short_tags: bool, prepend: bool }
+priv struct SourceUnit { name: str, source: str, short_tags: bool, prepend: bool, missing: bool }
 
 // An include shares the caller's variables but starts its own line numbering.
 // Match only explicitly supplied relative names. Never open a host path.
@@ -1053,6 +1053,14 @@ priv fn include_unit(mut p: Parser, units: Vec<SourceUnit>, move directive: str)
     if wrapped { expect(mut p, ")")? }
     if peek(p) != ";" && peek(p) != ")" && peek(p) != "," && peek(p) != "]" { fail std.Malformed { at: line } }
     let file = unit_path(p, unit)
+    if unit.missing {
+        let path = if relative { move file } else { unit.name.clone() }
+        let result = temporary(mut p)
+        // A handler can throw or replace itself between the two diagnostics.
+        emit(mut p, line, ["open_missing", directive.clone(), path.clone()])
+        emit(mut p, line, ["fail_include", move directive, move path, result.clone()])
+        return move result
+    }
     compile_unit(mut p, unit, line, move file, move directive)?
 }
 
@@ -1140,7 +1148,7 @@ priv fn eval_literal(mut p: Parser) -> str fails { std.Malformed } {
         let guard = p.code.len()
         emit(mut p, line, ["eval_class", move body])
         let file = "${p.filename}($line) : eval()'d code"
-        let unit = SourceUnit { name: "", source: "<?php class Pending {}", short_tags: false, prepend: false }
+        let unit = SourceUnit { name: "", source: "<?php class Pending {}", short_tags: false, prepend: false, missing: false }
         let result = compile_unit(mut p, unit, line, move file, "eval")?
         for at in guard+1..p.code.len() {
             if p.code[at].words[0] != "class" { continue }
@@ -1161,7 +1169,7 @@ priv fn eval_literal(mut p: Parser) -> str fails { std.Malformed } {
         return result
     }
     let file = "${p.filename}($line) : eval()'d code"
-    let unit = SourceUnit { name: "", source: "<?php $text", short_tags: false, prepend: false }
+    let unit = SourceUnit { name: "", source: "<?php $text", short_tags: false, prepend: false, missing: false }
     compile_unit(mut p, unit, line, move file, "eval")?
 }
 

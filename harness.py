@@ -357,9 +357,9 @@ def translate(line, source_mode=False):
     }[op]
 
 
-def run(cmd, data, *, env=ENV):
+def run(cmd, data, *, env=ENV, cwd=None):
     try:
-        p = subprocess.run(cmd, input=data, capture_output=True, env=env, timeout=2)
+        p = subprocess.run(cmd, input=data, capture_output=True, env=env, cwd=cwd, timeout=2)
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired as e:
         return None, e.stdout or b'', e.stderr or b''

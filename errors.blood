@@ -204,7 +204,9 @@ priv fn finish_warning(mut h: Heap, context: WarningContext, mut out: Output) {
     out.notices = context.remaining.clone()
     out.pending_debug = context.debug.clone()
     out.byte_write = context.write.clone()
-    if out.handlers.is_empty() { out.handlers.push(context.handler) }
+    // Restoring the last handler inside itself resets the mask. PHP puts
+    // the callable back on return, but it no longer receives diagnostics.
+    if out.handlers.is_empty() { out.handlers.push(Callback { root: context.handler.root, mask: 0 }) }
     else if out.handlers[out.handlers.len()-1].root == 0 {
         let last = out.handlers.len()-1
         out.handlers[last].root = context.handler.root
@@ -376,6 +378,8 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Va
     }
     let item = Callback { root, mask: level }
     if op.contains("exception") { return callback_stack(mut h, mut out.exceptions, op, move item) }
-    if root == 0 && op == "set_error_handler" && !out.handlers.is_empty() { item.mask = out.handlers[out.handlers.len()-1].mask }
+    if root == 0 && op == "set_error_handler" {
+        item.mask = if out.handlers.is_empty() { 0 } else { out.handlers[out.handlers.len()-1].mask }
+    }
     callback_stack(mut h, mut out.handlers, op, move item)
 }
