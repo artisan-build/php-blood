@@ -252,6 +252,19 @@ bool(true)
 '''
     filters = b'--SKIPIF--\n<?php $filters=stream_get_filters(); if (!in_array("dechunk", $filters)) die("skip unavailable"); ?>\n'
     extensions = b'--EXTENSIONS--\r\nstandard\r\nspl\r\n'
+    module = b'--EXTENSIONS--\nzend_test\n'
+    quantity = b'--INI--\nzend_test.quantity_value=2K\n'
+    for section in [quantity, module + function, module + quantity.replace(b'2K', b'2;bad'),
+                    module + module, module.replace(b'zend_test', b'../zend_test.so')]:
+        if parse_fixture(title + section + body) is not None:
+            raise SystemExit('Accepted an unsafe zend_test prerequisite')
+    probe = b'''--FILE--
+<?php var_dump(extension_loaded('zend_test'), function_exists('zend_test_zend_ini_parse_quantity'), ini_get('zend_test.quantity_value'));
+--EXPECT--
+'''
+    for section, expected in [(b'', b'bool(false)\n' * 3), (module + quantity, b'bool(true)\nbool(true)\nstring(2) "2K"\n')]:
+        if check_fixture(Path('module.phpt'), parse_fixture(title + section + probe + expected)) != 'pass':
+            raise SystemExit('zend_test leaked across fixture boundaries')
     for section in [guard, braced, windows, preload, function, method, constant, extension, minimum, maximum, shifted, utf8, filters, guard.replace(b'!=', b'<'), extensions, extensions + guard]:
         if parse_fixture(title + section + metadata + body) != parse_fixture(title + body):
             raise SystemExit('Prerequisite changed the fixture')

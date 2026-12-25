@@ -751,6 +751,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         }
         let inline_errors = args.len() >= 2 && args[1] == "--inline"
         let offset: u64 = if inline_errors { 2 } else { 1 }
+        if args.len() > offset && args[offset] == "--zend-test" {
+            h.zend_test = true
+            offset += 1
+        }
         let reporting: i64 = -1
         if args.len() > offset && args[offset] == "--error-reporting" {
             let mask = if args.len() > offset+1 { std.num.parse_i64(args[offset+1]) ?? -1 } else { -1 }
@@ -972,6 +976,14 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             for entry in h.startup {
                 let prior = entry.name.split("[")
                 if prior[0] == parts[0] && (parts.len() == 1 || prior.len() == 1) { return 2 }
+            }
+            if h.zend_test && name == "zend_test.quantity_value" {
+                h.test_quantity = ini_setting(args[offset+2])
+                result.line = 0
+                result.file = "Unknown"
+                let _ = ini_quantity(h.test_quantity.initial, name, false, mut result)
+                result.line = 1
+                result.file = "Standard input code"
             }
             h.startup.push(StartupSetting { name: name.clone(), value: args[offset+2].clone() })
             offset += 3

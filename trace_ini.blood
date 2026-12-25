@@ -84,6 +84,7 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
     }
     let name = binary_text(key)
     if op == "get_cfg_var" { return startup_value(mut h, name, out) }
+    if name == "zend_test.quantity_value" && !h.zend_test { return if op == "ini_restore" { .Null } else { .Bool(false) } }
     if name.starts_with("assert.") {
         let index: u64 = match name {
             "assert.active" => 0, "assert.callback" => 1, "assert.bail" => 2,
@@ -170,6 +171,7 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
         "user_agent" => out.user_agent,
         "error_reporting" => out.reporting_setting,
         "zend.assertions" => h.assertion_setting,
+        "zend_test.quantity_value" => h.test_quantity,
         "zend.enable_gc" => h.gc_setting,
         "zend.exception_string_param_max_len" => h.limit_setting,
         "zend.exception_ignore_args" => h.ignore_setting,
@@ -195,7 +197,7 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
             h.serialize_setting.current = move bytes
         }
     } else if name == "pcre.backtrack_limit" || name == "pcre.recursion_limit" {
-        let n = unsigned_bits(ini_quantity(bytes, name, mut out)) & 4294967295
+        let n = unsigned_bits(ini_quantity(bytes, name, false, mut out)) & 4294967295
         if name == "pcre.backtrack_limit" {
             h.backtrack_limit = n
             h.backtrack_setting.current = move bytes
@@ -215,7 +217,7 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
         h.output_separator.current = move bytes
     } else if name == "fiber.stack_size" {
         // Kin saves VM frames, so this setting never sizes a native stack.
-        if write && ini_quantity(bytes, name, mut out) < 0 {
+        if write && ini_quantity(bytes, name, false, mut out) < 0 {
             diagnose(mut out, "Warning: fiber.stack_size must be a positive number")
             return .Bool(false)
         }
@@ -246,8 +248,11 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
     } else if reporting {
         out.reporting = signed_int32(based_integer(bytes, 10))
         out.reporting_setting.current = move bytes
+    } else if name == "zend_test.quantity_value" {
+        let _ = ini_quantity(bytes, name, false, mut out)
+        h.test_quantity.current = move bytes
     } else if assertions {
-        let value = ini_quantity(bytes, name, mut out)
+        let value = ini_quantity(bytes, name, false, mut out)
         let previous = h.assertions
         if value != previous && (value < 0 || previous < 0) {
             diagnose(mut out, "Warning: zend.assertions may be completely enabled or disabled only in php.ini")

@@ -7,7 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from harness import ENV, FILTER_ERRORS, FILTER_ERRORS_SHA, FLAGS, PHP, read_fixture, run
+from harness import ENV, FILTER_ERRORS, FILTER_ERRORS_SHA, FLAGS, PHP, ZEND_TEST, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 MISSING_UNITS = {
@@ -189,6 +189,7 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
     # Keep the additional stderr comparison, without passing duplicate -d flags.
     options.pop(b'display_errors', None)
     xfail = options.pop(b'XFAIL', False)
+    zend_test = options.pop(b'ZEND_TEST', False)
     arguments = options.pop(b'ARGS', [])
     environment = options.pop(b'ENV', {})
     prepend = options.pop(b'auto_prepend_file', None)
@@ -197,6 +198,8 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
 
     def oracle(*settings):
         cmd = [PHP, *FLAGS]
+        if zend_test:
+            cmd.extend(['-d', f'extension={ZEND_TEST.resolve()}'])
         if missing:
             # Search only the empty fixture directory, never the checkout.
             cmd[0] = Path(PHP).resolve()
@@ -237,6 +240,8 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
             return 'unstable'
         references.append((args, reference))
     for args, reference in references:
+        if zend_test:
+            args.append('--zend-test')
         if options[b'error_reporting'] != -1:
             args.extend(['--error-reporting', str(options[b'error_reporting'])])
         if b'zend.exception_string_param_max_len' in options:
@@ -282,7 +287,7 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
             if name.startswith(b'highlight.'):
                 args.extend(['--highlight', name.decode(), value])
         for name, value in options.items():
-            if (name in (b'disable_classes', b'error_log', b'opcache.enable_cli', b'opcache.optimization_level', b'opcache.jit_hot_func', b'pcre.jit')
+            if (name in (b'zend_test.quantity_value', b'disable_classes', b'error_log', b'opcache.enable_cli', b'opcache.optimization_level', b'opcache.jit_hot_func', b'pcre.jit')
                     or name.startswith((b'session.', b'INI:')) or b'[' in name
                     or (name in (b'register_argc_argv', b'zend.exception_ignore_args') and not value)):
                 args.extend(['--config-only', name.decode(), str(value)])

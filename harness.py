@@ -104,6 +104,16 @@ def fixture_extensions():
 
 
 ARCHIVE = Path('.tools/php-8.5.7')
+ZEND_TEST = ARCHIVE / 'modules/zend_test.so'
+
+
+@cache
+def has_zend_test():
+    return ZEND_TEST.is_file() and pinned_cli() and run(
+        [PHP, *FLAGS, '-d', f'extension={ZEND_TEST.resolve()}', '-r', 'echo (int)extension_loaded("zend_test");'],
+        b'') == (0, b'1', b'')
+
+
 FILTER_ERRORS = ARCHIVE / 'ext/standard/tests/filters/filter_errors.inc'
 FILTER_ERRORS_SHA = '1e378cef0b9e62d941be5cca878e5aecda5ead36b34a49dfc1522e7e05d8eef2'
 EXTERNAL_SECTIONS = {
@@ -189,6 +199,9 @@ def parse_fixture(data, path=None):
             return None
         if kind == b'EXTENSIONS':
             required = data[header.end():sections[index+1].start()].strip().splitlines()
+            if required == [b'zend_test'] and has_zend_test():
+                options[b'ZEND_TEST'] = True
+                continue
             if not required or any(not re.fullmatch(rb'[a-z0-9_]+', name) or name not in fixture_extensions()
                                    for name in required):
                 return None
@@ -266,6 +279,8 @@ def parse_fixture(data, path=None):
                 directives.add(name)
                 if name == b'zend.assertions' and value in (b'0', b'-1'):
                     options[name] = int(value)
+                elif name == b'zend_test.quantity_value' and re.fullmatch(rb'[+-]?[0-9][a-zA-Z0-9]{0,63}', value):
+                    options[name] = value.decode('ascii')
                 elif name == b'display_errors' and value == b'1':
                     options[name] = 1
                 elif name == b'assert.exception' and value == fixture_defaults()[name]:
@@ -383,8 +398,10 @@ def parse_fixture(data, path=None):
                     return None
             if b'include_path' in directives and b'include_path' not in options and b'auto_prepend_file' not in options:
                 return None
+    if b'zend_test.quantity_value' in options and b'ZEND_TEST' not in options:
+        return None
     # A function guard queried the default CLI inventory, before INI overrides.
-    if b'disable_functions' in options and b'SKIPIF' in seen:
+    if (b'disable_functions' in options or b'ZEND_TEST' in options) and b'SKIPIF' in seen:
         return None
     if regex_guard is not None:
         settings = tuple((k, v) for k, v in options.items() if k.startswith(b'pcre.'))
