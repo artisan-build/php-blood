@@ -14,6 +14,7 @@ PHPT_EXPECT = '''
 bug35634 bug72594 bug70179
 dim_assign_001
 require_once_warning_to_exception
+exceptions/exception_during_include_stat
 bug42767 bug69201 is_a bugGH-8655
 weakrefs/gh10043-007 weakrefs/gh10043-008 weakrefs/weakmap_iteration weakrefs/weakrefs_006
 foreach/foreach_002 gc/gc_004 gc/gc_007

@@ -1142,6 +1142,31 @@ priv fn include_unit(mut p: Parser, move directive: str) -> str fails { std.Malf
     if peek(p) != ";" && peek(p) != ")" && peek(p) != "," && peek(p) != "]" { fail std.Malformed { at: line } }
     let file = unit_path(p, unit)
     if !relative && !p.root_directory.is_empty() {
+        if unit.missing {
+            // A user wrapper may throw before either missing-file warning.
+            let cursor = temporary(mut p)
+            let owner = temporary(mut p)
+            let path = temporary(mut p)
+            let flags = temporary(mut p)
+            let obj = temporary(mut p)
+            let status = temporary(mut p)
+            emit(mut p, line, ["set", cursor.clone(), "i0"])
+            let probe = p.code.len()
+            emit(mut p, line, ["include_stat", directive.clone(), unit.name[base.len()..].clone(), move cursor, owner.clone(), path.clone()])
+            emit(mut p, line, ["new", obj.clone(), ":$owner"])
+            // Unlike ordinary new, PHP destroys this wrapper even if setting
+            // context or running the constructor throws.
+            emit(mut p, line, ["constructed", obj.clone()])
+            emit(mut p, line, ["set", status.clone(), "n"])
+            emit(mut p, line, ["copy", "$obj/.context", status.clone()])
+            emit(mut p, line, ["construct", "__construct", status.clone(), obj.clone()])
+            p.code.push(Instruction { words: ["set", flags.clone(), "i2"], line, target: probe })
+            emit(mut p, line, ["invoke", "url_stat", status.clone(), obj.clone(), move path, move flags])
+            emit(mut p, line, ["unset", move obj])
+            emit(mut p, line, ["guard_literal", move status, "f"])
+            jump(mut p, probe)
+            patch_here(mut p, probe)
+        }
         emit(mut p, line, ["check_include_path", unit.name[base.len()..].clone(), file.clone(), p.directory.clone()])
     }
     if unit.missing {

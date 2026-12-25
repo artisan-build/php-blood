@@ -1801,6 +1801,33 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if out.fatal.is_empty() { write_slot(mut h, ins.words[1], move value, mut out) }
         }
         else if op == "include_depth" { out.unsupported = true; break }
+        else if op == "include_stat" {
+            let search = std.text.from_utf8_slice(h.include_path.current) ?? ""
+            if !search.contains("://") { next = ins.target }
+            else {
+                // Only registered user schemes can supply stat callbacks. A
+                // successful stat would require a stream reader, so refuse it.
+                if search.len() >= 4096 || search.contains("\0") { out.unsupported = true; break }
+                let parts = search.split(":")
+                let .Int(cursor) = read_value(h, ins.words[3], mut out) else { return false }
+                let count = parts.len()/2
+                let passes: u64 = if ins.words[1].ends_with("_once") { 2 } else { 1 }
+                if parts.len()%2 != 0 { out.unsupported = true; break }
+                if cursor.to_u64() >= count*passes { next = ins.target+1 }
+                else {
+                    let i = 2*(cursor.to_u64()%count)
+                    let scheme = parts[i]
+                    let dir = parts[i+1]
+                    let index = wrapper_index(h, scheme)
+                    if !dir.starts_with("//") || index == h.wrappers.len() || !h.wrappers[index].local { out.unsupported = true; break }
+                    let owner = h.wrappers[index].owner.clone()
+                    if owner.is_empty() || class_at(code, owner) == code.len() { out.unsupported = true; break }
+                    write_slot(mut h, ins.words[3], .Int(cursor+1), mut out)
+                    write_slot(mut h, ins.words[4], .Binary(std.bytes.of_str(owner)), mut out)
+                    write_slot(mut h, ins.words[5], .Binary(std.bytes.of_str("$scheme:$dir/${ins.words[2]}")), mut out)
+                }
+            }
+        }
         else if op == "check_include_path" {
             if h.include_path.current != h.include_path.initial || h.cwd != h.initial_cwd || h.include_path.initial == std.bytes.of_str(".") {
                 // The compiler linked one supplied body. Never run it if a

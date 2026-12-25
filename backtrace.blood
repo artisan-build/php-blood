@@ -183,6 +183,14 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         }
         if fiber_only && h.frames[index].resume is .Fiber(_) { return dst }
         if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
+        // The wrapper constructor and url_stat run inside the include frame.
+        if caller > 0 && caller < code.len() && caller+1 < code.len() && (code[caller].words[0] == "construct" || code[caller].words[0] == "invoke") {
+            let flags = code[if code[caller].words[0] == "construct" { caller+1 } else { caller-1 }]
+            if flags.words[0] == "set" && flags.target != 0 && flags.target < code.len() && code[flags.target].words[0] == "include_stat" {
+                let _ = trace_row(mut h, dst, at, code[flags.target].words[1], "", 0, options)
+                continue
+            }
+        }
         if wrapped {
             let w = code[caller].words
             let wrapper = h.frames[index].vars[variable(w[if w[0] == "invoke" { 3 } else { 1 }])]
