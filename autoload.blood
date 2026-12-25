@@ -315,6 +315,7 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
         return pc
     }
     if call.op == "get_class_vars" { return visible_vars(mut h, code, pc, owner, call.inputs[0].clone(), mut out) }
+    let resumed = call.op == "initializer"
     if call.op == "new" {
         let dependency = construction_dependency(h, code, owner)
         if !dependency.is_empty() {
@@ -328,6 +329,10 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
     } else if call.op == "initializer" {
         owner = call.argument.clone()
         call.op = "new"
+    }
+    if call.op == "new" {
+        let target = prepare_property_cast(mut h, code, pc, owner, resumed, mut out)
+        if target != pc || out.unsupported { return target }
     }
     let result = match call.op {
         "is_callable" => {

@@ -4580,6 +4580,18 @@ foreach (['stdout', 'stderr', 'output'] as $name) {
         $map=['A'=>'class A { const OTHER=C::Y; const X=B::X; }','B'=>'class B { const X=42; }'];
         spl_autoload_register(function($n) use ($map) { echo $n; eval($map[$n]); });
         var_dump(A::X,A::X);''')
+    compare_source('property concatenation retries after a throw and caches the completed string', br'''<?php
+        class Label {
+            function __toString(): string {
+                static $i = 0;
+                if (++$i === 2) throw new Exception('second');
+                return "v$i";
+            }
+        }
+        const LABEL = new Label;
+        class Box { public $text = LABEL . ':' . LABEL; }
+        try { new Box; } catch (Exception $e) { echo $e; }
+        var_dump(new Box, new Box);''')
     compare_source('a missing property name can finish a write despite a throwing handler', br'''<?php
         set_error_handler(function ($n, $message) { throw new Exception($message); });
         try { var_dump($missing->$key); } catch (Exception $e) { echo $e->getMessage(); }
