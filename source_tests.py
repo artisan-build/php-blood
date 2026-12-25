@@ -1158,6 +1158,12 @@ if __name__ == '__main__':
         namespace N;
         function run(){try {probe(print 1);} catch(\Throwable $e){echo $e->getMessage();}}
         run(); if(true){function probe($arg){echo $arg;}} run();''', br'Call to undefined function N\probe()11')
+    compare_source('an imported alias retries its exact target before evaluating arguments', br'''<?php
+        namespace Client { use function Lib\change as strlen;
+            function run() { $x=2; try { STRLEN($x, print 5); } catch (\Error $e) { echo $e->getMessage(); } echo $x; }
+            run(); }
+        namespace Lib { if(true){function change(&$x, $y){$x += $y;}} }
+        namespace Client { run(); }''', br'Call to undefined function Lib\change()253')
     compare_source('group imports in types and dynamic construction', br'''<?php
         namespace B; class X{} function test(){return 2;} const C=3;
         namespace A; use B\{X as Y, function test as t, const C};

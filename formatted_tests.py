@@ -44,6 +44,7 @@ COMPANIONS = {
     ROOT / 'use_const/includes/foo_bar.inc': '747de70df79c094d89b6dce5d8e76315823fc9c8dae0c995932cea21858d7548',
     ROOT / 'use_function/includes/foo_strlen.inc': '34e75bdf645fa587849153a09dfc20ce3ba345e278a6210cc01f0b42108d8a01',
     ROOT / 'use_function/includes/global_bar.inc': '912a01bb6c4e3313d0d16c160e3efdcf5e42e971d298bf97b07f16caf99bfb67',
+    ROOT / 'use_function/includes/global_baz.inc': 'b45ad90f4f831c4758f72f5b96caf16a30ff8b84219580521a39375cc7949a71',
     ROOT / 'use_function/includes/foo_bar.inc': '72a34cf8a11cef145458ff182eac150e8321bc9813537cff4baf84ac15ccfa57',
     ROOT / 'traits/bug81192_trait.inc': 'c809f2aac48c592b1ea7660a14bc606baba5b98099e77b213548d49a3dab0618',
     ROOT / 'traits/bug74922b.inc': 'a9e3d09d99ce578b8152c3d6fa51cca36604f4f271188b531df50da359dcc682',

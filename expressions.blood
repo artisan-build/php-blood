@@ -413,9 +413,14 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
         let resolved = if global { peek(p).to_owned() } else { resolve_name(p.scope, peek(p).to_owned(), "function") }
         // Resolve before evaluating arguments. A nested declaration can
         // shadow a global builtin only after its declaration has executed.
-        let fallback = !global && resolved == peek(p) &&
-            !(for item in p.scope.imports { if item.kind == "function" && std.text.eq_ignore_ascii_case(item.alias, resolved) { break true } } else { false })
-        if (!p.disabled.is_empty() && p.disabled.contains(std.text.ascii_lower_str(resolved))) ||
+        let imported = !global && (for item in p.scope.imports {
+            if item.kind == "function" && std.text.eq_ignore_ascii_case(item.alias, peek(p)) { break true }
+        } else { false })
+        let fallback = !global && !imported && resolved == peek(p)
+        // A qualified import may come from a helper that has not run yet.
+        // Resolve only the imported name, never its global short spelling.
+        if (imported && resolved.contains("\\")) ||
+            (!p.disabled.is_empty() && p.disabled.contains(std.text.ascii_lower_str(resolved))) ||
             (fallback && !p.scope.conditional.is_empty() && p.scope.conditional.contains(std.text.ascii_lower_str(resolved))) {
             let callback = temporary(mut p)
             let dst = temporary(mut p)
