@@ -44,9 +44,29 @@ priv fn enter_destructor(mut h: Heap, code: Vec<Instruction>, caller: u64, base:
         return caller
     }
     if h.cells[root].value is .Int(handle) {
-        h.handles.push(handle.to_u64())
-        release(mut h, root)
-        return caller
+        if handle >= 0 {
+            h.handles.push(handle.to_u64())
+            release(mut h, root)
+            return caller
+        }
+        let candidate = (-1-handle).to_u64()
+        // Exit can unwind the entire collection and leave shutdown in
+        // charge of the remaining objects.
+        if caller >= code.len() || code[caller].words[0] != "gc_collect_cycles" || h.tables[candidate].finalized || h.tables[candidate].owners == 0 {
+            release(mut h, root)
+            return caller
+        }
+        let .Array(deferred) = h.cells[h.vars[variable(code[caller].words[1])]].value else { assert false; return caller }
+        // A previous candidate still alive here may be freed indirectly
+        // by this callback. Only count direct releases on the retry.
+        let n = h.tables[deferred].entries.len()
+        if n != 0 {
+            let prev = h.tables[deferred].entries[n-1].cell
+            if h.cells[prev].value is .Int(id) && h.tables[id.to_u64()].owners != 0 { assign(mut h, prev, .Int(-1)) }
+        }
+        let record = create(mut h, .Int(candidate.to_i64()))
+        append_dense(mut h, deferred, record)
+        assign(mut h, root, .Object(candidate))
     }
     let .Object(id) = h.cells[root].value else { assert false; return caller }
     if h.tables[id].fiber != 0 {

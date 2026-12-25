@@ -70,6 +70,18 @@ priv fn configure_gc(mut h: Heap, move bytes: Vec<u8>) {
     h.gc_setting.current = move bytes
 }
 
+// An exception does not cancel the other destructors or the second pass.
+// Finish the collection before looking for a catch in the caller.
+priv fn unwind_collection(mut h: Heap, code: Vec<Instruction>, caller: u64, mut out: Output) -> u64 needs { LibMath, WallClock, Regex } {
+    let base = if h.frames.is_empty() { 0 } else { h.frames[h.frames.len()-1].pending_base }
+    let .Array(deferred) = h.cells[h.vars[variable(code[caller].words[1])]].value else { assert false; return caller }
+    loop {
+        if h.pending.len() == base && collect_cycles(mut h, deferred) is .Some(_) { return caller }
+        let next = enter_destructor(mut h, code, caller, base, false, mut out)
+        if next != caller || out.unsupported || !out.fatal.is_empty() { return next }
+    }
+}
+
 priv fn collect_cycles(mut h: Heap, deferred: u64) -> Option<i64> {
     let .Some(tracked) = h.gc_tracked else { return .Some(0) }
     let live = reachable_tables(h)
@@ -82,10 +94,10 @@ priv fn collect_cycles(mut h: Heap, deferred: u64) -> Option<i64> {
         dead.push(id)
         if !h.tables[id].internal_storage { count += 1 }
         if needs_cleanup(h, id) && !h.tables[id].finalized {
-            let root = create(mut h, .Object(id))
-            h.pending.push(root)
-            let record = create(mut h, .Int(id.to_i64()))
-            append_dense(mut h, deferred, record)
+            // Queue a table ID, not a strong edge. Removing a property in
+            // one destructor can immediately invoke another destructor.
+            let candidate = create(mut h, .Int(-1-id.to_i64()))
+            h.pending.push(candidate)
         }
     }
     // The VM drains destructors before retrying. A destructor can publish
@@ -94,7 +106,7 @@ priv fn collect_cycles(mut h: Heap, deferred: u64) -> Option<i64> {
     // A destructor or finally block can break its own cycle. Count that
     // object even if it already vanished, without counting rescued objects.
     for e in h.tables[deferred].entries {
-        if h.cells[e.cell].value is .Int(id) && h.tables[id.to_u64()].owners == 0 { count += 1 }
+        if h.cells[e.cell].value is .Int(id) && id >= 0 && h.tables[id.to_u64()].owners == 0 { count += 1 }
     }
     // Pin the entire component while severing edges. Releasing one table
     // must not recursively free another whose fields are still being read.

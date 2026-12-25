@@ -626,6 +626,9 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut ou
         unwind_slots(mut h, 0)
         h.vars = move frame.vars
         out.line = frame.line
+        if frame.resume is .Destructor(_) && frame.caller < code.len() && code[frame.caller].words[0] == "gc_collect_cycles" {
+            return unwind_collection(mut h, code, frame.caller, mut out)
+        }
         // A deprecation exception leaves the promoted array and its write
         // intact unless the handler detached the destination.
         if frame.resume is .Warning(context) && context.origin.offset is .Promoted(cell) {

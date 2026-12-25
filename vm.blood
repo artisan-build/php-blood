@@ -1033,6 +1033,9 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         h.raised = root
         out.line = frame.line
         release(mut h, result)
+        if root != 0 && caller < code.len() && code[caller].words[0] == "gc_collect_cycles" {
+            return unwind_collection(mut h, code, caller, mut out)
+        }
         return caller
     }
     if frame.resume is .StringReturn(_) {
@@ -1745,7 +1748,11 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         else if op == "gc_collect_cycles" {
             let .Array(deferred) = h.cells[h.vars[variable(ins.words[1])]].value else { assert false; return false }
-            if collect_cycles(mut h, deferred) is .Some(count) { write_slot(mut h, ins.words[1], .Int(count), mut out) }
+            let nested = for frame in h.frames {
+                if frame.caller < code.len() && code[frame.caller].words[0] == "gc_collect_cycles" { break true }
+            } else { false }
+            if nested { write_slot(mut h, ins.words[1], .Int(0), mut out) }
+            else if collect_cycles(mut h, deferred) is .Some(count) { write_slot(mut h, ins.words[1], .Int(count), mut out) }
             else { next = pc }
         }
         else if op == "inspection_error" {
