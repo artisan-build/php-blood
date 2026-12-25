@@ -1132,6 +1132,24 @@ priv fn eval_literal(mut p: Parser) -> str fails { std.Malformed } {
     p.cursor += 1
     expect(mut p, "(")?
     let line = row(p)
+    if p.tokens[p.cursor].interpolation != 0 {
+        // Reserve the declaration before linking jumps and calls. Never grow
+        // the instruction vector while frames are using its end as a sentinel.
+        let body = expression(mut p)?
+        expect(mut p, ")")?
+        let guard = p.code.len()
+        emit(mut p, line, ["eval_class", move body])
+        let file = "${p.filename}($line) : eval()'d code"
+        let unit = SourceUnit { name: "", source: "<?php class Pending {}", short_tags: false, prepend: false }
+        let result = compile_unit(mut p, unit, line, move file, "eval")?
+        for at in guard+1..p.code.len() {
+            if p.code[at].words[0] != "class" { continue }
+            p.code[at].words[1] = "@eval:$guard"
+            p.code[guard].target = at
+            return result
+        }
+        fail std.Malformed { at: line }
+    }
     let bytes = if is_variable(p) { eval_variable(mut p, line)? }
         else if !peek(p).is_empty() && (peek(p) == "\\" || identifier_start(peek(p).byte(0))) { eval_constant(mut p, line)? }
         else { eval_strings(mut p, mut line)? }
