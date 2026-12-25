@@ -1958,6 +1958,18 @@ test "request locale and suspended alternatives release their storage" {
     }
 }
 
+test "filename patterns release the thread locale and terminated buffers" {
+    let code = compile_php("<?php if(fnmatch('?','é')) {setlocale(LC_CTYPE,'C'); if(!fnmatch('?','é')) echo 5;}")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        call_request(code)
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {

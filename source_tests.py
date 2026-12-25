@@ -2291,6 +2291,13 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('token delimiters can change across calls and Soundex skips nonletters', br'''<?php
         var_dump(strtok('a:b,c', ':'), strtok(',', null), strtok(''), strtok(','));
         var_dump(soundex('b-b'), soundex('bhb'), soundex("b\0b"));''')
+    compare_source('filename wildcards respect character boundaries and slash flags', br'''<?php
+        foreach (['C','C.UTF-8'] as $locale) {
+            setlocale(LC_CTYPE,$locale);
+            var_dump(fnmatch('?',"\xc3\xa9"), fnmatch('*.php','a/X.PHP',FNM_CASEFOLD),
+                fnmatch('*.php','a/X.PHP',FNM_CASEFOLD|FNM_PATHNAME), fnmatch('*','.hidden',FNM_PERIOD));
+        }
+        try { fnmatch("x\0",[]); } catch(ValueError $e) { echo $e->getMessage(); }''')
     compare_source('locale alternatives validate first and restore the mixed CLI locale', br'''<?php
         $locale=setlocale(...);
         $before=$locale(locales:0,category:LC_ALL);
@@ -2399,7 +2406,7 @@ for ($i = 0; $i < 2; ++$i) {
                  *(f'array/array_{op}_{mode}_variation{i}' for op in ('diff','intersect')
                    for mode in ('ukey','uassoc') for i in (1,2)),
                  query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
-                 'streams/bug46426', 'general_functions/parse_ini_booleans', 'general_functions/parse_ini_basic',
+                 'streams/bug46426', 'file/fnmatch_basic', 'general_functions/parse_ini_booleans', 'general_functions/parse_ini_basic',
                  'strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',
                  'array/sort/uasort_variation8', 'array/sort/uasort_variation10', 'array/sort/uasort_variation11']:

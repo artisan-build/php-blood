@@ -30,7 +30,7 @@ PLATFORM_GUARD = re.compile(
     rb"|(?P<unicode>@preg_match_all\('/\\p\{N\}/',\s*'0123456789',\s*\$dummy\)\s*===\s*false)"
     rb'|(?P<windows>substr\(PHP_OS,\s*0,\s*3\)\s*===?\s*(?P<osquote>[\x22\x27])WIN(?P=osquote)))\s*\)\s*'
     rb'(?P<brace>\{\s*)?(?:(?P<die>die\s*\(\s*)|print\s+)'
-    rb'(?P<quote>[\x22\x27])(?i:skip)(?:[a-zA-Z0-9_ :=.>-]|\\p)*(?P=quote)\s*(?(die)\)\s*);\s*'
+    rb'(?P<quote>[\x22\x27])(?i:skip)(?:[a-zA-Z0-9_ :=.>-]|\(\)|\\p)*(?P=quote)\s*(?(die)\)\s*);\s*'
     rb'(?(brace)\}\s*)\?>'
 )
 

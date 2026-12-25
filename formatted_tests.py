@@ -104,6 +104,7 @@ def check_fixture(path, parts):
     needs_filename = lists_files or name.encode() in expected or (kind == b'EXPECTF' and (b'%s.php' in expected or b'%d.php' in expected))
     needs_directory = b'__DIR__' in source and path.is_relative_to(ROOT.parents[1])
     readers = ('realpath', 'fopen', 'file_get_contents', 'file', 'parse_ini_file', 'readfile')
+    needs_filename |= b'basename(__FILE__)' in source
     reads_source = b'__FILE__' in source and (any(f'{op}('.encode() in source for op in readers)
         or re.search(rb'\b(?:include|require)(?:_once)?\s*\(?\s*__FILE__\b', source, re.I))
     units = [prepend] if prepend else []
@@ -526,7 +527,7 @@ if __name__ == '__main__':
                          'array/array_fill_keys_variation4', 'array/array_flip_variation4',
                          'array/array_combine_variation4', 'array/array_combine_variation5',
                          'array/array_unique_variation3', 'array/array_unique_variation4',
-                         'file/basename', 'file/pathinfo_basic',
+                         'file/basename', 'file/pathinfo_basic', 'file/fnmatch_maxpathlen',
                          'array/min_variation1', 'array/min_variation2', 'array/max_variation1', 'array/max_variation2',
                          'array/array_unique_variation8',
                          'array/array_shift_variation5', 'array/array_next_error1', 'array/prev_error2',
