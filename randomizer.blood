@@ -125,12 +125,15 @@ priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
         return .Double(((bits >> 11).to_f64()/9007199254740992.0).to_bits())
     }
     if method == "shuffleArray" || method == "pickArrayKeys" {
-        if user { out.unsupported = true; return .Null }
         let .Array(src) = args[0] else {
             out.fatal = "TypeError: $label(): Argument #1 ($$array) must be of type array, ${given_type(h, args[0])} given"
             return .Null
         }
         if method == "shuffleArray" {
+            if user && live_count(h.tables[src]) > 1 {
+                next = start_draw(mut h, code, pc, id, method, args, 4, .ArrayShuffle, mut out)
+                return .Null
+            }
             let copy = duplicate(mut h, src)
             shuffle_array(mut h, copy, [], .Some(engine), mut out)
             if out.unsupported || !out.fatal.is_empty() {
@@ -142,6 +145,14 @@ priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
         }
         let n = spl_integer(mut h, args[1], label, 2, "num", mut out)
         if !out.fatal.is_empty() { return .Null }
+        if user {
+            let size = live_count(h.tables[src])
+            // Invalid counts and selecting every key of a larger array never draw.
+            if n >= 1 && n <= size && (n == 1 || n < size) {
+                next = start_draw(mut h, code, pc, id, method, args, 4, .Keys(n.to_u64()), mut out)
+                return .Null
+            }
+        }
         let keys = random_keys(mut h, src, n, .Some(engine), mut out)
         if n == 1 && !out.unsupported && out.fatal.is_empty() { return .Array(trace_inputs(mut h, [move keys])) }
         return move keys

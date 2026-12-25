@@ -2,21 +2,34 @@ namespace php_blood
 
 priv enum DrawKind {
     Raw, Integer { base: u64, span: u64 }, Interval(FloatGrid),
-    Alphabet { text: Vec<u8>, mask: u64, length: u64 }, Shuffle(Vec<u8>)
+    Alphabet { text: Vec<u8>, mask: u64, length: u64 }, Shuffle(Vec<u8>), ArrayShuffle, Keys(u64)
 }
 
 priv struct UserDraw {
     root: u64, method: str, inputs: Vec<Value>, needed: u64, bytes: Vec<u8>, kind: DrawKind, failures: u64,
-    output: Vec<u8>, left: u64
+    output: Vec<u8>, left: u64, source: u64, order: Vec<u64>, marked: Vec<bool>, remaining: u64, repeats: u64
 }
 
 priv fn start_draw(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, inputs: Vec<Value>, needed: u64, kind: DrawKind, mut out: Output) -> u64 {
     let root = create(mut h, .Object(id))
-    let draw = UserDraw { root, method: method.clone(), inputs: inputs.clone(), needed, bytes: [], kind: kind.clone(), failures: 0, output: [], left: 0 }
+    let draw = UserDraw { root, method: method.clone(), inputs: inputs.clone(), needed, bytes: [], kind: kind.clone(), failures: 0,
+        output: [], left: 0, source: 0, order: [], marked: [], remaining: 0, repeats: 0 }
     if kind is .Shuffle(text) {
         draw.output = text.clone()
         draw.left = text.len()-1
         draw.kind = .Raw
+    } else if kind is .ArrayShuffle || kind is .Keys(_) {
+        let .Array(src) = inputs[0] else { assert false; return pc }
+        draw.source = create(mut h, .Array(src))
+        let size = live_count(h.tables[src]).to_u64()
+        if kind is .Keys(n) {
+            draw.left = if n == 1 { key_slots(h.tables[src], size.to_i64()).to_u64()-1 } else { size-1 }
+            draw.remaining = if n > 1 && n > size/2 { size-n } else { n }
+            for _ in 0..size { draw.marked.push(false) }
+        } else {
+            draw.left = size-1
+            for i in 0..size { draw.order.push(i) }
+        }
     }
     continue_draw(mut h, code, pc, move draw, .Undefined, mut out)
 }
@@ -63,6 +76,47 @@ priv fn continue_draw(mut h: Heap, code: Vec<Instruction>, pc: u64, move draw: U
                 draw.bytes = []
                 if draw.output.len() == length { result = .Binary(std.mem.take(mut draw.output)) }
             }
+        } else if draw.kind is .Keys(n) {
+            if range_offset(bits, draw.left, 0xffffffff) is .Some(pick) {
+                draw.failures = 0
+                draw.bytes = []
+                let .Array(src) = draw.inputs[0] else { assert false; return pc }
+                let size = draw.marked.len()
+                if draw.left+1 > size {
+                    let slot = if h.tables[src].packed_capacity != 0 { position(h.tables[src], .Int(pick.to_i64())) } else { pick }
+                    if slot < h.tables[src].entries.len() && h.tables[src].entries[slot].cell != 0 {
+                        let key = h.tables[src].entries[slot].key.clone()
+                        result = .Array(trace_inputs(mut h, [move key]))
+                    } else {
+                        draw.repeats += 1
+                        if draw.repeats == 1024 { out.unsupported = true }
+                    }
+                } else if draw.marked[pick] {
+                    if rejected_draw(mut draw.repeats, mut out) { result = .Null }
+                } else {
+                    draw.marked[pick] = true
+                    draw.repeats = 0
+                    draw.remaining -= 1
+                    if draw.remaining == 0 { result = selected_keys(mut h, src, draw.marked, n > 1 && n > size/2) }
+                }
+            }
+        } else if draw.kind is .ArrayShuffle {
+            if range_offset(bits, draw.left, 0xffffffff) is .Some(pick) {
+                let old = draw.order[draw.left]
+                draw.order[draw.left] = draw.order[pick]
+                draw.order[pick] = old
+                draw.left -= 1
+                draw.failures = 0
+                draw.bytes = []
+                if draw.left == 0 {
+                    let .Array(src) = draw.inputs[0] else { assert false; return pc }
+                    let copy = duplicate(mut h, src)
+                    let positions: Vec<u64> = []
+                    for i in 0..draw.order.len() { positions.push(i) }
+                    reorder(mut h, copy, positions, draw.order, true, false)
+                    result = .Array(copy)
+                }
+            }
         } else if draw.method == "shuffleBytes" {
             if range_offset(bits, draw.left, 0xffffffff) is .Some(pick) {
                 let old = draw.output[draw.left]
@@ -82,9 +136,10 @@ priv fn continue_draw(mut h: Heap, code: Vec<Instruction>, pc: u64, move draw: U
         let .Object(engine) = detail(h, id, 0) else { assert false; return pc }
         let owner = h.tables[engine].lineage[0].clone()
         let target = implementation(code, owner, "generate")
-        if target == code.len() { out.unsupported = true; release(mut h, root); return pc }
+        let source = draw.source
+        if target == code.len() { out.unsupported = true; release(mut h, source); release(mut h, root); return pc }
         let next = hook_frame(mut h, code, pc, target, .Object(engine), owner, .RandomDraw(move draw), [], mut out)
-        if out.unsupported { release(mut h, root) }
+        if out.unsupported { release(mut h, source); release(mut h, root) }
         return next
     }
     let w = code[pc].words
@@ -95,6 +150,7 @@ priv fn continue_draw(mut h: Heap, code: Vec<Instruction>, pc: u64, move draw: U
         if draw.method == "getBytes" { result = .Binary(std.mem.take(mut draw.bytes)) }
         write_slot(mut h, w[2], move result, mut out)
     }
+    release(mut h, draw.source)
     release(mut h, root)
     if w[3].starts_with("@") { bind(mut h, .Var(variable(w[3])), 0) }
     pc+1
