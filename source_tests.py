@@ -1348,7 +1348,14 @@ if __name__ == '__main__':
             var_dump($copy[0] === $copy[1], $copy[0]->__serialize(), DateInterval::__set_state($data));
         }
     ''')
-    for case in ['bug80998', 'bug76462', 'bug75222', 'bug69587', 'bug52738',
+    compare_source('numeric and named weekdays use different clocks', b'''<?php
+        $d = new DateTimeImmutable('2024-02-03 12:34:56.123456');
+        foreach (['next weekday', '1 weekday', '0 weekdays', '-5 weekdays', 'next week', '1 week',
+                  'last day of this month', 'noon tomorrow', 'tomorrow noon', '1 day 2 hours ago'] as $modifier) {
+            var_dump($d->modify($modifier), strtotime($modifier, $d->getTimestamp()));
+        }
+    ''')
+    for case in ['bug35624', 'bug80998', 'bug76462', 'bug75222', 'bug69587', 'bug52738',
                  'date_add_basic', 'date_sub_basic', 'DateInterval_format', 'DateInterval_format_a', 'DateInterval_days_prop1',
                  'DateInterval_write_property_return',
                  'gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',

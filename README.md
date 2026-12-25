@@ -555,6 +555,8 @@ Three [date extension tests](https://github.com/php/php-src/tree/php-8.5.7/ext/d
 
 `add` and `sub` normalize the day after moving to the target month. Add a month to January 31, 2023 and PHP lands on March 3. Subtract that month and you get February 3. `DateTimeImmutable` returns a copy; `DateTime`, `date_add` and `date_sub` update the original.
 
+The [relative date parser](relative_dates.blood) supports signed units, `ago`, named weekdays, week and month boundaries, noon and midnight in `modify`, `date_modify`, `strtotime` and date construction. On a Saturday afternoon, `next weekday` lands on Monday at midnight while `1 weekday` preserves the afternoon time. This subset does not cover arbitrary combinations of relative and absolute dates.
+
 [`ReflectionClassConstant`](reflection_constants.blood) exposes the declaring class, modifiers, enum case status, deprecation, type and value. `getConstants(0)` selects nothing but can still throw if an initializer fails. `getReflectionConstant('Good')->getValue()` can succeed on the same class because it resolves only the named constant. Doc comments and class constant reflector string formatting remain unsupported.
 
 `ReflectionEnum` lists cases in declaration order and excludes constants that alias them. A case reflector can return its singleton or backing value without validating the entire enum. Two cases can both return `1` through reflection before a direct case read rejects the duplicate. Enum reflector string formatting remains unsupported.

@@ -186,15 +186,19 @@ priv fn apply_interval(mut h: Heap, id: u64, delta: u64, subtract: bool, mut out
         if n < -1000000000000 || n > 1000000000000 { out.unsupported = true; return .Null }
         parts.push(sign*n)
     }
+    store_instant(mut h, id, shift_calendar(time, parts, sign*fraction))
+}
+
+priv fn shift_calendar(time: Instant, parts: Vec<i64>, fraction: i64) -> Instant {
     // Move to the target month before normalizing the day. February 31 rolls into March.
     let local = civil_time(time)
     let month = local.month+parts[1]
     let years = floor_div(month-1, 12)
     let day = calendar_day(local.year+parts[0]+years, month-years*12, local.day+parts[2])
-    let us = time.micros+sign*fraction
+    let us = time.micros+fraction
     let carry = floor_div(us, 1000000)
     let clock = local.time+parts[3]*3600+parts[4]*60+parts[5]+carry-zone_seconds(time.zone)
-    store_instant(mut h, id, Instant { seconds: calendar_seconds(day, clock), micros: us-carry*1000000, zone: time.zone })
+    Instant { seconds: calendar_seconds(day, clock), micros: us-carry*1000000, zone: time.zone }
 }
 
 priv fn interval_format(h: Heap, id: u64, pattern: Vec<u8>, mut out: Output) -> Value {
