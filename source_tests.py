@@ -138,6 +138,8 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+bug76383
+bug77589
 lazy_objects/gh15999_001
 lazy_objects/gc_001 lazy_objects/gc_002 lazy_objects/gc_003 lazy_objects/gc_005
 bug36513 bug71086
@@ -2111,6 +2113,11 @@ for ($i = 0; $i < 2; ++$i) {
                  'SplObjectStorage/SplObjectStorage_seek']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
+    compare_source('associative callbacks stop per key and keep shared references', b'''<?php
+        $v=3;$a=['x'=>&$v,7=>2];$b=['x'=>3,7=>5];$c=['x'=>4,7=>2];
+        $cmp=function($a,$b){echo $a,':',$b,';';return $a-$b;};
+        $r=array_uintersect_assoc($a,$b,$c,$cmp);$s=array_udiff_assoc($a,$b,$c,$cmp);
+        $t=array_udiff_assoc($a,$cmp);$v=8;var_dump($r,$s,$t);''')
     compare_source('native sort signatures preserve the SORT_REGULAR constant', b'''<?php
         foreach (['sort','natcasesort','uksort'] as $name) {
             $r=new ReflectionFunction($name); echo $r;
@@ -2214,6 +2221,13 @@ for ($i = 0; $i < 2; ++$i) {
                  'strings/strtr_basic', *(f'strings/strtr_variation{i}' for i in (1, 2, 3, 4, 8)),
                  *(f'strings/{op}_{suffix}' for op in ('strspn', 'strcspn')
                    for suffix in ('basic', 'variation6', 'variation10', 'variation11', 'variation12')),
+                 'array/array_udiff_assoc_variation', 'array/array_uintersect_assoc_basic2',
+                 'array/array_fill_keys', 'array/array_fill_keys_variation2',
+                 'array/array_combine_basic', 'array/array_combine_error2',
+                 'array/array_combine_variation3', 'array/array_combine_variation6',
+                 'array/array_flip_basic', 'array/array_flip_variation5', 'array/array_count_values',
+                 'array/array_unique_basic', *(f'array/array_unique_variation{i}' for i in (2,5,6,7,9)),
+                 *(f'array/array_{op}_assoc_variation{i}' for op in ('udiff','uintersect') for i in (1,2,5)),
                  query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
                  'strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',
@@ -2603,6 +2617,14 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('foreach property keeps a reference to the last item', b'''<?php
         $a=[1,2];$o=new stdClass;foreach($a as &$o->x){++$o->x;}
         $o->x=9;var_dump($a);''')
+    compare_source('foreach preserves the nested source and both destination bindings', b'''<?php
+        class C {public static $last;}
+        function &rows(){global $rows;return $rows;}
+        $rows=[];$o=(object)['p'=>[[3=>7,5=>9]]];$copy=$o->p;
+        foreach($o->p[0] as rows()[]=>&C::$last){C::$last++;}
+        foreach($o->p[0] as &rows()[]){}C::$last=4;var_dump($copy,$o,$rows);
+        function detached(){return [];}
+        try{foreach([1] as &detached()[]){}}catch(Error $e){echo $e->getMessage();}''')
     compare_source('defined variables separate plain values but keep reference groups', b'''<?php
         function f($x){$y=&$x;$z=4;$name='dynamic';$$name=2;$t=get_defined_vars();
             $t['y']++;$t['z']++;var_dump($x,$z,$t);}f(1);''')

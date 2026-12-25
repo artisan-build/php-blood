@@ -61,28 +61,25 @@ priv fn conditional(mut p: Parser, continuation: bool) fails { std.Malformed } {
     patch_here(mut p, end)
 }
 
-// Locate the outer arrow without evaluating either destination. PHP writes
-// the value before it evaluates the key target, even for magic setters.
-priv fn foreach_arrow(p: Parser) -> u64 {
-    let depth: u64 = 0
-    for i in p.cursor..p.tokens.len() {
-        let token = p.tokens[i].text
-        if token == "=>" && depth == 0 { return i }
-        if token == "[" || token == "(" || token == "{" { depth += 1 }
-        if token == "]" || token == ")" || token == "}" {
-            if depth == 0 { break }
-            depth -= 1
-        }
-    }
-    p.cursor
-}
-
 priv fn foreach_write(mut p: Parser, line: u64, src: str, reference: bool) fails { std.Malformed } {
     if bare_globals(p) { reject_globals_write(mut p, line) }
-    let path = path_of(mut p)?
+    let saved = p.foreach_end
+    p.foreach_end = list_boundary(p)
+    let before = p.code.len()
+    let indirect = static_access(p) || (global_operand(p) && !bare_globals(p)) || peek(p) == "$$"
+    let path = if indirect { reference_path(mut p, line)? }
+        else { write_target(mut p)? }
+    p.foreach_end = saved
     if path == "this" { emit(mut p, line, ["declaration_error", "Cannot re-assign $$this"]) }
     reject_nullsafe(mut p, line, path, "Can't use nullsafe operator in write context")?
-    emit(mut p, line, [if reference { "ref" } else { "copy" }, move path, src.clone()])
+    if !target_store(mut p, before, path, reference, src, line)? {
+        if !reference { store_path(mut p, line, move path, src, "")? }
+        else if !indirect && path.starts_with("@") && path.contains("/") && !path.contains("/.") {
+            let root = path.split("/")[0].clone()
+            let result = temporary(mut p)
+            emit(mut p, line, ["ref", move path, src.clone(), "assignment", move result, move root])
+        } else { emit(mut p, line, ["ref", move path, src.clone()]) }
+    }
     emit(mut p, line, ["unset", src.clone()])
 }
 
@@ -100,20 +97,42 @@ priv fn iterator_start(mut p: Parser, line: u64) -> u64 fails { std.Malformed } 
     if !std.text.eq_ignore_ascii_case(peek(p), "as") { fail std.Malformed { at: row(p) } }
     p.cursor += 1
     let first = p.cursor
-    let arrow = foreach_arrow(p)
+    // PHP writes the value before evaluating the key destination.
+    let end_target = list_boundary(p)
+    let arrow = if p.tokens[end_target].text == "=>" { end_target } else { first }
     let list_key = arrow != first && (peek(p) == "list" || peek(p) == "[")
     if list_key { emit(mut p, line, ["declaration_error", "Cannot use list as key element"]) }
     if arrow != first { p.cursor = arrow+1 }
     let items: Vec<Target> = []
     let unpack = peek(p) == "list" || peek(p) == "["
     let by_ref = if unpack { targets(mut p, "", mut items)? } else { accept(mut p, "&") }
+    // Only now do we know whether the iterable needs an address. A read
+    // would detach a nested array and lose writes made by the loop.
+    if by_ref && !detached {
+        // A property or symbol feeding the offset must stay live as well.
+        let root = source.split("/")[0].clone()
+        while root.starts_with("@") && !p.code.is_empty() {
+            if !source.contains("/.") && final_address(mut p, root, reset_line)? is .Some(address) {
+                source = "${address}${source[root.len()..]}"
+                root = address.split("/")[0].clone()
+                continue
+            }
+            let last = p.code.len()-1
+            let w = p.code[last].words.clone()
+            if w[0] == "static_access" && w[3] == "read" && w[4] == root {
+                p.code[last].words[3] = if root == source { "reference" } else { "nested" }
+            } else if (w[0] == "symbol" || w[0] == "global_symbol") && w[1] == "read" && w[3] == root {
+                p.code[last].words[1] = "nested"
+            }
+            break
+        }
+    }
     // A nullsafe fetch detaches the array, but references inside it stay shared.
-    emit(mut p, line, [if by_ref && !detached { "ref" } else { "copy" }, array.clone(), move source])
+    emit(mut p, reset_line, [if by_ref && !detached { "ref" } else { "copy" }, array.clone(), move source])
     // An aggregate temporary can die as soon as getIterator hands off.
     if p.temps == source_end { cleanup(mut p, base, line) }
-    let complex = !unpack && is_variable(p) && p.tokens[p.cursor+1].text != ")"
+    let complex = !unpack && (!is_variable(p) || global_operand(p) || p.tokens[p.cursor+1].text != ")")
     let key = if arrow == first { "" } else { temporary(mut p) }
-    if !unpack && !complex && bare_globals(p) { reject_globals_write(mut p, line) }
     let value = if unpack || complex { temporary(mut p) } else { name_of(mut p)? }
     if value == "this" { emit(mut p, line, ["declaration_error", "Cannot re-assign $$this"]) }
     let index = temporary(mut p)
