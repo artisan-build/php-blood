@@ -218,9 +218,9 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
     let factory = std.text.eq_ignore_ascii_case(w[1], "ReflectionMethod::createFromMethodName")
     let receiver = if factory { 0 } else { h.vars[variable(w[3])] }
     let handled = reflection_dispatch(mut h, code, w, receiver, factory, mut out)
-    // A temporary reflector can die in the following chained call. Its
-    // inspected object must already belong to the reflector alone by then.
-    if handled && w[0] == "construct" && out.fatal.is_empty() && !out.unsupported {
+    // PHP releases argument temporaries before the reflector itself. The
+    // order is observable when the next allocation reuses an object ID.
+    if handled && out.fatal.is_empty() && h.raised == 0 && !out.unsupported {
         for i in 4..w.len() {
             if w[i].starts_with("@") && !w[i].contains("/") && w[i] != w[3] { bind(mut h, .Var(variable(w[i])), 0) }
         }
