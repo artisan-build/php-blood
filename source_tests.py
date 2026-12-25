@@ -1869,6 +1869,15 @@ for ($i = 0; $i < 2; ++$i) {
         $q=new SplPriorityQueue;$q->insert('old',1);
         try{$q->__unserialize([[],['flags'=>3,'heap_elements'=>[['priority'=>2,'data'=>'new'],[]]]]);}
         catch(Throwable $e){echo $e->getMessage();}var_dump($q,$q->extract());''')
+    compare_source('SPL inventories use a different order from reflection', b'''<?php
+        var_dump(spl_classes(), (new ReflectionExtension('SPL'))->getClassNames());''')
+    compare_source('SPL hashes follow object handles through reuse', b'''<?php
+        $s=new SplObjectStorage; $hash=spl_object_hash(...); $keep=[];
+        for($i=0;$i<18;$i++) $keep[]=new stdClass;
+        $o=new stdClass; var_dump($s->getHash($o),$hash($o));
+        unset($o); var_dump(spl_object_hash(object:new stdClass));''')
+    compare_source('storage failures include the native method frame', b'''<?php
+        try { (new SplObjectStorage)->getHash(1); } catch (TypeError $e) { echo $e->getTraceAsString(); }''')
     compare_source('MultipleIterator clones reset flags but share their child cursors', b'''<?php
         $m=new MultipleIterator(3);$a=new ArrayIterator([1,2]);$m->attachIterator($a,'left');
         $copy=clone $m;$copy->next();var_dump($copy->getFlags(),$copy->current(),$m->current());
@@ -1884,7 +1893,7 @@ for ($i = 0; $i < 2; ++$i) {
         if result != 'pass':
             raise SystemExit(f'SPL/{case}: {result}')
         print('PASS SPL', case)
-    for case in ['bug70053', 'SplHeap_isEmpty', 'heap_001', 'heap_002', 'heap_007', 'heap_008', 'heap_009',
+    for case in ['spl_classes', 'bug70053', 'SplHeap_isEmpty', 'heap_001', 'heap_002', 'heap_007', 'heap_008', 'heap_009',
                  'heap_it_current_empty', 'spl_heap_isempty', 'pqueue_001', 'pqueue_003', 'pqueue_004',
                  'pqueue_compare_basic', 'pqueue_current_error', 'spl_pq_top_basic', 'spl_pq_top_error_empty',
                  'SplHeap_serialize_error_handling', 'SplPriorityQueue_unserialize_invalid_flags',
