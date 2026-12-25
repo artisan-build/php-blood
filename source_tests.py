@@ -2408,6 +2408,9 @@ for ($i = 0; $i < 2; ++$i) {
                  query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
                  'streams/bug46426', 'file/fnmatch_basic', 'general_functions/parse_ini_booleans', 'general_functions/parse_ini_basic',
                  'streams/stream_get_transports', 'streams/stream_is_local', 'streams/stream_get_meta_data_file_error',
+                 'streams/stream_context_create_error', 'streams/stream_context_set_options_basic',
+                 'streams/stream_context_get_params_001', 'streams/stream_context_set_params_notification_error',
+                 'streams/stream_context_set_params_notification_valid_then_invalid',
                  'strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',
                  'array/sort/uasort_variation8', 'array/sort/uasort_variation10', 'array/sort/uasort_variation11']:
@@ -2844,6 +2847,20 @@ for ($i = 0; $i < 2; ++$i) {
             rewind($f); fread($f,4); var_dump(socket_get_status($f));
         }
         var_dump(stream_get_meta_data(fopen('data:text/plain;mode=other;name=a;name=b;uri=ignored,abc','r')));''')
+    compare_source('context writes keep earlier options after a malformed wrapper and preserve snapshots', br'''<?php
+        $c=stream_context_set_default(['w'=>['k'=>1]]); $before=stream_context_get_options($c);
+        try {stream_context_set_options($c,['w'=>['k'=>2,42],'bad'=>false]);}
+        catch(ValueError $e){echo $e->getMessage();}
+        var_dump($before,stream_context_get_params(stream_context_get_default()));''')
+    compare_source('opening a memory stream with a context does not attach that context', br'''<?php
+        $c=stream_context_create(['w'=>['k'=>1]]); $f=fopen('php://memory','w',context:$c);
+        var_dump($f,stream_context_get_options($f)); stream_context_set_option($f,"w\0x",'k',"a\0b");
+        var_dump(stream_context_get_options($c),stream_context_get_options($f),get_resources('stream-context'));
+        fclose($f); var_dump(get_resources('stream-context'));''')
+    compare_source('invalid notification replacement removes the previous callback', br'''<?php
+        $c=stream_context_create(params:['notification'=>'STRLEN']); var_dump(stream_context_get_params($c));
+        try {stream_context_set_params($c,['notification'=>'missing']);} catch(TypeError $e) {echo $e->getMessage();}
+        var_dump(stream_context_get_params($c));''')
     compare_source('temporary files preserve the cursor and need no default context', br'''<?php
         $f=tmpfile();fwrite($f,'abc');ftruncate($f,1);fwrite($f,'z');
         var_dump($f,get_resources('stream-context'),bin2hex(stream_get_contents($f,-1,0)));

@@ -126,14 +126,14 @@ priv fn stream_closed(h: Heap, id: i64) -> bool {
 
 priv fn default_context(mut h: Heap) -> i64 {
     if h.stream_context == 0 {
-        h.stream_context = h.next_resource
-        h.next_resource += 1
+        let index = new_context(mut h, 0)
+        h.stream_context = h.contexts[index].id
     }
     h.stream_context
 }
 
 priv fn resource_kind(h: Heap, id: i64) -> str {
-    if id == h.stream_context { return "stream-context" }
+    if context_resource(h, id) { return "stream-context" }
     if stream_closed(h, id) { "Unknown" } else { "stream" }
 }
 
@@ -157,6 +157,9 @@ priv fn resource_list(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
     for stream in h.streams {
         let slot = stream.id.to_u64()
         if stream.wrapped && live[slot] && !stream.closed { live[slot+1] = true }
+    }
+    for ctx in h.contexts {
+        if ctx.owner != 0 && live[ctx.owner.to_u64()] && !stream_closed(h, ctx.owner) { live[ctx.id.to_u64()] = true }
     }
     let result = allocate(mut h)
     for slot in 1..live.len() {
@@ -528,11 +531,12 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     let sink = op == "fopen" && comma == input.len() && (prefix == "php://output" || prefix == "php://stdout" || prefix == "php://stderr")
     if !source && !memory && !sink && !prefix.starts_with("data:") { out.unsupported = true; return .Null }
     let context: u64 = if op == "fopen" { 3 } else { 2 }
-    if args.len() > context && args[context] != Value.Null && args[context] != Value.Stream(h.stream_context) {
-        out.fatal = "TypeError: $op(): supplied resource is not a valid Stream-Context resource"
-        return .Null
-    }
-    let _ = default_context(mut h)
+    if args.len() > context && args[context] is .Stream(handle) {
+        if !context_resource(h, handle) {
+            out.fatal = "TypeError: $op(): supplied resource is not a valid Stream-Context resource"
+            return .Null
+        }
+    } else { let _ = default_context(mut h) }
     if sink {
         let modes: Vec<str> = ["w", "wb", "wt", "a", "ab", "at"]
         if !modes.contains(binary_text(args[1])) { out.unsupported = true; return .Null }

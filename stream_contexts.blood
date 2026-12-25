@@ -1,0 +1,131 @@
+namespace php_blood
+
+priv struct StreamOption { wrapper: Value, name: Value, value: Value }
+priv struct StreamContext { id: i64, owner: i64, options: Vec<StreamOption>, notifier: Option<Binding> }
+
+priv fn context_builtin(op: str) -> bool {
+    match op {
+        "stream_context_create" | "stream_context_get_default" | "stream_context_set_default" |
+        "stream_context_get_params" | "stream_context_set_params" | "stream_context_get_options" |
+        "stream_context_set_option" | "stream_context_set_options" => true, _ => false,
+    }
+}
+
+priv fn context_resource(h: Heap, id: i64) -> bool {
+    for ctx in h.contexts { if ctx.id == id { return true } }
+    false
+}
+
+priv fn new_context(mut h: Heap, owner: i64) -> u64 {
+    let index = h.contexts.len()
+    h.contexts.push(StreamContext { id: h.next_resource, owner, options: [], notifier: .None })
+    h.next_resource += 1
+    index
+}
+
+// PHP takes C strings for both keys, even when the value is binary.
+priv fn context_key(key: Value) -> Value {
+    let .Binary(bytes) = key else { assert false; return .Null }
+    for i in 0..bytes.len() { if bytes[i] == 0 { return .Binary(bytes[0..i].to_vec()) } }
+    key.clone()
+}
+
+priv fn context_option(mut ctx: StreamContext, wrapper: Value, name: Value, value: Value, mut out: Output) {
+    if value is .Object(_) || value is .Array(_) || value is .Stream(_) { out.unsupported = true; return }
+    let group = context_key(wrapper)
+    let key = context_key(name)
+    for i in 0..ctx.options.len() {
+        if ctx.options[i].wrapper == group && ctx.options[i].name == key {
+            ctx.options[i].value = value.clone()
+            return
+        }
+    }
+    ctx.options.push(StreamOption { wrapper: move group, name: move key, value: value.clone() })
+}
+
+// Validation is incremental. A malformed wrapper does not roll back writes.
+priv fn context_options(mut h: Heap, index: u64, table: u64, mut out: Output) {
+    for group in h.tables[table].entries {
+        if group.cell == 0 { continue }
+        if group.key is .Binary(_) && h.cells[group.cell].value is .Array(child) {
+            for item in h.tables[child].entries {
+                if item.cell == 0 || !(item.key is .Binary(_)) { continue }
+                context_option(mut h.contexts[index], group.key, item.key, h.cells[item.cell].value, mut out)
+                if out.unsupported { return }
+            }
+        } else {
+            out.fatal = "ValueError: Options should have the form [\"wrappername\"][\"optionname\"] = $$value"
+            return
+        }
+    }
+}
+
+priv fn context_params(mut h: Heap, code: Vec<Instruction>, op: str, index: u64, table: u64, mut out: Output) {
+    let entries = h.tables[table].entries.len()
+    let notify = position(h.tables[table], .Binary(std.bytes.of_str("notification")))
+    if notify < entries {
+        // PHP removes the old callback before validating its replacement.
+        h.contexts[index].notifier = .None
+        let raw = detail(h, table, notify)
+        let probe = output(false)
+        let b = resolve_callable(h, code, raw, mut probe)
+        if b.target == code.len() && b.builtin.is_empty() {
+            let label = if op == "stream_context_create" { "options" } else { "context" }
+            out.fatal = "TypeError: $op(): Argument #1 ($$$label) must be an array with valid callbacks as values, ${loader_reason(h, code, raw)}"
+            return
+        }
+        if raw is .Object(_) || b.receiver is .Object(_) { out.unsupported = true; return }
+        h.contexts[index].notifier = .Some(move b)
+    }
+    let pos = position(h.tables[table], .Binary(std.bytes.of_str("options")))
+    if pos == entries { return }
+    let cell = h.tables[table].entries[pos].cell
+    if h.cells[cell].value is .Array(child) { context_options(mut h, index, child, mut out) }
+    else { out.fatal = "TypeError: Invalid stream/context parameter" }
+}
+
+priv fn context_call(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    let defaults = op == "stream_context_get_default" || op == "stream_context_set_default"
+    let creating = op == "stream_context_create"
+    let id = if defaults { default_context(mut h) } else if creating { 0 } else if args[0] is .Stream(handle) { handle } else { assert false; return .Null }
+    if stream_closed(h, id) {
+        let label = if op == "stream_context_get_options" { "stream_or_context" } else { "context" }
+        out.fatal = "TypeError: $op(): Argument #1 ($$$label) must be a valid stream/context"
+        return .Null
+    }
+    // A stream with no attached context gets its own, never the default.
+    let index = for i in 0..h.contexts.len() {
+        if id != 0 && (h.contexts[i].id == id || h.contexts[i].owner == id) { break i }
+    } else { new_context(mut h, id) }
+    if defaults || creating {
+        if !args.is_empty() && args[0] is .Array(options) { context_options(mut h, index, options, mut out) }
+        if out.fatal.is_empty() && args.len() == 2 && args[1] is .Array(params) { context_params(mut h, code, op, index, params, mut out) }
+        return .Stream(h.contexts[index].id)
+    }
+    if args.len() == 1 {
+        let options = allocate(mut h)
+        for i in 0..h.contexts[index].options.len() {
+            let item = h.contexts[index].options[i].clone()
+            query_field(mut h, options, [item.wrapper, item.name], item.value)
+        }
+        if op == "stream_context_get_options" { return .Array(options) }
+        let params = allocate(mut h)
+        if h.contexts[index].notifier is .Some(b) {
+            let binding_copy = b.clone()
+            let callback = loader_value(mut h, code, .Null, binding_copy)
+            metadata_field(mut h, params, "notification", move callback)
+        }
+        metadata_field(mut h, params, "options", .Array(options))
+        return .Array(params)
+    }
+    let named = args.len() >= 3 && args[2] != Value.Null
+    if args[1] is .Array(table) {
+        if named { out.fatal = "ValueError: $op(): Argument #3 ($$option_name) must be null when argument #2 ($$wrapper_or_options) is an array" }
+        else if args.len() == 4 { out.fatal = "ValueError: $op(): Argument #4 ($$value) cannot be provided when argument #2 ($$wrapper_or_options) is an array" }
+        else if op == "stream_context_set_params" { context_params(mut h, code, op, index, table, mut out) }
+        else { context_options(mut h, index, table, mut out) }
+    } else if !named { out.fatal = "ValueError: $op(): Argument #3 ($$option_name) cannot be null when argument #2 ($$wrapper_or_options) is a string" }
+    else if args.len() < 4 { out.fatal = "ValueError: $op(): Argument #4 ($$value) must be provided when argument #2 ($$wrapper_or_options) is a string" }
+    else { context_option(mut h.contexts[index], args[1], args[2], args[3], mut out) }
+    .Bool(true)
+}
