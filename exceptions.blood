@@ -745,6 +745,10 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut ou
         if frame.resume is .StringSort(_) {
             let .StringSort(call) = move frame.resume else { assert false; return 0 }
             let _ = continue_string_sort(mut h, code, frame.caller, move call, .Binary([]), true, mut out)
+        } else if frame.resume is .BuiltinArgument(call) && call.filter_attempt > 0 {
+            // Unlike false, an exception leaves a live filter on the stream.
+            out.unsupported = true
+            return frame.caller
         } else if frame.resume is .BuiltinArgument(call) && call.join.csv is .Some(_) {
             // fputcsv writes the row before propagating the failed conversion.
             let .BuiltinArgument(saved) = move frame.resume else { assert false; return 0 }
