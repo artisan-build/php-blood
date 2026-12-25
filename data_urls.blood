@@ -117,10 +117,14 @@ priv enum ChunkPhase { Start, Size, Extension, HeaderLF, Body, Separator, BodyLF
 @derive(Copy)
 priv struct ChunkState { phase: ChunkPhase, remaining: u64 }
 
+@derive(Copy)
+priv enum QuotePhase { Text, Escape, High(u8), Whitespace, Carriage, Separator(u64) }
+
 priv struct ByteFilter {
     id: i64, mode: i64, kind: str, prepend: bool, removed: bool,
     width: u64, separator: Vec<u8>, binary: bool, force: bool,
     base64: Base64State, pending: Vec<u8>, column: u64,
+    quote: QuotePhase, explicit_break: bool, emitted: u64,
     read: ChunkState, write: ChunkState
 }
 
@@ -128,6 +132,7 @@ priv fn new_filter(id: i64, mode: i64, move kind: str, prepend: bool) -> ByteFil
     let state = ChunkState { phase: .Start, remaining: 0 }
     ByteFilter { id, mode, kind: move kind, prepend, removed: false, read: state, write: state,
         base64: Base64State { bits: 0, buffer: 0, padding: 0 }, pending: [], column: 0,
+        quote: .Text, explicit_break: false, emitted: 0,
         width: 0, separator: [13,10], binary: false, force: false }
 }
 
@@ -143,6 +148,7 @@ priv fn conversion_options(h: Heap, mut filter: ByteFilter, options: Value, mut 
         } else if key == "line-break-chars" {
             let .Binary(s) = value else { out.unsupported = true; return }
             filter.separator = s.clone()
+            filter.explicit_break = true
         } else if key == "binary" { filter.binary = truth(h, value) }
         else if key == "force-encode-first" { filter.force = truth(h, value) }
     }
@@ -156,13 +162,15 @@ priv fn convert_bucket(mut filter: ByteFilter, mut bytes: Vec<u8>, flush: bool, 
         return true
     }
     let result: Vec<u8> = []
+    let capacity = bytes.len()
+    if capacity == 0 && kind == "convert.quoted-printable-encode" { return true }
+    if !filter.pending.is_empty() {
+        for b in bytes { filter.pending.push(b) }
+        bytes = filter.pending.clone()
+        filter.pending = []
+    }
     if kind == "convert.base64-encode" {
         // A read exposes only complete quartets until the source reports EOF.
-        if !filter.pending.is_empty() {
-            for b in bytes { filter.pending.push(b) }
-            bytes = filter.pending.clone()
-            filter.pending = []
-        }
         if !flush && bytes.len()%3 != 0 {
             let end = bytes.len()/3*3
             filter.pending = bytes[end..].to_vec()
@@ -183,11 +191,10 @@ priv fn convert_bucket(mut filter: ByteFilter, mut bytes: Vec<u8>, flush: bool, 
     } else if kind == "convert.quoted-printable-encode" {
         let wrap = filter.width >= 4
         let hex = "0123456789ABCDEF"
-        let column: u64 = 0
+        let column = filter.column
         let i: u64 = 0
         let spaces: u64 = 0
         let trailing = false
-        let capacity = bytes.len()
         let resume: u64 = 0
         while i < bytes.len() {
             let b = bytes[i]
@@ -196,10 +203,33 @@ priv fn convert_bucket(mut filter: ByteFilter, mut bytes: Vec<u8>, flush: bool, 
                 while n < filter.separator.len() && i+n < bytes.len() && bytes[i+n] == filter.separator[n] { n += 1 }
                 if n == filter.separator.len() {
                     for part in filter.separator { result.push(part) }
+                    filter.emitted = 0
                     i += n; column = 0; continue
                 }
-                if i+n == bytes.len() { break }
+                if i+n == bytes.len() {
+                    // PHP consumes a possible line break before emitting it.
+                    // At the end of a bucket only the space already allocated
+                    // can be used, but the next bucket can still finish CRLF.
+                    filter.pending = bytes[i..].to_vec()
+                    while capacity < result.len() { capacity *= 2 }
+                    while filter.emitted < n {
+                        let part = filter.separator[filter.emitted]
+                        if part >= 32 && part < 127 { out.unsupported = true; return false }
+                        if column+3 >= filter.width {
+                            if result.len()+1+filter.separator.len() > capacity { break }
+                            result.push('=')
+                            for c in filter.separator { result.push(c) }
+                            column = 0
+                        }
+                        if result.len()+3 > capacity { break }
+                        result.push('='); result.push(hex.byte(part.to_u64()/16)); result.push(hex.byte(part.to_u64()%16))
+                        column += 3
+                        filter.emitted += 1
+                    }
+                    break
+                }
                 resume = i+n+1
+                if filter.emitted != 0 { i += filter.emitted; filter.emitted = 0; continue }
             }
             let space = !filter.binary && (b == 9 || b == 32)
             if space && wrap && i >= spaces {
@@ -228,22 +258,38 @@ priv fn convert_bucket(mut filter: ByteFilter, mut bytes: Vec<u8>, flush: bool, 
             column += width
             i += 1
         }
+        filter.column = column
     } else {
-        let i: u64 = 0
-        while i < bytes.len() {
-            if bytes[i] != '=' { result.push(bytes[i]); i += 1; continue }
-            i += 1
-            if i+1 < bytes.len() && hex_value(bytes[i]) < 16 && hex_value(bytes[i+1]) < 16 {
-                result.push((hex_value(bytes[i])*16+hex_value(bytes[i+1])).to_u8())
-                i += 2
-            } else if !filter.separator.is_empty() && i+filter.separator.len() <= bytes.len() && bytes[i..i+filter.separator.len()].to_vec() == filter.separator {
-                i += filter.separator.len()
-            } else if i == bytes.len() || (i+1 == bytes.len() && hex_value(bytes[i]) < 16) { break }
-            else if filter.separator == [13,10] && (bytes[i] == 13 || bytes[i] == 10) { i += 1 }
-            else {
-                while i < bytes.len() && (bytes[i] == 9 || bytes[i] == 32) { i += 1 }
-                if i < bytes.len() { return false }
+        // Unlike Base64 padding, a partial escape survives even fflush().
+        for b in bytes {
+            if filter.quote is .Carriage {
+                filter.quote = .Text
+                if b == 10 { continue }
             }
+            if filter.quote is .Separator(n) {
+                if n < filter.separator.len() && filter.separator[n] == b {
+                    filter.quote = .Separator(n+1)
+                    continue
+                }
+                if n < filter.separator.len() { for i in 0..n { result.push(filter.separator[i]) } }
+                filter.quote = .Text
+            }
+            if filter.quote is .Text {
+                if b == '=' { filter.quote = .Escape } else { result.push(b) }
+            } else if filter.quote is .High(first) {
+                if hex_value(b) >= 16 { return false }
+                // PHP accepts lowercase but subtracts the uppercase offset.
+                // The extra bit survives only in the second digit: =4a is j.
+                let low = if b >= 'A' { b-55 } else { b-'0' }
+                result.push((first*16) | low)
+                filter.quote = .Text
+            } else if b == 9 || b == 32 { filter.quote = .Whitespace }
+            else if filter.explicit_break && !filter.separator.is_empty() && filter.separator[0] == b { filter.quote = .Separator(1) }
+            else if filter.quote is .Whitespace { return false }
+            else if !filter.explicit_break && b == 13 { filter.quote = .Carriage }
+            else if !filter.explicit_break && b == 10 { filter.quote = .Text }
+            else if hex_value(b) < 16 { filter.quote = .High(hex_value(b).to_u8()) }
+            else { return false }
         }
     }
     if result.len() > 1048576 { out.unsupported = true; return false }
@@ -714,9 +760,6 @@ priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64,
     if h.streams[index].consumed < h.streams[index].decoded.len() { out.unsupported = true; return .Null }
     if h.streams[index].sink is .Input && h.streams[index].writable { out.unsupported = true; return .Null }
     if count == 0 && !flush { return .Int(0) }
-    for filter in h.streams[index].chain {
-        if (filter.mode & 2) != 0 && std.text.ascii_lower_str(filter.kind).starts_with("convert.quoted-printable") { out.unsupported = true; return .Null }
-    }
     if h.streams[index].sink is .Input { return .Bool(false) }
     if !(h.streams[index].sink is .Memory) && !(h.streams[index].sink is .Temporary) {
         let bytes = data[..count]
@@ -934,6 +977,9 @@ priv fn read_chunks(mut stream: DataStream, op: str, count: u64, mut out: Output
             if !fill_decoded(mut stream, op, count-result.len(), mut out) {
                 if op == "fgets" || op == "fgetcsv" { stream.position += result.len(); return .None }
                 if result.is_empty() { return .None }
+                // Copy operations issue another read after a short success.
+                // fread returns immediately, leaving earlier buckets queued.
+                if op != "fread" && stream.consumed < stream.decoded.len() { continue }
                 break
             }
             if stream.decoded.is_empty() { break }
@@ -1032,7 +1078,6 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
                 let pending: Vec<u8> = []
                 for i in start..end { pending.push(map_byte(h.streams[index].buffered_map, h.streams[index].bytes[i])) }
                 if !prepend {
-                    if std.text.ascii_lower_str(filter.kind) != "convert.base64-decode" { out.unsupported = true; return .Null }
                     if !convert_bucket(mut filter, mut pending, false, mut out) {
                         diagnose(mut out, "Warning: $op(): Stream filter (${filter.kind}): invalid byte sequence")
                         diagnose(mut out, "Warning: $op(): Filter failed to process pre-buffered data")
@@ -1051,6 +1096,10 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
                 h.streams[index].chain.push(move reader)
                 filter.mode = 2
                 filter.base64 = Base64State { bits: 0, buffer: 0, padding: 0 }
+                filter.quote = .Text
+                filter.pending = []
+                filter.column = 0
+                filter.emitted = 0
             }
         }
         h.next_resource += 1
@@ -1080,8 +1129,6 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         op != "ftell" && op != "feof" && !(op == "fclose" && id > 3) { out.unsupported = true; return .Null }
     let unread = h.streams[index].consumed < h.streams[index].decoded.len()
     if unread && (op == "fseek" || op == "ftruncate") { out.unsupported = true; return .Null }
-    let converting = for filter in h.streams[index].chain { if (filter.mode & 1) != 0 && std.text.ascii_lower_str(filter.kind).starts_with("convert.quoted-printable") { break true } } else { false }
-    if op == "fgetcsv" && converting { out.unsupported = true; return .Null }
     if op == "fgetcsv" { return csv_read(mut h, index, args, mut out) }
     if op == "fflush" || op == "rewind" || op == "fseek" {
         let _ = write_bytes(mut h, index, op, [], 0, mut out)
@@ -1176,15 +1223,6 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     let start = h.streams[index].cursor
     let size = h.streams[index].bytes.len()
     let available = if start < size { size-start } else { 0 }
-    if converting && !(unread && available == 0) {
-        if op != "stream_get_contents" || limit >= 0 || unread { out.unsupported = true; return .Null }
-        let bytes = if available > 0 { h.streams[index].bytes[start..size].to_vec() } else { [] }
-        let _ = filter_chunks(mut h.streams[index].chain, 1, mut bytes, op, true, mut out)
-        h.streams[index].cursor += available
-        h.streams[index].position += bytes.len()
-        h.streams[index].eof = true
-        return .Binary(move bytes)
-    }
     if unread || chunked(h.streams[index].chain, 1) {
         if op == "stream_get_line" {
             let ending = if args.len() == 3 && args[2] is .Binary(text) { text.clone() } else { [] }

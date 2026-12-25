@@ -2555,6 +2555,7 @@ for ($i = 0; $i < 2; ++$i) {
             var_dump(parse_url($u),parse_url($u, PHP_URL_PORT));
         }''')
     for case in ['url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
+                 'url/base64_decode_basic_001', 'url/base64_decode_basic_002',
                  'array/sort/natcasesort_basic', *(f'array/sort/natcasesort_variation{i}' for i in (4, 5, 6, 7, 8, 10, 11)),
                  'general_functions/008', 'general_functions/highlight_heredoc', 'strings/005', 'math/constants',
                  'math/base_convert_error', 'math/base_convert_variation2', 'math/base_convert_variation3',
@@ -2620,7 +2621,8 @@ for ($i = 0; $i < 2; ++$i) {
     cases = '''
         gh11010 strings/bug51899 file/bug51094 file/bug63512
         general_functions/bug47859 general_functions/parse_ini_numeric_entry_name
-        url/base64_encode_basic_002 url/parse_url_relative_scheme url/parse_url_basic_011
+        url/base64_encode_basic_001 url/base64_encode_basic_002 url/base64_decode_basic_003 url/base64_loop_001
+        url/parse_url_relative_scheme url/parse_url_basic_011
         strings/parse_str_basic1
         file/basename_basic file/basename_variation1 file/basename_variation2
         file/dirname_basic file/pathinfo_basic1 file/pathinfo_basic2
@@ -3111,6 +3113,14 @@ for ($i = 0; $i < 2; ++$i) {
         stream_filter_append($s,'convert.base64-encode',2);
         var_dump(fwrite($s,'f'),ftell($s),stream_filter_remove($f),ftell($s));
         rewind($s); var_dump(stream_get_contents($s));''')
+    compare_source('quoted-printable filters retain half an escape across flush and treat lowercase specially', br'''<?php
+        $s=fopen('php://memory','w+');
+        stream_filter_append($s,'convert.quoted-printable-decode',2);
+        fwrite($s,'=4'); fflush($s); fwrite($s,'a=4A'); rewind($s);
+        var_dump(stream_get_contents($s),quoted_printable_decode('=4a=4A'));
+        $s=fopen('php://memory','w+'); fwrite($s,'abc=='); rewind($s);
+        stream_set_chunk_size($s,2); stream_filter_append($s,'convert.quoted-printable-decode',1);
+        var_dump(stream_get_contents($s),feof($s));''')
     compare_source('dechunk preserves parser state across writes and rewinds', br'''<?php
         $s=fopen('php://memory','w+');
         stream_filter_append($s,'dechunk',STREAM_FILTER_WRITE);
