@@ -1272,6 +1272,12 @@ if __name__ == '__main__':
         $p=print_r(...);var_dump($p(fn($a)=>$a,true));
         var_dump(array_map('print_r',[1,2],[true,false]));''')
     diagnostics('invalid print_r return flag', b'<?php print_r(1,[]);', 255)
+    compare_source('substring lengths distinguish missing entries from null elements', br'''<?php
+        class R {function __toString(){global $later;$later='changed';return 'X';}}
+        $later='old';$replace=[new R,&$later];$f=substr_replace(...);
+        var_dump($f(['a'=>'abc',7=>'def'],$replace,1,[null]));
+        var_dump(substr_replace(length:null,offset:1,string:['abc'],replace:'X'));
+        var_dump($f("a\0b",'!',PHP_INT_MIN,PHP_INT_MAX));''')
     compare_source('replacement order, sparse keys and live references', br'''<?php
         class X{function __toString(){global $y;$y='z';return 'a';}}
         $y='b';var_dump(str_replace([new X,&$y],['b','!'],'abz',$n),$n);

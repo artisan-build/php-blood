@@ -1736,6 +1736,17 @@ test "translation releases the matched replacement after a throwing conversion" 
     }
 }
 
+test "substring replacement releases both sides of an interrupted splice" {
+    let code = compile_php("<?php class X{function __toString(){throw new Exception;}} try{substr_replace(['abc','def'],['x',new X],1,1);}catch(Exception $$e){echo 5;}")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "replacement releases prior subjects when a conversion throws" {
     let code = compile_php("<?php class X{function __toString(){throw new Exception;}} try{str_replace(['a','b'],['b','c'],['aba',new X],$$n);}catch(Exception $$e){echo 5;}")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex } {

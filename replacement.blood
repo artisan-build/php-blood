@@ -161,15 +161,68 @@ priv fn replace_next(mut h: Heap, args: Vec<Value>, fold: bool, mut state: Repla
             state.part = .Search
         }
     }
-    let .Array(id) = args[2] else { return state.results[0].clone() }
+    replacement_result(mut h, args[2], state.results)
+}
+
+priv fn replacement_result(mut h: Heap, subject: Value, results: Vec<Value>) -> Value {
+    let .Array(id) = subject else { return results[0].clone() }
     let dst = allocate(mut h)
     let pos: u64 = 0
     for i in 0..h.tables[id].entries.len() {
         if h.tables[id].entries[i].cell == 0 { continue }
         let key = h.tables[id].entries[i].key.clone()
-        let c = create(mut h, state.results[pos].clone())
+        let c = create(mut h, results[pos].clone())
         insert(mut h, dst, move key, c)
         pos += 1
     }
     .Array(dst)
+}
+
+// Missing lengths consume the tail. An explicit null *inside* a length
+// array instead casts to zero, inserting without removing any bytes.
+priv fn span_number(mut h: Heap, arg: Value, mut cursor: u64, fallback: i64, mut out: Output) -> i64 {
+    if arg == Value.Null { return fallback }
+    let value = if arg is .Array(_) { replacement_item(h, arg, mut cursor) } else { arg.clone() }
+    if value == Value.Undefined { return fallback }
+    let .Int(n) = convert(mut h, value, "int", mut out) else { out.unsupported = true; return 0 }
+    n
+}
+
+priv fn replace_span(mut h: Heap, args: Vec<Value>, mut state: Replacement, mut join: JoinState, mut out: Output) -> Value {
+    loop {
+        if join.item == Value.Undefined {
+            if state.part is .Subject {
+                join.item = replacement_item(h, args[0], mut state.subject)
+                if join.item == Value.Undefined { break }
+            } else {
+                join.item = if args[1] is .Array(_) { replacement_item(h, args[1], mut state.substitute) } else { args[1].clone() }
+                if join.item == Value.Undefined { join.item = .Binary([]) }
+            }
+            if join.item is .Object(id) && inherits(h.tables[id], "Stringable") { return .Null }
+        }
+        let .Binary(bytes) = convert(mut h, join.item, "string", mut out) else { out.unsupported = true; return .Null }
+        join.item = .Undefined
+        if !out.fatal.is_empty() { return .Null }
+        if state.part is .Subject {
+            let size = bytes.len().to_i64()
+            let offset = span_number(mut h, args[2], mut state.search, 0, mut out)
+            let length = if args.len() == 4 { span_number(mut h, args[3], mut join.cursor, size, mut out) } else { size }
+            let first = if offset < -size { 0 } else if offset < 0 { size+offset } else if offset > size { size } else { offset }
+            let end = if length < 0 { size+length } else if length > size-first { size } else { first+length }
+            // Freeze both sides before the replacement's __toString can run.
+            for i in 0..first.to_u64() { state.bytes.push(bytes[i]) }
+            let stop = if end < first { first } else { end }
+            for i in stop.to_u64()..bytes.len() { join.bytes.push(bytes[i]) }
+            state.part = .Substitute
+        } else {
+            state.size += state.bytes.len()+bytes.len()+join.bytes.len()
+            if state.size > 1048576 { out.unsupported = true; return .Null }
+            for b in bytes { state.bytes.push(b) }
+            for b in join.bytes { state.bytes.push(b) }
+            join.bytes.clear()
+            state.results.push(.Binary(std.mem.take(mut state.bytes)))
+            state.part = .Subject
+        }
+    }
+    replacement_result(mut h, args[0], state.results)
 }

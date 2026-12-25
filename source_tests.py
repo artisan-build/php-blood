@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+call_with_refs
 bug67368
 gh16408
 binary bug46811 bug60362 bug66015 bug69568
@@ -1956,6 +1957,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'strings/strip_tags_array', 'strings/strip_tags_basic1', 'strings/strip_tags_basic2',
                  *(f'strings/strip_tags_variation{i}' for i in (2, 4, 6, 7, 8, 9, 10, 11)),
                  'strings/nl2br', *(f'strings/nl2br_variation{i}' for i in range(1, 5)),
+                 'strings/substr_replace',
                  'strings/strtr_basic', *(f'strings/strtr_variation{i}' for i in (1, 2, 3, 4, 8)),
                  *(f'strings/{op}_{suffix}' for op in ('strspn', 'strcspn')
                    for suffix in ('basic', 'variation6', 'variation10', 'variation11', 'variation12')),
@@ -1998,6 +2000,7 @@ for ($i = 0; $i < 2; ++$i) {
         general_functions/register_tick_function_error general_functions/unregister_tick_function_error
         general_functions/tick_function_with_trampoline general_functions/tick_function_remove_trampoline_with_no_functions_set_up
         strings/str_ireplace strings/str_replace_array_refs2
+        strings/substr_replace_array strings/substr_replace_array_unset strings/substr_replace_error
         versioning/version_compare versioning/version_compare_invalid_operator versioning/version_compare_op_abbrev
         strings/printf_basic1 strings/printf_basic2 strings/printf_basic4 strings/printf_basic5
         strings/printf_basic3 strings/printf_basic6 strings/printf_basic9 strings/printf_error strings/sprintf_star
