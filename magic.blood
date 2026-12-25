@@ -543,12 +543,16 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         write_slot(mut h, w[2], move value, mut out)
     } else if op == "fetch" {
         // A read-modify-write creates a null slot even if the arithmetic throws.
+        let before = out.notices.len()
         if missing && w.len() > 4 && w[4] == "update" {
             let _ = property_write(mut h, id, name, .Assign, mut out)
             if !out.fatal.is_empty() { return pc+1 }
             diagnose(mut out, "Warning: Undefined property: ${display_class(owner)}::$$$name")
         }
         let c = property_read(h, id, name, mut out)
+        if updating && w.len() > 5 && out.notices.len() > before {
+            out.notices[out.notices.len()-1].offset = .Property { table: id, index }
+        }
         let v = if c == 0 { Value.Null } else { h.cells[c].value.clone() }
         // A failed ++ or -- still attempts to write the original value back.
         // A readonly error then takes precedence over the operand type error.

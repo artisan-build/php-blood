@@ -59,11 +59,11 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,480 selected programs in three groups, including all 21 `traits/constant_*` programs.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,481 selected programs in three groups, including all 21 `traits/constant_*` programs.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,968 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 1,969 Zend programs against literal `--EXPECT--` bytes.
   They also check 419 standard extension tests (193 array, 148 string, thirteen HTTP, six path, four file, five stream, four object, 23 general functions, five math, three versioning, twelve serialization and three URL tests), 107 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 298 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
@@ -316,6 +316,8 @@ Each part of a `for` header accepts comma-separated expressions. Only the last c
 For an absent `$GLOBALS['x']`, `+= 3` warns before creating the variable. If the handler throws, the variable stays absent. If it sets `x` to 10 and returns, the original update still starts from null and writes 3.
 
 The same throwing handler leaves `$x` set to 3 after `$x += 3` or `${'x'} += 3`. PHP already knows the local slot and finishes the operation. With `$x /= 0`, the catch block gets a `DivisionByZeroError` whose previous exception came from the warning handler.
+
+For `$box->x += 2`, suppose the property is unset and the warning handler writes 10, then throws. The catch block sees 12 for a declared property and 10 for a dynamic property. A handler that returns normally lets both reach 12. A plain read still returns null even if the handler populated the property.
 
 Moving `function take($x) {}` across a call to `take($a[])` changes whether a catch block can run. PHP rejects the read during compilation if it already knows the parameter takes a value. A forward or recursive call checks it at runtime instead. A reference parameter can append a new element.
 

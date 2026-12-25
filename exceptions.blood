@@ -215,7 +215,8 @@ priv fn continue_message(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, 
         release(mut h, receiver)
         if pc == code.len() && h.cells[h.raised].value is .Object(error) {
             set_detail(mut h, error, 3, .Binary(std.bytes.of_str("[no active file]")))
-            return unwind(mut h, code, mut out)
+            let cell: u64 = 0
+            return unwind(mut h, code, mut cell, mut out)
         }
     } else if pc == code.len() { uncaught_error(h, id, state.text, mut out) }
     else if !state.getter { write_slot(mut h, state.dst, .Binary(move state.text), mut out) }
@@ -520,7 +521,7 @@ priv fn unwind_slots(mut h: Heap, first: u64) {
     }
 }
 
-priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 needs { WallClock, Regex } {
+priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut out: Output) -> u64 needs { WallClock, Regex } {
     let thrown = h.cells[h.raised].value.clone()
     let .Object(id) = thrown else { assert false; return 0 }
     loop {
@@ -627,6 +628,15 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> u64 need
         // intact unless the handler detached the destination.
         if frame.resume is .Warning(context) && context.origin.offset is .Promoted(cell) {
             converted_write(mut h, code[frame.caller-1].words, "", cell, mut out)
+        }
+        if frame.resume is .Warning(context) && context.origin.offset is .Property { table, index } && index < h.tables[table].entries.len() {
+            let cell = h.tables[table].entries[index].cell
+            // A declared slot survives the warning. Replacing a dynamic
+            // property instead detaches the interrupted write from it.
+            if cell != 0 && (!h.tables[table].fields[index].owner.is_empty() || h.cells[cell].revision == 0) {
+                update_cell = cell
+                return frame.caller-1
+            }
         }
         // PHP finishes binding declarations after a compiler warning handler
         // throws, but never executes the file's statements.

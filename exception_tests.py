@@ -753,6 +753,20 @@ if __name__ == '__main__':
         ini_restore('ignore_repeated_errors');trigger_error('same');var_dump(error_get_last());''')
     diagnostics('undefined variable and missing offset', b'''<?php
         var_dump($missing);echo $absent[0];var_dump(@$muted,error_get_last());''')
+    diagnostics('property updates resume from the slot left by a handler', b'''<?php
+        class Box {public $x;}
+        foreach ([new Box,new stdClass] as $box) {
+            unset($box->x);
+            set_error_handler(function() use ($box) {$box->x=10;});
+            var_dump($box->x++,$box->x);
+            unset($box->x);
+            var_dump($box->x,$box->x);
+            restore_error_handler();
+            unset($box->x);
+            set_error_handler(function() use ($box) {$box->x=10;throw new Exception('stop');});
+            try {$box->x+=2;} catch (Exception $e) {var_dump($box->x);}
+            restore_error_handler();
+        }''')
     diagnostics('undefined symbol updates wait for the warning handler', b'''<?php
         $n='x';
         set_error_handler(function(){var_dump(array_key_exists('x',$GLOBALS));$GLOBALS['x']=10;});
