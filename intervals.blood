@@ -1,0 +1,102 @@
+namespace php_blood
+
+priv fn date_difference(mut h: Heap, base: u64, owner: str, args: Vec<Value>, mut out: Output) -> Value {
+    let call = "$owner::diff()"
+    if args.is_empty() || args.len() > 2 {
+        let expected = if args.is_empty() { "at least 1 argument" } else { "at most 2 arguments" }
+        out.fatal = "ArgumentCountError: $call expects $expected, ${args.len()} given"
+        return .Null
+    }
+    if args[0] == Value.Undefined {
+        out.fatal = "ArgumentCountError: $call: Argument #1 ($$targetObject) not passed"
+        return .Null
+    }
+    let target = if args[0] is .Object(id) && inherits(h.tables[id], "DateTimeInterface") { id } else {
+        out.fatal = "TypeError: $call: Argument #1 ($$targetObject) must be of type DateTimeInterface, ${given_type(h, args[0])} given"
+        return .Null
+    }
+    let absolute = false
+    if args.len() > 1 {
+        if args[1] == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: $call: Passing null to parameter #2 ($$absolute) of type bool is deprecated")
+        } else if declared_value(mut h, args[1], "bool", h.strict, mut out) is .Bool(flag) { absolute = flag }
+        else {
+            out.fatal = "TypeError: $call: Argument #2 ($$absolute) must be of type bool, ${given_type(h, args[1])} given"
+            return .Null
+        }
+    }
+    interval_between(mut h, base, target, absolute, mut out)
+}
+
+priv fn interval_between(mut h: Heap, base: u64, target: u64, absolute: bool, mut out: Output) -> Value {
+    let .Some(a) = h.tables[base].instant else { out.unsupported = true; return .Null }
+    let .Some(b) = h.tables[target].instant else { out.unsupported = true; return .Null }
+    let reverse = a.seconds > b.seconds || (a.seconds == b.seconds && a.micros > b.micros)
+    let early = if reverse { b } else { a }
+    let late = if reverse { a } else { b }
+    let start = civil_time(early)
+    let finish = civil_time(late)
+    let us = late.micros-early.micros
+    let clock = finish.time-start.time+zone_seconds(early.zone)-zone_seconds(late.zone)
+    if us < 0 { us += 1000000; clock -= 1 }
+    let carry = floor_div(clock, 86400)
+    clock -= carry*86400
+    let days = finish.day-start.day+carry
+    let months = (finish.year-start.year)*12+finish.month-start.month
+    // Forward differences borrow from months before the end. In reverse,
+    // borrow from the start month and move forward. Absolute only hides the sign.
+    let cursor = if reverse { start.year*12+start.month-1 } else { finish.year*12+finish.month-2 }
+    while days < 0 {
+        let year = floor_div(cursor, 12)
+        days += month_days(year, cursor-year*12+1)
+        months -= 1
+        cursor += if reverse { 1 } else { -1 }
+    }
+    let id = allocate(mut h)
+    let number = handle(mut h)
+    h.tables[id].handle = number
+    h.tables[id].lineage.push("DateInterval")
+    let fields = ["y", "m", "d", "h", "i", "s"]
+    // Across offsets the later instant may fall in an earlier local month.
+    let years = floor_div(months, 12)
+    let parts = [years, months-years*12, days, clock/3600, clock/60%60, clock%60]
+    for i in 0..fields.len() { add_field(mut h, id, dynamic_field(fields[i].clone()), .Int(parts[i])) }
+    add_field(mut h, id, dynamic_field("f"), .Double((us.to_f64()/1000000.0).to_bits()))
+    add_field(mut h, id, dynamic_field("invert"), .Int(if reverse && !absolute { 1 } else { 0 }))
+    add_field(mut h, id, dynamic_field("days"), .Int(finish.days-start.days+carry))
+    add_field(mut h, id, dynamic_field("from_string"), .Bool(false))
+    .Object(id)
+}
+
+priv fn interval_format(h: Heap, id: u64, pattern: Vec<u8>, mut out: Output) -> Value {
+    let text = std.bytes.Bytes.new()
+    let escape = false
+    for c in pattern {
+        if text.len() > 1048576 { out.unsupported = true; return .Null }
+        if !escape {
+            if c == '%' { escape = true } else { text.push_byte(c) }
+            continue
+        }
+        escape = false
+        if c == '%' { text.push_byte(c); continue }
+        if c == 'r' || c == 'R' {
+            if calendar_part(h, id, "invert") != Value.Int(0) { text.push_byte('-') }
+            else if c == 'R' { text.push_byte('+') }
+            continue
+        }
+        let field = match c {
+            'y' | 'Y' => "y", 'm' | 'M' => "m", 'd' | 'D' => "d", 'h' | 'H' => "h",
+            'i' | 'I' => "i", 's' | 'S' => "s", 'f' | 'F' => "f", 'a' => "days", _ => "",
+        }
+        if field.is_empty() { text.push_byte('%'); text.push_byte(c); continue }
+        let raw = calendar_part(h, id, field)
+        let value = if raw is .Int(n) { n } else if field == "f" && raw is .Double(bits) {
+            let fraction = std.f64.from_bits(bits)
+            if !(fraction >= 0.0 && fraction < 1.0) { out.unsupported = true; return .Null }
+            (fraction*1000000.0+0.5).to_i64()
+        } else { out.unsupported = true; return .Null }
+        text.push_str(date_digits(value, if c == 'F' { 6 } else if c >= 'A' && c <= 'Z' { 2 } else { 1 }))
+    }
+    if text.len() > 1048576 { out.unsupported = true; return .Null }
+    .Binary(text.into_vec())
+}

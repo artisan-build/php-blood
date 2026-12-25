@@ -674,7 +674,7 @@ lazy_objects/reset_as_lazy_calls_destructor lazy_objects/reset_as_lazy_destructo
 lazy_objects/reset_as_lazy_may_call_nested_destructors lazy_objects/reset_as_lazy_may_skip_destructor
 lazy_objects/reset_as_lazy_real_instance lazy_objects/reset_as_lazy_while_init_exception
 lazy_objects/init_exception_leaves_object_lazy lazy_objects/init_preserves_proxy_class
-lazy_objects/initializeLazyObject_error lazy_objects/isUninitializedLazyObject
+lazy_objects/initializeLazyObject_error lazy_objects/isUninitializedLazyObject lazy_objects/isLazy
 lazy_objects/invalid_options
 lazy_objects/serialize_failed_lazy_object lazy_objects/serialize_hook
 lazy_objects/serialize_initializes lazy_objects/serialize_props_ht
@@ -1297,7 +1297,17 @@ if __name__ == '__main__':
         var_dump($before <= $d->getTimestamp(), $e->getTimestamp() <= $after,
                  $d->format('P'), strlen($d->format('u')), strtotime('now', -123),
                  gmdate('U', 0), date('u'), gmdate('H:i:s', gmmktime(12, 34, 56)));''')
-    for case in ['gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
+    compare_source('calendar differences borrow months in the direction of travel', b'''<?php
+        foreach ([['2023-01-31', '2023-03-01'],
+                  ['2024-02-29 23:00:00-07:00', '2024-03-01 01:00:00+05:00'],
+                  ['2024-03-01 00:00:00.000001', '2024-02-29 23:59:59.987654']] as [$x,$y]) {
+            $a = new DateTime($x); $b = new DateTimeImmutable($y);
+            foreach ([$a->diff($b), $b->diff($a), date_diff($b, $a, true)] as $delta) {
+                var_dump($delta, date_interval_format($delta, '%R%Y-%M-%D %H:%I:%S.%F %a'));
+            }
+        }''')
+    for case in ['DateInterval_format', 'DateInterval_format_a',
+                 'gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
                  'localtime_variation4', 'localtime_variation5', 'gh14383', 'gh7758',
                  'date_timestamp_get', 'timestamp-in-dst', 'bug70245', 'bug74652',
                  'gh11281', 'DateTimeZone_serialize_errors', 'DateTimeZone_construct_error', '012', 'bug52290',
