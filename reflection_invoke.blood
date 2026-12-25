@@ -71,7 +71,8 @@ priv fn reflection_invoker(h: Heap, words: Vec<str>, vars: Vec<u64>) -> u64 {
     let c = vars[variable(words[3])]
     if h.cells[c].value is .Object(id) {
         let kind = h.tables[id].lineage[0]
-        if kind == "ReflectionParameter" && words.len() == 4 && std.text.eq_ignore_ascii_case(words[1], "getDefaultValue") { return c }
+        if (kind == "ReflectionParameter" || kind == "ReflectionProperty") && words.len() == 4 && std.text.eq_ignore_ascii_case(words[1], "getDefaultValue") { return c }
+        if (kind == "ReflectionClass" || kind == "ReflectionObject") && words.len() == 4 && std.text.eq_ignore_ascii_case(words[1], "getDefaultProperties") { return c }
         if kind == "ReflectionAttribute" && std.text.eq_ignore_ascii_case(words[1], "newInstance") { return c }
         if kind == "ReflectionProperty" && (std.text.eq_ignore_ascii_case(words[1], "getValue") || std.text.eq_ignore_ascii_case(words[1], "setValue")) { return c }
         if (kind == "ReflectionMethod" || kind == "ReflectionFunction") && (std.text.eq_ignore_ascii_case(words[1], "invoke") || std.text.eq_ignore_ascii_case(words[1], "invokeArgs")) { return c }
@@ -121,6 +122,14 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let attribute = kind == "ReflectionAttribute"
     let parameter = kind == "ReflectionParameter"
     let constructing = kind == "ReflectionClass" || kind == "ReflectionObject"
+    if (kind == "ReflectionProperty" && std.text.eq_ignore_ascii_case(w[1], "getDefaultValue")) || (constructing && std.text.eq_ignore_ascii_case(w[1], "getDefaultProperties")) {
+        let owner = binary_text(detail(h, id, if constructing { 0 } else { 1 }))
+        let target = prepare_property_cast(mut h, code, pc, owner, false, mut out)
+        if target != pc { return target }
+        reflection_dispatch(mut h, code, w, receiver, false, mut out)
+        if w[3].starts_with("@") { bind(mut h, .Var(variable(w[3])), 0) }
+        return pc+1
+    }
     let packed = attribute || parameter || std.text.eq_ignore_ascii_case(w[1], "invokeArgs") || std.text.eq_ignore_ascii_case(w[1], "newInstanceArgs")
     let label = if parameter { "getDefaultValue" } else if attribute { "newInstance" } else if constructing { if packed { "newInstanceArgs" } else { "newInstance" } } else if packed { "invokeArgs" } else { "invoke" }
     let spread = w[w.len()-1].starts_with("...")
