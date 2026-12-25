@@ -75,6 +75,23 @@ echo count($opts['a']), ':', $opts['name'], ':', $i;
     metadata = b'--DESCRIPTION--\ntext\n--CREDITS--\nname\n--INI--\nprecision = 14\nserialize_precision=-1\nzend.assertions=1\ndate.timezone=UTC\nallow_url_fopen=1\nopcache.save_comments=1\n'
     if parse_fixture(title + metadata + body) != (b'EXPECT', b'<?php echo "x";\r\n', b'x\x00\r\n', None):
         raise SystemExit('PHPT metadata changed source or expectation bytes')
+    threshold = title + b'''--INI--
+# CLI caching stays off
+ ; explicit threshold
+opcache.jit_hot_func=2
+--FILE--
+<?php $k='opcache.jit_hot_func'; var_dump(ini_get($k), get_cfg_var($k), ini_set($k, 3), ini_get($k));
+--EXPECT--
+string(1) "2"
+string(1) "2"
+bool(false)
+string(1) "2"
+'''
+    if check_fixture(Path('threshold.phpt'), parse_fixture(threshold)) != 'pass':
+        raise SystemExit('Inactive JIT threshold lost its startup setting')
+    for invalid in [b'-1', b'256', b'02', b'2;foo', b'2\n#extension=foo', b'2\n;bad=value']:
+        if parse_fixture(threshold.replace(b'func=2', b'func=' + invalid)) is not None:
+            raise SystemExit('Accepted ambiguous JIT threshold or comment')
     eof = b'--FILEEOF--\n<?php\r\necho "x"; ?> \t\r\n\n--EXPECT--\nx \t\r\n'
     marker = b'--WHITESPACE_SENSITIVE--\n'
     if parse_fixture(title + marker + eof) != (b'EXPECT', b'<?php\r\necho "x"; ?> \t', b'x \t\r\n', None):

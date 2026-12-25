@@ -51,7 +51,7 @@ heredoc_nowdoc/nowdoc_005 heredoc_nowdoc/nowdoc_006 heredoc_nowdoc/nowdoc_007 he
 heredoc_nowdoc/nowdoc_011 heredoc_nowdoc/nowdoc_012
 lazy_objects/skipLazyInitialization lazy_objects/init_trigger_json_encode_hooks
 fibers/fiber-status generators/nested_calls_with_die
-property_hooks/isset property_hooks/gh16725
+property_hooks/isset property_hooks/gh16725 property_hooks/gh17376
 asymmetric_visibility/ast_printing enum/ast-dumper
 throw/001 throw/002 throw/exit_in_finally throw/leaks
 error_reporting/bug81652 foreach/foreach_017 foreach/bug34065

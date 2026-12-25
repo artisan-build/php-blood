@@ -59,13 +59,13 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,533 selected programs in three groups, including all 21 `traits/constant_*` programs.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,534 selected programs in three groups, including all 21 `traits/constant_*` programs.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 1,999 Zend programs against literal `--EXPECT--` bytes.
   They also check 449 standard extension tests (193 array, 171 string, thirteen HTTP, six path, six file, five stream, four object, 27 general functions, five math, three versioning, twelve serialization, three URL tests and one top-level INI test), 109 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* Another 302 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
+* Another 303 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 2,232 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 175 standard extension tests, 41 SPL tests and 18 core output tests. Another 15 SPL programs, 131 standard extension programs and six core output programs use the literal PHPT rules above. The runner accepts `opcache.optimization_level=0` and passes it to PHP with CLI caching disabled. Kin has no OPcache.
@@ -124,6 +124,8 @@ Both readers accept `CREDITS`, `DESCRIPTION` and the empty `WHITESPACE_SENSITIVE
 `FILE_EXTERNAL`, `EXPECT_EXTERNAL`, `EXPECTF_EXTERNAL` and `EXPECTREGEX_EXTERNAL` read reviewed sibling files only. The [reader](harness.py) checks each filename and SHA-256 digest before using the bytes. PHP accepts a file containing just `<?php` with no final newline. Three upstream `tests/run-test` controls exercise external expectations separately from the Zend count.
 
 The runner checks `assert.exception`, `zend.enable_gc`, `zend.multibyte`, `date.timezone`, `allow_url_fopen` and `opcache.save_comments` against the PHP CLI defaults. It never executes setup, skip or cleanup sections.
+
+In `--INI--`, the runner skips `#` and `;` comment lines only when they contain no `=`. It accepts decimal `opcache.jit_hot_func` thresholds from 0 through 255 as read-only startup data. [GH-17376](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/property_hooks/gh17376.phpt) checks how child classes add hooks to inherited properties. Both sides run the interpreter, so this comparison says nothing about JIT traces.
 
 The runner accepts `precision` and `serialize_precision` from −1 through 1075. Kin reads `--precision` then `--serialize-precision` after the assertion setting. `ini_restore()` returns to the fixture’s starting values. Changing `precision` from 14 to 0 flips `1.75 <=> "1.75abc"` from −1 to 1: PHP compares the nonnumeric string with `"2"` instead of `"1.75"`. Separately, `serialize_precision=0` gives `d:2.0E+0;` for `serialize(1.75)`, `2.0e+0` for JSON and `float(2)` for `var_dump()`.
 

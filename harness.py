@@ -183,7 +183,8 @@ def parse_fixture(data, path=None):
             settings = data[header.end():sections[index+1].start()]
             directives = set()
             for line in settings.splitlines():
-                if not line.strip():
+                # run-tests.php splits even comment-looking lines containing '='.
+                if not line.strip() or (line.lstrip().startswith((b'#', b';')) and b'=' not in line):
                     continue
                 name, sep, value = line.partition(b'=')
                 name, value = name.strip(), value.strip()
@@ -203,6 +204,8 @@ def parse_fixture(data, path=None):
                 elif name == b'opcache.optimization_level' and value == b'0':
                     # Pass the explicit disable to PHP. Kin has no OPcache.
                     options[name] = 0
+                elif name == b'opcache.jit_hot_func' and re.fullmatch(rb'0|[1-9][0-9]{0,2}', value) and int(value) <= 255:
+                    options[name] = int(value)
                 elif array := re.fullmatch(rb'([a-z][a-z0-9]{0,31})\[([a-z0-9]{1,32})\]', name):
                     # Array entries are data only. Do not allow module loading,
                     # startup flags, INI expressions or environment expansion.
