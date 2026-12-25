@@ -64,7 +64,7 @@ The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/object
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 1,991 Zend programs against literal `--EXPECT--` bytes.
-  They also check 435 standard extension tests (193 array, 157 string, thirteen HTTP, six path, six file, five stream, four object, 27 general functions, five math, three versioning, twelve serialization, three URL tests and one top-level INI test), 109 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+  They also check 447 standard extension tests (193 array, 169 string, thirteen HTTP, six path, six file, five stream, four object, 27 general functions, five math, three versioning, twelve serialization, three URL tests and one top-level INI test), 109 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 301 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 2,228 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
@@ -772,6 +772,8 @@ The first argument also depends on how the caller produced it. `array_walk([1, 2
 [Byte spans](byte_search.blood) use literal sets of bytes. `strspn('abc', 'a..z')` returns 1 because the mask contains only `a`, `.` and `z`. `strcspn` counts bytes before the first match and `strpbrk` returns the matching suffix, including a leading NUL if that was the first match.
 
 [Byte searches](byte_search.blood) cover `strpos`, `stripos`, `strrpos`, `strripos`, `strstr`, `stristr`, `strchr`, `strrchr`, `substr_count` and the three `str_*` containment, prefix and suffix checks. On our x86-64 PHP build, `strripos("\xffA", "\xff")` returns false while `strripos("\xffA", "\xffa")` returns 0. [PHP's one-byte shortcut](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/string.c#L2056-L2083) stores the folded needle in a signed `char`. We check the one- and two-byte paths with all 256 initial bytes.
+
+[`sscanf`](scan_fields.blood) scans bytes into an array or into caller variables. In `sscanf('12 abc', '%*d %s', $word)` the `*` discards `12`, but the return value still counts both matches. A failed conversion leaves its output variable alone. Kin limits positional fields to 4,096 slots.
 
 `substr_compare('', 'x', PHP_INT_MAX, 0)` returns `0`. With no bytes to compare, PHP skips the offset check. Change the length to `1` and the same call throws a `ValueError`. A negative offset past the start clamps to byte zero.
 

@@ -1952,6 +1952,12 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('token delimiters can change across calls and Soundex skips nonletters', br'''<?php
         var_dump(strtok('a:b,c', ':'), strtok(',', null), strtok(''), strtok(','));
         var_dump(soundex('b-b'), soundex('bhb'), soundex("b\0b"));''')
+    compare_source('scanned fields count suppressed matches and leave unmatched references alone', br'''<?php
+        $scan=sscanf(...); $a=$b='old'; $args=[&$a,&$b];
+        var_dump($scan('12 abc','%*d %[a-z]%d',...$args),$a,$b);
+        var_dump(sscanf(' x','%c%n'),sscanf('-1','%u'),sscanf('42 xyz','%2$d %1$s'));
+        try { sscanf('123','%d%z',$a,$b); } catch (ValueError $e) { echo $e->getMessage(); }
+        var_dump($a,$b);''')
     compare_source('zero length bypasses the upper offset bound in substr_compare', br'''<?php
         $compare=substr_compare(...);
         var_dump($compare('', 'x', PHP_INT_MAX, 0),
@@ -2096,6 +2102,9 @@ for ($i = 0; $i < 2; ++$i) {
         strings/count_chars strings/count_chars_basic strings/str_word_count
         strings/strtok_basic strings/strtok_variation7 strings/soundex strings/soundex_basic
         strings/substr_compare strings/bug77853 strings/bug54454 strings/bug55451 strings/bug40754
+        strings/sscanf_basic1 strings/sscanf_basic2 strings/sscanf_basic3 strings/sscanf_basic4
+        strings/sscanf_basic5 strings/sscanf_basic7 strings/sscanf_basic8 strings/sscanf_error
+        strings/bug21730 strings/bug42107 strings/bug27295 strings/bug47322
         strings/similar_text_basic strings/levenshtein strings/levenshtein_bug_16473 strings/levenshtein_bug_6562
         strings/levenshtein_bug_7368 strings/levenshtein_error_conditions
         strings/wordwrap strings/wordwrap_basic strings/wordwrap_error strings/wordwrap_variation5
