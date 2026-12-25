@@ -104,7 +104,8 @@ def check_fixture(path, parts):
     needs_filename = lists_files or name.encode() in expected or (kind == b'EXPECTF' and (b'%s.php' in expected or b'%d.php' in expected))
     needs_directory = b'__DIR__' in source and path.is_relative_to(ROOT.parents[1])
     readers = ('realpath', 'fopen', 'file_get_contents', 'file', 'parse_ini_file', 'readfile')
-    reads_source = b'__FILE__' in source and any(f'{op}('.encode() in source for op in readers)
+    reads_source = b'__FILE__' in source and (any(f'{op}('.encode() in source for op in readers)
+        or re.search(rb'\b(?:include|require)(?:_once)?\s*\(?\s*__FILE__\b', source, re.I))
     units = [prepend] if prepend else []
     for helper, digest in COMPANIONS.items():
         if not helper.is_relative_to(path.parent):
@@ -323,6 +324,13 @@ def controls():
                   '--source-unit', 'b/step.inc', '<?php echo __FILE__;', '--source-name', '/app/test.php'], source)
     if result != (0, b'/app/b/step.inc/app/a/app:/app/test.php,/app/b/step.inc,/app/a/step.inc', b''):
         raise SystemExit(f'Incorrect source identities or inclusion order: {result}')
+    source = (b'<?php if (isset($x)) { ++$x; return include_once __FILE__; } '
+              b'$x=1; var_dump(require __FILE__, require_once __FILE__, $x, count(get_included_files()));')
+    expected = b'bool(true)\nbool(true)\nint(2)\nint(1)'
+    if check_fixture(Path('self.phpt'), (b'EXPECT', source, expected, {})) != 'pass':
+        raise SystemExit('Self-include lost its caller scope, return value or file identity')
+    if run(['./php_blood', '--php', '--source-name', '/app/test.php'], b'<?php require __FILE__;')[:2] != (2, b''):
+        raise SystemExit('Accepted unbounded self-inclusion')
     source = b'<?php echo require "lib/start.inc";'
     start = b'<?php echo include "part.inc"; return require __DIR__."/part.inc";'
     part = b'<?php foreach(debug_backtrace(2) as $frame) echo $frame["file"],":"; return 8;'

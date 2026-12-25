@@ -61,13 +61,13 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,650 selected programs in three groups, including all 58 `foreach` programs, all 21 `traits/constant_*` programs and all 18 `use_function` programs.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,653 selected programs in three groups, including all 58 `foreach` programs, all 21 `traits/constant_*` programs and all 18 `use_function` programs.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 2,032 Zend programs against literal `--EXPECT--` bytes.
   They also check 490 standard extension tests (219 array, 178 string, thirteen HTTP, six path, six file, eight stream, four object, 27 general functions, five math, five network, three versioning, twelve serialization, three URL tests and one top-level INI test), 146 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* Another 342 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
+* Another 345 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 2,276 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 205 standard extension tests, 52 SPL tests and 18 core output tests. Another 21 SPL programs, 213 standard extension programs and six core output programs use the literal PHPT rules above. The runner accepts `opcache.optimization_level=0` and passes it to PHP with CLI caching disabled. Kin has no OPcache.
@@ -100,6 +100,8 @@ Kin accepts `include`, `require` and their `_once` forms in global scope, functi
 Repeat `--source-unit NAME SOURCE` for up to 64 helpers within the 1 MiB budget. Use an exact relative name like `includes/foo.inc` or `__DIR__ . '/includes/foo.inc'`. Kin rejects duplicate names and empty, `.` or `..` path components. Each helper shares variables with its caller but has its own namespace, imports, `__DIR__` and `__FILE__`.
 
 With `--source-name`, `realpath`, `file`, `file_get_contents` and `fopen` recognize the exact absolute names of supplied files. Kin never asks the host filesystem to resolve a path. [Zend’s string-key test](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/dim_assign_001.phpt) opens its two-line helper with `r+` but only reads it. Kin permits those reads and rejects writes and truncation.
+
+PHP registers the main script before its first statement, so `include_once __FILE__` returns `true` immediately. A plain `require __FILE__` runs the script again in the caller’s scope. Kin supports one level of reentry for a named main script, including [two separate calls that return anonymous objects](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug72594.phpt). It refuses deeper reentry if execution reaches it.
 
 An included [function can load a sibling](https://github.com/php/php-src/blob/php-8.5.7/tests/lang/include_variation2.phpt) even after the file defining it has returned. The runner puts the main directory on `include_path`, so a bare `require 'part.inc'` checks there first. `require __DIR__ . '/part.inc'` goes straight to the helper's directory. Kin expands up to eight levels of supplied helpers and refuses cycles, even with `_once`.
 
