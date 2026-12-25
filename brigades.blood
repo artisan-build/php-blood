@@ -4,11 +4,11 @@ priv struct Bucket { handle: i64, bytes: Vec<u8> }
 priv struct Brigades {
     input: i64, stream: u64, incoming: Vec<Bucket>, outgoing: Vec<Bucket>,
     csv: Option<CsvContinuation>, writing: bool, depth: u64, copy_block: Vec<u8>,
-    limit: u64, scanned: u64, buffer_start: u64, transferred: u64, pending: Option<WindowCall>
+    limit: u64, scanned: u64, buffer_start: u64, transferred: u64, output_block: u64, pending: Option<WindowCall>
 }
 
 priv fn empty_brigades() -> Brigades {
-    Brigades { input: 0, stream: 0, incoming: [], outgoing: [], csv: .None, writing: false, depth: 0, copy_block: [], limit: 0, scanned: 0, buffer_start: 0, transferred: 0, pending: .None }
+    Brigades { input: 0, stream: 0, incoming: [], outgoing: [], csv: .None, writing: false, depth: 0, copy_block: [], limit: 0, scanned: 0, buffer_start: 0, transferred: 0, output_block: 0, pending: .None }
 }
 
 priv fn callback_read(op: str) -> bool {
@@ -155,7 +155,7 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
     let .Object(obj) = h.cells[root].value else { assert false; return pc }
     let removing = call.op == "stream_filter_remove"
     if h.brigades.input != 0 {
-        filter_stream(mut h, obj, .Null, mut out)
+        let _ = filter_stream(mut h, obj, .Null, mut out)
         if !h.brigades.incoming.is_empty() {
             if handles_notice(out, 2) { out.unsupported = true; return pc }
             diagnose(mut out, "Warning: ${call.op}(): Unprocessed filter buckets remaining on input brigade")
@@ -287,6 +287,17 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
                     let .Stream(target) = call.inputs[1] else { assert false; return pc }
                     let dest = stream_index(mut h, target)
                     if h.streams[dest].closed { out.unsupported = true; return pc }
+                    if h.streams[dest].sink is .Output && !out.buffers.is_empty() && !out.handling_output {
+                        // The handler runs inside the write, after reading the
+                        // source but before advancing the destination.
+                        out.data.push_bytes(bytes)
+                        h.brigades.stream = index
+                        h.brigades.limit = remaining
+                        h.brigades.transferred = total
+                        h.brigades.output_block = take
+                        h.brigades.pending = .Some(move call)
+                        return pc+1
+                    }
                     let written = write_bytes(mut h, dest, call.op, bytes, take, mut out)
                     if written == Value.Undefined {
                         h.brigades.transferred = total-take
@@ -334,21 +345,22 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
 
 // The engine writes in the filter's own scope and never creates a missing
 // stream property. onCreate can add one, so look it up at callback time.
-priv fn filter_stream(mut h: Heap, obj: u64, move value: Value, mut out: Output) {
+priv fn filter_stream(mut h: Heap, obj: u64, move value: Value, mut out: Output) -> bool {
     for i in 0..h.tables[obj].fields.len() {
         let field = h.tables[obj].fields[i]
         if field.name != "stream" || h.tables[obj].entries[i].cell == 0 { continue }
         if field.access == "private" && field.owner != h.tables[obj].lineage[0] { continue }
         // PHP skips even a declared mixed property until it has a value.
-        if h.cells[h.tables[obj].entries[i].cell].value == Value.Undefined { return }
-        if field.locked || field.hooks.write != 0 { out.unsupported = true; return }
+        if h.cells[h.tables[obj].entries[i].cell].value == Value.Undefined { return false }
+        if field.locked || field.hooks.write != 0 { out.unsupported = true; return false }
         if !field.hint.is_empty() && field.hint != "mixed" {
             out.fatal = "TypeError: Cannot assign resource to ${property_label(field)}"
-            return
+            return false
         }
         set_detail(mut h, obj, i, move value)
-        return
+        return true
     }
+    false
 }
 
 // Exceptions during closing suppress the remaining hooks, but still
@@ -368,7 +380,7 @@ priv fn invoke_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move resume:
     let root = h.streams[index].chain[slot].receiver
     let .Object(obj) = h.cells[root].value else { assert false; return pc }
     let stream = h.streams[index].id
-    filter_stream(mut h, obj, .Stream(stream), mut out)
+    let _ = filter_stream(mut h, obj, .Stream(stream), mut out)
     if !out.fatal.is_empty() {
         let leftover = !h.brigades.incoming.is_empty()
         if !h.brigades.writing && !closing { h.streams[index].eof = true }
@@ -401,7 +413,7 @@ priv fn finish_write_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move r
     let slot = h.streams[index].chain.len()-1
     let root = h.streams[index].chain[slot].receiver
     let .Object(obj) = h.cells[root].value else { assert false; return pc }
-    filter_stream(mut h, obj, .Null, mut out)
+    let _ = filter_stream(mut h, obj, .Null, mut out)
     // Commit the transformed buckets directly, without invoking the filter
     // again. The stream advances by output length, fwrite returns input used.
     h.streams[index].chain[slot].mode = 0

@@ -1802,9 +1802,15 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         // Complete multi-write operations between output handler invocations.
         if !out.handling_output && h.brigades.pending is .Some(_) {
-            if h.raised != 0 { h.brigades = empty_brigades(); continue }
             let .Some(call) = move h.brigades.pending else { assert false; return false }
             h.brigades.pending = .None
+            if h.brigades.output_block != 0 {
+                let .Stream(target) = call.inputs[1] else { assert false; return false }
+                let dest = stream_index(mut h, target)
+                h.streams[dest].position += h.brigades.output_block
+                h.brigades.output_block = 0
+            }
+            if h.raised != 0 { h.brigades = empty_brigades(); continue }
             pc = read_filter_step(mut h, code, pc-1, move call, 2, mut out)
             drain_chunks(mut out, false)
             continue

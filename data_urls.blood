@@ -1178,8 +1178,18 @@ priv fn inherited_read_failure(mut h: Heap, index: u64, op: str, mut out: Output
     let start = h.streams[index].cursor
     let size = h.streams[index].bytes.len()
     let available = if start < size { size-start } else { 0 }
-    h.next_resource += 2
-    let count = if available < h.streams[index].chunk_size { available } else { h.streams[index].chunk_size }
+    // A pending exception stops PHP at the stream property update, before
+    // it registers the two brigades. Without that property it gets further.
+    let injected = false
+    if h.raised != 0 {
+        let root = h.streams[index].chain[0].receiver
+        let .Object(obj) = h.cells[root].value else { assert false; return false }
+        let stream = h.streams[index].id
+        injected = filter_stream(mut h, obj, .Stream(stream), mut out)
+    }
+    if !injected { h.next_resource += 2 }
+    let chunk = if h.streams[index].wrapped { 8192 } else { h.streams[index].chunk_size }
+    let count = if available < chunk { available } else { chunk }
     h.streams[index].cursor += count
     // PSFS_ERR_FATAL marks EOF even if the backing store has more bytes.
     h.streams[index].eof = true
@@ -1457,7 +1467,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
             if !callback_read(op) || h.brigades.input != 0 || h.brigades.pending is .Some(_) { out.unsupported = true; return .Null }
             if copy && !callback_writer {
                 let sink = h.streams[destination].sink
-                if !(sink is .Memory || sink is .Stdout || sink is .Stderr) || !h.streams[destination].chain.is_empty() { out.unsupported = true; return .Null }
+                if !(sink is .Memory || sink is .Stdout || sink is .Stderr || sink is .Output) || !h.streams[destination].chain.is_empty() { out.unsupported = true; return .Null }
             }
             h.brigades.stream = index
             h.brigades.limit = if limit < 0 { std.u64.MAX } else { limit.to_u64() }
