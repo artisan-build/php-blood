@@ -3,6 +3,8 @@ namespace php_blood
 @derive(Copy)
 priv struct CsvDialect { separator: u8, enclosure: u8, escape: Option<u8> }
 
+priv struct CsvContinuation { dialect: CsvDialect, fields: Vec<Vec<u8>>, quoted: Option<Vec<u8>> }
+
 priv fn csv_dialect(op: str, args: Vec<Value>, mut out: Output) -> CsvDialect {
     let dialect = CsvDialect { separator: ',', enclosure: '"', escape: .Some('\\') }
     let start: u64 = if op == "str_getcsv" { 1 } else { 2 }
@@ -99,20 +101,37 @@ priv fn csv_read(mut h: Heap, index: u64, args: Vec<Value>, inherited: bool, mut
         out.fatal = "ValueError: fgetcsv(): Argument #2 ($$length) must be between 0 and 9223372036854775806"
         return .Null
     }
+    let limit = if length == 0 { std.u64.MAX } else { length.to_u64() }
+    if inherited && h.streams[index].chain[0].kind == "callback" {
+        if h.brigades.input != 0 || h.brigades.pending is .Some(_) || out.handling_output { out.unsupported = true; return .Null }
+        h.brigades.stream = index
+        h.brigades.limit = limit
+        h.brigades.csv = .Some(CsvContinuation { dialect, fields: [], quoted: .None })
+        return .Undefined
+    }
     if inherited {
         let _ = inherited_read_failure(mut h, index, "fgetcsv", mut out)
         return .Bool(false)
     }
     let bytes: Vec<u8> = []
-    let limit = if length == 0 { std.u64.MAX } else { length.to_u64() }
     if !csv_line(mut h.streams[index], mut bytes, limit, mut out) { return .Bool(false) }
     csv_record(mut h, move bytes, dialect, index, mut out)
 }
 
 priv fn csv_record(mut h: Heap, move bytes: Vec<u8>, dialect: CsvDialect, stream: u64, mut out: Output) -> Value {
-    let row = allocate(mut h)
+    let filtered = stream == h.brigades.stream && h.brigades.csv is .Some(_)
+    let fields: Vec<Vec<u8>> = []
+    let partial: Option<Vec<u8>> = .None
+    if filtered {
+        let .Some(state) = move h.brigades.csv else { assert false; return .Null }
+        h.brigades.csv = .None
+        fields = move state.fields
+        partial = move state.quoted
+        if bytes.is_empty() && partial is .None { return .Bool(false) }
+    }
     let end = csv_end(bytes, 0, bytes.len())
-    if end == 0 {
+    if end == 0 && partial is .None {
+        let row = allocate(mut h)
         let cell = create(mut h, .Null)
         append_dense(mut h, row, cell)
         return .Array(row)
@@ -122,14 +141,23 @@ priv fn csv_record(mut h: Heap, move bytes: Vec<u8>, dialect: CsvDialect, stream
         let field: Vec<u8> = []
         let first = at
         while first < end && bytes[first] != dialect.separator && numeric_space(bytes[first]) { first += 1 }
-        let quoted = first < end && bytes[first] == dialect.enclosure
+        let quoted = partial is .Some(_) || (first < end && bytes[first] == dialect.enclosure)
         if quoted {
-            at = first+1
+            if partial is .Some(_) {
+                let .Some(saved) = move partial else { assert false; return .Null }
+                field = move saved
+                partial = .None
+            } else { at = first+1 }
             // A quoted field can consume the final line ending if the
             // closing enclosure is missing. Escapes survive in the output.
             loop {
                 if at == bytes.len() {
                     // The length limit applies only to the first physical line.
+                    if filtered {
+                        if bytes.is_empty() || (h.streams[stream].eof && h.streams[stream].consumed == h.streams[stream].decoded.len()) { break }
+                        h.brigades.csv = .Some(CsvContinuation { dialect, fields: move fields, quoted: .Some(move field) })
+                        return .Undefined
+                    }
                     if stream == std.u64.MAX || !csv_line(mut h.streams[stream], mut bytes, std.u64.MAX, mut out) { break }
                     end = csv_end(bytes, at, bytes.len())
                 }
@@ -151,10 +179,15 @@ priv fn csv_record(mut h: Heap, move bytes: Vec<u8>, dialect: CsvDialect, stream
         while at < end && bytes[at] != dialect.separator { at += 1 }
         let stop = if quoted { at } else { csv_end(bytes, start, at) }
         for i in start..stop { field.push(bytes[i]) }
-        let cell = create(mut h, .Binary(move field))
-        append_dense(mut h, row, cell)
+        fields.push(move field)
         if at >= end { break }
         at += 1
+    }
+    let row = allocate(mut h)
+    for i in 0..fields.len() {
+        let field = std.mem.take(mut fields[i])
+        let cell = create(mut h, .Binary(move field))
+        append_dense(mut h, row, cell)
     }
     .Array(row)
 }

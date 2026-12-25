@@ -1168,7 +1168,7 @@ For a bare supplied filename, `stream_resolve_include_path` searches the include
 
 `stream_get_line` consumes the delimiter only when it fits entirely inside the length limit. `stream_copy_to_stream` copies between distinct buffers. An offset of zero keeps the current position, unlike `stream_get_contents`. A data URL also accepts `r+`, `rb+` and `r+b`. PHP rejects `fwrite` on it but lets `ftruncate` shorten its decoded buffer.
 
-[CSV](csv.blood) uses the same quoted-field reader for `str_getcsv` and `fgetcsv`. The length argument limits the first read. An open quote can make `fgetcsv` read past that limit to finish the record. `fputcsv` can write a row even when `__toString()` throws: the failed field is empty, and later scalar fields still reach the stream before `catch` runs.
+[CSV](csv.blood) uses the same quoted-field reader for `str_getcsv` and `fgetcsv`. The length argument limits the first read. An open quote can make `fgetcsv` read past that limit to finish the record. Kin preserves unfinished fields across PHP read filter callbacks, up to 1 MiB per record. `fputcsv` can write a row even when `__toString()` throws: the failed field is empty, and later scalar fields still reach the stream before `catch` runs.
 
 Kin models `STDIN`, `STDOUT` and `STDERR` as resource values, without opening or closing host streams. An explicit cast to string produces `Resource id #2` for `STDOUT`, but passing it to `strlen` throws. `serialize` writes integer zero and `var_export` writes `NULL`.
 
