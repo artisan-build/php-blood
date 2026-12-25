@@ -814,8 +814,9 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     let debug_text = std.bytes.Bytes.new()
     let filter_handle: i64 = 0
     let writing = h.brigades.writing && h.brigades.depth == h.frames.len()+1
+    let attaching = h.brigades.depth == h.frames.len()+1 && frame.resume is .BuiltinArgument(call) && call.op == "stream_filter_append"
     let consumed: i64 = 0
-    if writing {
+    if writing || attaching {
         let value = h.cells[h.vars[2]].value.clone()
         if value is .Object(_) { out.unsupported = true }
         else if convert(mut h, value, "int", mut out) is .Int(n) { consumed = n }
@@ -1303,6 +1304,19 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
             write_slot(mut h, call.dst, .Bool(true), mut out)
             return caller+1
         }
+        if attaching || (call.op == "stream_filter_append" && call.inputs.is_empty()) {
+            let status = if h.cells[result].value is .Int(n) { n } else { -1 }
+            release(mut h, result)
+            out.line = frame.line
+            if !attaching {
+                // onClose returned after the buffered reader rejected its input.
+                write_slot(mut h, call.dst, .Bool(false), mut out)
+                return caller+1
+            }
+            let stream = h.streams[h.brigades.stream]
+            if consumed < 0 || consumed.to_u64() > stream.buffered_end-stream.cursor { status = 0 }
+            return read_filter_step(mut h, code, caller, move call, status, mut out)
+        }
         if callback_read(call.op) || call.op == "stream_filter_remove" {
             let status = if h.cells[result].value is .Int(n) { n } else { -1 }
             release(mut h, result)
@@ -1314,6 +1328,10 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
             release(mut h, result)
             out.line = frame.line
             if out.unsupported { return caller }
+            if filter_handle == -1 {
+                call.filter_attempt = 0
+                return invoke_filter(mut h, code, caller, .BuiltinArgument(move call), false, mut out)
+            }
             if filter_handle != 0 {
                 write_slot(mut h, call.dst, .Stream(filter_handle), mut out)
                 return caller+1

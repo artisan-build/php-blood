@@ -2,13 +2,13 @@ namespace php_blood
 
 priv struct Bucket { handle: i64, bytes: Vec<u8> }
 priv struct Brigades {
-    input: i64, stream: u64, incoming: Vec<Bucket>, outgoing: Vec<Bucket>,
+    input: i64, stream: u64, incoming: Vec<Bucket>, outgoing: Vec<Bucket>, refill: Vec<u8>,
     csv: Option<CsvContinuation>, writing: bool, depth: u64, copy_block: Vec<u8>,
     limit: u64, scanned: u64, buffer_start: u64, transferred: u64, output_block: u64, pending: Option<WindowCall>
 }
 
 priv fn empty_brigades() -> Brigades {
-    Brigades { input: 0, stream: 0, incoming: [], outgoing: [], csv: .None, writing: false, depth: 0, copy_block: [], limit: 0, scanned: 0, buffer_start: 0, transferred: 0, output_block: 0, pending: .None }
+    Brigades { input: 0, stream: 0, incoming: [], outgoing: [], refill: [], csv: .None, writing: false, depth: 0, copy_block: [], limit: 0, scanned: 0, buffer_start: 0, transferred: 0, output_block: 0, pending: .None }
 }
 
 priv fn callback_read(op: str) -> bool {
@@ -117,6 +117,9 @@ priv fn brigade_operation(mut h: Heap, code: Vec<Instruction>, op: str, id: i64,
         }
         if incoming { unlink_bucket(mut h.brigades.incoming, front.handle) }
         else { unlink_bucket(mut h.brigades.outgoing, front.handle) }
+        if incoming && front.handle == 0 && !h.brigades.refill.is_empty() {
+            front.bytes = h.brigades.refill[..front.bytes.len()].to_vec()
+        }
         return bucket_value(mut h, code, move front.bytes, mut out)
     }
     let .Object(obj) = args[1] else { assert false; return .Null }
@@ -159,7 +162,29 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
         if !h.brigades.incoming.is_empty() {
             if handles_notice(out, 2) { out.unsupported = true; return pc }
             diagnose(mut out, "Warning: ${call.op}(): Unprocessed filter buckets remaining on input brigade")
-            h.brigades.incoming = []
+            if status != 1 { h.brigades.incoming = [] }
+            else if h.brigades.refill.is_empty() {
+                for bucket in h.brigades.incoming {
+                    if bucket.handle == 0 { h.brigades.refill = bucket.bytes.clone(); break }
+                }
+            }
+        }
+        if call.op == "stream_filter_append" && status == 0 {
+            if handles_notice(out, 2) { out.unsupported = true; return pc }
+            diagnose(mut out, "Warning: stream_filter_append(): Filter failed to process pre-buffered data")
+            h.brigades = empty_brigades()
+            h.streams[index].chain = []
+            let owner = h.tables[obj].lineage[0].clone()
+            let target = implementation(code, owner, "onClose")
+            if target < code.len() {
+                call.inputs = []
+                let next = hook_frame(mut h, code, pc, target, .Object(obj), owner, .BuiltinArgument(move call), [], mut out)
+                release(mut h, root)
+                return next
+            }
+            release(mut h, root)
+            write_slot(mut h, call.dst, .Bool(false), mut out)
+            return pc+1
         }
         if removing {
             if status == 2 {
@@ -205,6 +230,19 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
         } else if status == 0 { h.streams[index].eof = true }
         else if status != 1 { out.unsupported = true; return pc }
         h.brigades.outgoing = []
+        if call.op == "stream_filter_append" {
+            h.streams[index].cursor = h.streams[index].buffered_end
+            h.streams[index].buffered_end = 0
+            h.brigades = empty_brigades()
+            if filter_mode(h.streams[index], call.inputs) == 3 {
+                return create_user_filter(mut h, code, pc, move call, mut out)
+            }
+            let handle = h.next_resource
+            h.next_resource += 1
+            h.streams[index].chain[slot].id = handle
+            write_slot(mut h, call.dst, .Stream(handle), mut out)
+            return pc+1
+        }
     }
     let first = h.streams[index].consumed-h.brigades.scanned
     let available = h.streams[index].decoded.len()-first
@@ -335,6 +373,13 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
     let count = if removing || start >= size { 0 } else if size-start < chunk { size-start } else { chunk }
     if count > 0 {
         let bytes = h.streams[index].bytes[start..start+count].to_vec()
+        // On FEED_ME unclaimed buckets still point at PHP's reusable read
+        // buffer. A short refill overwrites only the prefix of each one.
+        if h.brigades.incoming.is_empty() { h.brigades.refill = [] }
+        else if !h.brigades.refill.is_empty() {
+            if count >= h.brigades.refill.len() { h.brigades.refill = bytes.clone() }
+            else { for j in 0..count { h.brigades.refill[j] = bytes[j] } }
+        }
         h.brigades.incoming.push(Bucket { handle: 0, bytes: move bytes })
         h.streams[index].cursor += count
     }
@@ -374,6 +419,20 @@ priv fn abandon_filters(mut h: Heap, index: u64) {
     }
 }
 
+// A pending exception suppresses onClose and custom warning handlers. The
+// failed reader never acquires a resource handle or consumes the buffer.
+priv fn cancel_buffered_filter(mut h: Heap, mut out: Output) {
+    if !handles_notice(out, 2) {
+        if !h.brigades.incoming.is_empty() { diagnose(mut out, "Warning: stream_filter_append(): Unprocessed filter buckets remaining on input brigade") }
+        diagnose(mut out, "Warning: stream_filter_append(): Filter failed to process pre-buffered data")
+    }
+    let index = h.brigades.stream
+    let root = h.streams[index].chain[0].receiver
+    h.streams[index].chain = []
+    release(mut h, root)
+    h.brigades = empty_brigades()
+}
+
 priv fn invoke_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move resume: Resume, closing: bool, mut out: Output) -> u64 {
     let index = h.brigades.stream
     let slot = if h.brigades.writing { h.streams[index].chain.len()-1 } else { 0 }
@@ -382,6 +441,11 @@ priv fn invoke_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move resume:
     let stream = h.streams[index].id
     let _ = filter_stream(mut h, obj, .Stream(stream), mut out)
     if !out.fatal.is_empty() {
+        if resume is .BuiltinArgument(call) && call.op == "stream_filter_append" {
+            cancel_buffered_filter(mut h, mut out)
+            window_error(mut h, code, call.op, call.trace, mut out)
+            return pc+1
+        }
         let leftover = !h.brigades.incoming.is_empty()
         if !h.brigades.writing && !closing { h.streams[index].eof = true }
         h.brigades = empty_brigades()
@@ -403,7 +467,8 @@ priv fn invoke_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move resume:
     h.brigades.depth = h.frames.len()+1
     let owner = h.tables[obj].lineage[0].clone()
     let target = implementation(code, owner, "filter")
-    let consumed = if h.brigades.writing && !(resume is .BuiltinArgument(call) && call.op == "stream_filter_remove") { Value.Int(0) } else { Value.Null }
+    let counting = if resume is .BuiltinArgument(call) { call.op == "stream_filter_append" || (h.brigades.writing && call.op != "stream_filter_remove") } else { h.brigades.writing }
+    let consumed = if counting { Value.Int(0) } else { Value.Null }
     let args: Vec<Value> = [.Stream(input), .Stream(input+1), consumed, .Bool(closing)]
     hook_frame(mut h, code, pc, target, .Object(obj), owner, move resume, move args, mut out)
 }
