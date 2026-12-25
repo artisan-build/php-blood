@@ -94,6 +94,9 @@ string(1) "2"
             raise SystemExit('Accepted ambiguous JIT threshold or comment')
     eof = b'--FILEEOF--\n<?php\r\necho "x"; ?> \t\r\n\n--EXPECT--\nx \t\r\n'
     marker = b'--WHITESPACE_SENSITIVE--\n'
+    for color in [b'#dd0000', b'red', b'#DD0000;comment']:
+        if parse_fixture(title + b'--INI--\nhighlight.string=' + color + b'\n' + body) is not None:
+            raise SystemExit('Accepted a non-default highlight color')
     if parse_fixture(title + marker + eof) != (b'EXPECT', b'<?php\r\necho "x"; ?> \t', b'x \t\r\n', None):
         raise SystemExit('FILEEOF changed interior whitespace, trailing blanks or expected bytes')
     for extra in [b'--FILE--\n', b'--FILEEOF--\n', marker * 2, marker + b'bad\n', b'--FILE_EXTERNAL--\nx.php\n']:

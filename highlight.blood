@@ -1,0 +1,185 @@
+namespace php_blood
+
+// The compiler drops comments, whitespace and delimiters. Highlighting needs
+// their original spelling, including the whitespace after each token.
+priv struct Highlight { html: std.bytes.Bytes, color: str }
+
+priv fn paint(mut view: Highlight, s: str, begin: u64, end: u64, color: str) {
+    if begin == end { return }
+    if !color.is_empty() && view.color != color {
+        if view.color != "#000000" { view.html.push_str("</span>") }
+        if color != "#000000" { view.html.push_str("<span style=\"color: $color\">") }
+        view.color = color.clone()
+    }
+    for i in begin..end {
+        match s.byte(i) {
+            '<' => view.html.push_str("&lt;"), '>' => view.html.push_str("&gt;"),
+            '&' => view.html.push_str("&amp;"), '\t' => view.html.push_str("    "),
+            _ => view.html.push_byte(s.byte(i)),
+        }
+    }
+}
+
+priv fn paint_string(mut view: Highlight, s: str, begin: u64, end: u64, interpolate: bool) {
+    let start = begin
+    let i = begin
+    while interpolate && i < end {
+        if s.byte(i) == '\\' { i += 2; continue }
+        if s.byte(i) != 36 || i+1 >= end { i += 1; continue }
+        let legacy = s.byte(i+1) == '{' && i+2 < end && identifier_start(s.byte(i+2))
+        if !legacy && !identifier_start(s.byte(i+1)) { i += 1; continue }
+        let braces = legacy || (i > start && s.byte(i-1) == '{')
+        if legacy {
+            paint(mut view, s, start, i, "#DD0000")
+            paint(mut view, s, i, i+2, "#007700")
+            i += 2
+        } else if braces {
+            paint(mut view, s, start, i-1, "#DD0000")
+            paint(mut view, s, i-1, i, "#007700")
+        } else { paint(mut view, s, start, i, "#DD0000") }
+        start = i
+        i += 1
+        while i < end && identifier_byte(s.byte(i)) { i += 1 }
+        paint(mut view, s, start, i, "#0000BB")
+        let field = if i < end && s[i..].starts_with("?->") { i+3 } else if i < end && s[i..].starts_with("->") { i+2 } else { i }
+        if field > i && field < end && identifier_start(s.byte(field)) {
+            paint(mut view, s, i, field, "#007700")
+            i = field
+            while i < end && identifier_byte(s.byte(i)) { i += 1 }
+            paint(mut view, s, field, i, "#0000BB")
+        } else if i+1 < end && s.byte(i) == '[' {
+            let stop = offset_end(s, i+1)
+            if stop < end && s.byte(stop) == ']' {
+                paint(mut view, s, i, i+1, "#007700")
+                paint(mut view, s, i+1, stop, "#0000BB")
+                paint(mut view, s, stop, stop+1, "#007700")
+                i = stop+1
+            }
+        }
+        if braces && i < end && s.byte(i) == '}' { paint(mut view, s, i, i+1, "#007700"); i += 1 }
+        start = i
+    }
+    paint(mut view, s, start, end, "#DD0000")
+}
+
+priv fn paint_document(mut view: Highlight, s: str, start: u64) -> u64 {
+    let i = start+3
+    while i < s.len() && horizontal(s.byte(i)) { i += 1 }
+    let quote: u8 = if i < s.len() && (s.byte(i) == 39 || s.byte(i) == 34) { s.byte(i) } else { 0 }
+    if quote != 0 { i += 1 }
+    let label = i
+    if i >= s.len() || !identifier_start(s.byte(i)) { return start }
+    while i < s.len() && identifier_byte(s.byte(i)) { i += 1 }
+    let name = s[label..i].clone()
+    if quote != 0 && i < s.len() && s.byte(i) == quote { i += 1 }
+    if i == s.len() || (s.byte(i) != '\n' && s.byte(i) != '\r') { return start }
+    i = after_newline(s, i)
+    paint(mut view, s, start, i, "#007700")
+    let body = i
+    while i < s.len() {
+        let row = i
+        while i < s.len() && horizontal(s.byte(i)) { i += 1 }
+        let stop = i+name.len()
+        if s[i..].starts_with(name) && (stop == s.len() || !identifier_byte(s.byte(stop))) {
+            paint_string(mut view, s, body, row, quote != 39)
+            paint(mut view, s, row, stop, "#007700")
+            return stop
+        }
+        while i < s.len() && s.byte(i) != '\n' && s.byte(i) != '\r' { i += 1 }
+        if i < s.len() { i = after_newline(s, i) }
+    }
+    paint_string(mut view, s, body, i, quote != 39)
+    i
+}
+
+priv fn highlight_source(s: str, short_tags: bool, capture: bool, mut out: Output) -> Value {
+    let view = Highlight { html: std.bytes.Bytes.new(), color: "#000000" }
+    view.html.push_str("<pre><code style=\"color: #000000\">")
+    let php = false
+    let member = false
+    let i: u64 = 0
+    while i < s.len() {
+        if view.html.len() > 1048576 { out.unsupported = true; return .Null }
+        let start = i
+        let c = s.byte(i)
+        let color = "#007700"
+        if !php {
+            while i < s.len() && !(s.byte(i) == '<' && s[i..].starts_with("<?") && (short_tags || php_tag(s, i) || s[i..].starts_with("<?="))) { i += 1 }
+            paint(mut view, s, start, i, "#000000")
+            if i == s.len() { break }
+            let stop = i + (if php_tag(s, i) { 5 } else if s[i..].starts_with("<?=") { 3 } else { 2 })
+            paint(mut view, s, i, stop, "#0000BB")
+            i = stop
+            php = true
+            continue
+        }
+        i += 1
+        if numeric_space(c) { color = "" }
+        else if c == '?' && s[start..].starts_with("?>") {
+            i += 1
+            if i < s.len() && (s.byte(i) == '\n' || s.byte(i) == '\r') { i = after_newline(s, i) }
+            php = false
+            color = "#0000BB"
+        } else if (c == '#' && !s[start..].starts_with("#[")) || (c == '/' && s[start..].starts_with("//")) {
+            while i < s.len() && s.byte(i) != '\n' && s.byte(i) != '\r' && !(s.byte(i) == '?' && s[i..].starts_with("?>")) { i += 1 }
+            color = "#FF8000"
+        } else if c == '/' && s[start..].starts_with("/*") {
+            i += 1
+            while i < s.len() && !(s.byte(i-1) == '*' && s.byte(i) == '/' && i > start+2) { i += 1 }
+            if i < s.len() { i += 1 }
+            color = "#FF8000"
+        } else if c == '(' {
+            let word = i
+            while word < s.len() && horizontal(s.byte(word)) { word += 1 }
+            let stop = word
+            while stop < s.len() && std.text.is_ascii_alpha(s.byte(stop)) { stop += 1 }
+            let kind = canonical_cast(s[word..stop].clone())
+            while stop < s.len() && horizontal(s.byte(stop)) { stop += 1 }
+            if stop < s.len() && s.byte(stop) == ')' && (cast_type(kind) || kind == "void" || kind == "unset") { i = stop+1 }
+        } else if c == '<' && s[start..].starts_with("<<<") {
+            let stop = paint_document(mut view, s, start)
+            if stop > start { i = stop; continue }
+        } else if c == 39 || c == 34 {
+            while i < s.len() {
+                let b = s.byte(i)
+                i += 1
+                if b == c { break }
+                if b == '\\' && i < s.len() { i += 1 }
+            }
+            paint_string(mut view, s, start, i, c == 34)
+            continue
+        } else if std.text.is_ascii_digit(c) || (c == '.' && i < s.len() && std.text.is_ascii_digit(s.byte(i))) {
+            let errors: Vec<Instruction> = []
+            i = numeric_token_end(s, start, 1, mut errors)
+            color = "#0000BB"
+        } else if identifier_start(c) || ((c == 36 || c == '\\') && i < s.len() && identifier_start(s.byte(i))) {
+            while i < s.len() && identifier_byte(s.byte(i)) { i += 1 }
+            while c != 36 && i+1 < s.len() && s.byte(i) == '\\' && identifier_start(s.byte(i+1)) {
+                i += 1
+                while i < s.len() && identifier_byte(s.byte(i)) { i += 1 }
+            }
+            let word = s[start..i].clone()
+            let keyword = reserved_token(word)
+            let declaration = false
+            if !member && (keyword == "yield" || std.text.eq_ignore_ascii_case(word, "enum")) {
+                let next = i
+                while next < s.len() && numeric_space(s.byte(next)) { next += 1 }
+                if next > i && next < s.len() && identifier_start(s.byte(next)) {
+                    let stop = next
+                    while stop < s.len() && identifier_byte(s.byte(stop)) { stop += 1 }
+                    if keyword == "yield" && std.text.eq_ignore_ascii_case(s[next..stop], "from") { i = stop }
+                    declaration = keyword.is_empty() && !std.text.eq_ignore_ascii_case(s[next..stop], "extends") && !std.text.eq_ignore_ascii_case(s[next..stop], "implements")
+                }
+            }
+            if member || keyword.starts_with("__") || (keyword.is_empty() && !declaration) { color = "#0000BB" }
+            member = false
+        } else { member = c == '>' && start > 0 && s.byte(start-1) == '-' }
+        paint(mut view, s, start, i, color)
+    }
+    if view.color != "#000000" { view.html.push_str("</span>") }
+    view.html.push_str("</code></pre>")
+    if view.html.len() > 1048576 { out.unsupported = true; return .Null }
+    if capture { return .Binary(view.html.into_vec()) }
+    out.data.push_bytes(view.html.into_vec())
+    .Bool(true)
+}

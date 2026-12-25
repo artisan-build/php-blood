@@ -100,7 +100,7 @@ exceptions/exception_handler/bug40815 closures/closure_063 first_class_callable/
 traits/bug63911 traits/bug74922a
 bug60350 class_properties_dynamic bug37251 inheritance/abstract_inheritance_001 inheritance/abstract_inheritance_002
 grammar/regression_009 backtrace/debug_print_backtrace_from_main assert/expect_empty_stmt_bug optimizer/nan_warning_switch
-heredoc_nowdoc/bug47516
+heredoc_nowdoc/bug47516 heredoc_nowdoc/bug35655 heredoc_nowdoc/nowdoc_013 heredoc_nowdoc/nowdoc_014
 grammar/bug35411 grammar/bug41401 grammar/bug45147
 generators/yield_closure generators/ignored_send_leak enum/serialize type_declarations/typed_properties_024
 exceptions/bug48428 try/finally_goto_003 traits/static_002
@@ -2090,7 +2090,7 @@ for ($i = 0; $i < 2; ++$i) {
         }''')
     for case in ['url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
                  'array/sort/natcasesort_basic', *(f'array/sort/natcasesort_variation{i}' for i in (4, 5, 6, 7, 8, 10, 11)),
-                 'general_functions/008', 'math/constants',
+                 'general_functions/008', 'general_functions/highlight_heredoc', 'strings/005', 'math/constants',
                  'math/base_convert_error', 'math/base_convert_variation2', 'math/base_convert_variation3',
                  *(f'math/{op}_{suffix}' for op in ('bindec', 'octdec', 'hexdec') for suffix in ('basiclong_64bit', 'variation2')),
                  'math/round', 'math/round_RoundingMode', 'math/round_basiclong_64bit', 'math/bug25694',
@@ -2900,6 +2900,12 @@ for ($i = 0; $i < 2; ++$i) {
         source = f'<?php var_dump({call}("{path}"));'.encode()
         if run(['./php_blood', '--php'], source) != (2, b'', b'Unsupported PHP operands on line 1\n'):
             raise SystemExit(f'Expected {call} to reject external stream: {path}')
+    compare_source('highlighting retains whitespace without executing the source', br'''<?php
+        $code = '<b><?= (int)$n ?>' . "\n" . '<?php echo "Hi $user->name!"; // &';
+        ob_start();
+        $html = highlight_string($code, true);
+        $ok = highlight_string($code);
+        var_dump(ob_get_clean(), $ok, $html);''')
     compare_source('lexical errors in eval are catchable only when reached', br'''<?php
         if (false) eval('/* never reached');
         try { eval('echo "unreachable"; function absent(){} /* open'); }
