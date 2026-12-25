@@ -134,7 +134,7 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
         "getextension" | "getextensionname" => extension_result(mut h, method, if internal { class_extension(owner) } else { "" }),
         "iscloneable" => {
             if kind != "class" && kind != "final" { return .Bool(false) }
-            if internal && (owner == "WeakReference" || owner == "Generator" || owner == "InternalIterator" || owner == "RecursiveIteratorIterator" || dual_iterator(owner) || owner == "Fiber" || owner == "FiberError" || owner.starts_with("Reflection")) { return .Bool(false) }
+            if internal && (owner == "WeakReference" || owner == "Generator" || owner == "InternalIterator" || recursive_wrapper(owner) || dual_iterator(owner) || owner == "Fiber" || owner == "FiberError" || owner.starts_with("Reflection")) { return .Bool(false) }
             if derives(code, owner, "Exception") || derives(code, owner, "Error") { return .Bool(false) }
             let hook = implementation(code, owner, "__clone")
             .Bool(hook == code.len() || code[hook].words[2] == "public")
@@ -173,7 +173,7 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
                 }
                 let error = allocation_error(owner, kind)
                 if !error.is_empty() { out.fatal = move error; return .Null }
-                if owner != "stdClass" && owner != "RecursiveIteratorIterator" && !spl_array(owner) && exception_type(owner).is_empty() { out.unsupported = true; return .Null }
+                if owner != "stdClass" && !recursive_wrapper(owner) && !spl_array(owner) && exception_type(owner).is_empty() { out.unsupported = true; return .Null }
             }
             let value = instantiate(mut h, code, owner, mut out)
             if value is .Object(id) && out.fatal.is_empty() && h.raised == 0 { constructed(mut h, code, id) }

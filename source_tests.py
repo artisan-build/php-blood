@@ -2063,6 +2063,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'SplQueue_setIteratorMode', 'SplQueue_setIteratorMode_param_lifo', 'SplStack_setIteratorMode',
                  'spl_iterator_to_array_error', 'SplFixedArray_change_size_during_iteration', 'SplFixedArray_offsetExists_less_than_zero',
                  'SplFixedArray_setsize_grow', 'fixedarray_006', 'fixedarray_007', 'fixedarray_014',
+                 'recursive_tree_iterator_002', 'recursive_tree_iterator_004', 'recursive_tree_iterator_008',
                  'bug75173', 'bug75155']:
         path = spl / (case + '.phpt')
         parts = read_fixture(path)
@@ -2118,7 +2119,14 @@ for ($i = 0; $i < 2; ++$i) {
         $r->rewind();$child=$r->getChildren();
         var_dump($child===$i->getChildren(),$child->valid(),$child->hasNext(),$i->getInnerIterator()->current());
         $r->next();var_dump($child===$r->getInnerIterator(),$child->getCache(),$r->hasNext());''')
+    compare_source('Tree prefixes follow live siblings even outside the valid range', b'''<?php
+        $t=new RecursiveTreeIterator(new RecursiveArrayIterator([[1,2],3]),0);
+        $t->setPostfix('!');var_dump($t->valid(),$t->current(),$t->key());
+        $t->setPrefixPart(RecursiveTreeIterator::PREFIX_MID_HAS_NEXT,'mid');
+        foreach($t as $key=>$entry) var_dump($key,$entry,$t->getEntry());
+        var_dump($t->valid(),$t->current(),$t->key());''')
     for case in ['ArrayObject/array_009', 'iterator_024', 'iterator_028', 'iterator_070', 'spl_004',
+                 'recursive_tree_iterator_003', 'recursive_tree_iterator_setpostfix',
                  'spl_iterator_caching_getcache_error', 'spl_iterator_caching_count_basic',
                  'spl_cachingiterator___toString_basic', 'spl_iterator_caching_count_error', 'spl_caching_iterator_constructor_flags',
                  'iterator_013', 'iterator_027', 'iterator_043', 'spl_006', 'bug74519',

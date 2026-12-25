@@ -308,7 +308,7 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
         if remaining == 0 { out.unsupported = true; return true }
         remaining -= 1
         let recursive = native == "RecursiveIteratorIterator"
-        let owner = if recursive { native.clone() } else { h.tables[id].lineage[0].clone() }
+        let owner = h.tables[id].lineage[0].clone()
         if recursive && w[0] != "construct" && h.tables[id].reflected_object == 0 {
             out.fatal = "Error: The RecursiveIteratorIterator instance wasn't initialized properly"
             return true
@@ -322,7 +322,13 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
             } else if !out.fatal.is_empty() {
                 let receiver = h.vars[variable(w[3])]
                 let args = trace_inputs(mut h, callback_inputs(h, w, h.vars, 4))
-                internal_exception(mut h, code, name, native, receiver, args, mut out)
+                if name == "setPrefixPart" && out.fatal.starts_with("ValueError:") {
+                    let raw = detail(h, args, 1)
+                    let text = convert(mut h, raw, "string", mut out)
+                    set_detail(mut h, args, 1, move text)
+                }
+                let scope = recursive_owner(owner, name)
+                internal_exception(mut h, code, name, scope, receiver, args, mut out)
                 if name == "callGetChildren" && w.len() == 4 {
                     let .Array(stack) = h.cells[h.tables[id].reflected_object].value else { assert false; return true }
                     let .Object(inner) = detail(h, stack, h.tables[stack].entries.len()-1) else { assert false; return true }

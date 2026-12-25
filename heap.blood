@@ -12,7 +12,7 @@ priv struct Entry { key: Value, cell: u64 }
 priv struct Table {
     shared_properties: bool, property_copy: Vec<u64>,
     literal_array: bool,
-    spl_flags: i64,
+    spl_flags: i64, tree_parts: Vec<Vec<u8>>, tree_flags: i64,
     iterator_class: str,
     instant: Option<Instant>, timezone: Option<DateZone>,
     lazy: u64, proxy: bool, initializing: bool, skip_serialization_init: bool,
@@ -159,7 +159,7 @@ priv fn fresh() -> Heap {
 
 priv fn allocate(mut h: Heap) -> u64 {
     let id = h.tables.len()
-    h.tables.push(Table { shared_properties: false, property_copy: [], literal_array: false, spl_flags: 0, iterator_class: "", instant: .None, timezone: .None, lazy: 0, proxy: false, initializing: false, skip_serialization_init: false, fiber: 0, generator: 0, weak_target: .None, weak_maps: [], internal_storage: false, owners: 0, next: std.i64.MIN, cursor: 0, packed_capacity: 8, entries: [], handle: 0, lineage: [], interfaces: [], fields: [], materialized: false, readonly_class: false, allow_dynamic: false, cloned_with: false, clone_writes: [], destructor: 0, finalized: false, closure: .None, debug_view: 0, reflected_scope: 0, type_text: "", reflected_object: 0, invoke_snapshot: false, attribute_scope: "" })
+    h.tables.push(Table { shared_properties: false, property_copy: [], literal_array: false, spl_flags: 0, tree_parts: [], tree_flags: 0, iterator_class: "", instant: .None, timezone: .None, lazy: 0, proxy: false, initializing: false, skip_serialization_init: false, fiber: 0, generator: 0, weak_target: .None, weak_maps: [], internal_storage: false, owners: 0, next: std.i64.MIN, cursor: 0, packed_capacity: 8, entries: [], handle: 0, lineage: [], interfaces: [], fields: [], materialized: false, readonly_class: false, allow_dynamic: false, cloned_with: false, clone_writes: [], destructor: 0, finalized: false, closure: .None, debug_view: 0, reflected_scope: 0, type_text: "", reflected_object: 0, invoke_snapshot: false, attribute_scope: "" })
     id
 }
 
@@ -233,7 +233,7 @@ priv fn release(mut h: Heap, cell: u64) {
         let pending = h.pending.len()
         let iterator = h.cells[cell].iterator_handle
         // Releasing a foreach cursor unwinds child levels even on break or throw.
-        if iterator != 0 && old is .Object(obj) && h.tables[obj].lineage[0] == "RecursiveIteratorIterator" {
+        if iterator != 0 && old is .Object(obj) && recursive_wrapper(h.tables[obj].lineage[0]) {
             if h.cells[h.tables[obj].reflected_object].value is .Array(stack) && h.tables[stack].entries.len() > 1 {
                 while h.tables[stack].entries.len() > 1 { leave_level(mut h, stack) }
                 h.tables[stack].cursor = if h.tables[stack].spl_flags == 2 { 3 } else { 2 }
