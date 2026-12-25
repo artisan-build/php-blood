@@ -1074,6 +1074,10 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         if out.notices.is_empty() { finish_debug(mut out) }
         if !context.origin.writes.is_empty() { out.pending_writes = context.origin.writes.clone() }
         if context.origin.exit_status is .Some(status) { return finish_exit(mut h, code, caller, status, mut out) }
+        if context.origin.builtin == "ReflectionMethod::__construct" {
+            out.line = notice.line
+            return legacy_method_lookup(mut h, code, caller-1, context.origin.inputs[0].clone(), mut out)
+        }
         if context.origin.builtin == "assert" && ini_enabled(h.assert_flags[2].current) {
             return finish_exit(mut h, code, caller, .Int(0), mut out)
         }
@@ -2750,7 +2754,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         } else if op == "invoke" && reflection_invoker(h, ins.words, h.vars) != 0 {
             if h.frames.len() >= 256 { return false }
             next = invoke_reflector(mut h, code, pc, mut out)
-        } else if (op == "construct" || op == "invoke") && !h.loaders.is_empty() && reflection_loader(mut h, code, pc, mut out) is .Some(loader) {
+        } else if (op == "construct" || op == "invoke") && (!h.loaders.is_empty() || (ins.words.len() == 5 && ins.words[1] == "__construct")) && reflection_loader(mut h, code, pc, mut out) is .Some(loader) {
             next = loader
         } else if op == "invoke" && h.cells[h.vars[variable(ins.words[3])]].value is .Object(id) && h.tables[id].lineage[0] == "InternalIterator" && !h.tables[id].interfaces.is_empty() {
             internal_step(mut h, code, pc, id, mut out)

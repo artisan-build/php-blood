@@ -349,13 +349,16 @@ priv fn method_from_name(mut h: Heap, code: Vec<Instruction>, mut args: Vec<Valu
     reflected_methods(mut h, code, owner, "getMethod", .Null, mut key, mut out)
 }
 
+priv fn deprecated_method_constructor(mut out: Output) {
+    diagnose(mut out, "Deprecated: Calling ReflectionMethod::__construct() with 1 argument is deprecated, use ReflectionMethod::createFromMethodName() instead")
+}
+
 priv fn construct_method(mut h: Heap, code: Vec<Instruction>, id: u64, mut args: Vec<Value>, mut out: Output) {
     if args.is_empty() || args.len() > 2 {
         let bound = if args.is_empty() { "at least 1 argument" } else { "at most 2 arguments" }
         out.fatal = "ArgumentCountError: ReflectionMethod::__construct() expects $bound, ${args.len()} given"
         return
     }
-    if args.len() == 1 { diagnose(mut out, "Deprecated: Calling ReflectionMethod::__construct() with 1 argument is deprecated, use ReflectionMethod::createFromMethodName() instead") }
     let raw = if args[0] is .Object(obj) { h.tables[obj].lineage[0].clone() } else {
         let value = if args[0] == Value.Null && !h.strict {
             diagnose(mut out, "Deprecated: ReflectionMethod::__construct(): Passing null to parameter #1 ($$objectOrMethod) of type object|string is deprecated")

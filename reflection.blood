@@ -183,6 +183,15 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
     }
 }
 
+priv fn legacy_method_lookup(mut h: Heap, code: Vec<Instruction>, pc: u64, move first: Value, mut out: Output) -> u64 {
+    let parts = binary_text(first).split("::")
+    let name = if parts.len() > 1 { parts[0].clone() } else { "" }
+    if name.starts_with("\\") { name = name[1..].clone() }
+    let roots = if can_autoload(h, name) && reflected_name(h, code, name).is_empty() { h.loaders.clone() } else { [] }
+    let call = AutoloadCall { op: "reflect", dst: "", name: move name, argument: "ReflectionMethod", inputs: [move first], roots: move roots, cursor: 0 }
+    autoload_next(mut h, code, pc, move call, mut out)
+}
+
 priv fn reflection_loader(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> Option<u64> {
     let w = code[pc].words
     let factory = std.text.eq_ignore_ascii_case(w[1], "ReflectionMethod::createFromMethodName")
@@ -191,25 +200,38 @@ priv fn reflection_loader(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out:
         let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return .None }
         h.tables[id].lineage[0].clone()
     }
+    if !factory && kind == "ReflectionMethod" && w.len() == 5 {
+        let first = read_value(h, w[4], mut out)
+        if !(first is .Binary(_)) { return .None }
+        // The handler can register a loader, change the argument or throw.
+        let start = out.notices.len()
+        deprecated_method_constructor(mut out)
+        if out.notices.len() > start {
+            notice_origin(mut out, start, "ReflectionMethod::__construct", [move first])
+            return .Some(pc+1)
+        }
+        return .Some(legacy_method_lookup(mut h, code, pc, move first, mut out))
+    }
+    if h.loaders.is_empty() { return .None }
     let single = factory || kind == "ReflectionClass" || kind == "ReflectionEnum"
     if !single && !reflector_has_class(kind) { return .None }
     if w.len() != (if single { 5 } else { 6 }) { return .None }
     let first = read_value(h, w[4], mut out)
     if !(first is .Binary(_)) { return .None }
     let name = binary_text(first)
-    if factory {
+    let inputs: Vec<Value> = [move first]
+    if !single {
+        let key = read_value(h, w[5], mut out)
+        if !(key is .Binary(_)) && !(kind == "ReflectionMethod" && key == Value.Null) { return .None }
+        inputs.push(move key)
+    }
+    if factory || (!single && inputs[1] == Value.Null) {
         let parts = name.split("::")
-        if parts.len() != 2 { return .None }
+        if parts.len() < 2 { return .None }
         name = parts[0].clone()
     }
     if name.starts_with("\\") { name = name[1..].clone() }
     if !reflected_name(h, code, name).is_empty() || !can_autoload(h, name) { return .None }
-    let inputs: Vec<Value> = [move first]
-    if !single {
-        let key = read_value(h, w[5], mut out)
-        if !(key is .Binary(_)) { return .None }
-        inputs.push(move key)
-    }
     let call = AutoloadCall { op: "reflect", dst: "", name: move name, argument: move kind, inputs: move inputs, roots: h.loaders.clone(), cursor: 0 }
     .Some(autoload_next(mut h, code, pc, move call, mut out))
 }
@@ -240,6 +262,7 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
     if !reflector_kind(kind) { return false }
     let actual: Vec<Value> = []
     for i in 4..w.len() { actual.push(read_value(h, w[i], mut out)) }
+    if !factory && kind == "ReflectionMethod" && w[1] == "__construct" && actual.len() == 1 { deprecated_method_constructor(mut out) }
     reflection_values(mut h, code, w, receiver, factory, move kind, move actual, mut out)
 }
 

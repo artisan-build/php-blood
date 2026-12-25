@@ -407,6 +407,17 @@ test "suspended fibers own their frames until resumed or discarded" {
     }
 }
 
+test "a deprecation handler can register the method loader before lookup resumes" {
+    let code = compile_php("<?php function loadClass($$n){if($$n==='Ghost'){class Ghost{function run(){}}}}set_error_handler(function(){spl_autoload_register('loadClass');});echo strlen((new ReflectionMethod('Ghost::run'))->class);")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "failed property reflection retains the loader exception until the wrapper dies" {
     let code = compile_php("<?php spl_autoload_register(function($$n){throw new Exception($$n);});try{new ReflectionProperty('Ghost','x');}catch(ReflectionException $$e){echo strlen($$e->getPrevious()->getMessage());}")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {

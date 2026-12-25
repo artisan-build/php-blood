@@ -252,7 +252,10 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
             // PHP synthesizes the two-argument frameless call after the fact,
             // inserting its function name before the source location.
             let frameless = call.builtin == "preg_match" && call.inputs.len() == 2 && caller > 0 && code[caller-1].words[0] == "preg_match"
-            let wrapper = trace_row(mut h, dst, if frameless { 0 } else { at }, call.builtin, "", 0, options)
+            let wrapper = if call.builtin == "ReflectionMethod::__construct" {
+                let receiver = h.frames[index].vars[variable(code[caller-1].words[3])]
+                trace_row(mut h, dst, at, "__construct", "ReflectionMethod", receiver, options)
+            } else { trace_row(mut h, dst, if frameless { 0 } else { at }, call.builtin, "", 0, options) }
             if frameless {
                 debug_item(mut h, wrapper, "file", .Binary(std.bytes.of_str(call.file)))
                 debug_item(mut h, wrapper, "line", .Int(at.to_i64()))

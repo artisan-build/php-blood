@@ -1941,6 +1941,21 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
             raise SystemExit(f'failed {path}')
     reflection = root.parents[1] / 'ext/reflection/tests'
     compare_source('ReflectionClass autoload', *fixture_parts(reflection / 'bug26640.phpt'))
+    compare_source('Deprecated method lookup runs the handler before choosing loaders', b'''<?php
+        function loadMethod($name) {
+            echo $name, ';';
+            if ($name === 'Late') { class Late { function run() {} } }
+        }
+        $name = 'Late::run';
+        set_error_handler(function () use (&$name) {
+            $name = 'Changed::run';
+            spl_autoload_register('loadMethod');
+            echo new Exception;
+        });
+        echo (new ReflectionMethod($name))->class;
+        set_error_handler(function () { throw new Exception('stop'); });
+        try { new ReflectionMethod('Never::run'); } catch (Throwable $e) { echo $e; }
+        try { new ReflectionMethod('Missing::run', null); } catch (Throwable $e) { echo $e; }''')
     compare_source('reflection preserves lookup inputs and distinguishes wrapped loader failures', b'''<?php
 $key = 'x';
 spl_autoload_register(function($name) use (&$key) {
