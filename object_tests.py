@@ -92,6 +92,29 @@ def dispatch():
         $a=$r->newLazyGhost(function($o){echo 'G';$o->x=5;});
         $b=$r->newLazyProxy(function(){echo 'P';return new C;},ReflectionClass::SKIP_INITIALIZATION_ON_SERIALIZE);
         var_dump(serialize([new A,$a,$b,$a]),json_encode([new A,$b,$a]));''')
+    compare_source('mapped encoders keep the internal frame and resume on the next key', b'''<?php
+        class Item implements JsonSerializable {
+            public $n=0;
+            function jsonSerialize():mixed { debug_print_backtrace(); return ++$this->n; }
+            function __serialize():array { debug_print_backtrace(); return [++$this->n]; }
+        }
+        $a=new Item; $rows=['first'=>[$a,$a], 'next'=>$a];
+        var_dump(array_map('json_encode',$rows),array_map(serialize(...),$rows));''')
+    compare_source('JSON protects hooked objects but not the custom serializer itself', b'''<?php
+        class Item implements JsonSerializable {
+            function jsonSerialize():mixed { global $root; var_dump($this,$root); return 3; }
+        }
+        class Box { public $value; public $other { get { var_dump($this); return 1; } } }
+        $root=new Box; $root->value=new Item;
+        var_dump(array_map('json_encode',[$root]),$root);''')
+    compare_source('a recursion marker does not build the guarded property table', b'''<?php
+        class Child implements JsonSerializable {
+            function jsonSerialize():mixed { global $root; var_dump($root); return 1; }
+        }
+        class Box { public $child; }
+        $root=new Box; $root->child=new Child;
+        echo json_encode($root), json_encode($root);
+        get_object_vars($root); echo json_encode($root);''')
     compare_source('failed factories leave visible values in still-lazy slots', b'''<?php
         class C{public int $x=2;public $y;}
         $r=new ReflectionClass(C::class);$p=$r->getProperty('x');$n=0;

@@ -828,6 +828,14 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     if b.builtin == "exit" || b.builtin == "die" { return exit_request(mut h, code, pc, offset, b.builtin, mut out) }
     if b.builtin == "clone" { return clone_callback(mut h, code, pc, offset, mut out) }
     if array_callback(w[1]) && !b.builtin.is_empty() {
+        // A one-column map passes the value unchanged. Use the ordinary
+        // resumable encoder so getters and serialization methods can run.
+        if w[1] == "array_map" && (b.builtin == "json_encode" || b.builtin == "serialize") {
+            let row = h.cells[h.vars[variable(code[pc-1].words[4])]].value
+            if row is .Array(id) && h.tables[id].entries.len() == 1 {
+                return window_call(mut h, code, pc, b.builtin, offset, w[2], mut out)
+            }
+        }
         let result = map_builtin(mut h, code, pc, b.builtin, mut out)
         write_slot(mut h, w[2], move result, mut out)
         return pc+1
