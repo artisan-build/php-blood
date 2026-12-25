@@ -3793,7 +3793,19 @@ for ($i = 0; $i < 2; ++$i) {
         }, 1);
         $n = fpassthru($s); ob_end_flush(); var_dump($n);
         rewind($s); var_dump(stream_copy_to_stream($s, $t, 8193), ftell($s));
-        rewind($t); var_dump(substr(stream_get_contents($t), -2));''')
+        rewind($t); var_dump(substr(stream_get_contents($t), -2));
+        rewind($s); $d = fopen('php://output', 'w');
+        ob_start(function ($bytes) use ($s, $d) {
+            return strlen($bytes) . ':' . ftell($s) . ':' . ftell($d) . ';';
+        }, 1);
+        $n = stream_copy_to_stream($s, $d); ob_end_flush(); var_dump($n);
+        rewind($s); ob_start();
+        ob_start(function ($bytes) { throw new Exception('stop'); }, 1);
+        try { stream_copy_to_stream($s, $d); }
+        catch (Exception $e) {
+            ob_end_clean(); $length = strlen(ob_get_clean());
+            var_dump($length, ftell($s), ftell($d), feof($s), fopen('php://memory', 'r'));
+        }''')
     compare_source('removing a read filter replays only the last buffer suffix', br'''<?php
         class F extends php_user_filter {
             function filter($in, $out, &$n, $closing): int {

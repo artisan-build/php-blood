@@ -87,6 +87,28 @@ priv fn finish_handler(mut h: Heap, code: Vec<Instruction>, caller: u64, call: B
         out.buffers[i].flags |= if failed { 12288 } else { 20480 }
         if failed { out.buffers[i].capacity = 0 }
     }
+    if !final && result == 0 && h.brigades.output_block != 0 && h.brigades.pending is .Some(copy) {
+        // A pending exception prevents another PHP filter invocation. The
+        // copy can still drain the decoded suffix before the refill fails.
+        let .Stream(target) = copy.inputs[1] else { assert false; return }
+        let dest = stream_index(mut h, target)
+        let index = h.brigades.stream
+        let start = h.streams[index].consumed
+        let available = h.streams[index].decoded.len()-start
+        let take = if available < h.brigades.limit { available } else { h.brigades.limit }
+        h.streams[dest].position += h.brigades.output_block+take
+        h.streams[index].position += take
+        h.streams[index].consumed += take
+        out.buffers[i].parent.push_bytes(h.streams[index].decoded[start..start+take])
+        if take < h.brigades.limit {
+            if handles_notice(out, 2) { out.unsupported = true; return }
+            let saved = out.line
+            out.line = code[caller-1].line
+            let _ = inherited_read_failure(mut h, index, copy.op, mut out)
+            out.line = saved
+        }
+        h.brigades = empty_brigades()
+    }
     if i > 0 { drain_from(mut out, i, false) }
 }
 
