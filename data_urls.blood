@@ -476,6 +476,7 @@ priv fn default_context(mut h: Heap) -> i64 {
 
 priv fn resource_kind(h: Heap, id: i64) -> str {
     if context_resource(h, id) { return "stream-context" }
+    if h.bucket_ids.contains(id) { return "userfilter.bucket" }
     if stream_closed(h, id) { return "Unknown" }
     for stream in h.streams {
         for filter in stream.chain { if filter.id == id { return "stream filter" } }
@@ -738,6 +739,7 @@ priv fn filter_failure(op: str, name: Vec<u8>, located: bool, mut out: Output) {
 }
 
 priv fn stream_builtin(op: str) -> bool {
+    if op == "stream_bucket_new" || op == "stream_bucket_make_writeable" || op == "stream_bucket_append" || op == "stream_bucket_prepend" { return true }
     if filter_attach(op) || op == "stream_filter_remove" { return true }
     if stream_setting(op) { return true }
     if op == "stream_get_meta_data" || op == "socket_get_status" { return true }
@@ -1058,6 +1060,23 @@ priv fn read_chunks(mut stream: DataStream, op: str, count: u64, mut out: Output
 priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
     if op == "stream_is_local" && !(args[0] is .Stream(_)) { return local_path(mut h, args[0], mut out) }
     let .Stream(id) = args[0] else { assert false; return .Null }
+    if op == "stream_bucket_new" {
+        let .Binary(bytes) = args[1] else { assert false; return .Null }
+        let .Object(obj) = instantiate(mut h, code, "StreamBucket", mut out) else { return .Null }
+        let bucket = h.next_resource
+        h.next_resource += 1
+        h.bucket_ids.push(bucket)
+        set_detail(mut h, obj, 0, .Stream(bucket))
+        set_detail(mut h, obj, 1, args[1].clone())
+        // Both lengths are ordinary properties, not views of the data field.
+        set_detail(mut h, obj, 2, .Int(bytes.len().to_i64()))
+        set_detail(mut h, obj, 3, .Int(bytes.len().to_i64()))
+        return .Object(obj)
+    }
+    if op.starts_with("stream_bucket_") {
+        out.fatal = "TypeError: $op(): supplied resource is not a valid userfilter.bucket brigade resource"
+        return .Null
+    }
     if op == "stream_filter_remove" {
         if resource_kind(h, id) != "stream filter" {
             out.fatal = "TypeError: stream_filter_remove(): supplied resource is not a valid stream filter resource"
