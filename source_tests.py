@@ -1891,6 +1891,13 @@ for ($i = 0; $i < 2; ++$i) {
         $send=$class->getMethod('send'); echo $send;
         var_dump($send->invokeArgs($g,['value'=>42]),$class->getMethod('key')->invoke($g));
         $read=$class->getMethod('current')->getClosure($g); var_dump($read());''')
+    compare_source('generator argument binding happens before the first yield', b'''<?php
+        function rows() { echo "started"; $x=yield 1; yield $x; }
+        $g=rows(); $send=$g->send(...);
+        try { $send(...[1,2]); } catch (Throwable $e) { echo $e->getTraceAsString(); }
+        $r=new ReflectionMethod($g,'throw');
+        try { $r->invokeArgs($g,['exception'=>42]); } catch (Throwable $e) { echo $e->getTraceAsString(); }
+        var_dump($send(...['value'=>7]),$g->current(...[]));''')
     compare_source('generator callbacks preserve the driver and prime before accepting an exception', b'''<?php
         function sequence($active) {
             var_dump(array_column(debug_backtrace(), 'function'));

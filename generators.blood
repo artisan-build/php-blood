@@ -121,11 +121,11 @@ priv fn make_generator(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> 
 priv fn generator_result(mut h: Heap, code: Vec<Instruction>, pc: u64, g: u64, method: str, mut out: Output) -> u64 {
     let w = code[pc].words
     if !h.generators[g].running && !h.generators[g].multiple_method.is_empty() {
-        let method = std.mem.take(mut h.generators[g].multiple_method)
+        let operation = std.mem.take(mut h.generators[g].multiple_method)
         let index = h.generators[g].multiple_index
         let receiver = if w[0] == "invoke" { w[3] } else { w[1] }
         let .Object(id) = h.cells[h.vars[variable(receiver)]].value else { out.unsupported = true; return pc }
-        return drive_multiple(mut h, code, pc, id, method, index, mut out)
+        return drive_multiple(mut h, code, pc, id, operation, index, mut out)
     }
     let closed = h.generators[g].closed
     // Another caller can advance a shared child without resuming us.
@@ -161,7 +161,7 @@ priv fn generator_result(mut h: Heap, code: Vec<Instruction>, pc: u64, g: u64, m
         "getreturn" => {
             if returned == 0 {
                 out.fatal = "Exception: Cannot get return value of a generator that hasn't returned"
-                builtin_error(mut h, code, pc, "Generator->getReturn", 4, mut out)
+                generator_error(mut h, code, pc, "getReturn", mut out)
                 return pc
             }
             h.cells[returned].value.clone()
@@ -178,6 +178,28 @@ priv fn generator_view(mut h: Heap, code: Vec<Instruction>, g: u64) -> u64 {
     let view = allocate(mut h)
     debug_item(mut h, view, "function", .Binary(std.bytes.of_str(code[target].words[1])))
     view
+}
+
+priv fn generator_error(mut h: Heap, code: Vec<Instruction>, pc: u64, name: str, mut out: Output) {
+    let w = code[pc].words
+    let inputs = callback_inputs(h, w, h.vars, 4)
+    let reflector = reflection_invoker(h, w, h.vars)
+    if reflector != 0 {
+        let packed = std.text.eq_ignore_ascii_case(w[1], "invokeArgs")
+        let values: Vec<Value> = []
+        if packed && inputs[1] is .Array(src) {
+            for entry in h.tables[src].entries { if entry.cell != 0 { values.push(h.cells[entry.cell].value.clone()) } }
+        } else { for i in 1..inputs.len() { values.push(inputs[i].clone()) } }
+        let outer = trace_inputs(mut h, inputs)
+        internal_exception(mut h, code, if packed { "invokeArgs" } else { "invoke" }, "ReflectionMethod", reflector, outer, mut out)
+        let inner = trace_inputs(mut h, values)
+        let receiver = h.vars[variable(w[4])]
+        prepend_internal_frame(mut h, 0, name, "Generator", receiver, inner)
+    } else {
+        let args = trace_inputs(mut h, inputs)
+        let receiver = h.vars[variable(w[3])]
+        internal_exception(mut h, code, name, "Generator", receiver, args, mut out)
+    }
 }
 
 priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, name: str, reflected: Option<Vec<Value>>, mut out: Output) -> u64 {
@@ -210,12 +232,13 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, n
         out.fatal = "Error: Call to undefined method Generator::${w[1]}()"
         return pc
     }
-    let argc = if reflected is .Some(args) { args.len() } else { w.len()-4 }
+    let supplied = if !multiple && !looped && w[w.len()-1].starts_with("...") { Option.Some(callback_inputs(h, w, h.vars, 4)) } else { reflected.clone() }
+    let argc = if supplied is .Some(args) { args.len() } else { w.len()-4 }
     if !multiple && !looped && argc != (if input { 1 } else { 0 }) {
         let label = if method == "getreturn" { "getReturn" } else if method == "__debuginfo" { "__debugInfo" } else { method.clone() }
         let expected = if input { "1 argument" } else { "0 arguments" }
         out.fatal = "ArgumentCountError: Generator::$label() expects exactly $expected, $argc given"
-        builtin_error(mut h, code, pc, "Generator->$label", 4, mut out)
+        generator_error(mut h, code, pc, label, mut out)
         return pc
     }
     if method == "__debuginfo" {
@@ -223,12 +246,12 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, n
         write_slot(mut h, w[2], .Array(view), mut out)
         return pc+1
     }
-    let sent = if !input { Value.Null } else if reflected is .Some(args) { args[0].clone() }
+    let sent = if !input { Value.Null } else if supplied is .Some(args) { args[0].clone() }
         else { read_value(h, if delegated { w[5] } else { w[4] }, mut out) }
     if method == "throw" {
         if !(sent is .Object(ex)) || !inherits(h.tables[ex], "Throwable") {
             out.fatal = "TypeError: Generator::throw(): Argument #1 ($$exception) must be of type Throwable, ${given_type(h, sent)} given"
-            builtin_error(mut h, code, pc, "Generator->throw", 4, mut out)
+            generator_error(mut h, code, pc, "throw", mut out)
             return pc
         }
         if h.generators[g].closed { raise_value(mut h, move sent, mut out); return pc }
@@ -243,7 +266,7 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, n
     }
     if method == "rewind" && !first && (!h.generators[g].rewindable || h.generators[g].closed) {
         out.fatal = "Exception: Cannot rewind a generator that was already run"
-        if !looped { builtin_error(mut h, code, pc, "Generator->rewind", 4, mut out) }
+        if !looped { generator_error(mut h, code, pc, "rewind", mut out) }
         return pc
     }
     // A different caller may have unwound our child. Even a read then has
@@ -256,7 +279,7 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, n
     }
     if h.generators[g].running {
         out.fatal = "Error: Cannot resume an already running generator"
-        if !looped { builtin_error(mut h, code, pc, "Generator->$method", 4, mut out) }
+        if !looped { generator_error(mut h, code, pc, method, mut out) }
         return pc
     }
     // A relay entered through an outer generator hasn't been primed in its

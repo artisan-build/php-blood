@@ -241,10 +241,10 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             trace_row(mut h, dst, at, "var_dump", "", 0, options)
         } else if driver != 0 && reflector == 0 {
             let words = code[caller].words
-            for j in 4..words.len() { values.push(h.cells[h.frames[index].vars[variable(words[j])]].value.clone()) }
+            values = callback_inputs(h, words, h.frames[index].vars, 4)
             trace_row(mut h, dst, at, driver_name, if explicit { "Generator" } else { "Fiber" }, driver, options)
         } else if fallback {
-            values = callback_inputs(h, code[caller].words, h.frames[index].vars)
+            values = callback_inputs(h, code[caller].words, h.frames[index].vars, 3)
             trace_row(mut h, dst, at, "call_user_func", "", 0, options)
         } else if mapping {
             let slot = variable(code[caller-1].words[1])
@@ -345,9 +345,9 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
     dst
 }
 
-priv fn callback_inputs(h: Heap, words: Vec<str>, vars: Vec<u64>) -> Vec<Value> {
+priv fn callback_inputs(h: Heap, words: Vec<str>, vars: Vec<u64>, start: u64) -> Vec<Value> {
     let values: Vec<Value> = []
-    for j in 3..words.len() {
+    for j in start..words.len() {
         let arg = words[j]
         if arg.starts_with("...") {
             if h.cells[vars[variable(arg[3..])]].value is .Array(inputs) {
@@ -364,7 +364,7 @@ priv fn callback_error(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, in
         window_error(mut h, code, op, inputs, mut out)
         return
     }
-    let original = callback_inputs(h, w, h.vars)
+    let original = callback_inputs(h, w, h.vars, 3)
     let outer = trace_inputs(mut h, original)
     internal_exception(mut h, code, "call_user_func", "", 0, outer, mut out)
     let inner = trace_inputs(mut h, inputs)
