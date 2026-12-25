@@ -952,7 +952,8 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
             let by_ref = reference_parameter(p.code[target].words, index)
             // PHP only knows the parameter mode once the declaration ends.
             // A forward or recursive call can catch an invalid append read.
-            if !by_ref && i > 0 && (p.code[target].target > i || p.code[target].words[0] == "conditional") {
+            let late = p.code[target].target > i || p.code[target].words[0] == "conditional"
+            if !by_ref && i > 0 && late {
                 let prev = p.code[i-1].words
                 if prev[0] == "dimension" && prev.len() == 4 && prev[3] == "append_read" && prev[2] == p.code[i].words[2] {
                     p.code[i-1].target = i
@@ -977,7 +978,22 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
             // Taking a reference needs the original property cell, not the
             // temporary produced by reading the property for a value argument.
             if by_ref && i > 0 && literal_fetch(p.code[i-1]) && p.code[i-1].words[2] == p.code[i].words[2] {
-                p.code[i-1].words = ["declaration_error", "Cannot use temporary expression in write context"]
+                p.code[i-1].words = if late { ["argument_error", "Error: Cannot use temporary expression in write context"] }
+                    else if p.code[i-1].target == std.u64.MAX-1 { ["declaration_error", "Cannot use result of built-in function in write context"] }
+                    else { ["declaration_error", "Cannot use temporary expression in write context"] }
+                continue
+            }
+            if by_ref && i > 0 && p.code[i-1].words[0] == "dimension" && p.code[i-1].words[2] == p.code[i].words[2] && p.code[i-1].target > 0 && p.code[i-1].target < i {
+                let origin = i-1-p.code[i-1].target
+                let source = p.code[i-1].words[1].clone()
+                let kind = p.code[origin].words[0].clone()
+                if kind == "call" { p.code[origin].words[0] = "call_ref" }
+                if kind == "callable" { p.code[origin].words[0] = "callable_ref" }
+                if kind == "invoke" { p.code[origin].target = i }
+                p.code[i-1].words = ["jump"]
+                p.code[i-1].target = i
+                p.code[i].words[2] = move source
+                if named { p.code[i].words.push("live") } else { p.code[i].words[0] = "ref" }
                 continue
             }
             let j = i
