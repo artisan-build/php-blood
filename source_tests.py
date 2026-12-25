@@ -3663,6 +3663,27 @@ for ($i = 0; $i < 2; ++$i) {
             stream_filter_append($s, 'probe', STREAM_FILTER_WRITE, $initialize);
             fflush($s); fclose($s);
         }''')
+    compare_source('copy retries the original suffix after a partial filtered write', br'''<?php
+        class Partial extends php_user_filter {
+            function filter($in, $out, &$used, $closing): int {
+                global $src;
+                while ($b = stream_bucket_make_writeable($in)) {
+                    var_dump(ftell($src), feof($src), $b->data);
+                    $used = min($this->params, $b->datalen);
+                    $b->data = strtoupper($b->data); stream_bucket_append($out, $b);
+                }
+                return PSFS_PASS_ON;
+            }
+        }
+        stream_filter_register('partial', Partial::class);
+        $src = fopen('php://memory', 'w+'); fwrite($src, 'zabcde');
+        foreach ([2, 0] as $count) {
+            $dst = fopen('php://memory', 'w+');
+            stream_filter_append($dst, 'partial', STREAM_FILTER_WRITE, $count);
+            var_dump(stream_copy_to_stream($src, $dst, 5, 1), ftell($dst));
+            rewind($dst); var_dump(stream_get_contents($dst)); fclose($dst);
+            if ($count === 2) stream_filter_append($src, 'partial', STREAM_FILTER_READ, 5);
+        }''')
     compare_source('write filters report input separately from stored bytes', br'''<?php
         class Writer extends php_user_filter {
             function filter($in, $out, &$used, $closing): int {
