@@ -1289,6 +1289,13 @@ if __name__ == '__main__':
         var_dump(strlen(random_bytes(length:256)),strlen($f(257)),strlen($f('513')));
         try { $f(-1); } catch (ValueError $e) { echo $e->getMessage(); }''')
     date_tests = root.parents[1] / 'ext/date/tests'
+    # The EXPECT section ends in a newline that PHP does not emit. Use PHPT
+    # matching for the oracle only, then compare both CLI modes byte for byte.
+    path = date_tests / 'date_interval_format.phpt'
+    parts = read_fixture(path)
+    if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
+        raise SystemExit(f'Failed {path}')
+    print('PASS date', path.stem)
     compare_source('current dates preserve zones and explicit epoch overrides', b'''<?php
         $before = time();
         $d = new DateTimeImmutable(timezone: new DateTimeZone('+05:45'));
