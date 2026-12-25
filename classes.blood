@@ -739,7 +739,7 @@ priv fn method_operand(mut p: Parser, begin: u64, qualified: bool, slot: str, ds
 }
 
 priv fn literal_fetch(ins: Instruction) -> bool {
-    ins.target == std.u64.MAX && (ins.words[0] == "fetch" || ins.words[0] == "dimension")
+    ins.target >= std.u64.MAX-1 && (ins.words[0] == "fetch" || ins.words[0] == "dimension")
 }
 
 // A temporary slot alone says nothing about writability: call results and
@@ -750,7 +750,7 @@ priv fn literal_receiver(code: Vec<Instruction>, path: str) -> bool {
     let w = last.words
     if literal_fetch(last) { return w[2] == path }
     if w[0] == "element" || w[0] == "ref" { return w[1].starts_with("$path/") }
-    (w[0] == "array" || w[0] == "set") && w[1] == path
+    (w[0] == "array" || w[0] == "set" || w[0] == "lookup_const" || w[0] == "class_const") && w[1] == path
 }
 
 priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
@@ -818,6 +818,13 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
             let dst = temporary(mut p)
             emit(mut p, line, ["dimension", "$path/$key", dst.clone()])
             if literal { p.code[p.code.len()-1].target = std.u64.MAX }
+            else if before > 0 && p.code[before-1].words[0] == "func_get_args" {
+                p.code[p.code.len()-1].target = std.u64.MAX-1
+            } else if call_result(p.code, before, path) {
+                // Computing the key may involve more calls. Keep the distance
+                // to the producer so linking can preserve a reference return.
+                p.code[p.code.len()-1].target = p.code.len()-before
+            }
             path = move dst
             continue
         }

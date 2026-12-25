@@ -127,6 +127,9 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+gh12102_1 gh12102_3
+bug70804 bug72918 bug71724 bug74810 bug72335 bug76869 bug69957 bug75079 bug81159
+gh13145 gh18581 gh19044 gh8962 gh20672
 bug20242 bug22836 bug26802 bug27304 bug27669 bug28072 bug29104 bug29210 bug32427 bug32428
 bug34137 bug34678 bug35163_2 bug35509 bug37811 bug38287 bug39018_2 bug43053 bug44653
 bug45180 bug45744 bug48899 bug50255 bug51176 bug52355 bug53971 bug54039 bug60833
@@ -1113,6 +1116,10 @@ if __name__ == '__main__':
         namespace Mixed { const Key=1; use const other\Key; echo Key; }''', b'2')
     compare_source('short ternary chains and nested middle arms stay legal', b'''<?php
         var_dump(0 ?: false ?: 3, true ? false ? 1 : 2 : 3, (1 ? 0 : 1) ?: 4, 0 ?: (1 ? 5 : 6));''')
+    compare_source('named offset binds the result before computing the key', b'''<?php
+        $a=[1]; function &live(){global $a;return $a;} function snapshot(){global $a;return $a;}
+        function indexOf(){echo 'key';return 0;} function take(&$x){$x++;}
+        take(x:snapshot()[indexOf()]); echo $a[0]; take(x:live()[indexOf()]); echo $a[0];''', b'key1key2')
     for case in ZEND_CASES:
         name = case + '.phpt'
         parts = fixture_parts(root / name)

@@ -7,6 +7,9 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('known reference parameter rejects optimized argument access before entry', b'''<?php
+        function take(&$x){} function go(){try{take(func_get_args()[0]);}catch(Error $e){echo 'caught';}}
+        echo 'entered'; go(1);''', 255)
     diagnostics('getopt initializes the rest index and attempts the final write even after rejection', b'''<?php
         class Options { public array $index = []; }
         $o = new Options;
