@@ -211,6 +211,7 @@ bug55247 dynamic_call/bug69124 dynamic_call/dynamic_call_to_ref_returning_functi
 magic_methods/call_static_002 magic_methods/call_static_007 exceptions/exception_before_fatal
 generators/generator_with_nonscalar_keys
 generators/generator_in_multipleiterator
+generators/generator_symtable_leak
 generators/send_returns_current
 generators/yield_ref_function_call_by_reference
 type_declarations/typed_properties_034 type_declarations/typed_properties_064 type_declarations/typed_properties_065
@@ -247,6 +248,8 @@ type_declarations/mixed/validation/mixed_return_strict_success
 type_declarations/mixed/validation/mixed_return_weak_error
 type_declarations/mixed/validation/mixed_return_weak_success
 type_declarations/relative_types/relative_type_in_closures
+type_declarations/relative_types/relative_type_in_evaled_class_using_trait
+type_declarations/relative_types/relative_type_in_evaled_trait
 type_declarations/relative_types/traits/trait_parent_type_in_class_no_parent1
 type_declarations/relative_types/traits/trait_parent_type_in_class_no_parent2
 type_declarations/relative_types/traits/trait_parent_type_in_class_no_parent3
@@ -2832,6 +2835,12 @@ for ($i = 0; $i < 2; ++$i) {
         source = f'<?php var_dump({call}("{path}"));'.encode()
         if run(['./php_blood', '--php'], source) != (2, b'', b'Unsupported PHP operands on line 1\n'):
             raise SystemExit(f'Expected {call} to reject external stream: {path}')
+    compare_source('eval resolves the namespaced const before the global fallback', br'''<?php
+        namespace { const CODE='return 1;'; }
+        namespace N { const CODE='return $x+1;'; $x=41; var_dump(eval(CODE),eval(\CODE)); }''')
+    shadowed = b'<?php define("CODE","echo 1;");const CODE="echo 2;";eval(CODE);'
+    if run(['./php_blood', '--php'], shadowed) != (2, b'', b'Unsupported PHP operands on line 1\n'):
+        raise SystemExit('A shadowed constant must not supply the executed eval body')
     skipped = b'<?php $code="echo 1;";if(false)$code="echo 2;";eval($code);'
     if run(['./php_blood', '--php'], skipped) != (2, b'', b'Unsupported PHP operands on line 1\n'):
         raise SystemExit('An untaken assignment must not supply the executed eval body')
