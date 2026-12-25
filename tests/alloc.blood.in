@@ -1430,6 +1430,17 @@ test "string sorts release both operands when the second conversion throws" {
     }
 }
 
+test "nested value comparisons release their positions when a comparator throws" {
+    let code = compile_php("<?php $$x=3;$$a=[7=>&$$x,2=>1];try{array_udiff($$a,[4],function(){array_uintersect([3,1],[1],fn($$a,$$b)=>$$a<=>$$b);throw new Exception;});}catch(Exception $$e){$$x=5;echo $$a[7];}")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "throwing sort callbacks release their snapshot and preserve aliases" {
     let code = compile_php("<?php $$x=1;$$a=[7=>&$$x,2=>3];$$copy=$$a;try{usort($$a,function($$u,$$v){throw new Exception;});}catch(Exception $$e){$$x=5;echo $$a[0];}")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {

@@ -219,7 +219,8 @@ priv fn scan_row(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) 
     let w = code[pc].words
     let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
     if user_sort(w[7]) { return sort_row(mut h, code, pc, id, mut out) }
-    if assoc_callback(w[7]) { return assoc_row(mut h, code, pc, id, mut out) }
+    if value_set(w[7]) { return value_set_row(mut h, code, pc, id, mut out) }
+    if set_callback(w[7]) { return assoc_row(mut h, code, pc, id, mut out) }
     if w[7] == "iterator_apply" {
         let row = allocate(mut h)
         write_slot(mut h, w[4], .Array(row), mut out)
@@ -296,7 +297,12 @@ priv fn scan_result(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         execute(mut h, ["unset", w[3].clone()], mut out)
         return if more { pc+1 } else { code[pc].target }
     }
-    if assoc_callback(op) {
+    if value_set(op) {
+        let .Int(index) = h.cells[h.vars[variable(w[2])]].value else { assert false; return pc }
+        value_set_result(mut h, index.to_u64(), op, result, mut out)
+        return pc+1
+    }
+    if set_callback(op) {
         let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
         let width = h.tables[id].entries.len().to_i64()
         let cursor = h.vars[variable(w[2])]

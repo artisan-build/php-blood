@@ -2251,6 +2251,12 @@ for ($i = 0; $i < 2; ++$i) {
         $cmp=function($a,$b){echo $a,':',$b,';';return $a-$b;};
         $r=array_uintersect_assoc($a,$b,$c,$cmp);$s=array_udiff_assoc($a,$b,$c,$cmp);
         $t=array_udiff_assoc($a,$cmp);$v=8;var_dump($r,$s,$t);''')
+    compare_source('value comparisons sort before later type checks and preserve duplicate aliases', b'''<?php
+        $v=3;$a=[7=>2,'a'=>&$v,4=>1,9=>3];next($a);
+        $cmp=function($a,$b){echo $a,':',$b,';';return $a<=>$b;};
+        try { array_udiff($a, [2,1], false, $cmp); } catch (TypeError $e) { echo $e->getMessage(); }
+        $r=array_uintersect($a,[3,2],[1,3],$cmp);$s=array_udiff($a,[1,2],$cmp);
+        $v=8;$s[]=5;var_dump(key($r),$r,$s,array_udiff($a,$cmp));''')
     compare_source('native sort signatures preserve the SORT_REGULAR constant', b'''<?php
         foreach (['sort','natcasesort','uksort'] as $name) {
             $r=new ReflectionFunction($name); echo $r;
@@ -2365,6 +2371,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'array/array_flip_basic', 'array/array_flip_variation5', 'array/array_count_values',
                  'array/array_unique_basic', *(f'array/array_unique_variation{i}' for i in (2,5,6,7,9)),
                  *(f'array/array_{op}_assoc_variation{i}' for op in ('udiff','uintersect') for i in (1,2,5)),
+                 *(f'array/array_{op}_variation{i}' for op in ('udiff','uintersect') for i in (1,2,5)),
                  query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
                  'strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',
@@ -2536,6 +2543,11 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('checksums take unpacked binary strings', br'''<?php
         foreach (["", "123456789", "a\0\xff"] as $s) var_dump(crc32(...['string'=>$s]));
         var_dump(str_pad(...['length'=>5, 'string'=>'x', 'pad_string'=>'ab']));''')
+    compare_source('unpacking exposes string conversion in a search trace', b'''<?php
+        function searchArgs() { yield 'needle'=>'b'; yield 'haystack'=>'abc'; }
+        var_dump(strpos(...searchArgs()), substr('abc', ...[1]));
+        try { strpos(42, []); } catch (TypeError $e) { var_dump($e->getTrace()[0]['args'][0]); }
+        try { strpos(...[42, []]); } catch (TypeError $e) { var_dump($e->getTrace()[0]['args'][0]); }''')
     compare_source('descending ties keep aliases and historical append keys', b'''<?php
         $x='A2';$a=[10=>'a2',1=>&$x,8=>'a10',90=>4];unset($a[90]);end($a);$copy=$a;
         arsort(flags:SORT_NATURAL|SORT_FLAG_CASE,array:$a);$x='z';$a[]=5;var_dump(key($a),$a,$copy);
