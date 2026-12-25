@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv fn calendar_builtin(op: str) -> bool {
-    if op == "date_diff" || op == "date_interval_format" || op == "date_add" || op == "date_sub" { return true }
+    if op == "date_diff" || op == "date_interval_format" || op == "date_add" || op == "date_sub" || op == "date_modify" { return true }
     if op == "time" { return true }
     if op == "date_create_from_format" || op == "date_create_immutable_from_format" { return true }
     if op == "date_date_set" || op == "date_isodate_set" || op == "date_time_set" { return true }
@@ -35,6 +35,9 @@ priv fn january(y: i64) -> i64 {
 }
 
 priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value needs { WallClock } {
+    if op == "date_modify" && args[0] is .Object(id) && args[1] is .Binary(input) {
+        return modify_date(mut h, id, input, "date_modify()", mut out)
+    }
     if (op == "date_add" || op == "date_sub") && args[0] is .Object(id) && args[1] is .Object(delta) {
         return apply_interval(mut h, id, delta, op == "date_sub", mut out)
     }
@@ -87,7 +90,9 @@ priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -
     if op == "strtotime" || op == "date_create" || op == "date_create_immutable" {
         let input: Vec<u8> = if args.is_empty() { [] } else if args[0] is .Binary(bytes) { bytes.clone() } else { out.unsupported = true; return .Null }
         if op == "strtotime" && input.is_empty() { return .Bool(false) }
-        if op == "strtotime" && args.len() > 1 && args[1] is .Int(base) && std.text.eq_ignore_ascii_case(binary_text(args[0]), "now") { return .Int(base) }
+        if op == "strtotime" && args.len() > 1 && args[1] is .Int(base) {
+            if relative_instant(Instant { seconds: base, micros: 0, zone: .Utc }, input) is .Some(t) { return .Int(t.seconds) }
+        }
         let zone = if op == "strtotime" { DateZone.Utc } else if input_zone(h, args) is .Some(z) { z } else { out.unsupported = true; return .Null }
         let .Some(moment) = date_input(mut h, input, zone, op != "strtotime") else {
             if invalid_calendar_field(mut h, input, op != "strtotime") is .Some(_) { return .Bool(false) }

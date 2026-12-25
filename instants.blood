@@ -21,7 +21,9 @@ priv fn date_input(mut h: Heap, input: Vec<u8>, zone: DateZone, remember: bool) 
         if remember { h.date_issues = [] }
         return current_instant(zone)
     }
-    parse_instant(mut h, input, zone, remember)
+    if parse_instant(mut h, input, zone, remember) is .Some(t) { return .Some(t) }
+    let .Some(now) = current_instant(zone) else { return .None }
+    relative_instant(now, input)
 }
 
 priv struct InstantField { name: str, value: Value }
@@ -259,6 +261,7 @@ priv fn instant_method_header(name: str, zone: bool) -> Vec<str> {
         "diff" => ["method", "diff", "public", "DateInterval", "$$targetObject", "", "DateTimeInterface", "$$absolute", "f", "bool"],
         "add" => ["method", "add", "public", "static", "$$interval", "", "DateInterval"],
         "sub" => ["method", "sub", "public", "static", "$$interval", "", "DateInterval"],
+        "modify" => ["method", "modify", "public", "static", "$$modifier", "", "string"],
         "format" => ["method", "format", "public", "string", "$$format", "", "string"],
         "settimestamp" => ["method", "setTimestamp", "public", "static", "$$timestamp", "", "int"],
         "setdate" => ["method", "setDate", "public", "static", "$$year", "", "int", "$$month", "", "int", "$$day", "", "int"],
@@ -358,7 +361,7 @@ priv fn invoke_instant(mut h: Heap, code: Vec<Instruction>, pc: u64, header: Vec
             }
         } else { args.push(read_value(h, w[i], mut out)) }
     }
-    let setter = method.starts_with("set") || method == "add" || method == "sub"
+    let setter = method.starts_with("set") || method == "add" || method == "sub" || method == "modify"
     if setter && owner == "DateTimeImmutable" && pc+1 < code.len() && code[pc+1].words[0] == "discard" {
         warn_discard("method", "$owner::$method", "as $owner::$method() does not modify the object itself", out.line, mut out)
     }
@@ -420,6 +423,10 @@ priv fn invoke_instant(mut h: Heap, code: Vec<Instruction>, pc: u64, header: Vec
             if v == Value.Undefined {
                 out.fatal = "TypeError: $call: Argument #1 ($$$label) must be of type $hint, ${given_type(h, args[0])} given"
                 Value.Null
+            } else if method == "modify" && v is .Binary(input) {
+                let .Object(id) = h.cells[receiver].value else { assert false; return true }
+                args[0] = v.clone()
+                modify_date(mut h, id, input, call, mut out)
             } else if label == "interval" && v is .Object(delta) {
                 let .Object(id) = h.cells[receiver].value else { assert false; return true }
                 apply_interval(mut h, id, delta, method == "sub", mut out)
