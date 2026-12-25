@@ -311,7 +311,7 @@ priv fn spl_sort(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) 
 }
 
 priv fn recursive_child(mut h: Heap, code: Vec<Instruction>, id: u64, probe: bool, mut out: Output) -> Value {
-    if h.tables[id].lineage[0] == "RecursiveCachingIterator" || h.tables[id].lineage[0] == "RecursiveCallbackFilterIterator" {
+    if h.tables[id].lineage[0] == "RecursiveCachingIterator" || recursive_filter(h.tables[id]) {
         return dual_step(mut h, code, id, if probe { "hasChildren" } else { "getChildren" }, 0, mut out)
     }
     let flags = h.tables[id].spl_flags
@@ -403,7 +403,7 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ne
                     let .Array(stack) = h.cells[h.tables[id].reflected_object].value else { assert false; return true }
                     let .Object(inner) = detail(h, stack, h.tables[stack].entries.len()-1) else { assert false; return true }
                     let empty = allocate(mut h)
-                    let class = h.tables[inner].lineage[0].clone()
+                    let class = wrapper_base(h.tables[inner])
                     prepend_internal_frame(mut h, 0, "getChildren", class, receiver, empty)
                     child_error_trace(mut h, inner, receiver, mut out)
                 }
