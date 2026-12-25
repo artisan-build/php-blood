@@ -1801,6 +1801,48 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if out.fatal.is_empty() { write_slot(mut h, ins.words[1], move value, mut out) }
         }
         else if op == "include_depth" { out.unsupported = true; break }
+        else if op == "wrapper_owner" {
+            let scheme = ins.words[2].split("://")[0].clone()
+            let index = wrapper_index(h, scheme)
+            if index == h.wrappers.len() { index = wrapper_index(h, std.text.ascii_lower_str(scheme)) }
+            if scheme.len() < 2 || index == h.wrappers.len() || !h.wrappers[index].local { out.unsupported = true; break }
+            let owner = h.wrappers[index].owner.clone()
+            if owner.is_empty() || class_at(code, owner) == code.len() { out.unsupported = true; break }
+            write_slot(mut h, ins.words[1], .Binary(std.bytes.of_str(owner)), mut out)
+        }
+        else if op == "wrapper_method" {
+            let .Object(obj) = read_value(h, ins.words[2], mut out) else { return false }
+            let owner = h.tables[obj].lineage[0].clone()
+            let method = ins.words[4]
+            if implementation(code, owner, method) < code.len() || implementation(code, owner, "__call") < code.len() {
+                write_slot(mut h, ins.words[3], .Object(obj), mut out)
+            } else if method == "stream_close" { next += 1 }
+            else if method == "stream_open" || method == "stream_read" { next = ins.target }
+            else {
+                let first = out.notices.len()
+                let suffix = if method == "stream_eof" { " Assuming EOF" } else { "" }
+                diagnose(mut out, "Warning: ${ins.words[1]}(): $owner::$method is not implemented!$suffix")
+                notice_origin(mut out, first, ins.words[1], [])
+                next = if method == "stream_eof" { ins.target } else { next+1 }
+            }
+        }
+        else if op == "wrapper_read" {
+            let value = read_value(h, ins.words[1], mut out)
+            if value == Value.Bool(false) { next = ins.target }
+            else if value != Value.Null && value != literal("s") { out.unsupported = true; break }
+        }
+        else if op == "wrapper_once" {
+            // Even an already included URL opens again. Only the stat and
+            // read are skipped, and the new handle must still close.
+            let once = ins.words[1].ends_with("_once")
+            let skip = once && h.included_units.contains(ins.words[2])
+            if skip { next = ins.target }
+            else if once { h.included_units.push(ins.words[2].clone()) }
+            write_slot(mut h, ins.words[3], if skip { .Bool(true) } else { .Int(1) }, mut out)
+        }
+        else if op == "wrapper_loaded" {
+            if !h.included_units.contains(ins.words[1]) { h.included_units.push(ins.words[1].clone()) }
+        }
         else if op == "include_stat" {
             let search = std.text.from_utf8_slice(h.include_path.current) ?? ""
             if !search.contains("://") { next = ins.target }
@@ -1920,7 +1962,12 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let search = std.text.from_utf8_slice(h.include_path.current) ?? ""
             if search.is_empty() || search.contains("\0") { out.unsupported = true; break }
             let first = out.notices.len()
-            if op == "open_missing" {
+            if op == "open_missing" && ins.words.len() == 4 {
+                let owner = binary_text(read_value(h, ins.words[3], mut out))
+                let missing = implementation(code, owner, "stream_open") == code.len() && implementation(code, owner, "__call") == code.len()
+                let reason = if missing { "is not implemented" } else { "call failed" }
+                diagnose(mut out, "Warning: $directive($path): Failed to open stream: \"$owner::stream_open\" $reason")
+            } else if op == "open_missing" {
                 diagnose(mut out, "Warning: $directive($path): Failed to open stream: No such file or directory")
             } else if directive.starts_with("require") {
                 out.fatal = "Error: Failed opening required '$path' (include_path='$search')"

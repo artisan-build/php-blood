@@ -581,6 +581,13 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut ou
             break
         }
         let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
+        // The open succeeded. PHP records an _once URL after setting the
+        // buffer mode, even when that callback or its warning handler threw.
+        let check = if frame.resume is .Warning(_) { frame.caller } else { frame.caller+1 }
+        if check < code.len() && code[check].words[0] == "wrapper_once" {
+            let w = code[check].words
+            if w[1].ends_with("_once") && !h.included_units.contains(w[2]) { h.included_units.push(w[2].clone()) }
+        }
         if frame.resume is .OutputHandler(call) { finish_handler(mut h, code, frame.caller, call, 0, mut out) }
         if frame.resume is .Header { finish_headers(mut h, mut out) }
         // These builtins report a failed lookup even as the loader's exception escapes.
