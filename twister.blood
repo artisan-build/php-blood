@@ -21,21 +21,56 @@ priv fn seed_twister(mut mt: Twister, seed: i64, auto: bool, legacy: bool, mut o
     mt.cursor = 624
 }
 
+priv fn twist(mut words: Vec<u64>, legacy: bool) {
+    for i in 0..624 {
+        let current = words[i]
+        let following = words[(i+1)%624]
+        let pair = (current & 2147483648) | (following & 2147483647)
+        // The deprecated PHP variant tests the preceding word's low bit.
+        let odd = (if legacy { current } else { following }) & 1
+        words[i] = words[(i+397)%624] ^ (pair >> 1) ^ (odd*2567483615)
+    }
+}
+
+priv fn construct_twister(mut h: Heap, id: u64, args: Vec<Value>, mut out: Output) needs { Entropy } {
+    let label = "Random\\Engine\\Mt19937::__construct"
+    if args.len() > 2 { out.fatal = "ArgumentCountError: $label() expects at most 2 arguments, ${args.len()} given"; return }
+    let auto = args.is_empty() || args[0] == Value.Null || args[0] == Value.Undefined
+    let seed: i64 = 0
+    if !auto {
+        let .Int(n) = declared_value(mut h, args[0], "int", h.strict, mut out) else {
+            out.fatal = "TypeError: $label(): Argument #1 ($$seed) must be of type ?int, ${given_type(h, args[0])} given"
+            return
+        }
+        seed = n
+    }
+    let mode = if args.len() == 2 { spl_integer(mut h, args[1], label, 2, "mode", mut out) } else { 0 }
+    if !out.fatal.is_empty() { return }
+    if mode != 0 && mode != 1 { out.fatal = "ValueError: $label(): Argument #2 ($$mode) must be either MT_RAND_MT19937 or MT_RAND_PHP"; return }
+    if mode == 1 { diagnose(mut out, "Deprecated: The MT_RAND_PHP variant of Mt19937 is deprecated") }
+    let mt = Twister { words: [], cursor: 0, legacy: false }
+    seed_twister(mut mt, seed, auto, mode == 1, mut out)
+    if out.unsupported { return }
+    // An object exposes the first twisted block even before its first draw.
+    // Match the native snapshot layout: 624 words, then the cursor and mode.
+    twist(mut mt.words, mt.legacy)
+    mt.words.push(0)
+    mt.words.push(mode.to_u64())
+    h.tables[id].engine_words = std.mem.take(mut mt.words)
+}
+
 priv fn next_word(mut mt: Twister) -> u64 {
     if mt.cursor == 624 {
-        for i in 0..624 {
-            let current = mt.words[i]
-            let following = mt.words[(i+1)%624]
-            let pair = (current & 2147483648) | (following & 2147483647)
-            // The deprecated PHP variant tests the preceding word's low bit.
-            let odd = (if mt.legacy { current } else { following }) & 1
-            mt.words[i] = mt.words[(i+397)%624] ^ (pair >> 1) ^ (odd*2567483615)
-        }
+        twist(mut mt.words, mt.legacy)
         mt.cursor = 0
     }
     let x = mt.words[mt.cursor]
     mt.cursor += 1
-    x = x ^ (x >> 11)
+    temper(x)
+}
+
+priv fn temper(word: u64) -> u64 {
+    let x = word ^ (word >> 11)
     x = x ^ ((x << 7) & 2636928640)
     x = x ^ ((x << 15) & 4022730752)
     x ^ (x >> 18)

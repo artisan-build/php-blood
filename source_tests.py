@@ -1385,11 +1385,20 @@ if __name__ == '__main__':
         if check_fixture(path, read_fixture(path)) != 'pass':
             raise SystemExit(f'Failed random extension PHPT: {case}')
         print('PASS', case)
-    for case in ['xoshiro256starstar_seed', 'xoshiro256starstar_serialize', 'xoshiro256starstar_unserialize_zero_state']:
+    for case in ['xoshiro256starstar_seed', 'xoshiro256starstar_serialize', 'xoshiro256starstar_unserialize_zero_state',
+                 'mt19937_error', 'mt19937_serialize']:
         path = random_tests.parent / '02_engine' / (case+'.phpt')
         if check_fixture(path, read_fixture(path)) != 'pass':
             raise SystemExit(f'Failed random engine PHPT: {case}')
         print('PASS', case)
+    compare_source('Mt19937 snapshots at the block boundary leave the global stream alone', br'''<?php
+        mt_srand(91);
+        $e = new Random\Engine\Mt19937(mode: MT_RAND_MT19937, seed: -1);
+        for ($i = 0; $i < 624; ++$i) $e->generate();
+        $copy = unserialize(serialize($e));
+        var_dump($copy->__serialize()[1][624], bin2hex($copy->generate()), bin2hex($e->generate()), mt_rand());
+        $copy->__construct(...['seed'=>123, 'mode'=>MT_RAND_PHP]);
+        var_dump(bin2hex($copy->generate()), bin2hex($e->generate()), mt_rand());''')
     compare_source('engine equality ignores the sequence but clones and snapshots preserve it', br'''<?php
         use Random\Engine\Xoshiro256StarStar;
         $a = new Xoshiro256StarStar(PHP_INT_MIN);
