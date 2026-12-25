@@ -130,6 +130,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+bug18556 bug34786 bug43183
 bug76965
 bug52614 bug72038 bug73960 bug79947
 gh12102_1 gh12102_3
@@ -1991,6 +1992,14 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('token delimiters can change across calls and Soundex skips nonletters', br'''<?php
         var_dump(strtok('a:b,c', ':'), strtok(',', null), strtok(''), strtok(','));
         var_dump(soundex('b-b'), soundex('bhb'), soundex("b\0b"));''')
+    compare_source('locale alternatives validate first and restore the mixed CLI locale', br'''<?php
+        $locale=setlocale(...);
+        $before=$locale(locales:0,category:LC_ALL);
+        var_dump(setlocale(LC_ALL,['missing','POSIX']),setlocale(LC_NUMERIC,'C.utf8'));
+        try { setlocale('6','C',new stdClass); } catch (TypeError $e) { echo $e; }
+        var_dump(setlocale(LC_NUMERIC,0),setlocale(LC_ALL,$before),localeconv());''')
+    compare_source('C collation compares the terminator and ignores bytes after NUL', br'''<?php
+        echo strcoll('a','ab'),':',strcoll("a\0x","a\0y"),':',strcoll("\xff",'');''', b'-98:0:255')
     compare_source('metaphone stops at NUL and checks its limit before expanding X', br'''<?php
         echo metaphone("ex\0tra", max_phonemes:2), ':', metaphone('xylophone',1);
         echo ':', metaphone('knight'), ':', metaphone('dough');''', b'EKS:S:NFT:T')
@@ -2151,7 +2160,7 @@ for ($i = 0; $i < 2; ++$i) {
         strings/chop_variation5 strings/ltrim_basic strings/rtrim_basic strings/trim strings/trim_basic
         strings/str_split_basic strings/str_split_variation6 strings/str_split_variation7
         strings/count_chars strings/count_chars_basic strings/str_word_count
-        strings/strtok_basic strings/strtok_variation7 strings/soundex strings/soundex_basic strings/metaphone
+        strings/strtok_basic strings/strtok_variation7 strings/soundex strings/soundex_basic strings/metaphone strings/strcoll
         strings/substr_compare strings/bug77853 strings/bug54454 strings/bug55451 strings/bug40754
         strings/sscanf_basic1 strings/sscanf_basic2 strings/sscanf_basic3 strings/sscanf_basic4
         strings/sscanf_basic5 strings/sscanf_basic7 strings/sscanf_basic8 strings/sscanf_error

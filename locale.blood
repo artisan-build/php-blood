@@ -1,0 +1,133 @@
+namespace php_blood
+
+// Linux category numbers include LC_ALL at 6, which has no independent value.
+priv fn locale_keys() -> Vec<str> {
+    ["LC_CTYPE", "LC_NUMERIC", "LC_TIME", "LC_COLLATE", "LC_MONETARY", "LC_MESSAGES", "LC_ALL",
+     "LC_PAPER", "LC_NAME", "LC_ADDRESS", "LC_TELEPHONE", "LC_MEASUREMENT", "LC_IDENTIFICATION"]
+}
+
+priv fn locale_name(name: str) -> str {
+    if name == "C" || name == "POSIX" { return "C" }
+    if name.starts_with("C.") {
+        let lower = std.text.ascii_lower_str(name)
+        if lower == "c.utf8" || lower == "c.utf-8" { return name.clone() }
+    }
+    ""
+}
+
+priv fn environment_locale(h: Heap, category: str) -> str {
+    for key in ["LC_ALL", category.clone(), "LANG"] {
+        for entry in h.environment {
+            if entry.key == std.bytes.of_str(key) && !entry.value.is_empty() { return std.text.from_utf8_slice(entry.value) ?? "" }
+        }
+    }
+    "C"
+}
+
+priv fn try_locale(mut h: Heap, category: i64, bytes: Vec<u8>, mut out: Output) -> Value {
+    if bytes.len() >= 255 {
+        diagnose(mut out, "Warning: setlocale(): Specified locale name is too long")
+        return .Bool(false)
+    }
+    let keys = locale_keys()
+    if category < 0 || category >= keys.len().to_i64() { return .Bool(false) }
+    let cat = category.to_u64()
+    if h.locales.is_empty() {
+        for i in 0..keys.len() { h.locales.push(if i == 0 { "C.UTF-8" } else { "C" }) }
+    }
+    if bytes != ['0'] {
+        let end = for j in 0..bytes.len() { if bytes[j] == 0 { break j } } else { bytes.len() }
+        let name = std.text.from_utf8_slice(bytes[..end]) ?? "invalid"
+        // Validate the entire LC_ALL update before publishing any category.
+        let next = h.locales.clone()
+        let parts = name.split(";")
+        for i in 0..keys.len() {
+            if i == 6 || (cat != 6 && i != cat) { continue }
+            next[i] = if name.is_empty() { locale_name(environment_locale(h, keys[i])) }
+                else if cat == 6 && parts.len() == keys.len()-1 {
+                    let pair = parts[if i < 6 { i } else { i-1 }].split("=")
+                    if pair.len() != 2 || pair[0] != keys[i] { return .Bool(false) }
+                    locale_name(pair[1])
+                } else { locale_name(name) }
+            if next[i].is_empty() { return .Bool(false) }
+        }
+        h.locales = move next
+    }
+    if cat != 6 { return .Binary(std.bytes.of_str(h.locales[cat])) }
+    let mixed = false
+    let text = ""
+    for i in 0..keys.len() {
+        if i == 6 { continue }
+        if h.locales[i] != h.locales[0] { mixed = true }
+        if i != 0 { text.push(";") }
+        text.push("${keys[i]}=${h.locales[i]}")
+    }
+    .Binary(std.bytes.of_str(if mixed { text } else { h.locales[0].clone() }))
+}
+
+priv fn set_locale(mut h: Heap, mut args: Vec<Value>, mut pending: u64, mut join: JoinState, mut out: Output) -> Value {
+    // PHP validates all positional alternatives before trying even the first.
+    for i in 1..args.len() {
+        let raw = args[i]
+        if raw is .Array(_) || raw is .Binary(_) || raw == Value.Null { continue }
+        if !h.strict && raw is .Object(id) && inherits(h.tables[id], "Stringable") { pending = i; return .Null }
+        let value = declared_value(mut h, raw, "string", h.strict, mut out)
+        if value == Value.Undefined {
+            let param = if i == 1 { "#2 ($$locales)" } else { "#${i+1}" }
+            out.fatal = "TypeError: setlocale(): Argument $param must be of type array|string|null, ${given_type(h, raw)} given"
+            return .Null
+        }
+        args[i] = move value
+    }
+    join.cursor = 1
+    locale_candidates(mut h, args, mut join, mut out)
+}
+
+priv fn locale_candidates(mut h: Heap, args: Vec<Value>, mut join: JoinState, mut out: Output) -> Value {
+    let .Int(cat) = args[0] else { assert false; return .Null }
+    if join.item is .Binary(bytes) {
+        let result = try_locale(mut h, cat, bytes, mut out)
+        join.item = .Undefined
+        if result is .Binary(_) { return result }
+    }
+    while join.cursor < args.len() {
+        let choice = args[join.cursor]
+        if choice is .Array(id) {
+            for j in join.src..h.tables[id].entries.len() {
+                let cell = h.tables[id].entries[j].cell
+                if cell == 0 { continue }
+                let raw = h.cells[cell].value.clone()
+                if raw is .Object(obj) && inherits(h.tables[obj], "Stringable") {
+                    join.src = j+1
+                    join.item = move raw
+                    return .Null
+                }
+                let .Binary(bytes) = convert(mut h, raw, "string", mut out) else { return .Null }
+                let result = try_locale(mut h, cat, bytes, mut out)
+                if result is .Binary(_) { return result }
+            }
+            join.src = 0
+        } else {
+            let result = if choice is .Binary(bytes) { try_locale(mut h, cat, bytes, mut out) } else { try_locale(mut h, cat, [], mut out) }
+            if result is .Binary(_) { return result }
+        }
+        join.cursor += 1
+    }
+    .Bool(false)
+}
+
+priv fn locale_conventions(mut h: Heap) -> Value {
+    let table = allocate(mut h)
+    debug_item(mut h, table, "decimal_point", .Binary(['.']))
+    for key in ["thousands_sep", "int_curr_symbol", "currency_symbol", "mon_decimal_point", "mon_thousands_sep", "positive_sign", "negative_sign"] {
+        debug_item(mut h, table, key, .Binary([]))
+    }
+    for key in ["int_frac_digits", "frac_digits", "p_cs_precedes", "p_sep_by_space", "n_cs_precedes", "n_sep_by_space", "p_sign_posn", "n_sign_posn"] {
+        debug_item(mut h, table, key, .Int(127))
+    }
+    for key in ["grouping", "mon_grouping"] {
+        let empty = allocate(mut h)
+        debug_item(mut h, table, key, .Array(empty))
+    }
+    .Array(table)
+}

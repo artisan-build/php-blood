@@ -1824,6 +1824,17 @@ test "replacement releases prior subjects when a conversion throws" {
     }
 }
 
+test "request locale and suspended alternatives release their storage" {
+    let code = compile_php("<?php class X{function __toString(){throw new Exception;}} setlocale(LC_ALL,'C'); $$a=localeconv(); try{setlocale(LC_TIME,['missing',new X]);}catch(Exception $$e){echo 5;}")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {

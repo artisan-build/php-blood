@@ -11,7 +11,7 @@ priv fn value_conversion(op: str) -> bool {
     op == "get_debug_type" || op == "boolval" || op == "floatval" || op == "doubleval" || op == "strval" || op == "intval"
 }
 
-priv fn variadic_window(op: str) -> bool { op == "pack" || op == "min" || op == "max" || op == "printf" || op == "sprintf" || scan_builtin(op) || array_set(op) }
+priv fn variadic_window(op: str) -> bool { op == "setlocale" || op == "pack" || op == "min" || op == "max" || op == "printf" || op == "sprintf" || scan_builtin(op) || array_set(op) }
 
 priv fn class_probe(op: str) -> bool {
     op == "class_exists" || op == "trait_exists" || op == "enum_exists" || op == "interface_exists" || class_listing(op)
@@ -19,7 +19,7 @@ priv fn class_probe(op: str) -> bool {
 
 priv fn window_builtin(op: str) -> bool {
     if preg_call(op) || op == "preg_last_error" || op == "preg_last_error_msg" { return true }
-    if op == "getenv" || op == "putenv" { return true }
+    if op == "getenv" || op == "putenv" || op == "localeconv" { return true }
     if inventory_builtin(op) || op == "spl_object_hash" { return true }
     if op == "getopt" || op == "parse_str" || op == "http_build_query" || op == "parse_url" { return true }
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return true }
@@ -40,7 +40,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
-    if preg_builtin(op) || op == "preg_split" || op == "preg_grep" || scan_builtin(op) { return 2 }
+    if preg_builtin(op) || op == "preg_split" || op == "preg_grep" || scan_builtin(op) || op == "setlocale" { return 2 }
     if preg_replace_op(op) { return 3 }
     if op == "preg_last_error" || op == "preg_last_error_msg" { return 0 }
     if op == "getenv" { return 0 }
@@ -65,7 +65,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "json_encode" || op == "json_decode" || op == "json_validate" { return 1 }
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return 0 }
     if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" { return 0 }
-    if op == "get_html_translation_table" { return 0 }
+    if op == "get_html_translation_table" || op == "localeconv" { return 0 }
     if class_probe(op) { return 1 }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" { return 1 }
     if op == "constant" || op == "defined" || op == "ini_parse_quantity" || op == "parse_ini_string" { return 1 }
@@ -89,6 +89,8 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "preg_last_error" || op == "preg_last_error_msg" { return [] }
     if op == "getenv" { return ["name", "local_only"] }
     if op == "putenv" { return ["assignment"] }
+    if op == "localeconv" { return [] }
+    if op == "setlocale" { return ["category", "locales", "rest"] }
     if op == "str_getcsv" { return ["string", "separator", "enclosure", "escape"] }
     if op == "sscanf" { return ["string", "format", "vars"] }
     if op == "fscanf" { return ["stream", "format", "vars"] }
@@ -174,7 +176,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "get_resource_id" | "get_resource_type" => ["resource"],
         "unserialize" => ["data", "options"],
         "serialize" | "get_debug_type" | "boolval" | "floatval" | "doubleval" | "strval" => ["value"],
-        "strcmp" | "strcasecmp" | "strnatcmp" | "strnatcasecmp" => ["string1", "string2"],
+        "strcmp" | "strcasecmp" | "strnatcmp" | "strnatcasecmp" | "strcoll" => ["string1", "string2"],
         "similar_text" => ["string1", "string2", "percent"],
         "levenshtein" => ["string1", "string2", "insertion_cost", "replacement_cost", "deletion_cost"],
         "strncmp" | "strncasecmp" => ["string1", "string2", "length"],
@@ -247,7 +249,7 @@ priv fn window_header(op: str) -> Vec<str> {
     let header: Vec<str> = ["function", op.clone(), "copy", ""]
     for label in window_labels(op) {
         header.push(if op == "headers_sent" || label == "vars" || label == "rest_index" || label == "matches" || label == "percent" || (op == "parse_str" && label == "result") || ((replacement_call(op) || preg_replace_op(op)) && label == "count") { "&$$$label" } else { "$$$label" })
-        header.push(if (label == "values" || label == "vars") && variadic_window(op) { "..." } else { "" })
+        header.push(if (label == "values" || label == "vars" || label == "rest") && variadic_window(op) { "..." } else { "" })
         header.push("")
     }
     header
@@ -331,6 +333,7 @@ priv fn native_string(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Out
 }
 
 priv fn resume_elements(mut h: Heap, mut call: WindowCall, mut out: Output) -> Value {
+    if call.op == "setlocale" { return locale_candidates(mut h, call.inputs, mut call.join, mut out) }
     if call.op == "substr_replace" { return replace_span(mut h, call.inputs, mut call.replace, mut call.join, mut out) }
     if call.op == "fputcsv" { return csv_write(mut h, call.inputs, mut call.join, mut out) }
     if call.op == "strtr" { return translate_bytes(mut h, call.inputs, mut call.join, mut out) }
@@ -344,6 +347,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
     let w = code[pc].words
     let pending = call.inputs.len()
     let hooks: Vec<u64> = []
+    if call.op == "setlocale" && call.trace.is_empty() && !call.inputs.is_empty() { call.trace.push(call.inputs[0].clone()) }
     if !h.loaders.is_empty() && (class_probe(call.op) || call.op == "spl_autoload_call") {
         call.trace = call.inputs.clone()
     }
@@ -470,6 +474,10 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         let start: u64 = if w[0] == "named_lookup" { 3 } else { 2 }
         for i in start..w.len() { original.push(if w[i].is_empty() { Value.Null } else { h.cells[h.vars[variable(w[i])]].value.clone() }) }
         call.trace = move original
+    } else if call.op == "setlocale" && !call.trace.is_empty() {
+        // Only the category is converted in a local. Strings change in place.
+        call.trace.truncate(1)
+        for i in 1..call.inputs.len() { call.trace.push(call.inputs[i].clone()) }
     } else { call.trace = call.inputs.clone() }
     if element || pending < call.inputs.len() {
         let receiver = if element { call.join.item.clone() } else { call.inputs[pending].clone() }
@@ -535,7 +543,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     let slice = op == "array_slice" || op == "substr"
     let chunk = op == "array_chunk"
     let argc = args.len()
-    if !(scan_builtin(op) && argc >= 2) && !window_arity(op, labels, argc, mut out) { return .Null }
+    if !((scan_builtin(op) || op == "setlocale") && argc >= 2) && !window_arity(op, labels, argc, mut out) { return .Null }
+    if op == "localeconv" { return locale_conventions(mut h) }
     if op == "headers_list" { return .Array(allocate(mut h)) }
     if op == "flush" { return .Null }
     if op == "php_sapi_name" { return named_constant(h, "PHP_SAPI") }
@@ -682,6 +691,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let hint = match label {
             "ini_string" => "string", "scanner_mode" => "int",
             "allowed_tags" => "array|string|null",
+            "category" => "int",
             "short_options" => "string", "long_options" => "array",
             "from" | "to" => if stream { "resource" } else if label == "from" && argc == 2 { "array" } else { "string" },
             "numeric_prefix" => "string", "arg_separator" => "?string", "encoding_type" => "int",
@@ -734,6 +744,10 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         // A bool parameter converts into a local. The trace keeps its input.
         if op == "define" && i == 2 { return register_constant(mut h, binary_text(args[0]), args[1], value == Value.Bool(true), [], mut out) }
+        if op == "setlocale" {
+            args[0] = move value
+            return set_locale(mut h, mut args, mut pending, mut join, mut out)
+        }
         // dirname converts the level count in a local, even for a named call.
         if op == "dirname" && i == 1 && value is .Int(levels) && levels < 1 {
             out.fatal = "ValueError: dirname(): Argument #2 ($$levels) must be greater than or equal to 1"
