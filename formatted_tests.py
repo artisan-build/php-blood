@@ -1,6 +1,7 @@
 """Check EXPECTF and EXPECTREGEX without applying wildcards to Kin's output."""
 
 import argparse
+import re
 from collections import Counter
 from hashlib import sha256
 from pathlib import Path
@@ -9,6 +10,7 @@ from tempfile import TemporaryDirectory
 from harness import ENV, FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
+MATH_FUNCTIONS = 'sin cos tan asin acos atan log10 deg2rad rad2deg sinh cosh tanh asinh acosh atanh'.split()
 COMPANIONS = {
     ROOT / 'globals.inc': 'bf6c6b4708b0cebad0c35dcbb9faacd6d0ae18a1b2e625bfbdbbe30dabe4769f',
     ROOT / 'property_hooks/set_value_parameter_type_variance_004.inc': '3fc57ed74a5f3bb72185f9a61417975901119db37eeec4d8ec428db35dfcc076',
@@ -45,6 +47,7 @@ COMPANIONS = {
     ROOT / 'traits/bug81192_trait.inc': 'c809f2aac48c592b1ea7660a14bc606baba5b98099e77b213548d49a3dab0618',
     ROOT / 'traits/bug74922b.inc': 'a9e3d09d99ce578b8152c3d6fa51cca36604f4f271188b531df50da359dcc682',
     ROOT.parents[1] / 'ext/standard/tests/url/urls.inc': '07df82a201429af848c05735e9346a1a7cf1e58377d4f1fec57c52c80e6fb1ee',
+    ROOT.parents[1] / 'ext/standard/tests/math/allowed_rounding_error.inc': '09ce18ba2134e1ab6d2489695dea462fbdb3cb02366af95db40d72ac4f225a4e',
     ROOT.parents[1] / 'tests/lang/015.inc': '55ea543e0f584c719727fab676797601fa1ca5a8ec791ccd19b4710f3fbe116d',
     ROOT.parents[1] / 'tests/lang/016.inc': 'a2b3040a39092dedb2fa3d9325718a2ced4f0c491b244a3551eebd64d5f8d002',
     ROOT.parents[1] / 'tests/lang/inc.inc': '6f3df4b440a8cbe108df6d5ca79283f23d7a1fb44440da153566ee3fbe1a4787',
@@ -103,7 +106,9 @@ def check_fixture(path, parts):
         expressions.extend(f'__DIR__{dot}{q}/{relative}{q}' for dot in ('.', ' .', '. ', ' . ') for q in ('"', "'"))
         directives = (f'{op}{argument};' for op in ('require', 'include', 'require_once', 'include_once')
                       for expr in expressions for argument in (f' {expr}', f'({expr})'))
-        if any(d.encode() in source for d in directives):
+        via_directory = re.search(rb'(\$[A-Za-z_]\w*)\s*=\s*__DIR__;\s*(?:require|include)(?:_once)?\(\1\s*\.\s*([\x22\x27])/'
+                                  + re.escape(relative.encode()) + rb'\2\);', source)
+        if via_directory or any(d.encode() in source for d in directives):
             data = helper.read_bytes()
             if sha256(data).hexdigest() != digest:
                 return 'excluded'
@@ -462,6 +467,7 @@ if __name__ == '__main__':
                          'strings/hex2bin_error',
                          'math/decbin_basic', 'math/decoct_basic', 'math/dechex_basic',
                          'math/is_finite_basic', 'math/is_infinite_basic', 'math/is_nan_basic',
+                         *(f'math/{op}_basic' for op in MATH_FUNCTIONS),
                          'strings/substr', 'strings/strrchr_variation1', 'strings/strrchr_variation12',
                          'strings/strspn_variation5', 'strings/strspn_variation9',
                          'strings/strcspn_variation5', 'strings/strcspn_variation9',
