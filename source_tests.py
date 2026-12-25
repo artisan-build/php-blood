@@ -2064,8 +2064,20 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
         compare_source('ReflectionObject '+case, *fixture_parts(reflection / ('ReflectionObject_'+case+'.phpt')))
     compare_source('ReflectionProperty double construct', *fixture_parts(reflection / 'ReflectionProperty_double_construct.phpt'))
     for case in ['bug70674', 'closures_001', 'closures_002', 'closures_003', 'closures_004', 'closures_005',
+                 'bug33312', 'bug38465', 'bug51905', 'bug51911', 'bug80821', 'default_value_leak',
+                 'new_in_constexpr', 'ReflectionMethod_getStaticVariables_basic',
                  'default_value_internal_userland_arginfo', 'parameters_001', 'ReflectionReference', 'ReflectionReference_bug78263']:
         compare_source('reflection '+case, *fixture_parts(reflection / (case+'.phpt')))
+    compare_source('nested functions own their static variables', b'''<?php
+        function outer() {
+            static $a = 1;
+            function inner() { static $b = 2; return ++$b; }
+            static $c = 3;
+        }
+        $r = new ReflectionFunction('outer');
+        var_dump($r->getStaticVariables());
+        outer(); inner();
+        var_dump($r->getStaticVariables(), (new ReflectionFunction('inner'))->getStaticVariables());''')
     compare_source('zval inspection distinguishes argument copies, aliases and borrowed receivers', b'''<?php
         class Counter {function inspect(){debug_zval_dump($this);} function nested(){$this->inspect();}}
         $x=new Counter; $alias=&$x; debug_zval_dump($x,$alias);
@@ -2092,6 +2104,30 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
         class Base {} class Child extends Base { use Names; }
         foreach ((new ReflectionMethod(Child::class, 'show'))->getParameters() as $p) {
             echo $p; var_dump($p->getDefaultValueConstantName(), $p->getDefaultValue());
+        }''')
+    compare_source('reflection constructs fresh defaults and keeps the method expression in traces', b'''<?php
+        class Box {
+            function __construct(public $a, public $b = 9) {
+                if (!$a) throw new Exception('bad');
+            }
+        }
+        class Factory {
+            const K = 4;
+            function make($ok = new Box(b: [3], a: self::K),
+                          $bad = new Box(0)) {}
+        }
+        [$ok,$bad] = (new ReflectionMethod('Factory', 'make'))->getParameters();
+        $first = $ok->getDefaultValue();
+        var_dump($first, $first === $ok->getDefaultValue());
+        try { $bad->getDefaultValue(); } catch (Exception $e) { echo $e; }''')
+    compare_source('reflected defaults distinguish argument evaluation from binding failures', b'''<?php
+        class Item {
+            function __construct($v) {}
+            function __destruct() { echo 'destroyed '; }
+        }
+        function example($a = new Item(MISSING), $b = new Item(wrong: 2)) {}
+        foreach ((new ReflectionFunction('example'))->getParameters() as $p) {
+            try { $p->getDefaultValue(); } catch (Error $e) { echo $e->getMessage(), ';'; }
         }''')
     for case in ['001', 'getExtensionName', 'isDeprecated_basic',
                  'construct.001', 'getClosureThis', 'getClosureUsedVariables', 'getClosure_basic',
@@ -2198,7 +2234,7 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
         $a = $m->getAttributes()[0];
         var_dump($m->isDeprecated(), $a->getTarget(), $a->getArguments(), $a->newInstance());
         echo $r->getMethod('setValue'), $r->getMethod('getHook');''')
-    for case in ['bug36308', 'ReflectionAttribute_toString', 'ReflectionClass_toString_001',
+    for case in ['bug36308', 'bug81611', 'ReflectionAttribute_toString', 'ReflectionClass_toString_001',
                  'ReflectionClass_toString_004', 'ReflectionClass_toString_007',
                  'ReflectionClassConstant_getValue_typed',
                  'ReflectionProperty_basic1', 'ReflectionProperty_constructor_variation1', 'ReflectionProperty_error',

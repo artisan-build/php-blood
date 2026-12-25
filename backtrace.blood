@@ -401,6 +401,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
             let kind = h.tables[id].lineage[0].clone()
             let label = match std.text.ascii_lower_str(words[1]) {
                 "newinstanceargs" => "newInstanceArgs", "newinstance" => "newInstance",
+                "getdefaultvalue" => "getDefaultValue",
                 "getvalue" => "getValue", "setvalue" => "setValue",
                 "invokeargs" => "invokeArgs", _ => "invoke",
             }
@@ -552,7 +553,7 @@ priv fn prepend_internal_frame(mut h: Heap, line: u64, op: str, scope: str, rece
 priv fn prepend_trace_call(mut h: Heap, frames: u64, line: u64, op: str, scope: str, receiver: u64, args: u64) {
     let last = h.tables[frames].entries.len()
     let row = trace_row(mut h, frames, line, op, scope, receiver, 0)
-    if h.ignore_args {
+    if h.ignore_args || op == "[constant expression]" {
         let root = create(mut h, .Array(args))
         release(mut h, root)
     } else { debug_item(mut h, row, "args", .Array(args)) }
@@ -610,7 +611,13 @@ priv fn debug_trace(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
         }
         if i == 2 { options = n } else { limit = n }
     }
-    let frames = trace_array(mut h, code, options, limit)
+    let frames = allocate(mut h)
+    let line = active_default_line(h, code)
+    if line != 0 && line != out.line {
+        let _ = trace_row(mut h, frames, out.line, "[constant expression]", "", 0, options)
+        if limit > 0 { limit += 1 }
+    }
+    collect_trace(mut h, code, options, limit, frames, false)
     if !print { return .Array(frames) }
     let root = create(mut h, .Array(frames))
     out.data.push_str(render_trace(h, frames, 0))
