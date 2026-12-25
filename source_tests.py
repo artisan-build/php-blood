@@ -2059,6 +2059,8 @@ for ($i = 0; $i < 2; ++$i) {
     for case in ['url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
                  'array/sort/natcasesort_basic', *(f'array/sort/natcasesort_variation{i}' for i in (4, 5, 6, 7, 8, 10, 11)),
                  'general_functions/008', 'math/constants',
+                 'math/base_convert_error', 'math/base_convert_variation2', 'math/base_convert_variation3',
+                 *(f'math/{op}_{suffix}' for op in ('bindec', 'octdec', 'hexdec') for suffix in ('basiclong_64bit', 'variation2')),
                  'math/round', 'math/round_RoundingMode', 'math/round_basiclong_64bit', 'math/bug25694',
                  *(f'math/round_gh12143_{i}' for i in range(1, 5)), 'math/round_gh12143_optimize_round',
                  'math/round_large_exp', 'math/round_modes', 'math/round_modes_ceiling_and_floor',
