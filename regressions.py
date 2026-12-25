@@ -170,6 +170,8 @@ string(3) "red"
     preload = braced.replace(b'PHP_INT_SIZE === 4', b'getenv("SKIP_PRELOAD")')
     function = braced.replace(b'PHP_INT_SIZE === 4', b'!function_exists("STRLEN")')
     method = braced.replace(b'PHP_INT_SIZE === 4', b"!method_exists('ReflectionClass', 'newLazyGhost')")
+    constant = braced.replace(b'PHP_INT_SIZE === 4', b"defined('ZEND_VERIFY_TYPE_INFERENCE')")
+    extension = braced.replace(b'PHP_INT_SIZE === 4', b'extension_loaded("mbstring")')
     minimum = braced.replace(b'PHP_INT_SIZE === 4', b"version_compare(PHP_VERSION, '8.5.7', '<')")
     disabled = b'--INI--\ndisable_functions=strlen\n'
     startup = title + b'''--INI--
@@ -221,7 +223,7 @@ bool(true)
 '''
     filters = b'--SKIPIF--\n<?php $filters=stream_get_filters(); if (!in_array("dechunk", $filters)) die("skip unavailable"); ?>\n'
     extensions = b'--EXTENSIONS--\r\nstandard\r\nspl\r\n'
-    for section in [guard, braced, windows, preload, function, method, minimum, maximum, shifted, utf8, filters, guard.replace(b'!=', b'<'), extensions, extensions + guard]:
+    for section in [guard, braced, windows, preload, function, method, constant, extension, minimum, maximum, shifted, utf8, filters, guard.replace(b'!=', b'<'), extensions, extensions + guard]:
         if parse_fixture(title + section + metadata + body) != parse_fixture(title + body):
             raise SystemExit('Prerequisite changed the fixture')
     for invalid in [extensions * 2, b'--EXTENSIONS--\n', extensions + b'not_loaded\n',
@@ -236,6 +238,8 @@ bool(true)
                     utf8.replace(b'?>', b'echo 1; ?>'), utf8 + b'--INI--\ndisable_functions=preg_match\n',
                     function.replace(b'STRLEN', b'unknown_kin_function'), function.replace(b'!', b''),
                     method.replace(b'newLazyGhost', b'missing'), method.replace(b'!', b''),
+                    constant.replace(b'ZEND_VERIFY_TYPE_INFERENCE', b'PHP_VERSION'), constant.replace(b'?>', b'echo 1; ?>'),
+                    extension.replace(b'mbstring', b'standard'), extension.replace(b'extension_loaded', b'!extension_loaded'),
                     method.replace(b'newLazyGhost', b"newLazyGhost') || true || ('x"),
                     minimum.replace(b'8.5.7', b'8.5.8'), minimum.replace(b'8.5.7', b'8.5.7dev'),
                     minimum.replace(b"'<'", b"'<='"), minimum.replace(b'?>', b'echo 1; ?>'),

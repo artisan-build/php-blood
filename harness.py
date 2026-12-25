@@ -25,6 +25,8 @@ PLATFORM_GUARD = re.compile(
     rb'<\?php\s+if\s*\(\s*(?:PHP_INT_SIZE\s*(?:!==?\s*8|===?\s*4|<\s*8)'
     rb'|PHP_INT_MAX\s*!==\s*9223372036854775807|\(1\s*<<\s*31\)\s*<\s*0'
     rb'|!function_exists\((?P<fnquote>[\x22\x27])(?P<function>[a-zA-Z_][a-zA-Z0-9_]*)(?P=fnquote)\)'
+    rb"|defined\('(?P<constant>[A-Z_][A-Z0-9_]*)'\)"
+    rb'|extension_loaded\("(?P<extension>[a-zA-Z0-9_]+)"\)'
     rb"|!method_exists\('(?P<owner>[a-zA-Z_][a-zA-Z0-9_]*)',\s*'(?P<method>[a-zA-Z_][a-zA-Z0-9_]*)'\)"
     rb"|version_compare\(PHP_VERSION,\s*'(?P<minimum>[0-9]{1,3}(?:\.[0-9]{1,3}){1,2})',\s*'<'\)"
     rb'|(?P<preload>getenv\((?P<envquote>[\x22\x27])SKIP_PRELOAD(?P=envquote)\))'
@@ -228,6 +230,10 @@ def parse_fixture(data, path=None):
                 return None
             if match['function'] and match['function'].lower() not in fixture_functions():
                 return None
+            if match['constant'] or match['extension']:
+                query = 'echo (int) defined($argv[1]);' if match['constant'] else 'echo (int) extension_loaded($argv[1]);'
+                if run([PHP, *FLAGS, '-r', query, '--', match['constant'] or match['extension']], b'') != (0, b'0', b''):
+                    return None
             if match['method']:
                 query = 'echo (int) method_exists($argv[1], $argv[2]);'
                 if run([PHP, *FLAGS, '-r', query, '--', match['owner'], match['method']], b'') != (0, b'1', b''):
