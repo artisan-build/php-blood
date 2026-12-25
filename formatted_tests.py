@@ -11,6 +11,7 @@ from harness import ENV, FILTER_ERRORS, FILTER_ERRORS_SHA, FLAGS, PHP, read_fixt
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 MISSING_UNITS = {
+    ROOT.parents[1] / 'ext/standard/tests/dir/opendir_error2.phpt': 'idonotexist',
     ROOT / 'require_once_warning_to_exception.phpt': 'does-not-exist.php',
     ROOT / 'exceptions/exception_during_include_stat.phpt': 'doesnt_exist.php',
     ROOT / 'include_stat_is_quiet.phpt': 'doesnt_exist.php',
@@ -365,6 +366,18 @@ def controls():
         if check_output(b'EXPECT', source, b'dir:5:4:Unknown', script=script) != 'pass':
             raise SystemExit('The last directory must survive unset until closed')
         source = b'''<?php
+            $dir = 'file://'.__DIR__.'/';
+            echo filetype($dir), ':', (int)is_dir($dir), (int)is_file($dir), (int)file_exists($dir);
+            set_error_handler(function($n, $s) { echo ':', $s; });
+            scandir(__FILE__);
+            try { scandir(__FILE__, 0, STDIN); } catch (TypeError $e) { echo ':', $e->getMessage(); }'''
+        script.write_bytes(source)
+        expected = (f'dir:101:scandir({script}): Failed to open directory: Not a directory'
+                    ':scandir(): (errno 20): Not a directory'
+                    ':scandir(): supplied resource is not a valid Stream-Context resource').encode()
+        if check_output(b'EXPECT', source, expected, script=script) != 'pass':
+            raise SystemExit('Directory probes must preserve PHP warning order and context errors')
+        source = b'''<?php
             $url = 'FiLe://localhost'.__FILE__;
             $f = fopen($url, 'rb');
             var_dump(stream_get_meta_data($f)['uri'] === $url, realpath($url),
@@ -556,6 +569,7 @@ def controls():
     if run(companion, source) != (0, b'bool(false)\nabc:input.txt:/app/sub/input.txt:/app/sub/input.txt', b''):
         raise SystemExit('The working directory fallback must not count as an include path hit')
     for expr in [b'opendir("/app/s")', b'opendir("/app/other")',
+                 b'is_dir("/app/s")', b'scandir("/app")', b'readdir(opendir("/app"))',
                  b'realpath("/app/other")', b'parse_ini_file("/app/other")', b'file_get_contents("/app/../app/sub/input.txt")',
                  b'stream_resolve_include_path("../input.txt")', b'fopen("../input.txt","r",true)',
                  b'fwrite(fopen("/app/sub/input.txt","r+"),"x")', b'ftruncate(fopen("/app/sub/input.txt","r+"),0)']:
@@ -708,6 +722,7 @@ if __name__ == '__main__':
                          'file/basename', 'file/pathinfo_basic', 'file/fnmatch_maxpathlen',
                          'file/stream_001', 'file/stream_supports_lock',
                          'dir/closedir_without_arg', 'dir/closedir_variation3', 'dir/rewinddir_variation3',
+                         'dir/opendir_error2', 'dir/readdir_variation7',
                          'filters/basic', 'filters/php_user_filter_01', 'filters/php_user_filter_02', 'filters/php_user_filter_03',
                          'filters/php_user_filter_onCreate_failure', 'filters/read',
                          'filters/gh20370', 'filters/gh20370_dynamic_stream_property',

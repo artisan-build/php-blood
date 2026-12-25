@@ -3038,7 +3038,7 @@ for ($i = 0; $i < 2; ++$i) {
         filters/bug46164-1 filters/bug46164-2 filters/bug72941 filters/gh17037
         strings/parse_str_basic1
         file/basename_basic file/basename_variation1 file/basename_variation2
-        file/dirname_basic file/pathinfo_basic1 file/pathinfo_basic2
+        file/dirname_basic file/pathinfo_basic1 file/pathinfo_basic2 dir/bug41693
         strings/htmlspecialchars strings/htmlspecialchars_basic
         strings/htmlspecialchars_decode_variation3 strings/htmlspecialchars_decode_variation7
         strings/html_entity_decode1 strings/html_entity_decode_html4
