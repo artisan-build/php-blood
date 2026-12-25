@@ -3003,7 +3003,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'streams/stream_context_create_error', 'streams/stream_context_set_options_basic',
                  'streams/stream_context_get_params_001', 'streams/stream_context_set_params_notification_error',
                  'streams/stream_context_set_params_notification_valid_then_invalid', 'streams/stream_filter_register',
-                 'streams/bug46147', 'streams/bug76859', 'filters/chunked_001',
+                 'streams/bug46147', 'streams/bug76859', 'filters/chunked_001', 'filters/bug73586',
                  'strings/show_source_basic', 'strings/show_source_variation1', 'strings/show_source_variation2', 'strings/bug71806',
                  'strings/chunk_split', 'strings/chunk_split_basic',
                  *(f'strings/chunk_split_variation{i}' for i in (4,6,8,11,12,13)),
@@ -3027,6 +3027,7 @@ for ($i = 0; $i < 2; ++$i) {
         url/bug47174 url/bug52327 url/bug53248 url/bug54180 url/bug55399
         url/bug63162 url/bug68917 url/bug69976 url/bug73192 url/bug74780
         filters/001 filters/gh20370_no_stream_property filters/gh20370_private_stream_property
+        filters/bug46164-1 filters/bug46164-2 filters/bug72941 filters/gh17037
         strings/parse_str_basic1
         file/basename_basic file/basename_variation1 file/basename_variation2
         file/dirname_basic file/pathinfo_basic1 file/pathinfo_basic2
@@ -3663,6 +3664,30 @@ for ($i = 0; $i < 2; ++$i) {
             stream_filter_append($s, 'probe', STREAM_FILTER_WRITE, $initialize);
             fflush($s); fclose($s);
         }''')
+    compare_source('URL filters own separate directions and close on short wrapped reads', br'''<?php
+        class Trace extends php_user_filter {
+            public $calls = 0;
+            function filter($in, $out, &$used, $closing): int {
+                var_dump($this->filtername, $this->params, ++$this->calls, $closing);
+                while ($b = stream_bucket_make_writeable($in)) {
+                    $used += $b->datalen;
+                    echo $b->datalen, "\n";
+                    stream_bucket_append($out, $b);
+                }
+                return PSFS_PASS_ON;
+            }
+            function onClose(): void { echo 'closed:', $this->calls, "\n"; }
+        }
+        stream_filter_register('trace.*', Trace::class);
+        foreach ([8191, 8192, 8193] as $size) {
+            $s = fopen('php://filter/trace%2Ex/resource=php://temp', 'w+');
+            var_dump(get_resources('stream filter'));
+            fwrite($s, str_repeat('a', $size)); rewind($s);
+            stream_set_chunk_size($s, 2);
+            var_dump(strlen(stream_get_contents($s))); fclose($s);
+        }
+        $s = fopen('php://filter/write=trace.x/resource=data:,abc', 'r');
+        var_dump(stream_get_contents($s)); fclose($s);''')
     compare_source('copy retries the original suffix after a partial filtered write', br'''<?php
         class Partial extends php_user_filter {
             function filter($in, $out, &$used, $closing): int {

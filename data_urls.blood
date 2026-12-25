@@ -733,28 +733,12 @@ priv fn create_user_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move ca
         write_slot(mut h, call.dst, .Bool(false), mut out)
         return pc+1
     }
-    let raw = std.text.from_utf8_slice(h.filters[lookup.index].owner) ?? ""
-    let owner = unalias(h, if raw.starts_with("\\") { raw[1..].clone() } else { raw.clone() })
+    let owner = filter_owner(h, lookup.index)
     let target = implementation(code, owner, "onCreate")
-    if !derives(code, owner, "php_user_filter") {
-        let method = implementation(code, owner, "filter")
-        if method == code.len() || fixed_parameters(code[method].words) != 4 || !reference_parameter(code[method].words, 2) { out.unsupported = true; return pc }
-    }
-    let .Object(id) = instantiate(mut h, code, owner, mut out) else { out.unsupported = true; return pc }
-    // Keep the receiver alive until the stream or callback takes ownership.
-    // Either can refuse the operation before acquiring its own reference.
-    let root = create(mut h, .Object(id))
-    // PHP skips __construct and supplies the stream only during filtering.
-    for key in ["filtername", "params"] {
-        let slot = field_index(h, id, key, mut out)
-        if slot == h.tables[id].fields.len() || !out.fatal.is_empty() { release(mut h, root); out.unsupported = true; return pc }
-        let field = h.tables[id].fields[slot]
-        if field.locked || field.hooks.write != 0 || (!field.hint.is_empty() && field.hint != "mixed" && !(key == "filtername" && field.hint == "string")) {
-            release(mut h, root); out.unsupported = true; return pc
-        }
-        let value = if key == "filtername" { Value.Binary(name[..end].to_vec()) } else if call.inputs.len() > 3 { call.inputs[3].clone() } else { Value.Null }
-        set_detail(mut h, id, slot, move value)
-    }
+    let params = if call.inputs.len() > 3 { call.inputs[3].clone() } else { Value.Null }
+    let root = filter_receiver(mut h, code, owner, name[..end].to_vec(), params, mut out)
+    if root == 0 { return pc }
+    let .Object(id) = h.cells[root].value else { assert false; return pc }
     if target == code.len() || h.raised != 0 {
         let handle = attach_inherited(mut h, code, call, id, mut out)
         release(mut h, root)
@@ -767,6 +751,33 @@ priv fn create_user_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move ca
     let next = hook_frame(mut h, code, pc, target, .Object(id), owner, .BuiltinArgument(move call), [], mut out)
     release(mut h, root)
     next
+}
+
+priv fn filter_owner(h: Heap, index: u64) -> str {
+    let raw = std.text.from_utf8_slice(h.filters[index].owner) ?? ""
+    unalias(h, if raw.starts_with("\\") { raw[1..].clone() } else { raw.clone() })
+}
+
+// PHP skips __construct and supplies the stream only during filtering.
+// The caller owns the receiver until a stream or callback takes it.
+priv fn filter_receiver(mut h: Heap, code: Vec<Instruction>, owner: str, name: Vec<u8>, params: Value, mut out: Output) -> u64 {
+    if !derives(code, owner, "php_user_filter") {
+        let method = implementation(code, owner, "filter")
+        if method == code.len() || fixed_parameters(code[method].words) != 4 || !reference_parameter(code[method].words, 2) { out.unsupported = true; return 0 }
+    }
+    let .Object(id) = instantiate(mut h, code, owner, mut out) else { out.unsupported = true; return 0 }
+    let root = create(mut h, .Object(id))
+    for key in ["filtername", "params"] {
+        let slot = field_index(h, id, key, mut out)
+        if slot == h.tables[id].fields.len() || !out.fatal.is_empty() { release(mut h, root); out.unsupported = true; return 0 }
+        let field = h.tables[id].fields[slot]
+        if field.locked || field.hooks.write != 0 || (!field.hint.is_empty() && field.hint != "mixed" && !(key == "filtername" && field.hint == "string")) {
+            release(mut h, root); out.unsupported = true; return 0
+        }
+        let value = if key == "filtername" { Value.Binary(name.clone()) } else { params.clone() }
+        set_detail(mut h, id, slot, move value)
+    }
+    root
 }
 
 priv fn byte_filter(h: Heap, code: Vec<Instruction>, name: Vec<u8>, op: str, mut out: Output) -> str {
@@ -784,8 +795,8 @@ priv fn byte_filter(h: Heap, code: Vec<Instruction>, name: Vec<u8>, op: str, mut
     if lookup.index < h.filters.len() {
         let factory = h.filters[lookup.index]
         let owner = std.text.from_utf8_slice(factory.owner) ?? ""
-        let resolved = unalias(h, if owner.starts_with("\\") { owner[1..].clone() } else { owner.clone() })
-        if filter_attach(op) && class_at(code, resolved) < code.len() { return "user" }
+        let resolved = filter_owner(h, lookup.index)
+        if (filter_attach(op) || op == "fopen") && class_at(code, resolved) < code.len() { return "user" }
         if owner.is_empty() || owner.contains("\0") || !h.loaders.is_empty() || !class_kind(code, resolved).is_empty() || !registered_kind(resolved).is_empty() {
             out.unsupported = true
             return ""
@@ -1444,7 +1455,10 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     if inherited && limit != 0 {
         if custom {
             if !callback_read(op) || h.brigades.input != 0 || h.brigades.pending is .Some(_) { out.unsupported = true; return .Null }
-            if copy && !callback_writer && (!(h.streams[destination].sink is .Memory) || !h.streams[destination].chain.is_empty()) { out.unsupported = true; return .Null }
+            if copy && !callback_writer {
+                let sink = h.streams[destination].sink
+                if !(sink is .Memory || sink is .Stdout || sink is .Stderr) || !h.streams[destination].chain.is_empty() { out.unsupported = true; return .Null }
+            }
             h.brigades.stream = index
             h.brigades.limit = if limit < 0 { std.u64.MAX } else { limit.to_u64() }
             return .Undefined
@@ -1793,6 +1807,7 @@ priv fn stream_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Va
     let id = h.next_resource
     h.next_resource += resources
     let chain: Vec<ByteFilter> = []
+    let registered: Vec<u8> = []
     let first_notice = out.notices.len()
     if !filters.is_empty() {
         let access = if op == "fopen" { binary_text(args[1]) } else { "r" }
@@ -1815,7 +1830,11 @@ priv fn stream_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Va
                     continue
                 }
                 // URL filters have no independently visible resource handles.
-                if mode == 3 && (kind.starts_with("convert.") || kind == "consumed") {
+                if kind == "user" {
+                    if !chain.is_empty() || name.is_empty() || name.contains(0) { out.unsupported = true; return .Null }
+                    registered = name.clone()
+                } else if !registered.is_empty() { out.unsupported = true; return .Null }
+                if mode == 3 && (kind.starts_with("convert.") || kind == "consumed" || kind == "user") {
                     chain.push(new_filter(0, 1, kind.clone(), false))
                     chain.push(new_filter(0, 2, move kind, false))
                 } else { chain.push(new_filter(0, mode, move kind, false)) }
@@ -1870,6 +1889,23 @@ priv fn stream_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Va
         }
         let sink = if resources == 1 && binary_text(args[0]) != "php://memory" { StreamSink.Input } else { StreamSink.Memory }
         let access = if sink is .Input || data_url { binary_text(args[1]) } else { "" }
+        if !registered.is_empty() {
+            let owner = filter_owner(h, filter_factory(h, registered).index)
+            if implementation(code, owner, "onCreate") < code.len() || implementation(code, owner, "__destruct") < code.len() { out.unsupported = true; return .Null }
+            for i in 0..chain.len() {
+                let root = filter_receiver(mut h, code, owner, registered, .Null, mut out)
+                if root == 0 || h.raised != 0 {
+                    if root != 0 { release(mut h, root) }
+                    for j in 0..i { release(mut h, chain[j].receiver) }
+                    out.unsupported = true; return .Null
+                }
+                chain[i].receiver = root
+                // RFC2397 has no write operation. Its filter still owns an
+                // object and runs onClose, but never receives a flush.
+                if data_url && chain[i].mode == 2 { chain[i].mode = 0 }
+                if implementation(code, owner, "filter") < code.len() { chain[i].kind = "callback" }
+            }
+        }
         h.streams.push(DataStream { id, sink, filter_prefix: filters.clone(), chain: move chain, buffered_map: plain_bytes(), decoded: [], consumed: 0, uri: uri.clone(), mode: move access, buffered_end: 0, chunk_size: 8192, buffered: sink is .Input, read_capacity: 0, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
         return .Stream(id)
     }
