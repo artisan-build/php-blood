@@ -466,6 +466,7 @@ weakrefs/gh10043-006 weakrefs/gh10043-009 weakrefs/gh10043-010 weakrefs/gh10043-
 weakrefs/gh10043-012 weakrefs/gh10043-014 weakrefs/gh10043-015 weakrefs/gh10043-016
 weakrefs/weakmap_basic_map_behavior weakrefs/weakmap_multiple_weakrefs weakrefs/weakmap_nested weakrefs/weakmap_object_reference
 generators/func_get_args generators/gc_order generators/generator_closure generators/generator_closure_unused
+generators/gh15330-001 generators/gh15330-002
 generators/gc_with_iterator_in_foreach generators/gc_with_root_parent_mismatch
 generators/gh9750-001 generators/gh9750-002 generators/gh9750-003 generators/gh9750-004 generators/gh9750-005
 generators/gh9750-006 generators/gh9750-007 generators/gh9750-009 generators/gh9750-010 generators/gh9750-011

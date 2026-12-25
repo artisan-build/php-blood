@@ -262,6 +262,17 @@ test "a suspended GC destructor releases its stack separately from the collector
     }
 }
 
+test "a fiber owns the active generator through suspension and forced closure" {
+    let code = compile_php("<?php function inner(){try{yield 1;yield Fiber::suspend(2);}finally{echo 3;}} function outer(){yield from inner();} $$g=outer(); $$f=new Fiber(function()use($$g){$$g->next();}); echo $$f->start(); gc_collect_cycles(); unset($$f); echo (int)$$g->valid();")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "230")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "forced fiber close unwinds nested finally blocks without returning" {
     let code = compile_php("<?php function step($$n):int{try{if($$n)return step($$n-1);return Fiber::suspend();}finally{if(!$$n)echo 5;}}$$f=new Fiber(fn()=>step(3));$$f->start();unset($$f);")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex } {

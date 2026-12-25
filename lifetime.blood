@@ -2,7 +2,10 @@ namespace php_blood
 
 priv fn needs_cleanup(h: Heap, id: u64) -> bool {
     let fiber = h.tables[id].fiber
-    if fiber != 0 && !h.fibers[fiber-1].regions.is_empty() { return true }
+    if fiber != 0 {
+        if !h.fibers[fiber-1].regions.is_empty() { return true }
+        for frame in h.fibers[fiber-1].frames { if frame.resume is .Generator(_) { return true } }
+    }
     let tag = h.tables[id].generator
     h.tables[id].destructor != 0 || (tag != 0 && (!h.generators[tag-1].regions.is_empty() || !h.generators[tag-1].suppression.is_empty()))
 }
