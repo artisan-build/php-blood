@@ -3,15 +3,16 @@ namespace php_blood
 priv struct Bucket { handle: i64, bytes: Vec<u8> }
 priv struct Brigades {
     input: i64, stream: u64, incoming: Vec<Bucket>, outgoing: Vec<Bucket>,
+    csv: Option<CsvContinuation>,
     limit: u64, scanned: u64, buffer_start: u64, transferred: u64, pending: Option<WindowCall>
 }
 
 priv fn empty_brigades() -> Brigades {
-    Brigades { input: 0, stream: 0, incoming: [], outgoing: [], limit: 0, scanned: 0, buffer_start: 0, transferred: 0, pending: .None }
+    Brigades { input: 0, stream: 0, incoming: [], outgoing: [], csv: .None, limit: 0, scanned: 0, buffer_start: 0, transferred: 0, pending: .None }
 }
 
 priv fn callback_read(op: str) -> bool {
-    op == "stream_get_contents" || op == "fread" || op == "fgetc" || op == "fgets" || op == "stream_get_line" || op == "fpassthru" || op == "stream_copy_to_stream"
+    op == "stream_get_contents" || op == "fread" || op == "fgetc" || op == "fgets" || op == "fgetcsv" || op == "stream_get_line" || op == "fpassthru" || op == "stream_copy_to_stream"
 }
 
 // Explicit close invalidates each handle just before its callback. At
@@ -226,7 +227,7 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
     // fgets checks an existing buffer immediately. During a refill it waits
     // for a whole chunk of output (or EOF) before searching for a newline.
     if ready || (call.op != "stream_get_line" && (h.brigades.input == 0 || take-h.brigades.scanned >= h.streams[index].chunk_size)) {
-        if call.op == "fgets" {
+        if call.op == "fgets" || call.op == "fgetcsv" {
             for i in h.brigades.scanned..take {
                 if h.streams[index].decoded[first+i] == 10 { take = i+1; ready = true; break }
             }
@@ -242,6 +243,24 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
         if h.brigades.buffer_start != 0 {
             h.streams[index].decoded = h.streams[index].decoded[h.brigades.buffer_start..].to_vec()
             h.streams[index].consumed -= h.brigades.buffer_start
+        }
+        if call.op == "fgetcsv" && h.brigades.csv is .Some(state) {
+            let dialect = state.dialect
+            if status == 0 { bytes = [] }
+            h.brigades.transferred += bytes.len()
+            if h.brigades.transferred > 1048576 { out.unsupported = true; return pc }
+            let row = csv_record(mut h, move bytes, dialect, index, mut out)
+            if row == Value.Undefined {
+                h.brigades.limit = std.u64.MAX
+                h.brigades.input = 0
+                h.brigades.scanned = 0
+                h.brigades.buffer_start = 0
+                h.brigades.pending = .Some(move call)
+                return pc+1
+            }
+            h.brigades = empty_brigades()
+            write_slot(mut h, call.dst, move row, mut out)
+            return pc+1
         }
         if call.op != "fgets" { h.streams[index].position += take }
         if transfer {
