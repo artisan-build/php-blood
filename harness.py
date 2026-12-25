@@ -153,9 +153,14 @@ def parse_fixture(data, path=None):
     regex_guard = None
     for index, header in enumerate(sections[1:-2], 1):
         kind = header[1]
-        if not header[2] or kind not in (b'CREDITS', b'DESCRIPTION', b'INI', b'ARGS', b'ENV', b'SKIPIF', b'EXTENSIONS', b'WHITESPACE_SENSITIVE') or kind in seen:
+        if not header[2] or kind not in (b'CREDITS', b'DESCRIPTION', b'INI', b'ARGS', b'ENV', b'SKIPIF', b'EXTENSIONS', b'WHITESPACE_SENSITIVE', b'XFAIL') or kind in seen:
             return None
         seen.add(kind)
+        if kind == b'XFAIL':
+            if not data[header.end():sections[index+1].start()].strip():
+                return None
+            options[kind] = True
+            continue
         if kind == b'ENV':
             # Never allow fixture data to configure the loader, PHP, or SKIPIF.
             lines = data[header.end():sections[index+1].start()].splitlines()

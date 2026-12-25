@@ -31,4 +31,6 @@ if ($argv[1] === 'EXPECTF') {
 }
 
 // Match the pinned run-tests.php delimiter, anchors and dot-all mode.
-exit(preg_match('/^' . $expected . '$/s', $output) === 1 ? 0 : 1);
+exit(match (preg_match('/^' . $expected . '$/s', $output)) {
+    1 => 0, 0 => 1, false => 2,
+});

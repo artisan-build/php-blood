@@ -42,6 +42,44 @@ priv fn interface_contracts(code: Vec<Instruction>, at: u64, aliases: Vec<ClassA
     order
 }
 
+// PHP checks every new interface, but passes only the last constructor
+// prototype down to subclasses. Repeating an inherited interface has no effect.
+priv fn constructor_contracts(code: Vec<Instruction>, owner: u64, aliases: Vec<ClassAlias>) -> Vec<u64> {
+    let chain: Vec<u64> = []
+    let at = owner
+    while at < code.len() && !chain.contains(at) {
+        chain.push(at)
+        let parent = code[at].words[2]
+        if parent.is_empty() { break }
+        at = class_at(code, resolve_alias(aliases, parent))
+    }
+    let seen: Vec<u64> = []
+    let contracts: Vec<u64> = []
+    while !chain.is_empty() {
+        let current = chain.pop() ?? code.len()
+        if contracts.len() > 1 { contracts = [contracts[contracts.len()-1]] }
+        for i in class_members(code, current, code[current].target) {
+            if code[i].words[0] != "implements" { continue }
+            let base = class_at(code, resolve_alias(aliases, code[i].words[2]))
+            if base == code.len() || seen.contains(base) { continue }
+            let found = false
+            for parent in interface_contracts(code, base, aliases) {
+                if !seen.contains(parent) { seen.push(parent) }
+                if found { continue }
+                for j in class_members(code, parent, code[parent].target) {
+                    let w = code[j].words
+                    if w[0] == "abstract_method" && std.text.eq_ignore_ascii_case(w[1].split("::")[1], "__construct") {
+                        contracts.push(j)
+                        found = true
+                        break
+                    }
+                }
+            }
+        }
+    }
+    contracts
+}
+
 priv fn override_target(code: Vec<Instruction>, ancestors: Vec<u64>, attr: Vec<str>) -> bool {
     let property = attr[0] == "property_override"
     let name = attr[1]
@@ -438,6 +476,7 @@ priv fn variance_names(code: Vec<Instruction>, at: u64) -> Vec<str> {
             let _ = internal_deprecation(code, code[target].words, required, tentative_contract(native, method), mut names)
         }
     }
+    let constructors: Vec<u64> = []
     for base in bases(code, owner, []) {
         if base == at { continue }
         let trait = code[base].words[3] == "trait"
@@ -483,6 +522,11 @@ priv fn variance_names(code: Vec<Instruction>, at: u64) -> Vec<str> {
             if concrete(spec[0]) {
                 if trait || spec[2] == "private" || std.text.ascii_lower_str(spec[1]).ends_with("::__construct") { continue }
             } else if spec[0] != "abstract_method" && spec[0] != "abstract_static" { continue }
+            if code[base].words[3] == "interface" && code[at].words[3] != "interface" &&
+                std.text.eq_ignore_ascii_case(spec[1].split("::")[1], "__construct") {
+                if constructors.is_empty() { constructors = constructor_contracts(code, at, []) }
+                if !constructors.contains(i) { continue }
+            }
             let target = implementation(code, owner, spec[1].split("::")[1])
             if target == code.len() || target == i { continue }
             signature_dependencies(code, spec, code[target].words, trait, mut names)
@@ -892,6 +936,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     // An interface keeps the first inherited declaration when it does not
     // supply its own. Each later parent checks that declaration as the child.
     let inherited_methods: Vec<u64> = []
+    let checked_constructor = false
     for base in ancestors {
         let origin = code[base].words[1]
         let from_trait = code[base].words[3] == "trait"
@@ -918,6 +963,26 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
         }
         for i in class_members(code, base, code[base].target) {
             let w = code[i].words
+            if kind != "interface" && code[base].words[3] == "interface" && w[0] == "abstract_method" &&
+                std.text.eq_ignore_ascii_case(w[1].split("::")[1], "__construct") {
+                // The inherited prototype fails before any newly added interface.
+                let target = implementation(code, owner, "__construct")
+                if target < code.len() {
+                    if checked_constructor { continue }
+                    checked_constructor = true
+                    for spec in constructor_contracts(code, at, h.aliases) {
+                        let declaring = code[spec].words[1].split("::")[0].clone()
+                        let error = contract_error(code, spec, target, declaring, false, h.aliases)
+                        if !error.is_empty() {
+                            out.file = source_file(h, code, method_origin(code, target))
+                            out.line = code[target].line
+                            out.fatal = "Fatal error: $error"
+                            return
+                        }
+                    }
+                    continue
+                }
+            }
             if base != at && !from_trait && w[0] == "hook" && w[2].starts_with("final") {
                 let full = "$owner${w[1][origin.len()..]}"
                 for j in own {
