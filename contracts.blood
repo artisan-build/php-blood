@@ -366,6 +366,15 @@ priv fn signature_dependencies(code: Vec<Instruction>, spec: Vec<str>, impl: Vec
 }
 
 priv fn native_contract(owner: str, method: str) -> Vec<str> {
+    if owner == "php_user_filter" {
+        let label = "$owner::$method"
+        return match method {
+            "filter" => ["internal_method", label, "public", "int", "$$in", "", "", "$$out", "", "", "&$$consumed", "", "", "$$closing", "", "bool"],
+            "onCreate" => ["internal_method", label, "public", "bool"],
+            "onClose" => ["internal_method", label, "public", "void"],
+            _ => [],
+        }
+    }
     if owner != "SplObjectStorage" { return date_signature(owner, method) }
     let hint = match method {
         "contains" | "valid" | "offsetExists" => "bool",
@@ -390,6 +399,7 @@ priv fn native_contract(owner: str, method: str) -> Vec<str> {
 }
 
 priv fn tentative_contract(owner: str, method: str) -> bool {
+    if owner == "php_user_filter" { return true }
     if owner == "SplObjectStorage" { return method != "seek" }
     linked_type(owner) || reflected_collection_interface(owner) || (date_reflector(owner) && tentative_date_return(method))
 }
@@ -402,7 +412,7 @@ priv fn variance_names(code: Vec<Instruction>, at: u64) -> Vec<str> {
         let w = code[i].words
         if w[0] == "setter_contract" { unresolved_types(code, w[1], w[2], mut names) }
     }
-    if date_reflector(native) || native == "SplObjectStorage" {
+    if date_reflector(native) || native == "SplObjectStorage" || native == "php_user_filter" {
         for method in internal_methods(native) {
             if method == "__construct" { continue }
             let target = implementation(code, owner, method)
@@ -688,7 +698,8 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
             out.fatal = "Fatal error: Class $owner cannot extend final class ${internal_type(dependency)}"
             return
         }
-        if i == at && (std.text.eq_ignore_ascii_case(dependency, "stdClass") || std.text.eq_ignore_ascii_case(dependency, "EmptyIterator") || std.text.eq_ignore_ascii_case(dependency, "IteratorIterator") || std.text.eq_ignore_ascii_case(dependency, "SplObjectStorage") || spl_container(dependency) || date_class(dependency) || !exception_type(dependency).is_empty()) { continue }
+        if i == at && (std.text.eq_ignore_ascii_case(dependency, "stdClass") || std.text.eq_ignore_ascii_case(dependency, "php_user_filter") ||
+            std.text.eq_ignore_ascii_case(dependency, "EmptyIterator") || std.text.eq_ignore_ascii_case(dependency, "IteratorIterator") || std.text.eq_ignore_ascii_case(dependency, "SplObjectStorage") || spl_container(dependency) || date_class(dependency) || !exception_type(dependency).is_empty()) { continue }
         if w[0] == "implements" {
             let key = std.text.ascii_lower_str(dependency)
             if key == "datetimeinterface" {
@@ -769,7 +780,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     let serializable = false
     let native = if interfaces.contains("datetimeinterface") { "DateTimeInterface" }
         else if !code[at].words[2].is_empty() { internal_type(unalias(h, code[at].words[2])) } else { "" }
-    if date_reflector(native) || native == "SplObjectStorage" {
+    if date_reflector(native) || native == "SplObjectStorage" || native == "php_user_filter" {
         // PHP visits the parent's method table, not the child's source order.
         for method in internal_methods(native) {
             if method == "__construct" { continue }
@@ -777,7 +788,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
                 let header = code[target].words
                 if !concrete(header[0]) && header[0] != "abstract_method" && header[0] != "abstract_static" { continue }
                 if !std.text.eq_ignore_ascii_case(header[1], "$owner::$method") { continue }
-                let expected_static = native != "SplObjectStorage" && date_method_flags(native, method) == 17
+                let expected_static = internal_method_flags(native, method) == 17
                 if expected_static != (header[0] == "static_method" || header[0] == "abstract_static") {
                     let was = if expected_static { "static" } else { "non static" }
                     let now = if expected_static { "non static" } else { "static" }
