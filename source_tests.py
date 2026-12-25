@@ -2085,6 +2085,9 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('RecursiveIteratorIterator unwinds a broken loop before yielding its parent', b'''<?php
         $a=new RecursiveArrayIterator([[3,5],7]);
         $it=new RecursiveIteratorIterator($a,RecursiveIteratorIterator::CHILD_FIRST);
+        var_dump(isset($it->missing));
+        $it->setMaxDepth(2);var_dump(isset($it->missing));
+        $it->setMaxDepth();
         foreach($it as $v){$child=$it->getInnerIterator();break;}
         var_dump($it->getDepth(),$child->current(),$it->getArrayCopy());
         $it->next();var_dump($it->current());$it->next();var_dump($it->current());
@@ -2845,6 +2848,14 @@ for ($i = 0; $i < 2; ++$i) {
         try { $x->a++; } catch (Error $e) { echo $e->getMessage(); }
         try { $x->a[2] += 3; } catch (Error $e) { echo $e->getMessage(); }
         try { $r =& $x->a; } catch (Error $e) { echo $e->getMessage(); }''')
+    compare_source('failed property writes leave intermediate offsets only on live receivers', b'''<?php
+        class Box { public $items = []; function &__get($k) { return $this->items; } }
+        $x = new Box; $copy = $x->items;
+        try { $x->alias[2][1]->b = 1; } catch (Error $e) { echo $e->getMessage(); }
+        var_dump($copy, $x->items);
+        $copy = $x->items;
+        try { $x->items[3]->b = 2; } catch (Error $e) { echo $e->getMessage(); }
+        var_dump($copy, $x->items);''')
     compare_source('computed key evaluated once and live key read on insertion', b'''<?php
         $i = 0; $a = []; $a[++$i] ??= 42; var_dump($a, $i);
         $x = 1; var_dump([$x => ++$x]);

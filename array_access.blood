@@ -307,6 +307,16 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
         if argument {
             execute(mut h, ["ref", code[pc+1].words[1].clone(), w[1].clone()], mut out)
             return pc+2
+        } else if w.len() == 4 && w[3] == "nested" {
+            if h.cells[root].value is .Binary(_) {
+                let array = pc+1 < code.len() && code[pc+1].words[0] == "dimension"
+                reject_string_update(h, parts[1], if array { "[" } else { "." }, "nested", mut out)
+                return pc+1
+            }
+            let .Some(place) = destination(mut h, w[1], .Nested, mut out) else { return pc+1 }
+            let cell = lookup(h, place)
+            let dst = write_root(mut h, w[2], .Bind)
+            bind(mut h, dst, cell)
         } else if w.len() == 4 && (w[3] == "step" || w[3] == "compound") && (parts[1] != "+" || h.cells[root].value is .Binary(_)) {
             let fixed = ""
             let value = if parts.len() == 2 && code[pc].target != 0 && h.cells[root].value is .Array(_) {
