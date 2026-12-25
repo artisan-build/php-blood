@@ -1,5 +1,7 @@
 namespace php_blood
 
+priv fn scan_builtin(op: str) -> bool { op == "sscanf" || op == "fscanf" }
+
 priv fn scan_number(text: Vec<u8>, mut i: u64, end: u64, kind: u8) -> Value {
     let first = i
     let negative = text[i] == '-'
@@ -76,7 +78,16 @@ priv fn scan_set(format: Vec<u8>, mut at: u64, mut out: Output) -> Vec<bool> {
 // Keep parsing after the first mismatch: PHP validates the entire format
 // before it writes to any of the caller's references.
 priv fn scan_fields(mut h: Heap, args: Vec<Value>, w: Vec<str>, mut out: Output) -> Value {
-    let .Binary(text) = args[0] else { assert false; return .Null }
+    // fscanf consumes a whole line before checking format syntax. At EOF
+    // even an invalid conversion returns false instead of throwing.
+    let input = if args[0] is .Stream(id) {
+        if id == 4 || stream_closed(h, id) {
+            out.fatal = "TypeError: fscanf(): supplied resource is not a valid File-Handle resource"
+            return .Null
+        }
+        stream_operation(mut h, "fgets", [.Stream(id)], mut out)
+    } else { args[0].clone() }
+    let .Binary(text) = input else { return .Bool(false) }
     let .Binary(format) = args[1] else { assert false; return .Null }
     let refs = args.len()-2
     let size = for j in 0..text.len() { if text[j] == 0 { break j } } else { text.len() }

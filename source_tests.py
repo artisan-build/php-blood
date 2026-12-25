@@ -1952,6 +1952,13 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('token delimiters can change across calls and Soundex skips nonletters', br'''<?php
         var_dump(strtok('a:b,c', ':'), strtok(',', null), strtok(''), strtok(','));
         var_dump(soundex('b-b'), soundex('bhb'), soundex("b\0b"));''')
+    compare_source('fscanf checks format syntax after reading the line but not at EOF', br'''<?php
+        $h=fopen('php://memory','w+'); fwrite($h,"abc\n42 next"); rewind($h);
+        try { fscanf($h,'%z'); } catch (ValueError $e) { echo $e->getMessage(); }
+        $args=[&$n,&$s]; $scan=fscanf(...);
+        var_dump(ftell($h),$scan($h,'%d%s',...$args),$n,$s,feof($h),fscanf($h,'%z'));
+        fclose($h);
+        try { fscanf($h,'%s'); } catch (TypeError $e) { echo $e->getMessage(); }''')
     compare_source('scanned fields count suppressed matches and leave unmatched references alone', br'''<?php
         $scan=sscanf(...); $a=$b='old'; $args=[&$a,&$b];
         var_dump($scan('12 abc','%*d %[a-z]%d',...$args),$a,$b);

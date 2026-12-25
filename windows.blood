@@ -11,7 +11,7 @@ priv fn value_conversion(op: str) -> bool {
     op == "get_debug_type" || op == "boolval" || op == "floatval" || op == "doubleval" || op == "strval" || op == "intval"
 }
 
-priv fn variadic_window(op: str) -> bool { op == "pack" || op == "min" || op == "max" || op == "printf" || op == "sprintf" || op == "sscanf" || array_set(op) }
+priv fn variadic_window(op: str) -> bool { op == "pack" || op == "min" || op == "max" || op == "printf" || op == "sprintf" || scan_builtin(op) || array_set(op) }
 
 priv fn class_probe(op: str) -> bool {
     op == "class_exists" || op == "trait_exists" || op == "enum_exists" || op == "interface_exists" || class_listing(op)
@@ -40,7 +40,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
-    if preg_builtin(op) || op == "preg_split" || op == "preg_grep" || op == "sscanf" { return 2 }
+    if preg_builtin(op) || op == "preg_split" || op == "preg_grep" || scan_builtin(op) { return 2 }
     if preg_replace_op(op) { return 3 }
     if op == "preg_last_error" || op == "preg_last_error_msg" { return 0 }
     if op == "getenv" { return 0 }
@@ -91,6 +91,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "putenv" { return ["assignment"] }
     if op == "str_getcsv" { return ["string", "separator", "enclosure", "escape"] }
     if op == "sscanf" { return ["string", "format", "vars"] }
+    if op == "fscanf" { return ["stream", "format", "vars"] }
     if op == "fgetcsv" { return ["stream", "length", "separator", "enclosure", "escape"] }
     if op == "fputcsv" { return ["stream", "fields", "separator", "enclosure", "escape", "eol"] }
     if op == "get_defined_constants" { return ["categorize"] }
@@ -383,7 +384,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
     }
     let element = call.join.item is .Object(_) && out.fatal.is_empty()
     if !element && pending == call.inputs.len() && out.fatal.is_empty() {
-        if call.op == "sscanf" { result = scan_fields(mut h, call.inputs, w, mut out) }
+        if scan_builtin(call.op) { result = scan_fields(mut h, call.inputs, w, mut out) }
         if call.op == "spl_autoload_call" || (class_probe(call.op) && !h.loaders.is_empty() && result == Value.Bool(false) && (call.inputs.len() == 1 || call.inputs[1] == Value.Bool(true))) {
             return start_autoload(mut h, code, pc, move call, mut out)
         }
@@ -533,7 +534,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     let slice = op == "array_slice" || op == "substr"
     let chunk = op == "array_chunk"
     let argc = args.len()
-    if !(op == "sscanf" && argc >= 2) && !window_arity(op, labels, argc, mut out) { return .Null }
+    if !(scan_builtin(op) && argc >= 2) && !window_arity(op, labels, argc, mut out) { return .Null }
     if op == "headers_list" { return .Array(allocate(mut h)) }
     if op == "flush" { return .Null }
     if op == "php_sapi_name" { return named_constant(h, "PHP_SAPI") }
@@ -567,7 +568,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     }
     let dividend: i64 = 0
     for i in 0..argc {
-        if op == "sscanf" && i >= 2 { break }
+        if scan_builtin(op) && i >= 2 { break }
         let label = labels[i]
         let parameter = "#${i+1} ($$$label)"
         if label == "callback" && autoload_builtin(op) { continue }
@@ -630,7 +631,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let stream = label == "stream" || (op == "stream_copy_to_stream" && i < 2)
-        if stream && raw is .Stream(id) && (id == 4 || stream_closed(h, id)) {
+        if stream && op != "fscanf" && raw is .Stream(id) && (id == 4 || stream_closed(h, id)) {
             out.fatal = "TypeError: $op(): Argument $parameter must be an open stream resource"
             return .Null
         }
@@ -763,7 +764,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         return .Null
     }
-    if op == "sscanf" { return .Null }
+    if scan_builtin(op) { return .Null }
     if inventory_builtin(op) { return inventory_result(mut h, code, op, args, mut out) }
     if op == "spl_object_hash" && args[0] is .Object(id) { return object_hash(h, id) }
     if unary_string(op) { return internal_call(mut h, op, args[0], mut out) }
