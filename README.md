@@ -671,6 +671,8 @@ For [an omitted argument](https://github.com/php/php-src/blob/php-8.5.7/Zend/tes
 
 Computed names work in expressions and class defaults. With `$key = 'class'`, `Example::{$key}` returns the declared class name, but `Example::{'class'}` looks for an ordinary constant and throws. Kin recognizes quoted literals and their concatenations here, not every expression PHP can fold.
 
+`Missing::{keyName()}` calls `keyName()` before trying to load `Missing`. Set `$class = 'Missing'` and write `$class::{keyName()}` instead, and a failed class lookup prevents `keyName()` from running. PHP also uses every byte of a computed constant name for lookup but stops at the first NUL when printing the missing name.
+
 [Enums](enums.blood) share case objects across direct reads, aliases, defaults, `cases()`, `from()` and `tryFrom()`. The case list is a fresh array each time. The object tests compare 72 weak and strict lookup combinations and check that invalid declarations fail. Reflection, serialization, general backing expressions and indirect calls to built-in enum methods remain incomplete.
 
 [Property hooks](hooks.blood) support block and arrow bodies, explicit setter parameters, inherited accessors, direct backing access and positional calls to parent hooks. Trait hooks use the consuming class's private scope. Promoted setters run in parameter order before the constructor body. Kin checks `final` on whole properties and individual accessors, and `#[Override]` on getters and setters only. The object tests check 42 combinations of reads, `isset` and `empty` on base and derived instances.

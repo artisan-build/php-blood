@@ -15,9 +15,30 @@ priv fn fold_scope(mut p: Parser, begin: u64, path: str, line: u64) {
     let constant = !class_name && !call && !p.tokens[p.cursor+1].text.starts_with("$$")
     let h = fresh()
     let out = output(false)
+    let resume = begin
+    // PHP folds a conditional receiver for a constant fetch, but still
+    // resolves it at runtime for a method call or first-class callable.
+    let braced_constant = p.tokens[p.cursor+1].text == "{" && !braced_method(p)
+    let conditional = false
     for i in begin..p.code.len() {
         let w = p.code[i].words
         let op = w[0]
+        if i < resume {
+            // Never discard declarations or diagnostics in a skipped arm.
+            if op != "copy" && op != "check_var" && op != "jump" && !scalar_literal(w) { return }
+            continue
+        }
+        if braced_constant && (op == "when" || op == "unless" || op == "not_null" || op == "jump") {
+            if p.code[i].target <= i || p.code[i].target > p.code.len() { return }
+            conditional = true
+            if op == "jump" { resume = p.code[i].target; continue }
+            if !w[1].starts_with("@") || w[1].contains("/") { return }
+            let condition = read_value(h, w[1], mut out)
+            if condition is .Undefined || out.last is .Some(_) { return }
+            let skip = if op == "not_null" { condition != Value.Null } else { truth(h, condition) == (op == "when") }
+            if skip { resume = p.code[i].target }
+            continue
+        }
         if w.len() < 3 || !w[1].starts_with("@") || w[1].contains("/") { return }
         if op == "lookup_const" {
             let value = match std.text.ascii_lower_str(w[2]) {
@@ -47,7 +68,7 @@ priv fn fold_scope(mut p: Parser, begin: u64, path: str, line: u64) {
     }
     let value = read_value(h, path, mut out)
     if value is .Undefined || out.last is .Some(_) { return }
-    if value is .Binary(bytes) && p.code[p.code.len()-1].words[0] == "." {
+    if value is .Binary(bytes) && (conditional || p.code[p.code.len()-1].words[0] == ".") {
         p.code.truncate(begin)
         emit(mut p, p.tokens[p.cursor-1].line, ["set", path.clone(), "s${std.enc.hex_str(bytes)}"])
     } else if class_name {

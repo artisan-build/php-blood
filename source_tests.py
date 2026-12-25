@@ -1286,6 +1286,17 @@ if __name__ == '__main__':
                 try { $class::$method(argument()); } catch (Error $e) { echo $e->getMessage(), "\n"; }
             }
         }''')
+    compare_source('a runtime class can stop a braced member expression before it runs', br'''<?php
+        function member() { echo 'key;'; return 'X'; }
+        spl_autoload_register(function($name) { echo "load:$name;"; });
+        $class = 'Absent';
+        try { $class::{member()}; } catch (Error $e) { echo $e->getMessage(); }
+        try { $class::{member()}(); } catch (Error $e) { echo $e->getMessage(); }
+        try { Absent::{member()}; } catch (Error $e) { echo $e->getMessage(); }
+        try { (false ? $class : 'Absent')::{member()}; } catch (Error $e) { echo $e->getMessage(); }
+        try { (false ? $class : 'Absent')::{member()}(); } catch (Error $e) { echo $e->getMessage(); }
+        class Present { const X = 7; }
+        try { var_dump(Present::{"X\0tail"}); } catch (Error $e) { echo $e->getMessage(); }''')
     output = root.parents[1] / 'tests/output'
     random_tests = root.parents[1] / 'ext/random/tests/01_functions'
     compare_source('quiet float offsets need an owner beyond the interrupted probe', b'''<?php

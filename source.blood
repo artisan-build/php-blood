@@ -363,6 +363,17 @@ priv fn property_slot(mut p: Parser, line: u64, begin: u64, move slot: str) -> s
     dst
 }
 
+priv fn braced_method(p: Parser) -> bool {
+    let depth: u64 = 1
+    let i = p.cursor+2
+    while i < p.tokens.len() && depth > 0 {
+        if p.tokens[i].text == "{" { depth += 1 }
+        if p.tokens[i].text == "}" { depth -= 1 }
+        i += 1
+    }
+    i == p.tokens.len() || p.tokens[i].text == "("
+}
+
 priv fn read_path(mut p: Parser, move path: str, class_name: bool) -> str fails { std.Malformed } {
     let skips: Vec<u64> = []
     while peek(p) == "[" || peek(p) == "->" || (class_name && peek(p) == "?->") {
@@ -377,14 +388,7 @@ priv fn read_path(mut p: Parser, move path: str, class_name: bool) -> str fails 
             let braced = p.tokens[p.cursor+1].text == "{"
             if braced && !class_name {
                 // A braced method name belongs to members(), not the lvalue.
-                let depth: u64 = 1
-                let i = p.cursor+2
-                while i < p.tokens.len() && depth > 0 {
-                    if p.tokens[i].text == "{" { depth += 1 }
-                    if p.tokens[i].text == "}" { depth -= 1 }
-                    i += 1
-                }
-                if i == p.tokens.len() || p.tokens[i].text == "(" { break }
+                if braced_method(p) { break }
             } else if !class_name && p.cursor+2 < p.tokens.len() && (p.tokens[p.cursor+2].text == "(" || variable_method(p, p.cursor+1)) { break }
             p.cursor += 1
             let field = if braced || is_variable(p) {
