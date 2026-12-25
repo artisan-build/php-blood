@@ -487,6 +487,7 @@ if __name__ == '__main__':
             'standard': ['array/array_count_values2', 'array/array_flip', 'array/array_flip_variation2',
                          'array/array_udiff_assoc_basic', 'array/array_uintersect_assoc_basic',
                          'array/array_udiff_basic', 'array/array_uintersect_basic',
+                         'array/array_udiff_uassoc_basic', 'array/array_uintersect_uassoc_basic',
                          'array/array_fill_keys_variation1', 'array/array_fill_keys_variation3',
                          'array/array_fill_keys_variation4', 'array/array_flip_variation4',
                          'array/array_combine_variation4', 'array/array_combine_variation5',

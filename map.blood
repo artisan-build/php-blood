@@ -1,8 +1,9 @@
 namespace php_blood
 
 priv fn walking(op: str) -> bool { op == "array_walk" || op == "array_walk_recursive" }
+priv fn paired_set(op: str) -> bool { op == "array_udiff_uassoc" || op == "array_uintersect_uassoc" }
 priv fn key_set(op: str) -> bool {
-    op == "array_diff_ukey" || op == "array_intersect_ukey" || op == "array_diff_uassoc" || op == "array_intersect_uassoc"
+    paired_set(op) || op == "array_diff_ukey" || op == "array_intersect_ukey" || op == "array_diff_uassoc" || op == "array_intersect_uassoc"
 }
 priv fn sorted_set(op: str) -> bool { key_set(op) || op == "array_udiff" || op == "array_uintersect" }
 priv fn set_callback(op: str) -> bool { sorted_set(op) || op == "array_udiff_assoc" || op == "array_uintersect_assoc" }
@@ -145,19 +146,23 @@ priv fn start_map(mut h: Heap, code: Vec<Instruction>, pc: u64, autoload: bool, 
             out.fatal = "ArgumentCountError: $op() does not accept unknown named parameters"
             return pc
         }
-        if count < 2 { out.fatal = "ArgumentCountError: $op() expects at least 2 arguments, $count given"; return pc }
-        // The variadic tail ends in a callable. PHP checks it before the arrays.
-        let callback = detail(h, id, count-1)
-        warn_relative_callback(h, code, callback, mut out)
-        if !callable_value(h, code, callback) {
-            if autoload {
-                if load_array_callback(mut h, code, pc, id, callback, mut out) is .Some(next) { return next }
+        let required: u64 = if paired_set(op) { 3 } else { 2 }
+        if count < required { out.fatal = "ArgumentCountError: $op() expects at least $required arguments, $count given"; return pc }
+        let arrays = count-required+1
+        // PHP validates the value callback before the key callback, then the arrays.
+        for i in arrays..count {
+            let callback = detail(h, id, i)
+            warn_relative_callback(h, code, callback, mut out)
+            if !callable_value(h, code, callback) {
+                if autoload {
+                    if load_array_callback(mut h, code, pc, id, callback, mut out) is .Some(next) { return next }
+                }
+                out.fatal = "TypeError: $op(): Argument #${i+1} must be a valid callback, ${loader_reason(h, code, callback)}"
+                return pc
             }
-            out.fatal = "TypeError: $op(): Argument #$count must be a valid callback, ${loader_reason(h, code, callback)}"
-            return pc
         }
         // Sorted comparisons check each array only after sorting the previous one.
-        let check = if sorted_set(op) { 1 } else { count-1 }
+        let check = if sorted_set(op) { 1 } else { arrays }
         for i in 0..check {
             let value = detail(h, id, i)
             if value is .Array(_) { continue }
@@ -167,9 +172,10 @@ priv fn start_map(mut h: Heap, code: Vec<Instruction>, pc: u64, autoload: bool, 
         }
         let dst = allocate(mut h)
         write_slot(mut h, w[2], .Array(dst), mut out)
+        let callback = detail(h, id, count-1)
         write_slot(mut h, w[3], move callback, mut out)
         let cursor = if sorted_set(op) {
-            let state = start_value_set(h, id, count-1, op == "array_uintersect" || op.starts_with("array_intersect_"))
+            let state = start_value_set(h, id, arrays, op.starts_with("array_uintersect") || op.starts_with("array_intersect_"))
             h.comparisons.push(move state)
             (h.comparisons.len()-1).to_i64()
         } else { 1 }

@@ -2260,6 +2260,11 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('key intersection consumes a match that difference can reuse', b'''<?php
         $a=['A'=>1,'a'=>2];$b=['a'=>0];
         var_dump(array_diff_ukey($a,$b,'strcasecmp'),array_intersect_ukey($a,$b,'strcasecmp'));''')
+    compare_source('a third intersection column sends keys to the value callback', b'''<?php
+        $k=function($a,$b){echo "K$a:$b;";return $a<=>$b;};
+        $v=function($a,$b){echo "V$a:$b;";return $a<=>$b;};
+        $x=[7=>42];var_dump(array_uintersect_uassoc($x,$x,$x,$v,$k));
+        var_dump(array_udiff_uassoc($x,[7=>41],$x,$v,$k));''')
     compare_source('native sort signatures preserve the SORT_REGULAR constant', b'''<?php
         foreach (['sort','natcasesort','uksort'] as $name) {
             $r=new ReflectionFunction($name); echo $r;
@@ -2375,6 +2380,9 @@ for ($i = 0; $i < 2; ++$i) {
                  'array/array_unique_basic', *(f'array/array_unique_variation{i}' for i in (2,5,6,7,9)),
                  *(f'array/array_{op}_assoc_variation{i}' for op in ('udiff','uintersect') for i in (1,2,5)),
                  *(f'array/array_{op}_variation{i}' for op in ('udiff','uintersect') for i in (1,2,5)),
+                 *(f'array/array_{op}_uassoc_variation{i}' for op in ('udiff','uintersect') for i in (1,2,6)),
+                 *(f'array/array_{op}_{mode}_variation{i}' for op in ('diff','intersect')
+                   for mode in ('ukey','uassoc') for i in (1,2)),
                  query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
                  'strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',

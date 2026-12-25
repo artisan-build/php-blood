@@ -70,7 +70,7 @@ These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend
 * Another 341 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 2,275 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
-  They also check 201 standard extension tests, 52 SPL tests and 18 core output tests. Another 21 SPL programs, 196 standard extension programs and six core output programs use the literal PHPT rules above. The runner accepts `opcache.optimization_level=0` and passes it to PHP with CLI caching disabled. Kin has no OPcache.
+  They also check 203 standard extension tests, 52 SPL tests and 18 core output tests. Another 21 SPL programs, 210 standard extension programs and six core output programs use the literal PHPT rules above. The runner accepts `opcache.optimization_level=0` and passes it to PHP with CLI caching disabled. Kin has no OPcache.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Kin also runs 107 [PCRE tests](https://github.com/php/php-src/tree/php-8.5.7/ext/pcre/tests) separately. [Blood](preg.blood) parses PHP delimiters, handles errors and assembles captures. A [C adapter](pcre.c) owns the PCRE2 pointers for one call. The host library here is 10.46, while PHP bundles 10.44. Kin uses the interpreter without JIT and limits matches to 511 capture groups, 1 MiB of capture bytes and 8 MiB of PCRE2 matching heap. Unicode tables, compiler errors and resource failures can differ.
@@ -900,6 +900,8 @@ Unpacking can change an exception trace. `strpos(42, [])` rejects the needle and
 With `strcasecmp`, both `A` and `a` match a single `a` in the second array. `array_diff_ukey` removes both, but `array_intersect_ukey` keeps only `A`: the intersection consumes the match while the difference searches again for each key.
 
 `array_diff_uassoc` and `array_intersect_uassoc` compare keys with a callback, then compare matching values as strings. Kin supports scalar values and arrays here. Object conversion remains unsupported.
+
+`array_udiff_uassoc` and `array_uintersect_uassoc` take separate value and key callbacks. Intersect three copies of `[7 => 42]` in PHP 8.5.7 and the callbacks see `key(7,7)`, `value(42,42)`, `value(7,7)`, `value(42,42)`. After the first match, PHP still has the value callback selected when it compares the third array’s key.
 
 In UTF-8 source, the [lexer](source.blood) accepts high bytes in identifiers, including `$🐘`. Names keep their original bytes. A precomposed `é` and an `e` followed by a combining acute accent name two different variables. Class lookup folds ASCII letters only: `École` matches `ÉCOLE` but differs from `école`.
 
