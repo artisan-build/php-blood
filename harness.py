@@ -232,6 +232,9 @@ def parse_fixture(data, path=None):
                 directives.add(name)
                 if name == b'zend.assertions' and value in (b'0', b'-1'):
                     options[name] = int(value)
+                elif name == b'error_log' and not value:
+                    # Only the CLI's empty destination. Never accept a log file.
+                    options[name] = ''
                 elif name == b'include_path' and value == b'.':
                     options[name] = '.'
                 elif name == b'include_path' and value == b'{PWD}' and (path, b'auto_prepend_file') in EXTERNAL_SECTIONS:
