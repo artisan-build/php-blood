@@ -108,9 +108,24 @@ string(1) "2"
             raise SystemExit('Accepted ambiguous JIT threshold or comment')
     eof = b'--FILEEOF--\n<?php\r\necho "x"; ?> \t\r\n\n--EXPECT--\nx \t\r\n'
     marker = b'--WHITESPACE_SENSITIVE--\n'
-    for color in [b'#dd0000', b'red', b'#DD0000;comment']:
+    palette = title + b'''--INI--
+highlight.default=#dd0000
+highlight.keyword=#dd0000
+--FILE--
+<?php
+ini_set('highlight.comment','red');
+ini_restore('highlight.comment');
+var_dump(ini_get('highlight.comment'));
+highlight_string('<?php echo 1;');
+--EXPECT--
+string(3) "red"
+<pre><code style="color: #000000"><span style="color: #dd0000">&lt;?php echo 1;</span></code></pre>
+'''
+    if check_fixture(Path('palette.phpt'), parse_fixture(palette)) != 'pass':
+        raise SystemExit('Highlighting lost a startup color or split identical spans')
+    for color in [b'#dd000', b'red', b'#DD0000;comment']:
         if parse_fixture(title + b'--INI--\nhighlight.string=' + color + b'\n' + body) is not None:
-            raise SystemExit('Accepted a non-default highlight color')
+            raise SystemExit('Accepted an invalid PHPT highlight color')
     if parse_fixture(title + marker + eof) != (b'EXPECT', b'<?php\r\necho "x"; ?> \t', b'x \t\r\n', None):
         raise SystemExit('FILEEOF changed interior whitespace, trailing blanks or expected bytes')
     for extra in [b'--FILE--\n', b'--FILEEOF--\n', marker * 2, marker + b'bad\n', b'--FILE_EXTERNAL--\nx.php\n']:

@@ -110,6 +110,17 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
     let assertions = name == "zend.assertions"
     let reporting = name == "error_reporting"
     let fatal = name == "fatal_error_backtraces"
+    let color = highlight_index(name)
+    if color < h.highlight.len() {
+        // These directives have no on_modify handler. PHP's runtime restore fails silently.
+        if op == "ini_restore" { return .Null }
+        let old = h.highlight[color].clone()
+        if write {
+            let .Binary(bytes) = convert(mut h, args[1], "string", mut out) else { assert false; return .Null }
+            h.highlight[color] = bytes.clone()
+        }
+        return .Binary(move old)
+    }
     let setting = match name {
         "precision" => h.precision_setting,
         "serialize_precision" => h.serialize_setting,

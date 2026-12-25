@@ -2,14 +2,27 @@ namespace php_blood
 
 // The compiler drops comments, whitespace and delimiters. Highlighting needs
 // their original spelling, including the whitespace after each token.
-priv struct Highlight { html: std.bytes.Bytes, color: str }
+priv struct Highlight { html: std.bytes.Bytes, palette: Vec<Vec<u8>>, aliases: Vec<u64>, color: u64 }
 
-priv fn paint(mut view: Highlight, s: str, begin: u64, end: u64, color: str) {
-    if begin == end { return }
-    if !color.is_empty() && view.color != color {
-        if view.color != "#000000" { view.html.push_str("</span>") }
-        if color != "#000000" { view.html.push_str("<span style=\"color: $color\">") }
-        view.color = color.clone()
+priv fn highlight_index(name: str) -> u64 {
+    match name {
+        "highlight.html" => 0, "highlight.default" => 1, "highlight.keyword" => 2,
+        "highlight.string" => 3, "highlight.comment" => 4, _ => std.u64.MAX,
+    }
+}
+
+priv fn paint(mut view: Highlight, s: str, begin: u64, end: u64, token: str) {
+    if begin == end || view.html.len() > 1048576 { return }
+    let index = highlight_index(token)
+    let color = if index == std.u64.MAX { view.color } else { view.aliases[index] }
+    if view.color != color {
+        if view.color != 0 { view.html.push_str("</span>") }
+        if color != 0 {
+            view.html.push_str("<span style=\"color: ")
+            view.html.push_bytes(view.palette[color])
+            view.html.push_str("\">")
+        }
+        view.color = color
     }
     for i in begin..end {
         match s.byte(i) {
@@ -30,36 +43,36 @@ priv fn paint_string(mut view: Highlight, s: str, begin: u64, end: u64, interpol
         if !legacy && !identifier_start(s.byte(i+1)) { i += 1; continue }
         let braces = legacy || (i > start && s.byte(i-1) == '{')
         if legacy {
-            paint(mut view, s, start, i, "#DD0000")
-            paint(mut view, s, i, i+2, "#007700")
+            paint(mut view, s, start, i, "highlight.string")
+            paint(mut view, s, i, i+2, "highlight.keyword")
             i += 2
         } else if braces {
-            paint(mut view, s, start, i-1, "#DD0000")
-            paint(mut view, s, i-1, i, "#007700")
-        } else { paint(mut view, s, start, i, "#DD0000") }
+            paint(mut view, s, start, i-1, "highlight.string")
+            paint(mut view, s, i-1, i, "highlight.keyword")
+        } else { paint(mut view, s, start, i, "highlight.string") }
         start = i
         i += 1
         while i < end && identifier_byte(s.byte(i)) { i += 1 }
-        paint(mut view, s, start, i, "#0000BB")
+        paint(mut view, s, start, i, "highlight.default")
         let field = if i < end && s[i..].starts_with("?->") { i+3 } else if i < end && s[i..].starts_with("->") { i+2 } else { i }
         if field > i && field < end && identifier_start(s.byte(field)) {
-            paint(mut view, s, i, field, "#007700")
+            paint(mut view, s, i, field, "highlight.keyword")
             i = field
             while i < end && identifier_byte(s.byte(i)) { i += 1 }
-            paint(mut view, s, field, i, "#0000BB")
+            paint(mut view, s, field, i, "highlight.default")
         } else if i+1 < end && s.byte(i) == '[' {
             let stop = offset_end(s, i+1)
             if stop < end && s.byte(stop) == ']' {
-                paint(mut view, s, i, i+1, "#007700")
-                paint(mut view, s, i+1, stop, "#0000BB")
-                paint(mut view, s, stop, stop+1, "#007700")
+                paint(mut view, s, i, i+1, "highlight.keyword")
+                paint(mut view, s, i+1, stop, "highlight.default")
+                paint(mut view, s, stop, stop+1, "highlight.keyword")
                 i = stop+1
             }
         }
-        if braces && i < end && s.byte(i) == '}' { paint(mut view, s, i, i+1, "#007700"); i += 1 }
+        if braces && i < end && s.byte(i) == '}' { paint(mut view, s, i, i+1, "highlight.keyword"); i += 1 }
         start = i
     }
-    paint(mut view, s, start, end, "#DD0000")
+    paint(mut view, s, start, end, "highlight.string")
 }
 
 priv fn paint_document(mut view: Highlight, s: str, start: u64) -> u64 {
@@ -74,7 +87,7 @@ priv fn paint_document(mut view: Highlight, s: str, start: u64) -> u64 {
     if quote != 0 && i < s.len() && s.byte(i) == quote { i += 1 }
     if i == s.len() || (s.byte(i) != '\n' && s.byte(i) != '\r') { return start }
     i = after_newline(s, i)
-    paint(mut view, s, start, i, "#007700")
+    paint(mut view, s, start, i, "highlight.keyword")
     let body = i
     while i < s.len() {
         let row = i
@@ -82,7 +95,7 @@ priv fn paint_document(mut view: Highlight, s: str, start: u64) -> u64 {
         let stop = i+name.len()
         if s[i..].starts_with(name) && (stop == s.len() || !identifier_byte(s.byte(stop))) {
             paint_string(mut view, s, body, row, quote != 39)
-            paint(mut view, s, row, stop, "#007700")
+            paint(mut view, s, row, stop, "highlight.keyword")
             return stop
         }
         while i < s.len() && s.byte(i) != '\n' && s.byte(i) != '\r' { i += 1 }
@@ -92,9 +105,22 @@ priv fn paint_document(mut view: Highlight, s: str, start: u64) -> u64 {
     i
 }
 
-priv fn highlight_source(s: str, short_tags: bool, capture: bool, mut out: Output) -> Value {
-    let view = Highlight { html: std.bytes.Bytes.new(), color: "#000000" }
-    view.html.push_str("<pre><code style=\"color: #000000\">")
+priv fn highlight_source(h: Heap, s: str, capture: bool, mut out: Output) -> Value {
+    let short_tags = ini_enabled(h.short_tag_setting.current)
+    let view = Highlight { html: std.bytes.Bytes.new(), palette: [], aliases: [], color: 0 }
+    for i in 0..h.highlight.len() {
+        // Equal interned colors share a span even across different token kinds.
+        let alias = i
+        for j in 0..i { if h.highlight[j] == h.highlight[i] { alias = j; break } }
+        view.aliases.push(alias)
+        // INI retains embedded NULs, but Zend reads the colors as C strings.
+        let bytes: Vec<u8> = []
+        for b in h.highlight[i] { if b == 0 { break }; bytes.push(b) }
+        view.palette.push(move bytes)
+    }
+    view.html.push_str("<pre><code style=\"color: ")
+    view.html.push_bytes(view.palette[0])
+    view.html.push_str("\">")
     let php = false
     let member = false
     let i: u64 = 0
@@ -102,13 +128,13 @@ priv fn highlight_source(s: str, short_tags: bool, capture: bool, mut out: Outpu
         if view.html.len() > 1048576 { out.unsupported = true; return .Null }
         let start = i
         let c = s.byte(i)
-        let color = "#007700"
+        let color = "highlight.keyword"
         if !php {
             while i < s.len() && !(s.byte(i) == '<' && s[i..].starts_with("<?") && (short_tags || php_tag(s, i) || s[i..].starts_with("<?="))) { i += 1 }
-            paint(mut view, s, start, i, "#000000")
+            paint(mut view, s, start, i, "highlight.html")
             if i == s.len() { break }
             let stop = i + (if php_tag(s, i) { 5 } else if s[i..].starts_with("<?=") { 3 } else { 2 })
-            paint(mut view, s, i, stop, "#0000BB")
+            paint(mut view, s, i, stop, "highlight.default")
             i = stop
             php = true
             continue
@@ -119,15 +145,15 @@ priv fn highlight_source(s: str, short_tags: bool, capture: bool, mut out: Outpu
             i += 1
             if i < s.len() && (s.byte(i) == '\n' || s.byte(i) == '\r') { i = after_newline(s, i) }
             php = false
-            color = "#0000BB"
+            color = "highlight.default"
         } else if (c == '#' && !s[start..].starts_with("#[")) || (c == '/' && s[start..].starts_with("//")) {
             while i < s.len() && s.byte(i) != '\n' && s.byte(i) != '\r' && !(s.byte(i) == '?' && s[i..].starts_with("?>")) { i += 1 }
-            color = "#FF8000"
+            color = "highlight.comment"
         } else if c == '/' && s[start..].starts_with("/*") {
             i += 1
             while i < s.len() && !(s.byte(i-1) == '*' && s.byte(i) == '/' && i > start+2) { i += 1 }
             if i < s.len() { i += 1 }
-            color = "#FF8000"
+            color = "highlight.comment"
         } else if c == '(' {
             let word = i
             while word < s.len() && horizontal(s.byte(word)) { word += 1 }
@@ -151,7 +177,7 @@ priv fn highlight_source(s: str, short_tags: bool, capture: bool, mut out: Outpu
         } else if std.text.is_ascii_digit(c) || (c == '.' && i < s.len() && std.text.is_ascii_digit(s.byte(i))) {
             let errors: Vec<Instruction> = []
             i = numeric_token_end(s, start, 1, mut errors)
-            color = "#0000BB"
+            color = "highlight.default"
         } else if identifier_start(c) || ((c == 36 || c == '\\') && i < s.len() && identifier_start(s.byte(i))) {
             while i < s.len() && identifier_byte(s.byte(i)) { i += 1 }
             while c != 36 && i+1 < s.len() && s.byte(i) == '\\' && identifier_start(s.byte(i+1)) {
@@ -171,12 +197,12 @@ priv fn highlight_source(s: str, short_tags: bool, capture: bool, mut out: Outpu
                     declaration = keyword.is_empty() && !std.text.eq_ignore_ascii_case(s[next..stop], "extends") && !std.text.eq_ignore_ascii_case(s[next..stop], "implements")
                 }
             }
-            if member || keyword.starts_with("__") || (keyword.is_empty() && !declaration) { color = "#0000BB" }
+            if member || keyword.starts_with("__") || (keyword.is_empty() && !declaration) { color = "highlight.default" }
             member = false
         } else { member = c == '>' && start > 0 && s.byte(start-1) == '-' }
         paint(mut view, s, start, i, color)
     }
-    if view.color != "#000000" { view.html.push_str("</span>") }
+    if view.color != 0 { view.html.push_str("</span>") }
     view.html.push_str("</code></pre>")
     if view.html.len() > 1048576 { out.unsupported = true; return .Null }
     if capture { return .Binary(view.html.into_vec()) }
