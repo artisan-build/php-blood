@@ -38,8 +38,35 @@ priv fn special_name(n: u64, flags: u64) -> str {
     ""
 }
 
+priv fn html5_field(data: str, offset: u64, width: u64) -> u64 {
+    let value: u64 = 0
+    for i in offset..(offset+width) { value = value*16+hex_value(data.byte(i)) }
+    value
+}
+
+priv fn html5_name(row: u64) -> str {
+    let start = html5_field(html5_rows(), row, 4)
+    let size = html5_field(html5_rows(), row+4, 2)
+    html5_names()[start..start+size].clone()
+}
+
+// Preferred spellings are ordered by first point, then by optional second point.
+priv fn html5_row(index: u64) -> u64 {
+    html5_field(html5_order(), index*3, 3)*15
+}
+
+priv fn html5_start(point: u64) -> u64 {
+    let low: u64 = 0
+    let high = html5_order().len()/3
+    while low < high {
+        let mid = (low+high)/2
+        if html5_field(html5_rows(), html5_row(mid)+6, 5) < point { low = mid+1 } else { high = mid }
+    }
+    low
+}
+
 // A failed reference must leave the next ampersand available to the scanner.
-priv fn html_reference(text: Vec<u8>, mut i: u64, flags: u64, names: Vec<str>, points: Vec<u64>) -> u64 {
+priv fn html_reference(text: Vec<u8>, mut i: u64, flags: u64, names: Vec<str>, points: Vec<u64>, full: bool, mut second: u64) -> u64 {
     if i >= text.len() { return 1114112 }
     let n: u64 = 0
     if text[i] == '#' {
@@ -58,12 +85,28 @@ priv fn html_reference(text: Vec<u8>, mut i: u64, flags: u64, names: Vec<str>, p
         let start = i
         while i < text.len() && std.text.is_ascii_alnum(text[i]) && i-start < 32 { i += 1 }
         let name = std.text.from_utf8_slice(text[start..i]) ?? ""
-        n = match name {
-            "amp" => 38, "lt" => 60, "gt" => 62, "quot" => 34,
-            "apos" => if (flags & 48) != 0 { 39 } else { 1114112 },
-            _ => for j in 0..names.len() {
-                if names[j] == name { break if j < 96 { 160+j } else { points[j-96] } }
-            } else { 1114112 },
+        if full && (flags & 48) == 48 {
+            let low: u64 = 0
+            let high = html5_rows().len()/15
+            n = 1114112
+            while low < high {
+                let mid = (low+high)/2
+                let row = mid*15
+                let order = byte_order(std.bytes.of_str(name), std.bytes.of_str(html5_name(row)))
+                if order < 0 { high = mid } else if order > 0 { low = mid+1 } else {
+                    n = html5_field(html5_rows(), row+6, 5)
+                    second = html5_field(html5_rows(), row+11, 4)
+                    break
+                }
+            }
+        } else {
+            n = match name {
+                "amp" => 38, "lt" => 60, "gt" => 62, "quot" => 34,
+                "apos" => if (flags & 48) != 0 { 39 } else { 1114112 },
+                _ => for j in 0..names.len() {
+                    if names[j] == name { break if j < 96 { 160+j } else { points[j-96] } }
+                } else { 1114112 },
+            }
         }
     }
     if i >= text.len() || text[i] != ';' { return 1114112 }
@@ -202,8 +245,8 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
             diagnose(mut out, "Warning: $op(): $message")
         }
     }
-    if (all || preserve) && (flags & 48) == 48 { out.unsupported = true; return .Null }
-    let names = if all || (preserve && (flags & 48) != 16) { html_names() } else { [] }
+    let html5 = (flags & 48) == 48
+    let names = if !html5 && (all || (preserve && (flags & 48) != 16)) { html_names() } else { [] }
     let points = if !names.is_empty() { html_points() } else { [] }
     let page: Vec<u64> = []
     if single && (all || op == "html_entity_decode") {
@@ -254,6 +297,46 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
             page[56] = 382; page[60] = 338; page[61] = 339; page[62] = 376
         }
     }
+    if table && all && html5 {
+        let result = allocate(mut h)
+        let count = html5_order().len()/3
+        let latin1 = encoding == "iso-8859-1" || encoding == "iso8859-1"
+        for j in 0..(if single { 256 } else { count }) {
+            let index = j
+            if single {
+                if encoding == "macroman" && j < 32 { continue }
+                index = html5_start(if j < 128 { j } else { page[j-128] })
+            }
+            while index < count {
+                let row = html5_row(index)
+                let point = html5_field(html5_rows(), row+6, 5)
+                if single && point != (if j < 128 { j } else { page[j-128] }) { break }
+                if (point == 34 || point == 39) && special_name(point, flags).is_empty() { break }
+                let second = html5_field(html5_rows(), row+11, 4)
+                let key: Vec<u8> = []
+                if single {
+                    key.push(j.to_u8())
+                    // Latin-1 truncates the second point; other pages require a mapping.
+                    if second != 0 {
+                        if second < 128 || latin1 { key.push((second & 255).to_u8()) }
+                        else {
+                            let byte = for k in 0..page.len() { if page[k] == second { break 128+k } } else { 256 }
+                            if byte == 256 { index += 1; continue }
+                            key.push(byte.to_u8())
+                        }
+                    }
+                } else {
+                    codepoint_bytes(mut key, point)
+                    if second != 0 { codepoint_bytes(mut key, second) }
+                }
+                let cell = create(mut h, .Binary(std.bytes.of_str("&${html5_name(row)};")))
+                insert(mut h, result, .Binary(move key), cell)
+                if !single { break }
+                index += 1
+            }
+        }
+        return .Array(result)
+    }
     if table { return html_table(mut h, flags, page, names, points) }
     let .Binary(text) = args[0] else { assert false; return .Null }
     let bytes: Vec<u8> = []
@@ -270,10 +353,12 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
         }
         if n == 38 && (decode || preserve) {
             let end = i
-            let point = html_reference(text, mut end, flags, names, points)
+            let second: u64 = 0
+            let point = html_reference(text, mut end, flags, names, points, all || preserve, mut second)
             if point < 1114112 {
-                if decode && !special_name(point, flags).is_empty() { bytes.push(point.to_u8()); i = end; continue }
-                if op == "html_entity_decode" && point != 34 && point != 39 && html_allowed(point, flags) {
+                if decode && second == 0 && !special_name(point, flags).is_empty() { bytes.push(point.to_u8()); i = end; continue }
+                if op == "html_entity_decode" && point != 34 && point != 39 && html_allowed(point, flags) && !(html5 && point == 13) {
+                    if single && second != 0 { bytes.push('&'); continue }
                     // PHP's MacRoman reverse map excludes DEL even in XML and XHTML.
                     if point == 127 && encoding == "macroman" { bytes.push('&'); continue }
                     if single && point >= 128 {
@@ -281,11 +366,14 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
                         if index == page.len() { bytes.push('&'); continue }
                         bytes.push((128+index).to_u8())
                     } else { codepoint_bytes(mut bytes, point) }
+                    if second != 0 { codepoint_bytes(mut bytes, second) }
                     i = end
                     continue
                 }
                 // HTML 4 permits numeric references even for forbidden literal controls.
-                if preserve && (!disallowed || (flags & 48) == 0 || html_allowed(point, flags)) {
+                let valid = if html5 { point != 13 && (html_allowed(point, flags) || (point >= 55296 && point <= 57343)) }
+                            else { (flags & 48) == 0 || html_allowed(point, flags) }
+                if preserve && (!disallowed || valid) {
                     for j in start..end { bytes.push(text[j]) }; i = end; continue
                 }
             }
@@ -293,9 +381,23 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
         if decode { bytes.push(text[start]); continue }
         let name = special_name(n, flags)
         // XHTML uses the HTML 4 apostrophe in the full entity table only.
-        if all && n == 39 && (flags & 1) != 0 { name = "#039" }
+        if all && !html5 && n == 39 && (flags & 1) != 0 { name = "#039" }
         let point = if all && single && n >= 128 { page[n-128] } else { n }
-        if all && n >= 128 { name = html_entity_name(point, names, points) }
+        if all && html5 && point != 34 && point != 39 && !(encoding == "macroman" && n < 32) {
+            let index = html5_start(point)
+            while index < html5_order().len()/3 {
+                let row = html5_row(index)
+                if html5_field(html5_rows(), row+6, 5) != point { break }
+                let second = html5_field(html5_rows(), row+11, 4)
+                if second == 0 { name = html5_name(row) }
+                else if i < text.len() {
+                    let end = i
+                    let next = if single { end += 1; text[i].to_u64() } else { html_scalar(text, mut end) }
+                    if next == second { name = html5_name(row); i = end; break }
+                }
+                index += 1
+            }
+        } else if all && n >= 128 { name = html_entity_name(point, names, points) }
         if disallowed && name.is_empty() && !html_allowed(point, flags) {
             // Basic escaping has no reverse table outside UTF-8 and Latin-1.
             if !single && !legacy { codepoint_bytes(mut bytes, 65533); continue }
