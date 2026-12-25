@@ -9,8 +9,11 @@ priv fn reflector_constructor(owner: str, name: str) -> bool {
     std.text.eq_ignore_ascii_case(name, "__construct") && (reflector_kind(owner) || owner == "ReflectionReference")
 }
 
-priv fn closure_method_flags(name: str) -> i64 {
-    match name { "__construct" => 4, "bind" | "fromCallable" | "getCurrent" => 17, _ => 1 }
+priv fn internal_method_flags(owner: str, name: str) -> i64 {
+    if date_reflector(owner) { return date_method_flags(owner, name) }
+    if owner == "Closure" { return match name { "__construct" => 4, "bind" | "fromCallable" | "getCurrent" => 17, _ => 1 } }
+    if owner == "Fiber" && (name == "getCurrent" || name == "suspend") { return 17 }
+    1
 }
 
 priv fn closure_methods() -> Vec<str> {
@@ -18,10 +21,23 @@ priv fn closure_methods() -> Vec<str> {
 }
 
 priv fn native_method_table(owner: str) -> bool {
-    owner == "Generator" || date_reflector(owner) || linked_type(owner)
+    owner == "Generator" || owner == "Fiber" || date_reflector(owner) || linked_type(owner)
 }
 
 priv fn internal_signature(owner: str, name: str) -> Vec<str> {
+    if owner == "Fiber" {
+        let label = "Fiber::$name"
+        return match name {
+            "__construct" => ["internal_method", label, "public", "", "$$callback", "", "callable"],
+            "start" => ["internal_method", label, "public", "mixed", "$$args", "...", "mixed"],
+            "resume" | "suspend" => ["internal_method", label, "public", "mixed", "$$value", "n", "mixed"],
+            "throw" => ["internal_method", label, "public", "mixed", "$$exception", "", "Throwable"],
+            "isStarted" | "isSuspended" | "isRunning" | "isTerminated" => ["internal_method", label, "public", "bool"],
+            "getReturn" => ["internal_method", label, "public", "mixed"],
+            "getCurrent" => ["internal_method", label, "public", "?Fiber"],
+            _ => [],
+        }
+    }
     if owner == "Generator" {
         let label = "Generator::$name"
         return match name {
@@ -179,7 +195,7 @@ priv fn reflected_methods(mut h: Heap, code: Vec<Instruction>, owner: str, label
     }
     for name in synthetic {
         if !many && !std.text.eq_ignore_ascii_case(name, key) { continue }
-        let flags: i64 = if owner == "Closure" { closure_method_flags(name) } else if date_reflector(owner) { date_method_flags(owner, name) } else if native_method_table(owner) { 1 } else if owner == "BackedEnum" || owner == "UnitEnum" { 81 } else { 17 }
+        let flags: i64 = if owner == "Closure" || native_method_table(owner) { internal_method_flags(owner, name) } else if owner == "BackedEnum" || owner == "UnitEnum" { 81 } else { 17 }
         if many && (mask & flags) == 0 { continue }
         // ReflectionClass borrows a temporary empty Closure for __invoke.
         // ReflectionObject already has a real one to inspect.
@@ -339,7 +355,7 @@ priv fn method_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
     if cell == 0 && (native_method_table(owner) || reflector_constructor(owner, name) || (owner == "Closure" && !h.tables[id].invoke_snapshot)) {
         let w = internal_signature(owner, name)
         if w.is_empty() { out.unsupported = true; return .Null }
-        flags = if owner == "Closure" { closure_method_flags(name) } else if w[2] == "private" { 4 } else if date_reflector(owner) { date_method_flags(owner, name) } else { 1 }
+        flags = if w[2] == "private" { 4 } else { internal_method_flags(owner, name) }
         let tentative = linked_type(owner) || (date_reflector(owner) && tentative_date_return(name))
         match method {
             "isinternal" => return .Bool(true),

@@ -365,6 +365,8 @@ Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while
 
 `Fiber::start()` forwards named and unpacked arguments to the callback. Its trace keeps the original names, while the callback sees values in parameter order. If the callback rejects an unknown name, the fiber already counts as started and terminated even though its body never ran.
 
+Reflection exposes all eleven `Fiber` signatures. `Fiber::suspend(value: 8)` sends 8 to the caller, while `$fiber->resume(value: 4)` makes that same `suspend()` expression return 4 inside the fiber. Invoking these methods through reflection remains unsupported.
+
 Tick callbacks can inspect a fiber but cannot switch to it, even through a helper. PHP accepts zero for `fiber.stack_size` despite warning that the size must be positive when given a negative number. Kin validates and remembers the setting but saves VM frames instead of allocating a native stack.
 
 Generator methods accept dynamic names, array callables and first-class callables with positional, named and unpacked arguments. PHP checks argument counts and the type of `throw`’s exception before starting a fresh generator. Calling `$g->__debugInfo()` reports the function without starting it. Calling `$g->throw($e)` with a valid exception starts it first. If it returns before reaching any `yield`, the caller catches `$e` and can still retrieve the generator’s return value.

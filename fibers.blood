@@ -56,9 +56,17 @@ priv fn finish_fiber(mut h: Heap, root: u64, result: u64, mut out: Output) {
     release(mut h, root)
 }
 
-priv fn fiber_call(h: Heap, w: Vec<str>) -> bool {
-    if std.text.eq_ignore_ascii_case(w[1], "Fiber::getCurrent") || std.text.eq_ignore_ascii_case(w[1], "Fiber::suspend") { return true }
-    h.cells[h.vars[variable(w[3])]].value is .Object(id) && h.tables[id].lineage[0] == "Fiber"
+priv fn fiber_call(h: Heap, name: str, slot: str) -> bool {
+    if name.contains("::") { return std.text.eq_ignore_ascii_case(name, "Fiber::getCurrent") || std.text.eq_ignore_ascii_case(name, "Fiber::suspend") }
+    h.cells[h.vars[variable(slot)]].value is .Object(id) && h.tables[id].lineage[0] == "Fiber"
+}
+
+priv fn fiber_method(name: str) -> str {
+    let parts = name.split("::")
+    for candidate in internal_methods("Fiber") {
+        if std.text.eq_ignore_ascii_case(candidate, parts[parts.len()-1]) { return candidate.clone() }
+    }
+    ""
 }
 
 priv fn pause_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, base: u64, root: u64, move value: Value, mut out: Output) -> u64 {
@@ -213,18 +221,15 @@ priv fn start_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut o
 
 priv fn drive_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
-    let parts = w[1].split("::")
-    let method = std.text.ascii_lower_str(parts[parts.len()-1])
-    let name = ""
-    for candidate in internal_methods("Fiber") { if std.text.eq_ignore_ascii_case(candidate, method) { name = candidate.clone(); break } }
+    let name = fiber_method(w[1])
+    let method = std.text.ascii_lower_str(name)
     if name.is_empty() { out.fatal = "Error: Call to undefined method Fiber::${w[1]}()"; return pc }
-    let argc = w.len()-4
-    if method != "start" && w[w.len()-1].starts_with("...") { out.unsupported = true; return pc }
-    let value = if argc == 0 || method == "start" { Value.Null } else { read_value(h, w[4], mut out) }
+    let inputs = if method == "start" { [] } else { callback_inputs(h, w, h.vars, 4) }
+    let argc = inputs.len()
+    let value = if argc == 0 { Value.Null } else { inputs[0].clone() }
     let result = Value.Null
     let shared = method == "getcurrent" || method == "suspend"
     let tick = for frame in h.frames { if frame.resume is .Tick(_) { break true } } else { false }
-    let label = if shared { "Fiber::$name" } else { "Fiber->$name" }
     let bound = match method {
         "start" => "",
         "resume" | "suspend" => if argc > 1 { "at most 1 argument" } else { "" },
@@ -287,7 +292,11 @@ priv fn drive_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     }
     if !out.fatal.is_empty() {
         if method == "start" { fiber_start_error(mut h, code, pc, mut out) }
-        else { builtin_error(mut h, code, pc, label, 4, mut out) }
+        else {
+            let receiver = if shared { 0 } else { h.vars[variable(w[3])] }
+            let args = trace_inputs(mut h, inputs)
+            internal_exception(mut h, code, name, "Fiber", receiver, args, mut out)
+        }
         return pc
     }
     write_slot(mut h, w[2], move result, mut out)
