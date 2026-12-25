@@ -1111,6 +1111,24 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         out.line = frame.line
         return continue_string_sort(mut h, code, caller, move call, move text, false, mut out)
     }
+    if frame.resume is .IteratorCast(flags) {
+        let w = code[caller].words
+        let slot = variable(w[3])
+        let .Object(id) = h.cells[h.vars[slot]].value else { assert false; return caller }
+        bind(mut h, .Var(variable(w[w.len()-1])), result)
+        release(mut h, result)
+        out.line = frame.line
+        finish_iterator_class(mut h, code, caller, id, flags, mut out)
+        if w[0] == "invoke" && w[3].starts_with("@") { bind(mut h, .Var(slot), 0) }
+        return caller+1
+    }
+    if frame.resume is .ByteCast(write) {
+        let text = h.cells[result].value.clone()
+        release(mut h, result)
+        out.line = frame.line
+        write_byte(mut h, write.clone(), text, mut out)
+        return caller+1
+    }
     if frame.resume is .StringWrite { root, index } {
         let text = h.cells[result].value.clone()
         out.line = frame.line
@@ -1658,6 +1676,21 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             pc = dispatch_notice(mut h, code, pc, mut out)
             continue
         }
+        if out.byte_write is .Some(pending) {
+            let write = pending.clone()
+            out.byte_write = .None
+            let value = read_value(h, write.rhs, mut out)
+            let .Object(id) = value else { out.unsupported = true; break }
+            let owner = h.tables[id].lineage[0].clone()
+            let target = implementation(code, owner, "__toString")
+            if target < code.len() {
+                pc = hook_frame(mut h, code, pc-1, target, value, owner, .ByteCast(move write), [], mut out)
+            } else {
+                let text = native_string(mut h, code, id, mut out)
+                if !out.unsupported { write_byte(mut h, move write, text, mut out) }
+            }
+            continue
+        }
         let base = if h.frames.is_empty() { 0 } else { h.frames[h.frames.len()-1].pending_base }
         let shutdown = pc == code.len() && h.pending.is_empty()
         if shutdown && !out.final_headers && out.shutdown_index < out.shutdown.len() {
@@ -1728,6 +1761,14 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if out.fatal.is_empty() { write_slot(mut h, ins.words[1], move value, mut out) }
         }
         else if op == "include_depth" { out.unsupported = true; break }
+        else if op == "include_path_value" {
+            let path = binary_text(read_value(h, ins.words[1], mut out))
+            if !ins.words[2].ends_with("_once") || !path.starts_with("/") || (path != h.filename && !h.included_units.contains(path)) {
+                out.unsupported = true
+                break
+            }
+            write_slot(mut h, ins.words[3], .Bool(true), mut out)
+        }
         else if op == "guard_literal" {
             if read_value(h, ins.words[1], mut out) != literal(ins.words[2]) { out.unsupported = true; break }
         }
@@ -2469,12 +2510,12 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             internal_step(mut h, code, pc, id, mut out)
             if ins.words[3].starts_with("@") { bind(mut h, .Var(variable(ins.words[3])), 0) }
         } else if (op == "invoke" || op == "construct") && (array_iterator_call(mut h, code, pc, mut next, mut out) || sensitive_call(mut h, ins.words, mut out) || marker_call(mut h, code, ins.words, mut out) || reflection_call(mut h, code, ins.words, mut out)) {
-            if op == "invoke" && pc+1 < code.len() && code[pc+1].words[0] == "discard" {
+            if next == pc+1 && op == "invoke" && pc+1 < code.len() && code[pc+1].words[0] == "discard" {
                 // A throwing method may not have allocated a result slot.
                 let result = variable(ins.words[2])
                 if result < h.vars.len() { bind(mut h, .Var(result), 0) }
             }
-            if op == "invoke" && ins.words[3].starts_with("@") {
+            if next == pc+1 && op == "invoke" && ins.words[3].starts_with("@") {
                 let slot = variable(ins.words[3])
                 // A property replacement can run a destructor inside the
                 // native call. Its receiver stays alive until that returns.

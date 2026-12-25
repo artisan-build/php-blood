@@ -149,7 +149,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
             else if h.frames[index].resume is .Autoload(load) && load.inputs.is_empty() && reflector == 0 { at }
             else if h.frames[index].resume is .Destructor(_) || closing { at }
             else if h.frames[index].resume is .ExceptionSetter(state) && state.owner.is_empty() { at }
-            else if cloning || explicit || h.frames[index].resume is .Fiber(_) || h.frames[index].resume is .ExceptionSetter(_) || h.frames[index].resume is .StringSort(_) { 0 }
+            else if cloning || explicit || h.frames[index].resume is .Fiber(_) || h.frames[index].resume is .ExceptionSetter(_) || h.frames[index].resume is .StringSort(_) || h.frames[index].resume is .IteratorCast(_) { 0 }
             else if mapping || caller >= code.len() || column || properties || bound || reflector != 0 || h.frames[index].resume is .Autoload(_) || h.frames[index].resume is .BuiltinArgument(_) || h.frames[index].resume is .Json { dst: _, inputs: _, state: _ } || h.frames[index].resume is .Serialize { dst: _, input: _, state: _ } || h.frames[index].resume is .Restore { dst: _, inputs: _, cursor: _ } { 0 } else { at }
         let scope = h.frames[index].scope.clone()
         let name = if header[0] == "method" || header[0] == "static_method" || header[0] == "hook" {
@@ -269,6 +269,11 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
             values = callback_inputs(h, words, h.frames[index].vars, 4)
             let owner = h.tables[id].lineage[0].clone()
             trace_row(mut h, dst, at, "__construct", owner, wrapper, options)
+        } else if h.frames[index].resume is .IteratorCast(_) {
+            let words = code[caller].words
+            let wrapper = h.frames[index].vars[variable(words[3])]
+            values = callback_inputs(h, words, h.frames[index].vars, 4)
+            trace_row(mut h, dst, at, if words.len() == 7 { "__construct" } else { "setIteratorClass" }, "ArrayObject", wrapper, options)
         } else if collecting {
             trace_row(mut h, dst, code[caller].line, "gc_collect_cycles", "", 0, options)
         } else if flushing {
