@@ -153,13 +153,15 @@ def parse_fixture(data, path=None):
                 return None
             entries = {}
             for line in lines:
-                name, sep, value = line.partition(b'=')
-                if not sep or not re.fullmatch(rb'FOO|BAR|(?:TEST|ENSURE)_[A-Z0-9_]{1,64}', name):
+                name, sep, value = line.strip(b' \t').partition(b'=')
+                if not sep or not re.fullmatch(rb'FOO|BAR|(?:TEST|ENSURE)_[A-Z0-9_]{1,64}|basicq?val|falsyval|emptyval', name):
                     return None
                 if name.decode() in entries or not re.fullmatch(rb'[ -~]{0,256}', value):
                     return None
                 entries[name.decode()] = value.decode()
-            options[b'ENV'] = entries
+            # run-tests.php passes these through proc_open(), which omits
+            # empty values on Linux. The string "0" still reaches the child.
+            options[b'ENV'] = {k: v for k, v in entries.items() if v}
         if kind == b'ARGS':
             # Only plain words with unambiguous boundaries. Never invoke a shell.
             words = data[header.end():sections[index+1].start()].strip()
@@ -217,6 +219,9 @@ def parse_fixture(data, path=None):
                 elif name == b'opcache.optimization_level' and value == b'0':
                     # Pass the explicit disable to PHP. Kin has no OPcache.
                     options[name] = 0
+                elif re.fullmatch(rb'INI(?::[A-Z]{1,24}){1,4}', name) and re.fullmatch(rb'[a-z_]{1,64}', value) and b'_' in value:
+                    # Unregistered colon-separated keys, literal data only.
+                    options[name] = value.decode('ascii')
                 elif name == b'opcache.jit_hot_func' and re.fullmatch(rb'0|[1-9][0-9]{0,2}', value) and int(value) <= 255:
                     options[name] = int(value)
                 elif array := re.fullmatch(rb'([a-z][a-z0-9]{0,31})\[([a-z0-9]{1,32})\]', name):

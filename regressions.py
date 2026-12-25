@@ -58,15 +58,17 @@ int(0)
     env = title + b'''--ENV--
 TEST_VALUE=a=b
 BAR=
+FOO=0
 --FILE--
 <?php
 putenv('TEST_VALUE=changed');
-var_dump($_ENV['TEST_VALUE'], $_SERVER['TEST_VALUE'], getenv('TEST_VALUE'), getenv('BAR'));
+var_dump($_ENV['TEST_VALUE'], $_SERVER['TEST_VALUE'], getenv('TEST_VALUE'), getenv('BAR'), getenv('FOO'));
 --EXPECT--
 string(3) "a=b"
 string(3) "a=b"
 string(7) "changed"
-string(0) ""
+bool(false)
+string(1) "0"
 '''
     if check_fixture(Path('env.phpt'), parse_fixture(env)) != 'pass':
         raise SystemExit('Environment snapshots changed after putenv')
