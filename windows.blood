@@ -24,7 +24,10 @@ priv fn class_probe(op: str) -> bool {
     op == "class_exists" || op == "trait_exists" || op == "enum_exists" || op == "interface_exists" || class_listing(op)
 }
 
+priv fn image_label(op: str) -> bool { op == "image_type_to_extension" || op == "image_type_to_mime_type" }
+
 priv fn window_builtin(op: str) -> bool {
+    if image_label(op) { return true }
     if ip_builtin(op) { return true }
     if op == "bindec" || op == "octdec" || op == "hexdec" || op == "base_convert" { return true }
     if op == "number_format" || op == "round" { return true }
@@ -51,6 +54,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if image_label(op) { return 1 }
     if op == "fnmatch" { return 2 }
     if ip_builtin(op) { return 1 }
     if op == "array_rand" { return 1 }
@@ -247,6 +251,8 @@ priv fn window_labels(op: str) -> Vec<str> {
         "base64_decode" => ["string", "strict"],
         "md5" | "sha1" => ["string", "binary"],
         "md5_file" | "sha1_file" => ["filename", "binary"],
+        "image_type_to_extension" => ["image_type", "include_dot"],
+        "image_type_to_mime_type" => ["image_type"],
         "htmlspecialchars_decode" => ["string", "flags"],
         "html_entity_decode" => ["string", "flags", "encoding"],
         "get_html_translation_table" => ["table", "flags", "encoding"],
@@ -671,6 +677,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         return implode_bytes(mut h, op, mut args, direct, mut join, mut out)
     }
     let dividend: i64 = 0
+    let image_type: i64 = 0
     let wrapper_class = ""
     if op == "stream_context_set_option" && argc == 2 {
         diagnose(mut out, "Deprecated: Calling stream_context_set_option() with 2 arguments is deprecated, use stream_context_set_options() instead")
@@ -853,7 +860,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "option_name" => "?string",
             "table" => "int", "encoding" => if op == "get_html_translation_table" { "string" } else { "?string" },
             "resource" | "stream" => "resource", "type" => "?string", "ending" => "string",
-            "response_code" => "int", "header" | "constant_name" => "string",
+            "response_code" | "image_type" => "int", "header" | "constant_name" => "string",
             "extension" => if op == "phpversion" { "?string" } else { "string" }, "assignment" => "string",
             "name" => if op == "header_remove" || op == "getenv" { "?string" } else { "string" },
             "version1" | "version2" => "string", "operator" => "?string",
@@ -902,7 +909,29 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             if dividend == std.i64.MIN && n == -1 { out.fatal = "ArithmeticError: Division of PHP_INT_MIN by -1 is not an integer"; return .Null }
             return .Int(dividend/n)
         }
+        if label == "image_type" && value is .Int(kind) { image_type = kind; continue }
         args[i] = move value
+    }
+    if image_label(op) {
+        // Only the MIME lookup narrows PHP's integer to a C int.
+        let mime = op == "image_type_to_mime_type"
+        let index = if mime { signed_int32(image_type) } else { image_type }
+        let suffix = match index {
+            1 => "gif", 2 => "jpeg", 3 => "png", 4 | 13 => "swf", 5 => "psd",
+            6 | 15 => "bmp", 7 | 8 => "tiff", 9 => "jpc", 10 => "jp2", 11 => "jpx",
+            12 => "jb2", 14 => "iff", 16 => "xbm", 17 => "ico", 18 => "webp",
+            19 => "avif", 20 => "heif", _ => "",
+        }
+        if mime {
+            let name = match suffix {
+                "" | "jpc" | "jpx" | "jb2" => "application/octet-stream",
+                "swf" => "application/x-shockwave-flash", "ico" => "image/vnd.microsoft.icon",
+                "bmp" => if index == 15 { "image/vnd.wap.wbmp" } else { "image/bmp" }, _ => "image/$suffix",
+            }
+            return .Binary(std.bytes.of_str(name))
+        }
+        if suffix == "" { return .Bool(false) }
+        return .Binary(std.bytes.of_str(if argc == 1 || args[1] == Value.Bool(true) { ".$suffix" } else { suffix }))
     }
     if ip_builtin(op) { return ip_value(op, args[0], mut out) }
     if op == "number_format" { return number_format(args, mut out) }

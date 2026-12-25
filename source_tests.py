@@ -2336,6 +2336,13 @@ for ($i = 0; $i < 2; ++$i) {
                  'SplObjectStorage/SplObjectStorage_seek']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
+    for case in ['extension', 'mime_type_basic', 'mime_type_variation2', 'mime_type_variation3']:
+        compare_source('image '+case, *fixture_parts(standard / 'image' / ('image_type_to_'+case+'.phpt')))
+    compare_source('only image MIME types narrow to a C integer', b'''<?php
+        foreach ([4294967298,-4294967294] as $n) {
+            var_dump(image_type_to_extension(...[$n]),image_type_to_mime_type(image_type:$n));
+        }
+        try { image_type_to_extension('2',[]); } catch (TypeError $e) { echo $e; }''')
     for case in ['inet', 'bug55472', 'ip_x86_64', 'ip2long_variation2_x64', 'inet_ipv6']:
         compare_source('network '+case, *fixture_parts(standard / 'network' / (case+'.phpt')))
     compare_source('IP conversions distinguish packed bytes, mapped IPv4 and nulls in text', br'''<?php
