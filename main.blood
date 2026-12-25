@@ -458,8 +458,16 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
             if p is .Item { table, index } && h.tables[table].handle != 0 && !h.tables[table].fields[index].owner.is_empty() {
                 let empty = create(mut h, .Undefined)
                 h.cells[empty].was_unset = true
+                let before = h.pending.len()
                 bind(mut h, p, empty)
                 release(mut h, empty)
+                // PHP clears the value before running destructors but marks
+                // an existing property hash as having holes only afterwards.
+                if h.pending.len() > before && h.tables[table].materialized && visible_field_count(h, table)+1 == live_count(h.tables[table]).to_u64() {
+                    let marker = create(mut h, .Int(table.to_i64()))
+                    h.cells[marker].pending_unset = true
+                    h.pending.push(marker)
+                }
             } else { bind(mut h, p, 0) }
         }
         return
