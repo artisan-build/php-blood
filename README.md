@@ -677,7 +677,7 @@ The [relative date parser](relative_dates.blood) supports signed units, `ago`, n
 
 [`ReflectionClassConstant`](reflection_constants.blood) exposes the declaring class, modifiers, enum case status, deprecation, type and value. `getConstants(0)` selects nothing but can still throw if an initializer fails. `getReflectionConstant('Good')->getValue()` can succeed on the same class because it resolves only the named constant. Doc comments and class constant reflector string formatting remain unsupported.
 
-`ReflectionEnum` lists cases in declaration order and excludes constants that alias them. A case reflector can return its singleton or backing value without validating the entire enum. Two cases can both return `1` through reflection before a direct case read rejects the duplicate. Enum reflector string formatting remains unsupported.
+`ReflectionEnum` lists cases in declaration order and excludes constants that alias them. A case reflector can return its singleton or backing value without validating the entire enum. Two cases can both return `1` through reflection before a direct case read rejects the duplicate. Printing the reflector lists cases separately from constants and includes the readonly `name` property. Only backed enums also expose `value`.
 
 PHP refuses to extend any enum, yet `ReflectionEnum::isFinal()` returns false for its built-in enums and true for user enums. Kin checks case identity through reflection and serialization for `RoundingMode`, `Random\IntervalBoundary`, `PropertyHookType`, `Uri\UriComparisonMode` and `Uri\WhatWg\UrlValidationErrorType`.
 

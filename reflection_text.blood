@@ -273,9 +273,10 @@ priv fn enum_method_text(owner: str, name: str, indent: str) -> str {
 priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64, mut out: Output) -> str {
     let at = class_at(code, owner)
     let internal = at == code.len()
-    if internal && !random_class(owner) && !engine_interface(owner) { out.unsupported = true; return "" }
-    let kind = if !internal { code[at].words[3].clone() } else if engine_interface(owner) { "interface" } else { "final" }
-    let backing = if kind == "enum" { code[at+1].words[2].clone() } else { "" }
+    let builtin_enum = internal && !native_enum(owner).is_empty()
+    if internal && !builtin_enum && !random_class(owner) && !engine_interface(owner) { out.unsupported = true; return "" }
+    let kind = if random_class(owner) { "final" } else { class_kind(code, owner) }
+    let backing = if kind == "enum" { enum_backing(code, owner) } else { "" }
     let properties = property_members(h, code, owner)
     let cache: Vec<InterfaceList> = []
     let interfaces = interface_order(h, code, owner, mut cache)
@@ -289,7 +290,7 @@ priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64,
     let text = doc_prefix(declaration_doc(code, at, "1", ""), "")
     let origin = if internal { "<internal:${class_extension(owner)}>" } else { "<user>" }
     text.push(match kind {
-        "enum" => if object == 0 { "Enum [ <user> enum " } else { "Object of class [ <user> enum " },
+        "enum" => if object == 0 { "Enum [ $origin enum " } else { "Object of class [ $origin enum " },
         "interface" => "Interface [ $origin ${marker}interface ", "trait" => "Trait [ <user> ${marker}trait ",
         _ => {
             let prefix = if object == 0 { "Class [ $origin $marker" } else { "Object of class [ $origin $marker" }
@@ -312,7 +313,10 @@ priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64,
     let count_constants = constants.len()
     if kind == "enum" {
         let active: Vec<str> = []
-        let cases = enum_cases(mut h, code, at, "", true, mut active, mut out)
+        let cases: Vec<u64> = []
+        if builtin_enum {
+            for member in constants { cases.push(enum_singleton(mut h, owner, member.name)) }
+        } else { cases = enum_cases(mut h, code, at, "", true, mut active, mut out) }
         if !out.fatal.is_empty() || out.unsupported { return "" }
         if !cases.is_empty() {
             count_constants -= cases.len()
@@ -332,7 +336,7 @@ priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64,
     }
     text.push("\n  - Constants [$count_constants] {\n")
     for member in constants {
-        if member.at < code.len() && code[member.at].words[6] == "case" { continue }
+        if builtin_enum || (member.at < code.len() && code[member.at].words[6] == "case") { continue }
         text.push(constant_text(mut h, code, member, "    ", mut out))
         if !out.fatal.is_empty() || out.unsupported { return "" }
     }
@@ -362,7 +366,7 @@ priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64,
         }
         body = ""
         let seen: Vec<str> = []
-        if internal && !shared {
+        if internal && !builtin_enum && !shared {
             for name in internal_methods(owner) {
                 if !seen.is_empty() { body.push("\n") }
                 seen.push(name.clone())

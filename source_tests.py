@@ -2009,6 +2009,14 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
         compare_source('ReflectionFunction '+case, *fixture_parts(reflection / ('ReflectionFunction_'+case+'.phpt')))
     compare_source('reflection traits003', *fixture_parts(reflection / 'traits003.phpt'))
     compare_source('reflection enum case', *fixture_parts(reflection / 'ReflectionClassConstant_isEnumCase.phpt'))
+    compare_source('Built-in enum reflection distinguishes cases from constants and backing fields', br'''<?php
+        foreach ([PropertyHookType::Get, Random\IntervalBoundary::ClosedOpen] as $case) {
+            $r = new ReflectionEnum($case);
+            echo $r;
+            var_dump(get_class_vars($r->name), property_exists($r->name, 'value'),
+                is_subclass_of($r->name, BackedEnum::class));
+            foreach ($r->getProperties() as $p) var_dump($p->getValue($case));
+        }''')
     compare_source('enum descriptions list duplicate values before lookup validation', b'''<?php
         enum Choice: int { case First = 2; case Second = 2; }
         echo new ReflectionEnum(Choice::class);
