@@ -257,7 +257,8 @@ priv fn drop_value(mut h: Heap, v: Value) {
     if v is .Stream(id) && !h.filters.is_empty() {
         for i in 0..h.streams.len() {
             if h.streams[i].id != id || h.streams[i].closed { continue }
-            if h.streams[i].chain.is_empty() || h.streams[i].chain[0].receiver == 0 || resource_live(h, id) { return }
+            let attached = for filter in h.streams[i].chain { if filter.receiver != 0 { break true } } else { false }
+            if !attached || resource_live(h, id) { return }
             let root = create(mut h, .Stream(id))
             h.pending.push(root)
             return
