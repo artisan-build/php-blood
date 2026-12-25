@@ -7,7 +7,7 @@ priv fn extension_names() -> Vec<str> {
 }
 
 priv fn inventory_builtin(op: str) -> bool {
-    op == "get_defined_constants" || op == "get_defined_functions" || op == "get_loaded_extensions" || op == "get_extension_funcs" || op == "extension_loaded"
+    op == "spl_classes" || op == "get_defined_constants" || op == "get_defined_functions" || op == "get_loaded_extensions" || op == "get_extension_funcs" || op == "extension_loaded"
 }
 
 priv struct FunctionGroup { extension: str, names: str }
@@ -42,6 +42,22 @@ priv fn inventory_array(mut h: Heap, names: Vec<str>) -> Value {
 }
 
 priv fn inventory_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    if op == "spl_classes" {
+        // SPL publishes its own order, distinct from reflection and alphabetical order.
+        let result = allocate(mut h)
+        for name in ["AppendIterator", "ArrayIterator", "ArrayObject", "BadFunctionCallException", "BadMethodCallException",
+            "CachingIterator", "CallbackFilterIterator", "DirectoryIterator", "DomainException", "EmptyIterator", "FilesystemIterator",
+            "FilterIterator", "GlobIterator", "InfiniteIterator", "InvalidArgumentException", "IteratorIterator", "LengthException",
+            "LimitIterator", "LogicException", "MultipleIterator", "NoRewindIterator", "OuterIterator", "OutOfBoundsException",
+            "OutOfRangeException", "OverflowException", "ParentIterator", "RangeException", "RecursiveArrayIterator", "RecursiveCachingIterator",
+            "RecursiveCallbackFilterIterator", "RecursiveDirectoryIterator", "RecursiveFilterIterator", "RecursiveIterator", "RecursiveIteratorIterator",
+            "RecursiveRegexIterator", "RecursiveTreeIterator", "RegexIterator", "RuntimeException", "SeekableIterator", "SplDoublyLinkedList",
+            "SplFileInfo", "SplFileObject", "SplFixedArray", "SplHeap", "SplMinHeap", "SplMaxHeap", "SplObjectStorage", "SplObserver",
+            "SplPriorityQueue", "SplQueue", "SplStack", "SplSubject", "SplTempFileObject", "UnderflowException", "UnexpectedValueException"] {
+            debug_item(mut h, result, name, .Binary(std.bytes.of_str(name)))
+        }
+        return .Array(result)
+    }
     if op == "get_defined_constants" { return constant_list(mut h, "", !args.is_empty() && args[0] == Value.Bool(true)) }
     if op == "get_loaded_extensions" {
         if !args.is_empty() && args[0] == Value.Bool(true) { return inventory_array(mut h, ["Zend OPcache"]) }

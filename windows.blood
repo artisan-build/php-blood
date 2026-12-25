@@ -20,7 +20,7 @@ priv fn class_probe(op: str) -> bool {
 priv fn window_builtin(op: str) -> bool {
     if preg_call(op) || op == "preg_last_error" || op == "preg_last_error_msg" { return true }
     if op == "getenv" || op == "putenv" { return true }
-    if inventory_builtin(op) { return true }
+    if inventory_builtin(op) || op == "spl_object_hash" { return true }
     if op == "getopt" || op == "parse_str" || op == "http_build_query" || op == "parse_url" { return true }
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return true }
     if op == "random_bytes" || op == "random_int" { return true }
@@ -44,7 +44,7 @@ priv fn window_required(op: str) -> u64 {
     if preg_replace_op(op) { return 3 }
     if op == "preg_last_error" || op == "preg_last_error_msg" { return 0 }
     if op == "getenv" { return 0 }
-    if op == "putenv" { return 1 }
+    if op == "putenv" || op == "spl_object_hash" { return 1 }
     if inventory_builtin(op) { return if op == "get_extension_funcs" || op == "extension_loaded" { 1 } else { 0 } }
     if op == "getopt" || op == "str_getcsv" || path_builtin(op) { return 1 }
     if op == "header" || op == "random_bytes" { return 1 }
@@ -93,6 +93,8 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "fgetcsv" { return ["stream", "length", "separator", "enclosure", "escape"] }
     if op == "fputcsv" { return ["stream", "fields", "separator", "enclosure", "escape", "eol"] }
     if op == "get_defined_constants" { return ["categorize"] }
+    if op == "spl_object_hash" { return ["object"] }
+    if op == "spl_classes" { return [] }
     if op == "get_loaded_extensions" { return ["zend_extensions"] }
     if op == "get_defined_functions" { return ["exclude_disabled"] }
     if op == "extension_loaded" || op == "get_extension_funcs" { return ["extension"] }
@@ -682,7 +684,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "path" | "suffix" => "string", "levels" => "int",
             "datetime" => if op == "timezone_offset_get" { "DateTimeInterface" } else { "string" },
             "timezone" => if op == "timezone_open" { "string" } else if op == "date_timezone_set" { "DateTimeZone" } else { "?DateTimeZone" },
-            "object" => if op.starts_with("timezone_") { "DateTimeZone" } else if op.ends_with("_set") { "DateTime" } else { "DateTimeInterface" },
+            "object" => if op == "spl_object_hash" { "object" } else if op.starts_with("timezone_") { "DateTimeZone" } else if op.ends_with("_set") { "DateTime" } else { "DateTimeInterface" },
             "timestampBegin" | "timestampEnd" | "whence" => "int",
             "timestamp" => if op == "date_timestamp_set" { "int" } else { "?int" },
             "hour" | "week" | "dayOfWeek" | "microsecond" => "int", "baseTimestamp" => "?int",
@@ -759,6 +761,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         return .Null
     }
     if inventory_builtin(op) { return inventory_result(mut h, code, op, args, mut out) }
+    if op == "spl_object_hash" && args[0] is .Object(id) { return object_hash(h, id) }
     if unary_string(op) { return internal_call(mut h, op, args[0], mut out) }
     if op == "strtr" { return translate_bytes(mut h, args, mut join, mut out) }
     if op == "fputcsv" { return csv_write(mut h, args, mut join, mut out) }

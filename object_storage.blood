@@ -1,5 +1,12 @@
 namespace php_blood
 
+priv fn object_hash(h: Heap, id: u64) -> Value {
+    let number = h.tables[id].handle
+    let bytes = std.bytes.of_str("00000000000000000000000000000000")
+    for i in 0..16 { bytes[15-i] = "0123456789abcdef".byte((number >> (4*i)) & 15) }
+    .Binary(move bytes)
+}
+
 // Store PHP's debug pairs directly. Both the object and its associated info
 // are strong edges, including when either points back to the storage.
 priv fn storage_pair(h: Heap, src: u64, i: u64) -> u64 {
@@ -126,6 +133,13 @@ priv fn restore_spl_members(mut h: Heap, id: u64, members: u64, mut out: Output)
 priv fn object_storage_call(mut h: Heap, id: u64, w: Vec<str>, mut out: Output) -> Value {
     if w[0] == "construct" { return .Null }
     let method = std.text.ascii_lower_str(w[1])
+    if method == "gethash" {
+        if w.len() != 5 { out.fatal = "ArgumentCountError: SplObjectStorage::getHash() expects exactly 1 argument, ${w.len()-4} given"; return .Null }
+        let arg = read_value(h, w[4], mut out)
+        if arg is .Object(key) { return object_hash(h, key) }
+        out.fatal = "TypeError: SplObjectStorage::getHash(): Argument #1 ($$object) must be of type object, ${given_type(h, arg)} given"
+        return .Null
+    }
     if method == "__serialize" && w.len() == 4 { return .Array(storage_payload(mut h, id)) }
     if method == "__unserialize" && w.len() == 5 {
         let arg = read_value(h, w[4], mut out)

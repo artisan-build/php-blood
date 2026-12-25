@@ -280,7 +280,13 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
     }
     if h.tables[id].lineage[0] == "SplObjectStorage" {
         let result = object_storage_call(mut h, id, w, mut out)
-        if out.fatal.is_empty() && !out.unsupported { write_slot(mut h, w[2], move result, mut out) }
+        if !out.fatal.is_empty() {
+            let method = match std.text.ascii_lower_str(w[1]) {
+                "gethash" => "getHash", "offsetget" => "offsetGet", "offsetset" => "offsetSet",
+                "offsetexists" => "offsetExists", "offsetunset" => "offsetUnset", _ => std.text.ascii_lower_str(w[1]),
+            }
+            builtin_error(mut h, code, pc, "SplObjectStorage->$method", 4, mut out)
+        } else if !out.unsupported { write_slot(mut h, w[2], move result, mut out) }
         return true
     }
     let weak = h.tables[id].lineage[0] == "WeakMap"
