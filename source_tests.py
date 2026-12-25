@@ -1434,6 +1434,16 @@ if __name__ == '__main__':
         $r = new Random\Randomizer($e);
         var_dump($r->shuffleBytes("a\0bc"), $e->calls, $r->getBytesFromString("abc", 7), $e->calls);
         try { $r->getBytesFromString(42, "7"); } catch (Exception $x) { echo $x; }''')
+    compare_source('Randomizer snapshots unpacked arguments before calling a string conversion', br'''<?php
+        class S {
+            public function __toString(): string {
+                unset($GLOBALS['r'], $GLOBALS['args']);
+                try { return 'abcd'; } finally { echo 'converted:'; }
+            }
+        }
+        $r = new Random\Randomizer(new Random\Engine\Mt19937(42));
+        $args = ['length' => 7, 'string' => new S];
+        var_dump($r->getBytesFromString(...$args), isset($r), isset($args));''')
     compare_source('Randomizer consumes a wide draw even for a single possible float', br'''<?php
         $e = new Random\Engine\Mt19937(421);
         $r = new Random\Randomizer($e);

@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv enum DrawKind {
-    Raw, Integer { base: u64, span: u64 }, Interval(FloatGrid),
+    Raw, Cast(u64), Integer { base: u64, span: u64 }, Interval(FloatGrid),
     Alphabet { text: Vec<u8>, mask: u64, length: u64 }, Shuffle(Vec<u8>), ArrayShuffle, Keys(u64)
 }
 
@@ -14,6 +14,16 @@ priv fn start_draw(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method
     let root = create(mut h, .Object(id))
     let draw = UserDraw { root, method: method.clone(), inputs: inputs.clone(), needed, bytes: [], kind: kind.clone(), failures: 0,
         output: [], left: 0, source: 0, order: [], marked: [], remaining: 0, repeats: 0 }
+    if kind is .Cast(target) {
+        let .Object(obj) = inputs[0] else { assert false; return pc }
+        let owner = h.tables[obj].lineage[0].clone()
+        let list = trace_inputs(mut h, inputs)
+        let source = create(mut h, .Array(list))
+        draw.source = source
+        let next = hook_frame(mut h, code, pc, target, .Object(obj), owner, .RandomDraw(move draw), [], mut out)
+        if out.unsupported { release(mut h, source); release(mut h, root) }
+        return next
+    }
     if kind is .Shuffle(text) {
         draw.output = text.clone()
         draw.left = text.len()-1
