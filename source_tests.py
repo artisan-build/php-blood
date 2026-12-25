@@ -3026,7 +3026,7 @@ for ($i = 0; $i < 2; ++$i) {
         url/parse_url_relative_scheme url/parse_url_basic_011
         url/bug47174 url/bug52327 url/bug53248 url/bug54180 url/bug55399
         url/bug63162 url/bug68917 url/bug69976 url/bug73192 url/bug74780
-        filters/001
+        filters/001 filters/gh20370_no_stream_property filters/gh20370_private_stream_property
         strings/parse_str_basic1
         file/basename_basic file/basename_variation1 file/basename_variation2
         file/dirname_basic file/pathinfo_basic1 file/pathinfo_basic2
@@ -3646,6 +3646,23 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(fgetcsv($s, escape:''), stream_get_contents($s, 1, 0), feof($s));
         var_dump(stream_copy_to_stream($s, $t, 2, 1), stream_copy_to_stream($s, $t));
         rewind($s); var_dump(stream_get_line($s, 2, ','), ftell($s), ftell($t));''')
+    compare_source('stream injection skips uninitialized mixed filter properties', br'''<?php
+        class Filter {
+            public $params;
+            public mixed $stream;
+            public string $filtername;
+            function onCreate() { if ($this->params) $this->stream = null; }
+            function filter($in, $out, &$used, $closing): int {
+                var_dump($this->filtername, $this->stream ?? 'absent');
+                return PSFS_PASS_ON;
+            }
+        }
+        stream_filter_register('probe', Filter::class);
+        foreach ([false, true] as $initialize) {
+            $s = fopen('php://memory', 'w+');
+            stream_filter_append($s, 'probe', STREAM_FILTER_WRITE, $initialize);
+            fflush($s); fclose($s);
+        }''')
     compare_source('write filters report input separately from stored bytes', br'''<?php
         class Writer extends php_user_filter {
             function filter($in, $out, &$used, $closing): int {
