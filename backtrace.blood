@@ -113,7 +113,12 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
             if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
         }
         let closing = h.frames[index].resume is .Generator(g) && h.generators[generator_index(h, g)].closing
-        let wrapped = h.frames[index].resume is .WrappedStep(_)
+        let wrapper_method = if h.frames[index].resume is .WrappedStep(method) { method.clone() }
+            else if !closing && caller < code.len() && h.frames[index].resume is .Generator(root) &&
+                generator_wrapper(h, code[caller].words, h.frames[index].vars, generator_index(h, root)) is .Some(_) {
+                h.generators[generator_index(h, root)].driver.clone()
+            } else { "" }
+        let wrapped = !wrapper_method.is_empty()
         let consuming = !closing && iterator_consumer(code, caller) && (h.frames[index].resume is .Generator(_) || h.frames[index].resume is .Iteration(_) || wrapped)
         let explicit = !closing && h.frames[index].resume is .Generator(_) && caller < code.len() && (code[caller].words[0] == "invoke" || code[caller].words[0] == "callable")
         let fallback = caller < code.len() && code[caller].words[0] == "callable" && code[caller].words[1] == "fallback_callback"
@@ -178,10 +183,10 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         }
         if fiber_only && h.frames[index].resume is .Fiber(_) { return dst }
         if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
-        if h.frames[index].resume is .WrappedStep(method) {
+        if wrapped {
             let w = code[caller].words
             let wrapper = h.frames[index].vars[variable(w[if w[0] == "invoke" { 3 } else { 1 }])]
-            let outer = trace_row(mut h, dst, if consuming { 0 } else { at }, method, "IteratorIterator", wrapper, options)
+            let outer = trace_row(mut h, dst, if consuming { 0 } else { at }, wrapper_method, "IteratorIterator", wrapper, options)
             if (options & 2) == 0 {
                 let args = allocate(mut h)
                 debug_item(mut h, outer, "args", .Array(args))
