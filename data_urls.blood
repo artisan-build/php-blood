@@ -128,6 +128,7 @@ priv fn map_byte(map: ByteMap, byte: u8) -> u8 {
 
 priv struct DataStream {
     sink: StreamSink,
+    filter_prefix: str,
     chain: Vec<ByteFilter>, buffered_map: ByteMap,
     uri: Vec<u8>, mode: str, buffered_end: u64,
     chunk_size: u64, buffered: bool, read_capacity: u64,
@@ -139,7 +140,7 @@ priv struct DataStream {
 
 priv fn empty_stream(id: i64, sink: StreamSink) -> DataStream {
     DataStream { id, sink, uri: [], mode: "wb", buffered_end: 0, chunk_size: 8192, buffered: true, read_capacity: 0, wrapped: false, data_url: false, writable: true, append: false,
-        chain: [], buffered_map: plain_bytes(), bytes: [], position: 0, cursor: 0, eof: false, closed: false }
+        filter_prefix: "", chain: [], buffered_map: plain_bytes(), bytes: [], position: 0, cursor: 0, eof: false, closed: false }
 }
 
 priv fn stream_index(mut h: Heap, id: i64) -> u64 {
@@ -203,7 +204,7 @@ priv fn resource_list(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
         let slot = stream.id.to_u64()
         if stream.wrapped && live[slot] && !stream.closed { live[slot+1] = true }
         if live[slot] && !stream.closed {
-            for filter in stream.chain { if !filter.removed { live[filter.id.to_u64()] = true } }
+            for filter in stream.chain { if filter.id != 0 && !filter.removed { live[filter.id.to_u64()] = true } }
         }
     }
     for ctx in h.contexts {
@@ -313,6 +314,33 @@ priv fn stream_setting(op: str) -> bool {
 }
 
 priv fn filter_attach(op: str) -> bool { op == "stream_filter_append" || op == "stream_filter_prepend" }
+
+priv fn byte_filter(h: Heap, name: Vec<u8>, op: str, mut out: Output) -> str {
+    // Registration is binary-safe, but PHP looks up a C string here.
+    let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
+    let kind = std.text.from_utf8_slice(name[..end]) ?? ""
+    if kind == "string.rot13" || kind == "string.toupper" || kind == "string.tolower" { return kind }
+    // Never report a missing filter for a known factory we cannot run.
+    if kind == "consumed" || kind == "dechunk" || kind.starts_with("convert.") { out.unsupported = true; return "" }
+    for pattern in h.filters {
+        let n = pattern.len()
+        if n == end && pattern == name[..end] { out.unsupported = true; return "" }
+        if n >= 2 && n-1 <= end && pattern[n-1] == '*' && pattern[n-2] == '.' && pattern[..n-1] == name[..n-1] { out.unsupported = true; return "" }
+    }
+    let message = std.bytes.Bytes.new()
+    message.push_str("$op(): Unable to locate filter \"")
+    message.push_bytes(name[..end])
+    message.push_byte('"')
+    report(mut out, Notice { level: 2, text: message.into_vec(), line: out.line })
+    if !filter_attach(op) {
+        let failure = std.bytes.Bytes.new()
+        failure.push_str("$op(): Unable to create filter (")
+        failure.push_bytes(name[..end])
+        failure.push_byte(')')
+        report(mut out, Notice { level: 2, text: failure.into_vec(), line: out.line })
+    }
+    ""
+}
 
 priv fn stream_builtin(op: str) -> bool {
     if filter_attach(op) || op == "stream_filter_remove" { return true }
@@ -464,11 +492,19 @@ priv fn stream_metadata(mut h: Heap, id: i64, mut out: Output) -> Value {
         debug_item(mut h, result, "blocked", .Bool(true))
         debug_item(mut h, result, "eof", .Bool(eof))
     }
+    let seekable = wrapper == "plainfile" || (kind != "STDIO" && kind != "Output")
+    if index < h.streams.len() && !h.streams[index].filter_prefix.is_empty() {
+        wrapper = "PHP"
+        let url = std.bytes.Bytes.new()
+        url.push_str(h.streams[index].filter_prefix)
+        url.push_bytes(uri)
+        uri = url.into_vec()
+    }
     metadata_field(mut h, result, "wrapper_type", .Binary(std.bytes.of_str(wrapper)))
     metadata_field(mut h, result, "stream_type", .Binary(std.bytes.of_str(kind)))
     metadata_field(mut h, result, "mode", .Binary(std.bytes.of_str(mode)))
     metadata_field(mut h, result, "unread_bytes", .Int(unread.to_i64()))
-    metadata_field(mut h, result, "seekable", .Bool(wrapper == "plainfile" || (kind != "STDIO" && kind != "Output")))
+    metadata_field(mut h, result, "seekable", .Bool(seekable))
     metadata_field(mut h, result, "uri", .Binary(move uri))
     .Array(result)
 }
@@ -524,7 +560,7 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
         if id <= 3 { return .Bool(true) }
         for stream in h.streams {
             if stream.id == id {
-                if op == "stream_is_local" { return .Bool(!stream.data_url) }
+                if op == "stream_is_local" { return .Bool(!stream.data_url || !stream.filter_prefix.is_empty()) }
                 return .Bool(!(stream.sink is .Memory) && !(stream.sink is .Output))
             }
             if stream.wrapped && stream.id+1 == id { return .Bool(false) }
@@ -541,24 +577,8 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
         let sink = h.streams[index].sink
         if !(sink is .Memory) && !(sink is .Input) && !(sink is .Temporary) { out.unsupported = true; return .Null }
         let .Binary(name) = args[1] else { assert false; return .Null }
-        // Registration is binary-safe, but PHP looks up a C string here.
-        let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
-        let kind = std.text.from_utf8_slice(name[..end]) ?? ""
-        if kind != "string.rot13" && kind != "string.toupper" && kind != "string.tolower" {
-            // Never report a missing filter for a known factory we cannot run.
-            if kind == "consumed" || kind == "dechunk" || kind.starts_with("convert.") { out.unsupported = true; return .Null }
-            for pattern in h.filters {
-                let n = pattern.len()
-                if n == end && pattern == name[..end] { out.unsupported = true; return .Null }
-                if n >= 2 && n-1 <= end && pattern[n-1] == '*' && pattern[n-2] == '.' && pattern[..n-1] == name[..n-1] { out.unsupported = true; return .Null }
-            }
-            let message = std.bytes.Bytes.new()
-            message.push_str("$op(): Unable to locate filter \"")
-            message.push_bytes(name[..end])
-            message.push_byte('"')
-            report(mut out, Notice { level: 2, text: message.into_vec(), line: out.line })
-            return .Bool(false)
-        }
+        let kind = byte_filter(h, name, op, mut out)
+        if kind.is_empty() { return .Bool(false) }
         let mode = if args.len() > 2 && args[2] is .Int(n) { n & 3 } else { 0 }
         if mode == 0 { mode = if h.streams[index].writable { 3 } else { 1 } }
         let prepend = op == "stream_filter_prepend"
@@ -679,7 +699,9 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
     let available = if start < size { size-start } else { 0 }
     let map = stream_map(h.streams[index], 1)
     if op == "fpassthru" {
-        let mapped = !map.active && (h.streams[index].sink is .Input || h.streams[index].sink is .Temporary) && start%4096 == 0 && available > 0
+        // PHP disables mmap for either filter chain, even on a read.
+        let filtered = for filter in h.streams[index].chain { if filter.mode != 0 { break true } } else { false }
+        let mapped = !filtered && (h.streams[index].sink is .Input || h.streams[index].sink is .Temporary) && start%4096 == 0 && available > 0
         if !out.buffers.is_empty() && !out.handling_output && available > 0 {
             let read = StreamRead { index, cursor: start, size, mapped }
             if mapped {
@@ -774,6 +796,25 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
         out.fatal = "ValueError: file(): Argument #2 ($$flags) must be a valid flag value"
         return .Null
     }
+    if input.len() >= 13 && std.text.eq_ignore_ascii_case(std.text.from_utf8_slice(input[..13]) ?? "", "php://filter/") {
+        let wrapper = wrapper_index(h, "php")
+        if wrapper == h.wrappers.len() || !h.wrappers[wrapper].owner.is_empty() || (op != "fopen" && op != "file_get_contents" && op != "file" && op != "readfile") { out.unsupported = true; return .Null }
+        let url = binary_text(args[0])
+        if url.is_empty() { out.unsupported = true; return .Null }
+        let split = url.find("/resource=") ?? url.len()
+        if split == url.len() { out.fatal = "Error: No URL resource specified"; return .Null }
+        let resource = url[split+10..].clone()
+        // Restrict the inner open to terminal streams. No nested wrappers.
+        if resource != "php://memory" && resource != "php://temp" && !resource.starts_with("data:") && !resource.starts_with("/") { out.unsupported = true; return .Null }
+        let inner = args.clone()
+        inner[0] = .Binary(std.bytes.of_str(resource))
+        return terminal_stream(mut h, op, inner, url[..split+10].clone(), mut out)
+    }
+    terminal_stream(mut h, op, args, "", mut out)
+}
+
+priv fn terminal_stream(mut h: Heap, op: str, args: Vec<Value>, filters: str, mut out: Output) -> Value {
+    let .Binary(input) = args[0] else { assert false; return .Null }
     let comma = for i in 0..input.len() { if input[i] == ',' { break i } } else { input.len() }
     let prefix = std.text.from_utf8_slice(input[0..comma]) ?? ""
     let resolve = op == "stream_resolve_include_path"
@@ -870,15 +911,15 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
         out.fatal = "ValueError: file_get_contents(): Argument #5 ($$length) must be greater than or equal to 0"
         return .Null
     }
-    if memory { return stream_result(mut h, op, args, [], limit, if prefix == "php://temp" { 2 } else { 1 }, mut out) }
+    if memory { return stream_result(mut h, op, args, [], limit, if prefix == "php://temp" { 2 } else { 1 }, filters, mut out) }
     if source {
         let bytes = h.source_files[index].bytes.clone()
         if resolved && op == "fopen" {
             let opened = args.clone()
             opened[0] = .Binary(std.bytes.of_str(key))
-            return stream_result(mut h, op, opened, bytes, limit, 1, mut out)
+            return stream_result(mut h, op, opened, move bytes, limit, 1, filters, mut out)
         }
-        return stream_result(mut h, op, args, bytes, limit, 1, mut out)
+        return stream_result(mut h, op, args, move bytes, limit, 1, filters, mut out)
     }
     let start: u64 = if prefix.starts_with("data://") { 7 } else { 5 }
     let error = ""
@@ -903,11 +944,12 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
         let url = binary_text(args[0])
         if url.is_empty() { out.unsupported = true; return .Null }
         if error.is_empty() { error = "unable to decode" }
-        diagnose(mut out, "Warning: $op($url): Failed to open stream: rfc2397: $error")
+        if filters.is_empty() { diagnose(mut out, "Warning: $op($url): Failed to open stream: rfc2397: $error") }
+        else { diagnose(mut out, "Warning: $op($filters$url): Failed to open stream: operation failed") }
         return .Bool(false)
     }
     // PHP opens an inner memory stream and its wrapper even for a one-shot read.
-    stream_result(mut h, op, args, bytes, limit, 2, mut out)
+    stream_result(mut h, op, args, move bytes, limit, 2, filters, mut out)
 }
 
 priv fn file_lines(mut h: Heap, bytes: Vec<u8>, flags: i64) -> Value {
@@ -931,11 +973,42 @@ priv fn file_lines(mut h: Heap, bytes: Vec<u8>, flags: i64) -> Value {
     .Array(result)
 }
 
-priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, bytes: Vec<u8>, limit: i64, resources: i64, mut out: Output) -> Value {
+priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, move bytes: Vec<u8>, limit: i64, resources: i64, filters: str, mut out: Output) -> Value {
     let id = h.next_resource
     h.next_resource += resources
+    let chain: Vec<ByteFilter> = []
+    let map = plain_bytes()
+    if !filters.is_empty() {
+        let access = if op == "fopen" { binary_text(args[1]) } else { "r" }
+        let mask: i64 = if access.contains("+") { 3 } else if access.contains("r") { 1 } else if access.contains("w") || access.contains("a") { 2 } else { 0 }
+        // Without a second slash PHP starts tokenizing *after* the separator
+        // it just nulled, treating the resource itself as a list of filters.
+        let list = if filters.len() == 22 { "resource=${binary_text(args[0])}" } else { filters[13..filters.len()-10].clone() }
+        if list.len() > 4096 { out.unsupported = true; return .Null }
+        for group in list.split("/") {
+            let lower = std.text.ascii_lower_str(group)
+            let mode = if lower.starts_with("read=") { 1 } else if lower.starts_with("write=") { 2 } else { mask }
+            let skip: u64 = if lower.starts_with("read=") { 5 } else if lower.starts_with("write=") { 6 } else { 0 }
+            for token in group[skip..].clone().split("|") {
+                if token.is_empty() || mode == 0 { continue }
+                let .Binary(name) = decode_url(std.bytes.of_str(token), false) else { out.unsupported = true; return .Null }
+                let kind = byte_filter(h, name, op, mut out)
+                if out.unsupported { return .Null }
+                if kind.is_empty() {
+                    if mode == 3 { let _ = byte_filter(h, name, op, mut out) }
+                    continue
+                }
+                if (mode & 1) != 0 { compose_filter(mut map, kind, false) }
+                // URL filters have no independently visible resource handles.
+                chain.push(ByteFilter { id: 0, mode, kind: move kind, prepend: false, removed: false })
+            }
+        }
+        if op != "fopen" && map.active {
+            for i in 0..bytes.len() { bytes[i] = map_byte(map, bytes[i]) }
+        }
+    }
     if op == "readfile" {
-        if resources == 2 && !out.buffers.is_empty() && !out.handling_output && bytes.len() > 8192 {
+        if (resources == 2 || !chain.is_empty()) && !out.buffers.is_empty() && !out.handling_output && bytes.len() > 8192 {
             let end = bytes.len()
             while end > 8192 {
                 let start = (end-1)/8192*8192
@@ -949,7 +1022,7 @@ priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, bytes: Vec<u8>, li
     if op == "file" { return file_lines(mut h, bytes, if args.len() > 1 && args[1] is .Int(n) { n } else { 0 }) }
     if op == "fopen" {
         let .Binary(uri) = args[0] else { assert false; return .Null }
-        h.stream_bytes += bytes.len()+uri.len()
+        h.stream_bytes += bytes.len()+uri.len()+filters.len()
         if h.stream_bytes > 1048576 { out.unsupported = true; return .Null }
         let .Binary(mode) = args[1] else { assert false; return .Null }
         let data_url = resources == 2 && binary_text(args[0]) != "php://temp"
@@ -962,7 +1035,7 @@ priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, bytes: Vec<u8>, li
         }
         let sink = if resources == 1 && binary_text(args[0]) != "php://memory" { StreamSink.Input } else { StreamSink.Memory }
         let access = if sink is .Input || data_url { binary_text(args[1]) } else { "" }
-        h.streams.push(DataStream { id, sink, chain: [], buffered_map: plain_bytes(), uri: uri.clone(), mode: move access, buffered_end: 0, chunk_size: 8192, buffered: sink is .Input, read_capacity: 0, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
+        h.streams.push(DataStream { id, sink, filter_prefix: filters.clone(), chain: move chain, buffered_map: plain_bytes(), uri: uri.clone(), mode: move access, buffered_end: 0, chunk_size: 8192, buffered: sink is .Input, read_capacity: 0, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
         return .Stream(id)
     }
     let offset = if args.len() > 3 && args[3] is .Int(n) { n } else { 0 }
