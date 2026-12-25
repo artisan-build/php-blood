@@ -467,6 +467,7 @@ if __name__ == '__main__':
                          'strings/pack_A', 'strings/pack_Z', 'strings/pack64',
                          'strings/hex2bin_error',
                          'math/decbin_basic', 'math/decoct_basic', 'math/dechex_basic',
+                         'math/number_format_decimals', 'math/bug62112',
                          'math/is_finite_basic', 'math/is_infinite_basic', 'math/is_nan_basic',
                          *(f'math/{op}_basic' for op in MATH_FUNCTIONS),
                          'strings/substr', 'strings/strrchr_variation1', 'strings/strrchr_variation12',

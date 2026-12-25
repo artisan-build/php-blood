@@ -187,12 +187,12 @@ priv fn render_exception(mut h: Heap, id: u64, mut state: MessageRender, resumed
 
 // The protected message field is untyped. Reading it as text can run PHP code
 // even after the last user frame has unwound, and can replace the field itself.
-priv fn read_message(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, dst: str, getter: bool, mut out: Output) -> u64 needs { WallClock, Regex } {
+priv fn read_message(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, dst: str, getter: bool, mut out: Output) -> u64 needs { LibMath, WallClock, Regex } {
     let state = MessageRender { dst: dst.clone(), getter, current: id, seen: [], text: [] }
     continue_message(mut h, code, pc, id, move state, .Undefined, mut out)
 }
 
-priv fn continue_message(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, move state: MessageRender, resumed: Value, mut out: Output) -> u64 needs { WallClock, Regex } {
+priv fn continue_message(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, move state: MessageRender, resumed: Value, mut out: Output) -> u64 needs { LibMath, WallClock, Regex } {
     let raw = render_exception(mut h, id, mut state, resumed, true, mut out)
     if raw is .Object(obj) {
         let owner = h.tables[obj].lineage[0].clone()
@@ -316,7 +316,7 @@ priv fn write_exception(mut h: Heap, code: Vec<Instruction>, pc: u64, move state
     pc+1
 }
 
-priv fn exception_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: u64, mut out: Output) -> bool needs { WallClock, Regex } {
+priv fn exception_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: u64, mut out: Output) -> bool needs { LibMath, WallClock, Regex } {
     let w = code[pc].words
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
     if !inherits(h.tables[id], "Throwable") { return false }
@@ -350,7 +350,7 @@ priv fn push_region(mut h: Heap, code: Vec<Instruction>, pc: u64, suppression: u
     h.regions.push(Region { depth: h.frames.len(), start: pc, handler, cleanup, running: false, exit: .Normal, suppression })
 }
 
-priv fn transfer(mut h: Heap, code: Vec<Instruction>, exit: Exit, src: str, mut out: Output) -> u64 needs { WallClock, Regex } {
+priv fn transfer(mut h: Heap, code: Vec<Instruction>, exit: Exit, src: str, mut out: Output) -> u64 needs { LibMath, WallClock, Regex } {
     let path = src.clone()
     // Retain the jump site across finally, including the first temporary
     // owned by the loops we are leaving. The outer cursor must stay live.
@@ -422,7 +422,7 @@ priv fn pop_region(mut h: Heap) -> Region {
     h.regions.pop() catch { std.NotFound => { assert false; return Region { depth: 0, start: 0, handler: 0, cleanup: 0, running: false, exit: .Normal, suppression: 0 } } }
 }
 
-priv fn resume_exit(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 needs { WallClock, Regex } {
+priv fn resume_exit(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 needs { LibMath, WallClock, Regex } {
     let block = pop_region(mut h)
     let slot = code[block.start].words[1]
     if block.exit is .Normal { return pc+1 }
@@ -521,7 +521,7 @@ priv fn unwind_slots(mut h: Heap, first: u64) {
     }
 }
 
-priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut out: Output) -> u64 needs { WallClock, Regex } {
+priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut out: Output) -> u64 needs { LibMath, WallClock, Regex } {
     let thrown = h.cells[h.raised].value.clone()
     let .Object(id) = thrown else { assert false; return 0 }
     loop {
