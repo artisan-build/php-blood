@@ -464,6 +464,7 @@ foreach/bug40705 foreach/foreach_014 foreach/foreach_015
 bug80184 bug69758 xor_001 xor_002 xor_003
 magic_methods/bug54372 magic_methods/class_toString_concat_non_interned_with_itself
 in-de-crement/decrement_diagnostic_change_type in-de-crement/incdec_bool_exception
+in-de-crement/unset_property_converted_to_obj_in_error_handler
 in-de-crement/incdec_ref_property in-de-crement/incdec_strings_exception in-de-crement/incdec_undef
 in-de-crement/increment_diagnostic_change_type in-de-crement/object_cannot_incdec in-de-crement/object_cannot_incdec_use_result_op
 in-de-crement/oss-fuzz-60709_globals_unset_after_undef_warning

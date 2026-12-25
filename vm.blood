@@ -959,6 +959,15 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
             write_slot(mut h, code[caller-1].words[1], .Null, mut out)
         }
         if context.origin.offset is .Missing { return resume_offset(mut h, code, caller, mut out) }
+        // A normal read keeps null. An update uses the property slot after
+        // the handler returns, including a replacement installed by reference.
+        if context.origin.offset is .Property { table, index } && index < h.tables[table].entries.len() {
+            let cell = h.tables[table].entries[index].cell
+            if cell != 0 && h.cells[cell].value != Value.Undefined {
+                let value = h.cells[cell].value.clone()
+                write_slot(mut h, code[caller-1].words[2], move value, mut out)
+            }
+        }
         if out.notices.is_empty() && out.byte_write is .Some(pending) {
             let write = pending.clone()
             out.byte_write = .None
@@ -1474,21 +1483,33 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
 // PHP finishes a compiled variable update even with an exception pending.
 // A second failed conversion leaves null, but arithmetic errors chain the
 // handler's exception. No second warning reaches the handler or error_get_last.
-priv fn interrupted_update(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) needs { LibMath, WallClock, Regex } {
-    let op = w[3]
-    let rhs = if w[4].is_empty() { Value.Null } else { read_value(h, w[4], mut out) }
+priv fn interrupted_update(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, cell: u64, mut out: Output) needs { LibMath, WallClock, Regex } {
+    let index: u64 = if cell == 0 { 3 } else { 5 }
+    let op = w[index]
+    let left = if cell == 0 || h.cells[cell].value == Value.Undefined { Value.Null } else { h.cells[cell].value.clone() }
+    let rhs = if index+1 == w.len() || w[index+1].is_empty() { Value.Null } else { read_value(h, w[index+1], mut out) }
     let conversion = output(false)
     let value = match op {
-        "++" => Value.Int(1), "--" => Value.Null,
-        "**" => power(h, .Null, rhs, mut conversion),
-        "." => convert(mut h, rhs, "string", mut conversion),
-        "&" | "|" | "^" | "<<" | ">>" => bitwise(h, op, .Null, rhs, mut conversion),
-        _ => arithmetic(h, op, .Null, rhs, mut conversion),
+        "++" | "--" => step_value(h, left, op == "++", mut conversion),
+        "**" => power(h, left, rhs, mut conversion),
+        "." => {
+            if left is .Array(_) || left is .Object(_) { return }
+            let .Binary(a) = convert(mut h, left, "string", mut conversion) else { return }
+            let .Binary(b) = convert(mut h, rhs, "string", mut conversion) else { return }
+            let bytes = std.bytes.Bytes.from_vec(move a)
+            bytes.push_bytes(b)
+            Value.Binary(bytes.into_vec())
+        },
+        "&" | "|" | "^" | "<<" | ">>" => bitwise(h, op, left, rhs, mut conversion),
+        _ => arithmetic(h, op, left, rhs, mut conversion),
     }
     if conversion.unsupported { out.unsupported = true; return }
-    if conversion.last is .Some(n) && (n.level == 2 || op != "**") { value = .Null }
-    write_slot(mut h, w[1], move value, mut out)
-    if conversion.fatal.starts_with("ArithmeticError:") || conversion.fatal.starts_with("DivisionByZeroError:") {
+    if cell == 0 {
+        if conversion.last is .Some(n) && (n.level == 2 || op != "**") { value = .Null }
+        write_slot(mut h, w[1], move value, mut out)
+    } else if conversion.fatal.is_empty() { store_cell(mut h, cell, move value, mut conversion) }
+    if conversion.fatal.starts_with("ArithmeticError:") || conversion.fatal.starts_with("DivisionByZeroError:") ||
+        ((op == "++" || op == "--") && !conversion.fatal.is_empty()) {
         out.fatal = move conversion.fatal
         let prior = h.raised
         engine_error(mut h, code, mut out)
@@ -1526,9 +1547,10 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             out.sent_line = if out.sending is .Some(saved) { saved.line } else { out.line }
         }
         if h.raised != 0 {
-            pc = unwind(mut h, code, mut out)
-            if h.raised != 0 && pc < code.len() && code[pc].words[0] == "check_update" {
-                interrupted_update(mut h, code, code[pc].words, mut out)
+            let update_cell: u64 = 0
+            pc = unwind(mut h, code, mut update_cell, mut out)
+            if h.raised != 0 && pc < code.len() && (update_cell != 0 || code[pc].words[0] == "check_update") {
+                interrupted_update(mut h, code, code[pc].words, update_cell, mut out)
             }
             if h.raised != 0 && pc < code.len() && code[pc].words[0] == "link_unit" {
                 load_unit(mut h, mut code, pc-1, mut out)
