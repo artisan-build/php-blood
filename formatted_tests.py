@@ -44,6 +44,7 @@ COMPANIONS = {
     ROOT / 'use_const/includes/foo_bar.inc': '747de70df79c094d89b6dce5d8e76315823fc9c8dae0c995932cea21858d7548',
     ROOT / 'use_function/includes/foo_strlen.inc': '34e75bdf645fa587849153a09dfc20ce3ba345e278a6210cc01f0b42108d8a01',
     ROOT / 'use_function/includes/global_bar.inc': '912a01bb6c4e3313d0d16c160e3efdcf5e42e971d298bf97b07f16caf99bfb67',
+    ROOT / 'use_function/includes/global_baz.inc': 'b45ad90f4f831c4758f72f5b96caf16a30ff8b84219580521a39375cc7949a71',
     ROOT / 'use_function/includes/foo_bar.inc': '72a34cf8a11cef145458ff182eac150e8321bc9813537cff4baf84ac15ccfa57',
     ROOT / 'traits/bug81192_trait.inc': 'c809f2aac48c592b1ea7660a14bc606baba5b98099e77b213548d49a3dab0618',
     ROOT / 'traits/bug74922b.inc': 'a9e3d09d99ce578b8152c3d6fa51cca36604f4f271188b531df50da359dcc682',
@@ -53,6 +54,9 @@ COMPANIONS = {
     ROOT.parents[1] / 'tests/lang/015.inc': '55ea543e0f584c719727fab676797601fa1ca5a8ec791ccd19b4710f3fbe116d',
     ROOT.parents[1] / 'tests/lang/016.inc': 'a2b3040a39092dedb2fa3d9325718a2ced4f0c491b244a3551eebd64d5f8d002',
     ROOT.parents[1] / 'tests/lang/inc.inc': '6f3df4b440a8cbe108df6d5ca79283f23d7a1fb44440da153566ee3fbe1a4787',
+    ROOT.parents[1] / 'tests/lang/include_files/function.inc': '3c3c69b088c559b2bc01aac51e228da81a4d67a7e24521c0a68fa309cf273e42',
+    ROOT.parents[1] / 'tests/lang/include_files/eval.inc': 'd1d70d7856c13bbf1e5d41a4151fe305e14de8a81c0f548e9ebf74c5b1ea8e0d',
+    ROOT.parents[1] / 'tests/lang/include_files/echo.inc': '6f3df4b440a8cbe108df6d5ca79283f23d7a1fb44440da153566ee3fbe1a4787',
     ROOT.parents[1] / 'tests/lang/inc_throw.inc': 'a53bd2cc9bb57347f0d0d4966da13baf43b69bbc23cb6a7bdde725c4aa5b8781',
     ROOT / 'namespaces/ns_022.inc': '836295ae507426bf23e158f551b58992288d3a909b85692fd139bbd2428807b8',
     ROOT / 'namespaces/ns_027.inc': 'eb34d5df792f97b958f70a947c0a2f783b280bed0079eb9daaaad7dee2c7969f',
@@ -101,7 +105,11 @@ def check_fixture(path, parts):
         if not helper.is_relative_to(path.parent):
             continue
         relative = helper.relative_to(path.parent).as_posix()
-        if (prepend and relative == prepend[0]) or relative.encode() not in source:
+        if prepend and relative == prepend[0]:
+            continue
+        sibling = any(Path(name).parent == Path(relative).parent and
+                      b"require_once '" + helper.name.encode() + b"';" in data for name, data in units)
+        if not sibling and relative.encode() not in source:
             continue
         expressions = [f'{q}{relative}{q}' for q in ('"', "'")]
         expressions.extend(f'__DIR__ . DIRECTORY_SEPARATOR . {q}{relative}{q}' for q in ('"', "'"))
@@ -110,7 +118,7 @@ def check_fixture(path, parts):
                       for expr in expressions for argument in (f' {expr}', f'({expr})'))
         via_directory = re.search(rb'(\$[A-Za-z_]\w*)\s*=\s*__DIR__;\s*(?:require|include)(?:_once)?\(\1\s*\.\s*([\x22\x27])/'
                                   + re.escape(relative.encode()) + rb'\2\);', source)
-        if via_directory or any(d.encode() in source for d in directives):
+        if sibling or via_directory or any(d.encode() in source for d in directives):
             data = helper.read_bytes()
             if sha256(data).hexdigest() != digest:
                 return 'excluded'
@@ -200,7 +208,8 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
                            (b'ignore_repeated_errors', '--ignore-repeated-errors'),
                            (b'ignore_repeated_source', '--ignore-repeated-source'),
                            (b'short_open_tag', '--short-open-tag'),
-                           (b'zend.enable_gc', '--enable-gc')]:
+                           (b'zend.enable_gc', '--enable-gc'),
+                           (b'zend.multibyte', '--multibyte')]:
             if name in options:
                 args.extend([flag, str(options[name])])
         if b'arg_separator.input' in options:
@@ -303,6 +312,18 @@ def controls():
                   '--source-unit', 'b/step.inc', '<?php echo __FILE__;', '--source-name', '/app/test.php'], source)
     if result != (0, b'/app/b/step.inc/app/a/app:/app/test.php,/app/b/step.inc,/app/a/step.inc', b''):
         raise SystemExit(f'Incorrect source identities or inclusion order: {result}')
+    source = b'<?php echo require "lib/start.inc";'
+    start = b'<?php echo include "part.inc"; return require __DIR__."/part.inc";'
+    part = b'<?php foreach(debug_backtrace(2) as $frame) echo $frame["file"],":"; return 8;'
+    args = ['./php_blood', '--php', '--source-unit', 'lib/start.inc', start,
+            '--source-unit', 'lib/part.inc', part, '--source-unit', 'part.inc', '<?php return 3;',
+            '--source-name', '/app/test.php']
+    result = run(args, source)
+    if result != (0, b'3/app/lib/start.inc:/app/test.php:8', b''):
+        raise SystemExit(f'Incorrect nested include search order, trace or return: {result}')
+    cycle = ['./php_blood', '--php', '--source-unit', 'lib/start.inc', '<?php require "start.inc";']
+    if run(cycle, source)[:2] != (2, b''):
+        raise SystemExit('Accepted recursive source expansion')
     source = (b'<?php if(false){include_once "step.inc";} '
               b'try { require "step.inc"; } catch (Exception $e) { echo $e->getFile(); } '
               b'finally { echo "!"; } include_once "step.inc"; echo $n;')

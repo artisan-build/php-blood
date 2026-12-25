@@ -1158,6 +1158,12 @@ if __name__ == '__main__':
         namespace N;
         function run(){try {probe(print 1);} catch(\Throwable $e){echo $e->getMessage();}}
         run(); if(true){function probe($arg){echo $arg;}} run();''', br'Call to undefined function N\probe()11')
+    compare_source('an imported alias retries its exact target before evaluating arguments', br'''<?php
+        namespace Client { use function Lib\change as strlen;
+            function run() { $x=2; try { STRLEN($x, print 5); } catch (\Error $e) { echo $e->getMessage(); } echo $x; }
+            run(); }
+        namespace Lib { if(true){function change(&$x, $y){$x += $y;}} }
+        namespace Client { run(); }''', br'Call to undefined function Lib\change()253')
     compare_source('group imports in types and dynamic construction', br'''<?php
         namespace B; class X{} function test(){return 2;} const C=3;
         namespace A; use B\{X as Y, function test as t, const C};
@@ -1226,7 +1232,8 @@ if __name__ == '__main__':
                    short_tags.001 short_tags.002 short_tags.004 string_decimals_001
                    catchable_error_001 catchable_error_002 type_hints_001 type_hints_002 type_hints_003
                    static_basic_001 static_basic_002 zend_throw_exception_001 error_2_exception_001
-                   this_assignment invalid_octal include_variation1 throw_variation_001 bug32924
+                   this_assignment invalid_octal include_variation1 include_variation2 include_variation3
+                   throw_variation_001 bug32924
                    array_shortcut_001 array_shortcut_002 array_shortcut_003 array_shortcut_005
                    bison1 bug18872 bug19943 bug21094 bug21600 bug21669 bug21820 bug21849 bug22510'''.split()
     language.extend(f'returnByReference.{i:03}' for i in range(1, 10))
