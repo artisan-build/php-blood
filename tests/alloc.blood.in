@@ -30,6 +30,17 @@ priv fn call_with_args(code: Vec<Instruction>, move args: Vec<str>, expected: st
     audit(h)
 }
 
+test "an interrupted defaults list releases the partial array and preserves live statics" {
+    let code = compile_php("<?php class S {function __toString():string {static $$i=0;if(++$$i===2)throw new Exception;return 'x'.$$i;}} const ITEM=new S;class Box {public static $$text=ITEM.'!';}try{(new ReflectionClass('Box'))->getDefaultProperties();}catch(Throwable $$e){echo 'caught';}echo Box::$$text,get_class_vars('Box')['text'],Box::$$text;")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "caughtx1!x3!x1!")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "completed string defaults release the cached value and conversion frames" {
     let code = compile_php("<?php class S {function __toString():string {static $$i=0;return 'x'.++$$i;}}const ITEM=new S;class Box {public $$text=ITEM.':'.ITEM;}echo (new Box)->text,(new Box)->text;")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {

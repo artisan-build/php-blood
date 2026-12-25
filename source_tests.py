@@ -4606,6 +4606,16 @@ foreach (['stdout', 'stderr', 'output'] as $name) {
         var_dump($p->getDefaultValue(), $p->getDefaultValue());
         var_dump(get_class_vars(Box::class), $p->getDefaultValue());
         var_dump((new ReflectionClass(Box::class))->getDefaultProperties(), new Box);''')
+    compare_source('static defaults reevaluate separately from live values', br'''<?php
+        class Label {
+            function __toString(): string { static $i = 0; return 'v' . ++$i; }
+        }
+        const LABEL = new Label;
+        class Box { public static $a = LABEL . 'a'; public $b = LABEL . 'b'; }
+        $r = new ReflectionClass(Box::class);
+        var_dump($r->getDefaultProperties(), $r->getStaticProperties());
+        Box::$a = 'changed';
+        var_dump(get_class_vars(Box::class), $r->getProperty('a')->getDefaultValue(), Box::$a);''')
     compare_source('a missing property name can finish a write despite a throwing handler', br'''<?php
         set_error_handler(function ($n, $message) { throw new Exception($message); });
         try { var_dump($missing->$key); } catch (Exception $e) { echo $e->getMessage(); }
