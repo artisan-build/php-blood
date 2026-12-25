@@ -51,6 +51,7 @@ COMPANIONS = {
     ROOT / 'traits/bug81192_trait.inc': 'c809f2aac48c592b1ea7660a14bc606baba5b98099e77b213548d49a3dab0618',
     ROOT / 'traits/bug74922b.inc': 'a9e3d09d99ce578b8152c3d6fa51cca36604f4f271188b531df50da359dcc682',
     ROOT.parents[1] / 'ext/standard/tests/url/urls.inc': '07df82a201429af848c05735e9346a1a7cf1e58377d4f1fec57c52c80e6fb1ee',
+    ROOT.parents[1] / 'ext/standard/tests/strings/bug71806.data': 'b6797cf66295b11864d654609a4bf0ae59e12d85bb6d59187bfeb0d2ba728bb5',
     ROOT.parents[1] / 'ext/standard/tests/general_functions/parse_ini_booleans.data': '503be9a247c9f8344a0553ff5aad30fde917fd47daa3b23c9c8880bbc18166f9',
     ROOT.parents[1] / 'ext/standard/tests/general_functions/parse_ini_basic.data': '7f889b25d19f68654de1645ac6a15e7f3ff0550034428e96323ab07552d5fa61',
     ROOT.parents[1] / 'ext/standard/tests/array/compare_function.inc': '5b529c077a165fa1d076782aa45f3885502580f96508be5354eaff0af5763797',
@@ -105,7 +106,8 @@ def check_fixture(path, parts):
     lists_files = b'get_included_files(' in source or b'get_required_files(' in source
     needs_filename = lists_files or name.encode() in expected or (kind == b'EXPECTF' and (b'%s.php' in expected or b'%d.php' in expected))
     needs_directory = b'__DIR__' in source and path.is_relative_to(ROOT.parents[1])
-    readers = ('realpath', 'fopen', 'file_get_contents', 'file', 'parse_ini_file', 'readfile', 'show_source', 'highlight_file')
+    readers = ('realpath', 'fopen', 'file_get_contents', 'file', 'parse_ini_file', 'readfile',
+               'show_source', 'highlight_file', 'php_strip_whitespace')
     needs_filename |= b'basename(__FILE__)' in source
     reads_source = b'__FILE__' in source and (any(f'{op}('.encode() in source for op in readers)
         or re.search(rb'\b(?:include|require)(?:_once)?\s*\(?\s*__FILE__\b', source, re.I))
@@ -404,6 +406,10 @@ def controls():
     parts = (b'EXPECT', source, b'<?php:5:6:8:A\x00\xff', {})
     if check_fixture(Path('named,source.phpt'), parts) != 'pass':
         raise SystemExit('Named source did not preserve stream IDs and binary trailer')
+    source = b'<?php\necho php_strip_whitespace(__FILE__); /* remove */ $s = <<<END\na  b\nEND; return/**/1;'
+    expected = b'<?php\necho php_strip_whitespace(__FILE__); $s = <<<END\na  b\nEND;\nreturn1;'
+    if check_fixture(Path('strip.phpt'), (b'EXPECT', source, expected, {})) != 'pass':
+        raise SystemExit('Stripping lost heredoc boundaries or inserted a space for a comment')
     companion = ['./php_blood', '--php', '--source-unit', 'sub/input.txt', 'abc', '--source-name', '/app/script.php']
     for expr in [b'realpath("/app/other")', b'parse_ini_file("/app/other")', b'file_get_contents("/app/../app/sub/input.txt")',
                  b'fwrite(fopen("/app/sub/input.txt","r+"),"x")', b'ftruncate(fopen("/app/sub/input.txt","r+"),0)']:

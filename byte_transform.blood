@@ -1,6 +1,6 @@
 namespace php_blood
 
-priv fn file_highlight(op: str) -> bool { op == "highlight_file" || op == "show_source" }
+priv fn file_highlight(op: str) -> bool { op == "highlight_file" || op == "show_source" || op == "php_strip_whitespace" }
 
 priv fn byte_transform(op: str) -> bool {
     if op == "highlight_string" || file_highlight(op) || op == "crc32" { return true }
@@ -319,7 +319,7 @@ priv fn transform_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output)
         let input = if file_highlight(op) { inline_data(mut h, op, args, mut out) } else { args[0].clone() }
         let .Binary(bytes) = input else { return input.clone() }
         let source = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => { out.unsupported = true; return .Null } }
-        return highlight_source(h, source, args.len() == 2 && args[1] == Value.Bool(true), mut out)
+        return highlight_source(h, source, args.len() == 2 && args[1] == Value.Bool(true), op == "php_strip_whitespace", mut out)
     }
     if op == "nl2br" { return insert_breaks(text, args.len() == 1 || args[1] == Value.Bool(true), mut out) }
     if op == "strip_tags" { return strip_markup(mut h, text, args, mut out) }
