@@ -3004,6 +3004,9 @@ for ($i = 0; $i < 2; ++$i) {
                  'streams/stream_context_get_params_001', 'streams/stream_context_set_params_notification_error',
                  'streams/stream_context_set_params_notification_valid_then_invalid', 'streams/stream_filter_register',
                  'streams/bug46147', 'streams/bug76859', 'filters/chunked_001', 'filters/bug73586',
+                 'streams/bug64166', 'streams/bug64166_2', 'streams/bug64166_3', 'streams/bug65483',
+                 'streams/bug62922', 'streams/bug78506', 'streams/bug71323', 'streams/bug77069',
+                 'streams/bug79984', 'filters/bug50363', 'filters/bug81475', 'streams/user_streams_consumed_bug',
                  'strings/show_source_basic', 'strings/show_source_variation1', 'strings/show_source_variation2', 'strings/bug71806',
                  'strings/chunk_split', 'strings/chunk_split_basic',
                  *(f'strings/chunk_split_variation{i}' for i in (4,6,8,11,12,13)),
@@ -3587,7 +3590,12 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(stream_is_local($s),get_resources('stream filter'),fgetc($s),
             stream_get_meta_data($s),stream_get_contents($s));
         $s=fopen('php://filter/write=string.rot13/read=string.tolower/resource=php://temp','w+');
-        fwrite($s,'AbC'); rewind($s); var_dump(stream_get_contents($s));''')
+        fwrite($s,'AbC'); rewind($s); var_dump(stream_get_contents($s));
+        ob_start();
+        $s=fopen('php://filter/write=string.toupper/resource=php://stdout','wb');
+        $t=fopen('php://filter/string.rot13/resource=php://output','w');
+        fwrite($t,'aB'); fwrite($s,'cD');
+        var_dump(ob_get_clean(),ftell($s),ftell($t),stream_get_meta_data($s),get_resources('stream filter'));''')
     compare_source('filter URL opens before looking up the filter list', b'''<?php
         var_dump(file_get_contents('php://filter/resource=data:,ab'));
         var_dump(file_get_contents('php://filter//resource=data:,ab'));
@@ -3810,6 +3818,20 @@ for ($i = 0; $i < 2; ++$i) {
         stream_set_chunk_size($s, 3); stream_filter_append($s, 'f', 1);
         var_dump(stream_get_line($s, 8, '::'), ftell($s), feof($s), fgetc($s));
         var_dump(stream_get_line($s, 8, '::'), ftell($s), stream_get_contents($s));''')
+    compare_source('output byte filters affect only writes through their own stream', br'''<?php
+foreach (['stdout', 'stderr', 'output'] as $name) {
+    $s = fopen('php://'.$name, 'wb');
+    $f = stream_filter_append($s, 'string.toupper');
+    stream_filter_prepend($s, 'string.rot13', STREAM_FILTER_WRITE);
+    ob_start();
+    echo 'plain';
+    $n = fwrite($s, "aB\0z", 3);
+    stream_filter_remove($f);
+    fputs($s, 'cD');
+    var_dump(ob_get_clean(), $n, ftell($s));
+    fclose($s);
+}
+''')
     compare_source('filtered transfers expose completed blocks to output handlers', br'''<?php
         class F extends php_user_filter {
             function filter($in, $out, &$n, $closing): int {
