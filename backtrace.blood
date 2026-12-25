@@ -118,7 +118,8 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
                 (w[0] == "fetch" && w.len() == 5 && w[4] == "array_column")
         } else { false }
         let properties = caller < code.len() && code[caller].words[0] == "get_object_vars"
-        let collecting = caller < code.len() && code[caller].words[0] == "gc_collect_cycles" && h.frames[index].resume is .Destructor(_)
+        let worker = h.frames[index].resume is .Fiber(f) && f != 0 && h.cells[f].value is .Object(obj) && h.fibers[h.tables[obj].fiber-1].callback == 0
+        let collecting = caller < code.len() && code[caller].words[0] == "gc_collect_cycles" && (worker || h.frames[index].resume is .Destructor(_))
         let bound = caller < code.len() && code[caller].words[0] == "invoke" && code[caller].words[1] == "call" && header[0] == "lambda"
         let reflector = if caller < code.len() { reflection_invoker(h, code[caller].words, h.frames[index].vars) } else { 0 }
         let attribute = attribute_invoker(h, reflector)
@@ -158,6 +159,13 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         if (options & 2) == 0 {
             let args = trace_args_array(mut h, code, index, false)
             debug_item(mut h, row, "args", .Array(args))
+        }
+        if worker && (limit == 0 || h.tables[dst].entries.len().to_i64() < limit) {
+            let wrapper = trace_row(mut h, dst, 0, "gc_destructor_fiber", "", 0, options)
+            if (options & 2) == 0 {
+                let args = allocate(mut h)
+                debug_item(mut h, wrapper, "args", .Array(args))
+            }
         }
         if fiber_only && h.frames[index].resume is .Fiber(_) { return dst }
         if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }

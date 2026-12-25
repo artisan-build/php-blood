@@ -7,6 +7,12 @@ priv struct Fiber {
     pc: u64, vars: Vec<u64>, frames: Vec<Frame>, regions: Vec<Region>
 }
 
+priv fn init_fiber(mut h: Heap, id: u64, callback: u64) {
+    h.fibers.push(Fiber { callback, started: callback == 0, finished: false, bailout: false, result: 0, prior: 0, suppression: [], reporting: 0, pc: 0, vars: [], frames: [], regions: [] })
+    h.tables[id].fiber = h.fibers.len()
+    if callback != 0 && h.gc_tracked is .Some(_) { h.gc_callbacks.push(id) }
+}
+
 priv fn fiber_edges(f: Fiber) -> Vec<u64> {
     let cells = [f.callback, f.result, f.prior]
     for c in f.vars { cells.push(c) }
@@ -39,7 +45,7 @@ priv fn switch_suppression(mut h: Heap, i: u64, mut out: Output) {
 priv fn finish_fiber(mut h: Heap, root: u64, result: u64, mut out: Output) {
     let .Object(id) = h.cells[root].value else { assert false; return }
     let i = h.tables[id].fiber-1
-    h.fibers[i].finished = true
+    h.fibers[i].finished = root != h.gc_fiber
     switch_suppression(mut h, i, mut out)
     let prior = h.fibers[i].prior
     h.fibers[i].prior = 0
@@ -48,6 +54,11 @@ priv fn finish_fiber(mut h: Heap, root: u64, result: u64, mut out: Output) {
             chain_previous(mut h, error, h.cells[prior].value.clone())
             release(mut h, prior)
         } else { h.raised = prior }
+    }
+    if root == h.gc_fiber {
+        release(mut h, result)
+        release(mut h, root)
+        return
     }
     h.fibers[i].result = result
     let callback = h.fibers[i].callback
@@ -90,6 +101,25 @@ priv fn pause_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, base: u64, roo
     while h.frames.len() > base {
         let frame = h.frames.pop() catch { std.NotFound => { assert false; return pc } }
         h.fibers[i].frames.push(move frame)
+    }
+    if root == h.gc_fiber {
+        // The suspended stack belongs to whoever retained getCurrent().
+        // The next destructor gets a fresh worker.
+        h.gc_fiber = 0
+        h.raised = h.fibers[i].prior
+        h.fibers[i].prior = 0
+        let before = h.pending.len()
+        release(mut h, root)
+        release(mut h, root)
+        // A worker with no external owner closes its finally blocks before
+        // the collector enters the next destructor.
+        if h.pending.len() > before && h.tables[id].fiber != 0 {
+            let first = if base == 0 { 0 } else { h.frames[base-1].pending_base }
+            let close = h.pending[before]
+            for j in first..before { h.pending[before-j+first] = h.pending[before-j+first-1] }
+            h.pending[first] = close
+        }
+        return caller
     }
     write_slot(mut h, code[caller].words[2], move value, mut out)
     release(mut h, root)
@@ -261,14 +291,15 @@ priv fn drive_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         if h.tables[id].fiber == 0 {
             if method != "__construct" { out.unsupported = true; return pc }
             let callback = create(mut h, move value)
-            h.fibers.push(Fiber { callback, started: false, finished: false, bailout: false, result: 0, prior: 0, suppression: [], reporting: 0, pc: 0, vars: [], frames: [], regions: [] })
-            h.tables[id].fiber = h.fibers.len()
+            init_fiber(mut h, id, callback)
             return pc+1
         }
         let i = h.tables[id].fiber-1
         let started = h.fibers[i].started
         let finished = h.fibers[i].finished
         let paused = !h.fibers[i].frames.is_empty()
+        let idle = h.gc_fiber != 0 && h.cells[h.gc_fiber].value == Value.Object(id) &&
+            (for active in h.frames { if active.resume is .Fiber(root) && root == h.gc_fiber { break false } } else { true })
         if method == "__construct" { out.fatal = "FiberError: Cannot call constructor twice" }
         else if method == "start" {
             if started { out.fatal = "FiberError: Cannot start a fiber that has already been started" }
@@ -285,8 +316,8 @@ priv fn drive_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
                 out.fatal = "FiberError: Cannot get fiber return value: The fiber $reason"
             }
         } else if method == "isstarted" { result = .Bool(started) }
-        else if method == "isrunning" { result = .Bool(started && !finished && !paused) }
-        else if method == "issuspended" { result = .Bool(paused) }
+        else if method == "isrunning" { result = .Bool(started && !finished && !paused && !idle) }
+        else if method == "issuspended" { result = .Bool(paused || idle) }
         else if method == "isterminated" { result = .Bool(finished) }
         else { out.unsupported = true; return pc }
     }

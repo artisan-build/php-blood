@@ -101,10 +101,26 @@ priv fn collect_cycles(mut h: Heap, deferred: u64) -> Option<i64> {
     let live = reachable_tables(h)
     let dead: Vec<u64> = []
     let retry = !h.tables[deferred].entries.is_empty()
+    let callbacks = std.mem.take(mut h.gc_callbacks)
+    let callback: u64 = 0
     for id in 0..live.len() {
+        if callback < callbacks.len() && callbacks[callback] == id {
+            callback += 1
+            if live[id] && h.tables[id].fiber != 0 { dead.push(id) }
+        }
         if live[id] || h.tables[id].owners == 0 { continue }
         if id < tracked.len() && !tracked[id] { continue }
         dead.push(id)
+    }
+    // A live Fiber callback leaves a hole in PHP's possible-root buffer.
+    // Compaction fills each hole from the tail, changing destructor order.
+    let pos: u64 = 0
+    while pos < dead.len() {
+        if !live[dead[pos]] { pos += 1; continue }
+        let last = dead.pop() ?? std.u64.MAX
+        if pos < dead.len() { dead[pos] = last }
+    }
+    for id in dead {
         if needs_cleanup(h, id) && !h.tables[id].finalized {
             if retry {
                 let root = create(mut h, .Object(id))
