@@ -26,6 +26,9 @@ COMPANIONS = {
     ROOT / 'first_class_callable/first_class_callable_015_weak.inc': 'c020686d4fc4d04f5c503cb76418ed4f485450bdf29713eaf3a180f7b92e09ee',
     ROOT / 'unset/unset.inc': '14cbc73cdc4ba4f0044aabfdddc9bb92dcd5794812a815f47e7dab90733b8676',
     ROOT / 'autoload/bug46665_autoload.inc': 'ceed9846b1fde3bfc7650c39d9b52d915350e0271f40371d1f333178c5553b27',
+    ROOT / 'bug67436/a.inc': 'd7e92809ac4486e0cdb24b2bb0339bf37ca716270a9dc100b339d507e2e667a7',
+    ROOT / 'bug67436/b.inc': '020a4ae86a701c788abb2672fca936df21200d6e53a58ab0aca653d38d3fa3a5',
+    ROOT / 'bug67436/c.inc': 'c0d06456482894fa19ed6769502948df472f4517a6d6cff670fde54f44229461',
     ROOT / 'use_no_file_conflict_1.inc': 'ffac84962289610940c383486a6319d1e72d88344aac20c5f351e851b8686790',
     ROOT / 'use_no_file_conflict_2.inc': '117fea4b4198eb192547e25593f757d04dd4e1676e3fb1d0d996890fa36230a5',
     ROOT / 'namespaces/ns_067.inc': '65fd8949d6df44343773016a6d933d29f86464ba9d8490814319b9d78f041615',
@@ -120,6 +123,9 @@ def check_fixture(path, parts):
             continue
         sibling = any(Path(name).parent == Path(relative).parent and
                       b"require_once '" + helper.name.encode() + b"';" in data for name, data in units)
+        if helper.parent == path.parent and helper.suffix == '.inc' and re.search(
+                rb'\b(?:require|include)(?:_once)?\s+__DIR__\s*\.\s*"/\{\$\w+\}\.inc";', source):
+            sibling = True
         if not sibling and relative.encode() not in source:
             continue
         expressions = [f'{q}{relative}{q}' for q in ('"', "'")]
@@ -311,6 +317,13 @@ def controls():
         result = run(['./php_blood', '--php', '--source-unit', 'step.inc', b'<?php '+unit], source)
         if result != (0, expected+b'\nbool(true)\nouter', b''):
             raise SystemExit(f'Incorrect include return for {unit!r}: {result}')
+    args = ['./php_blood', '--php', '--source-unit', 'a.inc', '<?php echo "a"; return 7;',
+            '--source-unit', 'b.inc', '<?php echo "b"; return 8;', '--source-name', '/app/main.php']
+    source = b'<?php foreach (["b","a","b"] as $name) { echo require_once __DIR__."/{$name}.inc"; }'
+    if run(args, source) != (0, b'b8a71', b''):
+        raise SystemExit('Interpolated require_once did not select exactly one supplied file')
+    if run(args, b'<?php $name="../a"; require __DIR__."/{$name}.inc";')[:2] != (2, b''):
+        raise SystemExit('Interpolated require accepted an unsupplied path')
     source = b'<?php function f(&$x){return include "step.inc";} $x=5;var_dump(f($x),$x);'
     unit = b'<?php $x++;return debug_backtrace(2,1)[0]["function"];'
     result = run(['./php_blood', '--php', '--source-unit', 'step.inc', unit], source)
