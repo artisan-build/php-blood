@@ -1154,7 +1154,8 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
     let prelude: Vec<Instruction> = []
     let docs: Vec<DocComment> = []
     let body = lex(unit.source, mut cursor, 0, unit.short_tags, mut errors, mut prelude, mut docs)?
-    if !errors.is_empty() || (directive == "eval" && !prelude.is_empty()) { fail std.Malformed { at: line } }
+    if !errors.is_empty() && (directive != "eval" || errors[0].words[0] != "parse_error") { fail std.Malformed { at: line } }
+    if directive == "eval" && !prelude.is_empty() { fail std.Malformed { at: line } }
     for token in body {
         if std.text.eq_ignore_ascii_case(token.text, "goto") || std.text.eq_ignore_ascii_case(token.text, "eval") { fail std.Malformed { at: token.line } }
     }
@@ -1187,11 +1188,14 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
     // Let a compile warning handler run before names in the new file exist.
     emit(mut p, line, ["link_unit"])
     let loops = std.mem.take(mut p.loops)
-    top_level(mut p) catch {
-        std.Malformed { at } => {
-            if eval && delimiter_error(p) is .Some(error) { p.code.push(error.clone()) }
-            else { fail std.Malformed { at } }
-        },
+    if !errors.is_empty() { p.code.push(errors[0].clone()) }
+    else {
+        top_level(mut p) catch {
+            std.Malformed { at } => {
+                if eval && delimiter_error(p) is .Some(error) { p.code.push(error.clone()) }
+                else { fail std.Malformed { at } }
+            },
+        }
     }
     p.loops = move loops
     // The VM indexes the halt marker even after an unconditional return.
