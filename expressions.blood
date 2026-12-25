@@ -745,7 +745,7 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
     } else if array_callback(peek(p)) {
         map_expression(mut p, line, dst)?
     } else if p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" && p.tokens[p.cursor+2].text == "..." &&
-        ((peek(p) != "var_dump" && peek(p) != "array_multisort" && peek(p) != "shuffle" && peek(p) != "parse_str" && peek(p) != "getopt" && peek(p) != "similar_text" && !ip_builtin(peek(p)) && !variadic_window(peek(p))) || (p.cursor+3 < p.tokens.len() && p.tokens[p.cursor+3].text == ")")) {
+        ((peek(p) != "var_dump" && peek(p) != "array_multisort" && !spread_lookup(peek(p)) && !variadic_window(peek(p))) || (p.cursor+3 < p.tokens.len() && p.tokens[p.cursor+3].text == ")")) {
         let name = identifier(mut p)?
         arguments(mut p, line, ["call", move name, dst.clone()])?
     } else if peek(p) == "var_dump" || peek(p) == "debug_zval_dump" {
@@ -1027,6 +1027,11 @@ priv fn output_argument(mut p: Parser, op: str, dst: str, position: u64, label: 
     }
 }
 
+priv fn spread_lookup(op: str) -> bool {
+    op == "clone" || op == "shuffle" || op == "parse_str" || op == "getopt" || op == "similar_text" ||
+        ip_builtin(op) || scan_builtin(op) || byte_transform(op)
+}
+
 priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malformed } {
     let op = take_token(mut p)?
     let first_arg = p.temps
@@ -1034,7 +1039,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
     let count: u64 = 0
     let unpacked = false
     let named = named_lookup(p, mut count, mut unpacked)
-    if (op == "clone" || op == "shuffle" || op == "parse_str" || op == "getopt" || op == "similar_text" || ip_builtin(op) || scan_builtin(op)) && unpacked {
+    if unpacked && spread_lookup(op) {
         p.cursor -= 1
         let callback = temporary(mut p)
         emit(mut p, line, ["set", callback.clone(), "s${std.enc.hex_str(op)}"])
