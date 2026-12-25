@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+multibyte/multibyte_encoding_006
 bug35634 bug39542 bug72594 bug70179
 dim_assign_001
 require_once_warning_to_exception
@@ -1454,6 +1455,11 @@ if __name__ == '__main__':
         $b = $c->getMethod('getFloat')->getParameters()[2];
         echo $b;
         var_dump($b->getDefaultValueConstantName(), $b->getDefaultValue() === Random\IntervalBoundary::ClosedOpen);''')
+    compare_source('Reflection distinguishes inherited engine declarations from concrete prototypes', br'''<?php
+        $contract = new ReflectionClass(Random\CryptoSafeEngine::class);
+        echo $contract, new ReflectionObject(new Random\Engine\Secure);
+        var_dump($contract->getProperties(), $contract->getMethod('generate')->class,
+            (new ReflectionMethod(Random\Engine\Secure::class, 'generate'))->getPrototype()->class);''')
     compare_source('Randomizer consumes a wide draw even for a single possible float', br'''<?php
         $e = new Random\Engine\Mt19937(421);
         $r = new Random\Randomizer($e);
