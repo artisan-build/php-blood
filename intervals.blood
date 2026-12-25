@@ -52,29 +52,34 @@ priv fn interval_between(mut h: Heap, base: u64, target: u64, absolute: bool, mu
         months -= 1
         cursor += if reverse { 1 } else { -1 }
     }
+    let id = new_interval(mut h)
+    // Across offsets the later instant may fall in an earlier local month.
+    let years = floor_div(months, 12)
+    let parts: Vec<i64> = [years, months-years*12, days, clock/3600, clock/60%60, clock%60]
+    interval_fields(mut h, id, parts, us, if reverse && !absolute { 1 } else { 0 }, .Int(finish.days-start.days+carry))
+    .Object(id)
+}
+
+priv fn new_interval(mut h: Heap) -> u64 {
     let id = allocate(mut h)
     let number = handle(mut h)
     h.tables[id].handle = number
     h.tables[id].lineage.push("DateInterval")
-    // Across offsets the later instant may fall in an earlier local month.
-    let years = floor_div(months, 12)
-    let parts: Vec<i64> = [years, months-years*12, days, clock/3600, clock/60%60, clock%60]
-    interval_fields(mut h, id, parts, us, reverse && !absolute, .Int(finish.days-start.days+carry))
-    .Object(id)
+    id
 }
 
-priv fn interval_fields(mut h: Heap, id: u64, parts: Vec<i64>, us: i64, inverted: bool, move total: Value) {
+priv fn interval_fields(mut h: Heap, id: u64, parts: Vec<i64>, us: i64, inverted: i64, move total: Value) {
     let fields = ["y", "m", "d", "h", "i", "s"]
     for i in 0..fields.len() { add_field(mut h, id, dynamic_field(fields[i].clone()), .Int(parts[i])) }
     add_field(mut h, id, dynamic_field("f"), .Double((us.to_f64()/1000000.0).to_bits()))
-    add_field(mut h, id, dynamic_field("invert"), .Int(if inverted { 1 } else { 0 }))
+    add_field(mut h, id, dynamic_field("invert"), .Int(inverted))
     add_field(mut h, id, dynamic_field("days"), move total)
     add_field(mut h, id, dynamic_field("from_string"), .Bool(false))
 }
 
 priv fn construct_interval(mut h: Heap, id: u64, input: Vec<u8>, mut out: Output) {
     if duration_parts(input, mut out) is .Some(parts) {
-        interval_fields(mut h, id, parts, 0, false, .Bool(false))
+        interval_fields(mut h, id, parts, 0, 0, .Bool(false))
     } else if !out.unsupported {
         let text = std.text.from_utf8_slice(input) ?? ""
         if text.is_empty() && !input.is_empty() { out.unsupported = true; return }
@@ -143,6 +148,30 @@ priv fn interval_micros(raw: Value, mut out: Output) -> i64 {
     let f = std.f64.from_bits(bits)
     if !(f >= -1000000000.0 && f <= 1000000000.0) { out.unsupported = true; return 0 }
     (f*1000000.0+if f < 0.0 { -0.5 } else { 0.5 }).to_i64()
+}
+
+priv fn restore_interval(mut h: Heap, id: u64, data: u64, mut out: Output) {
+    if calendar_part(h, data, "date_string") != Value.Undefined { out.unsupported = true; return }
+    let parts: Vec<i64> = []
+    let total = Value.Int(-1)
+    let us: i64 = 0
+    let inverted: i64 = 0
+    for name in ["y", "m", "d", "h", "i", "s", "f", "invert", "days"] {
+        let raw = calendar_part(h, data, name)
+        if raw == Value.Undefined || (name != "f" && (raw is .Array(_) || raw is .Object(_) || raw is .Stream(_))) {
+            if parts.len() < 6 { parts.push(-1) }
+            continue
+        }
+        if name == "days" && raw == Value.Bool(false) { total = .Bool(false); continue }
+        let value = interval_assignment(mut h, name, raw, mut out)
+        if out.unsupported { return }
+        if name == "f" { us = interval_micros(value, mut out) }
+        else if name == "days" { total = move value }
+        else if value is .Int(n) {
+            if name == "invert" { inverted = n } else { parts.push(n) }
+        }
+    }
+    interval_fields(mut h, id, parts, us, inverted, move total)
 }
 
 priv fn apply_interval(mut h: Heap, id: u64, delta: u64, subtract: bool, mut out: Output) -> Value {

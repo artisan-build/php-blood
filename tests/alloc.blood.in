@@ -1736,6 +1736,17 @@ test "date restoration releases queued payloads and failed hooks" {
     }
 }
 
+test "interval restoration releases payloads and fractional updates" {
+    let code = compile_php("<?php $$i=new DateInterval('P1D'); $$i->f=0.000005; $$a=unserialize(serialize([$$i,$$i])); $$d=new DateTimeImmutable('@0'); if ($$a[0] === $$a[1]) echo $$d->add($$a[1])->getMicrosecond();")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cloned timestamp objects release debug views" {
     let code = compile_php("<?php $$a=DateTime::createFromTimestamp(-0.999995); $$b=clone $$a; $$s=print_r($$b,true); echo $$b->getMicrosecond();")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex } {

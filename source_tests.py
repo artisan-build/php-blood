@@ -1340,6 +1340,14 @@ if __name__ == '__main__':
             var_dump($i->f);
         }
     ''')
+    compare_source('partial interval restoration differs from a zero duration', b'''<?php
+        $i = new DateInterval('P0D');
+        foreach ([[], ['m' => 2, 'days' => false], ['y' => [], 'f' => 0.000249, 'invert' => 2]] as $data) {
+            $i->__unserialize($data);
+            $copy = unserialize(serialize([$i, $i]));
+            var_dump($copy[0] === $copy[1], $copy[0]->__serialize(), DateInterval::__set_state($data));
+        }
+    ''')
     for case in ['bug80998', 'bug76462', 'bug75222', 'bug69587', 'bug52738',
                  'date_add_basic', 'date_sub_basic', 'DateInterval_format', 'DateInterval_format_a', 'DateInterval_days_prop1',
                  'DateInterval_write_property_return',
@@ -1747,6 +1755,10 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
         var_dump($e->valid(), iterator_to_array($e));
         try { $e->current(); } catch (BadMethodCallException $ex) { echo $ex->getMessage(); }''')
     compare_source('date prototypes and internal default spellings', b'''<?php
+        foreach ((new ReflectionClass(DateInterval::class))->getMethods() as $method) {
+            echo $method;
+            foreach ($method->getAttributes() as $attr) { var_dump($attr->getArguments()); }
+        }
         $p = new ReflectionParameter([DateTimeZone::class, 'getTransitions'], 'timestampBegin');
         var_dump($p->getDefaultValueConstantName(), $p->getDefaultValue());
         echo $p->getDeclaringFunction();
