@@ -275,7 +275,30 @@ priv fn conditional_initializer(mut p: Parser, site: u64, minimum: u64) -> str f
             }
             signs.push(take_token(mut p)?)
         }
-        let item = if p.cursor < p.tokens.len() && p.tokens[p.cursor].interpolation != 0 {
+        let item = if peek(p) == "(" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == ")" && cast_type(canonical_cast(p.tokens[p.cursor+1].text)) {
+            let spelling = std.text.ascii_lower_str(p.tokens[p.cursor+1].text)
+            let kind = canonical_cast(spelling)
+            if spelling != kind {
+                emit(mut p, at, ["compile_warning", "Deprecated: Non-canonical cast ($spelling) is deprecated, use the ($kind) cast instead"])
+            }
+            p.cursor += 3
+            let inner = conditional_initializer(mut p, site, precedence("**"))?
+            if inner.len() > 65536 { fail std.Malformed { at } }
+            let deferred = "#cast:$kind:${std.enc.hex_str(inner)}"
+            let folded = ""
+            if kind != "object" && !inner.contains("::") && !folded_default_type([], inner).is_empty() {
+                let h = fresh()
+                let active: Vec<str> = []
+                let probe = output(false)
+                let value = class_default(mut h, [], "", inner, mut active, mut probe)
+                // A float uses the precision in effect when the argument is omitted.
+                if !(kind == "string" && value is .Double(_)) && !probe.unsupported && probe.fatal.is_empty() {
+                    let converted = convert(mut h, value, kind, mut probe)
+                    if !probe.unsupported && probe.fatal.is_empty() && !(probe.last is .Some(_)) { folded = folded_literal(h, converted) }
+                }
+            }
+            if folded.is_empty() { move deferred } else { move folded }
+        } else if p.cursor < p.tokens.len() && p.tokens[p.cursor].interpolation != 0 {
             emit(mut p, at, ["declaration_error", "Constant expression contains invalid operations"])
             p.cursor += p.tokens[p.cursor].interpolation
             "n"
@@ -386,6 +409,7 @@ priv fn conditional_initializer(mut p: Parser, site: u64, minimum: u64) -> str f
             if item.len() > 65536 { fail std.Malformed { at } }
             item = "#unary:${std.enc.hex_str(signs)}:${std.enc.hex_str(item)}"
         }
+        if minimum == precedence("**") { return item }
         let more = match peek(p) { "+" | "-" | "*" | "/" | "%" | "|" | "&" | "^" | "<<" | ">>" => true, _ => false }
         if (more || !term.is_empty()) && item.starts_with("[") { fail std.Malformed { at: row(p) } }
         if more && term.is_empty() { term.push("#;") }
@@ -694,6 +718,18 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
         let value = if item.starts_with("[") {
             let tokens = DefaultTokens { items: item.split(","), cursor: 0 }
             default_item(mut h, code, owner, mut tokens, mut active, mut out)
+        } else if item.starts_with("#cast:") {
+            let parts = item.split(":")
+            let inner = binary_text(literal("s${parts[2]}"))
+            let operand = class_default(mut h, code, owner, inner, mut active, mut out)
+            if out.unsupported || !out.fatal.is_empty() || (parts[1] == "array" && operand is .Array(_)) || (parts[1] == "object" && operand is .Object(_)) {
+                move operand
+            } else {
+                let root = create(mut h, operand.clone())
+                let converted = convert(mut h, operand, parts[1], mut out)
+                release(mut h, root)
+                move converted
+            }
         } else if item.starts_with("#unary:") {
             let parts = item.split(":")
             let signs = binary_text(literal("s${parts[1]}"))
