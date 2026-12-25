@@ -16,7 +16,10 @@ priv fn init_fiber(mut h: Heap, id: u64, callback: u64) {
 priv fn fiber_edges(f: Fiber) -> Vec<u64> {
     let cells = [f.callback, f.result, f.prior]
     for c in f.vars { cells.push(c) }
-    for frame in f.frames { for c in frame.vars { cells.push(c) } }
+    for frame in f.frames {
+        if frame.resume is .Generator(root) { cells.push(root) }
+        for c in frame.vars { cells.push(c) }
+    }
     cells
 }
 
@@ -85,6 +88,9 @@ priv fn pause_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, base: u64, roo
     let i = h.tables[id].fiber-1
     for j in base+1..h.frames.len() {
         if h.frames[j].resume is .Destructor(prior) && prior == 0 { continue }
+        // A running generator has moved its locals into this stack. Save
+        // the driver's root here, without copying locals back on yield.
+        if h.frames[j].resume is .Generator(driver) && !h.generators[generator_index(h, driver)].closing { continue }
         if !(h.frames[j].resume is .Store) { out.unsupported = true; return pc }
     }
     while !h.regions.is_empty() && h.regions[h.regions.len()-1].depth > base {
@@ -148,6 +154,11 @@ priv fn close_fiber_frames(mut h: Heap, code: Vec<Instruction>, mut out: Output)
         let locals = std.mem.take(mut h.vars)
         for c in locals { release(mut h, c) }
         h.vars = move frame.vars
+        if frame.resume is .Generator(driver) {
+            let g = generator_index(h, driver)
+            close_generator(mut h, g, 0)
+            release(mut h, driver)
+        }
         if frame.resume is .Fiber(root) {
             finish_fiber(mut h, root, 0, mut out)
             return frame.caller
