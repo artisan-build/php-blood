@@ -1,0 +1,158 @@
+namespace php_blood
+
+priv fn engine_class(owner: str) -> bool {
+    std.text.eq_ignore_ascii_case(owner, "Random\\Engine\\Secure") || std.text.eq_ignore_ascii_case(owner, "Random\\Engine\\Xoshiro256StarStar")
+}
+
+// SplitMix64 and xoshiro256** (Blackman & Vigna, prng.di.unimi.it).
+// Keep carries in 32-bit limbs: Blood checks arithmetic, the engine wraps.
+priv fn engine_product(a: u64, b: u64) -> u64 {
+    let mask: u64 = 0xffffffff
+    let low = (a & mask)*(b & mask)
+    let high = (low >> 32) + (((a >> 32)*(b & mask)) & mask) + (((b >> 32)*(a & mask)) & mask)
+    (high << 32) | (low & mask)
+}
+
+priv fn engine_seed(mut h: Heap, id: u64, seed: Value, mut out: Output) needs { Entropy } {
+    let label = "Random\\Engine\\Xoshiro256StarStar::__construct(): Argument #1 ($$seed)"
+    let words: Vec<u64> = []
+    if seed == Value.Null || seed is .Binary(_) {
+        loop {
+            let data = if seed is .Binary(bytes) { bytes.clone() } else { std.bytes.of_str(std.text.repeat(" ", 32)) }
+            if data.len() != 32 { out.fatal = "ValueError: $label must be a 32 byte (256 bit) string"; return }
+            if seed == Value.Null && Entropy.fill(mut data[..]) != 0 { out.unsupported = true; return }
+            for i in 0..4 {
+                let n: u64 = 0
+                for j in 0..8 { n = n | (data[i*8+j].to_u64() << (8*j)) }
+                words.push(n)
+            }
+            if (words[0] | words[1] | words[2] | words[3]) != 0 { break }
+            if seed != Value.Null { out.fatal = "ValueError: $label must not consist entirely of NUL bytes"; return }
+            words = []
+        }
+    } else {
+        let strict = h.strict
+        let .Int(n) = declared_value(mut h, seed, "int", strict, mut out) else {
+            out.fatal = "TypeError: $label must be of type string|int|null, ${given_type(h, seed)} given"
+            return
+        }
+        let x = unsigned_bits(n)
+        for _ in 0..4 {
+            let low = (x & 0xffffffff) + 0x7f4a7c15
+            x = (((x >> 32) + 0x9e3779b9 + (low >> 32)) << 32) | (low & 0xffffffff)
+            let z = engine_product(x ^ (x >> 30), 0xbf58476d1ce4e5b9)
+            z = engine_product(z ^ (z >> 27), 0x94d049bb133111eb)
+            words.push(z ^ (z >> 31))
+        }
+    }
+    h.tables[id].engine_words = move words
+}
+
+priv fn engine_step(mut words: Vec<u64>) {
+    let cross = words[2] ^ words[0]
+    let tail = words[3] ^ words[1]
+    words[2] = cross ^ (words[1] << 17)
+    words[1] = words[1] ^ cross
+    words[0] = words[0] ^ tail
+    words[3] = (tail << 45) | (tail >> 19)
+}
+
+priv fn engine_bytes(word: u64) -> Vec<u8> {
+    let data: Vec<u8> = []
+    for i in 0..8 { data.push(((word >> (8*i)) & 255).to_u8()) }
+    move data
+}
+
+priv fn engine_payload(mut h: Heap, id: u64, debug: bool) -> u64 {
+    let state = allocate(mut h)
+    for i in 0..4 {
+        let hex = std.enc.hex_str(engine_bytes(h.tables[id].engine_words[i]))
+        let cell = create(mut h, .Binary(std.bytes.of_str(hex)))
+        append_dense(mut h, state, cell)
+    }
+    let members = allocate(mut h)
+    if !debug { return trace_inputs(mut h, [.Array(members), .Array(state)]) }
+    debug_item(mut h, members, "__states", .Array(state))
+    members
+}
+
+priv fn restore_engine(mut h: Heap, id: u64, data: u64, mut out: Output) {
+    out.fatal = "Exception: Invalid serialization data for Random\\Engine\\Xoshiro256StarStar object"
+    if live_count(h.tables[data]) != 2 { return }
+    let .Array(members) = heap_part(h, data, .Int(0)) else { return }
+    if live_count(h.tables[members]) != 0 { return }
+    let .Array(state) = heap_part(h, data, .Int(1)) else { return }
+    if live_count(h.tables[state]) != 4 { return }
+    let words: Vec<u64> = []
+    for i in 0..4 {
+        let .Binary(text) = heap_part(h, state, .Int(i.to_i64())) else { return }
+        if text.len() != 16 { return }
+        let word: u64 = 0
+        for j in 0..8 {
+            let hi = hex_value(text[2*j])
+            let lo = hex_value(text[2*j+1])
+            if hi == 16 || lo == 16 { return }
+            word = word | ((hi*16+lo) << (8*j))
+        }
+        words.push(word)
+    }
+    if (words[0] | words[1] | words[2] | words[3]) == 0 { return }
+    h.tables[id].engine_words = move words
+    out.fatal = ""
+}
+
+priv fn engine_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool needs { Entropy } {
+    let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
+    let secure = h.tables[id].lineage[0] == "Random\\Engine\\Secure"
+    if !secure && h.tables[id].lineage[0] != "Random\\Engine\\Xoshiro256StarStar" { return false }
+    let method = std.text.ascii_lower_str(w[1])
+    let label = if method == "jumplong" { "jumpLong" } else if method == "__debuginfo" { "__debugInfo" } else { method.clone() }
+    let result = Value.Null
+    if secure && w[0] == "construct" { write_slot(mut h, w[2], .Null, mut out); return true }
+    if secure && method != "generate" { return false }
+    if method == "__construct" && w.len() > 5 {
+        out.fatal = "ArgumentCountError: Random\\Engine\\Xoshiro256StarStar::__construct() expects at most 1 argument, ${w.len()-4} given"
+    } else if method == "__construct" {
+        let seed = if w.len() == 4 { Value.Null } else { read_value(h, w[4], mut out) }
+        engine_seed(mut h, id, seed, mut out)
+    } else if method == "__unserialize" && w.len() != 5 {
+        out.fatal = "ArgumentCountError: Random\\Engine\\Xoshiro256StarStar::__unserialize() expects exactly 1 argument, ${w.len()-4} given"
+    } else if method == "__unserialize" {
+        let value = read_value(h, w[4], mut out)
+        if value is .Array(data) { restore_engine(mut h, id, data, mut out) }
+        else { out.fatal = "TypeError: Random\\Engine\\Xoshiro256StarStar::__unserialize(): Argument #1 ($$data) must be of type array, ${given_type(h, value)} given" }
+    } else if method != "generate" && method != "jump" && method != "jumplong" && method != "__serialize" && method != "__debuginfo" { return false }
+    else if w.len() != 4 {
+        out.fatal = "ArgumentCountError: ${h.tables[id].lineage[0]}::$label() expects exactly 0 arguments, ${w.len()-4} given"
+    } else if secure {
+        let data = engine_bytes(0)
+        if Entropy.fill(mut data[..]) != 0 { out.unsupported = true; return true }
+        result = .Binary(move data)
+    } else if h.tables[id].engine_words.len() != 4 { out.unsupported = true; return true }
+    else if method == "generate" {
+        let v = engine_product(h.tables[id].engine_words[1], 5)
+        result = .Binary(engine_bytes(engine_product((v << 7) | (v >> 57), 9)))
+        engine_step(mut h.tables[id].engine_words)
+    } else if method == "jump" || method == "jumplong" {
+        let polynomial: Vec<u64> = if method == "jump" { [0x180ec6d33cfd0aba,0xd5a61266f0c9392c,0xa9582618e03fc9aa,0x39abdc4529b1661c] }
+            else { [0x76e15d3efefdcbbf,0xc5004e441c522fb3,0x77710069854ee241,0x39109bb02acbe635] }
+        let next: Vec<u64> = [0,0,0,0]
+        for bits in polynomial {
+            for bit in 0..64 {
+                if ((bits >> bit) & 1) != 0 {
+                    for i in 0..4 { next[i] = next[i] ^ h.tables[id].engine_words[i] }
+                }
+                engine_step(mut h.tables[id].engine_words)
+            }
+        }
+        h.tables[id].engine_words = move next
+    } else if method == "__debuginfo" || method == "__serialize" {
+        result = .Array(engine_payload(mut h, id, method == "__debuginfo"))
+    } else { return false }
+    if !out.fatal.is_empty() {
+        let scope = h.tables[id].lineage[0].clone()
+        let args = trace_inputs(mut h, callback_inputs(h, w, h.vars, 4))
+        internal_exception(mut h, code, label, scope, h.vars[variable(w[3])], args, mut out)
+    } else if !out.unsupported { write_slot(mut h, w[2], move result, mut out) }
+    true
+}

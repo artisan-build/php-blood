@@ -26,11 +26,22 @@ priv fn reflected_collection_interface(owner: str) -> bool {
 }
 
 priv fn native_method_table(owner: str) -> bool {
-    owner == "Generator" || owner == "Fiber" || date_reflector(owner) || linked_type(owner) || owner == "SplObjectStorage" || owner == "php_user_filter" || reflected_collection_interface(owner)
+    engine_class(owner) || owner == "Random\\Engine" || owner == "Random\\CryptoSafeEngine" || owner == "Generator" || owner == "Fiber" || date_reflector(owner) || linked_type(owner) || owner == "SplObjectStorage" || owner == "php_user_filter" || reflected_collection_interface(owner)
 }
 
 priv fn internal_signature(owner: str, name: str) -> Vec<str> {
     if reflected_collection_interface(owner) { return collection_header(synthetic_owner(owner, name), name) }
+    if engine_class(owner) || owner == "Random\\Engine" || owner == "Random\\CryptoSafeEngine" {
+        if !internal_methods(owner).contains(name) { return [] }
+        let label = "$owner::$name"
+        return match name {
+            "__construct" => ["internal_method", label, "public", "", "$$seed", "n", "string|int|null"],
+            "generate" => ["internal_method", label, "public", "string"],
+            "jump" | "jumpLong" => ["internal_method", label, "public", "void"],
+            "__unserialize" => ["internal_method", label, "public", "void", "$$data", "", "array"],
+            _ => ["internal_method", label, "public", "array"],
+        }
+    }
     if owner == "Fiber" {
         let label = "Fiber::$name"
         return match name {
@@ -150,6 +161,7 @@ priv fn enum_methods(code: Vec<Instruction>, owner: str) -> Vec<str> {
 }
 
 priv fn internal_prototype(owner: str, name: str) -> str {
+    if engine_class(owner) && name == "generate" { return "Random\\Engine" }
     if date_prototype(owner, name) { return "DateTimeInterface" }
     if owner == "Generator" && collection_methods("Iterator").contains(name) { return "Iterator" }
     if owner == "SplObjectStorage" && name == "seek" { return "SeekableIterator" }

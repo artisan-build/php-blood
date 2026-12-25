@@ -43,6 +43,17 @@ test "string digests release binary buffers across requests" {
     }
 }
 
+test "random engine clones release snapshots and debug arrays" {
+    let code = compile_php("<?php $$a=new Random\\Engine\\Xoshiro256StarStar(42); $$b=clone $$a; $$b->jump(); $$c=unserialize(serialize($$b)); echo count($$c->__debugInfo()['__states'])+($$c->generate()===$$b->generate());")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "getopt releases repeated options and the script argument snapshot" {
     let code = compile_php("<?php $$argv=[];$$o=getopt('a',['a'],$$i);echo count($$o['a'])+$$i;")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {

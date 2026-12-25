@@ -61,11 +61,11 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,688 selected programs in three groups, including all 58 `foreach` programs, all 21 `traits/constant_*` programs and all 18 `use_function` programs.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,689 selected programs in three groups, including all 58 `foreach` programs, all 21 `traits/constant_*` programs and all 18 `use_function` programs.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 2,047 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 2,048 Zend programs against literal `--EXPECT--` bytes.
   They also check 508 standard extension tests (219 array, 178 string, thirteen HTTP, six path, six file, eight stream, one filter, four object, 27 general functions, five math, five network, four image, three versioning, twelve serialization, sixteen URL tests and one top-level INI test), 161 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 347 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
@@ -692,6 +692,8 @@ PHP refuses to extend any enum, yet `ReflectionEnum::isFinal()` returns false fo
 `random_int` samples the inclusive interval, even from `PHP_INT_MIN` to `PHP_INT_MAX`. Kin masks OS randomness to the required number of bits and retries values beyond the last offset. Tests compare bounds, types and diagnostics. They cannot expect two independent draws to match.
 
 [`rand` and `mt_rand`](twister.blood) share a separate, non-cryptographic sequence. Seeding either alias resets both. `rand(20, 10)` swaps the endpoints while `mt_rand(20, 10)` throws. Eight more random extension programs cover ranges, seeded output and the deprecated PHP variant. Kin uses OS entropy for unseeded calls and compares the actual sequence only when the test supplies a seed.
+
+Two `Random\Engine\Xoshiro256StarStar` objects compare equal even with different seeds. `var_dump` shows four state words, but an array cast returns an empty array. [Kin](engines.blood) copies the sequence on clone and saves it across serialization. `Random\Engine\Secure` draws from the OS and [refuses cloning](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/clone/clone_with_010.phpt). Three additional [random engine tests](https://github.com/php/php-src/tree/php-8.5.7/ext/random/tests/02_engine) cover seeds, serialized bytes and rejection of all-zero state. The 10,000-draw reference program exceeds Kin’s instruction budget and stays outside the count.
 
 `array_rand`, `shuffle` and `str_shuffle` draw from that same sequence. Asking for every key of a multi-element array consumes no draws: PHP picks the smaller of the requested and excluded sets and returns the chosen keys in their original order. `shuffle` renumbers keys, while `str_shuffle` moves individual bytes, even inside a UTF-8 character.
 
