@@ -61,11 +61,11 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,653 selected programs in three groups, including all 58 `foreach` programs, all 21 `traits/constant_*` programs and all 18 `use_function` programs.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,654 selected programs in three groups, including all 58 `foreach` programs, all 21 `traits/constant_*` programs and all 18 `use_function` programs.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 2,032 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 2,033 Zend programs against literal `--EXPECT--` bytes.
   They also check 495 standard extension tests (219 array, 178 string, thirteen HTTP, six path, six file, thirteen stream, four object, 27 general functions, five math, five network, three versioning, twelve serialization, three URL tests and one top-level INI test), 146 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 345 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
@@ -444,6 +444,8 @@ Both recursive constructors accept a user `IteratorAggregate` that returns a sup
 For an `IteratorAggregate`, `new IteratorIterator($child, ParentItems::class)` can select the parent's `getIterator()` while `$this` and `get_called_class()` still refer to the child. Pass an `Iterator` directly and PHP checks the second argument's type but ignores even a nonexistent class name.
 
 [`AppendIterator`](append_iterator.blood) preserves each child's keys. If another reference advances the active child, `key()` still reports the old key until `current()` refreshes both the value and the key. The iterator list returned by `getArrayIterator()` is live.
+
+`method_exists($it, 'offsetGet')` can change from false to true and back on the same `AppendIterator`. The object forwards missing methods to its active iterator. A class name has no current child, so `method_exists(AppendIterator::class, 'offsetGet')` stays false.
 
 On an empty `ArrayObject`, `$o[][1] = 2` raises a notice and leaves storage empty. `$o[null][1] = 2` raises a deprecation and writes under the empty string. The Zend offset helpers also exercise `__DIR__ . DIRECTORY_SEPARATOR` paths to supplied files and `preg_quote`, which escapes NUL as `\000` and uses only the first byte of a delimiter.
 

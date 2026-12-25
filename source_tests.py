@@ -151,7 +151,7 @@ lazy_objects/gh15999_001
 lazy_objects/gc_001 lazy_objects/gc_002 lazy_objects/gc_003 lazy_objects/gc_005
 bug36513 bug71086
 bug18556 bug34786 bug42143 bug43183
-bug76965
+bug76901 bug76965
 bug52614 bug72038 bug73960 bug79947
 gh12102_1 gh12102_3
 bug70804 bug72918 bug71724 bug74810 bug72335 bug76869 bug69957 bug75079 bug81159 bug75252
@@ -2158,6 +2158,14 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump($cached->valid(),$cached->key(),$cached->current(),$direct->current());
         try{iterator_to_array(new IteratorIterator(new LimitIterator($a,3)));}
         catch(OutOfBoundsException $e){echo $e->getTraceAsString();}''')
+    compare_source('method_exists follows the live iterator but class names stay fixed', b'''<?php
+        $i=new AppendIterator; var_dump(method_exists($i,'offsetGet'));
+        $i->append(new LimitIterator(new ArrayIterator([3])));
+        var_dump(method_exists($i,'OFFSETGET'),method_exists(AppendIterator::class,'offsetGet'),$i->offsetGet(0));
+        $i->next(); var_dump(method_exists($i,'offsetGet'));
+        $r=(new ReflectionClass(RecursiveTreeIterator::class))->newInstanceWithoutConstructor();
+        var_dump(method_exists($r,'current'));
+        try {method_exists($r,'count');} catch(Error $e){echo $e->getMessage();}''')
     compare_source('AppendIterator refreshes the key on current and keeps a hidden foreach cursor', b'''<?php
         $a=new ArrayIterator(['first'=>2,'second'=>5]);$i=new AppendIterator;
         $i->append($a);$a->next();var_dump($i->key(),$i->current(),$i->key());

@@ -37,7 +37,21 @@ priv fn member_exists(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut look
             if field.owner.is_empty() || field.owner == scope_of(h) { return true }
         }
     }
-    declared_member(h, code, owner, name, method, object)
+    if declared_member(h, code, owner, name, method, object) { return true }
+    if method && subject is .Object(id) {
+        for _ in 0..65 {
+            let wrapper = h.tables[id].lineage[0]
+            if recursive_wrapper(wrapper) && h.tables[id].reflected_object == 0 {
+                out.fatal = "Error: The $wrapper instance wasn't initialized properly"
+                return false
+            }
+            let .Some(inner) = iterator_receiver(h, id) else { return false }
+            if declared_member(h, code, h.tables[inner].lineage[0], name, true, true) { return true }
+            id = inner
+        }
+        out.unsupported = true
+    }
+    false
 }
 
 priv fn declared_member(h: Heap, code: Vec<Instruction>, owner: str, name: str, method: bool, include_private_methods: bool) -> bool {
