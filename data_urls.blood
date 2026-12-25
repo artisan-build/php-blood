@@ -110,7 +110,7 @@ priv fn encode_url(text: Vec<u8>, raw: bool, mut out: Output) -> Vec<u8> {
 }
 
 @derive(Copy)
-priv enum StreamSink { Memory, Temporary, Input, Output, Stdout, Stderr }
+priv enum StreamSink { Memory, Temporary, Input, Output, Stdout, Stderr, Directory }
 
 @derive(Copy)
 priv enum ChunkPhase { Start, Size, Extension, HeaderLF, Body, Separator, BodyLF, Trailer, Raw }
@@ -505,6 +505,7 @@ priv fn resource_list(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
     let live: Vec<bool> = [false, true, true, true]
     for _ in 4..h.next_resource.to_u64() { live.push(false) }
     if h.stream_context != 0 { live[h.stream_context.to_u64()] = true }
+    if h.last_directory != 0 { live[h.last_directory.to_u64()] = true }
     for cell in h.cells { if cell.value is .Stream(id) { live[id.to_u64()] = true } }
     for stream in h.streams {
         let slot = stream.id.to_u64()
@@ -911,6 +912,7 @@ priv fn filter_failure(op: str, name: Vec<u8>, located: bool, mut out: Output) {
 }
 
 priv fn stream_builtin(op: str) -> bool {
+    if op == "opendir" || op == "closedir" || op == "rewinddir" { return true }
     if op == "stream_bucket_new" || op == "stream_bucket_make_writeable" || op == "stream_bucket_append" || op == "stream_bucket_prepend" { return true }
     if filter_attach(op) || op == "stream_filter_remove" { return true }
     if stream_setting(op) { return true }
@@ -1106,6 +1108,7 @@ priv fn stream_metadata(mut h: Heap, id: i64, mut out: Output) -> Value {
         if stream.buffered_end > stream.cursor { unread = stream.buffered_end-stream.cursor }
         unread += stream.decoded.len()-stream.consumed
         if stream.sink is .Input { wrapper = "plainfile" }
+        else if stream.sink is .Directory { wrapper = "plainfile"; kind = "dir" }
         else if stream.sink is .Output { kind = "Output"; mode = "wb" }
         else if stream.data_url { wrapper = "RFC2397"; kind = "RFC2397" }
         else if stream.sink is .Memory {
@@ -1145,7 +1148,7 @@ priv fn stream_metadata(mut h: Heap, id: i64, mut out: Output) -> Value {
     metadata_field(mut h, result, "mode", .Binary(std.bytes.of_str(mode)))
     metadata_field(mut h, result, "unread_bytes", .Int(unread.to_i64()))
     metadata_field(mut h, result, "seekable", .Bool(seekable))
-    metadata_field(mut h, result, "uri", .Binary(move uri))
+    if kind != "dir" { metadata_field(mut h, result, "uri", .Binary(move uri)) }
     .Array(result)
 }
 
@@ -1295,6 +1298,43 @@ priv fn inherited_read_failure(mut h: Heap, index: u64, op: str, mut out: Output
 }
 
 priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    if op == "opendir" {
+        // Supplied files prove their parent directories exist, but the
+        // manifest is not a directory listing. Never query the host.
+        let wrapper = wrapper_index(h, "file")
+        let key = local_file_key(binary_text(args[0]))
+        if key.is_empty() || wrapper == h.wrappers.len() || !h.wrappers[wrapper].owner.is_empty() { out.unsupported = true; return .Null }
+        let prefix = if key.ends_with("/") { key.clone() } else { "$key/" }
+        let known = for file in h.source_files { if file.path.starts_with(prefix) { break true } } else { false }
+        if !known { out.unsupported = true; return .Null }
+        if args.len() == 2 && args[1] is .Stream(context) {
+            if !context_resource(h, context) { out.fatal = "TypeError: opendir(): supplied resource is not a valid Stream-Context resource"; return .Null }
+        } else { let _ = default_context(mut h) }
+        let id = h.next_resource
+        h.next_resource += 1
+        let stream = empty_stream(id, .Directory)
+        stream.mode = "r"
+        stream.writable = false
+        h.streams.push(move stream)
+        h.last_directory = id
+        return .Stream(id)
+    }
+    if op == "closedir" || op == "rewinddir" {
+        let id = if !args.is_empty() && args[0] is .Stream(handle) { handle } else {
+            diagnose(mut out, "Deprecated: $op(): Passing null is deprecated, instead the last opened directory stream should be provided")
+            h.last_directory
+        }
+        if id == 0 { out.fatal = "TypeError: No resource supplied"; return .Null }
+        if resource_kind(h, id) != "stream" { out.fatal = "TypeError: $op(): Argument #1 ($$dir_handle) must be an open stream resource"; return .Null }
+        let index = stream_index(mut h, id)
+        if index == h.streams.len() || !(h.streams[index].sink is .Directory) {
+            out.fatal = "TypeError: $op(): Argument #1 ($$dir_handle) must be a valid Directory resource"
+        } else if op == "closedir" {
+            h.streams[index].closed = true
+            if h.last_directory == id { h.last_directory = 0 }
+        }
+        return .Null
+    }
     if op == "stream_is_local" && !(args[0] is .Stream(_)) { return local_path(mut h, args[0], mut out) }
     let .Stream(id) = args[0] else { assert false; return .Null }
     if op == "stream_bucket_new" {
@@ -1357,7 +1397,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         for stream in h.streams {
             if stream.id == id {
                 if op == "stream_is_local" { return .Bool(!stream.data_url || !stream.filter_prefix.is_empty()) }
-                return .Bool(!(stream.sink is .Memory) && !(stream.sink is .Output))
+                return .Bool(!(stream.sink is .Memory) && !(stream.sink is .Output) && !(stream.sink is .Directory))
             }
             if stream.wrapped && stream.id+1 == id { return .Bool(false) }
         }
@@ -1368,6 +1408,17 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     if op == "stream_set_blocking" || op == "socket_set_blocking" { return .Bool(true) }
     let index = stream_index(mut h, id)
     if index == h.streams.len() { out.unsupported = true; return .Null }
+    if h.streams[index].sink is .Directory {
+        if op == "ftell" { return .Int(0) }
+        if op == "feof" { return .Bool(false) }
+        if op == "rewind" { return .Bool(true) }
+        if op == "fclose" {
+            diagnose(mut out, "Warning: fclose(): cannot close the provided stream, as it must not be manually closed")
+            return .Bool(false)
+        }
+        out.unsupported = true
+        return .Null
+    }
     if (h.brigades.input != 0 || h.brigades.pending is .Some(_)) && h.brigades.stream == index && op != "ftell" && op != "feof" { out.unsupported = true; return .Null }
     if filter_attach(op) {
         if h.streams[index].closed { out.unsupported = true; return .Null }
