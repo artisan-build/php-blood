@@ -3590,7 +3590,12 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(stream_is_local($s),get_resources('stream filter'),fgetc($s),
             stream_get_meta_data($s),stream_get_contents($s));
         $s=fopen('php://filter/write=string.rot13/read=string.tolower/resource=php://temp','w+');
-        fwrite($s,'AbC'); rewind($s); var_dump(stream_get_contents($s));''')
+        fwrite($s,'AbC'); rewind($s); var_dump(stream_get_contents($s));
+        ob_start();
+        $s=fopen('php://filter/write=string.toupper/resource=php://stdout','wb');
+        $t=fopen('php://filter/string.rot13/resource=php://output','w');
+        fwrite($t,'aB'); fwrite($s,'cD');
+        var_dump(ob_get_clean(),ftell($s),ftell($t),stream_get_meta_data($s),get_resources('stream filter'));''')
     compare_source('filter URL opens before looking up the filter list', b'''<?php
         var_dump(file_get_contents('php://filter/resource=data:,ab'));
         var_dump(file_get_contents('php://filter//resource=data:,ab'));

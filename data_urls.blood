@@ -1684,7 +1684,7 @@ priv fn inline_data(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Valu
         if split == url.len() { out.fatal = "Error: No URL resource specified"; return .Null }
         let resource = url[split+10..].clone()
         // Restrict the inner open to terminal streams. No nested wrappers.
-        if resource != "php://memory" && resource != "php://temp" && !resource.starts_with("data:") && !resource.starts_with("/") { out.unsupported = true; return .Null }
+        if resource != "php://memory" && resource != "php://temp" && !output_uri(resource) && !resource.starts_with("data:") && !resource.starts_with("/") { out.unsupported = true; return .Null }
         let inner = args.clone()
         inner[0] = .Binary(std.bytes.of_str(resource))
         let first = out.notices.len()
@@ -1696,6 +1696,10 @@ priv fn inline_data(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Valu
         return result
     }
     terminal_stream(mut h, code, op, args, "", mut out)
+}
+
+priv fn output_uri(path: str) -> bool {
+    path == "php://output" || path == "php://stdout" || path == "php://stderr"
 }
 
 priv fn terminal_stream(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, filters: str, mut out: Output) -> Value {
@@ -1741,7 +1745,7 @@ priv fn terminal_stream(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<
         return .Binary(std.bytes.of_str(key))
     }
     let memory = !source && comma == input.len() && (prefix == "php://memory" || prefix == "php://temp")
-    let sink = op == "fopen" && comma == input.len() && (prefix == "php://output" || prefix == "php://stdout" || prefix == "php://stderr")
+    let sink = op == "fopen" && comma == input.len() && output_uri(prefix)
     if !source && !memory && !sink && !prefix.starts_with("data:") { out.unsupported = true; return .Null }
     let wrapper = wrapper_index(h, if source { "file" } else if memory || sink { "php" } else { "data" })
     if source && wrapper == h.wrappers.len() && (op == "fopen" || op == "file_get_contents" || op == "file" || op == "readfile") {
@@ -1777,14 +1781,7 @@ priv fn terminal_stream(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<
     if sink {
         let modes: Vec<str> = ["w", "wb", "wt", "a", "ab", "at"]
         if !modes.contains(binary_text(args[1])) { out.unsupported = true; return .Null }
-        let id = h.next_resource
-        h.next_resource += 1
-        let kind = if prefix == "php://output" { StreamSink.Output } else if prefix == "php://stdout" { StreamSink.Stdout } else { StreamSink.Stderr }
-        let stream = empty_stream(id, kind)
-        stream.uri = input.clone()
-        stream.mode = binary_text(args[1])
-        h.streams.push(move stream)
-        return .Stream(id)
+        return stream_result(mut h, code, op, args, [], 0, 1, filters, mut out)
     }
     if op == "fopen" && !memory {
         let mode = binary_text(args[1])
@@ -1934,7 +1931,8 @@ priv fn stream_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Va
         h.stream_bytes += bytes.len()+uri.len()+filters.len()
         if h.stream_bytes > 1048576 { out.unsupported = true; return .Null }
         let .Binary(mode) = args[1] else { assert false; return .Null }
-        let data_url = resources == 2 && binary_text(args[0]) != "php://temp"
+        let path = binary_text(args[0])
+        let data_url = resources == 2 && path != "php://temp"
         let writable = false
         let append = false
         for b in mode {
@@ -1942,8 +1940,14 @@ priv fn stream_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Va
             if b == 'a' { append = true }
             if !data_url && (append || b == 'w' || b == '+') { writable = true }
         }
-        let sink = if resources == 1 && binary_text(args[0]) != "php://memory" { StreamSink.Input } else { StreamSink.Memory }
-        let access = if sink is .Input || data_url { binary_text(args[1]) } else { "" }
+        let sink = if path == "php://output" { StreamSink.Output } else if path == "php://stdout" { StreamSink.Stdout }
+            else if path == "php://stderr" { StreamSink.Stderr } else if resources == 1 && path != "php://memory" { StreamSink.Input } else { StreamSink.Memory }
+        if output_uri(path) {
+            for filter in chain {
+                if filter.kind != "user" && !filter.kind.starts_with("string.") { out.unsupported = true; return .Null }
+            }
+        }
+        let access = if !(sink is .Memory) || data_url { binary_text(args[1]) } else { "" }
         h.streams.push(DataStream { id, sink, filter_prefix: filters.clone(), opening: move registered, chain: move chain, buffered_map: plain_bytes(), decoded: [], consumed: 0, uri: uri.clone(), mode: move access, buffered_end: 0, chunk_size: 8192, buffered: sink is .Input, read_capacity: 0, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
         return .Stream(id)
     }
