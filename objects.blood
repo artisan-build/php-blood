@@ -67,6 +67,50 @@ priv fn sensitive_value(mut h: Heap, move value: Value) -> Value {
     .Object(id)
 }
 
+priv fn filter_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
+    let receiver = h.vars[variable(w[3])]
+    let .Object(id) = h.cells[receiver].value else { return false }
+    if !inherits(h.tables[id], "php_user_filter") { return false }
+    let method = for name in internal_methods("php_user_filter") {
+        if std.text.eq_ignore_ascii_case(name, w[1]) { break name.clone() }
+    } else { return false }
+    if implementation(code, h.tables[id].lineage[0], method) < code.len() { return false }
+    let args: Vec<Value> = []
+    for i in 4..w.len() {
+        if w[i].starts_with("...") { out.unsupported = true; return true }
+        args.push(read_value(h, w[i], mut out))
+    }
+    let count: u64 = if method == "filter" { 4 } else { 0 }
+    if args.len() != count {
+        out.fatal = "ArgumentCountError: php_user_filter::$method() expects exactly $count arguments, ${args.len()} given"
+    } else if method == "filter" {
+        // Reflection leaves these parameters untyped, but the native method
+        // still checks both resources before it parses the closing flag.
+        for i in 0..2 {
+            if args[i] is .Stream(_) { continue }
+            let label = if i == 0 { "in" } else { "out" }
+            out.fatal = "TypeError: php_user_filter::filter(): Argument #${i+1} ($$$label) must be of type resource, ${given_type(h, args[i])} given"
+            break
+        }
+        if out.fatal.is_empty() {
+            if args[3] == Value.Null && !h.strict {
+                diagnose(mut out, "Deprecated: php_user_filter::filter(): Passing null to parameter #4 ($$closing) of type bool is deprecated")
+            } else if declared_value(mut h, args[3], "bool", h.strict, mut out) == Value.Undefined {
+                out.fatal = "TypeError: php_user_filter::filter(): Argument #4 ($$closing) must be of type bool, ${given_type(h, args[3])} given"
+            }
+        }
+    }
+    if !out.fatal.is_empty() {
+        let list = allocate(mut h)
+        for arg in args { let cell = create(mut h, arg.clone()); append_dense(mut h, list, cell) }
+        internal_exception(mut h, code, method, "php_user_filter", receiver, list, mut out)
+    } else {
+        let result = if method == "filter" { Value.Int(0) } else if method == "onCreate" { Value.Bool(true) } else { Value.Null }
+        write_slot(mut h, w[2], move result, mut out)
+    }
+    true
+}
+
 priv fn sensitive_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool {
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
     if h.tables[id].lineage[0] != "SensitiveParameterValue" { return false }
@@ -170,6 +214,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
             continue
         }
         if std.text.eq_ignore_ascii_case(next, "stdClass") { lineage.push("stdClass"); break }
+        if std.text.eq_ignore_ascii_case(next, "php_user_filter") { lineage.push("php_user_filter"); break }
         if std.text.eq_ignore_ascii_case(next, "EmptyIterator") { lineage.push("EmptyIterator"); break }
         if std.text.eq_ignore_ascii_case(next, "IteratorIterator") { lineage.push("IteratorIterator"); break }
         if std.text.eq_ignore_ascii_case(next, "SplObjectStorage") {
@@ -210,6 +255,14 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     }
     let id = allocate(mut h)
     h.tables[id].lineage = move lineage
+    if std.text.eq_ignore_ascii_case(next, "php_user_filter") {
+        for key in ["filtername", "params", "stream"] {
+            let field = dynamic_field(key.clone())
+            field.owner = "php_user_filter"
+            field.hint = if key == "filtername" { "string" } else if key == "params" { "mixed" } else { "" }
+            add_field(mut h, id, move field, if key == "stream" { Value.Null } else { Value.Binary([]) })
+        }
+    }
     if spl_container(next) || std.text.eq_ignore_ascii_case(next, "SplObjectStorage") { init_iterator_storage(mut h, id, internal_type(next)) }
     if std.text.eq_ignore_ascii_case(next, "EmptyIterator") { h.tables[id].interfaces = ["Iterator", "Traversable"] }
     if std.text.eq_ignore_ascii_case(next, "IteratorIterator") { h.tables[id].interfaces = iterator_contracts("IteratorIterator") }

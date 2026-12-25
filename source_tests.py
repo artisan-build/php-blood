@@ -2540,7 +2540,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'streams/stream_get_transports', 'streams/stream_get_wrappers', 'streams/stream_is_local', 'streams/stream_get_meta_data_file_error',
                  'streams/stream_context_create_error', 'streams/stream_context_set_options_basic',
                  'streams/stream_context_get_params_001', 'streams/stream_context_set_params_notification_error',
-                 'streams/stream_context_set_params_notification_valid_then_invalid',
+                 'streams/stream_context_set_params_notification_valid_then_invalid', 'streams/stream_filter_register',
                  'strings/show_source_basic', 'strings/show_source_variation1', 'strings/show_source_variation2', 'strings/bug71806',
                  'strings/chunk_split', 'strings/chunk_split_basic',
                  *(f'strings/chunk_split_variation{i}' for i in (4,6,8,11,12,13)),
@@ -2987,6 +2987,19 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(stream_wrapper_restore('Demo'),stream_wrapper_restore('http'),stream_is_local('http://a'));
         var_dump($before,stream_get_wrappers());
         try {stream_wrapper_register('other',1,[]);} catch(TypeError $e){echo $e;}''')
+    compare_source('filter registration defers class lookup and compares binary names', br'''<?php
+        spl_autoload_register(function($name){echo 'loading:', $name;});
+        $before = stream_get_filters();
+        foreach (['demo', 'Demo', "demo\0tail", 'demo', 'convert.*'] as $name)
+            var_dump(stream_filter_register($name, 'NotLoaded'));
+        var_dump($before, stream_get_filters());''')
+    compare_source('user filter defaults and tentative resource arguments', b'''<?php
+        class F extends php_user_filter { function onCreate():bool { return false; } }
+        $f = new F;
+        $n = 42;
+        var_dump($f, $f->onCreate(), $f->filter(STDIN, STDOUT, $n, true), $n, $f->onClose());
+        try { $f->filter(STDIN, 1, $n, false); } catch (TypeError $e) { echo $e; }
+        echo new ReflectionMethod('php_user_filter','filter');''')
     compare_source('stream inventories describe the pinned CLI, including missing wrappers', br'''<?php
         var_dump(stream_get_filters(),stream_get_transports(),stream_get_wrappers());
         foreach (['data:,a','DATA:,a','file://localhost/x','file://other/x','https://example.invalid'] as $s)
