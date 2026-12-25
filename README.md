@@ -249,6 +249,8 @@ Two `SplObjectStorage` instances compare equal when they hold the same objects w
 
 PHP checks overrides in the **parent's method order**. Declare `current()` first in a `SplObjectStorage` subclass and PHP can still report a missing return type on `valid()` first. That deprecation survives [even if PHP cannot resolve the return class on `current()`](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/tentative_type_early_binding.phpt). Subclasses can override individual iterator steps, call the parent implementation and round-trip public, protected and private properties.
 
+`ReflectionMethod` reports a declared `void` return on `SplObjectStorage::seek()` and a tentative `void` on its prototype, `SeekableIterator::seek()`. Kin uses the same parameter definitions for collection interface reflection and override checks. The signatures describe PHP's API, including methods that Kin cannot execute yet.
+
 To reproduce a tracker row, run `python3 source_tests.py` with its flag. Each file gets one verdict across `EXPECT`, `EXPECTF` and `EXPECTREGEX`. A match requires exact stdout, stderr and status in both diagnostic modes. A Blood failure includes unsupported PHP, a mismatch, a timeout or a crash. Excluded files need unsupported PHPT sections or settings. CLI disagreements include unstable PHP output and expectations PHP cannot reproduce on stdin.
 
 The following snapshot predates the PHPT whitespace and filename checks. Across eleven directories, 911 of 1,253 files matched, 173 failed in Kin, 18 had unsupported sections and 151 had CLI disagreements. These directories cover specific features, so their results do not predict compatibility across PHP.

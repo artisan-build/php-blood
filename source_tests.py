@@ -1075,6 +1075,14 @@ if __name__ == '__main__':
             public function &getTimestamp() { static $n = 2; return $n; }
         }
         echo 'declared';''')
+    compare_source('storage methods and their prototypes expose different return contracts', b'''<?php
+        $r=new ReflectionClass(SplObjectStorage::class);
+        foreach (['seek','count','offsetSet','attach','serialize'] as $name) {
+            $m=$r->getMethod($name); echo $m;
+            if ($m->hasPrototype()) echo $m->getPrototype();
+            foreach ($m->getAttributes() as $attr) var_dump($attr->getArguments());
+        }
+        echo new ReflectionMethod(SeekableIterator::class,'current');''')
     compare_source('native method order controls tentative return diagnostics', b'''<?php
         class Bag extends SplObjectStorage {
             function current() {}
