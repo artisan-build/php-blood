@@ -67,7 +67,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "preg_last_error" || op == "preg_last_error_msg" { return 0 }
     if op == "getenv" { return 0 }
     if op == "putenv" || op == "spl_object_hash" { return 1 }
-    if op == "stream_filter_register" || op == "stream_filter_append" || op == "stream_filter_prepend" { return 2 }
+    if op == "stream_filter_register" || filter_attach(op) { return 2 }
     if inventory_builtin(op) { return if op == "get_extension_funcs" || op == "extension_loaded" { 1 } else { 0 } }
     if op == "getopt" || op == "str_getcsv" || path_builtin(op) || stat_builtin(op) { return 1 }
     if op == "header" || op == "random_bytes" { return 1 }
@@ -123,7 +123,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "putenv" { return ["assignment"] }
     if op == "localeconv" || op == "tmpfile" { return [] }
     if op == "stream_filter_register" { return ["filter_name", "class"] }
-    if op == "stream_filter_append" || op == "stream_filter_prepend" { return ["stream", "filter_name", "mode", "params"] }
+    if filter_attach(op) { return ["stream", "filter_name", "mode", "params"] }
     if op == "stream_filter_remove" { return ["stream_filter"] }
     if op == "stream_wrapper_register" || op == "stream_register_wrapper" { return ["protocol", "class", "flags"] }
     if op == "stream_wrapper_restore" || op == "stream_wrapper_unregister" { return ["protocol"] }
@@ -457,8 +457,28 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         ((w[0] == "min" || w[0] == "max") && w.len() == 4 && !w[2].starts_with("...") && !w[3].starts_with("..."))
     let first_notice = out.notices.len()
     let null_filename = !call.inputs.is_empty() && call.inputs[0] == Value.Null
+    let attaching = filter_attach(call.op)
+    let null_filter = attaching && call.inputs.len() > 1 && call.inputs[1] == Value.Null
+    let mode = if attaching && call.trace.len() > 2 { call.trace[2].clone() }
+        else if attaching && call.inputs.len() > 2 { call.inputs[2].clone() } else { Value.Undefined }
     let result = if call.join.cursor > 0 || call.replace.active { resume_elements(mut h, mut call, mut out) }
         else { window_result(mut h, code, call.op, mut call.inputs, direct, mut pending, mut call.join, mut hooks, mut out) }
+    if attaching && first_notice < out.notices.len() {
+        // The mode converts into a local. The filter name changes in place
+        // after any null deprecation, before the lookup warning.
+        for input in call.inputs {
+            if input is .Array(_) || input is .Object(_) { out.unsupported = true; return pc }
+        }
+        let trace = call.inputs.clone()
+        if mode != Value.Undefined { trace[2] = move mode }
+        notice_origin(mut out, first_notice, call.op, trace)
+        if null_filter && out.notices[first_notice].notice.level == 8192 { out.notices[first_notice].inputs[1] = .Null }
+        if result == Value.Undefined && pending == call.inputs.len() && out.fatal.is_empty() && !out.unsupported {
+            let last = out.notices.len()-1
+            out.notices[last].filter = .Some(FilterResume { dst: move call.dst, args: move call.inputs })
+            return pc+1
+        }
+    }
     if first_notice < out.notices.len() && stat_builtin(call.op) {
         // The null deprecation runs before PHP converts the filename.
         if null_filename { notice_origin(mut out, first_notice, call.op, [Value.Null]) }
@@ -690,6 +710,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         return implode_bytes(mut h, op, mut args, direct, mut join, mut out)
     }
+    let before_conversion = out.notices.len()
     let dividend: i64 = 0
     let image_type: i64 = 0
     let wrapper_class = ""
@@ -701,7 +722,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         let label = labels[i]
         let parameter = "#${i+1} ($$$label)"
         if label == "callback" && autoload_builtin(op) { continue }
-        if op == "stream_filter_append" || op == "stream_filter_prepend" {
+        if filter_attach(op) {
             if label == "params" { continue }
             if label == "mode" && args[i] == Value.Undefined { args[i] = .Int(0); continue }
         }
@@ -929,6 +950,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         if label == "image_type" && value is .Int(kind) { image_type = kind; continue }
         args[i] = move value
+        // Suspend after each conversion: the handler may change its own mask.
+        if filter_attach(op) && out.notices.len() > before_conversion { return .Undefined }
     }
     if image_label(op) {
         // Only the MIME lookup narrows PHP's integer to a C int.

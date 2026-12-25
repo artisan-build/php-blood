@@ -312,8 +312,10 @@ priv fn stream_setting(op: str) -> bool {
     }
 }
 
+priv fn filter_attach(op: str) -> bool { op == "stream_filter_append" || op == "stream_filter_prepend" }
+
 priv fn stream_builtin(op: str) -> bool {
-    if op == "stream_filter_append" || op == "stream_filter_prepend" || op == "stream_filter_remove" { return true }
+    if filter_attach(op) || op == "stream_filter_remove" { return true }
     if stream_setting(op) { return true }
     if op == "stream_get_meta_data" || op == "socket_get_status" { return true }
     if op == "stream_is_local" || op == "stream_supports_lock" || op == "stream_isatty" { return true }
@@ -471,8 +473,9 @@ priv fn stream_metadata(mut h: Heap, id: i64, mut out: Output) -> Value {
     .Array(result)
 }
 
-priv fn stream_read_ahead(mut stream: DataStream, start: u64, end: u64, record: bool) {
+priv fn stream_read_ahead(mut stream: DataStream, map: ByteMap, start: u64, end: u64, record: bool) {
     if start == end || stream.buffered_end >= end { return }
+    stream.buffered_map = map
     let loaded = stream.buffered_end
     if loaded < start { loaded = start }
     // php://temp and data: delegate these settings to the inner stream.
@@ -533,11 +536,29 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
     if op == "stream_set_blocking" || op == "socket_set_blocking" { return .Bool(true) }
     let index = stream_index(mut h, id)
     if index == h.streams.len() { out.unsupported = true; return .Null }
-    if op == "stream_filter_append" || op == "stream_filter_prepend" {
+    if filter_attach(op) {
+        if h.streams[index].closed { out.unsupported = true; return .Null }
         let sink = h.streams[index].sink
         if !(sink is .Memory) && !(sink is .Input) && !(sink is .Temporary) { out.unsupported = true; return .Null }
-        let kind = binary_text(args[1]).split("\0")[0].clone()
-        if kind != "string.rot13" && kind != "string.toupper" && kind != "string.tolower" { out.unsupported = true; return .Null }
+        let .Binary(name) = args[1] else { assert false; return .Null }
+        // Registration is binary-safe, but PHP looks up a C string here.
+        let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
+        let kind = std.text.from_utf8_slice(name[..end]) ?? ""
+        if kind != "string.rot13" && kind != "string.toupper" && kind != "string.tolower" {
+            // Never report a missing filter for a known factory we cannot run.
+            if kind == "consumed" || kind == "dechunk" || kind.starts_with("convert.") { out.unsupported = true; return .Null }
+            for pattern in h.filters {
+                let n = pattern.len()
+                if n == end && pattern == name[..end] { out.unsupported = true; return .Null }
+                if n >= 2 && n-1 <= end && pattern[n-1] == '*' && pattern[n-2] == '.' && pattern[..n-1] == name[..n-1] { out.unsupported = true; return .Null }
+            }
+            let message = std.bytes.Bytes.new()
+            message.push_str("$op(): Unable to locate filter \"")
+            message.push_bytes(name[..end])
+            message.push_byte('"')
+            report(mut out, Notice { level: 2, text: message.into_vec(), line: out.line })
+            return .Bool(false)
+        }
         let mode = if args.len() > 2 && args[2] is .Int(n) { n & 3 } else { 0 }
         if mode == 0 { mode = if h.streams[index].writable { 3 } else { 1 } }
         let prepend = op == "stream_filter_prepend"
@@ -570,7 +591,6 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
     if h.streams[index].sink is .Input && h.streams[index].writable && op == "ftruncate" { out.unsupported = true; return .Null }
     if !(h.streams[index].sink is .Memory) && !(h.streams[index].sink is .Temporary) && !(h.streams[index].sink is .Input) && op != "fflush" && op != "fwrite" && op != "fputs" &&
         op != "ftell" && op != "feof" && !(op == "fclose" && id > 3) { out.unsupported = true; return .Null }
-    if !h.streams[index].chain.is_empty() && op == "fgetcsv" { out.unsupported = true; return .Null }
     if op == "fgetcsv" { return csv_read(mut h, index, args, mut out) }
     if op == "fflush" { return .Bool(true) }
     if op == "ftruncate" {
@@ -687,12 +707,10 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
     }
     if short { h.streams[index].eof = true }
     if count+skip == 0 && (op == "fgets" || op == "fgetc" || op == "stream_get_line") { return .Bool(false) }
-    let buffered = h.streams[index].buffered_end
     let bytes: Vec<u8> = []
     for i in 0..count { bytes.push(read_byte(h.streams[index], map, start+i)) }
     if map.active || op == "fgets" || op == "stream_get_line" || (h.streams[index].buffered && h.streams[index].chunk_size > 1) {
-        stream_read_ahead(mut h.streams[index], start, start+count+skip, op == "stream_get_line")
-        if h.streams[index].buffered_end > buffered { h.streams[index].buffered_map = map }
+        stream_read_ahead(mut h.streams[index], map, start, start+count+skip, op == "stream_get_line")
     }
     h.streams[index].position += count+skip
     h.streams[index].cursor += count+skip

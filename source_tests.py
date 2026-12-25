@@ -3009,6 +3009,18 @@ for ($i = 0; $i < 2; ++$i) {
         echo fgetc($s); stream_filter_append($s,'string.rot13',STREAM_FILTER_READ);
         var_dump(stream_get_line($s,10,'Q')); fpassthru($s);
         rewind($s); fpassthru($s); fclose($s); var_dump(get_resource_type($b));''')
+    compare_source('filter conversion can throw before a handle exists', b'''<?php
+        $s=fopen('php://memory','w+');
+        set_error_handler(function($n,$msg){var_dump(get_resources('stream filter'));throw new Exception($msg);});
+        try {stream_filter_append($s,'string.rot13',null);} catch(Throwable $e){echo $e;}
+        try {stream_filter_prepend($s,'unknown','2');} catch(Throwable $e){echo $e;}
+        var_dump(get_resources('stream filter'));''')
+    compare_source('CSV uses filtered bytes across quoted lines and removal', br'''<?php
+        $s=fopen('php://memory','w+');
+        fwrite($s,"a,\"b\nc\"\nd,e\n"); rewind($s);
+        $f=stream_filter_append($s,"string.toupper\0ignored",STREAM_FILTER_READ);
+        var_dump(fgetcsv($s,escape:'')); stream_filter_remove($f);
+        var_dump(fgetcsv($s,escape:''));''')
     compare_source('user filter defaults and tentative resource arguments', b'''<?php
         class F extends php_user_filter { function onCreate():bool { return false; } }
         $f = new F;
