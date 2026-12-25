@@ -130,7 +130,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
-bug18556 bug34786 bug43183
+bug18556 bug34786 bug42143 bug43183
 bug76965
 bug52614 bug72038 bug73960 bug79947
 gh12102_1 gh12102_3
@@ -2055,10 +2055,12 @@ for ($i = 0; $i < 2; ++$i) {
         foreach (['//h:1a','//h:0','//h:','//h:65536','//h:123456','//h?#'] as $u) {
             var_dump(parse_url($u),parse_url($u, PHP_URL_PORT));
         }''')
+    angles = 'sin cos tan asin acos atan log10 deg2rad rad2deg sinh cosh tanh asinh acosh atanh'.split()
     for case in ['url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
                  'array/sort/natcasesort_basic', *(f'array/sort/natcasesort_variation{i}' for i in (4, 5, 6, 7, 8, 10, 11)),
-                 'general_functions/008', 'math/constants', 'math/acos_variation', 'math/asin_variation',
-                 'math/atan_variation', 'math/log10_variation', 'serialize/004', 'serialize/bug23298', 'serialize/bug24063',
+                 'general_functions/008', 'math/constants',
+                 *(f'math/{op}_{suffix}' for op in angles for suffix in ('variation', 'basiclong_64bit')),
+                 'serialize/004', 'serialize/bug23298', 'serialize/bug24063',
                  'general_functions/get_resource_type_basic', 'general_functions/intval_binary_prefix',
                  'general_functions/get_cfg_var_array', 'general_functions/get_cfg_var_basic',
                  *(f'general_functions/get_cfg_var_variation{i}' for i in (2, 4, 5, 7, 9)),
