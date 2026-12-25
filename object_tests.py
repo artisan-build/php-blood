@@ -382,6 +382,10 @@ def dispatch():
         class A {function __wakeup(){echo 'wrong';}
             function __unserialize(array $data){var_dump($this===$data['x']);}}
         var_dump(unserialize('O:1:"A":1:{s:1:"x";r:1;}'));''')
+    compare_source('mapped restoration runs nested hooks before advancing to the next string', b'''<?php
+        class A {function __wakeup(){debug_print_backtrace();}}
+        class B {function __unserialize(array $data){echo 'B';}}
+        var_dump(array_map(unserialize(...), ['k'=>'O:1:"B":1:{i:0;O:1:"A":0:{}}','i:7;']));''')
     diagnostics('a missing closing brace still schedules a complete payload', b'''<?php
         class A {function __unserialize(array $data){var_dump($data);}}
         var_dump(unserialize('O:1:"A":1:{s:1:"x";i:5;'));''')
