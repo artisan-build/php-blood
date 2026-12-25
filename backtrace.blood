@@ -103,7 +103,7 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         }
         let closing = h.frames[index].resume is .Generator(g) && h.generators[generator_index(h, g)].closing
         let consuming = !closing && iterator_consumer(code, caller) && (h.frames[index].resume is .Generator(_) || h.frames[index].resume is .Iteration(_))
-        let explicit = !closing && h.frames[index].resume is .Generator(_) && caller < code.len() && code[caller].words[0] == "invoke"
+        let explicit = !closing && h.frames[index].resume is .Generator(_) && caller < code.len() && (code[caller].words[0] == "invoke" || code[caller].words[0] == "callable")
         let fallback = caller < code.len() && code[caller].words[0] == "callable" && code[caller].words[1] == "fallback_callback"
         let mapping = fallback || (caller < code.len() && code[caller].words[0] == "callable" && array_callback(code[caller].words[1]))
         let cloning = h.frames[index].resume is .Cloning(_) && (code[caller].words[0] == "callable" ||
@@ -223,7 +223,9 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         } else if driver != 0 {
             let words = code[caller].words
             for j in 4..words.len() { values.push(h.cells[h.frames[index].vars[variable(words[j])]].value.clone()) }
-            trace_row(mut h, dst, at, std.text.ascii_lower_str(words[1]), if explicit { "Generator" } else { "Fiber" }, driver, options)
+            let method = if explicit { h.generators[generator_index(h, driver)].driver.clone() } else { std.text.ascii_lower_str(words[1]) }
+            if method == "getreturn" { method = "getReturn" }
+            trace_row(mut h, dst, at, method, if explicit { "Generator" } else { "Fiber" }, driver, options)
         } else if fallback {
             values = callback_inputs(h, code[caller].words, h.frames[index].vars)
             trace_row(mut h, dst, at, "call_user_func", "", 0, options)

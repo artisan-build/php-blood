@@ -169,7 +169,7 @@ priv fn resolve_method(h: Heap, code: Vec<Instruction>, receiver: Value, method:
             return b
         }
     }
-    if parts.len() == 1 && (reflector_kind(owner) || (linked_type(owner) && receiver is .Object(_))) {
+    if parts.len() == 1 && (reflector_kind(owner) || ((linked_type(owner) || owner == "Generator") && receiver is .Object(_))) {
         let b = binding(code.len())
         for name in internal_methods(owner) {
             if !std.text.eq_ignore_ascii_case(name, method) { continue }
@@ -789,6 +789,10 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         call.words[0] = "bound_call"
     } else { call.words[0] = "callable" }
     let offset = argument_offset(call.words)
+    if !b.builtin.is_empty() && b.scope == "Generator" && b.receiver is .Object(id) {
+        if offset != 4 || h.tables[id].generator == 0 || w[w.len()-1].starts_with("...") { out.unsupported = true; return pc }
+        return drive_generator(mut h, code, pc, id, b.builtin[b.scope.len()+2..].clone(), mut out)
+    }
     if !b.builtin.is_empty() && linked_type(b.scope) && b.receiver is .Object(id) {
         if !linked_backed(h.tables[id]) { out.unsupported = true; return pc }
         let name = b.builtin[b.scope.len()+2..].clone()

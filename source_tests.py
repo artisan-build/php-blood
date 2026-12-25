@@ -1879,6 +1879,17 @@ for ($i = 0; $i < 2; ++$i) {
         unset($o); var_dump(spl_object_hash(object:new stdClass));''')
     compare_source('storage failures include the native method frame', b'''<?php
         try { (new SplObjectStorage)->getHash(1); } catch (TypeError $e) { echo $e->getTraceAsString(); }''')
+    compare_source('generator callbacks preserve the driver and prime before accepting an exception', b'''<?php
+        function sequence($active) {
+            var_dump(array_column(debug_backtrace(), 'function'));
+            if ($active) { $x=yield 1; yield $x; }
+            return 7;
+        }
+        $g=sequence(true); $send=$g->send(...); $method='current';
+        var_dump($g->__debugInfo(),$send(5),$g->$method());
+        call_user_func([$g,'next']); var_dump($g->getReturn());
+        $empty=sequence(false); $throw=$empty->throw(...); $ex=new Exception;
+        try { $throw($ex); } catch (Throwable $e) { var_dump($e===$ex,$empty->getReturn()); }''')
     compare_source('MultipleIterator advances each child once and can rewind an empty generator', b'''<?php
         function items($n) { for ($i=0;$i<$n;++$i) yield $i+10=>$i; }
         $m=new MultipleIterator(2); $empty=items(0);

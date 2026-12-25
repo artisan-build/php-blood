@@ -53,7 +53,7 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         return done
     }
     if h.cells[root].value is .Object(generator) && h.tables[generator].generator != 0 {
-        return drive_generator(mut h, code, pc, generator, mut out)
+        return drive_generator(mut h, code, pc, generator, "", mut out)
     }
     let .Int(n) = h.cells[cursor].value else { assert false; return done }
     if words[0] == "delegate" && !(h.cells[root].value is .Array(_)) &&
@@ -879,7 +879,8 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
             release(mut h, root)
             return caller
         }
-        let next = generator_result(mut h, code, caller, g, mut out)
+        let method = h.generators[g].driver.clone()
+        let next = generator_result(mut h, code, caller, g, method, mut out)
         release(mut h, root)
         return next
     }
@@ -2289,7 +2290,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 let _ = preg_callback_row(mut h, code, pc-1, true, mut out)
             }
         } else if op == "invoke" && h.cells[h.vars[variable(ins.words[3])]].value is .Object(id) && h.tables[id].generator != 0 {
-            next = drive_generator(mut h, code, pc, id, mut out)
+            next = drive_generator(mut h, code, pc, id, ins.words[1], mut out)
         } else if op == "invoke" && ins.words.len() == 4 && h.cells[h.vars[variable(ins.words[3])]].value is .Object(id) && h.tables[id].lineage[0] == "MultipleIterator" && collection_methods("Iterator").contains(std.text.ascii_lower_str(ins.words[1])) {
             next = drive_multiple(mut h, code, pc, id, std.text.ascii_lower_str(ins.words[1]), 0, mut out)
         } else if op == "invoke" && explicit_lazy(h, code, ins.words) {
