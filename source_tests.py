@@ -1397,6 +1397,7 @@ if __name__ == '__main__':
                  'methods/pickArrayKeys_error', 'methods/getBytesFromString_error',
                  'methods/getInt_expansion_32', 'methods/getInt_expansion_64',
                  'methods/getFloat_extreme_range', 'methods/getFloat_opposite_signs',
+                 'engine_unsafe_biased', 'engine_unsafe_empty_string', 'engine_unsafe_nul',
                  'methods/getBytes_expansion', 'engine_unsafe_throws', 'engine_unsafe_exits']:
         path = random_tests.parent / '03_randomizer' / (case+'.phpt')
         if check_fixture(path, read_fixture(path)) != 'pass':
@@ -1421,6 +1422,18 @@ if __name__ == '__main__':
         var_dump($r->getInt(0, 9), $e->calls);
         try { $r->getInt(-1, PHP_INT_MAX); } catch (Random\BrokenRandomEngineError $x) { echo $x; }
         echo $e->calls;''')
+    compare_source('User engines discard surplus shuffle bytes and expose converted strings in traces', br'''<?php
+        class E implements Random\Engine {
+            public int $calls = 0;
+            public function generate(): string {
+                if (++$this->calls > 10) throw new Exception;
+                return "\x03\x00\x01";
+            }
+        }
+        $e = new E;
+        $r = new Random\Randomizer($e);
+        var_dump($r->shuffleBytes("a\0bc"), $e->calls, $r->getBytesFromString("abc", 7), $e->calls);
+        try { $r->getBytesFromString(42, "7"); } catch (Exception $x) { echo $x; }''')
     compare_source('Randomizer consumes a wide draw even for a single possible float', br'''<?php
         $e = new Random\Engine\Mt19937(421);
         $r = new Random\Randomizer($e);
@@ -1440,6 +1453,21 @@ if __name__ == '__main__':
         }
         $a = ["x"=>1, 5=>2, 9=>3];
         var_dump($r->shuffleArray($a), $a, $r->shuffleBytes("Ab\0cd"));''')
+    compare_source('User engines keep array snapshots and shared references during a shuffle', br'''<?php
+        class E implements Random\Engine {
+            public int $calls = 0;
+            public function generate(): string {
+                unset($GLOBALS['a']);
+                $GLOBALS['v']++;
+                return pack('V', ++$this->calls);
+            }
+        }
+        $v = 1;
+        $a = ['one'=>&$v, 7=>'B', 'three'=>'C', 0=>'D'];
+        $r = new Random\Randomizer(new E);
+        $b = $r->shuffleArray($a);
+        $v++;
+        var_dump($b, isset($a), $r->pickArrayKeys($b, 3), $r->engine->calls);''')
     compare_source('Randomizer rejects the fifty first duplicate draw', br'''<?php
         $e = new Random\Engine\Mt19937(1);
         $state = $e->__serialize();

@@ -76,6 +76,17 @@ test "random draws retain their receiver until a later callback throws" {
     }
 }
 
+test "interrupted shuffles release the original array after the engine unsets it" {
+    let code = compile_php("<?php class E implements Random\\Engine{public $$i=0;function generate():string{unset($$GLOBALS['a']);if(++$$this->i==2)throw new Exception('stop');return 'abcd';}} $$a=[new stdClass,2,3];try{(new Random\\Randomizer(new E))->shuffleArray($$a);}catch(Exception $$e){echo $$e->getMessage();}")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "stop")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "getopt releases repeated options and the script argument snapshot" {
     let code = compile_php("<?php $$argv=[];$$o=getopt('a',['a'],$$i);echo count($$o['a'])+$$i;")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {

@@ -113,6 +113,13 @@ priv fn pick_index(mut h: Heap, engine: Option<u64>, last: i64, mut out: Output)
     engine_range(mut h.mt, 0, last)
 }
 
+priv fn key_slots(table: Table, size: i64) -> i64 {
+    let last = preceding_entry(table, table.entries.len())
+    let used = last.to_i64()+1
+    if table.packed_capacity != 0 && table.entries[last].key is .Int(k) { used = k+1 }
+    if size*2 >= used { used } else { size }
+}
+
 priv fn random_keys(mut h: Heap, id: u64, count: i64, engine: Option<u64>, mut out: Output) -> Value needs { Entropy } {
     let size = live_count(h.tables[id])
     let label = if engine is .None { "array_rand" } else { "Random\\Randomizer::pickArrayKeys" }
@@ -125,16 +132,14 @@ priv fn random_keys(mut h: Heap, id: u64, count: i64, engine: Option<u64>, mut o
     if out.unsupported { return .Null }
     if count == 1 {
         // PHP retries holes in physical buckets unless fewer than half are live.
-        let last = preceding_entry(h.tables[id], h.tables[id].entries.len())
+        let used = key_slots(h.tables[id], size)
         let packed = h.tables[id].packed_capacity != 0
-        let used = last.to_i64()+1
-        if packed && h.tables[id].entries[last].key is .Int(k) { used = k+1 }
-        if size*2 >= used {
+        if used > size {
             for _ in 0..1024 {
                 let pick = pick_index(mut h, engine, used-1, mut out)
                 if out.unsupported || !out.fatal.is_empty() { return .Null }
                 let i = if packed { position(h.tables[id], .Int(pick)) } else { pick.to_u64() }
-                if i <= last && h.tables[id].entries[i].cell != 0 { return h.tables[id].entries[i].key.clone() }
+                if i < h.tables[id].entries.len() && h.tables[id].entries[i].cell != 0 { return h.tables[id].entries[i].key.clone() }
             }
             out.unsupported = true
             return .Null
@@ -159,6 +164,10 @@ priv fn random_keys(mut h: Heap, id: u64, count: i64, engine: Option<u64>, mut o
         if !marked[i] { marked[i] = true; remaining -= 1; failures = 0 }
         else if rejected_draw(mut failures, mut out) { return .Null }
     }
+    selected_keys(mut h, id, marked, inverse)
+}
+
+priv fn selected_keys(mut h: Heap, id: u64, marked: Vec<bool>, inverse: bool) -> Value {
     let result = allocate(mut h)
     let ordinal: u64 = 0
     for i in 0..h.tables[id].entries.len() {
