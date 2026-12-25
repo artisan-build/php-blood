@@ -2617,6 +2617,14 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('foreach property keeps a reference to the last item', b'''<?php
         $a=[1,2];$o=new stdClass;foreach($a as &$o->x){++$o->x;}
         $o->x=9;var_dump($a);''')
+    compare_source('foreach preserves the nested source and both destination bindings', b'''<?php
+        class C {public static $last;}
+        function &rows(){global $rows;return $rows;}
+        $rows=[];$o=(object)['p'=>[[3=>7,5=>9]]];$copy=$o->p;
+        foreach($o->p[0] as rows()[]=>&C::$last){C::$last++;}
+        foreach($o->p[0] as &rows()[]){}C::$last=4;var_dump($copy,$o,$rows);
+        function detached(){return [];}
+        try{foreach([1] as &detached()[]){}}catch(Error $e){echo $e->getMessage();}''')
     compare_source('defined variables separate plain values but keep reference groups', b'''<?php
         function f($x){$y=&$x;$z=4;$name='dynamic';$$name=2;$t=get_defined_vars();
             $t['y']++;$t['z']++;var_dump($x,$z,$t);}f(1);''')

@@ -85,6 +85,25 @@ priv fn targets(mut p: Parser, prefix: str, mut items: Vec<Target>) -> bool fail
     references
 }
 
+// Binding the fetch temporary would leave the symbol or property attached
+// to its old cell. Commit the write through its own setter instead.
+priv fn target_store(mut p: Parser, before: u64, dst: str, reference: bool, src: str, line: u64) -> bool fails { std.Malformed } {
+    if !dst.starts_with("@") || dst.contains("/") || p.code.len() == before { return false }
+    let last = p.code.len()-1
+    let op = p.code[last].words[0]
+    let field = op == "static_access"
+    if !field && op != "symbol" && op != "global_symbol" { return false }
+    let mode: u64 = if field { 3 } else { 1 }
+    let store = p.code.pop() catch { _ => fail std.Malformed { at: line } }
+    store.words[mode] = if reference { "bind" } else { "write" }
+    if field && !reference { store.words.push("") }
+    if reference { emit(mut p, line, ["ref", dst.clone(), src.clone()]) }
+    else if src.contains("/") { emit(mut p, line, ["list_item", src.clone(), dst.clone()]) }
+    else { emit(mut p, line, ["copy", dst.clone(), src.clone()]) }
+    p.code.push(move store)
+    true
+}
+
 priv fn unpack_into(mut p: Parser, line: u64, items: Vec<Target>, src: str) fails { std.Malformed } {
     let resume = p.cursor
     for item in items {
@@ -112,22 +131,7 @@ priv fn unpack_into(mut p: Parser, line: u64, items: Vec<Target>, src: str) fail
             if p.cursor != item.end { fail std.Malformed { at } }
             move target
         }
-        // Binding the fetch temporary would leave the symbol or property
-        // attached to its old cell. Commit the write through its own setter.
-        if dst.starts_with("@") && !dst.contains("/") && p.code.len() > before {
-            let op = p.code[p.code.len()-1].words[0]
-            if op == "static_access" || op == "symbol" || op == "global_symbol" {
-                let field = op == "static_access"
-                let store = p.code.pop() catch { _ => fail std.Malformed { at } }
-                let mode: u64 = if field { 3 } else { 1 }
-                store.words[mode] = if item.reference { "bind" } else { "write" }
-                if field && !item.reference { store.words.push("") }
-                if item.reference { emit(mut p, line, ["ref", move dst, move path]) }
-                else { emit(mut p, line, ["list_item", move path, move dst]) }
-                p.code.push(move store)
-                continue
-            }
-        }
+        if target_store(mut p, before, dst, item.reference, path, line)? { continue }
         if item.reference { emit(mut p, line, ["ref", move dst, move path]) }
         else {
             let value = temporary(mut p)
