@@ -10,7 +10,10 @@ from tempfile import TemporaryDirectory
 from harness import ENV, FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
-MISSING_UNITS = {ROOT / 'require_once_warning_to_exception.phpt': 'does-not-exist.php'}
+MISSING_UNITS = {
+    ROOT / 'require_once_warning_to_exception.phpt': 'does-not-exist.php',
+    ROOT / 'exceptions/exception_during_include_stat.phpt': 'doesnt_exist.php',
+}
 MATH_FUNCTIONS = 'sin cos tan asin acos atan log10 deg2rad rad2deg sinh cosh tanh asinh acosh atanh'.split()
 COMPANIONS = {
     ROOT / 'dim_assign_001.txt': '5b2d1e3e93b7342c999aaa368454f623e7d7f43ff218a89b825dd33b26f3d2ea',
@@ -296,6 +299,32 @@ def controls():
         script.write_bytes(source)
         if check_output(b'EXPECT', source, expected, script=script, missing='missing.inc') != 'pass':
             raise SystemExit('Missing includes lost the replacement handler or required-file error')
+        source = b'''<?php
+            class Wrapper {
+                public $context;
+                function url_stat($path,$flags) { echo $path, ':', $flags; return false; }
+                function __destruct() { echo ';'; }
+            }
+            stream_wrapper_register('demo', Wrapper::class);
+            set_include_path('demo://a:demo://b');
+            var_dump(@include_once 'missing.inc');'''
+        script.write_bytes(source)
+        expected = b'demo://a/missing.inc:2;demo://b/missing.inc:2;' * 2 + b'bool(false)'
+        if check_output(b'EXPECT', source, expected, script=script, missing='missing.inc') != 'pass':
+            raise SystemExit('include_once must release each wrapper and repeat a failed search')
+        source = b'''<?php
+            class Wrapper {
+                public $context=12;
+                function __construct() { var_dump($this->context); throw new Exception('stop'); }
+                function url_stat($path,$flags) { echo 'unreachable'; return false; }
+                function __destruct() { echo 'released:'; }
+            }
+            stream_wrapper_register('demo', Wrapper::class);
+            set_include_path('demo://a');
+            try { require 'missing.inc'; } catch (Exception $e) { echo $e->getTrace()[1]['function']; }'''
+        script.write_bytes(source)
+        if check_output(b'EXPECT', source, b'NULL\nreleased:require', script=script, missing='missing.inc') != 'pass':
+            raise SystemExit('Wrapper construction lost the context, destructor or include frame')
     for source, message in [(b'<?php echo [1,\n2);', "Unclosed '[' on line 1 does not match ')'"),
                             (b'<?php echo 1; }', "Unmatched '}'"),
                             (b'<?php function f(){\n echo "}";\n', "Unclosed '{' on line 1")]:

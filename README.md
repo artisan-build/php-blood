@@ -61,13 +61,13 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,677 selected programs in three groups, including all 58 `foreach` programs, all 21 `traits/constant_*` programs and all 18 `use_function` programs.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,678 selected programs in three groups, including all 58 `foreach` programs, all 21 `traits/constant_*` programs and all 18 `use_function` programs.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 2,045 Zend programs against literal `--EXPECT--` bytes.
   They also check 500 standard extension tests (219 array, 178 string, thirteen HTTP, six path, six file, fourteen stream, four object, 27 general functions, five math, five network, four image, three versioning, twelve serialization, three URL tests and one top-level INI test), 155 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
-* Another 345 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
+* Another 346 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 2,287 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 211 standard extension tests, 58 SPL tests and 18 core output tests. Another 25 SPL programs, 223 standard extension programs and six core output programs use the literal PHPT rules above. The runner accepts `opcache.optimization_level=0` and passes it to PHP with CLI caching disabled. Kin has no OPcache.
@@ -1036,6 +1036,8 @@ With `ENT_QUOTES | ENT_XHTML`, [`htmlspecialchars`](html.blood) writes `&apos;` 
 The stream inventories describe PHP’s pinned CLI. Kin never opens network connections. [`stream_is_local`](https://github.com/php/php-src/blob/php-8.5.7/main/streams/streams.c#L2003-L2037) checks the wrapper, so `data:,x` counts as remote. The pinned CLI lacks an HTTPS wrapper: `https://example.invalid` warns and falls back to a local path. Lock and terminal probes model the harness’s pipes and supplied streams.
 
 `stream_wrapper_register` accepts an already declared class even if it has no methods. Restoring a replaced built-in wrapper moves it to the end of `stream_get_wrappers()`. Kin tracks registration, removal, restoration and `STREAM_IS_URL` per request. Opening a custom wrapper remains unsupported.
+
+For an explicitly absent file, Kin can search an `include_path` made of local user wrappers whose `url_stat()` returns false or [throws](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/exceptions/exception_during_include_stat.phpt). PHP searches twice on an `include_once` miss. Each probe creates a fresh wrapper, sets its context to null before construction and runs its destructor even if the constructor throws. Kin refuses successful stat results rather than opening a file.
 
 `stream_get_line` consumes the delimiter only when it fits entirely inside the length limit. `stream_copy_to_stream` copies between distinct buffers. An offset of zero keeps the current position, unlike `stream_get_contents`. A data URL also accepts `r+`, `rb+` and `r+b`. PHP rejects `fwrite` on it but lets `ftruncate` shorten its decoded buffer.
 

@@ -173,12 +173,12 @@ priv fn resource_list(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
     .Array(result)
 }
 
-priv struct StreamWrapper { name: str, native: bool, local: bool }
+priv struct StreamWrapper { name: str, owner: str, local: bool }
 
 priv fn default_wrappers() -> Vec<StreamWrapper> {
     let result: Vec<StreamWrapper> = []
     for name in ["php", "file", "glob", "data", "http", "ftp"] {
-        result.push(StreamWrapper { name: name.clone(), native: true, local: name == "php" || name == "file" || name == "glob" })
+        result.push(StreamWrapper { name: name.clone(), owner: "", local: name == "php" || name == "file" || name == "glob" })
     }
     move result
 }
@@ -209,7 +209,7 @@ priv fn wrapper_call(mut h: Heap, op: str, args: Vec<Value>, owner: str, mut out
         }
         if present { diagnose(mut out, "Warning: $op(): Protocol $name:// is already defined."); return .Bool(false) }
         let url = args.len() == 3 && args[2] is .Int(flags) && (flags & 1) != 0
-        h.wrappers.push(StreamWrapper { name: move name, native: false, local: !url })
+        h.wrappers.push(StreamWrapper { name: move name, owner: owner.clone(), local: !url })
         return .Bool(true)
     }
     let restore = op == "stream_wrapper_restore"
@@ -219,7 +219,7 @@ priv fn wrapper_call(mut h: Heap, op: str, args: Vec<Value>, owner: str, mut out
         diagnose(mut out, "Warning: $op(): $name:// never existed, nothing to restore")
         return .Bool(false)
     }
-    if restore && present && h.wrappers[index].native {
+    if restore && present && h.wrappers[index].owner.is_empty() {
         diagnose(mut out, "Notice: $op(): $name:// was never changed, nothing to restore")
         return .Bool(true)
     }
@@ -638,7 +638,7 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     let sink = op == "fopen" && comma == input.len() && (prefix == "php://output" || prefix == "php://stdout" || prefix == "php://stderr")
     if !source && !memory && !sink && !prefix.starts_with("data:") { out.unsupported = true; return .Null }
     let wrapper = wrapper_index(h, if source { "file" } else if memory || sink { "php" } else { "data" })
-    if wrapper == h.wrappers.len() || !h.wrappers[wrapper].native { out.unsupported = true; return .Null }
+    if wrapper == h.wrappers.len() || !h.wrappers[wrapper].owner.is_empty() { out.unsupported = true; return .Null }
     if file_highlight(op) && prefix.starts_with("data:") {
         // The compiler opens highlighted files under include policy.
         let url = binary_text(args[0])
