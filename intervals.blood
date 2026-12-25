@@ -122,12 +122,34 @@ priv fn duration_parts(input: Vec<u8>, mut out: Output) -> Option<Vec<i64>> {
     if found { .Some(move parts) } else { .None }
 }
 
+priv fn interval_component(name: str) -> bool {
+    match name { "y" | "m" | "d" | "h" | "i" | "s" | "f" | "invert" => true, _ => false }
+}
+
+priv fn interval_assignment(mut h: Heap, name: str, v: Value, mut out: Output) -> Value {
+    if name != "f" {
+        let .Int(n) = convert(mut h, v, "int", mut out) else { out.unsupported = true; return .Null }
+        return .Int(if name == "invert" { signed_int32(n) } else { n })
+    }
+    // The setter truncates once. Never truncate the rounded public float a second time.
+    let fraction = as_float(convert(mut h, v, "float", mut out))
+    if !(fraction >= -1000000000.0 && fraction <= 1000000000.0) { out.unsupported = true; return .Null }
+    let us = (fraction*1000000.0).to_i64()
+    .Double((us.to_f64()/1000000.0).to_bits())
+}
+
+priv fn interval_micros(raw: Value, mut out: Output) -> i64 {
+    let .Double(bits) = raw else { out.unsupported = true; return 0 }
+    let f = std.f64.from_bits(bits)
+    if !(f >= -1000000000.0 && f <= 1000000000.0) { out.unsupported = true; return 0 }
+    (f*1000000.0+if f < 0.0 { -0.5 } else { 0.5 }).to_i64()
+}
+
 priv fn apply_interval(mut h: Heap, id: u64, delta: u64, subtract: bool, mut out: Output) -> Value {
     let .Some(time) = h.tables[id].instant else { out.unsupported = true; return .Null }
     let .Int(invert) = calendar_part(h, delta, "invert") else { out.unsupported = true; return .Null }
-    let .Double(bits) = calendar_part(h, delta, "f") else { out.unsupported = true; return .Null }
-    let fraction = std.f64.from_bits(bits)
-    if !(fraction >= 0.0 && fraction < 1.0) { out.unsupported = true; return .Null }
+    let fraction = interval_micros(calendar_part(h, delta, "f"), mut out)
+    if out.unsupported { return .Null }
     let sign: i64 = if subtract != (invert != 0) { -1 } else { 1 }
     let parts: Vec<i64> = []
     for field in ["y", "m", "d", "h", "i", "s"] {
@@ -140,7 +162,7 @@ priv fn apply_interval(mut h: Heap, id: u64, delta: u64, subtract: bool, mut out
     let month = local.month+parts[1]
     let years = floor_div(month-1, 12)
     let day = calendar_day(local.year+parts[0]+years, month-years*12, local.day+parts[2])
-    let us = time.micros+sign*(fraction*1000000.0+0.5).to_i64()
+    let us = time.micros+sign*fraction
     let carry = floor_div(us, 1000000)
     let clock = local.time+parts[3]*3600+parts[4]*60+parts[5]+carry-zone_seconds(time.zone)
     store_instant(mut h, id, Instant { seconds: calendar_seconds(day, clock), micros: us-carry*1000000, zone: time.zone })
@@ -170,10 +192,8 @@ priv fn interval_format(h: Heap, id: u64, pattern: Vec<u8>, mut out: Output) -> 
         let raw = calendar_part(h, id, field)
         if field == "days" && raw == Value.Bool(false) { text.push_str("(unknown)"); continue }
         // PHP narrows the displayed components except seconds and total days.
-        let value = if raw is .Int(n) { if field == "s" || field == "days" { n } else { signed_int32(n) } } else if field == "f" && raw is .Double(bits) {
-            let fraction = std.f64.from_bits(bits)
-            if !(fraction >= 0.0 && fraction < 1.0) { out.unsupported = true; return .Null }
-            (fraction*1000000.0+0.5).to_i64()
+        let value = if raw is .Int(n) { if field == "s" || field == "days" { n } else { signed_int32(n) } } else if field == "f" {
+            interval_micros(raw, mut out)
         } else { out.unsupported = true; return .Null }
         text.push_str(date_digits(value, if c == 'F' { 6 } else if c >= 'A' && c <= 'Z' { 2 } else { 1 }))
     }

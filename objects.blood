@@ -359,10 +359,20 @@ priv fn property_read(h: Heap, id: u64, name: str, mut out: Output) -> u64 {
     c
 }
 
+priv fn read_property_value(h: Heap, id: u64, name: str, cell: u64) -> Value {
+    if cell == 0 { return .Null }
+    let value = h.cells[cell].value
+    // PHP's direct interval getter exposes the -1 sentinel as an integer.
+    // The object dump and array view still expose the floating-point fraction.
+    if name == "f" && value == Value.Double((-1.0f64).to_bits()) && inherits(h.tables[id], "DateInterval") { return .Int(-1) }
+    value.clone()
+}
+
 priv fn property_write(mut h: Heap, id: u64, name: str, mode: WriteMode, mut out: Output) -> Option<Place> {
     let real = property_instance(h, id, name)
     if real != id { return property_write(mut h, real, name, mode, mut out) }
     let reflector_type = h.tables[id].lineage[0]
+    if mode == WriteMode.Remove && inherits(h.tables[id], "DateInterval") && (interval_component(name) || name == "days") { return .None }
     if reflector_kind(reflector_type) && (name == "name" || (reflector_has_class(reflector_type) && name == "class")) {
         if mode == WriteMode.Remove { out.unsupported = true }
         else { out.fatal = "ReflectionException: Cannot set read-only property $reflector_type::$$$name" }

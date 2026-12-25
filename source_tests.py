@@ -1324,7 +1324,17 @@ if __name__ == '__main__':
         $d->add($i);
         (void) $d->sub($i);
     ''')
-    for case in ['date_add_basic', 'date_sub_basic', 'DateInterval_format', 'DateInterval_format_a', 'DateInterval_days_prop1',
+    compare_source('interval field assignments return the input before coercion', b'''<?php
+        $i = new DateInterval('P1D');
+        var_dump($i->m = '2.3', $i->m);
+        foreach ([0.000249, -1, 1.1234569] as $f) {
+            var_dump($i->f = $f, $i->f, get_object_vars($i)['f'], $i->format('%F'));
+            unset($i->f);
+            var_dump($i->f);
+        }
+    ''')
+    for case in ['bug80998', 'bug76462', 'bug75222', 'bug69587', 'bug52738',
+                 'date_add_basic', 'date_sub_basic', 'DateInterval_format', 'DateInterval_format_a', 'DateInterval_days_prop1',
                  'DateInterval_write_property_return',
                  'gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
                  'localtime_variation4', 'localtime_variation5', 'gh14383', 'gh7758',
