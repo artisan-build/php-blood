@@ -83,7 +83,7 @@ priv fn consumer_loop(mut p: Parser, line: u64, move setup: Vec<str>) {
 priv fn iterator_consumer(code: Vec<Instruction>, pc: u64) -> bool {
     if pc < 2 || pc >= code.len() || code[pc].words[0] != "next" || code[pc].words.len() != 6 { return false }
     let op = code[pc-2].words[0]
-    op == "iterator_count" || op == "iterator_to_array"
+    op == "iterator_count" || op == "iterator_to_array" || (op == "map_init" && code[pc-2].words[5] == "iterator_apply")
 }
 
 priv fn discard_keys(h: Heap, flag: str) -> bool {
@@ -260,7 +260,11 @@ priv fn resume_iteration(mut h: Heap, code: Vec<Instruction>, pc: u64, method: s
             h.active_unit = if pc < h.unit_at.len() { h.unit_at[pc] } else { 0 }
             out.file = source_file(h, code, pc)
             out.fatal = "Exception: Objects returned by ${h.tables[id].lineage[0]}::getIterator() must be traversable or implement interface Iterator"
-            if iterator_consumer(code, pc) { builtin_error(mut h, code, pc-2, code[pc-2].words[0], 2, mut out) }
+            if iterator_consumer(code, pc) {
+                let setup = code[pc-2].words
+                if setup[0] == "map_init" { builtin_error(mut h, code, pc-2, setup[5], setup.len(), mut out) }
+                else { builtin_error(mut h, code, pc-2, setup[0], 2, mut out) }
+            }
             return pc
         }
         bind(mut h, .Var(root), result)

@@ -2065,7 +2065,13 @@ for ($i = 0; $i < 2; ++$i) {
         if result != 'pass':
             raise SystemExit(f'SPL/{case}: {result}')
         print('PASS SPL', case)
-    for case in ['spl_classes', 'bug70053', 'SplHeap_isEmpty', 'heap_001', 'heap_002', 'heap_007', 'heap_008', 'heap_009',
+    compare_source('iterator_apply counts the stopping callback and forwards only explicit arguments', b'''<?php
+        $it=new ArrayIterator([3,5,7]);$n=0;
+        $cb=function(&$n)use($it){$n+=$it->current();return $n<8;};
+        var_dump(iterator_apply(args:['n'=>&$n],iterator:$it,callback:$cb),$n,$it->key());
+        try{iterator_apply($it,fn()=>true,['bad'=>42]);}catch(Error $e){echo $e->getMessage();}''')
+    for case in ['spl_007', 'spl_iterator_apply_error',
+                 'spl_classes', 'bug70053', 'SplHeap_isEmpty', 'heap_001', 'heap_002', 'heap_007', 'heap_008', 'heap_009',
                  'heap_it_current_empty', 'spl_heap_isempty', 'pqueue_001', 'pqueue_003', 'pqueue_004',
                  'pqueue_compare_basic', 'pqueue_current_error', 'spl_pq_top_basic', 'spl_pq_top_error_empty',
                  'SplHeap_serialize_error_handling', 'SplPriorityQueue_unserialize_invalid_flags',

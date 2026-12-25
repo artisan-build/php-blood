@@ -7,10 +7,11 @@ priv fn preg_callback_op(op: str) -> bool { op == "preg_replace_callback" || op 
 
 priv fn array_callback(op: str) -> bool {
     walking(op) || user_sort(op) || assoc_callback(op) || preg_callback_op(op) || op == "array_map" || op == "array_filter" || op == "array_reduce" || op == "array_find" ||
-        op == "array_find_key" || op == "array_any" || op == "array_all"
+        op == "array_find_key" || op == "array_any" || op == "array_all" || op == "iterator_apply"
 }
 
 priv fn map_header(op: str) -> Vec<str> {
+    if op == "iterator_apply" { return native_signature(op) }
     if assoc_callback(op) { return ["function", op.clone(), "copy", "array", "$$array", "", "array", "$$rest", "...", ""] }
     if op == "preg_replace_callback_array" { return ["function", op.clone(), "copy", "", "$$pattern", "", "array", "$$subject", "", "", "$$limit", "i-1", "int", "&$$count", "n", "", "$$flags", "i0", "int"] }
     if op == "preg_replace_callback" { return ["function", op.clone(), "copy", "", "$$pattern", "", "", "$$callback", "", "callable", "$$subject", "", "", "$$limit", "i-1", "int", "&$$count", "n", "", "$$flags", "i0", "int"] }
@@ -81,7 +82,11 @@ priv fn map_loop(mut p: Parser, line: u64, dst: str, op: str, move columns: str)
     let result = temporary(mut p)
     let begin = p.code.len()
     emit(mut p, line, ["map_init", columns.clone(), dst.clone(), callback.clone(), cursors.clone(), op.clone()])
+    // Like iterator_count, apply asks only whether another item exists.
+    // Keep the original iterator in columns even when an aggregate hands off.
+    if op == "iterator_apply" { emit(mut p, line, ["set", cursors.clone(), "i0"]) }
     let step = p.code.len()
+    if op == "iterator_apply" { emit(mut p, line, ["next", key.clone(), cursors.clone(), "", "", ""]) }
     let row = if op == "array_map" { "map_row" } else if preg_callback_op(op) { "preg_row" } else { "scan_row" }
     emit(mut p, line, [move row, columns.clone(), cursors.clone(), key.clone(), args.clone(), result.clone(), dst.clone(), op.clone()])
     emit(mut p, line, ["callable", op.clone(), result.clone(), move callback, "...$args"])
