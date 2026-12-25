@@ -208,6 +208,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "unpack" { return ["format", "string", "offset"] }
     if math_builtin(op) {
         return match op {
+            "pi" => [],
             "fpow" => ["num", "exponent"], "log" => ["num", "base"], "fmod" => ["num1", "num2"],
             "atan2" => ["y", "x"], "hypot" => ["x", "y"], _ => ["num"],
         }
@@ -316,6 +317,8 @@ priv fn window_labels(op: str) -> Vec<str> {
 
 priv struct WindowCall { op: str, dst: str, inputs: Vec<Value>, pending: u64, trace: Vec<Value>, join: JoinState, replace: Replacement }
 
+priv fn keeps_forwarded_args(op: str) -> bool { byte_transform(op) || math_builtin(op) }
+
 priv fn window_header(op: str) -> Vec<str> {
     let header: Vec<str> = ["function", op.clone(), "copy", ""]
     for label in window_labels(op) {
@@ -339,7 +342,7 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
         let last = w.len()-1
         for i in base..last { inputs.push(read_value(h, w[i], mut out)) }
         let .Array(id) = h.cells[h.vars[variable(w[last][3..])]].value else { assert false; return pc }
-        if w[1] == "call_user_func" && byte_transform(op) {
+        if w[1] == "call_user_func" && keeps_forwarded_args(op) {
             // The wrapper collects names before entering the target. Leave
             // its original argument order intact for exception traces.
             let header = window_header(op)
@@ -402,7 +405,10 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
         return serialize_call(mut h, code, pc, dst, inputs[0], move state, 0, mut out)
     }
     if random_builtin(op) || math_builtin(op) {
+        let strict = h.strict
+        if w[0] == "callable" && w[1] == "call_user_func" && w[w.len()-1].starts_with("...") && math_builtin(op) { h.strict = false }
         let value = if math_builtin(op) { math_call(mut h, op, inputs, mut out) } else { random_call(mut h, op, inputs, mut out) }
+        h.strict = strict
         if out.fatal.is_empty() { write_slot(mut h, dst, move value, mut out) }
         else { callback_error(mut h, code, pc, op, inputs, mut out) }
         return pc+1

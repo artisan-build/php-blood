@@ -488,7 +488,7 @@ priv fn callback_inputs(h: Heap, words: Vec<str>, vars: Vec<u64>, start: u64) ->
 
 priv fn callback_error(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, inputs: Vec<Value>, mut out: Output) {
     let w = code[pc].words
-    let forwarded = w[0] == "callable" && w[1] == "call_user_func" && w[w.len()-1].starts_with("...") && (op.is_empty() || byte_transform(op))
+    let forwarded = w[0] == "callable" && w[1] == "call_user_func" && w[w.len()-1].starts_with("...") && (op.is_empty() || keeps_forwarded_args(op))
     if !forwarded && (w[0] != "callable" || w[1] != "fallback_callback") {
         window_error(mut h, code, op, inputs, mut out)
         return
@@ -503,7 +503,9 @@ priv fn callback_error(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, in
     }
     internal_exception(mut h, code, "call_user_func", "", 0, outer, mut out)
     if op.is_empty() { return }
-    let inner = trace_inputs(mut h, inputs)
+    let bound = inputs.clone()
+    for i in 0..bound.len() { if bound[i] == Value.Undefined { bound[i] = .Null } }
+    let inner = trace_inputs(mut h, bound)
     prepend_internal_frame(mut h, 0, op, "", 0, inner)
 }
 
