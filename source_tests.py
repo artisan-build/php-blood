@@ -1386,11 +1386,20 @@ if __name__ == '__main__':
             raise SystemExit(f'Failed random extension PHPT: {case}')
         print('PASS', case)
     for case in ['xoshiro256starstar_seed', 'xoshiro256starstar_serialize', 'xoshiro256starstar_unserialize_zero_state',
-                 'mt19937_error', 'mt19937_serialize']:
+                 'mt19937_error', 'mt19937_serialize', 'pcgoneseq128xslrr64_seed', 'pcgoneseq128xslrr64_serialize',
+                 'all_serialize_error']:
         path = random_tests.parent / '02_engine' / (case+'.phpt')
         if check_fixture(path, read_fixture(path)) != 'pass':
             raise SystemExit(f'Failed random engine PHPT: {case}')
         print('PASS', case)
+    compare_source('PCG jumps compose and rejected distances leave the state alone', br'''<?php
+        $a = new Random\Engine\PcgOneseq128XslRr64("12345678abcdefgh");
+        $b = clone $a;
+        $a->jump(advance: PHP_INT_MAX);
+        $b->jump(PHP_INT_MAX - 31);
+        $b->jump(31);
+        try { $b->jump(-1); } catch (ValueError $e) { echo $e->getMessage(); }
+        var_dump(bin2hex($a->generate()), bin2hex($b->generate()));''')
     compare_source('Mt19937 snapshots at the block boundary leave the global stream alone', br'''<?php
         mt_srand(91);
         $e = new Random\Engine\Mt19937(mode: MT_RAND_MT19937, seed: -1);
