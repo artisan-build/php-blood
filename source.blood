@@ -1885,18 +1885,45 @@ priv fn top_level(mut p: Parser) fails { std.Malformed } {
                 } else {
                     let begin = p.code.len()
                     let result = expression(mut p)?
-                    // Folded literals leave the constant evaluator's line alone.
-                    // A runtime lookup moves it, even for later array keys.
+                    // PHP visits both arms of a dynamic conditional at compile time.
+                    // Only a folded condition removes lookups from the diagnostic location.
                     let diagnostic_line = line
+                    let skipped_until = begin
+                    let skip_else: Vec<u64> = []
                     let i = begin
                     while i < p.code.len() {
                         if p.code[i].words[0] == "lambda" { i = p.code[i].target; continue }
                         if p.code[i].words[0] == "spread" { p.code[i].words[0] = "constant_spread" }
-                        if p.code[i].words[0] == "lookup_const" && builtin_constant(p.code[i].words[2]) == Value.Undefined {
-                            diagnostic_line = p.code[i].line
+                        if i >= skipped_until {
+                            let branch = p.code[i].words[0]
+                            if branch == "lookup_const" && builtin_constant(p.code[i].words[2]) == Value.Undefined {
+                                diagnostic_line = p.code[i].line
+                            } else if branch == "jump" && !skip_else.is_empty() && skip_else[skip_else.len()-1] == i {
+                                let _ = skip_else.pop() ?? 0
+                                skipped_until = p.code[i].target
+                            } else if i > begin && (branch == "unless" || branch == "when" || branch == "not_null") {
+                                let src = i-1
+                                let path = p.code[i].words[1].clone()
+                                if src > begin && (p.code[src].words[0] == "bool" || p.code[src].words[0] == "copy") && p.code[src].words[1] == path {
+                                    path = p.code[src].words[2].clone()
+                                    src -= 1
+                                }
+                                let w = p.code[src].words
+                                if (w[0] == "set" || w[0] == "lookup_const") && w[1] == path {
+                                    let v = if w[0] == "set" { literal(w[2]) } else { builtin_constant(w[2]) }
+                                    if v != Value.Undefined {
+                                        let taken = if branch == "not_null" { v != Value.Null } else { non_array_truth(v) == (branch == "when") }
+                                        let target = p.code[i].target
+                                        if taken { skipped_until = target }
+                                        else if target > i && p.code[target-1].words[0] == "jump" { skip_else.push(target-1) }
+                                    }
+                                }
+                            }
                         }
-                        if p.code[i].words[0] == "element" { p.code[i].line = diagnostic_line }
                         if p.code[i].words[0] == "fetch" { p.code[i].words[0] = "constant_fetch" }
+                        if p.code[i].words[0] == "element" || p.code[i].words[0] == "constant_fetch" {
+                            p.code[i].line = diagnostic_line
+                        }
                         if p.code[i].words[0] == "first" { constant_callable(mut p, begin, i, line) }
                         let op = p.code[i].words[0]
                         let folded_class = op == "declaration_error" && p.code[i].words.len() == 3 && p.code[i].words[2] == "object_class"

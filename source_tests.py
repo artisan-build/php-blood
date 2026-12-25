@@ -1211,6 +1211,20 @@ if __name__ == '__main__':
         namespace Example;
         function where($source=[__DiR__, __FiLe__, __LiNe__, __NameSpace__]) {var_dump($source);}
         where();''')
+    compare_source('Folding a branch removes its constant lookup from the warning location', b'''<?php
+        const FLAG = false, LABEL = 'text';
+        const A =
+            __FILE__
+            ?->name;
+        const B =
+            (FLAG
+             ? LABEL : 7)
+            ->name;
+        const C =
+            (false
+             ? LABEL : 7)
+            ->name;
+        var_dump(A, B, C);''')
     compare_source('line comments stop at close tags', b'<?PHP // ?>yes<?php # ?>!<?= "?>" ?>', b'yes!?>')
     compare_source('nested template blocks', b'''<?php foreach([0,1,2] as $i): ?><?php if(!$i): ?>a<?php elseif($i==1): ?>b<?php else: ?><?= $i ?><?php endif; endforeach; ?>''', b'ab2')
     compare_source('loop control across tags', b'<?php for($i=0;$i<3;$i++): if($i==1) continue; ?>[<?=$i?>]<?php endfor; while($i>1): echo --$i; endwhile;', b'[0][2]21')
