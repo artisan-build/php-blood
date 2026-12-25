@@ -1032,12 +1032,85 @@ priv fn declare_statement(mut p: Parser, header: u64, encoding_allowed: bool) fa
 
 priv struct SourceUnit { name: str, source: str, short_tags: bool, prepend: bool, missing: bool }
 
+priv fn wrapper_instance(mut p: Parser, line: u64, owner: str, obj: str, status: str) {
+    emit(mut p, line, ["new", obj.clone(), ":$owner"])
+    // Unlike ordinary new, PHP destroys this wrapper even if setting
+    // context or running the constructor throws.
+    emit(mut p, line, ["constructed", obj.clone()])
+    emit(mut p, line, ["set", status.clone(), "n"])
+    emit(mut p, line, ["copy", "$obj/.context", status.clone()])
+    emit(mut p, line, ["construct", "__construct", status.clone(), obj.clone()])
+}
+
+// The receiver survives between callbacks, but each invocation consumes
+// its own temporary. Never compile bytes returned by user code.
+priv fn wrapper_method(mut p: Parser, line: u64, directive: str, obj: str, status: str, method: str, args: Vec<str>) {
+    let receiver = temporary(mut p)
+    let call: Vec<str> = ["invoke", method.clone(), status.clone(), receiver.clone()]
+    for arg in args { call.push(arg.clone()) }
+    emit(mut p, line, ["wrapper_method", directive.clone(), obj.clone(), move receiver, method.clone()])
+    emit(mut p, line, move call)
+}
+
 // An include shares the caller's variables but starts its own line numbering.
 // Match only explicitly supplied relative names. Never open a host path.
 priv fn include_unit(mut p: Parser, move directive: str) -> str fails { std.Malformed } {
     let line = row(p)
     p.cursor += 1
     let wrapped = accept(mut p, "(")
+    if (peek(p).starts_with("'") || peek(p).starts_with("\"")) && peek(p).contains("://") {
+        let token = take_token(mut p)?
+        let path = std.text.from_utf8_slice(quoted_bytes(mut p.code, token, line)?)?
+        if wrapped { expect(mut p, ")")? }
+        if path.contains("\0") || path.len() >= 4096 || !path.contains("://") || peek(p) != ";" && peek(p) != ")" { fail std.Malformed { at: line } }
+        let result = temporary(mut p)
+        let owner = temporary(mut p)
+        let obj = temporary(mut p)
+        let status = temporary(mut p)
+        let url = temporary(mut p)
+        let mode = temporary(mut p)
+        let flags = temporary(mut p)
+        let opened = temporary(mut p)
+        let alias = temporary(mut p)
+        emit(mut p, line, ["wrapper_owner", owner.clone(), path.clone()])
+        emit(mut p, line, ["set", url.clone(), "s${std.enc.hex_str(std.bytes.of_str(path))}"])
+        emit(mut p, line, ["set", mode.clone(), "s7262"])
+        emit(mut p, line, ["set", flags.clone(), "i65665"])
+        emit(mut p, line, ["set", opened.clone(), "n"])
+        emit(mut p, line, ["ref", alias.clone(), opened.clone()])
+        wrapper_instance(mut p, line, owner, obj, status)
+        wrapper_method(mut p, line, directive, obj, status, "stream_open", [move url, move mode, move flags, move alias])
+        let failed = p.code.len()
+        emit(mut p, line, ["unless", status.clone()])
+        emit(mut p, line, ["guard_literal", move opened, "n"])
+        let option = temporary(mut p)
+        let off = temporary(mut p)
+        let size = temporary(mut p)
+        emit(mut p, line, ["set", option.clone(), "i2"])
+        emit(mut p, line, ["set", off.clone(), "i0"])
+        emit(mut p, line, ["set", size.clone(), "i8192"])
+        wrapper_method(mut p, line, directive, obj, status, "stream_set_option", [move option, move off, size.clone()])
+        let check = p.code.len()
+        emit(mut p, line, ["wrapper_once", directive.clone(), path.clone(), result.clone()])
+        wrapper_method(mut p, line, directive, obj, status, "stream_stat", [])
+        emit(mut p, line, ["set", size.clone(), "i8192"])
+        wrapper_method(mut p, line, directive, obj, status, "stream_read", [move size])
+        emit(mut p, line, ["guard_literal", status.clone(), "s"])
+        wrapper_method(mut p, line, directive, obj, status, "stream_eof", [])
+        emit(mut p, line, ["guard_literal", status.clone(), "t"])
+        emit(mut p, line, ["wrapper_loaded", path.clone()])
+        patch_here(mut p, check)
+        wrapper_method(mut p, line, directive, obj, status, "stream_close", [])
+        emit(mut p, line, ["unset", obj.clone()])
+        let end = p.code.len()
+        jump(mut p, 0)
+        patch_here(mut p, failed)
+        emit(mut p, line, ["unset", move obj])
+        emit(mut p, line, ["open_missing", directive.clone(), path.clone(), move owner])
+        emit(mut p, line, ["fail_include", move directive, move path, result.clone()])
+        patch_here(mut p, end)
+        return move result
+    }
     if std.text.eq_ignore_ascii_case(peek(p), "__DIR__") && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "." && p.tokens[p.cursor+2].interpolation != 0 {
         // Link only supplied scripts. Evaluate the interpolated path once,
         // before any candidate's declarations or compile warnings take effect.
@@ -1153,13 +1226,7 @@ priv fn include_unit(mut p: Parser, move directive: str) -> str fails { std.Malf
             emit(mut p, line, ["set", cursor.clone(), "i0"])
             let probe = p.code.len()
             emit(mut p, line, ["include_stat", directive.clone(), unit.name[base.len()..].clone(), move cursor, owner.clone(), path.clone()])
-            emit(mut p, line, ["new", obj.clone(), ":$owner"])
-            // Unlike ordinary new, PHP destroys this wrapper even if setting
-            // context or running the constructor throws.
-            emit(mut p, line, ["constructed", obj.clone()])
-            emit(mut p, line, ["set", status.clone(), "n"])
-            emit(mut p, line, ["copy", "$obj/.context", status.clone()])
-            emit(mut p, line, ["construct", "__construct", status.clone(), obj.clone()])
+            wrapper_instance(mut p, line, owner, obj, status)
             emit(mut p, line, ["stat_method", directive.clone(), owner.clone(), flags.clone()])
             emit(mut p, line, ["invoke", "url_stat", status.clone(), obj.clone(), move path, move flags])
             emit(mut p, line, ["unset", move obj])

@@ -142,6 +142,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+exception_stream_wrapper
 gh12826 gh19280 gh19305-003 bug66218
 bug69388_2 bug78810 incompat_ctx_user jmpznz_relative_offsets
 instanceof catch
@@ -1020,6 +1021,26 @@ if __name__ == '__main__':
         if directory == 'array_map':
             raise SystemExit(survey(root.parents[1] / 'ext/standard/tests/array', 'array_map*.phpt'))
         raise SystemExit(survey(root / directory))
+    wrapper = b'''<?php
+        class Reader {
+            public $context;
+            function stream_open() { echo 'open:'; return true; }
+            function stream_set_option() { echo count(get_included_files()); throw new Exception('stop'); }
+            function stream_stat() { echo 'stat:'; return false; }
+            function stream_read($size) { echo $size; return ''; }
+            function stream_eof() { return true; }
+            function stream_close() { echo 'close:'; }
+        }
+        stream_wrapper_register('demo', Reader::class);
+        for ($i=0; $i<2; $i++) {
+            try { var_dump(include_once 'demo://file'); }
+            catch (Exception $e) { var_dump(get_included_files()); }
+        }'''
+    compare_source('include_once records a URL even when setting buffer mode throws', wrapper)
+    wrapper = wrapper.replace(b"throw new Exception('stop');", b'return true;')
+    compare_source('a repeated wrapper URL opens and closes without a second read', wrapper)
+    if run(['./php_blood', '--php'], wrapper.replace(b"return '';", b"return 'data';"))[0] != 2:
+        raise SystemExit('A nonempty user stream must not be accepted as an empty include')
     compare_source('folded and deferred unary signs differ on negative zero and array errors', b'''<?php
         const ZERO = -0.0;
         function signs($a=+ -0.0, $b=+ZERO, $c=!!ZERO, $d=~3, $e=- +ZERO) {var_dump($a,$b,$c,$d,$e);}
