@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+bug35634 bug72594 bug70179
 dim_assign_001
 require_once_warning_to_exception
 bug42767 bug69201 is_a bugGH-8655
