@@ -878,6 +878,17 @@ test "exit releases live frames and drains shutdown callbacks" {
     }
 }
 
+test "interrupted exit releases the packed status and warning frame" {
+    let code = compile_php("<?php set_error_handler(function(){throw new Exception;});try{exit(...['status'=>3.75]);}catch(Exception $$e){echo 'C';}")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "3.75C")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "early returns release suspended frames and live iterators" {
     let code = compile_php("<?php function f(&$$a, $$n) { foreach ($$a as &$$x) { if (!$$n) return; $$x++; return f($$a, $$n-1); } } $$a = [1]; f($$a, 4); echo $$a[0];")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex } {

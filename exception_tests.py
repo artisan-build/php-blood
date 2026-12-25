@@ -633,6 +633,17 @@ if __name__ == '__main__':
     ]):
         diagnostics(f'{op}({arg})', f'<?php echo "A"; {op}({arg}); echo "B";'.encode(), status)
     diagnostics('strict exit rejects boolean', b'<?php declare(strict_types=1); exit(false);', 255)
+    diagnostics('unpack exit status from a generator', b'''<?php
+        function args(){yield 'status'=>258;} die(...args());''', 2)
+    diagnostics('exit rejects a repeated status before stopping', b'''<?php
+        try{exit(7,...['status'=>8]);}catch(Error $e){echo $e;}''', 0)
+    diagnostics('exit resumes after the handler returns', b'''<?php
+        set_error_handler(function(){echo 'H';});exit(...[3.75]);''', 3)
+    compare_source('interrupted float exit prints the float before catch', b'''<?php
+        set_error_handler(function(){echo 'H';throw new Exception;});
+        try{die(status:3.75);}catch(Exception $e){echo 'C';}finally{echo 'F';}''', b'H3.75CF')
+    diagnostics('inner exit wins status but outer float still prints', b'''<?php
+        set_error_handler(function(){exit(9);});exit(3.75);''', 9)
     diagnostics('exit drains locals before shutdown but skips finally', b'''<?php
         class A {function __destruct(){echo 'D';}}
         function f() {$x=new A; try{exit(7);}finally{echo 'F';}}
@@ -644,6 +655,12 @@ if __name__ == '__main__':
     diagnostics('exit from internal callback', b'<?php array_map("exit", [7, 8]);', 7)
     compare_source('first class die converts an object', b'''<?php
         class A {function __toString(){return 'done';}} $f=die(...); $f(new A);''', b'done')
+    compare_source('unpacked status dies before exit prints its string', b'''<?php
+        class A {function __toString(){return 'S';} function __destruct(){echo 'D';}}
+        exit(...[new A]);''', b'DS')
+    diagnostics('dynamic die keeps its name in a string conversion trace', b'''<?php
+        class A {function __toString(){throw new Exception;}}
+        try{call_user_func_array('die',[new A]);}catch(Throwable $e){echo $e;}''', 0)
     compare_source('delegated keys do not advance the outer counter', b'''<?php
         function g(){yield 3=>1;yield from [10=>2,3=>3];yield 4;}
         foreach(g() as $k=>$v)echo $k,'/',$v,' ';''', b'3/1 10/2 3/3 4/4 ')

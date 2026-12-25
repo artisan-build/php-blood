@@ -131,7 +131,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         let native_notice = h.frames[index].resume is .Warning(context) && !context.origin.builtin.is_empty()
         // The direct strlen opcode invokes __toString without a native frame.
         let inline_length = caller < code.len() && code[caller].words[0] == "strlen"
-        let line = if dumping || flushing || exiting || consuming || native_notice { 0 }
+        let line = if dumping || flushing || exiting || consuming || native_notice || h.frames[index].resume is .ExitCast { name: _, offset: _ } { 0 }
             else if chunk { at }
             else if inline_length { at }
             else if h.frames[index].resume is .Warning(warning) && warning.origin.before_call { warning.origin.notice.line }
@@ -235,9 +235,12 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         let outer = if flushing {
             trace_row(mut h, dst, at, code[caller-1].words[2], "", 0, options)
         } else if exiting {
-            let arg = code[caller-1].words[2]
-            values.push(h.cells[h.frames[index].vars[variable(arg)]].value.clone())
+            values = callback_inputs(h, code[caller-1].words, h.frames[index].vars, 2)
             trace_row(mut h, dst, at, "exit", "", 0, options)
+        } else if h.frames[index].resume is .ExitCast { name, offset } {
+            values = callback_inputs(h, code[caller].words, h.frames[index].vars, offset)
+            let op = name.clone()
+            trace_row(mut h, dst, at, op, "", 0, options)
         } else if dumping {
             for j in caller-code[caller-1].target..caller {
                 let arg = code[j].words[1]

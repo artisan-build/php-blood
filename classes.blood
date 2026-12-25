@@ -538,7 +538,7 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
         }
         if named || accept(mut p, "...") {
             if call[0] == "callable" && call[1] == "forward_static_call" { fail std.Malformed { at: line } }
-            if call[0] != "call" && call[0] != "construct" && call[0] != "invoke" && call[0] != "callable" && call[0] != "parent_hook" { fail std.Malformed { at: line } }
+            if call[0] != "call" && call[0] != "exit" && call[0] != "construct" && call[0] != "invoke" && call[0] != "callable" && call[0] != "parent_hook" { fail std.Malformed { at: line } }
             if call.len() < argument_offset(call) { fail std.Malformed { at: line } }
             if spread.is_empty() {
                 spread = temporary(mut p)
@@ -552,16 +552,23 @@ priv fn arguments(mut p: Parser, line: u64, move call: Vec<str>) fails { std.Mal
                 emit(mut p, line, ["copy", saved.clone(), move input])
                 input = move saved
             }
-            let words: Vec<str> = ["spread_args", spread.clone(), move input, call[0].clone(), call[1].clone(), move label]
-            if call[0] != "call" { words.push(call[3].clone()) }
+            let discard = named && call[0] == "exit" && input.starts_with("@") && !input.contains("/")
+            let words: Vec<str> = ["spread_args", spread.clone(), input.clone(), call[0].clone(), call[1].clone(), move label]
+            if call[0] != "call" && call[0] != "exit" { words.push(call[3].clone()) }
             let fixed = call.len()-argument_offset(call)
             if named { p.code.push(Instruction { words: move words, line, target: fixed }) }
             else { unpack_arguments(mut p, line, move words, fixed) }
+            if discard { emit(mut p, line, ["unset", move input]) }
             if !accept(mut p, ",") { expect(mut p, ")")?; break }
             continue
         }
         let list = destructuring(p)
         let arg = expression(mut p)?
+        if call[0] == "exit" && arg.starts_with("@") && !arg.contains("/") {
+            call.push(move arg)
+            if !accept(mut p, ",") { expect(mut p, ")")?; break }
+            continue
+        }
         let captured = temporary(mut p)
         if (call[0] == "callable" && call[1] != "call_user_func" && call[1] != "forward_static_call") || call[0] == "invoke" || call[0] == "construct" {
             let target = call.len()-4
