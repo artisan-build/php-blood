@@ -30,7 +30,7 @@ PLATFORM_GUARD = re.compile(
     rb"|(?P<unicode>@preg_match_all\('/\\p\{N\}/',\s*'0123456789',\s*\$dummy\)\s*===\s*false)"
     rb'|(?P<windows>substr\(PHP_OS,\s*0,\s*3\)\s*===?\s*(?P<osquote>[\x22\x27])WIN(?P=osquote)))\s*\)\s*'
     rb'(?P<brace>\{\s*)?(?:(?P<die>die\s*\(\s*)|print\s+)'
-    rb'(?P<quote>[\x22\x27])(?i:skip)(?:[a-zA-Z0-9_ :=.-]|\\p)*(?P=quote)\s*(?(die)\)\s*);\s*'
+    rb'(?P<quote>[\x22\x27])(?i:skip)(?:[a-zA-Z0-9_ :=.>-]|\\p)*(?P=quote)\s*(?(die)\)\s*);\s*'
     rb'(?(brace)\}\s*)\?>'
 )
 
@@ -48,6 +48,14 @@ def regex_guard_is_false(unicode_class, settings):
 @cache
 def windows_guard_is_false():
     return run([PHP, *FLAGS, '-r', 'echo (int) (substr(PHP_OS, 0, 3) == "WIN");'], b'') == (0, b'0', b'')
+
+
+# These compound guards exclude Darwin/OpenBSD or require IPv6. Check a
+# sufficient condition ourselves, without executing any part of SKIPIF.
+NETWORK_GUARDS = {
+    '74d2b6a87a5a7d2879d1dd51ebc02009c78bf3c32ec214c6113cc128dd7ebc56',  # ip2long_variation2_x64
+    '203938afc29bba830f905d0c1833655df5c932b10def51a178bb09b665e0c89f',  # inet_ipv6
+}
 
 
 @cache
@@ -169,6 +177,11 @@ def parse_fixture(data, path=None):
                 return None
         if kind == b'SKIPIF':
             guard = data[header.end():sections[index+1].start()].strip()
+            if hashlib.sha256(guard).hexdigest() in NETWORK_GUARDS:
+                probe = 'echo PHP_OS, ":", inet_ntop(str_repeat(chr(0), 15) . chr(1));'
+                if not pinned_cli() or run([PHP, *FLAGS, '-r', probe], b'') != (0, b'Linux:::1', b''):
+                    return None
+                continue
             match = PLATFORM_GUARD.fullmatch(guard)
             if not match or not pinned_cli() or (match['windows'] and not windows_guard_is_false()):
                 return None

@@ -2238,6 +2238,14 @@ for ($i = 0; $i < 2; ++$i) {
                  'SplObjectStorage/SplObjectStorage_seek']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
+    for case in ['inet', 'bug55472', 'ip_x86_64', 'ip2long_variation2_x64', 'inet_ipv6']:
+        compare_source('network '+case, *fixture_parts(standard / 'network' / (case+'.phpt')))
+    compare_source('IP conversions distinguish packed bytes, mapped IPv4 and nulls in text', br'''<?php
+        foreach (['::ffff:c000:201', '::192.0.2.4', '1:0:0:1:0:0:1:2', '1:::2', '::ffff:01.2.3.4'] as $ip) {
+            $packed=inet_pton(...['ip'=>$ip]);var_dump($packed,inet_ntop($packed));
+        }
+        var_dump(long2ip(4294967297), inet_ntop("\0\0\0\1"));
+        try { ip2long("1.2.3.4\0"); } catch (ValueError $e) { echo $e->getMessage(); }''')
     compare_source('associative callbacks stop per key and keep shared references', b'''<?php
         $v=3;$a=['x'=>&$v,7=>2];$b=['x'=>3,7=>5];$c=['x'=>4,7=>2];
         $cmp=function($a,$b){echo $a,':',$b,';';return $a-$b;};
@@ -2341,7 +2349,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'general_functions/getopt', *(f'general_functions/getopt_{i:03}' for i in range(2, 10)),
                  *(f'general_functions/register_shutdown_functions_without_previous_call_frame_{i:02}' for i in range(1, 5)),
                  'general_functions/getenv', 'general_functions/putenv', 'general_functions/putenv_bug75574_utf8',
-                 'strings/bug62462', 'strings/bin2hex_001',
+                 'strings/bug62462', 'strings/bin2hex_001', 'strings/crc32_basic',
                  'strings/gh11982', 'strings/bug65947',
                  'strings/strip_tags_array', 'strings/strip_tags_basic1', 'strings/strip_tags_basic2',
                  *(f'strings/strip_tags_variation{i}' for i in (2, 4, 6, 7, 8, 9, 10, 11)),
@@ -2444,7 +2452,7 @@ for ($i = 0; $i < 2; ++$i) {
         strings/str_split_basic strings/str_split_variation6 strings/str_split_variation7
         strings/count_chars strings/count_chars_basic strings/str_word_count
         strings/strtok_basic strings/strtok_variation7 strings/soundex strings/soundex_basic strings/metaphone strings/strcoll
-        strings/md5 strings/md5_basic1 strings/md5_basic2 strings/md5raw strings/sha1_basic strings/sha1raw
+        strings/md5 strings/md5_basic1 strings/md5_basic2 strings/md5raw strings/sha1_basic strings/sha1raw strings/crc32
         strings/substr_compare strings/bug77853 strings/bug54454 strings/bug55451 strings/bug40754
         strings/sscanf_basic1 strings/sscanf_basic2 strings/sscanf_basic3 strings/sscanf_basic4
         strings/sscanf_basic5 strings/sscanf_basic7 strings/sscanf_basic8 strings/sscanf_error
@@ -2525,6 +2533,9 @@ for ($i = 0; $i < 2; ++$i) {
             raise SystemExit(f'{path}: unexpected PHPT sections')
         compare_source(path.name, *parts)
     print(f'{len(cases)} selected standard extension tests passed')
+    compare_source('checksums take unpacked binary strings', br'''<?php
+        foreach (["", "123456789", "a\0\xff"] as $s) var_dump(crc32(...['string'=>$s]));
+        var_dump(str_pad(...['length'=>5, 'string'=>'x', 'pad_string'=>'ab']));''')
     compare_source('descending ties keep aliases and historical append keys', b'''<?php
         $x='A2';$a=[10=>'a2',1=>&$x,8=>'a10',90=>4];unset($a[90]);end($a);$copy=$a;
         arsort(flags:SORT_NATURAL|SORT_FLAG_CASE,array:$a);$x='z';$a[]=5;var_dump(key($a),$a,$copy);

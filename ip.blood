@@ -1,0 +1,111 @@
+namespace php_blood
+
+priv fn ip_builtin(op: str) -> bool {
+    op == "ip2long" || op == "long2ip" || op == "inet_pton" || op == "inet_ntop"
+}
+
+priv fn ipv4_bytes(text: str) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for part in text.split(".") {
+        if part.is_empty() || part.len() > 3 || (part.len() > 1 && part.byte(0) == '0') { return [] }
+        let n: u64 = 0
+        for i in 0..part.len() {
+            let b = part.byte(i)
+            if !std.text.is_ascii_digit(b) { return [] }
+            n = n*10+(b-48).to_u64()
+        }
+        if n > 255 { return [] }
+        bytes.push(n.to_u8())
+    }
+    if bytes.len() == 4 { move bytes } else { [] }
+}
+
+priv fn ipv6_bytes(text: str) -> Vec<u8> {
+    let halves = text.split("::")
+    if halves.len() > 2 { return [] }
+    let bytes: Vec<u8> = []
+    let gap: u64 = 0
+    for side in 0..halves.len() {
+        if side == 1 { gap = bytes.len() }
+        if halves[side].is_empty() { continue }
+        let words = halves[side].split(":")
+        for i in 0..words.len() {
+            let word = words[i]
+            if word.contains(".") && side+1 == halves.len() && i+1 == words.len() {
+                let tail = ipv4_bytes(word)
+                if tail.is_empty() { return [] }
+                for b in tail { bytes.push(b) }
+                continue
+            }
+            if word.is_empty() || word.len() > 4 { return [] }
+            let n: u64 = 0
+            for j in 0..word.len() {
+                let digit = hex_value(word.byte(j))
+                if digit > 15 { return [] }
+                n = n*16+digit
+            }
+            bytes.push((n >> 8).to_u8())
+            bytes.push((n & 255).to_u8())
+        }
+    }
+    if halves.len() == 1 { return if bytes.len() == 16 { move bytes } else { [] } }
+    if bytes.len() >= 16 { return [] }
+    let result = bytes[..gap].to_vec()
+    for _ in bytes.len()..16 { result.push(0) }
+    for i in gap..bytes.len() { result.push(bytes[i]) }
+    move result
+}
+
+priv fn dotted(bytes: Vec<u8>, at: u64) -> str {
+    "${bytes[at]}.${bytes[at+1]}.${bytes[at+2]}.${bytes[at+3]}"
+}
+
+priv fn ipv6_text(bytes: Vec<u8>) -> str {
+    // Compress the first longest run, never a single zero word.
+    let start: u64 = 8
+    let longest: u64 = 1
+    let run: u64 = 0
+    let words: Vec<i64> = []
+    for i in 0..8 {
+        let n = bytes[i*2].to_i64()*256+bytes[i*2+1].to_i64()
+        words.push(n)
+        run = if n == 0 { run+1 } else { 0 }
+        if run > longest { longest = run; start = i+1-run }
+    }
+    if start == 0 && longest == 6 { return "::${dotted(bytes, 12)}" }
+    if start == 0 && longest == 5 && words[5] == 65535 { return "::ffff:${dotted(bytes, 12)}" }
+    let text = ""
+    for i in 0..8 {
+        if i == start { text.push("::") }
+        if i >= start && i < start+longest { continue }
+        if i != 0 && i != start+longest { text.push(":") }
+        text.push(binary_text(render_bits("dechex", words[i])))
+    }
+    move text
+}
+
+priv fn ip_value(op: str, value: Value, mut out: Output) -> Value {
+    if value is .Int(n) {
+        let bytes: Vec<u8> = []
+        for i in 0..4 { bytes.push(((n >> (24-i.to_i64()*8)) & 255).to_u8()) }
+        return .Binary(std.bytes.of_str(dotted(bytes, 0)))
+    }
+    let .Binary(bytes) = value else { assert false; return .Null }
+    if op == "inet_ntop" {
+        if bytes.len() == 4 { return .Binary(std.bytes.of_str(dotted(bytes, 0))) }
+        if bytes.len() == 16 { return .Binary(std.bytes.of_str(ipv6_text(bytes))) }
+        return .Bool(false)
+    }
+    if bytes.contains(0) {
+        out.fatal = "ValueError: $op(): Argument #1 ($$ip) must not contain any null bytes"
+        return .Null
+    }
+    if bytes.is_empty() || bytes.len() > 45 { return .Bool(false) }
+    let text = std.text.from_utf8_slice(bytes) ?? ""
+    let packed = if op == "inet_pton" && text.contains(":") { ipv6_bytes(text) } else { ipv4_bytes(text) }
+    if packed.is_empty() { return .Bool(false) }
+    if op == "inet_pton" { return .Binary(move packed) }
+    let n: i64 = 0
+    for b in packed { n = n*256+b.to_i64() }
+    .Int(n)
+}

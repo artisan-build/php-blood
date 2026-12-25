@@ -23,6 +23,7 @@ priv fn class_probe(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
+    if ip_builtin(op) { return true }
     if op == "bindec" || op == "octdec" || op == "hexdec" || op == "base_convert" { return true }
     if op == "number_format" || op == "round" { return true }
     if preg_call(op) || op == "preg_last_error" || op == "preg_last_error_msg" { return true }
@@ -47,6 +48,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if ip_builtin(op) { return 1 }
     if op == "array_rand" { return 1 }
     if op == "srand" || op == "mt_srand" || op == "getrandmax" || op == "mt_getrandmax" { return 0 }
     if op == "bindec" || op == "octdec" || op == "hexdec" { return 1 }
@@ -96,6 +98,7 @@ priv fn window_required(op: str) -> u64 {
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if ip_builtin(op) { return ["ip"] }
     if op == "number_format" { return ["num", "decimals", "decimal_separator", "thousands_separator"] }
     if op == "round" { return ["num", "precision", "mode"] }
     if preg_builtin(op) { return ["pattern", "subject", "matches", "flags", "offset"] }
@@ -226,7 +229,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "base64_encode" | "rawurlencode" | "urlencode" | "rawurldecode" | "urldecode" => ["string"],
         "quoted_printable_encode" | "quoted_printable_decode" => ["string"],
         "convert_uuencode" | "convert_uudecode" => ["string"],
-        "hex2bin" | "strrev" | "str_shuffle" | "lcfirst" | "ucfirst" | "str_rot13" => ["string"],
+        "crc32" | "hex2bin" | "strrev" | "str_shuffle" | "lcfirst" | "ucfirst" | "str_rot13" => ["string"],
         "addslashes" | "stripslashes" | "stripcslashes" | "quotemeta" => ["string"],
         "preg_quote" => ["str", "delimiter"],
         "strip_tags" => ["string", "allowed_tags"],
@@ -726,6 +729,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let hint = match label {
+            "ip" => if op == "long2ip" { "int" } else { "string" },
             "num" => match op {
                 "base_convert" => "string", "round" => "int|float",
                 "number_format" => if raw == Value.Null && !h.strict { "float" } else { "int|float" },
@@ -809,6 +813,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         args[i] = move value
     }
+    if ip_builtin(op) { return ip_value(op, args[0], mut out) }
     if op == "number_format" { return number_format(args, mut out) }
     if op == "round" { return round_call(h, args, mut out) }
     if preg_call(op) {
