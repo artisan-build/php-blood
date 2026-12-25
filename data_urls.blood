@@ -691,6 +691,34 @@ priv fn inherited_filter_read(mut h: Heap, code: Vec<Instruction>, op: str, url:
     .Some(.Binary([]))
 }
 
+priv fn create_user_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, mut out: Output) -> u64 {
+    let .Binary(name) = call.inputs[1] else { assert false; return pc }
+    let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
+    let lookup = filter_factory(h, name)
+    if call.filter_attempt >= lookup.attempts {
+        let first = out.notices.len()
+        filter_failure(call.op, name[..end].to_vec(), lookup.located, mut out)
+        if handles_notice(out, 2) {
+            for input in call.trace {
+                if input is .Array(_) || input is .Object(_) { out.unsupported = true; return pc }
+            }
+            notice_origin(mut out, first, call.op, call.trace)
+        }
+        write_slot(mut h, call.dst, .Bool(false), mut out)
+        return pc+1
+    }
+    let raw = std.text.from_utf8_slice(h.filters[lookup.index].owner) ?? ""
+    let owner = unalias(h, if raw.starts_with("\\") { raw[1..].clone() } else { raw.clone() })
+    let target = implementation(code, owner, "onCreate")
+    if !derives(code, owner, "php_user_filter") || target == code.len() { out.unsupported = true; return pc }
+    let .Object(id) = instantiate(mut h, code, owner, mut out) else { out.unsupported = true; return pc }
+    // PHP skips __construct and supplies the stream only during filtering.
+    set_detail(mut h, id, 0, .Binary(name[..end].to_vec()))
+    set_detail(mut h, id, 1, if call.inputs.len() > 3 { call.inputs[3].clone() } else { .Null })
+    call.filter_attempt += 1
+    return hook_frame(mut h, code, pc, target, .Object(id), owner, .BuiltinArgument(move call), [], mut out)
+}
+
 priv fn byte_filter(h: Heap, code: Vec<Instruction>, name: Vec<u8>, op: str, mut out: Output) -> str {
     // Registration is binary-safe, but PHP looks up a C string here.
     let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
@@ -707,6 +735,7 @@ priv fn byte_filter(h: Heap, code: Vec<Instruction>, name: Vec<u8>, op: str, mut
         let factory = h.filters[lookup.index]
         let owner = std.text.from_utf8_slice(factory.owner) ?? ""
         let resolved = unalias(h, if owner.starts_with("\\") { owner[1..].clone() } else { owner.clone() })
+        if filter_attach(op) && class_at(code, resolved) < code.len() { return "user" }
         if owner.is_empty() || owner.contains("\0") || !h.loaders.is_empty() || !class_kind(code, resolved).is_empty() || !registered_kind(resolved).is_empty() {
             out.unsupported = true
             return ""
@@ -1145,6 +1174,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         if !(sink is .Memory) && !(sink is .Input) && !(sink is .Temporary) { out.unsupported = true; return .Null }
         let .Binary(name) = args[1] else { assert false; return .Null }
         let kind = byte_filter(h, code, name, op, mut out)
+        if kind == "user" { return .Undefined }
         if kind.is_empty() { return .Bool(false) }
         if kind.starts_with("convert.") && args.len() > 3 && !(args[3] is .Array(_)) {
             diagnose(mut out, "Warning: $op(): Stream filter ($kind): invalid filter parameter")

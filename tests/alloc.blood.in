@@ -30,6 +30,17 @@ priv fn call_with_args(code: Vec<Instruction>, move args: Vec<str>, expected: st
     audit(h)
 }
 
+test "rejected filter retries release their receivers and shared parameters" {
+    let code = compile_php("<?php class F extends php_user_filter{function onCreate():bool{echo $$this->params[0];return false;}} stream_filter_register('a.*','F'); stream_filter_register('a.b.*','F'); $$s=fopen('php://memory','w+'); @stream_filter_append($$s,'a.b.c',1,[7]); fclose($$s);")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "77")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "wrapper includes release partial text and the reader after close" {
     let code = compile_php("<?php class Reader{public $$context; public $$n=0; function stream_open(){return true;} function stream_set_option(){return false;} function stream_stat(){return ['size'=>2];} function stream_read($$n){return $$this->n++ ? 'bc' : 'a';} function stream_eof(){return true;} function stream_close(){echo 'C';}} stream_wrapper_register('demo',Reader::class); include 'demo://test';")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {

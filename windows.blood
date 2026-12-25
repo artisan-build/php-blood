@@ -320,7 +320,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     }
 }
 
-priv struct WindowCall { op: str, dst: str, inputs: Vec<Value>, pending: u64, trace: Vec<Value>, join: JoinState, replace: Replacement }
+priv struct WindowCall { op: str, dst: str, inputs: Vec<Value>, pending: u64, trace: Vec<Value>, join: JoinState, replace: Replacement, filter_attempt: u64 }
 
 priv fn keeps_forwarded_args(op: str) -> bool { byte_transform(op) || math_builtin(op) }
 
@@ -427,7 +427,7 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
         out.notices[before].window = .Some(WindowResume { op: op.clone(), dst: dst.clone(), args: move inputs })
         return pc+1
     }
-    let call = WindowCall { op: op.clone(), dst: dst.clone(), inputs: move inputs, pending: 0, trace: [], join: empty_join(), replace: empty_replacement() }
+    let call = WindowCall { op: op.clone(), dst: dst.clone(), inputs: move inputs, pending: 0, trace: [], join: empty_join(), replace: empty_replacement(), filter_attempt: 0 }
     continue_window(mut h, code, pc, move call, mut out)
 }
 
@@ -492,7 +492,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
             if input is .Array(_) || input is .Object(_) { out.unsupported = true; return pc }
         }
         let trace = call.inputs.clone()
-        if mode != Value.Undefined { trace[2] = move mode }
+        if mode != Value.Undefined { trace[2] = mode.clone() }
         notice_origin(mut out, first_notice, call.op, trace)
         if null_filter && out.notices[first_notice].notice.level == 8192 { out.notices[first_notice].inputs[1] = .Null }
         if result == Value.Undefined && pending == call.inputs.len() && out.fatal.is_empty() && !out.unsupported {
@@ -540,6 +540,11 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
     }
     let element = call.join.item is .Object(_) && out.fatal.is_empty()
     if !element && pending == call.inputs.len() && out.fatal.is_empty() {
+        if attaching && result == Value.Undefined && !out.unsupported {
+            call.trace = call.inputs.clone()
+            if mode != Value.Undefined { call.trace[2] = move mode }
+            return create_user_filter(mut h, code, pc, move call, mut out)
+        }
         if call.op == "assert" && result == Value.Bool(false) && h.raised == 0 {
             return failed_assertion(mut h, code, pc, move call.dst, move call.inputs, mut out)
         }

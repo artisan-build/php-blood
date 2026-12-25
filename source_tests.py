@@ -3616,6 +3616,16 @@ for ($i = 0; $i < 2; ++$i) {
         $f=stream_filter_append($s,"string.toupper\0ignored",STREAM_FILTER_READ);
         var_dump(fgetcsv($s,escape:'')); stream_filter_remove($f);
         var_dump(fgetcsv($s,escape:''));''')
+    compare_source('rejected wildcard filters retry creation without calling the constructor', b'''<?php
+        class F extends php_user_filter {
+            function __construct() { echo "constructed"; }
+            function onCreate(): bool { var_dump($this); return false; }
+        }
+        stream_filter_register('a.*', 'Missing');
+        stream_filter_register('a.b.*', F::class);
+        $s = fopen('php://memory', 'w+');
+        var_dump(stream_filter_prepend($s, 'a.b.c', STREAM_FILTER_WRITE, ['limit'=>3]));
+        var_dump(get_resources('stream filter'));''')
     compare_source('user filter defaults and tentative resource arguments', b'''<?php
         class F extends php_user_filter { function onCreate():bool { return false; } }
         $f = new F;
