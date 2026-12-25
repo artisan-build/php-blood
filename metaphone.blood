@@ -1,0 +1,62 @@
+namespace php_blood
+
+priv fn phonetic_vowel(b: u8) -> bool {
+    b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u'
+}
+
+priv fn soft_sound(b: u8) -> bool { b == 'e' || b == 'i' || b == 'y' }
+
+priv fn metaphone_code(text: Vec<u8>, limit: u64, mut out: Output) -> Value {
+    // PHP reserves storage for the requested size even on short inputs.
+    if limit > 1048576 { out.unsupported = true; return .Null }
+    let result: Vec<u8> = []
+    let i: u64 = 0
+    while i < text.len() && text[i] != 0 && !std.text.is_ascii_alpha(text[i]) { i += 1 }
+    let start = i
+    // The limit is checked between letters. X can append both K and S
+    // even when only one more phoneme was requested.
+    while i < text.len() && text[i] != 0 && (limit == 0 || result.len() < limit) {
+        let at = i
+        i += 1
+        let c = search_byte(text[at], true)
+        if !std.text.is_ascii_alpha(c) { continue }
+        let prev = if at > 0 { search_byte(text[at-1], true) } else { 0u8 }
+        if c == prev && c != 'c' { continue }
+        let next = if i < text.len() { search_byte(text[i], true) } else { 0u8 }
+        let after = if i+1 < text.len() { search_byte(text[i+1], true) } else { 0u8 }
+        if at == start {
+            if (c == 'k' || c == 'g' || c == 'p') && next == 'n' { continue }
+            if c == 'w' && next == 'h' { result.push('W'); i += 1; continue }
+            if c == 'x' { result.push('S'); continue }
+            if phonetic_vowel(c) {
+                result.push(if c == 'a' && next == 'e' { 'E' } else { c-32 })
+                continue
+            }
+        }
+        let sound: u8 = match c {
+            'b' => if prev == 'm' { 0 } else { 'B' },
+            'c' => if next == 'h' || (next == 'i' && after == 'a') { 'X' }
+                else if soft_sound(next) { if prev == 's' { 0 } else { 'S' } } else { 'K' },
+            'd' => if next == 'g' && soft_sound(after) { i += 1; 'J' } else { 'T' },
+            'g' => if next == 'h' {
+                let prior = if at >= 3 { search_byte(text[at-3], true) } else { 0u8 }
+                if prior == 'b' || prior == 'd' || prior == 'h' || (at >= 4 && search_byte(text[at-4], true) == 'h') { 0 } else { 'F' }
+            } else if next == 'n' && (!std.text.is_ascii_alpha(after) || (after == 'e' && i+2 < text.len() && search_byte(text[i+2], true) == 'd')) { 0 }
+                else if soft_sound(next) { 'J' } else { 'K' },
+            'h' => if phonetic_vowel(next) && prev != 'c' && prev != 'g' && prev != 'p' && prev != 's' && prev != 't' { 'H' } else { 0 },
+            'k' => if prev == 'c' { 0 } else { 'K' },
+            'p' => if next == 'h' { 'F' } else { 'P' },
+            'q' => 'K',
+            's' => if next == 'h' || (next == 'i' && (after == 'o' || after == 'a')) { 'X' } else { 'S' },
+            't' => if next == 'h' { '0' } else if next == 'c' && after == 'h' { 0 }
+                else if next == 'i' && (after == 'o' || after == 'a') { 'X' } else { 'T' },
+            'v' => 'F', 'z' => 'S', 'x' => { result.push('K'); 'S' },
+            'w' | 'y' => if phonetic_vowel(next) { c-32 } else { 0 },
+            'f' | 'j' | 'l' | 'm' | 'n' | 'r' => c-32,
+            _ => 0,
+        }
+        if sound != 0 { result.push(sound) }
+        if result.len() > 1048576 { out.unsupported = true; return .Null }
+    }
+    .Binary(move result)
+}
