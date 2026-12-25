@@ -1,0 +1,107 @@
+namespace php_blood
+
+priv fn cache_flags(mut h: Heap, raw: Value, label: str, index: u64, mut out: Output) -> i64 {
+    let flags = spl_integer(mut h, raw, label, index, "flags", mut out) & 65535
+    let mode = flags & 15
+    if mode != 0 && (mode & (mode-1)) != 0 {
+        out.fatal = "ValueError: $label(): Argument #$index ($$flags) must contain only one of CachingIterator::CALL_TOSTRING, CachingIterator::TOSTRING_USE_KEY, CachingIterator::TOSTRING_USE_CURRENT, or CachingIterator::TOSTRING_USE_INNER"
+    }
+    flags
+}
+
+priv fn full_cache(h: Heap, state: u64, mut out: Output) -> bool {
+    if detail(h, state, 3) is .Int(flags) { if (flags & 256) != 0 { return true } }
+    out.fatal = "BadMethodCallException: CachingIterator does not use a full cache (see CachingIterator::__construct)"
+    false
+}
+
+// SPL mutates the table returned by getCache() in place. Only a write from
+// PHP code separates the caller's array from the iterator's table.
+priv fn clear_cache(mut h: Heap, state: u64) {
+    let .Array(id) = detail(h, state, 4) else { assert false; return }
+    let entries = std.mem.take(mut h.tables[id].entries)
+    h.tables[id].cursor = 0
+    h.tables[id].next = std.i64.MIN
+    for entry in entries { release(mut h, entry.cell) }
+}
+
+priv fn cache_offset(mut h: Heap, state: u64, method: str, raw: Value, move value: Value, mut out: Output) -> Value {
+    let key = if raw == Value.Null && !h.strict {
+        diagnose(mut out, "Deprecated: CachingIterator::$method(): Passing null to parameter #1 ($$key) of type string is deprecated")
+        Value.Binary([])
+    } else { declared_value(mut h, raw, "string", h.strict, mut out) }
+    let .Binary(bytes) = key else {
+        out.fatal = "TypeError: CachingIterator::$method(): Argument #1 ($$key) must be of type string, ${given_type(h, raw)} given"
+        return .Null
+    }
+    if !full_cache(h, state, mut out) { return .Null }
+    let cache = h.tables[state].entries[4].cell
+    let .Array(table) = h.cells[cache].value else { assert false; return .Null }
+    let offset = string_key(bytes)
+    if method == "offsetSet" {
+        let item = create(mut h, move value)
+        replace_entry(mut h, table, move offset, item)
+        return .Null
+    }
+    let pos = position(h.tables[table], offset)
+    let found = pos < h.tables[table].entries.len()
+    if method == "offsetExists" { return .Bool(found) }
+    if method == "offsetUnset" {
+        if found { bind(mut h, .Item { table, index: pos }, 0) }
+        return .Null
+    }
+    if !found { missing_array_key(key, mut out); return .Null }
+    detail(h, table, pos)
+}
+
+// The inner iterator already points at the next element. The wrapper holds
+// the current value, its key, flags, full cache, nested trace and saved text.
+priv fn cache_step(mut h: Heap, state: u64, inner: u64, method: str, mut budget: IteratorBudget, mut out: Output) -> Value {
+    let .Int(flags) = detail(h, state, 3) else { assert false; return .Null }
+    if method == "getFlags" { return .Int(if detail(h, state, 1) == Value.Undefined { flags } else { flags | 65536 }) }
+    if method == "hasNext" { return dual_advance(mut h, inner, "valid", 0, mut budget, mut out) }
+    if method == "getCache" || method == "count" {
+        if !full_cache(h, state, mut out) { return .Null }
+        let .Array(cache) = detail(h, state, 4) else { assert false; return .Null }
+        return if method == "getCache" { .Array(cache) } else { .Int(live_count(h.tables[cache])) }
+    }
+    if method == "__toString" {
+        if (flags & 9) != 0 { return detail(h, state, 6) }
+        if (flags & 6) == 0 {
+            out.fatal = "BadMethodCallException: CachingIterator does not fetch string value (see CachingIterator::__construct)"
+            return .Binary([])
+        }
+        let item = detail(h, state, if (flags & 2) != 0 { 2 } else { 1 })
+        if item == Value.Undefined { return .Binary([]) }
+        return convert(mut h, item, "string", mut out)
+    }
+    if method == "rewind" {
+        clear_cache(mut h, state)
+        let _ = dual_advance(mut h, inner, "rewind", 0, mut budget, mut out)
+        if !out.fatal.is_empty() { set_detail(mut h, state, 5, .Binary(std.bytes.of_str("rewind"))); return .Null }
+    }
+    set_detail(mut h, state, 1, .Undefined)
+    set_detail(mut h, state, 2, .Undefined)
+    set_detail(mut h, state, 6, .Binary([]))
+    if dual_advance(mut h, inner, "valid", 0, mut budget, mut out) != Value.Bool(true) { return .Null }
+    let data = dual_advance(mut h, inner, "current", 0, mut budget, mut out)
+    let key = dual_advance(mut h, inner, "key", 0, mut budget, mut out)
+    set_detail(mut h, state, 1, data.clone())
+    set_detail(mut h, state, 2, key.clone())
+    if (flags & 256) != 0 {
+        let .Array(cache) = detail(h, state, 4) else { assert false; return .Null }
+        let item = create(mut h, data.clone())
+        replace_entry(mut h, cache, move key, item)
+    }
+    if (flags & 9) != 0 {
+        let source = if (flags & 8) != 0 { Value.Object(inner) } else { move data }
+        let text = convert(mut h, source, "string", mut out)
+        set_detail(mut h, state, 6, move text)
+    }
+    // A conversion error still consumes the inner element.
+    let failure = std.mem.take(mut out.fatal)
+    let _ = dual_advance(mut h, inner, "next", 0, mut budget, mut out)
+    if !out.fatal.is_empty() { set_detail(mut h, state, 5, .Binary(std.bytes.of_str("next"))) }
+    else { out.fatal = move failure }
+    .Null
+}

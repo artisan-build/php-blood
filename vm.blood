@@ -2236,6 +2236,12 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 let target = implementation(code, owner, "__toString")
                 if target == code.len() && inherits(h.tables[id], "Throwable") {
                     next = read_message(mut h, code, pc, id, ins.words[2], false, mut out)
+                } else if owner == "CachingIterator" {
+                    let text = dual_step(mut h, id, "__toString", 0, mut out)
+                    if !out.fatal.is_empty() {
+                        let args = allocate(mut h)
+                        internal_exception(mut h, code, "__toString", owner, h.vars[variable(ins.words[1])], args, mut out)
+                    } else { write_slot(mut h, ins.words[2], move text, mut out) }
                 } else if target == code.len() && reflector_kind(owner) {
                     let text = reflector_text(mut h, code, id, mut out)
                     write_slot(mut h, ins.words[2], move text, mut out)
