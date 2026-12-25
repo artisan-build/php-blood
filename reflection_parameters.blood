@@ -169,7 +169,7 @@ priv fn construct_parameter(mut h: Heap, code: Vec<Instruction>, id: u64, mut ar
 // Reflection reports the lexical name before namespace fallback or lookup.
 // An undefined constant can still have a perfectly valid name here.
 priv fn parameter_constant(text: str, mut out: Output) -> str {
-    if text.starts_with("#branch:") { return "" }
+    if text.starts_with("#branch:") || text.starts_with("#cast:") { return "" }
     if text.starts_with("[") || text.contains(" ") || text.starts_with("#;") || text.starts_with("#dim:") || text.starts_with("#prop:") || text.starts_with("#unary:") || text.starts_with("#coalesce:") || text.starts_with("#fresh:") || text.starts_with("#object:") { return "" }
     if text.starts_with("#") { return text[1..].clone().split("|")[0].clone() }
     if !text.contains("::") { return "" }
@@ -218,7 +218,7 @@ priv fn reflected_literal(h: Heap, value: Value, expression: bool, mut out: Outp
         .Int(n) => "$n",
         .Double(bits) => {
             let number = std.f64.from_bits(bits)
-            let text = float_text(number, false)
+            let text = precision_text(number, if h.precision == 0 { 1 } else { h.precision })
             if number.is_finite() && !text.contains(".") { "$text.0" } else { move text }
         },
         .Binary(bytes) => trace_string(bytes, bytes.len()),
@@ -253,6 +253,7 @@ priv fn reflected_operand(mut h: Heap, code: Vec<Instruction>, owner: str, mut t
         let start = tokens.cursor
         tokens.cursor -= 1
         let scratch = fresh()
+        scratch.precision = h.precision
         let probe = output(false)
         let active: Vec<str> = []
         let value = default_item(mut scratch, [], "", mut tokens, mut active, mut probe)
@@ -297,6 +298,14 @@ priv fn initializer_text(mut h: Heap, code: Vec<Instruction>, owner: str, fallba
             else { text.push(initializer_text(mut h, code, owner, part, mut out)) }
         }
         return text
+    }
+    if fallback.starts_with("#cast:") && !fallback.contains(" ") {
+        let parts = fallback.split(":")
+        let inner = binary_text(literal("s${parts[2]}"))
+        let tokens = DefaultTokens { items: inner.split(","), cursor: 0 }
+        let text = reflected_operand(mut h, code, owner, mut tokens, true, mut out)
+        if inner.starts_with("#;") || inner.starts_with("#unary:") || inner.starts_with("#cast:") || inner.starts_with("#branch:") || inner.starts_with("#coalesce:") || inner.contains(" ") { text = "($text)" }
+        return "(${parts[1]})$text"
     }
     if fallback.starts_with("#unary:") && !fallback.contains(" ") {
         let parts = fallback.split(":")

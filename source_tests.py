@@ -1242,6 +1242,13 @@ if __name__ == '__main__':
             echo $p; var_dump($p->isDefaultValueConstant());
         }
         choose();''')
+    compare_source('Float string defaults use precision at each call and reflection', b'''<?php
+        function render($v = (string) 1.23456789, $i = (string) 17) { var_dump($v, $i); }
+        $p = new ReflectionParameter('render', 0);
+        foreach ([3, 7] as $digits) {
+            ini_set('precision', $digits);
+            render(); echo $p; var_dump($p->getDefaultValue());
+        }''')
     compare_source('Folding a branch removes its constant lookup from the warning location', b'''<?php
         const FLAG = false, LABEL = 'text';
         const A =
