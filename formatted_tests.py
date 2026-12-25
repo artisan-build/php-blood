@@ -51,6 +51,7 @@ COMPANIONS = {
     ROOT / 'traits/bug81192_trait.inc': 'c809f2aac48c592b1ea7660a14bc606baba5b98099e77b213548d49a3dab0618',
     ROOT / 'traits/bug74922b.inc': 'a9e3d09d99ce578b8152c3d6fa51cca36604f4f271188b531df50da359dcc682',
     ROOT.parents[1] / 'ext/standard/tests/url/urls.inc': '07df82a201429af848c05735e9346a1a7cf1e58377d4f1fec57c52c80e6fb1ee',
+    ROOT.parents[1] / 'ext/standard/tests/general_functions/parse_ini_booleans.data': '503be9a247c9f8344a0553ff5aad30fde917fd47daa3b23c9c8880bbc18166f9',
     ROOT.parents[1] / 'ext/standard/tests/array/compare_function.inc': '5b529c077a165fa1d076782aa45f3885502580f96508be5354eaff0af5763797',
     ROOT.parents[1] / 'ext/standard/tests/math/allowed_rounding_error.inc': '09ce18ba2134e1ab6d2489695dea462fbdb3cb02366af95db40d72ac4f225a4e',
     ROOT.parents[1] / 'tests/lang/015.inc': '55ea543e0f584c719727fab676797601fa1ca5a8ec791ccd19b4710f3fbe116d',
@@ -121,9 +122,12 @@ def check_fixture(path, parts):
                       for expr in expressions for argument in (f' {expr}', f'({expr})'))
         via_directory = re.search(rb'(\$[A-Za-z_]\w*)\s*=\s*__DIR__;\s*(?:require|include)(?:_once)?\(\1\s*\.\s*([\x22\x27])/'
                                   + re.escape(relative.encode()) + rb'\2\);', source)
+        paths = [expr for expr in expressions if expr.startswith('__DIR__')]
+        assigned = re.findall(rb'(\$[A-Za-z_]\w*)\s*=\s*__DIR__\s*\.\s*([\x22\x27])/'
+                              + re.escape(relative.encode()) + rb'\2;', source)
+        paths.extend(var.decode() for var, _ in assigned)
         reads_helper = any(f'{op}({expr})'.encode() in source or f'{op}({expr},'.encode() in source
-                           for expr in expressions if expr.startswith('__DIR__')
-                           for op in readers)
+                           for expr in paths for op in readers)
         if sibling or via_directory or reads_helper or any(d.encode() in source for d in directives):
             data = helper.read_bytes()
             if sha256(data).hexdigest() != digest:

@@ -1189,6 +1189,10 @@ if __name__ == '__main__':
         foreach ([INI_SCANNER_NORMAL, INI_SCANNER_RAW, INI_SCANNER_TYPED] as $mode) {
             var_dump(parse_ini_string($s, false, $mode));
         }''')
+    compare_source('INI constants stop at quotes and spaces but not slashes', br'''<?php
+        foreach (['E_ALL E_NOTICE','E_ALL/E_NOTICE','E_ALL "x" E_NOTICE',"E_ALL 'x' E_NOTICE",'true 1e3'] as $v) {
+            var_dump(parse_ini_string('x='.$v,false,INI_SCANNER_TYPED));
+        }''')
     compare_source('typed INI scanner keeps quoted and expanded values as strings', br'''<?php
         putenv('KIN_SETTING=123');
         $ini = <<<'INI'
@@ -2385,7 +2389,7 @@ for ($i = 0; $i < 2; ++$i) {
                  *(f'array/array_{op}_{mode}_variation{i}' for op in ('diff','intersect')
                    for mode in ('ukey','uassoc') for i in (1,2)),
                  query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
-                 'streams/bug46426',
+                 'streams/bug46426', 'general_functions/parse_ini_booleans',
                  'strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',
                  'array/sort/uasort_variation8', 'array/sort/uasort_variation10', 'array/sort/uasort_variation11']:
