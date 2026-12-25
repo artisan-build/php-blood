@@ -1019,6 +1019,14 @@ if __name__ == '__main__':
         if directory == 'array_map':
             raise SystemExit(survey(root.parents[1] / 'ext/standard/tests/array', 'array_map*.phpt'))
         raise SystemExit(survey(root / directory))
+    compare_source('folded and deferred unary signs differ on negative zero and array errors', b'''<?php
+        const ZERO = -0.0;
+        function signs($a=+ -0.0, $b=+ZERO, $c=!!ZERO, $d=~3, $e=- +ZERO) {var_dump($a,$b,$c,$d,$e);}
+        signs();
+        foreach ((new ReflectionFunction('signs'))->getParameters() as $p) echo $p;
+        function invalid($a=+[]) {}
+        try {invalid();} catch (TypeError $e) {echo $e->getMessage();}
+        try {var_dump(+[]);} catch (TypeError $e) {echo $e->getMessage();}''')
     compare_source('trace arguments keep a released initializer receiver alive', b'''<?php
         class C { public $x; }
         $r=new ReflectionClass(C::class);

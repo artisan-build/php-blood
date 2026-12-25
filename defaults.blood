@@ -192,6 +192,15 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
             p.cursor += 1
         }
         let at = row(p)
+        let signs = ""
+        while peek(p) == "+" || peek(p) == "-" || peek(p) == "!" || peek(p) == "~" {
+            // Keep signed numeric literals in the scalar fast path.
+            if peek(p) == "-" && p.cursor+1 < p.tokens.len() {
+                let next = p.tokens[p.cursor+1].text
+                if !next.is_empty() && (std.text.is_ascii_digit(next.byte(0)) || next.starts_with(".") || next == "INF") { break }
+            }
+            signs.push(take_token(mut p)?)
+        }
         let item = if p.cursor < p.tokens.len() && p.tokens[p.cursor].interpolation != 0 {
             emit(mut p, at, ["declaration_error", "Constant expression contains invalid operations"])
             p.cursor += p.tokens[p.cursor].interpolation
@@ -272,6 +281,10 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
                 path.push(":$op:$field")
             }
             item = move path
+        }
+        if !signs.is_empty() {
+            if item.len() > 65536 { fail std.Malformed { at } }
+            item = "#unary:${std.enc.hex_str(signs)}:${std.enc.hex_str(item)}"
         }
         let more = match peek(p) { "+" | "-" | "*" | "/" | "%" | "|" | "&" | "^" | "<<" | ">>" => true, _ => false }
         if (more || !term.is_empty()) && item.starts_with("[") { fail std.Malformed { at: row(p) } }
@@ -390,6 +403,39 @@ priv fn initializer_math(mut h: Heap, code: Vec<Instruction>, owner: str, mut to
     value
 }
 
+// PHP folds warning-free scalar prefixes using multiplication for both
+// signs. A deferred plus instead adds zero, which loses negative zero.
+priv fn folded_prefix(h: Heap, signs: str, text: str, mut remaining: u64) -> Value {
+    if text.contains("::") || text.starts_with("#") { return .Undefined }
+    let value = if text.starts_with("[") && signs.ends_with("!") {
+        // Only a flat list of literals can skip constructing the array.
+        // Key conversion and unpacking can themselves emit diagnostics.
+        let tokens = text.split(",")
+        let i: u64 = 1
+        while i+1 < tokens.len() {
+            if tokens[i] != "+" || literal(tokens[i+1]) == Value.Undefined || tokens[i+1].contains(" ") { return .Undefined }
+            i += 2
+        }
+        remaining -= 1
+        Value.Bool(tokens.len() == 2)
+    } else { literal(text) }
+    if value == Value.Undefined { return .Undefined }
+    let probe = output(false)
+    while remaining > 0 {
+        let op = signs.byte(remaining-1)
+        if op == '!' && value is .Double(_) { break }
+        let next = match op {
+            '!' => Value.Bool(!boolean(h, value, mut probe)),
+            '~' => bit_not(h, value, mut probe),
+            _ => arithmetic(h, "*", value, .Int(if op == '-' { -1 } else { 1 }), mut probe),
+        }
+        if !probe.fatal.is_empty() || probe.last is .Some(_) { break }
+        value = move next
+        remaining -= 1
+    }
+    value
+}
+
 // self and parent resolve in the declaring class, even when a child reads
 // an inherited constant or overrides the name it refers to.
 priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str, mut active: Vec<str>, mut out: Output) -> Value {
@@ -477,6 +523,27 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
         let value = if item.starts_with("[") {
             let tokens = DefaultTokens { items: item.split(","), cursor: 0 }
             default_item(mut h, code, owner, mut tokens, mut active, mut out)
+        } else if item.starts_with("#unary:") {
+            let parts = item.split(":")
+            let signs = binary_text(literal("s${parts[1]}"))
+            let inner = binary_text(literal("s${parts[2]}"))
+            let i = signs.len()
+            let operand = folded_prefix(h, signs, inner, mut i)
+            if operand == Value.Undefined { operand = class_default(mut h, code, owner, inner, mut active, mut out) }
+            let root = create(mut h, operand.clone())
+            while i > 0 && out.fatal.is_empty() && !out.unsupported {
+                i -= 1
+                operand = match signs.byte(i) {
+                    '!' => Value.Bool(!boolean(h, operand, mut out)),
+                    '~' => bit_not(h, operand, mut out),
+                    // Unlike ordinary expressions, a deferred sign puts the
+                    // integer on the left. The distinction appears in errors.
+                    '-' => arithmetic(h, "*", .Int(-1), operand, mut out),
+                    _ => arithmetic(h, "union", .Int(0), operand, mut out),
+                }
+            }
+            release(mut h, root)
+            move operand
         } else if item.starts_with("#prop:") {
             default_properties(mut h, code, owner, item, mut active, mut out)
         } else if item.starts_with("#dim:") {

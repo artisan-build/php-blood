@@ -64,7 +64,12 @@ priv fn attribute_record(mut p: Parser, line: u64, name: str, target: str, owner
             } else if !labels.is_empty() && error.is_empty() { error = "Cannot use positional argument after named argument" }
             words.push(move label)
             if peek(p) == "new" { words.push(object_initializer(mut p)?) }
-            else { words.push(declared_initializer(mut p, false)?) }
+            else {
+                let at = row(p)
+                let value = declared_initializer(mut p, false)?
+                if compound_default(value) { words.push(array_operand(move value, at)) }
+                else { words.push(move value) }
+            }
             if !accept(mut p, ",") { expect(mut p, ")")?; break }
         }
     }
@@ -395,7 +400,7 @@ priv fn attribute_flags(mut h: Heap, code: Vec<Instruction>, site: u64, name: st
         if w[2] != "1" || !std.text.eq_ignore_ascii_case(w[1], "Attribute") { continue }
         if w.len() == 5 { return 127 }
         let active: Vec<str> = []
-        let value = class_default(mut h, code, code[site].words[1], w[6], mut active, mut out)
+        let value = array_default(mut h, code, code[site].words[1], w[6], mut active, mut out)
         if !out.fatal.is_empty() || out.unsupported { return 0 }
         if value is .Int(flags) {
             if flags < 0 || flags > 255 { out.fatal = "Error: Invalid attribute flags specified" }
@@ -494,7 +499,7 @@ priv fn attribute_metadata(mut h: Heap, code: Vec<Instruction>, id: u64, method:
             for i in 0..(w.len()-5)/2 {
                 let key = w[5+2*i]
                 let owner = h.tables[id].attribute_scope.clone()
-                let value = class_default(mut h, code, owner, w[6+2*i], mut active, mut out)
+                let value = array_default(mut h, code, owner, w[6+2*i], mut active, mut out)
                 if !out.fatal.is_empty() {
                     let partial = create(mut h, .Array(dst))
                     release(mut h, partial)
