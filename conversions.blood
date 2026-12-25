@@ -1,5 +1,69 @@
 namespace php_blood
 
+priv fn base_digit(b: u8) -> i64 {
+    if std.text.is_ascii_digit(b) { return (b-'0').to_i64() }
+    if b >= 'a' && b <= 'z' { return (b-'a').to_i64()+10 }
+    if b >= 'A' && b <= 'Z' { return (b-'A').to_i64()+10 }
+    36
+}
+
+// Unlike intval, these conversions keep scanning after an invalid byte and
+// promote to a double at the first digit that would overflow a signed long.
+priv fn decode_base(text: Vec<u8>, base: i64, mut out: Output) -> Value {
+    let start: u64 = 0
+    let end = text.len()
+    while start < end && numeric_space(text[start]) { start += 1 }
+    while start < end && numeric_space(text[end-1]) { end -= 1 }
+    if start+1 < end && text[start] == '0' {
+        let prefix = text[start+1] | 32
+        if (base == 2 && prefix == 'b') || (base == 8 && prefix == 'o') || (base == 16 && prefix == 'x') { start += 2 }
+    }
+    let ignored = false
+    let n: i64 = 0
+    let large: f64 = 0.0
+    for i in start..end {
+        let digit = base_digit(text[i])
+        if digit >= base { ignored = true; continue }
+        if large == 0.0 && n <= (std.i64.MAX-digit)/base { n = n*base+digit; continue }
+        if large == 0.0 { large = n.to_f64() }
+        large = large*base.to_f64()+digit.to_f64()
+    }
+    if ignored { diagnose(mut out, "Deprecated: Invalid characters passed for attempted conversion, these have been ignored") }
+    if large == 0.0 { .Int(n) } else { .Double(large.to_bits()) }
+}
+
+priv fn convert_base(args: Vec<Value>, mut out: Output) -> Value needs { LibMath } {
+    let .Binary(text) = args[0] else { assert false; return .Null }
+    let .Int(from) = args[1] else { assert false; return .Null }
+    let .Int(to) = args[2] else { assert false; return .Null }
+    if from < 2 || from > 36 || to < 2 || to > 36 {
+        let param = if from < 2 || from > 36 { "#2 ($$from_base)" } else { "#3 ($$to_base)" }
+        out.fatal = "ValueError: base_convert(): Argument $param must be between 2 and 36 (inclusive)"
+        return .Null
+    }
+    let value = decode_base(text, from, mut out)
+    let alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
+    let result = ""
+    if value is .Int(n) {
+        loop {
+            let index = (n%to).to_u64()
+            result = "${alphabet[index..index+1]}$result"
+            n /= to
+            if n == 0 { break }
+        }
+    } else {
+        let x = as_float(value)
+        if !x.is_finite() { out.fatal = "ValueError: An infinite value cannot be converted to base $to"; return .Null }
+        // PHP keeps only the low 64 digits and divides without truncation.
+        while x >= 1.0 && result.len() < 64 {
+            let index = LibMath.fmod(x, to.to_f64()).to_u64()
+            result = "${alphabet[index..index+1]}$result"
+            x /= to.to_f64()
+        }
+    }
+    .Binary(std.bytes.of_str(result))
+}
+
 // Base ten uses PHP's numeric string parser (including exponents). Other
 // bases consume integer digits and saturate at the signed machine limits.
 priv fn based_integer(bytes: Vec<u8>, radix: i64) -> i64 {
@@ -30,10 +94,7 @@ priv fn based_integer(bytes: Vec<u8>, radix: i64) -> i64 {
     if base == 0 { base = 10 }
     let result: i64 = 0
     while i < bytes.len() {
-        let b = bytes[i]
-        let digit = if std.text.is_ascii_digit(b) { (b-'0').to_i64() }
-            else if b >= 'a' && b <= 'z' { (b-'a').to_i64()+10 }
-            else if b >= 'A' && b <= 'Z' { (b-'A').to_i64()+10 } else { break }
+        let digit = base_digit(bytes[i])
         if digit >= base { break }
         if result > (std.i64.MAX-digit)/base { return if negative { std.i64.MIN } else { std.i64.MAX } }
         result = result*base+digit

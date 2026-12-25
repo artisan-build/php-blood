@@ -18,6 +18,7 @@ priv fn class_probe(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
+    if op == "bindec" || op == "octdec" || op == "hexdec" || op == "base_convert" { return true }
     if op == "number_format" || op == "round" { return true }
     if preg_call(op) || op == "preg_last_error" || op == "preg_last_error_msg" { return true }
     if op == "getenv" || op == "putenv" || op == "localeconv" { return true }
@@ -41,6 +42,8 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if op == "bindec" || op == "octdec" || op == "hexdec" { return 1 }
+    if op == "base_convert" { return 3 }
     if op == "number_format" || op == "round" { return 1 }
     if preg_builtin(op) || op == "preg_split" || op == "preg_grep" || scan_builtin(op) || op == "setlocale" { return 2 }
     if preg_replace_op(op) { return 3 }
@@ -186,6 +189,8 @@ priv fn window_labels(op: str) -> Vec<str> {
         "strncmp" | "strncasecmp" => ["string1", "string2", "length"],
         "substr_compare" => ["haystack", "needle", "offset", "length", "case_insensitive"],
         "decbin" | "decoct" | "dechex" => ["num"],
+        "bindec" => ["binary_string"], "octdec" => ["octal_string"], "hexdec" => ["hex_string"],
+        "base_convert" => ["num", "from_base", "to_base"],
         "file_get_contents" => ["filename", "use_include_path", "context", "offset", "length"],
         "file" => ["filename", "flags", "context"],
         "fopen" => ["filename", "mode", "use_include_path", "context"],
@@ -356,7 +361,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
     let pending = call.inputs.len()
     let hooks: Vec<u64> = []
     if call.op == "setlocale" && call.trace.is_empty() && !call.inputs.is_empty() { call.trace.push(call.inputs[0].clone()) }
-    if (call.op == "number_format" || call.op == "round") && call.trace.is_empty() && call.inputs.len() > 1 { call.trace = call.inputs.clone() }
+    if (call.op == "number_format" || call.op == "round" || call.op == "base_convert") && call.trace.is_empty() && call.inputs.len() > 1 { call.trace = call.inputs.clone() }
     if !h.loaders.is_empty() && (class_probe(call.op) || call.op == "spl_autoload_call") {
         call.trace = call.inputs.clone()
     }
@@ -487,7 +492,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         // Only the category is converted in a local. Strings change in place.
         call.trace.truncate(1)
         for i in 1..call.inputs.len() { call.trace.push(call.inputs[i].clone()) }
-    } else if call.op == "round" && !call.trace.is_empty() {
+    } else if (call.op == "round" || call.op == "base_convert") && !call.trace.is_empty() {
         call.trace[0] = call.inputs[0].clone()
     } else if call.op == "number_format" && !call.trace.is_empty() {
         // PHP converts the precision in a local, unlike the number and separators.
@@ -703,7 +708,12 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let hint = match label {
-            "num" => if op == "round" { "int|float" } else if op != "number_format" { "int" } else if raw == Value.Null && !h.strict { "float" } else { "int|float" },
+            "num" => match op {
+                "base_convert" => "string", "round" => "int|float",
+                "number_format" => if raw == Value.Null && !h.strict { "float" } else { "int|float" },
+                _ => "int",
+            },
+            "binary_string" | "octal_string" | "hex_string" => "string", "from_base" | "to_base" => "int",
             "decimals" | "precision" => "int", "decimal_separator" | "thousands_separator" => "?string",
             "ini_string" => "string", "scanner_mode" => "int",
             "allowed_tags" => "array|string|null",
@@ -864,6 +874,11 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if byte_comparison(op) { return compare_bytes(op, args, mut out) }
     if op == "version_compare" { return compare_versions(args, mut out) }
     if base_string(op) && args[0] is .Int(n) { return render_bits(op, n) }
+    if op == "base_convert" { return convert_base(args, mut out) }
+    if (op == "bindec" || op == "octdec" || op == "hexdec") && args[0] is .Binary(text) {
+        let base: i64 = if op == "bindec" { 2 } else if op == "octdec" { 8 } else { 16 }
+        return decode_base(text, base, mut out)
+    }
     if op == "explode" { return explode_bytes(mut h, args, mut out) }
     if byte_transform(op) { return transform_bytes(mut h, op, args, mut out) }
     if rekeys_array(op) { return rekey_array(mut h, op, args, mut join, mut out) }
