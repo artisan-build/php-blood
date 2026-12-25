@@ -1621,9 +1621,14 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             pc = start_handler(mut h, code, pc, call, mut out)
             continue
         }
-        // A string dump finishes all three writes even when a handler throws.
-        if !out.handling_output && !out.dump_writes.is_empty() {
-            let bytes = out.dump_writes.pop() catch { _ => { assert false; return false } }
+        // Complete multi-write operations between output handler invocations.
+        if !out.handling_output && out.passthru is .Some(read) {
+            passthru_step(mut h, read, mut out)
+            drain_chunks(mut out, false)
+            continue
+        }
+        if !out.handling_output && !out.pending_writes.is_empty() {
+            let bytes = out.pending_writes.pop() catch { _ => { assert false; return false } }
             out.data.push_bytes(bytes)
             drain_chunks(mut out, false)
             continue
@@ -2163,8 +2168,8 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let v = read_value(h, ins.words[1], mut out)
             if v is .Binary(bytes) && !out.buffers.is_empty() && !out.handling_output && out.fatal.is_empty() {
                 out.data.push_str("string(${bytes.len()}) \"")
-                out.dump_writes.push(std.bytes.of_str("\"\n"))
-                if !bytes.is_empty() { out.dump_writes.push(bytes.clone()) }
+                out.pending_writes.push(std.bytes.of_str("\"\n"))
+                if !bytes.is_empty() { out.pending_writes.push(bytes.clone()) }
             } else { next = debug_value(mut h, code, pc, v, "", .Undefined, mut out) }
         }
         else if op == "pow" {

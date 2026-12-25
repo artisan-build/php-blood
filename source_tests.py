@@ -2811,6 +2811,11 @@ for ($i = 0; $i < 2; ++$i) {
         $f=fopen('php://memory','w+');$alias=$f;fwrite($f,'Hello');ftruncate($alias,2);
         var_dump(ftell($f),fputs($alias,"World\n!",6),ftell($alias));rewind($f);
         var_dump(fgets($f,1),fgets($alias),feof($f),fgetc($f),feof($alias));''')
+    compare_source('passthru exposes each read position to output callbacks', br'''<?php
+        $f=fopen('php://memory','w+');fwrite($f,str_repeat('a',8193));rewind($f);
+        ob_start(function($b)use($f){return strlen($b).':'.ftell($f).':'.(int)feof($f).';';},1);
+        $n=fpassthru($f);ob_end_flush();var_dump($n,fpassthru($f));
+        ob_start();$n=readfile('data:,A%00%FF');var_dump($n);echo bin2hex(ob_get_clean());''')
     compare_source('quoted CSV fields read past the first line limit', br'''<?php
         $f=fopen('php://memory','w+');fwrite($f,"\"ab\ncd\",z\r\n\n");rewind($f);
         for($i=0;$i<3;$i++)var_dump(fgetcsv($f,2,escape:''),ftell($f),feof($f));

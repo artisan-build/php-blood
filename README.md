@@ -963,7 +963,9 @@ With `ENT_QUOTES | ENT_XHTML`, [`htmlspecialchars`](html.blood) writes `&apos;` 
 
 [`ip2long`, `long2ip`, `inet_pton` and `inet_ntop`](ip.blood) convert addresses without opening sockets. On the pinned 64-bit Linux CLI, `ip2long('255.255.255.255')` returns 4294967295. `long2ip()` reads just the low 32 bits, so both −1 and 4294967295 produce the same address. A leading zero in `192.0.02.1` makes it invalid.
 
-[`file`, `file_get_contents` and `fopen`](data_urls.blood) read inline `data:` URLs and the exact name supplied by `--source-name`. The latter returns the original stdin bytes, including any binary trailer after `__halt_compiler()`. Kin never opens a filesystem path or network URL. For `data:` URLs it decodes percent escapes or Base64 before applying offsets and lengths. An unescaped `+` becomes a space in plain data.
+[`file`, `file_get_contents`, `readfile` and `fopen`](data_urls.blood) read inline `data:` URLs and the exact names of supplied files. The main file contains the original stdin bytes, including any binary trailer after `__halt_compiler()`. Kin never opens a filesystem path or network URL. For `data:` URLs it decodes percent escapes or Base64 before applying offsets and lengths. An unescaped `+` becomes a space in plain data.
+
+`readfile` and `fpassthru` send bytes through output buffers and return the byte count. With an output callback threshold of one byte, an 8,193-byte memory stream produces writes of 8,192 and one. PHP can map a regular file instead. Kin models that single write for supplied files at 4 KiB page boundaries on the pinned Linux target. A handler that changes the cursor or size during a pending transfer is unsupported.
 
 `file()` with `FILE_SKIP_EMPTY_LINES` keeps blank lines because the newline itself counts as content. Add `FILE_IGNORE_NEW_LINES` to strip LF or CRLF before PHP checks for empty lines. A lone CR remains part of the line.
 

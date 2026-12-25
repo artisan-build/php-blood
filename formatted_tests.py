@@ -101,7 +101,8 @@ def check_fixture(path, parts):
     lists_files = b'get_included_files(' in source or b'get_required_files(' in source
     needs_filename = lists_files or name.encode() in expected or (kind == b'EXPECTF' and (b'%s.php' in expected or b'%d.php' in expected))
     needs_directory = b'__DIR__' in source and path.is_relative_to(ROOT.parents[1])
-    reads_source = b'__FILE__' in source and any(call in source for call in (b'fopen(', b'file_get_contents(', b'file(', b'parse_ini_file(', b'realpath('))
+    readers = ('realpath', 'fopen', 'file_get_contents', 'file', 'parse_ini_file', 'readfile')
+    reads_source = b'__FILE__' in source and any(f'{op}('.encode() in source for op in readers)
     units = [prepend] if prepend else []
     for helper, digest in COMPANIONS.items():
         if not helper.is_relative_to(path.parent):
@@ -122,7 +123,7 @@ def check_fixture(path, parts):
                                   + re.escape(relative.encode()) + rb'\2\);', source)
         reads_helper = any(f'{op}({expr})'.encode() in source or f'{op}({expr},'.encode() in source
                            for expr in expressions if expr.startswith('__DIR__')
-                           for op in ('realpath', 'fopen', 'file_get_contents', 'file', 'parse_ini_file'))
+                           for op in readers)
         if sibling or via_directory or reads_helper or any(d.encode() in source for d in directives):
             data = helper.read_bytes()
             if sha256(data).hexdigest() != digest:
