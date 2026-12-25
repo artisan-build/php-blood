@@ -567,7 +567,9 @@ PHP refuses to extend any enum, yet `ReflectionEnum::isFinal()` returns false fo
 
 `random_int` samples the inclusive interval, even from `PHP_INT_MIN` to `PHP_INT_MAX`. Kin masks OS randomness to the required number of bits and retries values beyond the last offset. Tests compare bounds, types and diagnostics. They cannot expect two independent draws to match.
 
-[`rand` and `mt_rand`](twister.blood) share a separate, non-cryptographic sequence. Seeding either alias resets both. `rand(20, 10)` swaps the endpoints while `mt_rand(20, 10)` throws. Six more random extension programs cover ranges, seeded output and the deprecated PHP variant. Kin uses OS entropy for unseeded calls and compares the actual sequence only when the test supplies a seed.
+[`rand` and `mt_rand`](twister.blood) share a separate, non-cryptographic sequence. Seeding either alias resets both. `rand(20, 10)` swaps the endpoints while `mt_rand(20, 10)` throws. Eight more random extension programs cover ranges, seeded output and the deprecated PHP variant. Kin uses OS entropy for unseeded calls and compares the actual sequence only when the test supplies a seed.
+
+`array_rand`, `shuffle` and `str_shuffle` draw from that same sequence. Asking for every key of a multi-element array consumes no draws: PHP picks the smaller of the requested and excluded sets and returns the chosen keys in their original order. `shuffle` renumbers keys, while `str_shuffle` moves individual bytes, even inside a UTF-8 character.
 
 `[7]` and `[rand(7, 7)]` can give different answers to `isset($a[0.5])`. If a handler clears `$a` during the conversion warning, the literal survives in the compiled program. The runtime array needs another owner to survive the probe. Kin models this distinction for float offsets in `isset`, `empty`, `??` and direct `array_key_exists` calls.
 

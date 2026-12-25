@@ -42,24 +42,117 @@ priv fn next_word(mut mt: Twister) -> u64 {
 }
 
 priv fn twister_range(mut mt: Twister, low: i64, high: i64) -> i64 {
+    // The old floating-point scaling is specific to rand and mt_rand.
+    if mt.legacy {
+        let fraction = (next_word(mut mt) >> 1).to_f64()/2147483648.0
+        let offset = ((high.to_f64()-low.to_f64()+1.0)*fraction).to_u64()
+        let sign: u64 = 1 << 63
+        let rank = (unsigned_bits(low) ^ sign)+offset
+        return if rank < sign { std.i64.MIN+rank.to_i64() } else { (rank-sign).to_i64() }
+    }
+    engine_range(mut mt, low, high)
+}
+
+priv fn engine_range(mut mt: Twister, low: i64, high: i64) -> i64 {
     let sign: u64 = 1 << 63
     let base = unsigned_bits(low) ^ sign
     let span = (unsigned_bits(high) ^ sign)-base
     let maximum: u64 = if span > 4294967295 { std.u64.MAX } else { 4294967295 }
     loop {
         let bits = next_word(mut mt)
-        if mt.legacy {
-            bits = ((high.to_f64()-low.to_f64()+1.0)*((bits >> 1).to_f64()/2147483648.0)).to_u64()
-        } else {
-            if span > 4294967295 { bits = bits | (next_word(mut mt) << 32) }
-            if span != maximum {
-                let size = span+1
-                let discarded = (maximum%size+1)%size
-                if bits > maximum-discarded { continue }
-                bits %= size
-            }
+        if span > 4294967295 { bits = bits | (next_word(mut mt) << 32) }
+        if span != maximum {
+            let size = span+1
+            let discarded = (maximum%size+1)%size
+            if bits > maximum-discarded { continue }
+            bits %= size
         }
         let rank = base+bits
         return if rank < sign { std.i64.MIN+rank.to_i64() } else { (rank-sign).to_i64() }
     }
+}
+
+priv fn random_keys(mut h: Heap, id: u64, count: i64, mut out: Output) -> Value needs { Entropy } {
+    let size = live_count(h.tables[id])
+    if size == 0 { out.fatal = "ValueError: array_rand(): Argument #1 ($$array) must not be empty"; return .Null }
+    if count < 1 || count > size {
+        out.fatal = "ValueError: array_rand(): Argument #2 ($$num) must be between 1 and the number of elements in argument #1 ($$array)"
+        return .Null
+    }
+    if h.mt.words.is_empty() { seed_twister(mut h.mt, 0, true, false, mut out) }
+    if out.unsupported { return .Null }
+    if count == 1 {
+        // PHP retries holes in physical buckets unless fewer than half are live.
+        let last = preceding_entry(h.tables[id], h.tables[id].entries.len())
+        let packed = h.tables[id].packed_capacity != 0
+        let used = last.to_i64()+1
+        if packed && h.tables[id].entries[last].key is .Int(k) { used = k+1 }
+        if size*2 >= used {
+            loop {
+                let pick = engine_range(mut h.mt, 0, used-1)
+                let i = if packed { position(h.tables[id], .Int(pick)) } else { pick.to_u64() }
+                if i <= last && h.tables[id].entries[i].cell != 0 { return h.tables[id].entries[i].key.clone() }
+            }
+        }
+        let n = engine_range(mut h.mt, 0, size-1)
+        for e in h.tables[id].entries {
+            if e.cell == 0 { continue }
+            if n == 0 { return e.key.clone() }
+            n -= 1
+        }
+    }
+    // Select the smaller set, then emit keys in original iteration order.
+    let inverse = count > size/2
+    let remaining = if inverse { size-count } else { count }
+    let marked: Vec<bool> = []
+    for i in 0..size.to_u64() { marked.push(false) }
+    while remaining > 0 {
+        let i = engine_range(mut h.mt, 0, size-1).to_u64()
+        if !marked[i] { marked[i] = true; remaining -= 1 }
+    }
+    let result = allocate(mut h)
+    let ordinal: u64 = 0
+    for i in 0..h.tables[id].entries.len() {
+        if h.tables[id].entries[i].cell == 0 { continue }
+        if marked[ordinal] != inverse {
+            let key = h.tables[id].entries[i].key.clone()
+            let cell = create(mut h, move key)
+            append_dense(mut h, result, cell)
+        }
+        ordinal += 1
+    }
+    .Array(result)
+}
+
+priv fn shuffle_array(mut h: Heap, code: Vec<Instruction>, pc: u64, cell: u64, mut out: Output) needs { Entropy } {
+    let id = writable(mut h, cell)
+    let cursors = reference_cursors(h, code, pc, cell)
+    let positions: Vec<u64> = []
+    let order: Vec<u64> = []
+    for i in 0..h.tables[id].entries.len() {
+        if h.tables[id].entries[i].cell == 0 { continue }
+        let n = positions.len()
+        for cursor in cursors {
+            if h.cells[cursor].value == Value.Int(i.to_i64()) { assign(mut h, cursor, .Int(n.to_i64())) }
+        }
+        positions.push(i)
+        order.push(n)
+    }
+    let left = order.len()
+    if left == 0 { return }
+    if h.mt.words.is_empty() { seed_twister(mut h.mt, 0, true, false, mut out) }
+    if out.unsupported { return }
+    while left > 1 {
+        left -= 1
+        let pick = engine_range(mut h.mt, 0, left.to_i64()).to_u64()
+        if pick == left { continue }
+        let old = order[left]
+        order[left] = order[pick]
+        order[pick] = old
+        // A by-reference loop follows the element moved into the finished tail.
+        for cursor in cursors {
+            if h.cells[cursor].value == Value.Int(pick.to_i64()) { assign(mut h, cursor, .Int(left.to_i64())) }
+        }
+    }
+    reorder(mut h, id, positions, order, true, false)
 }

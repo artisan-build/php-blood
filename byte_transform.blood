@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv fn byte_transform(op: str) -> bool {
-    if op == "strip_tags" || op == "nl2br" { return true }
+    if op == "strip_tags" || op == "nl2br" || op == "str_shuffle" { return true }
     if op == "convert_uuencode" || op == "convert_uudecode" { return true }
     if op == "quoted_printable_encode" || op == "quoted_printable_decode" { return true }
     if op == "strtok" || op == "soundex" || op == "metaphone" || op == "preg_quote" { return true }
@@ -391,6 +391,19 @@ priv fn transform_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output)
             while stop > start && mask[text[stop-1].to_u64()] { stop -= 1 }
         }
         return byte_window(text, start, stop)
+    }
+    if op == "str_shuffle" {
+        if out.unsupported { return .Null }
+        let result = text.clone()
+        let left = result.len()
+        while left > 1 {
+            left -= 1
+            let pick = engine_range(mut h.mt, 0, left.to_i64()).to_u64()
+            let old = result[left]
+            result[left] = result[pick]
+            result[pick] = old
+        }
+        return .Binary(move result)
     }
     if op == "strrev" {
         let result: Vec<u8> = []
