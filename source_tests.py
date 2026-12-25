@@ -4592,6 +4592,20 @@ foreach (['stdout', 'stderr', 'output'] as $name) {
         class Box { public $text = LABEL . ':' . LABEL; }
         try { new Box; } catch (Exception $e) { echo $e; }
         var_dump(new Box, new Box);''')
+    compare_source('single reflected defaults rerun until the class initializes', br'''<?php
+        class Label {
+            function __toString(): string {
+                static $i = 0;
+                debug_print_backtrace();
+                return 'v' . ++$i;
+            }
+        }
+        const LABEL = new Label;
+        class Box { private $a = LABEL . 'a'; public $b = LABEL . 'b'; }
+        $p = new ReflectionProperty(Box::class, 'b');
+        var_dump($p->getDefaultValue(), $p->getDefaultValue());
+        var_dump(get_class_vars(Box::class), $p->getDefaultValue());
+        var_dump((new ReflectionClass(Box::class))->getDefaultProperties(), new Box);''')
     compare_source('a missing property name can finish a write despite a throwing handler', br'''<?php
         set_error_handler(function ($n, $message) { throw new Exception($message); });
         try { var_dump($missing->$key); } catch (Exception $e) { echo $e->getMessage(); }

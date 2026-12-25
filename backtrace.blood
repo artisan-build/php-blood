@@ -132,7 +132,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
             w[0] == "export_fields" || w[0] == "column_key" || (w[0] == "isset" && w.len() == 4 && w[3] == "array_column") ||
                 (w[0] == "fetch" && w.len() == 5 && w[4] == "array_column")
         } else { false }
-        let properties = caller < code.len() && code[caller].words[0] == "get_object_vars"
+        let properties = caller < code.len() && (code[caller].words[0] == "get_object_vars" || (code[caller].words[0] == "get_class_vars" && h.frames[index].resume is .DefaultCast(_)))
         let worker = h.frames[index].resume is .Fiber(f) && f != 0 && h.cells[f].value is .Object(obj) && h.fibers[h.tables[obj].fiber-1].callback == 0
         let collecting = caller < code.len() && code[caller].words[0] == "gc_collect_cycles" && (worker || h.frames[index].resume is .Destructor(_))
         let bound = caller < code.len() && code[caller].words[0] == "invoke" && code[caller].words[1] == "call" && header[0] == "lambda"
@@ -408,6 +408,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
             let label = match std.text.ascii_lower_str(words[1]) {
                 "newinstanceargs" => "newInstanceArgs", "newinstance" => "newInstance",
                 "getdefaultvalue" => "getDefaultValue",
+                "getdefaultproperties" => "getDefaultProperties",
                 "getvalue" => "getValue", "setvalue" => "setValue",
                 "invokeargs" => "invokeArgs", _ => "invoke",
             }

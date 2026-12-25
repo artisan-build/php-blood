@@ -328,6 +328,14 @@ priv fn continue_property_cast(mut h: Heap, code: Vec<Instruction>, pc: u64, mov
         if !out.fatal.is_empty() { return pc+1 }
         state.text.push_bytes(bytes)
     }
+    // A single reflected field evaluates a copy of its expression. Only
+    // class-wide initialization can replace the declaration's default.
+    let w = code[pc].words
+    if w[0] == "invoke" && std.text.eq_ignore_ascii_case(w[1], "getDefaultValue") {
+        write_slot(mut h, w[2], .Binary(state.text.into_vec()), mut out)
+        if w[3].starts_with("@") { bind(mut h, .Var(variable(w[3])), 0) }
+        return pc+1
+    }
     let cached = named_static(h, state.site, state.site)
     if cached == 0 {
         let cell = create(mut h, .Binary(state.text.into_vec()))
@@ -344,7 +352,10 @@ priv fn prepare_property_cast(mut h: Heap, code: Vec<Instruction>, pc: u64, owne
     if at == code.len() { return pc }
     let header = code[at].words
     if header[3] != "class" && header[3] != "final" { return pc }
+    let w = code[pc].words
+    let single = w[0] == "invoke" && std.text.eq_ignore_ascii_case(w[1], "getDefaultValue")
     for i in field_slots(header) {
+        if single && h.cells[h.vars[variable(w[3])]].value is .Object(id) && header[i] != binary_text(detail(h, id, 0)) { continue }
         let text = header[i+3]
         if !text.contains(" ") || !text.contains("#") || text.contains("[") { continue }
         let site = property_site(code, at, "$$${header[i]}")

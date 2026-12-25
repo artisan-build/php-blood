@@ -12,8 +12,7 @@ priv fn class_var(mut h: Heap, code: Vec<Instruction>, dst: u64, header: Vec<str
     if access == "protected" && !derives(code, scope, owner) && !derives(code, owner, scope) { return }
     let key = Value.Binary(std.bytes.of_str(name))
     if position(h.tables[dst], key) < h.tables[dst].entries.len() { return }
-    let active: Vec<str> = []
-    let value = if initial.is_empty() { Value.Null } else { class_default(mut h, code, owner, initial, mut active, mut out) }
+    let value = if initial.is_empty() { Value.Null } else { property_value_default(mut h, code, owner, "$$$name", initial, mut out) }
     if !out.fatal.is_empty() { return }
     if !initial.is_empty() && !hint.is_empty() {
         let checked = declared_value(mut h, value, hint, true, mut out)
@@ -67,6 +66,10 @@ priv fn visible_vars(mut h: Heap, code: Vec<Instruction>, pc: u64, owner: str, m
     if !out.fatal.is_empty() { builtin_error(mut h, code, pc, w[0], 2, mut out); return pc+1 }
     initialize_constants(mut h, code, chain, mut out)
     if h.raised != 0 { return pc+1 }
+    if out.fatal.is_empty() {
+        let target = prepare_property_cast(mut h, code, pc, owner, false, mut out)
+        if target != pc { return target }
+    }
     let dst = allocate(mut h)
     write_slot(mut h, w[1], .Array(dst), mut out)
     if std.text.eq_ignore_ascii_case(owner, "Directory") || std.text.eq_ignore_ascii_case(owner, "StreamBucket") || std.text.eq_ignore_ascii_case(owner, "Random\\Randomizer") || !reflector_base(owner).is_empty() || class_kind(code, owner) == "enum" {
