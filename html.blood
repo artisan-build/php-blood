@@ -73,6 +73,10 @@ priv fn html_reference(text: Vec<u8>, mut i: u64, flags: u64, names: Vec<str>, p
 
 priv fn html_allowed(n: u64, flags: u64) -> bool {
     if n == 9 || n == 10 || n == 13 { return true }
+    if (flags & 48) == 48 {
+        return n == 12 || (n >= 32 && n < 127) || (n >= 160 && (n < 55296 || n > 57343) &&
+            (n < 64976 || n > 65007) && (n & 65535) < 65534)
+    }
     if n < 32 || (n >= 55296 && n <= 57343) { return false }
     if (flags & 48) == 0 { return n < 127 || n >= 160 }
     n != 65534 && n != 65535
@@ -179,11 +183,13 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
     let all = (op == "htmlentities" || op == "html_entity_decode" || (table && !args.is_empty() && args[0] != Value.Int(0))) && (flags & 48) != 16
     let western = encoding == "cp1252" || encoding == "windows-1252" || encoding == "1252"
     let latin9 = encoding == "iso-8859-15" || encoding == "iso8859-15"
-    let latin = western || latin9 || encoding == "iso-8859-1" || encoding == "iso8859-1" || (!all && single_byte_html(encoding))
-    if !latin && !encoding.is_empty() && encoding != "utf-8" && op != "htmlspecialchars_decode" {
+    let single = single_byte_html(encoding)
+    let disallowed = (flags & 128) != 0 && !decode && !table
+    let legacy = false
+    if !single && !encoding.is_empty() && encoding != "utf-8" && op != "htmlspecialchars_decode" {
         let multibyte: Vec<str> = ["big5","950","gb2312","936","big5-hkscs","shift_jis","sjis","932","sjis-win","cp932","eucjp","euc-jp","eucjp-win"]
-        if single_byte_html(encoding) { out.unsupported = true; return .Null }
         if multibyte.contains(encoding) {
+            legacy = true
             if all || table { out.unsupported = true; return .Null }
             if args[0] is .Binary(input) { for b in input { if b >= 128 { out.unsupported = true; return .Null } } }
         } else if table || (args[0] is .Binary(input) && !input.is_empty() && (!decode || input.contains('&'))) {
@@ -196,15 +202,51 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
             diagnose(mut out, "Warning: $op(): $message")
         }
     }
-    if (!decode && !table && (flags & 128) != 0) || ((all || preserve) && (flags & 48) == 48) { out.unsupported = true; return .Null }
+    if (all || preserve) && (flags & 48) == 48 { out.unsupported = true; return .Null }
     let names = if all || (preserve && (flags & 48) != 16) { html_names() } else { [] }
     let points = if !names.is_empty() { html_points() } else { [] }
     let page: Vec<u64> = []
-    if latin && (all || op == "html_entity_decode") {
+    if single && (all || op == "html_entity_decode") {
+        // Each slot maps the corresponding byte starting at 0x80 to Unicode.
         if western {
             // Unassigned bytes survive encoding but have no numeric reference.
             page = [8364,0,8218,402,8222,8230,8224,8225,710,8240,352,8249,338,0,381,0,
                     0,8216,8217,8220,8221,8226,8211,8212,732,8482,353,8250,339,0,382,376]
+        } else if encoding == "iso-8859-5" || encoding == "iso8859-5" {
+            for n in 128..161 { page.push(n) }
+            for n in 1025..1120 { page.push(n) }
+            page[45] = 173; page[112] = 8470; page[125] = 167
+        } else if encoding == "cp1251" || encoding == "windows-1251" || encoding == "win-1251" {
+            page = [1026,1027,8218,1107,8222,8230,8224,8225,8364,8240,1033,8249,1034,1036,1035,1039,
+                    1106,8216,8217,8220,8221,8226,8211,8212,0,8482,1113,8250,1114,1116,1115,1119,
+                    160,1038,1118,1032,164,1168,166,167,1025,169,1028,171,172,173,174,1031,
+                    176,177,1030,1110,1169,181,182,183,1105,8470,1108,187,1112,1029,1109,1111]
+            for n in 1040..1104 { page.push(n) }
+        } else if encoding == "cp866" || encoding == "ibm866" || encoding == "866" {
+            for n in 1040..1088 { page.push(n) }
+            let tail: Vec<u64> = [9617,9618,9619,9474,9508,9569,9570,9558,9557,9571,9553,9559,9565,9564,9563,9488,
+                9492,9524,9516,9500,9472,9532,9566,9567,9562,9556,9577,9574,9568,9552,9580,9575,
+                9576,9572,9573,9561,9560,9554,9555,9579,9578,9496,9484,9608,9604,9612,9616,9600,
+                1088,1089,1090,1091,1092,1093,1094,1095,1096,1097,1098,1099,1100,1101,1102,1103,
+                1025,1105,1028,1108,1031,1111,1038,1118,176,8729,183,8730,8470,164,9632,160]
+            for n in tail { page.push(n) }
+        } else if encoding == "koi8-r" || encoding == "koi8-ru" || encoding == "koi8r" {
+            page = [9472,9474,9484,9488,9492,9496,9500,9508,9516,9524,9532,9600,9604,9608,9612,9616,
+                    9617,9618,9619,8992,9632,8729,8730,8776,8804,8805,160,8993,176,178,183,247,
+                    9552,9553,9554,1105,9555,9556,9557,9558,9559,9560,9561,9562,9563,9564,9565,9566,
+                    9567,9568,9569,1025,9570,9571,9572,9573,9574,9575,9576,9577,9578,9579,9580,169,
+                    1102,1072,1073,1094,1076,1077,1092,1075,1093,1080,1081,1082,1083,1084,1085,1086,
+                    1087,1103,1088,1089,1090,1091,1078,1074,1100,1099,1079,1096,1101,1097,1095,1098]
+            for i in 64..96 { page.push(page[i]-32) }
+        } else if encoding == "macroman" {
+            page = [196,197,199,201,209,214,220,225,224,226,228,227,229,231,233,232,
+                    234,235,237,236,238,239,241,243,242,244,246,245,250,249,251,252,
+                    8224,176,162,163,167,8226,182,223,174,169,8482,180,168,8800,198,216,
+                    8734,177,8804,8805,165,181,8706,8721,8719,960,8747,170,186,937,230,248,
+                    191,161,172,8730,402,8776,8710,171,187,8230,160,192,195,213,338,339,
+                    8211,8212,8220,8221,8216,8217,247,9674,255,376,8260,8364,8249,8250,64257,64258,
+                    8225,183,8218,8222,8240,194,202,193,203,200,205,206,207,204,211,212,
+                    63743,210,218,219,217,305,710,732,175,728,729,730,184,733,731,711]
         }
         for n in (128+page.len())..256 { page.push(n) }
         if latin9 {
@@ -219,7 +261,7 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
     while i < text.len() {
         if bytes.len() > 1048576 { out.unsupported = true; return .Null }
         let start = i
-        let n = if latin || decode { i += 1; text[start].to_u64() } else { html_scalar(text, mut i) }
+        let n = if single || decode { i += 1; text[start].to_u64() } else { html_scalar(text, mut i) }
         if n == 1114112 {
             if (flags & 4) != 0 { continue }
             if (flags & 8) == 0 { return .Binary([]) }
@@ -232,7 +274,9 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
             if point < 1114112 {
                 if decode && !special_name(point, flags).is_empty() { bytes.push(point.to_u8()); i = end; continue }
                 if op == "html_entity_decode" && point != 34 && point != 39 && html_allowed(point, flags) {
-                    if latin && point >= 128 {
+                    // PHP's MacRoman reverse map excludes DEL even in XML and XHTML.
+                    if point == 127 && encoding == "macroman" { bytes.push('&'); continue }
+                    if single && point >= 128 {
                         let index = for j in 0..page.len() { if page[j] == point { break j } } else { page.len() }
                         if index == page.len() { bytes.push('&'); continue }
                         bytes.push((128+index).to_u8())
@@ -240,14 +284,29 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
                     i = end
                     continue
                 }
-                if preserve { for j in start..end { bytes.push(text[j]) }; i = end; continue }
+                // HTML 4 permits numeric references even for forbidden literal controls.
+                if preserve && (!disallowed || (flags & 48) == 0 || html_allowed(point, flags)) {
+                    for j in start..end { bytes.push(text[j]) }; i = end; continue
+                }
             }
         }
         if decode { bytes.push(text[start]); continue }
         let name = special_name(n, flags)
         // XHTML uses the HTML 4 apostrophe in the full entity table only.
         if all && n == 39 && (flags & 1) != 0 { name = "#039" }
-        if all && n >= 128 { name = html_entity_name(if latin { page[n-128] } else { n }, names, points) }
+        let point = if all && single && n >= 128 { page[n-128] } else { n }
+        if all && n >= 128 { name = html_entity_name(point, names, points) }
+        if disallowed && name.is_empty() && !html_allowed(point, flags) {
+            // Basic escaping has no reverse table outside UTF-8 and Latin-1.
+            if !single && !legacy { codepoint_bytes(mut bytes, 65533); continue }
+            // Full entity conversion passes unmapped bytes through, including MacRoman controls.
+            let mapped = if all { encoding != "macroman" && (n < 128 || point != 0) }
+                         else { n < 126 || encoding == "iso-8859-1" || encoding == "iso8859-1" }
+            if mapped {
+                for b in std.bytes.of_str("&#xFFFD;") { bytes.push(b) }
+                continue
+            }
+        }
         if name.is_empty() { for j in start..i { bytes.push(text[j]) } }
         else { bytes.push('&'); for j in 0..name.len() { bytes.push(name.byte(j)) }; bytes.push(';') }
     }

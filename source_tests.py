@@ -2818,11 +2818,20 @@ for ($i = 0; $i < 2; ++$i) {
             try { assert(false); } catch (AssertionError $e) { echo $e; }
         }''')
     compare_source('HTML entity decoding keeps references missing from the target encoding', br'''<?php
-        foreach (['cp1252', 'ISO-8859-15', 'ISO-8859-1'] as $enc) {
-            var_dump(html_entity_decode('&#129;&#164;&#8364;', ENT_QUOTES | ENT_XML1, $enc));
+        foreach (['cp1252', 'ISO-8859-15', 'ISO-8859-1', 'MacRoman', 'cp866', 'KOI8-RU', 'WIN-1251', 'ISO-8859-5'] as $enc) {
+            var_dump(html_entity_decode('&#127;&#129;&#164;&#8364;&#1040;', ENT_QUOTES | ENT_XML1, $enc));
             var_dump(htmlentities("\x80\x81\xa4", ENT_QUOTES, $enc));
         }''')
+    compare_source('Disallowed controls depend on the document and the entity table', br'''<?php
+        foreach (['UTF-8', 'ISO-8859-1', 'MacRoman', 'cp1252'] as $enc) {
+            foreach ([ENT_HTML401, ENT_XML1, ENT_XHTML] as $doc) {
+                $s = "\0\x7f&#0;&#127;&#xD800;";
+                var_dump(htmlspecialchars($s, $doc | ENT_DISALLOWED, $enc, false));
+                var_dump(htmlentities($s, $doc | ENT_DISALLOWED, $enc, false));
+            }
+        }''')
     for case in ['assert/gh18509', 'url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
+                 *(f'strings/html_entity_decode_{enc}' for enc in ('cp866', 'iso8859-5', 'iso8859-15', 'koi8-r', 'macroman', 'win1251', 'win1252')),
                  *(f'strings/htmlentities{i:02}' for i in (1, 10, 11, 12)),
                  'general_functions/is_callable_basic1', 'general_functions/is_callable_basic2',
                  'general_functions/is_callable_variation1', 'general_functions/call_user_func_return',

@@ -322,7 +322,10 @@ def parse_fixture(data, path=None):
                     options[name] = value.strip(b'"').decode('ascii')
                 elif name == b'internal_encoding' and value.lower() == b'utf-8':
                     options[name] = value.decode('ascii')
-                elif name == b'default_charset' and value.lower() in (b'utf-8', b'iso-8859-1', b'iso-8859-15', b'cp1252', b'windows-1252'):
+                elif name == b'default_charset' and value.lower() in (
+                    b'utf-8', b'iso-8859-1', b'iso-8859-15', b'cp1252', b'windows-1252',
+                    b'iso-8859-5', b'cp1251', b'windows-1251', b'cp866', b'koi8-r', b'macroman',
+                ):
                     options[name] = value.decode('ascii')
                 elif name in (b'highlight.string', b'highlight.comment', b'highlight.keyword', b'highlight.default', b'highlight.html'):
                     if not re.fullmatch(rb'#[0-9a-fA-F]{6}', value):
