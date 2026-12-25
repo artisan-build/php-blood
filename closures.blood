@@ -170,7 +170,7 @@ priv fn resolve_method(h: Heap, code: Vec<Instruction>, subject: Value, method: 
             return b
         }
     }
-    if parts.len() == 1 && (reflector_kind(owner) || ((linked_type(owner) || owner == "Generator") && receiver is .Object(_))) {
+    if parts.len() == 1 && (reflector_kind(owner) || ((container_method_owner(owner) || owner == "Generator") && receiver is .Object(_))) {
         let b = binding(code.len())
         for name in internal_methods(owner) {
             if !std.text.eq_ignore_ascii_case(name, method) { continue }
@@ -795,10 +795,10 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         if offset != 4 || h.tables[id].generator == 0 { out.unsupported = true; return pc }
         return drive_generator(mut h, code, pc, id, b.builtin[b.scope.len()+2..].clone(), .None, mut out)
     }
-    if !b.builtin.is_empty() && linked_type(b.scope) && b.receiver is .Object(id) {
-        if !linked_backed(h.tables[id]) { out.unsupported = true; return pc }
+    if !b.builtin.is_empty() && container_method_owner(b.scope) && b.receiver is .Object(id) {
+        if !linked_backed(h.tables[id]) && !inherits(h.tables[id], "SplObjectStorage") { out.unsupported = true; return pc }
         let name = b.builtin[b.scope.len()+2..].clone()
-        linked_call(mut h, code, pc, id, std.text.ascii_lower_str(name), offset, mut out)
+        container_call(mut h, code, pc, id, std.text.ascii_lower_str(name), offset, mut out)
         return pc+1
     }
     if !b.builtin.is_empty() && date_reflector(b.scope) && b.receiver is .Object(id) {

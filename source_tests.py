@@ -1080,7 +1080,7 @@ if __name__ == '__main__':
         foreach (['seek','count','offsetSet','attach','serialize'] as $name) {
             $m=$r->getMethod($name); echo $m;
             if ($m->hasPrototype()) echo $m->getPrototype();
-            foreach ($m->getAttributes() as $attr) var_dump($attr->getArguments());
+            foreach ($m->getAttributes() as $attr) var_dump($attr->getTarget(),$attr->getArguments());
         }
         echo new ReflectionMethod(SeekableIterator::class,'current');''')
     compare_source('native method order controls tentative return diagnostics', b'''<?php
@@ -2129,7 +2129,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'SplFixedArray_setsize_grow', 'fixedarray_006', 'fixedarray_007', 'fixedarray_014',
                  'recursive_tree_iterator_002', 'recursive_tree_iterator_004', 'recursive_tree_iterator_008',
                  'SplObjectStorage/SplObjectStorage_offsetGet', 'SplObjectStorage/SplObjectStorage_offsetGet_missing_object',
-                 'SplObjectStorage/SplObjectStorage_unset',
+                 'SplObjectStorage/SplObjectStorage_unset', 'SplObjectStorage/bug65967',
                  'bug75173', 'bug75155']:
         path = spl / (case + '.phpt')
         parts = read_fixture(path)
@@ -2318,7 +2318,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'ArrayObject/arrayObject_getIteratorClass_basic1', 'ArrayObject/arrayObject_setIteratorClass_error1',
                  'SplObjectStorage/observer_001', 'SplObjectStorage/observer_002', 'SplObjectStorage/observer_007',
                  'SplObjectStorage/observer_008', 'SplObjectStorage/observer_009', 'SplObjectStorage/observer_010',
-                 'SplObjectStorage/bug53144', 'SplObjectStorage/bug61453',
+                 'SplObjectStorage/bug49263', 'SplObjectStorage/bug53071', 'SplObjectStorage/bug53144', 'SplObjectStorage/bug61453',
                  'SplObjectStorage/SplObjectStorage_current_empty_storage',
                  'SplObjectStorage/SplObjectStorage_getInfo_empty_storage',
                  'SplObjectStorage/SplObjectStorage_setInfo_empty_storage',

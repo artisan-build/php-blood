@@ -140,19 +140,37 @@ priv fn restore_spl_members(mut h: Heap, id: u64, members: u64, mut out: Output)
     }
 }
 
-priv fn object_storage_call(mut h: Heap, id: u64, w: Vec<str>, mut out: Output) -> Value {
-    if w[0] == "construct" { return .Null }
-    let method = std.text.ascii_lower_str(w[1])
+priv fn object_storage_call(mut h: Heap, id: u64, label: str, mut args: Vec<Value>, mut out: Output) -> Value {
+    let method = std.text.ascii_lower_str(label)
+    let header = native_contract("SplObjectStorage", label)
+    let argc = args.len()
+    let limit = (header.len()-4)/3
+    let minimum = required_parameters(header)
+    if minimum > 0 && argc > 0 && args[0] == Value.Undefined {
+        args[0] = .Null
+        out.fatal = "ArgumentCountError: SplObjectStorage::$label(): Argument #1 (${header[4]}) not passed"
+        return .Null
+    }
+    if method == "attach" || method == "contains" || method == "detach" {
+        let info = builtin_deprecation("SplObjectStorage::$method")
+        diagnose(mut out, "Deprecated: Method SplObjectStorage::$method() is deprecated since ${info[0]}, ${info[1]}")
+        method = if method == "attach" { "offsetset" } else if method == "contains" { "offsetexists" } else { "offsetunset" }
+    }
+    if argc < minimum || argc > limit {
+        let expected = if limit == 0 { "exactly 0 arguments" } else if minimum == 0 { "at most 1 argument" }
+            else if minimum == limit { "exactly 1 argument" } else if argc == 0 { "at least 1 argument" } else { "at most 2 arguments" }
+        out.fatal = "ArgumentCountError: SplObjectStorage::$label() expects $expected, $argc given"
+        return .Null
+    }
     if method == "gethash" {
-        if w.len() != 5 { out.fatal = "ArgumentCountError: SplObjectStorage::getHash() expects exactly 1 argument, ${w.len()-4} given"; return .Null }
-        let arg = read_value(h, w[4], mut out)
+        let arg = args[0]
         if arg is .Object(key) { return object_hash(h, key) }
         out.fatal = "TypeError: SplObjectStorage::getHash(): Argument #1 ($$object) must be of type object, ${given_type(h, arg)} given"
         return .Null
     }
-    if method == "__serialize" && w.len() == 4 { return .Array(storage_payload(mut h, id)) }
-    if method == "__unserialize" && w.len() == 5 {
-        let arg = read_value(h, w[4], mut out)
+    if method == "__serialize" { return .Array(storage_payload(mut h, id)) }
+    if method == "__unserialize" {
+        let arg = args[0]
         if arg is .Array(data) { restore_storage(mut h, id, data, mut out) }
         else { out.fatal = "TypeError: SplObjectStorage::__unserialize(): Argument #1 ($$data) must be of type array, ${given_type(h, arg)} given" }
         return .Null
@@ -161,15 +179,25 @@ priv fn object_storage_call(mut h: Heap, id: u64, w: Vec<str>, mut out: Output) 
     let size = h.tables[src].entries.len()
     // Removing an earlier entry changes the physical position but not key().
     let i = h.tables[src].cursor
-    if method == "attach" || method == "contains" || method == "detach" {
-        let replacement = if method == "attach" { "offsetSet" } else if method == "contains" { "offsetExists" } else { "offsetUnset" }
-        let info = builtin_deprecation("SplObjectStorage::$method")
-        diagnose(mut out, "Deprecated: Method SplObjectStorage::$method() is deprecated since ${info[0]}, ${info[1]}")
-        method = std.text.ascii_lower_str(replacement)
+    if method == "__debuginfo" {
+        let info = spl_members(mut h, id)
+        let items = allocate(mut h)
+        for j in 0..size {
+            let copy = duplicate(mut h, storage_pair(h, src, j))
+            h.tables[copy].internal_storage = false
+            let cell = create(mut h, .Array(copy))
+            append_dense(mut h, items, cell)
+        }
+        let list = create(mut h, .Array(items))
+        insert(mut h, info, .Binary(std.bytes.of_str("\0SplObjectStorage\0storage")), list)
+        return .Array(info)
     }
-    if (method == "addall" || method == "removeall" || method == "removeallexcept") && w.len() == 5 {
-        let .Object(other) = read_value(h, w[4], mut out) else { out.unsupported = true; return .Null }
-        if !inherits(h.tables[other], "SplObjectStorage") { out.unsupported = true; return .Null }
+    if method == "addall" || method == "removeall" || method == "removeallexcept" {
+        let other = if args[0] is .Object(obj) { obj } else { h.tables.len() }
+        if other == h.tables.len() || !inherits(h.tables[other], "SplObjectStorage") {
+            out.fatal = "TypeError: SplObjectStorage::$label(): Argument #1 ($$storage) must be of type SplObjectStorage, ${given_type(h, args[0])} given"
+            return .Null
+        }
         let input = iterator_storage(h, other)
         if method == "addall" {
             for j in 0..h.tables[input].entries.len() {
@@ -192,15 +220,19 @@ priv fn object_storage_call(mut h: Heap, id: u64, w: Vec<str>, mut out: Output) 
         h.tables[id].cursor = 0
         return .Int(h.tables[src].entries.len().to_i64())
     }
-    if (method == "offsetset" && (w.len() == 5 || w.len() == 6)) ||
-        ((method == "offsetget" || method == "offsetunset" || method == "offsetexists") && w.len() == 5) {
-        let key = read_value(h, w[4], mut out)
-        let info = if w.len() == 6 { read_value(h, w[5], mut out) } else { Value.Null }
+    if method.starts_with("offset") {
+        let key = args[0]
+        if !(key is .Object(_)) {
+            out.fatal = "TypeError: SplObjectStorage::$label(): Argument #1 ($$object) must be of type object, ${given_type(h, key)} given"
+            return .Null
+        }
+        let info = if argc == 2 { args[1].clone() } else { Value.Null }
         let cell = object_offset(mut h, src, method, key, move info, mut out)
         if method == "offsetexists" { return .Bool(cell != 0) }
         if method == "offsetget" && cell != 0 { return h.cells[cell].value.clone() }
-    } else if method == "seek" && w.len() == 5 {
-        let .Int(n) = read_value(h, w[4], mut out) else { out.unsupported = true; return .Null }
+    } else if method == "seek" {
+        let n = spl_integer(mut h, args[0], "SplObjectStorage::seek", 1, "offset", mut out)
+        if !out.fatal.is_empty() { return .Null }
         if n < 0 || n >= size.to_i64() { out.fatal = "OutOfBoundsException: Seek position $n is out of range" }
         else {
             let target = n.to_u64()
@@ -217,14 +249,15 @@ priv fn object_storage_call(mut h: Heap, id: u64, w: Vec<str>, mut out: Output) 
             }
             h.tables[id].cursor = target
         }
-    } else if method == "setinfo" && w.len() == 5 {
+    } else if method == "setinfo" {
         if i < size {
             let pair = writable(mut h, h.tables[src].entries[i].cell)
-            let info = read_value(h, w[4], mut out)
-            assign(mut h, h.tables[pair].entries[1].cell, move info)
+            assign(mut h, h.tables[pair].entries[1].cell, args[0].clone())
         }
-    } else if w.len() != 4 { out.unsupported = true }
-    else if method == "count" { return .Int(size.to_i64()) }
+    } else if method == "count" {
+        if argc == 1 { let _ = spl_integer(mut h, args[0], "SplObjectStorage::count", 1, "mode", mut out) }
+        return .Int(size.to_i64())
+    }
     else if method == "valid" { return .Bool(i < size) }
     else if method == "key" { return .Int(h.tables[id].cursor.to_i64()) }
     else if method == "rewind" || method == "__clone" { h.tables[src].cursor = 0; h.tables[id].cursor = 0 }

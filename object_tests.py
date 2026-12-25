@@ -269,6 +269,14 @@ def dispatch():
         $s=new SplObjectStorage; $t=new SplObjectStorage; $a=new stdClass; $b=new stdClass;
         $s[$a]=1; $s[$b]=2; $t[$b]=3; $s->next(); var_dump($s->addAll($t),$s->key(),$s->getInfo());
         foreach($s as $k=>$o){var_dump($k,$o,$s->getInfo());}''')
+    diagnostics('storage calls bind named arguments and keep the original seek trace', b'''<?php
+        $s=new SplObjectStorage; $a=new stdClass; $set=$s->offsetSet(...);
+        $set(info:[2,3],object:$a); $snapshot=$s->__debugInfo();
+        $get=new ReflectionMethod($s,'offsetGet');
+        var_dump($get->invokeArgs($s,['object'=>$a]),$s->count(COUNT_RECURSIVE));
+        $s->setInfo(4); var_dump($snapshot,$s->addAll($s),$s[$a]);
+        try {$s->seek(offset:'2');} catch (OutOfBoundsException $e) {echo $e->getTraceAsString();}
+        try {$s->offsetSet(info:7);} catch (ArgumentCountError $e) {echo $e->getMessage();}''')
     diagnostics('storage compares keys by identity and info loosely regardless of order', b'''<?php
         class Bag extends SplObjectStorage {}
         $s=new SplObjectStorage; $t=new SplObjectStorage; $a=new stdClass; $b=new stdClass;
