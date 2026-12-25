@@ -1,0 +1,51 @@
+namespace php_blood
+
+priv struct UserDraw {
+    root: u64, method: str, inputs: Vec<Value>, needed: u64, bytes: Vec<u8>
+}
+
+priv fn start_draw(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, inputs: Vec<Value>, needed: u64, mut out: Output) -> u64 {
+    let root = create(mut h, .Object(id))
+    let draw = UserDraw { root, method: method.clone(), inputs: inputs.clone(), needed, bytes: [] }
+    continue_draw(mut h, code, pc, move draw, .Undefined, mut out)
+}
+
+// Each generate() call contributes at most one little-endian word. nextInt
+// uses that word as-is. nextFloat requests more until it has all 64 bits.
+priv fn continue_draw(mut h: Heap, code: Vec<Instruction>, pc: u64, move draw: UserDraw, value: Value, mut out: Output) -> u64 {
+    let root = draw.root
+    if value is .Binary(data) {
+        if data.is_empty() { out.fatal = "Random\\BrokenRandomEngineError: A random engine must return a non-empty string" }
+        for i in 0..data.len() {
+            if i == 8 || draw.bytes.len() == draw.needed { break }
+            draw.bytes.push(data[i])
+        }
+        if draw.method == "nextInt" { draw.needed = draw.bytes.len() }
+    } else if value != Value.Undefined { out.unsupported = true }
+    if draw.bytes.len() < draw.needed && out.fatal.is_empty() && !out.unsupported {
+        let .Object(id) = h.cells[root].value else { assert false; return pc }
+        let .Object(engine) = detail(h, id, 0) else { assert false; return pc }
+        let owner = h.tables[engine].lineage[0].clone()
+        let target = implementation(code, owner, "generate")
+        if target == code.len() { out.unsupported = true; release(mut h, root); return pc }
+        let next = hook_frame(mut h, code, pc, target, .Object(engine), owner, .RandomDraw(move draw), [], mut out)
+        if out.unsupported { release(mut h, root) }
+        return next
+    }
+    let w = code[pc].words
+    if !out.fatal.is_empty() {
+        let inputs = trace_inputs(mut h, draw.inputs)
+        internal_exception(mut h, code, draw.method, "Random\\Randomizer", root, inputs, mut out)
+    } else if !out.unsupported {
+        let result = if draw.method == "getBytes" { Value.Binary(std.mem.take(mut draw.bytes)) } else {
+            let bits: u64 = 0
+            for i in 0..draw.bytes.len() { bits = bits | (draw.bytes[i].to_u64() << (8*i)) }
+            if draw.method == "nextInt" { Value.Int((bits >> 1).to_i64()) }
+            else { Value.Double(((bits >> 11).to_f64()/9007199254740992.0).to_bits()) }
+        }
+        write_slot(mut h, w[2], move result, mut out)
+    }
+    release(mut h, root)
+    if w[3].starts_with("@") { bind(mut h, .Var(variable(w[3])), 0) }
+    pc+1
+}

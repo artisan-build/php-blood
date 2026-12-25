@@ -67,7 +67,7 @@ priv fn draw_offset(mut h: Heap, engine: u64, span: u64, mask: u64, mut out: Out
     }
 }
 
-priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, args: Vec<Value>, mut out: Output) -> Value needs { Entropy } {
+priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, args: Vec<Value>, mut next: u64, mut out: Output) -> Value needs { Entropy } {
     let label = "Random\\Randomizer::$method"
     let cell = h.tables[id].entries[0].cell
     if method == "__construct" {
@@ -100,7 +100,12 @@ priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
         return .Null
     }
     let .Object(engine) = h.cells[cell].value else { out.unsupported = true; return .Null }
-    if !engine_class(h.tables[engine].lineage[0]) { out.unsupported = true; return .Null }
+    let user = !engine_class(h.tables[engine].lineage[0])
+    if user && (method == "nextInt" || method == "nextFloat") {
+        next = start_draw(mut h, code, pc, id, method, args, 8, mut out)
+        return .Null
+    }
+    if user && method != "getBytes" { out.unsupported = true; return .Null }
     let mt = h.tables[engine].lineage[0] == "Random\\Engine\\Mt19937"
     if method == "getFloat" { return interval_draw(mut h, engine, args, mut out) }
     if method == "nextInt" { return .Int((engine_word(mut h, engine, mut out) >> 1).to_i64()) }
@@ -205,6 +210,10 @@ priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
         if !out.fatal.is_empty() { return .Null }
         if n <= 0 { out.fatal = "ValueError: $label(): Argument #1 ($$length) must be greater than 0"; return .Null }
         if n > 1048576 { out.unsupported = true; return .Null }
+        if user {
+            next = start_draw(mut h, code, pc, id, method, args, n.to_u64(), mut out)
+            return .Null
+        }
         let bytes: Vec<u8> = []
         let width: u64 = if mt { 4 } else { 8 }
         while bytes.len() < n.to_u64() {

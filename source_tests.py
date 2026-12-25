@@ -1387,18 +1387,28 @@ if __name__ == '__main__':
         print('PASS', case)
     for case in ['xoshiro256starstar_seed', 'xoshiro256starstar_serialize', 'xoshiro256starstar_unserialize_zero_state',
                  'mt19937_error', 'mt19937_serialize', 'pcgoneseq128xslrr64_seed', 'pcgoneseq128xslrr64_serialize',
-                 'all_serialize_error']:
+                 'all_serialize_error', 'user_reference_return']:
         path = random_tests.parent / '02_engine' / (case+'.phpt')
         if check_fixture(path, read_fixture(path)) != 'pass':
             raise SystemExit(f'Failed random engine PHPT: {case}')
         print('PASS', case)
     for case in ['serialize_disallowed', 'methods/__serialize_indirects', 'gh_19765_unserialize',
                  'gh_9186_unserialize', 'methods/getInt_gh9415', 'compatibility_array_rand',
-                 'methods/pickArrayKeys_error', 'methods/getBytesFromString_error']:
+                 'methods/pickArrayKeys_error', 'methods/getBytesFromString_error',
+                 'methods/getBytes_expansion', 'engine_unsafe_throws', 'engine_unsafe_exits']:
         path = random_tests.parent / '03_randomizer' / (case+'.phpt')
         if check_fixture(path, read_fixture(path)) != 'pass':
             raise SystemExit(f'Failed Randomizer PHPT: {case}')
         print('PASS', case)
+    compare_source('User engines supply one short integer but a full float', br'''<?php
+        class E implements Random\CryptoSafeEngine {
+            public int $calls = 0;
+            public function generate(): string { return ++$this->calls === 5 ? "" : "abc"; }
+        }
+        $e = new E;
+        $r = new Random\Randomizer($e);
+        var_dump($r->nextInt(), $r->nextFloat(), $e->calls);
+        try { $r->getBytes(1); } catch (Random\BrokenRandomEngineError $x) { echo $x; }''')
     compare_source('Randomizer consumes a wide draw even for a single possible float', br'''<?php
         $e = new Random\Engine\Mt19937(421);
         $r = new Random\Randomizer($e);

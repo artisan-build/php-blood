@@ -1,5 +1,9 @@
 namespace php_blood
 
+priv fn engine_interface(name: str) -> bool {
+    std.text.eq_ignore_ascii_case(name, "Random\\Engine") || std.text.eq_ignore_ascii_case(name, "Random\\CryptoSafeEngine")
+}
+
 priv fn random_class(owner: str) -> bool {
     engine_class(owner) || std.text.eq_ignore_ascii_case(owner, "Random\\Randomizer")
 }
@@ -165,7 +169,8 @@ priv fn engine_word(mut h: Heap, id: u64, mut out: Output) -> u64 needs { Entrop
     bits
 }
 
-priv fn engine_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool needs { Entropy } {
+priv fn engine_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: u64, mut out: Output) -> bool needs { Entropy } {
+    let w = code[pc].words
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
     if !random_class(h.tables[id].lineage[0]) { return false }
     let owner = h.tables[id].lineage[0].clone()
@@ -191,7 +196,8 @@ priv fn engine_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
     }
     if owner == "Random\\Randomizer" {
         if label.is_empty() { return false }
-        result = randomizer_call(mut h, code, id, label, args, mut out)
+        result = randomizer_call(mut h, code, pc, id, label, args, mut next, mut out)
+        if next != pc+1 { return true }
     } else if mt && method == "__construct" {
         construct_twister(mut h, id, args, mut out)
     } else if method == "__construct" && args.len() > 1 {
