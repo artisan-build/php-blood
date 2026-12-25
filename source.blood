@@ -1125,18 +1125,19 @@ priv fn eval_strings(mut p: Parser, mut line: u64) -> Vec<u8> fails { std.Malfor
     move bytes
 }
 
-// The preceding assignment supplies a candidate, not a guarantee. A tick
-// callback or a write through a reference can change it before eval runs.
+// Repeated evals can reuse a literal across statements. The closest assignment
+// supplies only a candidate: a callback or reference may have changed it.
 priv fn eval_variable(mut p: Parser, line: u64) -> Vec<u8> fails { std.Malformed } {
-    let end = p.cursor
-    while end > 0 && p.tokens[end-1].text != ";" { end -= 1 }
-    if end < 4 || p.tokens[end-4].text != peek(p) || p.tokens[end-3].text != "=" {
-        fail std.Malformed { at: line }
+    let start = p.cursor
+    while start > 0 {
+        start -= 1
+        if p.tokens[start].text == peek(p) && p.tokens[start+1].text == "=" { break }
     }
-    let token = p.tokens[end-2].text
+    if start+3 >= p.cursor || p.tokens[start].text != peek(p) || p.tokens[start+1].text != "=" || p.tokens[start+3].text != ";" { fail std.Malformed { at: line } }
+    let token = p.tokens[start+2].text
     if !token.starts_with("'") && !token.starts_with("\"") { fail std.Malformed { at: line } }
     let errors: Vec<Instruction> = []
-    let bytes = quoted_bytes(mut errors, token, p.tokens[end-2].line)?
+    let bytes = quoted_bytes(mut errors, token, p.tokens[start+2].line)?
     if !errors.is_empty() { fail std.Malformed { at: line } }
     let slot = name_of(mut p)?
     emit(mut p, line, ["guard_literal", move slot, "s${std.enc.hex_str(bytes)}"])
@@ -1241,6 +1242,17 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
     let result = temporary(mut p)
     let boundary = "@${p.temps}"
     let eval = directive == "eval"
+    // A syntax error inside a function can unwind declaration() while its
+    // locals are installed. A failed eval must leave the caller intact.
+    let caller_names: Vec<str> = if eval { p.names.clone() } else { [] }
+    let caller_statics: Vec<str> = if eval { p.static_names.clone() } else { [] }
+    let caller_temps = p.temps
+    let caller_yield = p.yielding
+    let caller_ref = p.returns_ref
+    let caller_this = p.uses_this
+    let caller_backing = p.uses_backing
+    let caller_probe = p.probe_end
+    let caller_foreach = p.foreach_end
     emit(mut p, line, ["include_unit", file.clone(), "weak", move directive, result.clone()])
     let first = p.code.len()
     // Let a compile warning handler run before names in the new file exist.
@@ -1273,6 +1285,15 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
             let message = "$kind: ${p.code[i].words[1]}"
             let at = p.code[i].line
             p.code.truncate(first-1)
+            p.names = move caller_names
+            p.static_names = move caller_statics
+            p.temps = caller_temps
+            p.yielding = caller_yield
+            p.returns_ref = caller_ref
+            p.uses_this = caller_this
+            p.uses_backing = caller_backing
+            p.probe_end = caller_probe
+            p.foreach_end = caller_foreach
             emit(mut p, at, ["eval_failure", file.clone(), move message])
             break
         }

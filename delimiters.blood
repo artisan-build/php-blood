@@ -28,6 +28,21 @@ priv fn delimiter_error(p: Parser) -> Option<Instruction> {
                 return .Some(unclosed(p.tokens[at], line, text))
             }
         }
+        if i > 0 && i == p.cursor && identifier_start(text.byte(0)) && reserved_token(text).is_empty() {
+            let prior = p.tokens[i-1].text
+            if prior == "]" || prior.starts_with("'") || prior.starts_with("\"") || std.text.is_ascii_digit(prior.byte(0)) {
+                let kind = if text.contains("\\") { "namespaced name" } else { "identifier" }
+                let label = text.clone()
+                // Keep up to 33 bytes intact. Longer names give up three
+                // bytes for the ellipsis, even on a second parse failure.
+                if text.len() > 33 {
+                    if (text.byte(30) & 192) == 128 { return .None }
+                    label = "${text[..30]}..."
+                }
+                let suffix = expression_expectation(p.tokens, i)
+                return .Some(Instruction { words: ["parse_error", "syntax error, unexpected $kind \"$label\"$suffix"], line, target: 0 })
+            }
+        }
         if i > 0 && i == p.cursor && (std.text.is_ascii_digit(text.byte(0)) || (text.starts_with(".") && text.len() > 1 && std.text.is_ascii_digit(text.byte(1)))) {
             let prior = p.tokens[i-1].text
             if prior == ")" || std.text.is_ascii_digit(prior.byte(0)) {
