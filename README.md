@@ -255,6 +255,8 @@ Starting with `zend.enable_gc=0` leaves cycles lost before the first `gc_enable(
 
 Method reflection distinguishes the lookup class from the declaring class. For example, `new ReflectionMethod(SplStack::class, 'add')` can invoke `add` on a queue because `SplDoublyLinkedList` declares the method. `enqueue` belongs to `SplQueue` alone.
 
+Kin can also inspect `ReflectionClass`, `ReflectionObject` and `ReflectionEnum` themselves. On `ReflectionEnum`, `method_exists()` with the class name returns false for `__clone`. `ReflectionClass::hasMethod()` returns true and `getMethod()` finds the private method on `ReflectionClass`. A list from `getMethods()` omits it.
+
 [`MultipleIterator`](multiple_iterator.blood) advances `Generator`, `ArrayIterator` and `EmptyIterator` children together. PHP accepts `2` and `"2"` as separate attachment labels, but both become the same key in an associative result row. The later child wins. Cloning resets the flags to zero and shares child cursors. User-defined iterator classes, changing the attachment list inside a generator and nested multiple iterators remain unsupported.
 
 An exhausted generator that never yielded accepts `rewind()` even though a second `foreach` throws. Once it has yielded and advanced past the first value, both operations can throw.

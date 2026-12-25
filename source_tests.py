@@ -2091,6 +2091,12 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
         }
         echo new ReflectionEnumBackedCase(PropertyHookType::class, 'Get');
         var_dump(ReflectionEnum::IS_FINAL, ReflectionEnumBackedCase::IS_PUBLIC);''')
+    compare_source('Inherited private reflector methods are visible by name but absent from lists', br'''<?php
+        $r = new ReflectionClass(ReflectionEnum::class);
+        var_dump(method_exists($r->name, '__clone'), $r->hasMethod('__clone'),
+            $r->getMethods(ReflectionMethod::IS_PRIVATE));
+        echo $r->getMethod('__clone'), $r->getMethod('getCase'), $r->getMethod('getMethods');
+        var_dump($r->getProperty('name')->class);''')
     for case in ['bug36308', 'ReflectionAttribute_toString', 'ReflectionClass_toString_001',
                  'ReflectionClass_toString_004', 'ReflectionClass_toString_007',
                  'ReflectionClassConstant_getValue_typed',

@@ -169,10 +169,10 @@ priv fn internal_method_text(mut h: Heap, code: Vec<Instruction>, owner: str, na
     let text = "${indent}Method [ <internal"
     if !builtin_deprecation(w[1]).is_empty() { text.push(", deprecated") }
     if owner != "Closure" || name != "__invoke" { text.push(":${class_extension(owner)}") }
-    if owner == "ReflectionObject" || owner == "ReflectionEnum" { text.push(", overwrites ReflectionClass") }
+    if (owner == "ReflectionObject" || owner == "ReflectionEnum") && name == "__construct" { text.push(", overwrites ReflectionClass") }
     if owner == "ReflectionEnumUnitCase" { text.push(", overwrites ReflectionClassConstant") }
     if owner == "ReflectionEnumBackedCase" { text.push(", overwrites ReflectionEnumUnitCase") }
-    if (linked_type(owner) || owner == "Iterator" || engine_interface(owner)) && !scope.is_empty() && scope != owner { text.push(", inherits $owner") }
+    if (linked_type(owner) || owner == "Iterator" || owner == "ReflectionClass" || engine_interface(owner)) && !scope.is_empty() && scope != owner { text.push(", inherits $owner") }
     let contract = internal_prototype(owner, name)
     if !contract.is_empty() { text.push(", prototype $contract") }
     if name == "__construct" { text.push(", ctor") }
@@ -276,7 +276,7 @@ priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64,
     let at = class_at(code, owner)
     let internal = at == code.len()
     let builtin_enum = internal && !native_enum(owner).is_empty()
-    if internal && !builtin_enum && !random_class(owner) && !engine_interface(owner) && owner != "ReflectionClass" { out.unsupported = true; return "" }
+    if internal && !builtin_enum && !random_class(owner) && !engine_interface(owner) && !class_reflector_type(owner) { out.unsupported = true; return "" }
     let kind = if random_class(owner) { "final" } else { class_kind(code, owner) }
     let backing = if kind == "enum" { enum_backing(code, owner) } else { "" }
     let properties = property_members(h, code, owner)
@@ -304,7 +304,8 @@ priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64,
     })
     text.push(owner)
     if !backing.is_empty() { text.push(": $backing") }
-    if !internal && !code[at].words[2].is_empty() { text.push(" extends ${code[at].words[2]}") }
+    let parent = parent_name(code, owner)
+    if !parent.is_empty() { text.push(" extends $parent") }
     let separator = if kind == "interface" { " extends " } else { " implements " }
     for name in interfaces {
         text.push(separator); text.push(name); separator = ", "
@@ -370,6 +371,7 @@ priv fn class_text(mut h: Heap, code: Vec<Instruction>, owner: str, object: u64,
         let seen: Vec<str> = []
         if internal && !builtin_enum && !shared {
             for name in internal_methods(owner) {
+                if name == "__clone" && owner != "ReflectionClass" { continue }
                 if !seen.is_empty() { body.push("\n") }
                 seen.push(name.clone())
                 body.push(internal_method_text(mut h, code, synthetic_owner(owner, name), name, owner, "    ", mut out))
