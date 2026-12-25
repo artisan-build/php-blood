@@ -245,6 +245,8 @@ priv fn instant_method_header(name: str, zone: bool) -> Vec<str> {
     if std.text.eq_ignore_ascii_case(name, "__unserialize") { return ["method", "__unserialize", "public", "void", "$$data", "", "array"] }
     match std.text.ascii_lower_str(name) {
         "diff" => ["method", "diff", "public", "DateInterval", "$$targetObject", "", "DateTimeInterface", "$$absolute", "f", "bool"],
+        "add" => ["method", "add", "public", "static", "$$interval", "", "DateInterval"],
+        "sub" => ["method", "sub", "public", "static", "$$interval", "", "DateInterval"],
         "format" => ["method", "format", "public", "string", "$$format", "", "string"],
         "settimestamp" => ["method", "setTimestamp", "public", "static", "$$timestamp", "", "int"],
         "setdate" => ["method", "setDate", "public", "static", "$$year", "", "int", "$$month", "", "int", "$$day", "", "int"],
@@ -344,7 +346,7 @@ priv fn invoke_instant(mut h: Heap, code: Vec<Instruction>, pc: u64, header: Vec
             }
         } else { args.push(read_value(h, w[i], mut out)) }
     }
-    let setter = method.starts_with("set")
+    let setter = method.starts_with("set") || method == "add" || method == "sub"
     if setter && owner == "DateTimeImmutable" && pc+1 < code.len() && code[pc+1].words[0] == "discard" {
         warn_discard("method", "$owner::$method", "as $owner::$method() does not modify the object itself", out.line, mut out)
     }
@@ -406,6 +408,9 @@ priv fn invoke_instant(mut h: Heap, code: Vec<Instruction>, pc: u64, header: Vec
             if v == Value.Undefined {
                 out.fatal = "TypeError: $call: Argument #1 ($$$label) must be of type $hint, ${given_type(h, args[0])} given"
                 Value.Null
+            } else if label == "interval" && v is .Object(delta) {
+                let .Object(id) = h.cells[receiver].value else { assert false; return true }
+                apply_interval(mut h, id, delta, method == "sub", mut out)
             } else if owner == "DateTimeZone" && method == "getOffset" {
                 let .Object(id) = h.cells[receiver].value else { assert false; return true }
                 let .Some(zone) = h.tables[id].timezone else { out.unsupported = true; return true }

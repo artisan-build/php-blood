@@ -1313,7 +1313,18 @@ if __name__ == '__main__':
                 var_dump($i, $i->format('%m %D %S %a'));
             } catch (DateMalformedIntervalStringException $e) { echo $e; }
         }''')
-    for case in ['DateInterval_format', 'DateInterval_format_a', 'DateInterval_days_prop1',
+    compare_source('calendar month overflow, immutable results and fractional borrowing', b'''<?php
+        $d = new DateTimeImmutable('2023-01-31 23:59:59.900000+05:30');
+        $i = new DateInterval('P1M');
+        $next = $d->add(interval: $i);
+        var_dump($d, $next, $next->sub($i));
+        $i->invert = 1;
+        $i->f = 0.25;
+        var_dump($d->sub($i));
+        $d->add($i);
+        (void) $d->sub($i);
+    ''')
+    for case in ['date_add_basic', 'date_sub_basic', 'DateInterval_format', 'DateInterval_format_a', 'DateInterval_days_prop1',
                  'DateInterval_write_property_return',
                  'gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
                  'localtime_variation4', 'localtime_variation5', 'gh14383', 'gh7758',

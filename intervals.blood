@@ -122,6 +122,30 @@ priv fn duration_parts(input: Vec<u8>, mut out: Output) -> Option<Vec<i64>> {
     if found { .Some(move parts) } else { .None }
 }
 
+priv fn apply_interval(mut h: Heap, id: u64, delta: u64, subtract: bool, mut out: Output) -> Value {
+    let .Some(time) = h.tables[id].instant else { out.unsupported = true; return .Null }
+    let .Int(invert) = calendar_part(h, delta, "invert") else { out.unsupported = true; return .Null }
+    let .Double(bits) = calendar_part(h, delta, "f") else { out.unsupported = true; return .Null }
+    let fraction = std.f64.from_bits(bits)
+    if !(fraction >= 0.0 && fraction < 1.0) { out.unsupported = true; return .Null }
+    let sign: i64 = if subtract != (invert != 0) { -1 } else { 1 }
+    let parts: Vec<i64> = []
+    for field in ["y", "m", "d", "h", "i", "s"] {
+        let .Int(n) = calendar_part(h, delta, field) else { out.unsupported = true; return .Null }
+        if n < -1000000000000 || n > 1000000000000 { out.unsupported = true; return .Null }
+        parts.push(sign*n)
+    }
+    // Move to the target month before normalizing the day. February 31 rolls into March.
+    let local = civil_time(time)
+    let month = local.month+parts[1]
+    let years = floor_div(month-1, 12)
+    let day = calendar_day(local.year+parts[0]+years, month-years*12, local.day+parts[2])
+    let us = time.micros+sign*(fraction*1000000.0+0.5).to_i64()
+    let carry = floor_div(us, 1000000)
+    let clock = local.time+parts[3]*3600+parts[4]*60+parts[5]+carry-zone_seconds(time.zone)
+    store_instant(mut h, id, Instant { seconds: calendar_seconds(day, clock), micros: us-carry*1000000, zone: time.zone })
+}
+
 priv fn interval_format(h: Heap, id: u64, pattern: Vec<u8>, mut out: Output) -> Value {
     let text = std.bytes.Bytes.new()
     let escape = false
