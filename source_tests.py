@@ -154,7 +154,7 @@ bug18556 bug34786 bug42143 bug43183
 bug76901 bug76965
 bug52614 bug72038 bug73960 bug79947
 gh12102_1 gh12102_3
-bug70804 bug72918 bug71724 bug74810 bug72335 bug76869 bug69957 bug75079 bug81159 bug75252
+bug70804 bug72918 bug71724 bug74810 bug72335 bug76869 bug69957 bug75079 bug81159 bug75252 bug75218
 gh13145 gh18581 gh19044 gh8962 gh20672
 bug20242 bug22836 bug26802 bug27304 bug27669 bug28072 bug29104 bug29210 bug32427 bug32428
 bug34137 bug34678 bug35163_2 bug35509 bug37811 bug38287 bug39018_2 bug43053 bug44653
@@ -3376,6 +3376,19 @@ for ($i = 0; $i < 2; ++$i) {
             var_dump($marker,$after,$code,function_exists('inner'));
         }
         runIt('caller');''')
+    compare_source('eval selects the matching literal and distinguishes compiler and parser errors', br'''<?php
+        function runIt($code) {
+            $n=3;
+            try { var_dump(eval($code)); } catch (CompileError $e) { echo $e; }
+            var_dump($n);
+        }
+        runIt('return ++$n;');
+        runIt('class C { private public $x; }');
+        runIt('return ( ;');
+        runIt('return ++$n;');''')
+    altered = b'<?php function f($s){$t=&$s;$t="echo 2;";eval($s);} f("echo 1;");'
+    if run(['./php_blood', '--php'], altered) != (2, b'', b'Unsupported PHP operands on line 1\n'):
+        raise SystemExit('A changed parameter must not execute a linked eval body')
     changed = b'<?php $code="echo 1;";$alias=&$code;$alias="echo 2;";eval($code);'
     if run(['./php_blood', '--php'], changed) != (2, b'', b'Unsupported PHP operands on line 1\n'):
         raise SystemExit('A reference write must invalidate the compiled eval body')

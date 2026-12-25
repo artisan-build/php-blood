@@ -55,6 +55,12 @@ priv fn delimiter_error(p: Parser) -> Option<Instruction> {
             let suffix = expression_expectation(p.tokens, i)
             return .Some(Instruction { words: ["parse_error", "syntax error, unexpected token \"\\\"$suffix"], line, target: 0 })
         }
+        // A missing operand fails at the semicolon before the scanner can
+        // report the open parenthesis at EOF. A for header allows this gap.
+        if text == ";" && i > 0 && (i == p.cursor || i+1 == p.cursor) && p.tokens[i-1].text == "(" &&
+            (i == 1 || !std.text.eq_ignore_ascii_case(p.tokens[i-2].text, "for")) {
+            return .Some(Instruction { words: ["parse_error", "syntax error, unexpected token \";\""], line, target: 0 })
+        }
         if text == "&" && i > 0 && (i == p.cursor || i+1 == p.cursor) {
             let prior = p.tokens[i-1].text
             if prior == "+" || prior == "-" || prior == "!" || prior == "~" {
