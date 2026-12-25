@@ -1712,6 +1712,31 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         else if op == "guard_literal" {
             if read_value(h, ins.words[1], mut out) != literal(ins.words[2]) { out.unsupported = true; break }
         }
+        else if op == "eval_class" {
+            // Only accept a single unqualified identifier in an empty class.
+            // The string is data, never another program to execute.
+            let text = binary_text(read_value(h, ins.words[1], mut out))
+            if text.len() > 1048576 || !text.starts_with("class ") { out.unsupported = true; break }
+            let start: u64 = 6
+            while start < text.len() && ini_space(text.byte(start)) { start += 1 }
+            if start == text.len() || !identifier_start(text.byte(start)) { out.unsupported = true; break }
+            let end = start+1
+            while end < text.len() && identifier_byte(text.byte(end)) { end += 1 }
+            let name = text[start..end].clone()
+            let braces: Vec<u8> = ['{', '}']
+            for brace in braces {
+                while end < text.len() && ini_space(text.byte(end)) { end += 1 }
+                if end == text.len() || text.byte(end) != brace { out.unsupported = true; break }
+                end += 1
+            }
+            if out.unsupported || end != text.len() || reserved_class_name(name) || !reserved_token(name).is_empty() { out.unsupported = true; break }
+            let at = ins.target
+            if code[at].words[0] == "class" {
+                if !std.text.eq_ignore_ascii_case(code[at].words[1], name) { out.unsupported = true; break }
+                // Report a redeclaration inside the eval frame, not its caller.
+                code[at-1].words[0] = "conditional_class"
+            } else { code[at].words[1] = move name }
+        }
         else if op == "include_unit" {
             // PHP records the unit before executing it, even if its body throws.
             let skip = ins.words[3].ends_with("_once") && (ins.words[1] == h.filename || h.included_units.contains(ins.words[1]))

@@ -11,7 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
-bug42767 bug69201
+bug42767 bug69201 is_a
 weakrefs/gh10043-007 weakrefs/gh10043-008 weakrefs/weakmap_iteration weakrefs/weakrefs_006
 foreach/foreach_002 gc/gc_004 gc/gc_007
 constant_arrays gc/bug79900 gc/gc_001 gc/gc_002 gc/gc_003 gc/gc_015 gc/gc_018 gc/gc_019
@@ -138,6 +138,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+instanceof catch
 bug67111 bug71470
 bug76383
 bug77589
@@ -3058,6 +3059,12 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('eval resolves the namespaced const before the global fallback', br'''<?php
         namespace { const CODE='return 1;'; }
         namespace N { const CODE='return $x+1;'; $x=41; var_dump(eval(CODE),eval(\CODE)); }''')
+    compare_source('an interpolated empty class is visible only after its loader runs', b'''<?php
+        spl_autoload_register(function($name){var_dump(eval("class {$name} { }"));});
+        var_dump(class_exists('Example',false),new Example,class_exists('example',false),get_included_files());''')
+    extra = b'<?php $name="A {} class B";eval("class $name {}");'
+    if run(['./php_blood', '--php'], extra) != (2, b'', b'Unsupported PHP operands on line 1\n'):
+        raise SystemExit('Interpolated eval must refuse additional declarations')
     shadowed = b'<?php define("CODE","echo 1;");const CODE="echo 2;";eval(CODE);'
     if run(['./php_blood', '--php'], shadowed) != (2, b'', b'Unsupported PHP operands on line 1\n'):
         raise SystemExit('A shadowed constant must not supply the executed eval body')
