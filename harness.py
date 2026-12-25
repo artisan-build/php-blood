@@ -54,6 +54,7 @@ def windows_guard_is_false():
 def fixture_defaults():
     # Compare these settings to the pinned CLI without forwarding fixture text.
     names = ['precision', 'serialize_precision', 'arg_separator.output', 'zend.assertions', 'assert.exception', 'zend.enable_gc',
+             'highlight.string', 'highlight.comment', 'highlight.keyword', 'highlight.default', 'highlight.html',
              'zend.multibyte', 'date.timezone', 'allow_url_fopen', 'opcache.save_comments', 'opcache.enable_cli']
     query = 'foreach (array_slice($argv, 1) as $key) echo ini_get($key), "\\n";'
     status, values, errors = run([PHP, *FLAGS, '-r', query, '--', *names], b'')
