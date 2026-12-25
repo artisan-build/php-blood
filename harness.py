@@ -25,12 +25,14 @@ PLATFORM_GUARD = re.compile(
     rb'<\?php\s+if\s*\(\s*(?:PHP_INT_SIZE\s*(?:!==?\s*8|===?\s*4|<\s*8)'
     rb'|PHP_INT_MAX\s*!==\s*9223372036854775807|\(1\s*<<\s*31\)\s*<\s*0'
     rb'|!function_exists\((?P<fnquote>[\x22\x27])(?P<function>[a-zA-Z_][a-zA-Z0-9_]*)(?P=fnquote)\)'
+    rb"|!method_exists\('(?P<owner>[a-zA-Z_][a-zA-Z0-9_]*)',\s*'(?P<method>[a-zA-Z_][a-zA-Z0-9_]*)'\)"
+    rb"|version_compare\(PHP_VERSION,\s*'(?P<minimum>[0-9]{1,3}(?:\.[0-9]{1,3}){1,2})',\s*'<'\)"
     rb'|(?P<preload>getenv\((?P<envquote>[\x22\x27])SKIP_PRELOAD(?P=envquote)\))'
     rb"|(?P<utf8>@preg_match\('/\./u',\s*''\)\s*===\s*false)"
     rb"|(?P<unicode>@preg_match_all\('/\\p\{N\}/',\s*'0123456789',\s*\$dummy\)\s*===\s*false)"
     rb'|(?P<windows>substr\(PHP_OS,\s*0,\s*3\)\s*===?\s*(?P<osquote>[\x22\x27])WIN(?P=osquote)))\s*\)\s*'
     rb'(?P<brace>\{\s*)?(?:(?P<die>die\s*\(\s*)|print\s+)'
-    rb'(?P<quote>[\x22\x27])(?i:skip)(?:[a-zA-Z0-9_ :=.>-]|\(\)|\\p)*(?P=quote)\s*(?(die)\)\s*);\s*'
+    rb'(?P<quote>[\x22\x27])(?i:skip)(?:[a-zA-Z0-9_ :=.<>-]|\(\)|\\p)*(?P=quote)\s*(?(die)\)\s*);\s*'
     rb'(?(brace)\}\s*)\?>'
 )
 
@@ -189,6 +191,14 @@ def parse_fixture(data, path=None):
                 return None
             if match['function'] and match['function'].lower() not in fixture_functions():
                 return None
+            if match['method']:
+                query = 'echo (int) method_exists($argv[1], $argv[2]);'
+                if run([PHP, *FLAGS, '-r', query, '--', match['owner'], match['method']], b'') != (0, b'1', b''):
+                    return None
+            if match['minimum']:
+                query = 'echo (int) version_compare(PHP_VERSION, $argv[1], ">=");'
+                if run([PHP, *FLAGS, '-r', query, '--', match['minimum']], b'') != (0, b'1', b''):
+                    return None
             if match['utf8'] or match['unicode']:
                 regex_guard = bool(match['unicode'])
             # Both processes receive ENV instead of the host environment.

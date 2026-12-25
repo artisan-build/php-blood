@@ -35,7 +35,7 @@ priv fn window_builtin(op: str) -> bool {
     if op == "header" || op == "header_remove" || op == "http_response_code" { return true }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return true }
     if op == "php_sapi_name" || op == "ini_parse_quantity" || op == "parse_ini_string" || op == "parse_ini_file" { return true }
-    if op == "tmpfile" || context_builtin(op) { return true }
+    if op == "tmpfile" || context_builtin(op) || wrapper_builtin(op) { return true }
     if op == "str_getcsv" || op == "get_resources" || op == "fopen" || stream_builtin(op) { return true }
     if autoload_builtin(op) { return true }
     if calendar_builtin(op) { return true }
@@ -65,6 +65,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "getopt" || op == "str_getcsv" || path_builtin(op) { return 1 }
     if op == "header" || op == "random_bytes" { return 1 }
     if op == "tmpfile" || op == "stream_context_get_default" || op == "stream_context_create" { return 0 }
+    if wrapper_builtin(op) { return if op == "stream_wrapper_register" || op == "stream_register_wrapper" { 2 } else { 1 } }
     if context_builtin(op) { return if op == "stream_context_set_option" || op == "stream_context_set_options" || op == "stream_context_set_params" { 2 } else { 1 } }
     if op == "get_resources" || op == "header_remove" || op == "http_response_code" { return 0 }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return 0 }
@@ -113,6 +114,8 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "getenv" { return ["name", "local_only"] }
     if op == "putenv" { return ["assignment"] }
     if op == "localeconv" || op == "tmpfile" { return [] }
+    if op == "stream_wrapper_register" || op == "stream_register_wrapper" { return ["protocol", "class", "flags"] }
+    if op == "stream_wrapper_restore" || op == "stream_wrapper_unregister" { return ["protocol"] }
     if op == "stream_context_get_default" || op == "stream_context_set_default" { return ["options"] }
     if op == "stream_context_create" { return ["options", "params"] }
     if op == "stream_context_get_options" { return ["stream_or_context"] }
@@ -639,6 +642,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         return implode_bytes(mut h, op, mut args, direct, mut join, mut out)
     }
     let dividend: i64 = 0
+    let wrapper_class = ""
     if op == "stream_context_set_option" && argc == 2 {
         diagnose(mut out, "Deprecated: Calling stream_context_set_option() with 2 arguments is deprecated, use stream_context_set_options() instead")
     }
@@ -698,6 +702,24 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             return .Null
         }
         let raw = args[i]
+        // The class parser casts even in strict mode and resolves the class
+        // before looking at flags. The trace keeps the converted spelling.
+        if label == "class" && wrapper_builtin(op) {
+            if raw is .Object(id) && inherits(h.tables[id], "Stringable") { pending = i; return .Null }
+            let text = convert(mut h, raw, "string", mut out)
+            if !out.fatal.is_empty() { return .Null }
+            let name = binary_text(text)
+            args[i] = move text
+            let key = unalias(h, if name.starts_with("\\") { name[1..].clone() } else { name.clone() })
+            let at = class_at(code, key)
+            wrapper_class = if at < code.len() { code[at].words[1].clone() } else { internal_type(key) }
+            if wrapper_class.is_empty() {
+                if !h.loaders.is_empty() { out.unsupported = true; return .Null }
+                out.fatal = "TypeError: $op(): Argument $parameter must be a valid class name, $name given"
+                return .Null
+            }
+            continue
+        }
         if (op == "parse_str" && i == 1) || label == "rest_index" || label == "matches" || label == "percent" { continue }
         if op == "http_build_query" && i == 0 {
             if !(raw is .Object(_)) && !(raw is .Array(_)) {
@@ -790,7 +812,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "hour" | "week" | "dayOfWeek" | "microsecond" | "seconds" | "microseconds" => "int", "baseTimestamp" => "?int",
             "month" | "day" | "year" | "minute" | "second" => if op == "gmmktime" || op == "mktime" { "?int" } else { "int" },
             "json" => "string", "associative" => if op == "localtime" { "bool" } else { "?bool" },
-            "class" | "trait" | "enum" | "interface" => "string",
+            "class" | "trait" | "enum" | "interface" | "protocol" => "string",
             "format" => if op == "str_word_count" { "int" } else { "string" },
             "mode" => if op == "round" { "RoundingMode|int" } else if op == "count_chars" { "int" } else { "string" },
             "characters" => if op == "str_word_count" { "?string" } else { "string" },
@@ -930,6 +952,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         return .Stream(id)
     }
     if context_builtin(op) { return context_call(mut h, code, op, args, mut out) }
+    if wrapper_builtin(op) { return wrapper_call(mut h, op, args, wrapper_class, mut out) }
     if op == "file_get_contents" || op == "fopen" || op == "file" || op == "realpath" || op == "readfile" { return inline_data(mut h, op, args, mut out) }
     if stream_builtin(op) { return stream_operation(mut h, op, args, mut out) }
     if op == "define" { return register_constant(mut h, binary_text(args[0]), args[1], false, [], mut out) }
