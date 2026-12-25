@@ -18,7 +18,7 @@ priv fn class_probe(op: str) -> bool {
 }
 
 priv fn window_builtin(op: str) -> bool {
-    if op == "number_format" { return true }
+    if op == "number_format" || op == "round" { return true }
     if preg_call(op) || op == "preg_last_error" || op == "preg_last_error_msg" { return true }
     if op == "getenv" || op == "putenv" || op == "localeconv" { return true }
     if inventory_builtin(op) || op == "spl_object_hash" { return true }
@@ -41,7 +41,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
-    if op == "number_format" { return 1 }
+    if op == "number_format" || op == "round" { return 1 }
     if preg_builtin(op) || op == "preg_split" || op == "preg_grep" || scan_builtin(op) || op == "setlocale" { return 2 }
     if preg_replace_op(op) { return 3 }
     if op == "preg_last_error" || op == "preg_last_error_msg" { return 0 }
@@ -85,6 +85,7 @@ priv fn window_required(op: str) -> u64 {
 
 priv fn window_labels(op: str) -> Vec<str> {
     if op == "number_format" { return ["num", "decimals", "decimal_separator", "thousands_separator"] }
+    if op == "round" { return ["num", "precision", "mode"] }
     if preg_builtin(op) { return ["pattern", "subject", "matches", "flags", "offset"] }
     if op == "preg_split" { return ["pattern", "subject", "limit", "flags"] }
     if op == "preg_grep" { return ["pattern", "array", "flags"] }
@@ -292,9 +293,9 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
             } else { inputs.push(if w[i].is_empty() { Value.Undefined } else { read_value(h, w[i], mut out) }) }
         }
     }
-    if op == "number_format" {
+    if op == "number_format" || op == "round" {
         if inputs.len() > 1 && inputs[1] == Value.Undefined { inputs[1] = .Int(0) }
-        if inputs.len() > 2 && inputs[2] == Value.Undefined { inputs[2] = .Binary(['.']) }
+        if op == "number_format" && inputs.len() > 2 && inputs[2] == Value.Undefined { inputs[2] = .Binary(['.']) }
     }
     if op == "headers_sent" && inputs.len() <= 2 {
         let sent = out.sent_line != 0
@@ -355,7 +356,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
     let pending = call.inputs.len()
     let hooks: Vec<u64> = []
     if call.op == "setlocale" && call.trace.is_empty() && !call.inputs.is_empty() { call.trace.push(call.inputs[0].clone()) }
-    if call.op == "number_format" && call.trace.is_empty() && call.inputs.len() > 1 { call.trace = call.inputs.clone() }
+    if (call.op == "number_format" || call.op == "round") && call.trace.is_empty() && call.inputs.len() > 1 { call.trace = call.inputs.clone() }
     if !h.loaders.is_empty() && (class_probe(call.op) || call.op == "spl_autoload_call") {
         call.trace = call.inputs.clone()
     }
@@ -486,6 +487,8 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         // Only the category is converted in a local. Strings change in place.
         call.trace.truncate(1)
         for i in 1..call.inputs.len() { call.trace.push(call.inputs[i].clone()) }
+    } else if call.op == "round" && !call.trace.is_empty() {
+        call.trace[0] = call.inputs[0].clone()
     } else if call.op == "number_format" && !call.trace.is_empty() {
         // PHP converts the precision in a local, unlike the number and separators.
         for i in 0..call.inputs.len() { if i != 1 { call.trace[i] = call.inputs[i].clone() } }
@@ -700,8 +703,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let hint = match label {
-            "num" => if op != "number_format" { "int" } else if raw == Value.Null && !h.strict { "float" } else { "int|float" },
-            "decimals" => "int", "decimal_separator" | "thousands_separator" => "?string",
+            "num" => if op == "round" { "int|float" } else if op != "number_format" { "int" } else if raw == Value.Null && !h.strict { "float" } else { "int|float" },
+            "decimals" | "precision" => "int", "decimal_separator" | "thousands_separator" => "?string",
             "ini_string" => "string", "scanner_mode" => "int",
             "allowed_tags" => "array|string|null",
             "category" => "int",
@@ -720,7 +723,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "json" => "string", "associative" => if op == "localtime" { "bool" } else { "?bool" },
             "class" | "trait" | "enum" | "interface" => "string",
             "format" => if op == "str_word_count" { "int" } else { "string" },
-            "mode" => if op == "count_chars" { "int" } else { "string" },
+            "mode" => if op == "round" { "RoundingMode|int" } else if op == "count_chars" { "int" } else { "string" },
             "characters" => if op == "str_word_count" { "?string" } else { "string" },
             "break" => "string", "width" => "int",
             "str" | "pattern" | "subject" => "string", "token" | "delimiter" => "?string",
@@ -746,9 +749,9 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         // under strict_types. A variable still goes through the signature.
         let value = if op == "defined" && direct && (raw is .Int(_) || raw is .Double(_)) {
             convert(mut h, raw, "string", mut out)
-        } else if raw == Value.Null && !h.strict && (hint == "int" || hint == "bool" || hint == "string" || hint == "float") {
+        } else if raw == Value.Null && !h.strict && (op == "round" || hint == "int" || hint == "bool" || hint == "string" || hint == "float") {
             diagnose(mut out, "Deprecated: $op(): Passing null to parameter $parameter of type $hint is deprecated")
-            if hint == "int" { Value.Int(0) } else if hint == "float" { Value.Double(0) } else if hint == "string" { Value.Binary([]) } else { Value.Bool(false) }
+            if hint == "int" || op == "round" { Value.Int(0) } else if hint == "float" { Value.Double(0) } else if hint == "string" { Value.Binary([]) } else { Value.Bool(false) }
         } else { declared_value(mut h, raw, hint, h.strict, mut out) }
         if value == Value.Undefined {
             let expected = if hint == "?resource" { "resource or null" } else { hint.clone() }
@@ -776,6 +779,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         args[i] = move value
     }
     if op == "number_format" { return number_format(args, mut out) }
+    if op == "round" { return round_call(h, args, mut out) }
     if preg_call(op) {
         if preg_replace_op(op) && args[0] is .Binary(_) && args[1] is .Array(_) {
             out.fatal = "TypeError: $op(): Argument #1 ($$pattern) must be of type array when argument #2 ($$replacement) is an array, string given"
