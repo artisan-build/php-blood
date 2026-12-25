@@ -3073,6 +3073,26 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(readfile($url));
         set_error_handler(function($n,$s){throw new Exception($s);});
         try {readfile($url);} catch(Throwable $e){echo $e;}''')
+    compare_source('conversion filters preserve case in padding warnings and count converted bytes', br'''<?php
+        foreach (['QQ===','QUJD=','QQ=Z','QUJD'] as $text) {
+            $url='php://filter/convert.BASE64-decode/resource=data:,'.$text;
+            $s=fopen($url,'r');
+            var_dump(stream_get_contents($s),ftell($s),feof($s),readfile($url));
+        }
+        $s=fopen('data:,a%20b','r');
+        stream_filter_prepend($s,'convert.quoted-printable-encode',1,
+            ['line-length'=>8,'force-encode-first'=>true]);
+        var_dump(stream_get_contents($s));''')
+    compare_source('failed buffered conversion leaves the original bytes readable', br'''<?php
+        foreach (['QQ==','QQ=Z'] as $data) {
+            $s=fopen('php://memory','w+');
+            fwrite($s,'x|'.$data); rewind($s); stream_get_line($s,8192,'|');
+            set_error_handler(function($n,$m){throw new Exception($m);});
+            try {stream_filter_append($s,'convert.base64-decode');}
+            catch (Throwable $e) {echo $e;}
+            restore_error_handler();
+            var_dump(ftell($s),stream_get_meta_data($s)['unread_bytes'],stream_get_contents($s));
+        }''')
     compare_source('dechunk preserves parser state across writes and rewinds', br'''<?php
         $s=fopen('php://memory','w+');
         stream_filter_append($s,'dechunk',STREAM_FILTER_WRITE);

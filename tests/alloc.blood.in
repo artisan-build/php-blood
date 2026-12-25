@@ -2037,6 +2037,17 @@ test "stream closure releases both filter chains and detached handles" {
     }
 }
 
+test "conversion filters own their line breaks after the options change" {
+    let code = compile_php("<?php $$s=fopen('data:,abcde','r'); $$opts=['line-length'=>4,'line-break-chars'=>':']; stream_filter_append($$s,'convert.base64-encode',1,$$opts); $$opts['line-break-chars']='!'; echo stream_get_contents($$s);")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "YWJj:ZGU=")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {
