@@ -1164,7 +1164,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
             for j in 0..h.streams[i].chain.len() {
                 if h.streams[i].chain[j].id != id { continue }
                 if h.streams[i].chain[j].kind == "callback" {
-                    if h.brigades.input != 0 { out.unsupported = true; return .Null }
+                    if h.brigades.input != 0 || h.brigades.pending is .Some(_) { out.unsupported = true; return .Null }
                     h.brigades.stream = i
                     return .Undefined
                 }
@@ -1219,7 +1219,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     if op == "stream_set_blocking" || op == "socket_set_blocking" { return .Bool(true) }
     let index = stream_index(mut h, id)
     if index == h.streams.len() { out.unsupported = true; return .Null }
-    if h.brigades.input != 0 && h.brigades.stream == index && op != "ftell" && op != "feof" { out.unsupported = true; return .Null }
+    if (h.brigades.input != 0 || h.brigades.pending is .Some(_)) && h.brigades.stream == index && op != "ftell" && op != "feof" { out.unsupported = true; return .Null }
     if filter_attach(op) {
         if h.streams[index].closed { out.unsupported = true; return .Null }
         for filter in h.streams[index].chain { if filter.receiver != 0 { out.unsupported = true; return .Null } }
@@ -1406,7 +1406,8 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     }
     if inherited && limit != 0 {
         if custom {
-            if !callback_read(op) || h.brigades.input != 0 { out.unsupported = true; return .Null }
+            if !callback_read(op) || h.brigades.input != 0 || h.brigades.pending is .Some(_) { out.unsupported = true; return .Null }
+            if copy && (!(h.streams[destination].sink is .Memory) || !h.streams[destination].chain.is_empty()) { out.unsupported = true; return .Null }
             h.brigades.stream = index
             h.brigades.limit = if limit < 0 { std.u64.MAX } else { limit.to_u64() }
             return .Undefined

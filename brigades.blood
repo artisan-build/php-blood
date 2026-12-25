@@ -1,14 +1,17 @@
 namespace php_blood
 
 priv struct Bucket { handle: i64, bytes: Vec<u8> }
-priv struct Brigades { input: i64, stream: u64, incoming: Vec<Bucket>, outgoing: Vec<Bucket>, limit: u64, scanned: u64, buffer_start: u64 }
+priv struct Brigades {
+    input: i64, stream: u64, incoming: Vec<Bucket>, outgoing: Vec<Bucket>,
+    limit: u64, scanned: u64, buffer_start: u64, transferred: u64, pending: Option<WindowCall>
+}
 
 priv fn empty_brigades() -> Brigades {
-    Brigades { input: 0, stream: 0, incoming: [], outgoing: [], limit: 0, scanned: 0, buffer_start: 0 }
+    Brigades { input: 0, stream: 0, incoming: [], outgoing: [], limit: 0, scanned: 0, buffer_start: 0, transferred: 0, pending: .None }
 }
 
 priv fn callback_read(op: str) -> bool {
-    op == "stream_get_contents" || op == "fread" || op == "fgetc" || op == "fgets"
+    op == "stream_get_contents" || op == "fread" || op == "fgetc" || op == "fgets" || op == "fpassthru" || op == "stream_copy_to_stream"
 }
 
 // Explicit close invalidates each handle just before its callback. At
@@ -194,11 +197,13 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
     }
     let first = h.streams[index].consumed-h.brigades.scanned
     let available = h.streams[index].decoded.len()-first
-    let take = if available < h.brigades.limit { available } else { h.brigades.limit }
+    let transfer = call.op == "fpassthru" || call.op == "stream_copy_to_stream"
+    let limit = if transfer && h.brigades.limit > 8192 { 8192 } else { h.brigades.limit }
+    let take = if available < limit { available } else { limit }
     // A failed refill returns only previously drained bytes. After a
     // positive short read get_contents retries and drains the pending tail.
     if status == 0 && (call.op != "stream_get_contents" || h.brigades.scanned == 0) { take = h.brigades.scanned }
-    let ready = h.streams[index].eof || take == h.brigades.limit
+    let ready = h.streams[index].eof || take == limit
     // fgets checks an existing buffer immediately. During a refill it waits
     // for a whole chunk of output (or EOF) before searching for a newline.
     if ready || h.brigades.input == 0 || take-h.brigades.scanned >= h.streams[index].chunk_size {
@@ -220,6 +225,39 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
             h.streams[index].consumed -= h.brigades.buffer_start
         }
         if call.op != "fgets" { h.streams[index].position += take }
+        if transfer {
+            let total = h.brigades.transferred+take
+            let remaining = h.brigades.limit-take
+            h.brigades = empty_brigades()
+            let result = Value.Int(total.to_i64())
+            if take == 0 && status == 0 {
+                if call.op == "stream_copy_to_stream" { result = .Bool(false) }
+                else if total == 0 { result = .Int(-1) }
+            } else if take != 0 {
+                if call.op == "fpassthru" { out.data.push_bytes(bytes) }
+                else {
+                    let .Stream(target) = call.inputs[1] else { assert false; return pc }
+                    let dest = stream_index(mut h, target)
+                    if h.streams[dest].closed { out.unsupported = true; return pc }
+                    let written = write_bytes(mut h, dest, call.op, bytes, take, mut out)
+                    if written != Value.Int(take.to_i64()) { result = .Bool(false) }
+                }
+                if remaining > 0 && result != Value.Bool(false) && (!h.streams[index].eof || take < available) {
+                    // The next filter invocation must see this block already
+                    // delivered and the position advanced by its byte count.
+                    h.brigades.stream = index
+                    h.brigades.limit = remaining
+                    h.brigades.transferred = total
+                    if call.op == "fpassthru" && !out.buffers.is_empty() && !out.handling_output {
+                        h.brigades.pending = .Some(move call)
+                        return pc+1
+                    }
+                    return read_filter_step(mut h, code, pc, move call, 2, mut out)
+                }
+            }
+            write_slot(mut h, call.dst, move result, mut out)
+            return pc+1
+        }
         h.brigades = empty_brigades()
         let failed = (call.op == "fgets" && status == 0) || (take == 0 && (call.op == "fgets" || call.op == "fgetc" || (call.op == "fread" && status == 0)))
         write_slot(mut h, call.dst, if failed { .Bool(false) } else { .Binary(move bytes) }, mut out)

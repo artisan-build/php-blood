@@ -1128,6 +1128,8 @@ Throwing from `onCreate()` can **leave the filter attached**. On a read/write me
 
 Kin runs [`onClose()`](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/user_filters.c#L110-L123) at `fclose()`, when the last stream reference disappears, or at request shutdown. Keeping the filter handle alone does not keep its stream open. With a filter on both directions, the read hook can still see the write handle during `fclose()`. At shutdown PHP invalidates newer resource handles first, so neither hook sees a live filter handle.
 
+`fpassthru()` and `stream_copy_to_stream()` transfer PHP-filtered output in 8 KiB blocks, even when the filter receives smaller input buckets. Output handlers see the position after each block. Kin limits copies from a PHP-defined read filter to an unfiltered memory destination.
+
 Kin also supports [Base64 and quoted-printable conversion filters](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/tests/filters/convert.phpt). Unlike `quoted_printable_encode()`, the default filter turns CRLF into `=0D=0A`. A line length of at least four enables wrapping. Base64 wraps between quartets, so a width of seven gives four characters per line.
 
 PHP creates separate read and write filters. Passing an array as the line separator to a Base64 encoder warns twice when both directions are enabled, even before any I/O. The Base64 decoder ignores that option. An explicit `null` instead of an options array fails, whereas omitting the argument works. Kin refuses object separators.

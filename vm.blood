@@ -1788,6 +1788,14 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             continue
         }
         // Complete multi-write operations between output handler invocations.
+        if !out.handling_output && h.brigades.pending is .Some(_) {
+            if h.raised != 0 { h.brigades = empty_brigades(); continue }
+            let .Some(call) = move h.brigades.pending else { assert false; return false }
+            h.brigades.pending = .None
+            pc = read_filter_step(mut h, code, pc-1, move call, 2, mut out)
+            drain_chunks(mut out, false)
+            continue
+        }
         if !out.handling_output && out.passthru is .Some(read) {
             passthru_step(mut h, read, mut out)
             drain_chunks(mut out, false)
