@@ -820,6 +820,28 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             else if flag == "--short-open-tag" { h.short_tag_setting = move setting }
             offset += 2
         }
+        // Startup notices follow the INI registration order, not the order in the fixture.
+        let keys = ["active", "callback", "bail", "warning", "exception"]
+        let order: Vec<u64> = [0, 2, 3, 1, 4]
+        for i in order {
+            let key = keys[i]
+            if offset >= args.len() || args[offset] != "--assert-$key" { continue }
+            if offset+1 >= args.len() { return 2 }
+            if i == 1 {
+                let callback = args[offset+1]
+                if callback.len() > 64 { return 2 }
+                for j in 0..callback.len() {
+                    if !identifier_start(callback.byte(j)) && !(j > 0 && std.text.is_ascii_digit(callback.byte(j))) { return 2 }
+                }
+            } else if args[offset+1] != "0" && args[offset+1] != "1" { return 2 }
+            let name = "assert.$key"
+            if (reporting & 8192) != 0 && args[offset+1] != (std.text.from_utf8_slice(h.assert_flags[i].initial) ?? "") {
+                display_error(mut result, "Deprecated: PHP Startup: ", std.bytes.of_str("$name INI setting is deprecated"), 0)
+            }
+            h.assert_flags[i] = ini_setting(args[offset+1])
+            h.startup.push(StartupSetting { name: move name, value: args[offset+1].clone() })
+            offset += 2
+        }
         let short_tags = ini_enabled(h.short_tag_setting.current)
         let trailer = text.len() != input.len()
         if trailer {
@@ -877,9 +899,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             }
             h.disable_functions = list.clone()
             h.startup.push(StartupSetting { name: "disable_functions", value: list.clone() })
-            result.direct_prefix = std.mem.take(mut result.data)
             offset += 2
         }
+        result.direct_prefix = std.mem.take(mut result.data)
         let local_search = args.len() > offset && args[offset] == "--include-current"
         if local_search {
             h.include_path = ini_setting(".")

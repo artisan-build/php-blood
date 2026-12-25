@@ -2562,7 +2562,23 @@ for ($i = 0; $i < 2; ++$i) {
         foreach (['//h:1a','//h:0','//h:','//h:65536','//h:123456','//h?#'] as $u) {
             var_dump(parse_url($u),parse_url($u, PHP_URL_PORT));
         }''')
-    for case in ['url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
+    compare_source('assertion flags preserve INI spelling and evaluate disabled arguments', b'''<?php
+        $i = 0;
+        var_dump(@assert_options(1, 'off'), ini_get('assert.active'), assert(++$i), $i);
+        ini_restore('assert.active');
+        var_dump(@assert_options(1), ini_set('assert.exception', 0), @assert_options(5), assert(++$i > 2));
+        try { assert_options(value: 1); } catch (ArgumentCountError $e) { echo $e; }''')
+    compare_source('assert callbacks can change the outcome of the current failure', b'''<?php
+        @assert_options(2, function(...$args) {
+            var_dump($args, debug_backtrace());
+            @assert_options(5, 0);
+        });
+        ini_restore('assert.callback');
+        var_dump(assert(false, null));
+        @assert_options(5, 1);
+        @assert_options(2, function() { throw new Exception('first'); });
+        try { assert(false); } catch (AssertionError $e) { echo $e; }''')
+    for case in ['assert/gh18509', 'url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
                  'url/base64_decode_basic_001', 'url/base64_decode_basic_002', 'url/bug55273',
                  'array/sort/natcasesort_basic', *(f'array/sort/natcasesort_variation{i}' for i in (4, 5, 6, 7, 8, 10, 11)),
                  'general_functions/008', 'general_functions/highlight_heredoc', 'strings/005', 'math/constants',
