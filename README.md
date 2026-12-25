@@ -540,7 +540,7 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-Kin checks 256 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
+Kin checks 266 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
 
 In a trait method, `__CLASS__` and `self::class` both resolve to the consuming class. Only `__CLASS__` counts as a named constant for `ReflectionParameter::isDefaultValueConstant()`. Kin also prints nested constructor arguments without creating the objects. Printing the expression does not imply that `getDefaultValue()` can invoke an arbitrary constructor.
 
