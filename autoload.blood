@@ -213,6 +213,21 @@ priv fn initializer_dependency(h: Heap, code: Vec<Instruction>, text: str) -> st
     ""
 }
 
+// Only inspect the requested constant, after its owner has loaded. Leave
+// access failures and unsuccessful lookups to the actual fetch instruction.
+priv fn load_constant_dependency(mut h: Heap, code: Vec<Instruction>, pc: u64, owner: str, mut out: Output) -> u64 {
+    if h.loaders.is_empty() || pc+1 >= code.len() || code[pc+1].words[0] != "class_const" { return pc+1 }
+    let key = code[pc+1].words[3]
+    if key.starts_with(":") { return pc+1 }
+    let probe = output(false)
+    let at = constant_at(code, owner, key, scope_of(h), false, owner, mut probe)
+    if at == code.len() || !code[at].words[8].is_empty() { return pc+1 }
+    let name = initializer_dependency(h, code, code[at].words[3])
+    if name.is_empty() { return pc+1 }
+    let call = AutoloadCall { op: "constant_dependency", dst: "", name: move name, argument: "", inputs: [], roots: h.loaders.clone(), cursor: 0 }
+    autoload_next(mut h, code, pc, move call, mut out)
+}
+
 priv fn can_autoload(h: Heap, name: str) -> bool {
     if name.is_empty() { return false }
     for i in 0..name.len() {
@@ -259,7 +274,7 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
         }
     }
     let owner = unalias(h, call.name)
-    if call.op == "prepare_callback" { return pc+1 }
+    if call.op == "prepare_callback" || call.op == "constant_dependency" { return pc+1 }
     if array_callback(call.op) {
         let next = start_map(mut h, code, pc, false, mut out)
         if !out.fatal.is_empty() { window_error(mut h, code, call.op, call.inputs, mut out) }
@@ -284,7 +299,7 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
             let scope = code[pc].words[1]
             let spelling = if scope.starts_with(":") { binary_text(read_value(h, scope[1..].clone(), mut out)) } else { call.name.clone() }
             out.fatal = "Error: Class \"$spelling\" not found"
-        }
+        } else { return load_constant_dependency(mut h, code, pc, owner, mut out) }
         return pc+1
     }
     if call.op == "variance" { return if code[pc+1].words[0] == "class" { code[pc].target } else { pc } }
