@@ -114,6 +114,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         }
         let closing = h.frames[index].resume is .Generator(g) && h.generators[generator_index(h, g)].closing
         let wrapper_method = if h.frames[index].resume is .WrappedStep(method) { method.clone() }
+            else if h.frames[index].resume is .FilterStep { method, level: _, advancing: _ } { method.clone() }
             else if !closing && caller < code.len() && h.frames[index].resume is .Generator(root) &&
                 generator_wrapper(h, code[caller].words, h.frames[index].vars, generator_index(h, root)) is .Some(_) {
                 h.generators[generator_index(h, root)].driver.clone()
@@ -194,7 +195,30 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         if wrapped {
             let w = code[caller].words
             let wrapper = h.frames[index].vars[variable(w[if w[0] == "invoke" { 3 } else { 1 }])]
-            let outer = trace_row(mut h, dst, if consuming { 0 } else { at }, wrapper_method, "IteratorIterator", wrapper, options)
+            let owner = "IteratorIterator"
+            if h.frames[index].resume is .FilterStep { method, level, advancing } {
+                owner = if method == "accept" { "CallbackFilterIterator" } else { "FilterIterator" }
+                if method != "accept" {
+                    let receivers: Vec<u64> = [wrapper]
+                    for _ in 0..level {
+                        let .Object(id) = h.cells[receivers[receivers.len()-1]].value else { return dst }
+                        let .Array(state) = h.cells[h.tables[id].reflected_object].value else { return dst }
+                        receivers.push(h.tables[state].entries[0].cell)
+                    }
+                    for i in 0..receivers.len() {
+                        let layer = if i == 0 { level } else { level+1-i }
+                        let step = if i == 0 { "accept" } else if layer >= advancing || method == "next" { "next" } else { "rewind" }
+                        let class = if i == 0 { "CallbackFilterIterator" } else { "FilterIterator" }
+                        let frame = trace_row(mut h, dst, 0, step, class, receivers[layer], options)
+                        if (options & 2) == 0 {
+                            let args = allocate(mut h)
+                            debug_item(mut h, frame, "args", .Array(args))
+                        }
+                        if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { return dst }
+                    }
+                }
+            }
+            let outer = trace_row(mut h, dst, if consuming { 0 } else { at }, wrapper_method, owner, wrapper, options)
             if (options & 2) == 0 {
                 let args = allocate(mut h)
                 debug_item(mut h, outer, "args", .Array(args))

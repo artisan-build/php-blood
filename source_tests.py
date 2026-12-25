@@ -157,7 +157,7 @@ bug76901 bug76965
 bug52614 bug72038 bug73960 bug79947
 gh12102_1 gh12102_3
 bug70804 bug72918 bug71724 bug74810 bug72335 bug76869 bug69957 bug75079 bug81159 bug75252 bug75218
-gh13145 gh18581 gh19044 gh8962 gh20672
+gh13145 gh18581 gh19044 gh8962 gh20672 gh7958
 bug20242 bug22836 bug26802 bug27304 bug27669 bug28072 bug29104 bug29210 bug32427 bug32428
 bug34137 bug34678 bug35163_2 bug35509 bug37811 bug38287 bug39018_2 bug43053 bug44653
 bug45180 bug45744 bug48899 bug50255 bug51176 bug52355 bug53971 bug54039 bug60833
@@ -2163,7 +2163,7 @@ for ($i = 0; $i < 2; ++$i) {
         $m=new MultipleIterator(3);$a=new ArrayIterator([1,2]);$m->attachIterator($a,'left');
         $copy=clone $m;$copy->next();var_dump($copy->getFlags(),$copy->current(),$m->current());
         $copy->detachIterator($a);var_dump($copy->countIterators(),$m);''')
-    for case in ['spl_iterator_apply_error_001', 'multiple_iterator_001', 'heap_top_variation_003', 'SplDoublyLinkedList_bottom_empty', 'SplDoublyLinkedList_lifoMode',
+    for case in ['CallbackFilterIteratorTest', 'spl_iterator_apply_error_001', 'multiple_iterator_001', 'heap_top_variation_003', 'SplDoublyLinkedList_bottom_empty', 'SplDoublyLinkedList_lifoMode',
                  'SplDoublyLinkedList_offsetUnset_greater_than_elements', 'SplDoublyLinkedList_top_empty',
                  'SplQueue_setIteratorMode', 'SplQueue_setIteratorMode_param_lifo', 'SplStack_setIteratorMode',
                  'spl_iterator_to_array_error', 'SplFixedArray_change_size_during_iteration', 'SplFixedArray_offsetExists_less_than_zero',
@@ -2307,7 +2307,18 @@ for ($i = 0; $i < 2; ++$i) {
         $i->bump($n); var_dump($n);
         try { iterator_count($i); } catch (Exception $e) { echo $e; }
         var_dump($i->valid(),$i->current(),$i->key());''')
-    for case in ['ArrayObject/array_009', 'iterator_005', 'iterator_024', 'iterator_028', 'iterator_068', 'iterator_070', 'spl_004',
+    compare_source('nested filter rejection advances the inner iterator during rewind', b'''<?php
+        $a=new CallbackFilterIterator(new ArrayIterator([1,2]),function($v){
+            if($v===2) throw new Exception('stop'); return true;
+        });
+        $b=new CallbackFilterIterator($a,fn()=>false);
+        try { iterator_to_array($b); } catch(Exception $e){echo $e;}
+        var_dump($a->current(),$a->key(),$b->valid());''')
+    compare_source('accept returns the raw predicate result and construction is single use', b'''<?php
+        $i=new CallbackFilterIterator(new ArrayIterator([3]),fn($v)=>$v+4);
+        var_dump($i->accept()); $i->rewind(); var_dump($i->accept());
+        try {$i->__construct();} catch(Throwable $e){echo $e;}''')
+    for case in ['CallbackFilterIteratorTest-002', 'ArrayObject/array_009', 'iterator_005', 'iterator_024', 'iterator_028', 'iterator_068', 'iterator_070', 'spl_004',
                  'recursive_tree_iterator_003', 'recursive_tree_iterator_setpostfix',
                  'RecursiveIteratorIterator_invalid_aggregate',
                  'spl_iterator_caching_getcache_error', 'spl_iterator_caching_count_basic',
