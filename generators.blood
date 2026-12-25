@@ -145,6 +145,16 @@ priv fn generator_result(mut h: Heap, code: Vec<Instruction>, pc: u64, g: u64, m
     let key = h.generators[active].key
     let value = if !closed && h.generators[active].closed { h.generators[g].value } else { h.generators[active].value }
     let returned = h.generators[g].result
+    if generator_wrapper(h, w, h.vars, g) is .Some(id) {
+        let .Array(state) = h.cells[h.tables[id].reflected_object].value else { out.unsupported = true; return pc }
+        if !closed {
+            set_detail(mut h, state, 1, h.cells[value].value.clone())
+            set_detail(mut h, state, 2, h.cells[key].value.clone())
+        }
+        if w[0] != "invoke" { return resume_step(mut h, code, pc, id, method, .Null, mut out) }
+        write_slot(mut h, w[2], .Null, mut out)
+        return pc+1
+    }
     if w[0] == "delegate" && closed && returned != 0 {
         write_slot(mut h, w[6], h.cells[returned].value.clone(), mut out)
     }
@@ -211,8 +221,9 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, n
     let g = h.tables[id].generator-1
     let w = code[pc].words
     let multiple = !h.generators[g].running && !h.generators[g].multiple_method.is_empty()
-    let delegated = !multiple && w[0] == "delegate"
-    let looped = !multiple && (w[0] == "next" || w[0] == "next_ref" || delegated)
+    let wrapped = generator_wrapper(h, w, h.vars, g)
+    let delegated = !multiple && wrapped is .None && w[0] == "delegate"
+    let looped = !multiple && wrapped is .None && (w[0] == "next" || w[0] == "next_ref" || delegated)
     let method = if multiple { if h.generators[g].yields == 0 { "rewind" } else { "next" } } else if delegated {
         let cursor = h.cells[h.vars[variable(w[2])]].value
         if h.generators[g].running { out.fatal = "Error: Impossible to yield from the Generator being currently run"; return pc }
@@ -271,7 +282,8 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, n
     }
     if method == "rewind" && !first && (!h.generators[g].rewindable || h.generators[g].closed) {
         out.fatal = "Exception: Cannot rewind a generator that was already run"
-        if !looped { generator_error(mut h, code, pc, "rewind", mut out) }
+        if wrapped is .Some(wrapper) { dual_error(mut h, code, pc, wrapper, method, [], mut out) }
+        else if !looped { generator_error(mut h, code, pc, "rewind", mut out) }
         return pc
     }
     // A different caller may have unwound our child. Even a read then has
@@ -284,7 +296,8 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, n
     }
     if h.generators[g].running {
         out.fatal = "Error: Cannot resume an already running generator"
-        if !looped { generator_error(mut h, code, pc, method, mut out) }
+        if wrapped is .Some(wrapper) { dual_error(mut h, code, pc, wrapper, method, [], mut out) }
+        else if !looped { generator_error(mut h, code, pc, method, mut out) }
         return pc
     }
     // A relay entered through an outer generator hasn't been primed in its

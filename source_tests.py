@@ -456,7 +456,7 @@ arg_unpack/internal
 arg_unpack/basic arg_unpack/non_integer_keys arg_unpack/string_keys arg_unpack/traversable_throwing_exception
 named_params/unknown_named_param generators/bug75786
 arrow_functions/008 generators/basic_yield_from_proxying generators/bug69989_2 generators/bug70904 generators/bug70965
-generators/bug69989_3 generators/iterator_wrapper_leak
+generators/bug69989_3 generators/iterator_wrapper_leak bug69221_2
 generators/bug71013 generators/bug71601 generators/bug78434 generators/bug79600 generators/bug79927 generators/bug80240
 generators/dangling_send_target generators/multiple_yield_from_on_same_generator generators/recursive_yield_from
 generators/repeated_yield_from_with_immediate_release generators/return_from_by_ref_generator generators/throw_into_yield_from_array
@@ -2227,6 +2227,13 @@ for ($i = 0; $i < 2; ++$i) {
         $t->setPrefixPart(RecursiveTreeIterator::PREFIX_MID_HAS_NEXT,'mid');
         foreach($t as $key=>$entry) var_dump($key,$entry,$t->getEntry());
         var_dump($t->valid(),$t->current(),$t->key());''')
+    compare_source('Failed generator rewind caches a value without its key', b'''<?php
+        function pairs() { yield 'a'=>4; yield 'b'=>6; }
+        $g=pairs(); $i=new IteratorIterator($g);
+        $i->rewind(); $g->next();
+        var_dump($i->current(),$i->key());
+        try { iterator_to_array($i); } catch (Exception $e) { echo $e; }
+        var_dump($i->valid(),$i->current(),$i->key());''')
     compare_source('IteratorIterator caches the value even if fetching its key fails', b'''<?php
         class Items implements Iterator {
             function rewind(): void {}
@@ -2240,7 +2247,7 @@ for ($i = 0; $i < 2; ++$i) {
         $i->bump($n); var_dump($n);
         try { iterator_count($i); } catch (Exception $e) { echo $e; }
         var_dump($i->valid(),$i->current(),$i->key());''')
-    for case in ['ArrayObject/array_009', 'iterator_024', 'iterator_028', 'iterator_068', 'iterator_070', 'spl_004',
+    for case in ['ArrayObject/array_009', 'iterator_005', 'iterator_024', 'iterator_028', 'iterator_068', 'iterator_070', 'spl_004',
                  'recursive_tree_iterator_003', 'recursive_tree_iterator_setpostfix',
                  'RecursiveIteratorIterator_invalid_aggregate',
                  'spl_iterator_caching_getcache_error', 'spl_iterator_caching_count_basic',
