@@ -1,16 +1,21 @@
 namespace php_blood
 
 priv fn dual_iterator(name: str) -> bool {
-    name == "IteratorIterator" || name == "InfiniteIterator" || name == "NoRewindIterator" || name == "LimitIterator" || name == "AppendIterator" || caching_iterator(name)
+    name == "IteratorIterator" || name == "CallbackFilterIterator" || name == "InfiniteIterator" || name == "NoRewindIterator" || name == "LimitIterator" || name == "AppendIterator" || caching_iterator(name)
 }
 
 priv fn wrapper_base(t: Table) -> str {
     let owner = t.lineage[0]
-    if !dual_iterator(owner) && t.lineage[t.lineage.len()-1] == "IteratorIterator" { return "IteratorIterator" }
+    if !dual_iterator(owner) && t.lineage[t.lineage.len()-1] == "IteratorIterator" {
+        return if t.lineage.contains("FilterIterator") { "FilterIterator" } else { "IteratorIterator" }
+    }
     owner.clone()
 }
 
 priv fn dual_owner(owner: str, name: str) -> str {
+    if (owner == "CallbackFilterIterator" || owner == "FilterIterator") && name != "__construct" && name != "accept" {
+        return if name == "rewind" || name == "next" { "FilterIterator" } else { "IteratorIterator" }
+    }
     if owner == "AppendIterator" && name == "key" { return "IteratorIterator" }
     if caching_iterator(owner) {
         if name == "key" || name == "current" || name == "getInnerIterator" { return "IteratorIterator" }
@@ -82,7 +87,7 @@ priv fn dual_advance(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, 
     if out.unsupported || !out.fatal.is_empty() { return .Null }
     budget.remaining -= 1
     let owner = wrapper_base(h.tables[id])
-    if !dual_iterator(owner) {
+    if !dual_iterator(owner) && owner != "FilterIterator" {
         if recursive_wrapper(owner) { return recursive_step(mut h, code, id, method, mut out) }
         if owner != "ArrayIterator" && owner != "RecursiveArrayIterator" && owner != "EmptyIterator" { out.unsupported = true; return .Null }
         return native_step(mut h, id, method, mut out)
@@ -118,6 +123,7 @@ priv fn wrapped_step(mut h: Heap, code: Vec<Instruction>, id: u64, state: u64, m
         return if value == Value.Undefined { Value.Null } else { move value }
     }
     if caching_iterator(owner) { return cache_step(mut h, code, state, inner, method, mut budget, mut out) }
+    if inherits(h.tables[id], "FilterIterator") { out.unsupported = true; return .Null }
     let .Int(offset) = detail(h, state, 3) else { assert false; return .Null }
     let .Int(limit) = detail(h, state, 4) else { assert false; return .Null }
     set_detail(mut h, state, 1, .Undefined)
@@ -174,9 +180,83 @@ priv fn generator_wrapper(h: Heap, words: Vec<str>, vars: Vec<u64>, g: u64) -> O
     .Some(id)
 }
 
+// Each filter exposes the candidate while its callback runs, even if it
+// throws. A rejection advances the innermost cursor and retries from there.
+priv fn filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, method: str, level: u64, advancing: u64, result: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let direct = w[0] == "invoke"
+    let slot: u64 = if direct { 3 } else { 1 }
+    let .Object(root) = h.cells[h.vars[variable(w[slot])]].value else { out.unsupported = true; return pc }
+    let states: Vec<u64> = []
+    let leaf = root
+    while inherits(h.tables[leaf], "FilterIterator") {
+        if states.len() >= 64 { out.unsupported = true; return pc }
+        let .Array(state) = h.cells[h.tables[leaf].reflected_object].value else { out.unsupported = true; return pc }
+        let .Object(inner) = detail(h, state, 0) else { out.unsupported = true; return pc }
+        states.push(state)
+        leaf = inner
+    }
+    if level >= states.len() { out.unsupported = true; return pc }
+    let at = level
+    let first_next = advancing
+    let returned = Value.Null
+    if method == "accept" && result != 0 { returned = h.cells[result].value.clone() }
+    else {
+        if method != "accept" && (result == 0 || !boolean(h, h.cells[result].value, mut out)) {
+            let action = if result == 0 { method.clone() } else { "next" }
+            if result != 0 && level+1 < first_next { first_next = level+1 }
+            for state in states {
+                set_detail(mut h, state, 1, .Undefined)
+                set_detail(mut h, state, 2, .Undefined)
+            }
+            let _ = dual_step(mut h, code, leaf, action, 0, mut out)
+            if !out.fatal.is_empty() || out.unsupported { return pc }
+            if dual_step(mut h, code, leaf, "valid", 0, mut out) == Value.Bool(true) { at = states.len() } else { at = 0 }
+        }
+        if method == "accept" || at > 0 {
+            if at > 0 { at -= 1 }
+            let state = states[at]
+            let inner = detail(h, state, 0)
+            if method != "accept" {
+                let .Object(child) = inner else { assert false; return pc }
+                let value = dual_step(mut h, code, child, "current", 0, mut out)
+                let key = dual_step(mut h, code, child, "key", 0, mut out)
+                if out.unsupported || !out.fatal.is_empty() { return pc }
+                set_detail(mut h, state, 1, move value)
+                set_detail(mut h, state, 2, move key)
+            }
+            let value = detail(h, state, 1)
+            if value != Value.Undefined {
+                let resume = Resume.FilterStep { method: method.clone(), level: at, advancing: first_next }
+                let receiver = if at == 0 { Value.Object(root) } else { detail(h, states[at-1], 0) }
+                let .Object(obj) = receiver else { out.unsupported = true; return pc }
+                let owner = h.tables[obj].lineage[0].clone()
+                if owner != "CallbackFilterIterator" {
+                    let target = implementation(code, owner, "accept")
+                    if target == code.len() { out.unsupported = true; return pc }
+                    return hook_frame(mut h, code, pc, target, receiver, owner, move resume, [], mut out)
+                }
+                let callback = h.tables[state].entries[6].cell
+                let args: Vec<Value> = [move value, detail(h, state, 2), move inner]
+                return callback_frame(mut h, code, pc, callback, move resume, move args, mut out)
+            }
+            returned = .Bool(false)
+        }
+    }
+    if !direct { return resume_step(mut h, code, pc, root, method, .Null, mut out) }
+    if result != 0 {
+        write_slot(mut h, w[2], move returned, mut out)
+        if w[3].starts_with("@") { bind(mut h, .Var(variable(w[3])), 0) }
+    } else if method == "accept" { write_slot(mut h, w[2], .Bool(false), mut out) }
+    pc+1
+}
+
 // A user cursor runs one ordinary PHP frame at a time. PHP publishes the
 // value before asking for its key, so a throwing key() leaves valid() true.
 priv fn start_wrapped(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, mut out: Output) -> Option<u64> {
+    if inherits(h.tables[id], "FilterIterator") && h.tables[id].reflected_object != 0 && (method == "next" || method == "rewind" || method == "accept") {
+        return .Some(filter_step(mut h, code, pc, method, 0, std.u64.MAX, 0, mut out))
+    }
     if (method != "rewind" && method != "next") || wrapper_base(h.tables[id]) != "IteratorIterator" { return .None }
     let .Some(inner) = iterator_receiver(h, id) else { return .None }
     let owner = h.tables[inner].lineage[0].clone()
@@ -235,8 +315,9 @@ priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, pc: u
     let owner = wrapper_base(h.tables[id])
     let label = "${dual_owner(owner, name)}::$name"
     let ctor = name == "__construct"
+    if ctor && h.tables[id].reflected_object != 0 { out.fatal = "BadMethodCallException: $owner::getIterator() must be called exactly once per instance"; return .Null }
     let count = w.len()-4
-    let min: u64 = if name == "offsetSet" { 2 } else if (ctor && owner != "AppendIterator") || name == "seek" || name == "append" || name == "setFlags" || name.starts_with("offset") { 1 } else { 0 }
+    let min: u64 = if name == "offsetSet" || (ctor && owner == "CallbackFilterIterator") { 2 } else if (ctor && owner != "AppendIterator") || name == "seek" || name == "append" || name == "setFlags" || name.starts_with("offset") { 1 } else { 0 }
     let max = if ctor && owner == "LimitIterator" { 3 } else if ctor && (owner == "IteratorIterator" || caching_iterator(owner)) { 2 } else { min }
     if count < min || count > max {
         let bound = if max == 0 { "exactly 0 arguments" } else if max == 1 { "exactly 1 argument" } else if min == 2 { "exactly 2 arguments" } else if count == 0 { "at least 1 argument" } else { "at most $max arguments" }
@@ -275,10 +356,10 @@ priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, pc: u
         }
         let pos = if name == "seek" { spl_integer(mut h, read_value(h, w[4], mut out), label, 1, "offset", mut out) } else { 0 }
         if !out.fatal.is_empty() { return .Null }
+        if name == "accept" && dual_step(mut h, code, id, "valid", 0, mut out) == Value.Bool(false) { return .Bool(false) }
         if start_wrapped(mut h, code, pc, id, name, mut out) is .Some(entry) { next = entry; return .Null }
         return dual_step(mut h, code, id, name, pos, mut out)
     }
-    if h.tables[id].reflected_object != 0 { out.fatal = "BadMethodCallException: $owner::getIterator() must be called exactly once per instance"; return .Null }
     if owner == "AppendIterator" {
         let list = array_iterator(mut h, "ArrayIterator")
         let state = trace_inputs(mut h, [.Null, .Undefined, .Undefined, move list, .Null, .Null])
@@ -296,6 +377,18 @@ priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, pc: u
         return .Null
     }
     let .Object(obj) = arg else { assert false; return .Null }
+    if owner == "CallbackFilterIterator" {
+        let callback = read_value(h, w[5], mut out)
+        if !callable_value(h, code, callback) {
+            out.fatal = "TypeError: $label(): Argument #2 ($$callback) must be a valid callback, ${loader_reason(h, code, callback)}"
+            return .Null
+        }
+        wrap_cursor(mut h, code, id, move arg, 0, -1, mut out)
+        let .Array(state) = h.cells[h.tables[id].reflected_object].value else { return .Null }
+        let cell = create(mut h, move callback)
+        append_dense(mut h, state, cell)
+        return .Null
+    }
     let aggregate = owner == "IteratorIterator" && inherits(h.tables[obj], "IteratorAggregate")
     let factory = h.tables[obj].lineage[0].clone()
     let offset: i64 = 0
@@ -349,7 +442,7 @@ priv fn wrap_cursor(mut h: Heap, code: Vec<Instruction>, id: u64, move source: V
     let kind = h.tables[root].lineage[0].clone()
     if h.tables[root].generator != 0 && wrapper_base(h.tables[id]) == "IteratorIterator" {
         if h.generators[h.tables[root].generator-1].closed { out.fatal = "Exception: Cannot traverse an already closed generator"; return }
-    } else if dual_iterator(kind) {
+    } else if dual_iterator(kind) || inherits(h.tables[root], "FilterIterator") {
         if root == id || h.tables[root].spl_flags >= 64 { out.unsupported = true; return }
         h.tables[id].spl_flags = h.tables[root].spl_flags+1
     } else if kind != "ArrayIterator" && kind != "RecursiveArrayIterator" && !recursive_wrapper(kind) && kind != "EmptyIterator" {

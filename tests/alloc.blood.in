@@ -88,6 +88,17 @@ test "nested iterator wrappers release cached objects and inner cursors" {
     }
 }
 
+test "a throwing filter retains the candidate but releases nested callbacks" {
+    let code = compile_php("<?php $$a=new ArrayIterator([(object)['v'=>5]]);$$it=new CallbackFilterIterator(new CallbackFilterIterator($$a,fn()=>true),function(){throw new Exception;});try{$$it->rewind();}catch(Exception $$e){}unset($$a,$$e);echo $$it->current()->v;unset($$it);")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "a failed iterator key keeps the current object alive until the wrapper is released" {
     let code = compile_php("<?php class Items implements Iterator { function rewind():void{} function next():void{} function valid():bool{return true;} function current():mixed{return (object)['v'=>5];} function key():mixed{throw new Exception;} } $$it=new IteratorIterator(new Items);try{$$it->rewind();}catch(Exception $$e){}echo $$it->current()->v;unset($$it,$$e);")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {

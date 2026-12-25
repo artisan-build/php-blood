@@ -191,6 +191,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     if recursive_wrapper(marker) || dual_iterator(marker) {
         let id = marker_object(mut h, marker)
         h.tables[id].interfaces = iterator_contracts(marker)
+        if marker == "CallbackFilterIterator" { h.tables[id].lineage.push("FilterIterator") }
         if marker == "RecursiveCachingIterator" { h.tables[id].lineage.push("CachingIterator") }
         if marker == "RecursiveTreeIterator" { h.tables[id].lineage.push("RecursiveIteratorIterator") }
         if dual_iterator(marker) && marker != "IteratorIterator" { h.tables[id].lineage.push("IteratorIterator") }
@@ -216,6 +217,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
         if std.text.eq_ignore_ascii_case(next, "stdClass") { lineage.push("stdClass"); break }
         if std.text.eq_ignore_ascii_case(next, "php_user_filter") { lineage.push("php_user_filter"); break }
         if std.text.eq_ignore_ascii_case(next, "EmptyIterator") { lineage.push("EmptyIterator"); break }
+        if std.text.eq_ignore_ascii_case(next, "FilterIterator") { lineage.push("FilterIterator"); lineage.push("IteratorIterator"); break }
         if std.text.eq_ignore_ascii_case(next, "IteratorIterator") { lineage.push("IteratorIterator"); break }
         if std.text.eq_ignore_ascii_case(next, "SplObjectStorage") {
             // Identity lookup is incorrect when the subclass chooses its own keys.
@@ -266,6 +268,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     if spl_container(next) || std.text.eq_ignore_ascii_case(next, "SplObjectStorage") { init_iterator_storage(mut h, id, internal_type(next)) }
     if std.text.eq_ignore_ascii_case(next, "EmptyIterator") { h.tables[id].interfaces = ["Iterator", "Traversable"] }
     if std.text.eq_ignore_ascii_case(next, "IteratorIterator") { h.tables[id].interfaces = iterator_contracts("IteratorIterator") }
+    if std.text.eq_ignore_ascii_case(next, "FilterIterator") { h.tables[id].interfaces = iterator_contracts("CallbackFilterIterator") }
     if inherits(h.tables[id], "DateTime") || inherits(h.tables[id], "DateTimeImmutable") { h.tables[id].interfaces.push("DateTimeInterface") }
     if inherits(h.tables[id], "Exception") || inherits(h.tables[id], "Error") {
         let number = handle(mut h)
