@@ -6,20 +6,27 @@ priv fn start_scan(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, count:
     let filter = op == "array_filter"
     let reduce = op == "array_reduce"
     let walk = walking(op)
-    let expected = if !filter && !reduce && !walk && count != 2 { "exactly 2 arguments" }
+    let apply = op == "iterator_apply"
+    let expected = if !filter && !reduce && !walk && !apply && count != 2 { "exactly 2 arguments" }
         else if count > 3 { "at most 3 arguments" }
         else if filter && count == 0 { "at least 1 argument" }
-        else if (reduce || walk) && count < 2 { "at least 2 arguments" } else { "" }
+        else if (reduce || walk || apply) && count < 2 { "at least 2 arguments" } else { "" }
     if !expected.is_empty() {
         out.fatal = "ArgumentCountError: $op() expects $expected, $count given"
         return pc
     }
     if h.tables[id].entries[0].cell == 0 {
-        out.fatal = "ArgumentCountError: $op(): Argument #1 ($$array) not passed"
+        let name = if apply { "iterator" } else { "array" }
+        out.fatal = "ArgumentCountError: $op(): Argument #1 ($$$name) not passed"
         return pc
     }
     let input = detail(h, id, 0)
-    if !(input is .Array(_)) && !(walk && input is .Object(_)) {
+    if apply {
+        if !(input is .Object(obj)) || !inherits(h.tables[obj], "Traversable") {
+            out.fatal = "TypeError: $op(): Argument #1 ($$iterator) must be of type Traversable, ${given_type(h, input)} given"
+            return pc
+        }
+    } else if !(input is .Array(_)) && !(walk && input is .Object(_)) {
         out.fatal = "TypeError: $op(): Argument #1 ($$array) must be of type array, ${given_type(h, input)} given"
         return pc
     }
@@ -33,6 +40,17 @@ priv fn start_scan(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, count:
         let nullable = if filter { " or null" } else { "" }
         out.fatal = "TypeError: $op(): Argument #2 ($$callback) must be a valid callback$nullable, ${loader_reason(h, code, callback)}"
         return pc
+    }
+    if apply {
+        let args = if count == 3 { detail(h, id, 2) } else { Value.Null }
+        if args != Value.Null && !(args is .Array(_)) {
+            out.fatal = "TypeError: $op(): Argument #3 ($$args) must be of type ?array, ${given_type(h, args)} given"
+            return pc
+        }
+        write_slot(mut h, code[pc+2].words[1], move input, mut out)
+        write_slot(mut h, w[2], .Int(0), mut out)
+        write_slot(mut h, w[3], move callback, mut out)
+        return pc+1
     }
     if filter && count == 3 {
         let raw = detail(h, id, 2)
@@ -202,6 +220,20 @@ priv fn scan_row(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) 
     let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
     if user_sort(w[7]) { return sort_row(mut h, code, pc, id, mut out) }
     if assoc_callback(w[7]) { return assoc_row(mut h, code, pc, id, mut out) }
+    if w[7] == "iterator_apply" {
+        let row = allocate(mut h)
+        write_slot(mut h, w[4], .Array(row), mut out)
+        if h.tables[id].entries.len() == 3 && detail(h, id, 2) is .Array(args) {
+            let b = resolve_callable(h, code, detail(h, id, 1), mut out)
+            let magic = b.magic is .Some(_)
+            let header = if magic { trampoline_signature(b.opaque_magic) }
+                else if b.target < code.len() { code[b.target].words.clone() } else { native_signature(b.builtin) }
+            if header.is_empty() { out.unsupported = true; return pc }
+            spread_entries(mut h, args, row, header, 0, true, magic, false, b.builtin, mut out)
+            if !out.fatal.is_empty() { builtin_error(mut h, code, pc-3, w[7], code[pc-3].words.len(), mut out) }
+        }
+        return pc+1
+    }
     if walking(w[7]) {
         let next = walk_row(mut h, code, pc, id, mut out)
         if !out.fatal.is_empty() { builtin_error(mut h, code, pc-1, w[7], code[pc-1].words.len(), mut out) }
@@ -257,6 +289,13 @@ priv fn scan_result(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let w = code[pc].words
     let result = h.cells[h.vars[variable(w[3])]].value.clone()
     let op = w[5]
+    if op == "iterator_apply" {
+        let .Int(n) = h.cells[h.vars[variable(w[4])]].value else { assert false; return pc }
+        write_slot(mut h, w[4], .Int(n+1), mut out)
+        let more = boolean(h, result, mut out)
+        execute(mut h, ["unset", w[3].clone()], mut out)
+        return if more { pc+1 } else { code[pc].target }
+    }
     if assoc_callback(op) {
         let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
         let width = h.tables[id].entries.len().to_i64()
