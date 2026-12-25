@@ -2318,7 +2318,17 @@ for ($i = 0; $i < 2; ++$i) {
         $i=new CallbackFilterIterator(new ArrayIterator([3]),fn($v)=>$v+4);
         var_dump($i->accept()); $i->rewind(); var_dump($i->accept());
         try {$i->__construct();} catch(Throwable $e){echo $e;}''')
-    for case in ['CallbackFilterIteratorTest-002', 'ArrayObject/array_009', 'iterator_005', 'iterator_024', 'iterator_028', 'iterator_068', 'iterator_070', 'spl_004',
+    compare_source('a FilterIterator override sees the candidate and its original key', b'''<?php
+        class Odd extends FilterIterator {
+            function accept():bool {
+                if ($this->key()==='stop') throw new Exception('stop');
+                return $this->current()%2;
+            }
+        }
+        $i=new Odd(new ArrayIterator([2,3,'stop'=>4]));
+        try {foreach($i as $k=>$v) var_dump($k,$v);} catch(Exception $e){echo $e;}
+        var_dump($i->key(),$i->current());''')
+    for case in ['CallbackFilterIteratorTest-002', 'ArrayObject/array_005', 'ArrayObject/array_009', 'iterator_005', 'iterator_024', 'iterator_028', 'iterator_068', 'iterator_070', 'spl_004',
                  'recursive_tree_iterator_003', 'recursive_tree_iterator_setpostfix',
                  'RecursiveIteratorIterator_invalid_aggregate',
                  'spl_iterator_caching_getcache_error', 'spl_iterator_caching_count_basic',
