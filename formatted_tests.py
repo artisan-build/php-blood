@@ -105,7 +105,7 @@ def check_fixture(path, parts):
     lists_files = b'get_included_files(' in source or b'get_required_files(' in source
     needs_filename = lists_files or name.encode() in expected or (kind == b'EXPECTF' and (b'%s.php' in expected or b'%d.php' in expected))
     needs_directory = b'__DIR__' in source and path.is_relative_to(ROOT.parents[1])
-    readers = ('realpath', 'fopen', 'file_get_contents', 'file', 'parse_ini_file', 'readfile')
+    readers = ('realpath', 'fopen', 'file_get_contents', 'file', 'parse_ini_file', 'readfile', 'show_source', 'highlight_file')
     needs_filename |= b'basename(__FILE__)' in source
     reads_source = b'__FILE__' in source and (any(f'{op}('.encode() in source for op in readers)
         or re.search(rb'\b(?:include|require)(?:_once)?\s*\(?\s*__FILE__\b', source, re.I))

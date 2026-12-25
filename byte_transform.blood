@@ -1,7 +1,9 @@
 namespace php_blood
 
+priv fn file_highlight(op: str) -> bool { op == "highlight_file" || op == "show_source" }
+
 priv fn byte_transform(op: str) -> bool {
-    if op == "highlight_string" || op == "crc32" { return true }
+    if op == "highlight_string" || file_highlight(op) || op == "crc32" { return true }
     if op == "utf8_encode" || op == "utf8_decode" { return true }
     if op == "strip_tags" || op == "nl2br" || op == "str_shuffle" { return true }
     if op == "convert_uuencode" || op == "convert_uudecode" { return true }
@@ -313,8 +315,10 @@ priv fn transform_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output)
         }
         return .Binary(move bytes)
     }
-    if op == "highlight_string" {
-        let source = std.text.from_utf8_slice(text) catch { std.Malformed { .. } => { out.unsupported = true; return .Null } }
+    if op == "highlight_string" || file_highlight(op) {
+        let input = if file_highlight(op) { inline_data(mut h, op, args, mut out) } else { args[0].clone() }
+        let .Binary(bytes) = input else { return input.clone() }
+        let source = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => { out.unsupported = true; return .Null } }
         return highlight_source(h, source, args.len() == 2 && args[1] == Value.Bool(true), mut out)
     }
     if op == "nl2br" { return insert_breaks(text, args.len() == 1 || args[1] == Value.Bool(true), mut out) }
