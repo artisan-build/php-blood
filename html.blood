@@ -145,6 +145,45 @@ priv fn html_scalar(text: Vec<u8>, mut i: u64) -> u64 {
     n
 }
 
+// Legacy HTML escaping copies valid sequences unchanged. On malformed input
+// PHP consumes trailing bytes only if they cannot start the next character.
+priv fn html_legacy(text: Vec<u8>, mut i: u64, encoding: str) -> u64 {
+    let first = text[i].to_u64()
+    i += 1
+    if first < 128 { return first }
+    let next = if i < text.len() { text[i].to_u64() } else { 256 }
+    let high = next >= 161 && next <= 254
+    let valid = false
+    let consume = false
+    if encoding == "big5" || encoding == "big5-hkscs" {
+        if first == 128 || first == 255 { return first }
+        valid = high || (next >= 64 && next <= 126)
+        consume = encoding == "big5-hkscs" && (next == 128 || next == 255)
+    } else if encoding == "sjis" {
+        if first >= 161 && first <= 223 { return first }
+        if first == 128 || first == 160 || first >= 253 { return 1114112 }
+        valid = next >= 64 && next != 127 && next <= 252
+        consume = next >= 253
+    } else if encoding == "gb2312" {
+        if first == 142 || first == 143 || first == 160 || first == 255 { return 1114112 }
+        if first < 161 { return first }
+        valid = high
+        consume = next == 142 || next == 143 || next == 160 || next == 255
+    } else {
+        if first == 160 || first == 255 { return 1114112 }
+        if first < 161 && first != 142 && first != 143 { return first }
+        consume = next == 160 || next == 255
+        if first == 143 {
+            let third = if i+1 < text.len() { text[i+1].to_u64() } else { 256 }
+            if high && third >= 161 && third <= 254 { i += 2; return first }
+            if consume && (third == 160 || third == 255) { i += 1 }
+        } else { valid = high && (first != 142 || next <= 223) }
+    }
+    if valid { i += 1; return first }
+    if consume && i < text.len() { i += 1 }
+    1114112
+}
+
 priv fn html_entity_name(n: u64, names: Vec<str>, points: Vec<u64>) -> str {
     if n < 160 || names.is_empty() { return "" }
     if n <= 255 { return names[n-160].clone() }
@@ -193,19 +232,30 @@ priv fn single_byte_html(encoding: str) -> bool {
     }
 }
 
+priv fn legacy_html_encoding(name: str) -> str {
+    match name {
+        "big5" | "950" => "big5", "gb2312" | "936" => "gb2312", "big5-hkscs" => "big5-hkscs",
+        "sjis" | "shift_jis" | "932" | "sjis-win" | "cp932" => "sjis",
+        "eucjp" | "euc-jp" | "eucjp-win" => "eucjp", _ => "",
+    }
+}
+
 priv fn html_default(out: Output) -> str {
     if !out.internal_encoding.current.is_empty() { return std.text.from_utf8_slice(out.internal_encoding.current) ?? "" }
     std.text.from_utf8_slice(out.charset.current) ?? ""
 }
 
 priv fn escape_diagnostic(out: Output, message: Vec<u8>, mut text: std.bytes.Bytes) {
-    let single = single_byte_html(std.text.ascii_lower_str(html_default(out)))
+    let encoding = std.text.ascii_lower_str(html_default(out))
+    let single = single_byte_html(encoding)
+    let legacy = legacy_html_encoding(encoding)
     let i: u64 = 0
     while i < message.len() && message[i] != 0 {
         let b = message[i]
         if !single && b >= 128 {
             let start = i
-            if html_scalar(message, mut i) == 1114112 { text.push_str("�") }
+            let point = if legacy.is_empty() { html_scalar(message, mut i) } else { html_legacy(message, mut i, legacy) }
+            if point == 1114112 { text.push_str(if legacy.is_empty() { "�" } else { "&#xFFFD;" }) }
             else { for j in start..i { text.push_byte(message[j]) } }
             continue
         }
@@ -223,6 +273,7 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
     let decode = op == "htmlspecialchars_decode" || op == "html_entity_decode"
     let preserve = args.len() == 4 && args[3] == Value.Bool(false)
     let table = op == "get_html_translation_table"
+    if !table && args[0] is .Binary(input) && input.is_empty() { return .Binary([]) }
     let all = (op == "htmlentities" || op == "html_entity_decode" || (table && !args.is_empty() && args[0] != Value.Int(0))) && (flags & 48) != 16
     let western = encoding == "cp1252" || encoding == "windows-1252" || encoding == "1252"
     let latin9 = encoding == "iso-8859-15" || encoding == "iso8859-15"
@@ -230,11 +281,14 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
     let disallowed = (flags & 128) != 0 && !decode && !table
     let legacy = false
     if !single && !encoding.is_empty() && encoding != "utf-8" && op != "htmlspecialchars_decode" {
-        let multibyte: Vec<str> = ["big5","950","gb2312","936","big5-hkscs","shift_jis","sjis","932","sjis-win","cp932","eucjp","euc-jp","eucjp-win"]
-        if multibyte.contains(encoding) {
+        let first_notice = out.notices.len()
+        encoding = legacy_html_encoding(encoding)
+        if !encoding.is_empty() {
             legacy = true
-            if all || table { out.unsupported = true; return .Null }
-            if args[0] is .Binary(input) { for b in input { if b >= 128 { out.unsupported = true; return .Null } } }
+            if op == "htmlentities" {
+                diagnose(mut out, "Notice: htmlentities(): Only basic entities substitution is supported for multi-byte encodings other than UTF-8; functionality is equivalent to htmlspecialchars")
+            }
+            if !decode { all = false }
         } else if table || (args[0] is .Binary(input) && !input.is_empty() && (!decode || input.contains('&'))) {
             let message = "Charset \"$hint\" is not supported, assuming UTF-8"
             if ini_enabled(out.html_errors.current) {
@@ -244,6 +298,7 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
             }
             diagnose(mut out, "Warning: $op(): $message")
         }
+        if first_notice < out.notices.len() { notice_origin(mut out, first_notice, op, args) }
     }
     let html5 = (flags & 48) == 48
     let names = if !html5 && (all || (preserve && (flags & 48) != 16)) { html_names() } else { [] }
@@ -344,11 +399,13 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
     while i < text.len() {
         if bytes.len() > 1048576 { out.unsupported = true; return .Null }
         let start = i
-        let n = if single || decode { i += 1; text[start].to_u64() } else { html_scalar(text, mut i) }
+        let n = if single || decode { i += 1; text[start].to_u64() }
+                else if legacy { html_legacy(text, mut i, encoding) } else { html_scalar(text, mut i) }
         if n == 1114112 {
             if (flags & 4) != 0 { continue }
             if (flags & 8) == 0 { return .Binary([]) }
-            codepoint_bytes(mut bytes, 65533)
+            if legacy { for b in std.bytes.of_str("&#xFFFD;") { bytes.push(b) } }
+            else { codepoint_bytes(mut bytes, 65533) }
             continue
         }
         if n == 38 && (decode || preserve) {
@@ -358,7 +415,10 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
             if point < 1114112 {
                 if decode && second == 0 && !special_name(point, flags).is_empty() { bytes.push(point.to_u8()); i = end; continue }
                 if op == "html_entity_decode" && point != 34 && point != 39 && html_allowed(point, flags) && !(html5 && point == 13) {
-                    if single && second != 0 { bytes.push('&'); continue }
+                    if (single || legacy) && second != 0 { bytes.push('&'); continue }
+                    if legacy && (point < 32 || point > 125 || (point == 92 && (encoding == "sjis" || encoding == "eucjp"))) {
+                        bytes.push('&'); continue
+                    }
                     // PHP's MacRoman reverse map excludes DEL even in XML and XHTML.
                     if point == 127 && encoding == "macroman" { bytes.push('&'); continue }
                     if single && point >= 128 {

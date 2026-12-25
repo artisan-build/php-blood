@@ -2838,10 +2838,18 @@ for ($i = 0; $i < 2; ++$i) {
             $table = get_html_translation_table(HTML_ENTITIES, $flags, $enc);
             var_dump($table['fj'], $table["<\xd2"] ?? null);
         }''')
+    compare_source('Legacy HTML recovery preserves a following tag and reports the native caller', br'''<?php
+        foreach (['BIG5', 'BIG5-HKSCS', 'GB2312', 'SJIS', 'EUC-JP'] as $enc) {
+            var_dump(htmlspecialchars("\x81\x80<\xa1\xff&", ENT_SUBSTITUTE, $enc));
+            var_dump(html_entity_decode('&#92;&#125;&#126;', ENT_QUOTES, $enc));
+        }
+        set_error_handler(function() { throw new Exception('notice'); });
+        var_dump(htmlentities('', ENT_QUOTES, 'SJIS'));
+        try { htmlentities('a', ENT_QUOTES, 'SJIS'); } catch (Exception $e) { echo $e; }''')
     for case in ['assert/gh18509', 'url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
                  *(f'strings/html_entity_decode_{enc}' for enc in ('cp866', 'iso8859-5', 'iso8859-15', 'koi8-r', 'macroman', 'win1251', 'win1252')),
                  'strings/html_entity_decode2', 'strings/html_entity_decode3',
-                 'strings/get_html_translation_table_basic5', 'strings/get_html_translation_table_basic6',
+                 'strings/get_html_translation_table_basic5', 'strings/get_html_translation_table_basic6', 'strings/get_html_translation_table_basic9',
                  *(f'strings/htmlentities{i:02}' for i in (1, 10, 11, 12, 20)),
                  'general_functions/is_callable_basic1', 'general_functions/is_callable_basic2',
                  'general_functions/is_callable_variation1', 'general_functions/call_user_func_return',
