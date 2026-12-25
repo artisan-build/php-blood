@@ -601,6 +601,18 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
     .Binary(move bytes)
 }
 
+// Strip only the local file authority and redundant leading slashes. Keep
+// the original URL for diagnostics and stream_get_meta_data().
+priv fn local_file_key(path: str) -> str {
+    if path.starts_with("/") { return path.clone() }
+    let lower = std.text.ascii_lower_str(path)
+    let start: u64 = if lower.starts_with("file:///") { 7 }
+        else if lower.starts_with("file://localhost/") { 16 } else { return "" }
+    let bytes = std.bytes.of_str(path)
+    while start+1 < bytes.len() && bytes[start+1] == '/' { start += 1 }
+    path[start..].clone()
+}
+
 // Supplied absolute names are exact keys, never paths to open on the host.
 priv fn supplied_index(h: Heap, path: str) -> u64 {
     for i in 0..h.source_files.len() { if h.source_files[i].path == path { return i } }
@@ -627,10 +639,12 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     }
     let comma = for i in 0..input.len() { if input[i] == ',' { break i } } else { input.len() }
     let prefix = std.text.from_utf8_slice(input[0..comma]) ?? ""
-    let path = if prefix.starts_with("/") { binary_text(args[0]) } else { "" }
-    let index = supplied_index(h, path)
+    let path = if prefix.starts_with("/") || input.len() > 0 && (input[0] == 'f' || input[0] == 'F') { binary_text(args[0]) } else { "" }
+    let key = local_file_key(path)
+    let index = supplied_index(h, key)
     let source = index < h.source_files.len()
     if op == "realpath" {
+        if source && key != path { return .Bool(false) }
         if !source || path.contains("//") || path.contains("/./") || path.contains("/../") { out.unsupported = true; return .Null }
         return args[0].clone()
     }
@@ -638,6 +652,18 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     let sink = op == "fopen" && comma == input.len() && (prefix == "php://output" || prefix == "php://stdout" || prefix == "php://stderr")
     if !source && !memory && !sink && !prefix.starts_with("data:") { out.unsupported = true; return .Null }
     let wrapper = wrapper_index(h, if source { "file" } else if memory || sink { "php" } else { "data" })
+    if source && wrapper == h.wrappers.len() && (op == "fopen" || op == "file_get_contents" || op == "file" || op == "readfile") {
+        if args.len() > (if op == "fopen" { 3 } else { 2 }) { out.unsupported = true; return .Null }
+        let _ = default_context(mut h)
+        let first = out.notices.len()
+        if key != path {
+            diagnose(mut out, "Warning: $op(): Unable to find the wrapper \"${path[..4]}\" - did you forget to enable it when you configured PHP?")
+        }
+        diagnose(mut out, "Warning: $op(): file:// wrapper is disabled in the server configuration")
+        diagnose(mut out, "Warning: $op($path): Failed to open stream: no suitable wrapper could be found")
+        notice_origin(mut out, first, op, args)
+        return .Bool(false)
+    }
     if wrapper == h.wrappers.len() || !h.wrappers[wrapper].owner.is_empty() { out.unsupported = true; return .Null }
     if file_highlight(op) && prefix.starts_with("data:") {
         // The compiler opens highlighted files under include policy.
@@ -763,7 +789,7 @@ priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, bytes: Vec<u8>, li
             if b == 'a' { append = true }
             if !data_url && (append || b == 'w' || b == '+') { writable = true }
         }
-        let sink = if binary_text(args[0]).starts_with("/") { StreamSink.Input } else { StreamSink.Memory }
+        let sink = if resources == 1 && binary_text(args[0]) != "php://memory" { StreamSink.Input } else { StreamSink.Memory }
         let access = if sink is .Input || data_url { binary_text(args[1]) } else { "" }
         h.streams.push(DataStream { id, sink, uri: uri.clone(), mode: move access, buffered_end: 0, chunk_size: 8192, buffered: sink is .Input, read_capacity: 0, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
         return .Stream(id)
