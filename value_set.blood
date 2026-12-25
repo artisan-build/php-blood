@@ -2,7 +2,7 @@ namespace php_blood
 
 // Only positions live here. The scan frame keeps all input arrays rooted.
 @derive(Copy)
-priv enum SetPhase { Sort, Search, SkipSmaller, EqualRun }
+priv enum SetPhase { Sort, Search, Data, SkipSmaller, EqualRun }
 priv struct ValueSet {
     lists: Vec<Vec<u64>>, at: Vec<u64>, keep: Vec<bool>, sort: UserSort,
     phase: SetPhase, col: u64, intersect: bool, retry: bool, warned: bool
@@ -75,8 +75,9 @@ priv fn value_set_row(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut
     let w = code[pc].words
     let .Int(index) = h.cells[h.vars[variable(w[2])]].value else { assert false; return pc }
     let i = index.to_u64()
-    let count = h.tables[id].entries.len()-1
-    let keys = key_set(w[7])
+    let paired = paired_set(w[7])
+    let count = h.tables[id].entries.len()-(if paired { 2 } else { 1 })
+    let keys = key_set(w[7]) && !(h.comparisons[i].phase is .Data)
     let pair = set_pair(mut h.comparisons[i], count, keys)
     if pair.is_empty() {
         let checked = h.comparisons[i].lists.len()
@@ -111,12 +112,19 @@ priv fn value_set_row(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut
         append_dense(mut h, row, c)
     }
     write_slot(mut h, w[4], .Array(row), mut out)
+    if paired {
+        // PHP 8.5.7 leaves the value callback active after a successful
+        // intersection. The next column sends it keys until the row changes.
+        let carry = h.comparisons[i].intersect && h.comparisons[i].phase is .Search && h.comparisons[i].col > 1
+        let callback = detail(h, id, if keys && !carry { count+1 } else { count })
+        write_slot(mut h, code[pc+1].words[3], move callback, mut out)
+    }
     let binding = resolve_callable(h, code, h.cells[h.vars[variable(code[pc+1].words[3])]].value, mut out)
     callback_warnings(h, code, binding, row, mut out)
     pc+1
 }
 
-priv fn value_set_result(mut h: Heap, i: u64, op: str, result: Value, mut out: Output) {
+priv fn value_set_result(mut h: Heap, i: u64, id: u64, op: str, result: Value, mut out: Output) {
     let retry = h.comparisons[i].retry
     if !retry && result is .Bool(value) {
         if !h.comparisons[i].warned {
@@ -144,10 +152,33 @@ priv fn value_set_result(mut h: Heap, i: u64, op: str, result: Value, mut out: O
             if after || n == 0 { h.comparisons[i].col = 1; h.comparisons[i].phase = .Search }
             else { h.comparisons[i].at[0] += 1 }
         },
-        .Search => {
+        .Search | .Data => {
             // Key difference searches from the beginning for each key. Key
             // intersection consumes a match and never groups equivalent keys.
             if key_set(op) {
+                let mismatch = false
+                if h.comparisons[i].phase is .Data {
+                    h.comparisons[i].phase = .Search
+                    mismatch = n != 0
+                } else if n == 0 && paired_set(op) {
+                    h.comparisons[i].phase = .Data
+                    return
+                } else if n == 0 && op.ends_with("_uassoc") {
+                    let .Array(a) = detail(h, id, 0) else { assert false; return }
+                    let .Array(b) = detail(h, id, col) else { assert false; return }
+                    let x = h.tables[a].entries[h.comparisons[i].lists[0][pos]].cell
+                    let y = h.tables[b].entries[h.comparisons[i].lists[col][h.comparisons[i].at[col]]].cell
+                    if h.cells[x].value is .Object(_) || h.cells[y].value is .Object(_) { out.unsupported = true; return }
+                    let left = set_string(mut h, x, mut out)
+                    mismatch = left != set_string(mut h, y, mut out)
+                }
+                if mismatch {
+                    if h.comparisons[i].intersect {
+                        h.comparisons[i].at[0] += 1
+                        h.comparisons[i].col = 1
+                    } else { h.comparisons[i].at[col] = 0; h.comparisons[i].col += 1 }
+                    return
+                }
                 if h.comparisons[i].intersect {
                     if after || n == 0 { h.comparisons[i].at[col] += 1 }
                     if after { return }
