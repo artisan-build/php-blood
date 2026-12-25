@@ -891,6 +891,17 @@ priv fn read_byte(stream: DataStream, map: ByteMap, at: u64) -> u8 {
     map_byte(transform, stream.bytes[at])
 }
 
+priv fn scan_record(bytes: Vec<u8>, first: u64, count: u64, ending: Vec<u8>, prefix: Vec<u64>, mut scanned: u64, mut matched: u64) -> bool {
+    while !ending.is_empty() && scanned < count {
+        let b = bytes[first+scanned]
+        scanned += 1
+        while matched > 0 && ending[matched] != b { matched = prefix[matched-1] }
+        if ending[matched] == b { matched += 1 }
+        if matched == ending.len() { return true }
+    }
+    false
+}
+
 priv fn record_length(stream: DataStream, map: ByteMap, start: u64, count: u64, ending: Vec<u8>) -> u64 {
     if ending.is_empty() || ending.len() > count { return count }
     let prefix = byte_prefix(ending, false)
@@ -1433,16 +1444,10 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
                 let first = h.streams[index].consumed
                 let left = h.streams[index].decoded.len()-first
                 let count = if left < max { left } else { max }
-                while !ending.is_empty() && scanned < count {
-                    let b = h.streams[index].decoded[first+scanned]
-                    scanned += 1
-                    while matched > 0 && ending[matched] != b { matched = prefix[matched-1] }
-                    if ending[matched] == b { matched += 1 }
-                    if matched == ending.len() {
-                        h.streams[index].consumed += scanned
-                        h.streams[index].position += scanned
-                        return .Binary(h.streams[index].decoded[first..first+scanned-matched].to_vec())
-                    }
+                if scan_record(h.streams[index].decoded, first, count, ending, prefix, mut scanned, mut matched) {
+                    h.streams[index].consumed += scanned
+                    h.streams[index].position += scanned
+                    return .Binary(h.streams[index].decoded[first..first+scanned-matched].to_vec())
                 }
                 if count == max || h.streams[index].eof {
                     if count == 0 { return .Bool(false) }

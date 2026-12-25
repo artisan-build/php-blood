@@ -3646,6 +3646,18 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(fgetcsv($s, escape:''), stream_get_contents($s, 1, 0), feof($s));
         var_dump(stream_copy_to_stream($s, $t, 2, 1), stream_copy_to_stream($s, $t));
         rewind($s); var_dump(stream_get_line($s, 2, ','), ftell($s), ftell($t));''')
+    compare_source('filtered records can stall without consuming a full chunk', br'''<?php
+        class F extends php_user_filter {
+            function filter($in, $out, &$n, $closing): int {
+                while ($b = stream_bucket_make_writeable($in)) stream_bucket_append($out, $b);
+                return PSFS_PASS_ON;
+            }
+        }
+        stream_filter_register('f', F::class);
+        $s = fopen('php://memory', 'w+'); fwrite($s, 'ab::cd'); rewind($s);
+        stream_set_chunk_size($s, 3); stream_filter_append($s, 'f', 1);
+        var_dump(stream_get_line($s, 8, '::'), ftell($s), feof($s), fgetc($s));
+        var_dump(stream_get_line($s, 8, '::'), ftell($s), stream_get_contents($s));''')
     compare_source('filtered transfers expose completed blocks to output handlers', br'''<?php
         class F extends php_user_filter {
             function filter($in, $out, &$n, $closing): int {

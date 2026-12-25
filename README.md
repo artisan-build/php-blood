@@ -1130,6 +1130,8 @@ Kin runs [`onClose()`](https://github.com/php/php-src/blob/php-8.5.7/ext/standar
 
 `fpassthru()` and `stream_copy_to_stream()` transfer PHP-filtered output in 8 KiB blocks, even when the filter receives smaller input buckets. Output handlers see the position after each block. Kin limits copies from a PHP-defined read filter to an unfiltered memory destination.
 
+`stream_get_line()` can return `false` before EOF. With a pass-through PHP filter, a two-byte chunk and input `abc,xyz`, asking for ten bytes up to `,` leaves `ab` buffered. PHP considers one chunk enough for a refill. Trying again returns `false` at position zero. Reading the rest with `stream_get_contents()` still returns all seven bytes.
+
 Kin also supports [Base64 and quoted-printable conversion filters](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/tests/filters/convert.phpt). Unlike `quoted_printable_encode()`, the default filter turns CRLF into `=0D=0A`. A line length of at least four enables wrapping. Base64 wraps between quartets, so a width of seven gives four characters per line.
 
 PHP creates separate read and write filters. Passing an array as the line separator to a Base64 encoder warns twice when both directions are enabled, even before any I/O. The Base64 decoder ignores that option. An explicit `null` instead of an options array fails, whereas omitting the argument works. Kin refuses object separators.
