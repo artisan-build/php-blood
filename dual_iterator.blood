@@ -1,11 +1,12 @@
 namespace php_blood
 
 priv fn dual_iterator(name: str) -> bool {
-    name == "IteratorIterator" || name == "InfiniteIterator" || name == "NoRewindIterator" || name == "LimitIterator" || name == "AppendIterator"
+    name == "IteratorIterator" || name == "InfiniteIterator" || name == "NoRewindIterator" || name == "LimitIterator" || name == "AppendIterator" || name == "CachingIterator"
 }
 
 priv fn dual_owner(owner: str, name: str) -> str {
     if owner == "AppendIterator" && name == "key" { return "IteratorIterator" }
+    if owner == "CachingIterator" && (name == "key" || name == "current") { return "IteratorIterator" }
     if name == "getInnerIterator" || (owner == "LimitIterator" && (name == "current" || name == "key")) || (owner == "InfiniteIterator" && name != "__construct" && name != "next") { return "IteratorIterator" }
     owner.clone()
 }
@@ -18,6 +19,9 @@ priv fn dual_error(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, name: 
     if out.fatal.starts_with("LogicException: Class to downcast") {
         let cast = declared_value(mut h, args[1], "string", h.strict, mut out)
         set_detail(mut h, inputs, 1, move cast)
+    } else if name.starts_with("offset") && out.fatal.starts_with("BadMethodCallException:") {
+        let key = convert(mut h, args[0], "string", mut out)
+        set_detail(mut h, inputs, 0, move key)
     }
     let nested = out.fatal.starts_with("OutOfBoundsException:") || out.fatal.starts_with("BadMethodCallException: Accessing")
     if iterator_consumer(code, pc) {
@@ -99,6 +103,7 @@ priv fn wrapped_step(mut h: Heap, id: u64, state: u64, method: str, position: i6
         let value = detail(h, state, if method == "current" { 1 } else { 2 })
         return if value == Value.Undefined { Value.Null } else { move value }
     }
+    if owner == "CachingIterator" { return cache_step(mut h, state, inner, method, mut budget, mut out) }
     let .Int(offset) = detail(h, state, 3) else { assert false; return .Null }
     let .Int(limit) = detail(h, state, 4) else { assert false; return .Null }
     set_detail(mut h, state, 1, .Undefined)
@@ -150,10 +155,10 @@ priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, w: Ve
     let label = "${dual_owner(owner, name)}::$name"
     let ctor = name == "__construct"
     let count = w.len()-4
-    let min: u64 = if (ctor && owner != "AppendIterator") || name == "seek" || name == "append" { 1 } else { 0 }
-    let max = if ctor && owner == "LimitIterator" { 3 } else if ctor && owner == "IteratorIterator" { 2 } else { min }
+    let min: u64 = if name == "offsetSet" { 2 } else if (ctor && owner != "AppendIterator") || name == "seek" || name == "append" || name == "setFlags" || name.starts_with("offset") { 1 } else { 0 }
+    let max = if ctor && owner == "LimitIterator" { 3 } else if ctor && (owner == "IteratorIterator" || owner == "CachingIterator") { 2 } else { min }
     if count < min || count > max {
-        let bound = if max == 0 { "exactly 0 arguments" } else if max == 1 { "exactly 1 argument" } else if count == 0 { "at least 1 argument" } else { "at most $max arguments" }
+        let bound = if max == 0 { "exactly 0 arguments" } else if max == 1 { "exactly 1 argument" } else if min == 2 { "exactly 2 arguments" } else if count == 0 { "at least 1 argument" } else { "at most $max arguments" }
         out.fatal = "ArgumentCountError: $label() expects $bound, $count given"
         return .Null
     }
@@ -169,6 +174,24 @@ priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, w: Ve
         return dual_step(mut h, id, name, 0, mut out)
     }
     if !ctor {
+        if owner == "CachingIterator" && count > 0 {
+            let .Array(state) = h.cells[h.tables[id].reflected_object].value else { out.unsupported = true; return .Null }
+            let raw = read_value(h, w[4], mut out)
+            if name == "setFlags" {
+                let flags = cache_flags(mut h, raw, label, 1, mut out)
+                if !out.fatal.is_empty() { return .Null }
+                let .Int(old) = detail(h, state, 3) else { assert false; return .Null }
+                if (old & 1) != 0 && (flags & 1) == 0 { out.fatal = "InvalidArgumentException: Unsetting flag CALL_TO_STRING is not possible" }
+                else if (old & 8) != 0 && (flags & 8) == 0 { out.fatal = "InvalidArgumentException: Unsetting flag TOSTRING_USE_INNER is not possible" }
+                else {
+                    if (old & 256) == 0 && (flags & 256) != 0 { clear_cache(mut h, state) }
+                    set_detail(mut h, state, 3, .Int(flags))
+                }
+                return .Null
+            }
+            let value = if count == 2 { read_value(h, w[5], mut out) } else { Value.Null }
+            return cache_offset(mut h, state, name, raw, move value, mut out)
+        }
         let pos = if name == "seek" { spl_integer(mut h, read_value(h, w[4], mut out), label, 1, "offset", mut out) } else { 0 }
         if !out.fatal.is_empty() { return .Null }
         return dual_step(mut h, id, name, pos, mut out)
@@ -193,7 +216,10 @@ priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, w: Ve
     let .Object(obj) = arg else { assert false; return .Null }
     let offset: i64 = 0
     let limit: i64 = -1
-    if owner == "LimitIterator" {
+    if owner == "CachingIterator" {
+        offset = if count == 2 { cache_flags(mut h, read_value(h, w[5], mut out), label, 2, mut out) } else { 1 }
+        if !out.fatal.is_empty() { return .Null }
+    } else if owner == "LimitIterator" {
         if count > 1 { offset = spl_integer(mut h, read_value(h, w[5], mut out), label, 2, "offset", mut out) }
         if count > 2 && out.fatal.is_empty() { limit = spl_integer(mut h, read_value(h, w[6], mut out), label, 3, "limit", mut out) }
         if !out.fatal.is_empty() { return .Null }
@@ -217,7 +243,10 @@ priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, w: Ve
         if h.tables[root].spl_flags >= 64 { out.unsupported = true; return .Null }
         h.tables[id].spl_flags = h.tables[root].spl_flags+1
     } else if kind != "ArrayIterator" && kind != "RecursiveArrayIterator" && kind != "EmptyIterator" { out.unsupported = true; return .Null }
-    let state = trace_inputs(mut h, [move source, .Undefined, .Undefined, .Int(offset), .Int(limit), .Null])
+    let state = if owner == "CachingIterator" {
+        let cache = allocate(mut h)
+        trace_inputs(mut h, [move source, .Undefined, .Undefined, .Int(offset), .Array(cache), .Null, .Binary([])])
+    } else { trace_inputs(mut h, [move source, .Undefined, .Undefined, .Int(offset), .Int(limit), .Null]) }
     h.tables[state].internal_storage = true
     let token = handle(mut h)
     h.cells[h.tables[state].entries[0].cell].iterator_handle = token

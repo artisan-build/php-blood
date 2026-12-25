@@ -2105,7 +2105,16 @@ for ($i = 0; $i < 2; ++$i) {
         $i->append($a);$a->next();var_dump($i->key(),$i->current(),$i->key());
         foreach($i as $v){var_dump(spl_object_id(new stdClass));break;}
         var_dump(spl_object_id(new stdClass));''')
+    compare_source('CachingIterator advances its child and updates shared cache views until a caller writes', b'''<?php
+        $a=new ArrayIterator([null,'last'=>5]);
+        $i=new CachingIterator($a,CachingIterator::FULL_CACHE|CachingIterator::TOSTRING_USE_KEY);
+        $i->rewind();$view=$i->getCache();$copy=$view;$copy[1]=9;
+        var_dump(isset($i[0]),$i->hasNext(),$a->current(),$i->getFlags());
+        $i->next();var_dump($view,$copy,(string)$i,$i->valid(),$i->hasNext());
+        $i[3]=7;unset($i[0]);var_dump($view,count($i));$i->rewind();var_dump($view);''')
     for case in ['ArrayObject/array_009', 'iterator_024', 'iterator_028', 'iterator_070', 'spl_004',
+                 'spl_iterator_caching_getcache_error', 'spl_iterator_caching_count_basic',
+                 'spl_cachingiterator___toString_basic', 'spl_iterator_caching_count_error', 'spl_caching_iterator_constructor_flags',
                  'iterator_013', 'spl_006', 'bug74519',
                  'iterator_010', 'iterator_011', 'iterator_012', 'iterator_032', 'iterator_038', 'gh19577',
                  'spl_limit_iterator_check_limits', 'spl_iterator_iterator_constructor', 'ArrayObject/array_016',
