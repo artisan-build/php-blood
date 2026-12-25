@@ -72,7 +72,7 @@ priv fn reflection_invoker(h: Heap, words: Vec<str>, vars: Vec<u64>) -> u64 {
     if h.cells[c].value is .Object(id) {
         let kind = h.tables[id].lineage[0]
         if (kind == "ReflectionParameter" || kind == "ReflectionProperty") && words.len() == 4 && std.text.eq_ignore_ascii_case(words[1], "getDefaultValue") { return c }
-        if (kind == "ReflectionClass" || kind == "ReflectionObject") && words.len() == 4 && std.text.eq_ignore_ascii_case(words[1], "getDefaultProperties") { return c }
+        if (kind == "ReflectionClass" || kind == "ReflectionObject") && words.len() == 4 && (std.text.eq_ignore_ascii_case(words[1], "getDefaultProperties") || std.text.eq_ignore_ascii_case(words[1], "getStaticProperties")) { return c }
         if kind == "ReflectionAttribute" && std.text.eq_ignore_ascii_case(words[1], "newInstance") { return c }
         if kind == "ReflectionProperty" && (std.text.eq_ignore_ascii_case(words[1], "getValue") || std.text.eq_ignore_ascii_case(words[1], "setValue")) { return c }
         if (kind == "ReflectionMethod" || kind == "ReflectionFunction") && (std.text.eq_ignore_ascii_case(words[1], "invoke") || std.text.eq_ignore_ascii_case(words[1], "invokeArgs")) { return c }
@@ -122,11 +122,15 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
     let attribute = kind == "ReflectionAttribute"
     let parameter = kind == "ReflectionParameter"
     let constructing = kind == "ReflectionClass" || kind == "ReflectionObject"
-    if (kind == "ReflectionProperty" && std.text.eq_ignore_ascii_case(w[1], "getDefaultValue")) || (constructing && std.text.eq_ignore_ascii_case(w[1], "getDefaultProperties")) {
+    let defaults = constructing && std.text.eq_ignore_ascii_case(w[1], "getDefaultProperties")
+    if (kind == "ReflectionProperty" && std.text.eq_ignore_ascii_case(w[1], "getDefaultValue")) || defaults || (constructing && std.text.eq_ignore_ascii_case(w[1], "getStaticProperties")) {
         let owner = binary_text(detail(h, id, if constructing { 0 } else { 1 }))
         let target = prepare_property_cast(mut h, code, pc, owner, false, mut out)
         if target != pc { return target }
         reflection_dispatch(mut h, code, w, receiver, false, mut out)
+        if defaults && out.fatal.is_empty() && h.raised == 0 && !out.unsupported && h.cells[h.vars[variable(w[2])]].value is .Array(dst) {
+            return listed_static_cast(mut h, code, pc, owner, dst, 0, mut out)
+        }
         if w[3].starts_with("@") { bind(mut h, .Var(variable(w[3])), 0) }
         return pc+1
     }
@@ -324,6 +328,8 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         let valid = if read { args.is_empty() || (args.len() == 1 && (args[0] == Value.Null || args[0] is .Object(_))) }
             else { args.len() == 1 || args.len() == 2 }
         if valid && (p.flags & 16) != 0 {
+            let cast = prepare_property_cast(mut h, code, pc, owner, false, mut out)
+            if cast != pc { return cast }
             if !read {
                 if args.len() == 1 { diagnose(mut out, "Deprecated: Calling ReflectionProperty::setValue() with a single argument is deprecated") }
                 else if args[0] != Value.Null && !(args[0] is .Object(_)) {

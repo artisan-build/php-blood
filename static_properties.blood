@@ -301,7 +301,8 @@ priv fn property_site(code: Vec<Instruction>, at: u64, name: str) -> u64 {
 // Later fetches wait for the previous concatenation to finish. Only named
 // constants can supply objects here, so the constant table retains them.
 priv struct PropertyConcat {
-    site: u64, owner: str, pieces: Vec<str>, cursor: u64, second: Value, text: std.bytes.Bytes
+    site: u64, owner: str, pieces: Vec<str>, cursor: u64, second: Value, text: std.bytes.Bytes,
+    listing: u64, field: u64
 }
 
 priv fn continue_property_cast(mut h: Heap, code: Vec<Instruction>, pc: u64, move state: PropertyConcat, mut out: Output) -> u64 {
@@ -327,6 +328,13 @@ priv fn continue_property_cast(mut h: Heap, code: Vec<Instruction>, pc: u64, mov
         let .Binary(bytes) = convert(mut h, value, "string", mut out) else { out.unsupported = true; return pc }
         if !out.fatal.is_empty() { return pc+1 }
         state.text.push_bytes(bytes)
+    }
+    if state.listing != 0 {
+        let key = Value.Binary(std.bytes.of_str(code[state.field].words[2][1..]))
+        let slot = position(h.tables[state.listing], key)
+        let cell = h.tables[state.listing].entries[slot].cell
+        assign(mut h, cell, .Binary(state.text.into_vec()))
+        return listed_static_cast(mut h, code, pc, state.owner, state.listing, state.field, mut out)
     }
     // A single reflected field evaluates a copy of its expression. Only
     // class-wide initialization can replace the declaration's default.
@@ -360,24 +368,61 @@ priv fn prepare_property_cast(mut h: Heap, code: Vec<Instruction>, pc: u64, owne
         if !text.contains(" ") || !text.contains("#") || text.contains("[") { continue }
         let site = property_site(code, at, "$$${header[i]}")
         if site == code.len() || (!resumed && named_static(h, site, site) != 0) { continue }
-        let pieces = text.split(" ")
-        let found = false
-        for part in pieces {
-            if !part.starts_with("#") { continue }
-            if part.contains(":") || part.contains(";") { return pc }
-            for name in part[1..].clone().split("|") {
-                let value = named_constant(h, name)
-                if value == Value.Undefined { continue }
-                if value is .Array(_) { return pc }
-                if value is .Object(id) && implementation(code, h.tables[id].lineage[0], "__toString") < code.len() { found = true }
-                break
-            }
-        }
-        if !found { continue }
-        let state = PropertyConcat { site, owner: owner.clone(), pieces: move pieces, cursor: 0, second: .Undefined, text: std.bytes.Bytes.new() }
+        let .Some(state) = property_concat(h, code, owner, site, text) else { continue }
+        return continue_property_cast(mut h, code, pc, move state, mut out)
+    }
+    for i in class_members(code, at, code[at].target) {
+        let field = code[i].words
+        if field[0] != "static_field" || !field[5].contains(" ") { continue }
+        if single && h.cells[h.vars[variable(w[3])]].value is .Object(id) && field[2][1..] != binary_text(detail(h, id, 0)) { continue }
+        let site = property_site(code, at, field[2])
+        if site == code.len() || (!single && named_static(h, site, site) != 0) { continue }
+        let .Some(state) = property_concat(h, code, owner, site, field[5]) else { continue }
         return continue_property_cast(mut h, code, pc, move state, mut out)
     }
     pc
+}
+
+priv fn property_concat(h: Heap, code: Vec<Instruction>, owner: str, site: u64, text: str) -> Option<PropertyConcat> {
+    if !text.contains("#") || text.contains("[") { return .None }
+    let pieces = text.split(" ")
+    let found = false
+    for part in pieces {
+        if !part.starts_with("#") { continue }
+        if part.contains(":") || part.contains(";") { return .None }
+        for name in part[1..].clone().split("|") {
+            let value = named_constant(h, name)
+            if value == Value.Undefined { continue }
+            if value is .Array(_) { return .None }
+            if value is .Object(id) && implementation(code, h.tables[id].lineage[0], "__toString") < code.len() { found = true }
+            break
+        }
+    }
+    if !found { return .None }
+    .Some(PropertyConcat { site, owner: owner.clone(), pieces: move pieces, cursor: 0, second: .Undefined, text: std.bytes.Bytes.new(), listing: 0, field: 0 })
+}
+
+// The destination slot roots the private result array across callbacks.
+// Reevaluate only visible static defaults, leaving live storage untouched.
+priv fn listed_static_cast(mut h: Heap, code: Vec<Instruction>, pc: u64, owner: str, listing: u64, after: u64, mut out: Output) -> u64 {
+    let at = class_at(code, owner)
+    let w = code[pc].words
+    if at < code.len() && !h.constants.is_empty() && out.fatal.is_empty() && h.raised == 0 {
+        for i in class_members(code, at, code[at].target) {
+            let field = code[i].words
+            if i <= after || field[0] != "static_field" || !field[5].contains(" ") { continue }
+            let site = property_site(code, at, field[2])
+            if site == code.len() || named_static(h, site, site) == 0 { continue }
+            let key = Value.Binary(std.bytes.of_str(field[2][1..]))
+            if position(h.tables[listing], key) == h.tables[listing].entries.len() { continue }
+            let .Some(state) = property_concat(h, code, owner, site, field[5]) else { continue }
+            state.listing = listing
+            state.field = i
+            return continue_property_cast(mut h, code, pc, move state, mut out)
+        }
+    }
+    if w[0] == "invoke" && w[3].starts_with("@") { bind(mut h, .Var(variable(w[3])), 0) }
+    pc+1
 }
 
 priv fn property_value_default(mut h: Heap, code: Vec<Instruction>, owner: str, name: str, text: str, mut out: Output) -> Value {
@@ -465,6 +510,10 @@ priv fn static_property(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: 
                     next = autoload_next(mut h, code, pc, move call, mut out)
                     return
                 }
+            }
+            if load && !w[2].starts_with(":") {
+                let target = prepare_property_cast(mut h, code, pc, name, false, mut out)
+                if target != pc { next = target; return }
             }
             let root = static_storage(mut h, code, at, mut out)
             if root == 0 { return }

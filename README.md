@@ -784,7 +784,9 @@ An [autoload callback](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/
 
 When a property default concatenates a stringable global constant, successful construction usually leaves a string for the next instance. [Recursive autoloading](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/constants/gh10709_3.phpt) can make PHP call `__toString()` twice. The inner object gets a value, then the suspended outer expression resumes and can throw. Kin handles this for direct instance property concatenations.
 
-`ReflectionProperty::getDefaultValue()` evaluates just that field and can return a different string on every call. `get_class_vars()` initializes even private defaults that it cannot show the caller. After that, the same reflector returns the cached string. `ReflectionClass::getDefaultProperties()` and ordinary construction also initialize the defaults.
+For an instance property, `ReflectionProperty::getDefaultValue()` evaluates just that field and can return a different string on every call. `get_class_vars()` initializes even private defaults that it cannot show the caller. After that, the same reflector returns the cached string. `ReflectionClass::getDefaultProperties()` and ordinary construction also initialize the defaults.
+
+For a static property, PHP keeps the expression separate from the live value. A first call to `getDefaultProperties()` can run `__toString()` twice for one field: once to initialize the live value and again to populate the result. Subsequent calls repeat only the second conversion. Kin handles direct static names and these lists for the declaring class.
 
 Even [overwriting a static property](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/autoload/bug78868.phpt) can trigger an autoloader. If its default is `B::Y`, PHP looks up `B` before it stores the new value. Kin handles this lookup on direct access and on `ReflectionProperty::getValue()` and `setValue()`. A loader can change the variable naming the field without redirecting the original access.
 
