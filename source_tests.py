@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+weakrefs/gh10043-007 weakrefs/gh10043-008 weakrefs/weakmap_iteration weakrefs/weakrefs_006
 foreach/foreach_002 gc/gc_004 gc/gc_007
 constant_arrays gc/bug79900 gc/gc_001 gc/gc_002 gc/gc_003 gc/gc_015 gc/gc_018 gc/gc_019
 gc/gc_020 gc/gc_021 gc/gc_024 gc/gc_025 gc/gc_026 gc/gc_027 gc/gc_031
@@ -1004,6 +1005,12 @@ if __name__ == '__main__':
         if directory == 'array_map':
             raise SystemExit(survey(root.parents[1] / 'ext/standard/tests/array', 'array_map*.phpt'))
         raise SystemExit(survey(root / directory))
+    compare_source('WeakMap iterators retain the map but skip expired keys before next', b'''<?php
+        $m=new WeakMap; $a=new stdClass; $b=new stdClass; $c=new stdClass;
+        $m[$a]=1; $m[$b]=2; $m[$c]=3; $i=$m->getIterator(); $j=$m->getIterator();
+        unset($m,$a); $i->next(); var_dump($i->key()===$c,$j->current());
+        unset($c); var_dump($i->valid(),$i->key(),$i->current());
+        foreach ($i as $k=>$v) var_dump($k===$b,$v);''')
     compare_source('nested writes to native array storage separate the original array', b'''<?php
         $key=new stdClass; $initial=[4]; $map=new WeakMap; $map[$key]=$initial;
         $map[$key][]=3; $a=new ArrayObject; $a[0][2]??=5;
