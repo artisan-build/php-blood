@@ -86,7 +86,7 @@ priv fn print_value(h: Heap, v: Value, indent: str, mut seen: Vec<u64>, mut out:
         },
         .Array(id) => {
             out.push_str("Array\n")
-            if seen.contains(id) { out.push_str(" *RECURSION*"); return }
+            if seen.contains(id) || json_guarded(h, id) { out.push_str(" *RECURSION*"); return }
             seen.push(id)
             out.push_str("$indent(\n")
             for e in h.tables[id].entries {
@@ -134,7 +134,7 @@ priv fn dump(h: Heap, v: Value, indent: str, mut seen: Vec<u64>, mut out: std.by
         },
         .Null => { out.push_str("NULL\n") },
         .Array(id) => {
-            if seen.contains(id) { out.push_str("*RECURSION*\n"); return }
+            if seen.contains(id) || json_guarded(h, id) { out.push_str("*RECURSION*\n"); return }
             seen.push(id)
             let count = live_count(h.tables[id])
             out.push_str("array($count) {\n")
@@ -233,7 +233,7 @@ priv fn debug_zval(h: Heap, code: Vec<Instruction>, v: Value, indent: str, tempo
         dump(h, v, indent, mut seen, mut out.data)
         return
     }
-    if seen.contains(id) { out.data.push_str("*RECURSION*\n"); return }
+    if seen.contains(id) || json_guarded(h, id) { out.data.push_str("*RECURSION*\n"); return }
     let t = h.tables[id]
     let name = display_class(t.lineage[0])
     if implementation(code, t.lineage[0], "__debugInfo") < code.len() || t.closure is .Some(_) || calendar_object(t) || spl_backed(t) || t.generator != 0 { out.unsupported = true; return }
@@ -294,7 +294,7 @@ priv fn display_object(h: Heap, id: u64, properties: u64, indent: str, mut seen:
         let suffix = if obj.entries.len() == 2 { ":${type_name(h.cells[obj.entries[1].cell].value)}" } else { "" }
         out.push_str("$label Enum$suffix\n")
     } else if !verbose { out.push_str("$label Object\n") }
-    if seen.contains(id) { out.push_str(if verbose { "*RECURSION*\n" } else { " *RECURSION*" }); return }
+    if seen.contains(id) || (view == id && json_guarded(h, id)) { out.push_str(if verbose { "*RECURSION*\n" } else { " *RECURSION*" }); return }
     seen.push(id)
     let pad = if verbose { "$indent  " } else { "$indent    " }
     if id == view && obj.proxy && obj.reflected_object != 0 {

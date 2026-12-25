@@ -1,7 +1,7 @@
 namespace php_blood
 
 @derive(Copy)
-priv struct JsonCursor { table: u64, index: u64, list: bool, first: bool, custom: bool, pinned: bool }
+priv struct JsonCursor { table: u64, index: u64, list: bool, first: bool, custom: bool, pinned: bool, guards_value: bool }
 priv struct JsonWriter { flags: i64, depth: i64, error: i64, level: u64, path: Vec<JsonCursor>, hook: Option<u64>, text: std.bytes.Bytes }
 
 priv fn json_message(error: i64) -> str {
@@ -67,6 +67,15 @@ priv fn json_active(state: JsonWriter, id: u64) -> bool {
     false
 }
 
+priv fn json_guarded(h: Heap, id: u64) -> bool {
+    for frame in h.frames {
+        if frame.resume is .Json { dst: _, inputs: _, state } {
+            for cursor in state.path { if cursor.table == id && cursor.guards_value { return true } }
+        }
+    }
+    false
+}
+
 priv fn json_item(h: Heap, value: Value, plain: bool, mut state: JsonWriter, mut out: Output) {
     if state.path.len() >= 256 || state.text.len() > 1048576 { out.unsupported = true; return }
     let flags = state.flags
@@ -108,7 +117,7 @@ priv fn json_item(h: Heap, value: Value, plain: bool, mut state: JsonWriter, mut
         }
     }
     if object && !plain && inherits(t, "JsonSerializable") {
-        state.path.push(JsonCursor { table: id, index: 0, list: false, first: true, custom: true, pinned: false })
+        state.path.push(JsonCursor { table: id, index: 0, list: false, first: true, custom: true, pinned: false, guards_value: false })
         state.hook = .Some(id)
         return
     }
@@ -122,7 +131,12 @@ priv fn json_item(h: Heap, value: Value, plain: bool, mut state: JsonWriter, mut
         return
     }
     let list = !object && (flags & 16) == 0 && array_read(h, "array_is_list", value, mut out) == Value.Bool(true)
-    state.path.push(JsonCursor { table, index: 0, list, first: true, custom: false, pinned: false })
+    // An existing property table gets its own guard. Inline fields and
+    // temporary hooked properties instead protect the object itself.
+    let guards_value = !object || !h.tables[table].materialized || (for field in h.tables[table].fields {
+        if field.hooks.read != 0 || field.hooks.write != 0 { break true }
+    } else { false })
+    state.path.push(JsonCursor { table, index: 0, list, first: true, custom: false, pinned: false, guards_value })
     state.level += 1
     state.text.push_byte(if list { '[' } else { '{' })
 }

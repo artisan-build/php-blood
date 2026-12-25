@@ -416,10 +416,13 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
         let imported = !global && (for item in p.scope.imports {
             if item.kind == "function" && std.text.eq_ignore_ascii_case(item.alias, peek(p)) { break true }
         } else { false })
-        let fallback = !global && !imported && resolved == peek(p)
-        // A qualified import may come from a helper that has not run yet.
-        // Resolve only the imported name, never its global short spelling.
-        if (imported && resolved.contains("\\")) ||
+        let explicit = peek(p).contains("\\")
+        let fallback = !global && !imported && !explicit && resolved == peek(p)
+        // A qualified call or import may target a helper that has not run
+        // yet. Keep first-class captures literal: they already resolve at
+        // execution and a dynamic name is illegal in a constant initializer.
+        let capture = p.cursor+3 < p.tokens.len() && p.tokens[p.cursor+2].text == "..." && p.tokens[p.cursor+3].text == ")"
+        if ((imported || explicit) && !capture && resolved.contains("\\")) ||
             (!p.disabled.is_empty() && p.disabled.contains(std.text.ascii_lower_str(resolved))) ||
             (fallback && !p.scope.conditional.is_empty() && p.scope.conditional.contains(std.text.ascii_lower_str(resolved))) {
             let callback = temporary(mut p)

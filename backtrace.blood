@@ -193,6 +193,19 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
             }
             continue
         }
+        let codec = if h.frames[index].resume is .Json { dst: _, inputs: _, state: _ } { "json_encode" }
+            else if h.frames[index].resume is .Serialize { dst: _, input: _, state: _ } { "serialize" }
+            else if h.frames[index].resume is .Restore { dst: _, inputs: _, cursor: _ } { "unserialize" }
+            else { "" }
+        if mapping && !fallback && !codec.is_empty() {
+            let wrapper = trace_row(mut h, dst, 0, codec, "", 0, options)
+            if (options & 2) == 0 {
+                let inputs = callback_inputs(h, code[caller].words, h.frames[index].vars, 4)
+                let args = trace_inputs(mut h, inputs)
+                debug_item(mut h, wrapper, "args", .Array(args))
+            }
+            if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
+        }
         if cloning {
             let wrapper = trace_row(mut h, dst, if mapping { 0 } else { at }, "clone", "", 0, options)
             if (options & 2) == 0 {

@@ -440,6 +440,17 @@ test "JSON callbacks release nested return values and unwind pinned receivers" {
     }
 }
 
+test "a throwing mapped encoder releases the partial map and pinned parents" {
+    let code = compile_php("<?php class C implements JsonSerializable{public $$i=0;function jsonSerialize():mixed{if($$this->i++){throw new Exception('stop',5);}return [1];}}$$c=new C;try{array_map('json_encode',[$$c,[$$c]]);}catch(Exception $$e){echo $$e->getCode();}")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "JSON decoding releases overwritten children and incomplete trees" {
     let code = compile_php("<?php $$x=json_decode('{\"a\":{},\"a\":[{}]}');try{json_decode('[{},[{},'.chr(255),flags:JSON_THROW_ON_ERROR);}catch(JsonException $$e){echo $$e->getCode();}")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
