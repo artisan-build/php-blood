@@ -347,6 +347,16 @@ priv fn iterator_receiver(h: Heap, id: u64) -> Option<u64> {
     .Some(inner)
 }
 
+// Forward to a user method only after checking the wrapper itself. Keep the
+// original receiver slot alive until the call (including a destructor) ends.
+priv fn forwarded_receiver(h: Heap, code: Vec<Instruction>, value: Value, method: str) -> Value {
+    if value is .Object(id) && inherits(h.tables[id], "IteratorIterator") && !method.contains("::") {
+        if iterator_receiver(h, id) is .Some(inner) && implementation(code, h.tables[inner].lineage[0], method) < code.len() &&
+            !declared_member(h, code, h.tables[id].lineage[0], method, true, true) { return .Object(inner) }
+    }
+    value.clone()
+}
+
 priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: u64, mut out: Output) -> bool {
     let w = code[pc].words
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }

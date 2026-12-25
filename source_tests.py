@@ -2227,7 +2227,20 @@ for ($i = 0; $i < 2; ++$i) {
         $t->setPrefixPart(RecursiveTreeIterator::PREFIX_MID_HAS_NEXT,'mid');
         foreach($t as $key=>$entry) var_dump($key,$entry,$t->getEntry());
         var_dump($t->valid(),$t->current(),$t->key());''')
-    for case in ['ArrayObject/array_009', 'iterator_024', 'iterator_028', 'iterator_070', 'spl_004',
+    compare_source('IteratorIterator caches the value even if fetching its key fails', b'''<?php
+        class Items implements Iterator {
+            function rewind(): void {}
+            function next(): void {}
+            function valid(): bool { return true; }
+            function current(): mixed { return 5; }
+            function key(): mixed { throw new Exception('stop'); }
+            function bump(&$n) { ++$n; echo get_class($this); }
+        }
+        $i=new IteratorIterator(new Items); $n=2;
+        $i->bump($n); var_dump($n);
+        try { iterator_count($i); } catch (Exception $e) { echo $e; }
+        var_dump($i->valid(),$i->current(),$i->key());''')
+    for case in ['ArrayObject/array_009', 'iterator_024', 'iterator_028', 'iterator_068', 'iterator_070', 'spl_004',
                  'recursive_tree_iterator_003', 'recursive_tree_iterator_setpostfix',
                  'RecursiveIteratorIterator_invalid_aggregate',
                  'spl_iterator_caching_getcache_error', 'spl_iterator_caching_count_basic',

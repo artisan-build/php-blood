@@ -88,6 +88,17 @@ test "nested iterator wrappers release cached objects and inner cursors" {
     }
 }
 
+test "a failed iterator key keeps the current object alive until the wrapper is released" {
+    let code = compile_php("<?php class Items implements Iterator { function rewind():void{} function next():void{} function valid():bool{return true;} function current():mixed{return (object)['v'=>5];} function key():mixed{throw new Exception;} } $$it=new IteratorIterator(new Items);try{$$it->rewind();}catch(Exception $$e){}echo $$it->current()->v;unset($$it,$$e);")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "interrupted recursive traversal releases hidden cursors and preserves the returned child" {
     let code = compile_php("<?php $$it=new RecursiveIteratorIterator(new RecursiveArrayIterator([[[5]],2]));foreach($$it as $$v){$$inner=$$it->getInnerIterator();break;}unset($$it);echo $$inner->current();")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
