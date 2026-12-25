@@ -2070,6 +2070,17 @@ test "assertion callbacks survive replacement until the returned closure is rele
     }
 }
 
+test "shutdown frees an open stream inside a recursive reference" {
+    let code = compile_php("<?php class A {} new A; $$a=[fopen('data:,abc','r')]; $$a[]=&$$a; echo fread($$a[1][0],2);")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "ab")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {

@@ -20,7 +20,7 @@ weakrefs/gh10043-007 weakrefs/gh10043-008 weakrefs/weakmap_iteration weakrefs/we
 foreach/foreach_002 gc/gc_004 gc/gc_007
 constant_arrays gc/bug79900 gc/gc_001 gc/gc_002 gc/gc_003 gc/gc_015 gc/gc_018 gc/gc_019
 gc/gc_020 gc/gc_021 gc/gc_024 gc/gc_025 gc/gc_026 gc/gc_027 gc/gc_031
-gc/gc_035 gc/gc_036 gc/gc_041
+gc/gc_034 gc/gc_035 gc/gc_036 gc/gc_041
 gc/gc_016 gc/gc_028 gc/gc_029 gc/bug60139 gc/bug69446_2
 backtrace/bug79108
 call_with_refs
@@ -451,7 +451,7 @@ bug28442 bug30140 bug46308 bug78335 bug81626 gh10168/assign_static_untyped_prop 
 lsb/lsb_001 lsb/lsb_002 lsb/lsb_003 lsb/lsb_004 lsb/lsb_005 lsb/lsb_015 lsb/lsb_016 lsb/lsb_017
 lsb/lsb_019 lsb/lsb_020 lsb/lsb_024 magic_methods/bug51822 magic_methods/bug68652
 property_hooks/parent_syntax symtable_cache_recursive_dtor type_declarations/typed_properties_023 type_declarations/typed_properties_080
-bug64555 bug26010 bug40757 bug27798 bug71336 gh20177
+bug64555 bug26010 bug26077 bug40757 bug27798 bug71336 gh20177
 variable_with_integer_name variable_with_boolean_name varvars_by_ref bug38211
 global_with_side_effect_name global_to_string_exception bug35470
 arg_unpack/internal
