@@ -3003,7 +3003,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'streams/stream_context_create_error', 'streams/stream_context_set_options_basic',
                  'streams/stream_context_get_params_001', 'streams/stream_context_set_params_notification_error',
                  'streams/stream_context_set_params_notification_valid_then_invalid', 'streams/stream_filter_register',
-                 'streams/bug46147', 'streams/bug76859', 'filters/chunked_001',
+                 'streams/bug46147', 'streams/bug76859', 'filters/chunked_001', 'filters/bug73586',
                  'strings/show_source_basic', 'strings/show_source_variation1', 'strings/show_source_variation2', 'strings/bug71806',
                  'strings/chunk_split', 'strings/chunk_split_basic',
                  *(f'strings/chunk_split_variation{i}' for i in (4,6,8,11,12,13)),
@@ -3027,6 +3027,7 @@ for ($i = 0; $i < 2; ++$i) {
         url/bug47174 url/bug52327 url/bug53248 url/bug54180 url/bug55399
         url/bug63162 url/bug68917 url/bug69976 url/bug73192 url/bug74780
         filters/001 filters/gh20370_no_stream_property filters/gh20370_private_stream_property
+        filters/bug46164-1 filters/bug46164-2 filters/bug72941 filters/gh17037
         strings/parse_str_basic1
         file/basename_basic file/basename_variation1 file/basename_variation2
         file/dirname_basic file/pathinfo_basic1 file/pathinfo_basic2

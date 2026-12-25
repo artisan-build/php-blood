@@ -1455,7 +1455,10 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     if inherited && limit != 0 {
         if custom {
             if !callback_read(op) || h.brigades.input != 0 || h.brigades.pending is .Some(_) { out.unsupported = true; return .Null }
-            if copy && !callback_writer && (!(h.streams[destination].sink is .Memory) || !h.streams[destination].chain.is_empty()) { out.unsupported = true; return .Null }
+            if copy && !callback_writer {
+                let sink = h.streams[destination].sink
+                if !(sink is .Memory || sink is .Stdout || sink is .Stderr) || !h.streams[destination].chain.is_empty() { out.unsupported = true; return .Null }
+            }
             h.brigades.stream = index
             h.brigades.limit = if limit < 0 { std.u64.MAX } else { limit.to_u64() }
             return .Undefined
