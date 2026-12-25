@@ -668,13 +668,15 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut ou
                 release(mut h, root)
             }
         }
-        if frame.resume is .BuiltinArgument(call) && (callback_read(call.op) || (call.op == "stream_filter_remove" && h.brigades.input != 0)) {
+        let filtering = h.brigades.depth == h.frames.len()+1 && h.brigades.input != 0
+        if filtering {
             let .Object(obj) = h.cells[h.vars[receiver_slot()]].value else { assert false; return 0 }
             set_detail(mut h, obj, 2, .Null)
-            if call.op == "stream_filter_remove" {
+            if closing_stream < h.streams.len() { h.streams[closing_stream].closed = true }
+            if frame.resume is .BuiltinArgument(call) && call.op == "stream_filter_remove" {
                 out.line = frame.line
                 if !handles_notice(out, 2) { diagnose(mut out, "Warning: stream_filter_remove(): Unable to flush filter, not removing") }
-            } else { h.streams[h.brigades.stream].eof = true }
+            } else if !h.brigades.writing { h.streams[h.brigades.stream].eof = true }
             if !h.brigades.incoming.is_empty() { out.unsupported = true }
             h.brigades = empty_brigades()
         }
@@ -782,11 +784,11 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut ou
             call.filter_attempt = 0
             let _ = create_user_filter(mut h, code, frame.caller, move call, mut out)
             return frame.caller
-        } else if frame.resume is .BuiltinArgument(call) && call.join.csv is .Some(_) {
+        } else if !filtering && frame.resume is .BuiltinArgument(call) && call.join.csv is .Some(_) {
             // fputcsv writes the row before propagating the failed conversion.
             let .BuiltinArgument(saved) = move frame.resume else { assert false; return 0 }
             saved.join.item = .Binary([])
-            let _ = csv_write(mut h, saved.inputs, mut saved.join, mut out)
+            if csv_write(mut h, saved.inputs, mut saved.join, mut out) == Value.Undefined { out.unsupported = true }
         } else if frame.resume is .BuiltinArgument(call) && call.join.field is .Some(_) {
             // PHP finishes the format with empty conversions while the exception
             // is pending. A later invalid field can replace it with a ValueError.
