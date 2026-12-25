@@ -1,18 +1,19 @@
 namespace php_blood
 
 priv fn walking(op: str) -> bool { op == "array_walk" || op == "array_walk_recursive" }
-priv fn assoc_callback(op: str) -> bool { op == "array_udiff_assoc" || op == "array_uintersect_assoc" }
+priv fn value_set(op: str) -> bool { op == "array_udiff" || op == "array_uintersect" }
+priv fn set_callback(op: str) -> bool { value_set(op) || op == "array_udiff_assoc" || op == "array_uintersect_assoc" }
 priv fn user_sort(op: str) -> bool { op == "usort" || op == "uasort" || op == "uksort" }
 priv fn preg_callback_op(op: str) -> bool { op == "preg_replace_callback" || op == "preg_replace_callback_array" }
 
 priv fn array_callback(op: str) -> bool {
-    walking(op) || user_sort(op) || assoc_callback(op) || preg_callback_op(op) || op == "array_map" || op == "array_filter" || op == "array_reduce" || op == "array_find" ||
+    walking(op) || user_sort(op) || set_callback(op) || preg_callback_op(op) || op == "array_map" || op == "array_filter" || op == "array_reduce" || op == "array_find" ||
         op == "array_find_key" || op == "array_any" || op == "array_all" || op == "iterator_apply"
 }
 
 priv fn map_header(op: str) -> Vec<str> {
     if op == "iterator_apply" { return native_signature(op) }
-    if assoc_callback(op) { return ["function", op.clone(), "copy", "array", "$$array", "", "array", "$$rest", "...", ""] }
+    if set_callback(op) { return ["function", op.clone(), "copy", "array", "$$array", "", "array", "$$rest", "...", ""] }
     if op == "preg_replace_callback_array" { return ["function", op.clone(), "copy", "", "$$pattern", "", "array", "$$subject", "", "", "$$limit", "i-1", "int", "&$$count", "n", "", "$$flags", "i0", "int"] }
     if op == "preg_replace_callback" { return ["function", op.clone(), "copy", "", "$$pattern", "", "", "$$callback", "", "callable", "$$subject", "", "", "$$limit", "i-1", "int", "&$$count", "n", "", "$$flags", "i0", "int"] }
     if user_sort(op) { return ["function", op.clone(), "copy", "true", "&$$array", "", "array", "$$callback", "", "callable"] }
@@ -135,7 +136,7 @@ priv fn start_map(mut h: Heap, code: Vec<Instruction>, pc: u64, autoload: bool, 
     let w = code[pc].words
     let .Array(id) = h.cells[h.vars[variable(w[1])]].value else { assert false; return pc }
     let count = order_arguments(mut h.tables[id], map_header(w[5]), 0)
-    if assoc_callback(w[5]) {
+    if set_callback(w[5]) {
         let op = w[5]
         if count != h.tables[id].entries.len() {
             out.fatal = "ArgumentCountError: $op() does not accept unknown named parameters"
@@ -152,7 +153,9 @@ priv fn start_map(mut h: Heap, code: Vec<Instruction>, pc: u64, autoload: bool, 
             out.fatal = "TypeError: $op(): Argument #$count must be a valid callback, ${loader_reason(h, code, callback)}"
             return pc
         }
-        for i in 0..count-1 {
+        // The non-associative variants sort each array before checking the next.
+        let check = if value_set(op) { 1 } else { count-1 }
+        for i in 0..check {
             let value = detail(h, id, i)
             if value is .Array(_) { continue }
             let label = if i == 0 { " ($$array)" } else { "" }
@@ -162,7 +165,12 @@ priv fn start_map(mut h: Heap, code: Vec<Instruction>, pc: u64, autoload: bool, 
         let dst = allocate(mut h)
         write_slot(mut h, w[2], .Array(dst), mut out)
         write_slot(mut h, w[3], move callback, mut out)
-        write_slot(mut h, w[4], .Int(1), mut out)
+        let cursor = if value_set(op) {
+            let state = start_value_set(h, id, count-1, op == "array_uintersect")
+            h.comparisons.push(move state)
+            (h.comparisons.len()-1).to_i64()
+        } else { 1 }
+        write_slot(mut h, w[4], .Int(cursor), mut out)
         return pc+1
     }
     if preg_callback_op(w[5]) { return start_preg_callback(mut h, code, pc, id, count, autoload, mut out) }

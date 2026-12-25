@@ -1,0 +1,155 @@
+namespace php_blood
+
+// Only positions live here. The scan frame keeps all input arrays rooted.
+@derive(Copy)
+priv enum SetPhase { Sort, Search, SkipSmaller, EqualRun }
+priv struct ValueSet {
+    lists: Vec<Vec<u64>>, at: Vec<u64>, keep: Vec<bool>, sort: UserSort,
+    phase: SetPhase, col: u64, intersect: bool, retry: bool, warned: bool
+}
+
+priv fn start_value_set(h: Heap, id: u64, count: u64, intersect: bool) -> ValueSet {
+    let lists: Vec<Vec<u64>> = []
+    let at: Vec<u64> = []
+    let keep: Vec<bool> = []
+    for i in 0..count {
+        let .Array(src) = detail(h, id, i) else { break }
+        let positions: Vec<u64> = []
+        for j in 0..h.tables[src].entries.len() {
+            if h.tables[src].entries[j].cell != 0 { positions.push(j) }
+            if i == 0 { keep.push(false) }
+        }
+        lists.push(move positions)
+        at.push(0)
+    }
+    let sort = start_user_sort(lists[0].len())
+    ValueSet { lists: move lists, at: move at, keep: move keep, sort: move sort,
+        phase: .Sort, col: 0, intersect, retry: false, warned: false }
+}
+
+priv fn release_value_set(mut h: Heap, i: u64) {
+    // Fibers can finish out of order. Do not move another frame's index.
+    h.comparisons[i].lists = []
+    h.comparisons[i].at = []
+    h.comparisons[i].keep = []
+    h.comparisons[i].sort = start_user_sort(0)
+    while !h.comparisons.is_empty() && h.comparisons[h.comparisons.len()-1].lists.is_empty() {
+        let _ = h.comparisons.pop() catch { std.NotFound => { assert false; return } }
+    }
+}
+
+priv fn set_pair(mut s: ValueSet, count: u64) -> Vec<u64> {
+    while s.phase is .Sort {
+        let col = s.col
+        if !(s.sort.step is .Done) {
+            return [col, s.lists[col][s.sort.order[s.sort.left]], col, s.lists[col][s.sort.order[s.sort.right]]]
+        }
+        let ordered: Vec<u64> = []
+        for pos in s.sort.order { ordered.push(s.lists[col][pos]) }
+        s.lists[col] = move ordered
+        s.col += 1
+        if s.col == s.lists.len() && s.col < count { return [] }
+        if s.col == s.lists.len() { s.col = 1; s.phase = .Search }
+        else { s.sort = start_user_sort(s.lists[s.col].len()) }
+    }
+    if s.at[0] == s.lists[0].len() { return [] }
+    if s.phase is .Search {
+        while s.col < s.lists.len() && s.at[s.col] == s.lists[s.col].len() {
+            if s.intersect { return [] }
+            s.col += 1
+        }
+        if s.col == s.lists.len() {
+            s.keep[s.lists[0][s.at[0]]] = true
+            s.at[0] += 1
+            s.phase = .EqualRun
+        }
+    }
+    let pos = s.at[0]
+    if pos == s.lists[0].len() { return [] }
+    if s.phase is .EqualRun { return [0, s.lists[0][pos-1], 0, s.lists[0][pos]] }
+    [0, s.lists[0][pos], s.col, s.lists[s.col][s.at[s.col]]]
+}
+
+priv fn value_set_row(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) -> u64 {
+    let w = code[pc].words
+    let .Int(index) = h.cells[h.vars[variable(w[2])]].value else { assert false; return pc }
+    let i = index.to_u64()
+    let count = h.tables[id].entries.len()-1
+    let pair = set_pair(mut h.comparisons[i], count)
+    if pair.is_empty() {
+        let checked = h.comparisons[i].lists.len()
+        if checked < count {
+            let value = detail(h, id, checked)
+            out.fatal = "TypeError: ${w[7]}(): Argument #${checked+1} must be of type array, ${given_type(h, value)} given"
+            release_value_set(mut h, i)
+            builtin_error(mut h, code, pc-1, w[7], code[pc-1].words.len(), mut out)
+            return pc
+        }
+        let .Array(src) = detail(h, id, 0) else { assert false; return pc }
+        let .Array(dst) = h.cells[h.vars[variable(w[6])]].value else { assert false; return pc }
+        let cursor = h.tables[src].cursor
+        for j in 0..h.comparisons[i].keep.len() {
+            if !h.comparisons[i].keep[j] { continue }
+            if j < cursor && cursor < h.tables[src].entries.len() { h.tables[dst].cursor += 1 }
+            let key = h.tables[src].entries[j].key.clone()
+            let c = h.tables[src].entries[j].cell
+            let item = copy_element(mut h, c)
+            h.tables[dst].entries.push(Entry { key: move key, cell: item })
+        }
+        h.tables[dst].next = h.tables[src].next
+        release_value_set(mut h, i)
+        return code[pc].target
+    }
+    let row = allocate(mut h)
+    for j in 0..2 {
+        let k = if h.comparisons[i].retry { 2-2*j } else { 2*j }
+        let .Array(src) = detail(h, id, pair[k]) else { assert false; return pc }
+        let value = detail(h, src, pair[k+1])
+        let c = create(mut h, move value)
+        append_dense(mut h, row, c)
+    }
+    write_slot(mut h, w[4], .Array(row), mut out)
+    let binding = resolve_callable(h, code, h.cells[h.vars[variable(code[pc+1].words[3])]].value, mut out)
+    callback_warnings(h, code, binding, row, mut out)
+    pc+1
+}
+
+priv fn value_set_result(mut h: Heap, i: u64, op: str, result: Value, mut out: Output) {
+    let retry = h.comparisons[i].retry
+    if !retry && result is .Bool(value) {
+        if !h.comparisons[i].warned {
+            diagnose(mut out, "Deprecated: $op(): Returning bool from comparison function is deprecated, return an integer less than, equal to, or greater than zero")
+            h.comparisons[i].warned = true
+        }
+        if !value { h.comparisons[i].retry = true; return }
+    }
+    let .Int(n) = convert(mut h, result, "int", mut out) else { out.unsupported = true; return }
+    h.comparisons[i].retry = false
+    let after = if retry { n < 0 } else { n > 0 }
+    let pos = h.comparisons[i].at[0]
+    let col = h.comparisons[i].col
+    match h.comparisons[i].phase {
+        .Sort => { advance_sort(mut h.comparisons[i].sort, after) },
+        .EqualRun => {
+            if n == 0 {
+                let previous = h.comparisons[i].lists[0][pos-1]
+                let current = h.comparisons[i].lists[0][pos]
+                h.comparisons[i].keep[current] = h.comparisons[i].keep[previous]
+                h.comparisons[i].at[0] += 1
+            } else { h.comparisons[i].col = 1; h.comparisons[i].phase = .Search }
+        },
+        .SkipSmaller => {
+            if after || n == 0 { h.comparisons[i].col = 1; h.comparisons[i].phase = .Search }
+            else { h.comparisons[i].at[0] += 1 }
+        },
+        .Search => {
+            if after || n == 0 { h.comparisons[i].at[col] += 1 }
+            if after { return }
+            if (n == 0) == h.comparisons[i].intersect { h.comparisons[i].col += 1 }
+            else {
+                h.comparisons[i].at[0] += 1
+                h.comparisons[i].phase = if h.comparisons[i].intersect { SetPhase.SkipSmaller } else { SetPhase.EqualRun }
+            }
+        },
+    }
+}
