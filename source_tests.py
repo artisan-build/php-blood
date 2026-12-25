@@ -2385,6 +2385,7 @@ for ($i = 0; $i < 2; ++$i) {
                  *(f'array/array_{op}_{mode}_variation{i}' for op in ('diff','intersect')
                    for mode in ('ukey','uassoc') for i in (1,2)),
                  query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
+                 'streams/bug46426',
                  'strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',
                  'array/sort/uasort_variation8', 'array/sort/uasort_variation10', 'array/sort/uasort_variation11']:
@@ -2472,6 +2473,7 @@ for ($i = 0; $i < 2; ++$i) {
         strings/str_getcsv_002 strings/str_getcsv_errors strings/bug55674
         file/fputcsv_variation16 file/fgetcsv_variation32 file/fgetcsv_variation33
         file/bug52335 streams/bug47997 streams/bug63240 streams/bug68948 streams/bug75031 streams/bug78326_1
+        streams/bug48309 streams/stream_get_contents_001 streams/stream_get_contents_negative_length
         strings/quoted_printable_decode_basic strings/quoted_printable_encode_001 strings/convert_uudecode_basic
         strings/substr_int_min
         strings/explode_variation4 strings/explode_variation5 strings/explode_variation6
@@ -2807,6 +2809,10 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump($snapshot,get_resources('Unknown'),get_debug_type($snapshot[4]));
         unset($snapshot,$f);var_dump(get_resources());
         try{get_resources('Stream');}catch(ValueError $e){echo $e;}''')
+    compare_source('temporary files preserve the cursor and need no default context', br'''<?php
+        $f=tmpfile();fwrite($f,'abc');ftruncate($f,1);fwrite($f,'z');
+        var_dump($f,get_resources('stream-context'),bin2hex(stream_get_contents($f,-1,0)));
+        $c=stream_context_get_default();var_dump($c,fopen('php://memory','r',context:$c),tmpfile());''')
     compare_source('memory stream truncation moves the buffer cursor but not ftell', br'''<?php
         $f=fopen('php://memory','w+');$alias=$f;fwrite($f,'Hello');ftruncate($alias,2);
         var_dump(ftell($f),fputs($alias,"World\n!",6),ftell($alias));rewind($f);
