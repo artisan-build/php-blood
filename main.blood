@@ -794,7 +794,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             offset += 2
         }
         let result = output(inline_errors)
-        let switches: Vec<str> = ["--fatal-backtraces", "--ignore-repeated-errors", "--ignore-repeated-source", "--short-open-tag"]
+        let switches: Vec<str> = ["--fatal-backtraces", "--ignore-repeated-errors", "--ignore-repeated-source", "--short-open-tag", "--enable-gc"]
         for flag in switches {
             if args.len() <= offset || args[offset] != flag { continue }
             if args.len() <= offset+1 { return 2 }
@@ -802,11 +802,18 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 "1" => ini_setting("1"), "0" => ini_setting("0"), "off" => ini_setting(""),
                 _ => return 2,
             }
-            let name = if flag == "--fatal-backtraces" { "fatal_error_backtraces" } else { flag[2..].clone().replace("-", "_") }
+            let name = match flag {
+                "--fatal-backtraces" => "fatal_error_backtraces", "--enable-gc" => "zend.enable_gc",
+                _ => flag[2..].clone().replace("-", "_"),
+            }
             h.startup.push(StartupSetting { name: move name, value: std.text.from_utf8_slice(setting.initial) ?? "" })
             if flag == "--fatal-backtraces" { h.fatal_setting = move setting }
             else if flag == "--ignore-repeated-errors" { result.ignore_repeated_errors = move setting }
             else if flag == "--ignore-repeated-source" { result.ignore_repeated_source = move setting }
+            else if flag == "--enable-gc" {
+                if !ini_enabled(setting.current) { h.gc_tracked = .None }
+                h.gc_setting = move setting
+            }
             else { h.short_tag_setting = move setting }
             offset += 2
         }
