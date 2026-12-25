@@ -287,6 +287,9 @@ def parse_fixture(data, path=None):
                     if helper is None:
                         return None
                     options[name] = (EXTERNAL_SECTIONS[path, name][0], helper)
+                elif name == b'opcache.enable_cli' and value == b'1':
+                    # PHP runs with the requested setting. Kin exposes it as startup data only.
+                    options[name] = 1
                 elif name == b'opcache.optimization_level' and value == b'0':
                     # Pass the explicit disable to PHP. Kin has no OPcache.
                     options[name] = 0

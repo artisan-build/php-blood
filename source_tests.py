@@ -140,6 +140,7 @@ first_class_callable/first_class_callable_003 first_class_callable/first_class_c
 first_class_callable/first_class_callable_009 first_class_callable/first_class_callable_010 heredoc_nowdoc/heredoc_012
 magic_methods/bug61970 match/047 return_types/008 return_types/generators004 traits/bug74607 traits/bug74607a
 return_types/042 return_types/043 return_types/generators003 return_types/inheritance005 return_types/never_tostring
+return_types/inheritance006 return_types/inheritance007
 traits/bug74922 traits/bug75607 traits/bug76700 traits/bugs/alias-semantics traits/bugs/alias-semantics02
 traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/string_cast_reference_tostring
 '''.split()
