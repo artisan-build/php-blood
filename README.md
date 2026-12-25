@@ -863,6 +863,8 @@ The first argument also depends on how the caller produced it. `array_walk([1, 2
 
 [Byte spans](byte_search.blood) use literal sets of bytes. `strspn('abc', 'a..z')` returns 1 because the mask contains only `a`, `.` and `z`. `strcspn` counts bytes before the first match and `strpbrk` returns the matching suffix, including a leading NUL if that was the first match.
 
+Unpacking can change an exception trace. `strpos(42, [])` rejects the needle and shows `int(42)` as the first argument. `strpos(...[42, []])` reports the same error but shows `string(2) "42"`. The direct shortcut converts a temporary while the unpacked call converts the argument itself.
+
 [Byte searches](byte_search.blood) cover `strpos`, `stripos`, `strrpos`, `strripos`, `strstr`, `stristr`, `strchr`, `strrchr`, `substr_count` and the three `str_*` containment, prefix and suffix checks. On our x86-64 PHP build, `strripos("\xffA", "\xff")` returns false while `strripos("\xffA", "\xffa")` returns 0. [PHP's one-byte shortcut](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/string.c#L2056-L2083) stores the folded needle in a signed `char`. We check the one- and two-byte paths with all 256 initial bytes.
 
 [`sscanf`](scan_fields.blood) scans bytes into an array or into caller variables. In `sscanf('12 abc', '%*d %s', $word)` the `*` discards `12`, but the return value still counts both matches. A failed conversion leaves its output variable alone. Kin limits positional fields to 4,096 slots.

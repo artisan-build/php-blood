@@ -2536,6 +2536,11 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('checksums take unpacked binary strings', br'''<?php
         foreach (["", "123456789", "a\0\xff"] as $s) var_dump(crc32(...['string'=>$s]));
         var_dump(str_pad(...['length'=>5, 'string'=>'x', 'pad_string'=>'ab']));''')
+    compare_source('unpacking exposes string conversion in a search trace', b'''<?php
+        function searchArgs() { yield 'needle'=>'b'; yield 'haystack'=>'abc'; }
+        var_dump(strpos(...searchArgs()), substr('abc', ...[1]));
+        try { strpos(42, []); } catch (TypeError $e) { var_dump($e->getTrace()[0]['args'][0]); }
+        try { strpos(...[42, []]); } catch (TypeError $e) { var_dump($e->getTrace()[0]['args'][0]); }''')
     compare_source('descending ties keep aliases and historical append keys', b'''<?php
         $x='A2';$a=[10=>'a2',1=>&$x,8=>'a10',90=>4];unset($a[90]);end($a);$copy=$a;
         arsort(flags:SORT_NATURAL|SORT_FLAG_CASE,array:$a);$x='z';$a[]=5;var_dump(key($a),$a,$copy);
