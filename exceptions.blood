@@ -592,6 +592,17 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut ou
         if frame.resume is .CacheCast { method, id: cache } && method != "__toString" {
             finish_cache_cast(mut h, code, cache, .Binary([]), mut out)
         }
+        if frame.resume is .FilterStep { method, level: _, advancing: _ } && code[frame.caller].words[0] == "invoke" {
+            let receiver = frame.vars[variable(code[frame.caller].words[3])]
+            if h.cells[receiver].value is .Object(driver) && recursive_wrapper(h.tables[driver].lineage[0]) && h.cells[h.tables[driver].reflected_object].value is .Array(stack) {
+                // A failed child rewind returns to its parent. A failed next
+                // keeps the candidate, but the next call moves past it.
+                if method == "rewind" && h.tables[stack].entries.len() > 1 {
+                    leave_level(mut h, stack)
+                    h.tables[stack].cursor = if h.tables[stack].spl_flags == 2 { 3 } else { 2 }
+                } else if method == "next" { h.tables[stack].cursor = 2 }
+            }
+        }
         if frame.resume is .Header { finish_headers(mut h, mut out) }
         // These builtins report a failed lookup even as the loader's exception escapes.
         if frame.resume is .Autoload(load) && (load.op == "class_alias" || class_listing(load.op)) {

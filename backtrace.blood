@@ -200,7 +200,12 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
             if h.frames[index].resume is .FilterStep { method, level, advancing } {
                 owner = if method == "accept" { "CallbackFilterIterator" } else { "FilterIterator" }
                 if method != "accept" {
-                    let receivers: Vec<u64> = [wrapper]
+                    let cursor = wrapper
+                    if h.cells[wrapper].value is .Object(driver) && recursive_wrapper(h.tables[driver].lineage[0]) {
+                        let .Array(stack) = h.cells[h.tables[driver].reflected_object].value else { return dst }
+                        cursor = h.tables[stack].entries[h.tables[stack].entries.len()-1].cell
+                    }
+                    let receivers: Vec<u64> = [cursor]
                     for _ in 0..level {
                         let .Object(id) = h.cells[receivers[receivers.len()-1]].value else { return dst }
                         let .Array(state) = h.cells[h.tables[id].reflected_object].value else { return dst }
@@ -208,7 +213,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
                     }
                     for i in 0..receivers.len() {
                         // A PHP override already contributed its own accept frame.
-                        if i == 0 && h.cells[receivers[level]].value is .Object(obj) && h.tables[obj].lineage[0] != "CallbackFilterIterator" { continue }
+                        if i == 0 && h.cells[receivers[level]].value is .Object(obj) && !callback_filter(h.tables[obj].lineage[0]) { continue }
                         let layer = if i == 0 { level } else { level+1-i }
                         let step = if i == 0 { "accept" } else if layer >= advancing || method == "next" { "next" } else { "rewind" }
                         let class = if i == 0 { "CallbackFilterIterator" } else { "FilterIterator" }
@@ -218,6 +223,18 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
                             debug_item(mut h, frame, "args", .Array(args))
                         }
                         if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { return dst }
+                    }
+                    if cursor != wrapper {
+                        if w[0] == "invoke" {
+                            let row = trace_row(mut h, dst, 0, method, owner, cursor, options)
+                            if (options & 2) == 0 {
+                                let args = allocate(mut h)
+                                debug_item(mut h, row, "args", .Array(args))
+                            }
+                            if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { return dst }
+                            owner = "RecursiveIteratorIterator"
+                            wrapper_method = std.text.ascii_lower_str(w[1])
+                        } else { wrapper = cursor }
                     }
                 }
             }
