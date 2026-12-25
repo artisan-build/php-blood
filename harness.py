@@ -218,6 +218,8 @@ def parse_fixture(data, path=None):
                 directives.add(name)
                 if name == b'zend.assertions' and value in (b'0', b'-1'):
                     options[name] = int(value)
+                elif name == b'include_path' and value == b'.':
+                    options[name] = '.'
                 elif name == b'include_path' and value == b'{PWD}' and (path, b'auto_prepend_file') in EXTERNAL_SECTIONS:
                     # The oracle already restricts include_path to the private fixture directory.
                     continue
@@ -308,7 +310,7 @@ def parse_fixture(data, path=None):
                     options[name] = 'off' if value.lower() == b'off' else int(value != b'0')
                 elif fixture_defaults().get(name) != value:
                     return None
-            if b'include_path' in directives and b'auto_prepend_file' not in options:
+            if b'include_path' in directives and b'include_path' not in options and b'auto_prepend_file' not in options:
                 return None
     # A function guard queried the default CLI inventory, before INI overrides.
     if b'disable_functions' in options and b'SKIPIF' in seen:

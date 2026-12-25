@@ -1780,6 +1780,31 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if out.fatal.is_empty() { write_slot(mut h, ins.words[1], move value, mut out) }
         }
         else if op == "include_depth" { out.unsupported = true; break }
+        else if op == "check_include_path" {
+            if h.include_path.current != h.include_path.initial || h.cwd != h.initial_cwd || h.include_path.initial == std.bytes.of_str(".") {
+                // The compiler linked one supplied body. Never run it if a
+                // changed search order now selects a different supplied file.
+                let cwd = std.text.from_utf8_slice(h.cwd) ?? ""
+                let search = std.text.from_utf8_slice(h.include_path.current) ?? ""
+                if cwd.is_empty() || search.is_empty() || search.len() >= 4096 || search.contains("\0") { out.unsupported = true; break }
+                let paths = search.split(":")
+                paths.push(binary_text(literal(ins.words[3])))
+                paths.push(cwd.clone())
+                let selected = ""
+                for dir in paths {
+                    if dir.is_empty() { continue }
+                    if dir.contains("..") || dir.contains("/./") || dir.starts_with("./") || dir.ends_with("/.") || dir.contains("//") { out.unsupported = true; break }
+                    let path = if dir == "." { if cwd == "/" { "/${ins.words[1]}" } else { "$cwd/${ins.words[1]}" } } else {
+                        let prefix = if dir.starts_with("/") { "" } else if cwd == "/" { "/" } else { "$cwd/" }
+                        let slash = if dir.ends_with("/") { "" } else { "/" }
+                        "$prefix$dir$slash${ins.words[1]}"
+                    }
+                    if supplied_index(h, path) < h.source_files.len() { selected = move path; break }
+                }
+                let missing = pc+1 < code.len() && code[pc+1].words[0] == "open_missing"
+                if out.unsupported || (if missing { !selected.is_empty() } else { selected != ins.words[2] }) { out.unsupported = true; break }
+            }
+        }
         else if op == "include_path_value" {
             let path = binary_text(read_value(h, ins.words[1], mut out))
             if !ins.words[2].ends_with("_once") || !path.starts_with("/") || (path != h.filename && !h.included_units.contains(path)) {
@@ -1822,13 +1847,15 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         else if op == "open_missing" || op == "fail_include" {
             let directive = ins.words[1]
             let path = ins.words[2]
+            let search = std.text.from_utf8_slice(h.include_path.current) ?? ""
+            if search.is_empty() || search.contains("\0") { out.unsupported = true; break }
             let first = out.notices.len()
             if op == "open_missing" {
                 diagnose(mut out, "Warning: $directive($path): Failed to open stream: No such file or directory")
             } else if directive.starts_with("require") {
-                out.fatal = "Error: Failed opening required '$path' (include_path='.:')"
+                out.fatal = "Error: Failed opening required '$path' (include_path='$search')"
             } else {
-                diagnose(mut out, "Warning: $directive(): Failed opening '$path' for inclusion (include_path='.:')")
+                diagnose(mut out, "Warning: $directive(): Failed opening '$path' for inclusion (include_path='$search')")
                 write_slot(mut h, ins.words[3], .Bool(false), mut out)
             }
             notice_origin(mut out, first, directive, [])

@@ -870,6 +870,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             result.direct_prefix = std.mem.take(mut result.data)
             offset += 2
         }
+        let local_search = args.len() > offset && args[offset] == "--include-current"
+        if local_search {
+            h.include_path = ini_setting(".")
+            h.startup.push(StartupSetting { name: "include_path", value: "." })
+            offset += 1
+        }
         while args.len() > offset && args[offset] == "--highlight" {
             if offset+2 >= args.len() || h.startup.len() >= 64 || args[offset+2].len() > 512 { return 2 }
             let index = highlight_index(args[offset+1])
@@ -920,6 +926,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             offset += width
         }
         // Source identity only. Kin never opens the supplied path.
+        let cwd = provide { Directory } { directory_literal() }
+        if !cwd.is_empty() && literal(cwd) is .Binary(bytes) {
+            h.initial_cwd = bytes.clone()
+            h.cwd = bytes.clone()
+        }
         let directory = if args.len() > offset && args[offset] == "--source-name" {
             if args.len() < offset+2 || !args[offset+1].starts_with("/") || args[offset+1].ends_with("/") {
                 std.sys.Stdio.write_err_bytes("Expected an absolute source name\n")?
@@ -939,8 +950,14 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 h.source_files.push(SuppliedFile { path: move file, bytes: std.bytes.of_str(unit.source) })
             }
             if end > 1 { end -= 1 }
+            // The PHPT runner puts the supplied root first for helper scripts.
+            if h.source_files.len() > 1 && !local_search {
+                let root = h.filename[..end].clone()
+                h.include_path = ini_setting(root)
+                h.startup.push(StartupSetting { name: "include_path", value: move root })
+            }
             "s${std.enc.hex_str(path[..end])}"
-        } else if text.contains("__") { provide { Directory } { directory_literal() } } else { "" }
+        } else if text.contains("__") { move cwd } else { "" }
         if offset < args.len() {
             if args[offset] != "--" || args.len()-offset > 1025 { return 2 }
             for i in offset+1..args.len() {

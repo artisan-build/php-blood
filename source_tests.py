@@ -2461,6 +2461,7 @@ for ($i = 0; $i < 2; ++$i) {
                    for mode in ('ukey','uassoc') for i in (1,2)),
                  query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
                  'streams/bug46426', 'file/fnmatch_basic', 'general_functions/parse_ini_booleans', 'general_functions/parse_ini_basic',
+                 'general_functions/include_path', 'general_functions/get_include_path_basic',
                  'streams/stream_get_transports', 'streams/stream_get_wrappers', 'streams/stream_is_local', 'streams/stream_get_meta_data_file_error',
                  'streams/stream_context_create_error', 'streams/stream_context_set_options_basic',
                  'streams/stream_context_get_params_001', 'streams/stream_context_set_params_notification_error',

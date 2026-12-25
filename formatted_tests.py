@@ -80,6 +80,8 @@ COMPANIONS = {
     ROOT / 'heredoc_nowdoc/nowdoc.inc': '6d15494da1a64984349e7b65a05402e9a67c02a7c1fbccf9a21739b658989c55',
     ROOT / 'constexpr/gh7771_1_definition.inc': '9fd7d8cdafdccaaa5ed4ee5d9d122cf0d03020486513b7b08a75f1426a60bb8d',
     ROOT / 'constexpr/gh7771_2_definition.inc': '4f4a0df0b9f8f617e201062a778ed04f7ce2a97b8396211243282bbbef62e983',
+    ROOT / 'gh10232/constant_def.inc': '900611068471651b612d245d5726bd582fc8b819ef1f0e1692bff050c663101d',
+    ROOT / 'gh10232/required.inc': 'b13a07aa74897c89f4fcc6a12104b5da8a784ef82f51d99e7a3d8619426a0fc0',
 }
 
 
@@ -235,6 +237,8 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
             args.extend(['--internal-encoding', options[b'internal_encoding']])
         if b'disable_functions' in options:
             args.extend(['--disable-functions', options[b'disable_functions']])
+        if options.get(b'include_path') == '.':
+            args.append('--include-current')
         for name, value in options.items():
             if name.startswith(b'highlight.'):
                 args.extend(['--highlight', name.decode(), value])
@@ -341,6 +345,12 @@ def controls():
     result = run(args, source)
     if result != (0, b'3/app/lib/start.inc:/app/test.php:8', b''):
         raise SystemExit(f'Incorrect nested include search order, trace or return: {result}')
+    result = run(args, b'<?php chdir(__DIR__."/lib"); echo getcwd(),":",__DIR__,":",get_include_path();')
+    if result != (0, b'/app/lib:/app:/app', b''):
+        raise SystemExit(f'Changing directory changed the script or include root: {result}')
+    result = run(args, b'<?php set_include_path("/app/lib"); echo require "part.inc";')
+    if result[:2] != (2, b''):
+        raise SystemExit('Ran a stale helper after changing the search path')
     cycle = ['./php_blood', '--php', '--source-unit', 'lib/start.inc', '<?php require "start.inc";']
     if run(cycle, source)[:2] != (2, b''):
         raise SystemExit('Accepted recursive source expansion')

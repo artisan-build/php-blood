@@ -37,6 +37,7 @@ priv fn error_builtin(name: str) -> bool {
     match name {
         "ini_get" | "ini_set" | "ini_restore" | "ini_alter" | "get_cfg_var" | "header_register_callback" |
         "gc_enable" | "gc_disable" | "gc_enabled" |
+        "getcwd" | "chdir" | "get_include_path" | "set_include_path" |
         "trigger_error" | "user_error" | "error_reporting" | "error_get_last" | "error_clear_last" | "register_shutdown_function" |
         "register_tick_function" | "unregister_tick_function" | "set_exception_handler" | "restore_exception_handler" | "get_exception_handler" |
         "set_error_handler" | "restore_error_handler" | "get_error_handler" => true,
@@ -239,7 +240,7 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Va
     let shutdown = op == "register_shutdown_function"
     let tick = op == "register_tick_function" || op == "unregister_tick_function"
     let header = op == "header_register_callback"
-    let required: u64 = if trigger || shutdown || tick || header || op.starts_with("set") { 1 } else { 0 }
+    let required: u64 = if trigger || shutdown || tick || header || op == "chdir" || op.starts_with("set") { 1 } else { 0 }
     let maximum: u64 = if shutdown || op == "register_tick_function" { std.u64.MAX } else if trigger || op == "set_error_handler" { 2 }
         else if op == "error_reporting" { 1 } else { required }
     if args.len() < required || args.len() > maximum {
@@ -250,6 +251,35 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Va
     }
     let arg = if args.is_empty() { Value.Null } else { args[0].clone() }
     let strict = h.strict
+    if op == "getcwd" { return if h.cwd.is_empty() { .Bool(false) } else { .Binary(h.cwd.clone()) } }
+    if op == "get_include_path" { return .Binary(h.include_path.current.clone()) }
+    if op == "chdir" || op == "set_include_path" {
+        let label = if op == "chdir" { "directory" } else { "include_path" }
+        let value = if arg == Value.Null && !strict {
+            diagnose(mut out, "Deprecated: $op(): Passing null to parameter #1 ($$$label) of type string is deprecated")
+            Value.Binary([])
+        } else { declared_value(mut h, arg, "string", strict, mut out) }
+        let .Binary(path) = value else {
+            out.fatal = "TypeError: $op(): Argument #1 ($$$label) must be of type string, ${given_type(h, arg)} given"
+            return .Null
+        }
+        if path.contains(0) { out.fatal = "ValueError: $op(): Argument #1 ($$$label) must not contain any null bytes"; return .Null }
+        if op == "set_include_path" {
+            if path.is_empty() { return .Bool(false) }
+            let old = h.include_path.current.clone()
+            h.include_path.current = path.clone()
+            let end = for i in 0..old.len() { if old[i] == 0 { break i } } else { old.len() }
+            return byte_window(old, 0, end)
+        }
+        // Only directories established by the request exist in Kin's file view.
+        if path == std.bytes.of_str(".") || path == h.cwd { return .Bool(true) }
+        if path == h.initial_cwd || path == std.bytes.of_str("/") { h.cwd = path.clone(); return .Bool(true) }
+        for file in h.source_files {
+            if parent_path(std.bytes.of_str(file.path), 1) == value { h.cwd = path.clone(); return .Bool(true) }
+        }
+        out.unsupported = true
+        return .Null
+    }
     if op == "error_reporting" {
         let old = out.reporting
         if arg != Value.Null {
