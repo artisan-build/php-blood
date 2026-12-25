@@ -585,7 +585,9 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
     let target = if op == "copy" && path.contains("/") {
         let parts = path.split("/")
         let last = parts.len()-1
-        let root = write_root(mut h, parts[0], .Assign)
+        // A missing object cannot grow a property. Only an offset write
+        // materializes an undefined root before walking the destination.
+        let root = if parts[1].starts_with(".") { Place.Var(variable(parts[0])) } else { write_root(mut h, parts[0], .Assign) }
         let .Some(parent) = walk_destination(mut h, root, parts, 1, last, .Assign, mut out) else { drop_value(mut h, v); return }
         let cell = lookup(h, parent)
         if words.len() == 5 && h.cells[cell].value is .Object(id) && fixed_backed(h.tables[id]) {

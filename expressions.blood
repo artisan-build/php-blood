@@ -169,16 +169,19 @@ priv fn stringify(mut p: Parser, line: u64, move path: str) -> str {
 // A chained property assignment evaluates the RHS expression before calling
 // getters, but reads a bare RHS variable only after resolving the receiver.
 priv fn assignment_receiver(mut p: Parser, line: u64, move path: str) -> str {
-    if !path.contains("/.") || path.contains("/+") { return path }
+    if !path.contains("/.") { return path }
     let parts = path.split("/")
     let field = parts[parts.len()-1]
     if parts.len() < 3 || !parts[1].starts_with(".") || !field.starts_with(".") { return path }
-    let begin = p.code.len()
-    let receiver = fetch_fields(mut p, line, path[..path.len()-field.len()-1].clone(), false)
-    for i in begin..p.code.len() {
-        if p.code[i].words[0] == "fetch" && (i+1 == p.code.len() || p.code[i+1].words[0] == "fetch") {
-            p.code[i].words.push("receiver")
+    let receiver = parts[0].clone()
+    for i in 1..parts.len()-1 {
+        let dst = temporary(mut p)
+        if parts[i].starts_with(".") {
+            emit(mut p, line, ["fetch", move receiver, dst.clone(), parts[i][1..].clone(), "receiver"])
+        } else {
+            emit(mut p, line, ["dimension", "$receiver/${parts[i]}", dst.clone(), "nested"])
         }
+        receiver = move dst
     }
     "$receiver/$field"
 }
