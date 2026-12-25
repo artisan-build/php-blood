@@ -173,32 +173,88 @@ priv fn resource_list(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
     .Array(result)
 }
 
-priv fn stream_wrappers() -> Vec<str> { ["php", "file", "glob", "data", "http", "ftp"] }
+priv struct StreamWrapper { name: str, native: bool, local: bool }
+
+priv fn default_wrappers() -> Vec<StreamWrapper> {
+    let result: Vec<StreamWrapper> = []
+    for name in ["php", "file", "glob", "data", "http", "ftp"] {
+        result.push(StreamWrapper { name: name.clone(), native: true, local: name == "php" || name == "file" || name == "glob" })
+    }
+    move result
+}
+
+priv fn wrapper_builtin(op: str) -> bool {
+    op == "stream_wrapper_register" || op == "stream_register_wrapper" || op == "stream_wrapper_unregister" || op == "stream_wrapper_restore"
+}
+
+priv fn wrapper_index(h: Heap, name: str) -> u64 {
+    for i in 0..h.wrappers.len() { if h.wrappers[i].name == name { return i } }
+    h.wrappers.len()
+}
+
+priv fn scheme_byte(b: u8) -> bool {
+    std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) || b == '+' || b == '-' || b == '.'
+}
+
+priv fn wrapper_call(mut h: Heap, op: str, args: Vec<Value>, owner: str, mut out: Output) -> Value {
+    let name = binary_text(args[0])
+    let index = wrapper_index(h, name)
+    let present = index < h.wrappers.len()
+    if args.len() >= 2 {
+        for b in std.bytes.of_str(name) {
+            if !scheme_byte(b) {
+                diagnose(mut out, "Warning: $op(): Invalid protocol scheme specified. Unable to register wrapper class $owner to $name://")
+                return .Bool(false)
+            }
+        }
+        if present { diagnose(mut out, "Warning: $op(): Protocol $name:// is already defined."); return .Bool(false) }
+        let url = args.len() == 3 && args[2] is .Int(flags) && (flags & 1) != 0
+        h.wrappers.push(StreamWrapper { name: move name, native: false, local: !url })
+        return .Bool(true)
+    }
+    let restore = op == "stream_wrapper_restore"
+    let defaults = default_wrappers()
+    let original = for i in 0..defaults.len() { if defaults[i].name == name { break i } } else { defaults.len() }
+    if restore && original == defaults.len() {
+        diagnose(mut out, "Warning: $op(): $name:// never existed, nothing to restore")
+        return .Bool(false)
+    }
+    if restore && present && h.wrappers[index].native {
+        diagnose(mut out, "Notice: $op(): $name:// was never changed, nothing to restore")
+        return .Bool(true)
+    }
+    if !restore && !present { diagnose(mut out, "Warning: $op(): Unable to unregister protocol $name://"); return .Bool(false) }
+    // Restoration reinserts the original at the end of the inventory.
+    if present {
+        for i in index+1..h.wrappers.len() { h.wrappers[i-1] = h.wrappers[i].clone() }
+        let _ = h.wrappers.pop() catch { std.NotFound => { assert false; return .Null } }
+    }
+    if restore { h.wrappers.push(defaults[original].clone()) }
+    .Bool(true)
+}
 
 // Classify the wrapper without opening the path. An unknown scheme warns
 // and then falls back to PHP's plain file wrapper.
 priv fn local_path(mut h: Heap, input: Value, mut out: Output) -> Value {
     let .Binary(path) = convert(mut h, input, "string", mut out) else { return .Null }
     let n: u64 = 0
-    while n < path.len() {
-        let b = path[n]
-        if !std.text.is_ascii_alpha(b) && !std.text.is_ascii_digit(b) && b != '+' && b != '-' && b != '.' { break }
-        n += 1
-    }
-    if n < 2 || n == path.len() || path[n] != ':' { return .Bool(true) }
+    while n < path.len() && scheme_byte(path[n]) { n += 1 }
+    let file = wrapper_index(h, "file")
+    let fallback = file < h.wrappers.len() && h.wrappers[file].local
+    if n < 2 || n == path.len() || path[n] != ':' { return .Bool(fallback) }
     let name = std.text.from_utf8_slice(path[..n]) ?? ""
-    if name == "data" { return .Bool(false) }
-    if n+3 > path.len() || path[n+1] != '/' || path[n+2] != '/' { return .Bool(true) }
-    let key = std.text.ascii_lower_str(name)
-    if !stream_wrappers().contains(key) {
+    if name != "data" && (n+3 > path.len() || path[n+1] != '/' || path[n+2] != '/') { return .Bool(fallback) }
+    let index = wrapper_index(h, name)
+    if index == h.wrappers.len() { index = wrapper_index(h, std.text.ascii_lower_str(name)) }
+    if index == h.wrappers.len() {
         let label = if n > 31 { name[..31].clone() } else { name.clone() }
         diagnose(mut out, "Warning: stream_is_local(): Unable to find the wrapper \"$label\" - did you forget to enable it when you configured PHP?")
-        return .Bool(true)
+        return .Bool(fallback)
     }
-    if key == "file" && n+3 < path.len() && path[n+3] != 0 && path[n+3] != '/' {
-        return .Bool(path.len() >= 17 && std.text.eq_ignore_ascii_case(std.text.from_utf8_slice(path[7..17]) ?? "", "localhost/"))
+    if index == file && n+3 < path.len() && path[n+3] != 0 && path[n+3] != '/' {
+        return .Bool(fallback && path.len() >= 17 && std.text.eq_ignore_ascii_case(std.text.from_utf8_slice(path[7..17]) ?? "", "localhost/"))
     }
-    .Bool(key != "http" && key != "ftp" && key != "data")
+    .Bool(h.wrappers[index].local)
 }
 
 priv fn stream_setting(op: str) -> bool {
@@ -575,6 +631,8 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     let memory = !source && comma == input.len() && (prefix == "php://memory" || prefix == "php://temp")
     let sink = op == "fopen" && comma == input.len() && (prefix == "php://output" || prefix == "php://stdout" || prefix == "php://stderr")
     if !source && !memory && !sink && !prefix.starts_with("data:") { out.unsupported = true; return .Null }
+    let wrapper = wrapper_index(h, if source { "file" } else if memory || sink { "php" } else { "data" })
+    if wrapper == h.wrappers.len() || !h.wrappers[wrapper].native { out.unsupported = true; return .Null }
     let context: u64 = if op == "fopen" { 3 } else { 2 }
     if args.len() > context && args[context] is .Stream(handle) {
         if !context_resource(h, handle) {

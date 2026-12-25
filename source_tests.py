@@ -2427,7 +2427,7 @@ for ($i = 0; $i < 2; ++$i) {
                    for mode in ('ukey','uassoc') for i in (1,2)),
                  query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
                  'streams/bug46426', 'file/fnmatch_basic', 'general_functions/parse_ini_booleans', 'general_functions/parse_ini_basic',
-                 'streams/stream_get_transports', 'streams/stream_is_local', 'streams/stream_get_meta_data_file_error',
+                 'streams/stream_get_transports', 'streams/stream_get_wrappers', 'streams/stream_is_local', 'streams/stream_get_meta_data_file_error',
                  'streams/stream_context_create_error', 'streams/stream_context_set_options_basic',
                  'streams/stream_context_get_params_001', 'streams/stream_context_set_params_notification_error',
                  'streams/stream_context_set_params_notification_valid_then_invalid',
@@ -2854,6 +2854,15 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump($snapshot,get_resources('Unknown'),get_debug_type($snapshot[4]));
         unset($snapshot,$f);var_dump(get_resources());
         try{get_resources('Stream');}catch(ValueError $e){echo $e;}''')
+    compare_source('stream wrapper registry restores native entries at the end', br'''<?php
+        declare(strict_types=1);
+        class W {function __toString(){return 'W';}}
+        $before=stream_get_wrappers();
+        var_dump(stream_wrapper_unregister('http'),stream_register_wrapper('http',new W),stream_is_local('http://a'));
+        var_dump(stream_wrapper_register('Demo','W',STREAM_IS_URL),stream_is_local('Demo://a'));
+        var_dump(stream_wrapper_restore('Demo'),stream_wrapper_restore('http'),stream_is_local('http://a'));
+        var_dump($before,stream_get_wrappers());
+        try {stream_wrapper_register('other',1,[]);} catch(TypeError $e){echo $e;}''')
     compare_source('stream inventories describe the pinned CLI, including missing wrappers', br'''<?php
         var_dump(stream_get_filters(),stream_get_transports(),stream_get_wrappers());
         foreach (['data:,a','DATA:,a','file://localhost/x','file://other/x','https://example.invalid'] as $s)
