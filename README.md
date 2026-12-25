@@ -24,7 +24,7 @@ The hardest control is `L01`, inspired by [PHP bug #69376](https://github.com/ph
 
 Use x86-64 Linux with glibc, a Haswell or Zen CPU or newer, Python 3.13, GNU Make, a C build toolchain, OpenSSL 3 development headers and libcrypto, PCRE2 development headers and the 8-bit library (10.43 or newer), pkg-config, curl, tar, xz, clang-19 and lld-19. The [Makefile](Makefile) downloads the pinned Linux Blood 0.0.19 release and PHP 8.5.7 source, verifies both archive hashes and builds a minimal PHP CLI locally under `.tools/`. It does not change your system PHP. Allow several minutes for the C build.
 
-Kin uses [OpenSSL](digest.c) for `md5()` and `sha1()` compatibility. Blood binds PHP arguments and returns raw bytes or lowercase hex. A host provider that disables either algorithm leaves that operation unsupported. Neither algorithm is suitable for new security designs.
+Kin uses [OpenSSL](digest.c) for `md5()`, `sha1()`, `md5_file()` and `sha1_file()` compatibility. Blood binds PHP arguments and returns raw bytes or lowercase hex. The file variants accept supplied files, inline `data:` URLs and empty `php://memory` or `php://temp` streams. They never open host paths. A host provider that disables either algorithm leaves that operation unsupported. Neither algorithm is suitable for new security designs.
 
 ```sh
 make setup

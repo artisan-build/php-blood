@@ -3385,7 +3385,12 @@ for ($i = 0; $i < 2; ++$i) {
             var_dump(file($path, $flags));
         }
         try { file($path, FILE_APPEND); } catch (ValueError $e) { echo $e->getMessage(); }''')
-    for call, path in product(['file_get_contents', 'file'], ['README.md', 'file:///example', 'https://example.invalid', 'php://stdin']):
+    compare_source('file digests open streams without allocating the default context', br'''<?php
+        var_dump(md5_file('data:,A%00%FF'),sha1_file(binary:true,filename:'data:;base64,QQD/'));
+        var_dump(stream_context_create(),stream_context_get_default());
+        try { md5_file('',0); } catch (ValueError $e) { echo $e; }
+        try { sha1_file("bad\0path",[]); } catch (ValueError $e) { echo $e; }''')
+    for call, path in product(['file_get_contents', 'file', 'md5_file', 'sha1_file'], ['README.md', 'file:///example', 'https://example.invalid', 'php://stdin']):
         source = f'<?php var_dump({call}("{path}"));'.encode()
         if run(['./php_blood', '--php'], source) != (2, b'', b'Unsupported PHP operands on line 1\n'):
             raise SystemExit(f'Expected {call} to reject external stream: {path}')
