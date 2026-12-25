@@ -169,6 +169,7 @@ priv fn construct_parameter(mut h: Heap, code: Vec<Instruction>, id: u64, mut ar
 // Reflection reports the lexical name before namespace fallback or lookup.
 // An undefined constant can still have a perfectly valid name here.
 priv fn parameter_constant(text: str, mut out: Output) -> str {
+    if text.starts_with("#branch:") { return "" }
     if text.starts_with("[") || text.contains(" ") || text.starts_with("#;") || text.starts_with("#dim:") || text.starts_with("#prop:") || text.starts_with("#unary:") || text.starts_with("#coalesce:") || text.starts_with("#fresh:") || text.starts_with("#object:") { return "" }
     if text.starts_with("#") { return text[1..].clone().split("|")[0].clone() }
     if !text.contains("::") { return "" }
@@ -312,6 +313,37 @@ priv fn initializer_text(mut h: Heap, code: Vec<Instruction>, owner: str, fallba
         else if folded == Value.Null { text.push("null") }
         else { text.push(reflected_literal(h, folded, false, mut out)) }
         for i in 1..remaining { text.push(")") }
+        return text
+    }
+    if fallback.starts_with("#branch:") || fallback.starts_with("#coalesce:") {
+        let parts = fallback.split(":")
+        let coalesce = parts[0] == "#coalesce"
+        let op = if coalesce { "??" } else { parts[1] }
+        let text = ""
+        let start: u64 = if coalesce { 1 } else { 2 }
+        for i in start..parts.len() {
+            if i > start {
+                if op == "?" && i == 4 { text.push(if parts[3].is_empty() { " ?: " } else { " : " }) }
+                else if op == "?" && parts[3].is_empty() { continue }
+                else if op == "<>" { text.push(" != ") }
+                else { text.push(" $op ") }
+            }
+            let part = binary_text(literal("s${parts[i]}"))
+            let wrap = part.starts_with("#coalesce:") && !coalesce && op != "?"
+            if part.starts_with("#branch:") {
+                let inner = part.split(":")[1].clone()
+                if inner == "?" { wrap = op != "?" || i != start }
+                else if !coalesce && op != "?" {
+                    wrap = precedence(inner) < precedence(op) ||
+                        (precedence(inner) == precedence(op) && (i != start || comparison_level(precedence(op))))
+                }
+            }
+            let tokens = DefaultTokens { items: part.split(","), cursor: 0 }
+            if wrap { text.push("(") }
+            text.push(reflected_operand(mut h, code, owner, mut tokens, true, mut out))
+            if wrap { text.push(")") }
+            if !coalesce && op != "?" && i == 3 { break }
+        }
         return text
     }
     if fallback.starts_with("#dim:") && !fallback.contains(" ") {

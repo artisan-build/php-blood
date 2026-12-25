@@ -252,6 +252,10 @@ priv fn folded_literal(h: Heap, value: Value) -> str {
 }
 
 priv fn class_initializer(mut p: Parser, site: u64) -> str fails { std.Malformed } {
+    conditional_initializer(mut p, site, 0)?
+}
+
+priv fn conditional_initializer(mut p: Parser, site: u64, minimum: u64) -> str fails { std.Malformed } {
     let first_line = row(p)
     let text = ""
     let term = ""
@@ -278,7 +282,7 @@ priv fn class_initializer(mut p: Parser, site: u64) -> str fails { std.Malformed
         } else if accept(mut p, "(") {
             let inner = class_initializer(mut p, site)?
             expect(mut p, ")")?
-            if peek(p) != "->" && peek(p) != "?->" && peek(p) != "::" { fail std.Malformed { at } }
+            if precedence(peek(p)) >= 3 && !comparison_level(precedence(peek(p))) { fail std.Malformed { at } }
             move inner
         } else if is_variable(p) && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "::" {
             let error = constant_scope_error(peek(p), p.tokens[p.cursor+2].text)
@@ -398,12 +402,58 @@ priv fn class_initializer(mut p: Parser, site: u64) -> str fails { std.Malformed
         term = ""
         text.push(" ")
     }
+    let previous: u64 = 0
+    loop {
+        let rank = precedence(peek(p))
+        if rank < minimum || (rank != 1 && rank != 2 && !comparison_level(rank)) { break }
+        if rank == previous && comparison_level(rank) { fail std.Malformed { at: row(p) } }
+        previous = rank
+        let op = take_token(mut p)?
+        let rhs = conditional_initializer(mut p, site, rank+1)?
+        text = conditional_default(op, text, rhs, "", site)?
+    }
+    if minimum > 1 { return text }
     if accept(mut p, "??") {
-        let other = class_initializer(mut p, site)?
-        if other.starts_with("#coalesce:") { return "#coalesce:${std.enc.hex_str(text)}:${other[10..]}" }
-        return "#coalesce:${std.enc.hex_str(text)}:${std.enc.hex_str(other)}"
+        let other = conditional_initializer(mut p, site, 1)?
+        if text == "n" { text = move other }
+        else if text.contains("::") || text.starts_with("[") || folded_default_type(p.code, text).is_empty() {
+            if other.starts_with("#coalesce:") { text = "#coalesce:${std.enc.hex_str(text)}:${other[10..]}" }
+            else { text = "#coalesce:${std.enc.hex_str(text)}:${std.enc.hex_str(other)}" }
+        }
+    }
+    if minimum != 0 { return text }
+    while accept(mut p, "?") {
+        let yes = if peek(p) == ":" { "" } else { class_initializer(mut p, site)? }
+        expect(mut p, ":")?
+        let no = conditional_initializer(mut p, site, 1)?
+        text = conditional_default("?", text, yes, no, site)?
+        if !yes.is_empty() && peek(p) == "?" { fail std.Malformed { at: row(p) } }
     }
     text
+}
+
+// A literal condition discards the unused arm even when it names an
+// undefined constant. Otherwise preserve the expression until first use.
+priv fn conditional_default(op: str, left: str, right: str, other: str, site: u64) -> str fails { std.Malformed } {
+    if left.len()+right.len()+other.len() > 65536 { fail std.Malformed { at: site } }
+    let text = "#branch:$op:${std.enc.hex_str(left)}:${std.enc.hex_str(right)}:${std.enc.hex_str(other)}"
+    if left.contains("::") || folded_default_type([], left).is_empty() { return text }
+    let h = fresh()
+    let active: Vec<str> = []
+    let probe = output(false)
+    let value = class_default(mut h, [], "", left, mut active, mut probe)
+    let truth = boolean(h, value, mut probe)
+    if probe.unsupported || !probe.fatal.is_empty() || probe.last is .Some(_) { return text }
+    if op == "?" {
+        if !truth { return other.clone() }
+        return if right.is_empty() { left.clone() } else { right.clone() }
+    }
+    if op == "&&" && !truth { return "f" }
+    if op == "||" && truth { return "t" }
+    if right.contains("::") || folded_default_type([], right).is_empty() { return text }
+    let result = class_default(mut h, [], "", text, mut active, mut probe)
+    if probe.unsupported || !probe.fatal.is_empty() || probe.last is .Some(_) { return text }
+    folded_literal(h, result)
 }
 
 priv fn constant_property(h: Heap, value: Value, name: str, mut out: Output) -> Value {
@@ -546,6 +596,29 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
         }
         let value = instantiate(mut h, code, name, mut out)
         if value is .Object(id) { constructed(mut h, code, id) }
+        return value
+    }
+    if text.starts_with("#branch:") {
+        let parts = text.split(":")
+        let op = parts[1]
+        let left = class_default(mut h, code, owner, binary_text(literal("s${parts[2]}")), mut active, mut out)
+        if out.unsupported || !out.fatal.is_empty() { return left }
+        let truth = boolean(h, left, mut out)
+        if op == "?" && truth && parts[3].is_empty() { return left }
+        let root = create(mut h, left.clone())
+        if op == "?" || (op == "&&" && !truth) || (op == "||" && truth) {
+            release(mut h, root)
+            if op != "?" { return .Bool(truth) }
+            let branch = if truth { parts[3] } else { parts[4] }
+            return class_default(mut h, code, owner, binary_text(literal("s$branch")), mut active, mut out)
+        }
+        let right = class_default(mut h, code, owner, binary_text(literal("s${parts[3]}")), mut active, mut out)
+        let index = create(mut h, right.clone())
+        let value = if out.unsupported || !out.fatal.is_empty() { Value.Null }
+            else if op == "&&" || op == "||" { Value.Bool(boolean(h, right, mut out)) }
+            else { compare_values(h, op, left, right, mut out) }
+        release(mut h, index)
+        release(mut h, root)
         return value
     }
     if text.starts_with("#coalesce:") {

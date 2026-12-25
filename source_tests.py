@@ -146,6 +146,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 
 ZEND_CASES = '''
 assert/bug71922 autoload/bug33116 dynamic_call/dynamic_fully_qualified_call exceptions/bug32252
+constants/bug69832
 exception_stream_wrapper
 gh12826 gh19280 gh19305-003 bug66218
 bug69388_2 bug78810 incompat_ctx_user jmpznz_relative_offsets
@@ -1231,6 +1232,16 @@ if __name__ == '__main__':
         foreach ((new ReflectionFunction('inspect'))->getParameters() as $p) { echo $p, "\\n"; }
         var_dump((new ReflectionParameter('inspect', 0))->getDefaultValue(),
                  (new ReflectionParameter('inspect', 1))->getDefaultValue());''')
+    compare_source('Defaults short circuit at declaration and at the omitted argument', b'''<?php
+        const FLAG = false, N = [7];
+        function choose($a = true ? N : MISSING, $b = FLAG && MISSING,
+                        $c = (FLAG || N) && true, $d = N ?: MISSING, $e = FLAG ?? 3 ?? MISSING) {
+            var_dump($a, $b, $c, $d, $e);
+        }
+        foreach ((new ReflectionFunction('choose'))->getParameters() as $p) {
+            echo $p; var_dump($p->isDefaultValueConstant());
+        }
+        choose();''')
     compare_source('Folding a branch removes its constant lookup from the warning location', b'''<?php
         const FLAG = false, LABEL = 'text';
         const A =
