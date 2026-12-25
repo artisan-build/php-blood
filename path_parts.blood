@@ -23,7 +23,8 @@ priv fn file_status(h: Heap, op: str, name: Value, mut out: Output) -> Value {
     let wrapper = wrapper_index(h, "file")
     if wrapper == h.wrappers.len() || !h.wrappers[wrapper].owner.is_empty() { out.unsupported = true; return .Null }
     let path = binary_text(name)
-    let index = supplied_index(h, path)
+    let key = local_file_key(path)
+    let index = supplied_index(h, key)
     if index < h.source_files.len() {
         if op == "filesize" { return .Int(h.source_files[index].bytes.len().to_i64()) }
         if op == "filetype" { return .Binary(std.bytes.of_str("file")) }
@@ -34,7 +35,7 @@ priv fn file_status(h: Heap, op: str, name: Value, mut out: Output) -> Value {
     }
     let lower = std.text.ascii_lower_str(path)
     let remote = lower.starts_with("file://") && lower.len() > 7 && !lower.starts_with("file:///") && !lower.starts_with("file://localhost/")
-    if !remote && !h.missing_files.contains(path) { out.unsupported = true; return .Null }
+    if !remote && !h.missing_files.contains(key) { out.unsupported = true; return .Null }
     if !quiet {
         let label = if op == "lstat" || op == "filetype" { "Lstat" } else { "stat" }
         diagnose(mut out, "Warning: $op(): $label failed for $path")

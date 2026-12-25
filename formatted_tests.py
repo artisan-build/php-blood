@@ -115,6 +115,7 @@ def check_fixture(path, parts):
     needs_filename = lists_files or name.encode() in expected or (kind == b'EXPECTF' and (b'%s.php' in expected or b'%d.php' in expected))
     needs_directory = b'__DIR__' in source and path.is_relative_to(ROOT.parents[1])
     readers = ('realpath', 'fopen', 'file_get_contents', 'file', 'parse_ini_file', 'readfile',
+               'filesize', 'filetype', 'file_exists', 'is_file', 'is_dir', 'is_link', 'is_readable',
                'show_source', 'highlight_file', 'php_strip_whitespace')
     needs_filename |= b'basename(__FILE__)' in source
     reads_source = b'__FILE__' in source and (any(f'{op}('.encode() in source for op in readers)
@@ -314,6 +315,15 @@ def controls():
             raise SystemExit('File probes must distinguish supplied and explicitly absent files')
         if run(['./php_blood', '--php', '--source-name', script], source)[0] != 2:
             raise SystemExit('A filename outside the manifest must remain unsupported')
+        source = b'''<?php
+            $url = 'FiLe://localhost'.__FILE__;
+            $f = fopen($url, 'rb');
+            var_dump(stream_get_meta_data($f)['uri'] === $url, realpath($url),
+                file_get_contents($url) === file_get_contents(__FILE__), filesize($url));'''
+        script.write_bytes(source)
+        expected = f'bool(true)\nbool(false)\nbool(true)\nint({len(source)})'.encode()
+        if check_output(b'EXPECT', source, expected, script=script) != 'pass':
+            raise SystemExit('Local file URLs must keep their original spelling outside lookup')
         source = b'''<?php
             class Wrapper {
                 public $context;
@@ -615,6 +625,7 @@ if __name__ == '__main__':
                          'array/array_combine_variation4', 'array/array_combine_variation5',
                          'array/array_unique_variation3', 'array/array_unique_variation4',
                          'file/basename', 'file/pathinfo_basic', 'file/fnmatch_maxpathlen',
+                         'file/stream_001', 'file/stream_supports_lock',
                          'streams/stream_get_meta_data_file_basic',
                          'streams/stream_context_set_option_basic', 'streams/stream_context_set_option_error',
                          'array/min_variation1', 'array/min_variation2', 'array/max_variation1', 'array/max_variation2',
