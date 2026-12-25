@@ -541,6 +541,7 @@ if __name__ == '__main__':
                          'class_object/forward_static_call_001', 'class_object/forward_static_call_002',
                          'class_object/forward_static_call_003',
                          'general_functions/parse_ini_string_002', 'general_functions/parse_ini_string_error',
+                         'versioning/phpversion', 'versioning/php_sapi_name',
                          'strings/htmlspecialchars_decode_variation6',
                          'strings/pack_A', 'strings/pack_Z', 'strings/pack64',
                          'strings/hex2bin_error',

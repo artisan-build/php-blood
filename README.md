@@ -70,7 +70,7 @@ These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend
 * Another 342 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 2,276 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
-  They also check 203 standard extension tests, 52 SPL tests and 18 core output tests. Another 21 SPL programs, 211 standard extension programs and six core output programs use the literal PHPT rules above. The runner accepts `opcache.optimization_level=0` and passes it to PHP with CLI caching disabled. Kin has no OPcache.
+  They also check 205 standard extension tests, 52 SPL tests and 18 core output tests. Another 21 SPL programs, 211 standard extension programs and six core output programs use the literal PHPT rules above. The runner accepts `opcache.optimization_level=0` and passes it to PHP with CLI caching disabled. Kin has no OPcache.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
 Kin also runs 107 [PCRE tests](https://github.com/php/php-src/tree/php-8.5.7/ext/pcre/tests) separately. [Blood](preg.blood) parses PHP delimiters, handles errors and assembles captures. A [C adapter](pcre.c) owns the PCRE2 pointers for one call. The host library here is 10.46, while PHP bundles 10.44. Kin uses the interpreter without JIT and limits matches to 511 capture groups, 1 MiB of capture bytes and 8 MiB of PCRE2 matching heap. Unicode tables, compiler errors and resource failures can differ.
@@ -342,6 +342,8 @@ PHP 8.5's [`clone($obj, $updates)`](clone.blood) runs `__clone` before applying 
 ## Where this stops
 
 `PHP_VERSION`, its components and the numeric limit constants describe the pinned PHP 8.5.7 compatibility target. They do not certify language coverage. [`version_compare`](versions.blood) uses PHP's prefix ranking: `1.0preview` compares equal to `1.0pl`, above `1.0`. It does not implement semantic versioning.
+
+`phpversion()` and `zend_version()` report the target versions, 8.5.7 and 4.5.7. The pinned CLI starts with `-n`, so both INI file queries return false. `phpversion("json\0extra")` returns `8.5.7`, while `extension_loaded("json\0extra")` returns false. Only the version lookup stops at the first null byte.
 
 [Templates](source.blood) can alternate literal text, `<?php`, `<?=` and short `<?` tags. The pinned CLI enables short tags under `-n`. A closing tag consumes one following line break, even in a `//` comment. A second line break emits text and can make a later `declare(strict_types=1)` illegal. Colon forms of `if`, `foreach`, `for` and `while` work across tag boundaries.
 

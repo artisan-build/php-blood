@@ -2864,6 +2864,13 @@ for ($i = 0; $i < 2; ++$i) {
         foreach(['PHP_OUTPUT_HANDLER_START','PHP_URL_PORT','PREG_OFFSET_CAPTURE','MT_RAND_PHP','Values'] as $name){
             $r=new ReflectionConstant($name);var_dump($r->getExtensionName(),$r->getValue(),$r->isDeprecated());
         }''')
+    compare_source('version lookup stops at a null byte even when extension_loaded does not', br'''<?php
+        var_dump(phpversion(null),zend_version(),php_ini_loaded_file(),php_ini_scanned_files());
+        foreach(get_loaded_extensions() as $name){
+            $key=strtoupper($name)."\0\xff";
+            var_dump(phpversion(extension:$key),extension_loaded($key));
+        }
+        var_dump(phpversion('Zend'),phpversion('opcache'));''')
     compare_source('the internal function list preserves registration order across extensions', b'''<?php
         var_dump(get_defined_functions()['internal']);
         foreach(get_loaded_extensions() as $name){var_dump($name,get_extension_funcs($name));}
