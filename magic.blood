@@ -385,6 +385,7 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, w: Vec<str>, m
     let field = if op == "fetch" { w[3].clone() } else { parts[1].clone() }
     let name = property_name(h, field, mut out)
     let updating = op == "copy" || op == "unset" || (op == "fetch" && w.len() > 4 && w[4] == "update")
+    let indirect = receiver_fetch(w) || (op == "fetch" && w.len() > 4 && w[4] == "nested_update")
     let obj = if op == "copy" && parts[0].contains("/") && !(h.cells[h.vars[variable(parts[0])]].value is .Object(_)) {
         // Fetching the receiver for a write creates missing array slots even
         // if the subsequent property assignment fails on the resulting null.
@@ -402,7 +403,7 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, w: Vec<str>, m
         else if op == "unset" { return pc+1 }
         // A compound update reads intermediate objects before writing. Only
         // a non-object receiver fails here with the indirect-write diagnostic.
-        else if receiver_fetch(w) || (op == "fetch" && w.len() > 4 && w[4] == "nested_update") {
+        else if indirect {
             out.fatal = "Error: Attempt to modify property \"$name\" on ${given_type(h, obj)}"
         }
         else if updating {
@@ -420,7 +421,7 @@ priv fn property_op(mut h: Heap, code: Vec<Instruction>, pc: u64, w: Vec<str>, m
     if id != wrapper { obj = .Object(id) }
     let owner = h.tables[id].lineage[0].clone()
     if owner == "__PHP_Incomplete_Class" {
-        if op == "fetch" || op == "isset" {
+        if !updating && !indirect && (op == "fetch" || op == "isset") {
             let caller = if h.frames.is_empty() { "main" } else { code[h.frames[h.frames.len()-1].target].words[1].clone() }
             incomplete_read(h, id, caller, mut out)
             write_slot(mut h, w[2], if op == "fetch" { Value.Null } else { Value.Bool(false) }, mut out)
