@@ -1887,10 +1887,64 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 next = if method == "stream_eof" { ins.target } else { next+1 }
             }
         }
+        else if op == "wrapper_size" {
+            let size: i64 = 0
+            if read_value(h, ins.words[1], mut out) is .Array(table) {
+                let pos = position(h.tables[table], .Binary(std.bytes.of_str("size")))
+                if pos < h.tables[table].entries.len() {
+                    let raw = detail(h, table, pos)
+                    if raw is .Object(_) { out.unsupported = true; break }
+                    let .Int(n) = convert(mut h, raw, "int", mut out) else { out.unsupported = true; break }
+                    if n < 0 || n > 1048576 { out.unsupported = true; break }
+                    size = n
+                }
+            }
+            write_slot(mut h, ins.words[2], .Int(size), mut out)
+        }
         else if op == "wrapper_read" {
             let value = read_value(h, ins.words[1], mut out)
-            if value == Value.Bool(false) { next = ins.target }
-            else if value != Value.Null && value != literal("s") { out.unsupported = true; break }
+            let .Bool(buffered) = read_value(h, ins.words[7], mut out) else { return false }
+            if value == Value.Bool(false) && !buffered { next = ins.target }
+            else {
+                // A failed read skips the EOF callback. If the stream already
+                // drained buffered bytes, Zend still sees a successful read.
+                if value == Value.Bool(false) { next += 2 }
+                let chunk = match value {
+                    .Binary(data) => data.clone(), .Null => [], .Bool(b) => if b { std.bytes.of_str("1") } else { [] },
+                    .Int(_) | .Double(_) => number_bytes(value, h.precision),
+                    _ => { out.unsupported = true; break },
+                }
+                let .Int(limit) = read_value(h, ins.words[3], mut out) else { return false }
+                let .Int(reads) = read_value(h, ins.words[4], mut out) else { return false }
+                let .Binary(data) = read_value(h, ins.words[2], mut out) else { return false }
+                if reads >= 256 { out.unsupported = true; break }
+                if chunk.len() > 8192 {
+                    let .Object(obj) = read_value(h, ins.words[6], mut out) else { return false }
+                    let first = out.notices.len()
+                    diagnose(mut out, "Warning: ${ins.words[5]}(): ${h.tables[obj].lineage[0]}::stream_read - read ${chunk.len()-8192} bytes more data than requested (${chunk.len()} read, 8192 max) - excess data will be lost")
+                    notice_origin(mut out, first, ins.words[5], [])
+                }
+                let body = data.clone()
+                // Buffer until close. Never interpret a PHP tag, even across reads.
+                for i in 0..chunk.len() {
+                    if i == 8192 { break }
+                    let byte = chunk[i]
+                    let n = body.len()
+                    if n >= 1048576 || (n > 0 && body[n-1] == '<' && byte == '?') || (n == 1 && body[0] == '#' && byte == '!') { out.unsupported = true; break }
+                    body.push(byte)
+                    if body.len() == limit.to_u64() { break }
+                }
+                if out.unsupported { break }
+                // Without a stat size Zend doubles its 4 KiB input buffer.
+                // A wrapper chunk straddling a boundary leaves a buffered tail.
+                let capacity: u64 = 4096
+                while capacity*2 <= body.len() { capacity *= 2 }
+                let tail = limit == 0 && data.len() < capacity && body.len() > capacity
+                let more = (buffered || !chunk.is_empty()) && (limit == 0 || body.len() < limit.to_u64())
+                write_slot(mut h, ins.words[7], .Bool(tail), mut out)
+                write_slot(mut h, ins.words[2], .Binary(move body), mut out)
+                write_slot(mut h, ins.words[4], .Int(if more { reads+1 } else { 0 }), mut out)
+            }
         }
         else if op == "wrapper_once" {
             // Even an already included URL opens again. Only the stat and

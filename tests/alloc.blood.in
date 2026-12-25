@@ -30,6 +30,17 @@ priv fn call_with_args(code: Vec<Instruction>, move args: Vec<str>, expected: st
     audit(h)
 }
 
+test "wrapper includes release partial text and the reader after close" {
+    let code = compile_php("<?php class Reader{public $$context; public $$n=0; function stream_open(){return true;} function stream_set_option(){return false;} function stream_stat(){return ['size'=>2];} function stream_read($$n){return $$this->n++ ? 'bc' : 'a';} function stream_eof(){return true;} function stream_close(){echo 'C';}} stream_wrapper_register('demo',Reader::class); include 'demo://test';")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "Cab")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "string digests release binary buffers across requests" {
     let code = compile_php("<?php echo strlen(sha1('abc',true))-strlen(md5('abc',true))+1;")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {

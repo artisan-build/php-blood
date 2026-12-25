@@ -1045,7 +1045,22 @@ if __name__ == '__main__':
     compare_source('false from stream_read fails before EOF and still registers the URL',
                    wrapper.replace(b"return '';", b'return false;'))
     if run(['./php_blood', '--php'], wrapper.replace(b"return '';", b"return 'data';"))[0] != 2:
-        raise SystemExit('A nonempty user stream must not be accepted as an empty include')
+        raise SystemExit('A wrapper that never finishes must not be accepted as an empty include')
+    chunks = wrapper.replace(b'public $context;', b'public $context; public $n=0;').replace(
+        b"return '';", b"return ['a', 'bc', 'd'][$this->n++] ?? '';")
+    compare_source('include reads past true EOF and emits text after close only once', chunks)
+    compare_source('a positive stream stat size truncates the last include chunk',
+                   chunks.replace(b'return false;', b"return ['size'=>2];"))
+    compare_source('a failed later read discards all earlier include text',
+                   chunks.replace(b"'bc'", b'false'))
+    for length in (4096, 4097):
+        compare_source(f'wrapper failure after {length} bytes depends on a buffered tail',
+                       chunks.replace(b"'a', 'bc'", f"str_repeat('a', {length}), false".encode()))
+    compare_source('oversized reads warn before a short stat size truncates the text',
+                   chunks.replace(b"'a', 'bc'", b"str_repeat('a', 8193), 'b'").replace(
+                       b'return false;', b"return ['size'=>'2'];"))
+    if run(['./php_blood', '--php'], chunks.replace(b"'a', 'bc'", b"'<', '?php echo 1;'"))[0] != 2:
+        raise SystemExit('An opening tag split between wrapper reads must be refused')
     compare_source('folded and deferred unary signs differ on negative zero and array errors', b'''<?php
         const ZERO = -0.0;
         function signs($a=+ -0.0, $b=+ZERO, $c=!!ZERO, $d=~3, $e=- +ZERO) {var_dump($a,$b,$c,$d,$e);}
