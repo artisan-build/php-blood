@@ -64,7 +64,7 @@ priv fn cache_offset(mut h: Heap, state: u64, method: str, raw: Value, move valu
 
 // The inner iterator already points at the next element. The wrapper holds
 // the current value, its key, flags, full cache, nested trace and saved text.
-priv fn cache_step(mut h: Heap, code: Vec<Instruction>, state: u64, inner: u64, method: str, mut budget: IteratorBudget, mut out: Output) -> Value {
+priv fn cache_step(mut h: Heap, code: Vec<Instruction>, state: u64, inner: u64, method: str, callbacks: bool, mut budget: IteratorBudget, mut out: Output) -> Value {
     let .Int(flags) = detail(h, state, 3) else { assert false; return .Null }
     if method == "getChildren" { return detail(h, state, 7) }
     if method == "hasChildren" { return .Bool(detail(h, state, 7) != Value.Null) }
@@ -83,6 +83,7 @@ priv fn cache_step(mut h: Heap, code: Vec<Instruction>, state: u64, inner: u64, 
         }
         let item = detail(h, state, if (flags & 2) != 0 { 2 } else { 1 })
         if item == Value.Undefined { return .Binary([]) }
+        if callbacks && item is .Object(id) && implementation(code, h.tables[id].lineage[0], "__toString") < code.len() { return move item }
         return convert(mut h, item, "string", mut out)
     }
     if method == "rewind" {
@@ -116,6 +117,10 @@ priv fn cache_step(mut h: Heap, code: Vec<Instruction>, state: u64, inner: u64, 
     }
     if (flags & 9) != 0 {
         let source = if (flags & 8) != 0 { Value.Object(inner) } else { move data }
+        if source is .Object(id) && implementation(code, h.tables[id].lineage[0], "__toString") < code.len() {
+            if !callbacks { out.unsupported = true; return .Null }
+            return move source
+        }
         let text = convert(mut h, source, "string", mut out)
         set_detail(mut h, state, 6, move text)
     }
@@ -125,4 +130,25 @@ priv fn cache_step(mut h: Heap, code: Vec<Instruction>, state: u64, inner: u64, 
     if !out.fatal.is_empty() { set_detail(mut h, state, 5, .Binary(std.bytes.of_str("next"))) }
     else { out.fatal = move failure }
     .Null
+}
+
+// Publish the candidate and full cache first. Only advance the inner
+// cursor once __toString returns or its exception leaves the PHP frame.
+priv fn cache_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, mut next: u64, mut out: Output) -> Value {
+    let .Array(state) = h.cells[h.tables[id].reflected_object].value else { out.unsupported = true; return .Null }
+    let .Object(inner) = detail(h, state, 0) else { assert false; return .Null }
+    let budget = IteratorBudget { remaining: 99999, depth: 1 }
+    let value = cache_step(mut h, code, state, inner, method, true, mut budget, mut out)
+    let .Object(obj) = value else { return move value }
+    let owner = h.tables[obj].lineage[0].clone()
+    let target = implementation(code, owner, "__toString")
+    next = hook_frame(mut h, code, pc, target, value, owner, .CacheCast { method: method.clone(), id }, [], mut out)
+    .Null
+}
+
+priv fn finish_cache_cast(mut h: Heap, code: Vec<Instruction>, id: u64, move text: Value, mut out: Output) {
+    let .Array(state) = h.cells[h.tables[id].reflected_object].value else { out.unsupported = true; return }
+    let .Object(inner) = detail(h, state, 0) else { assert false; return }
+    set_detail(mut h, state, 6, move text)
+    let _ = dual_step(mut h, code, inner, "next", 0, mut out)
 }

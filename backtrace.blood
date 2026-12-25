@@ -114,6 +114,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         }
         let closing = h.frames[index].resume is .Generator(g) && h.generators[generator_index(h, g)].closing
         let wrapper_method = if h.frames[index].resume is .WrappedStep(method) { method.clone() }
+            else if h.frames[index].resume is .CacheCast { method, id: _ } { method.clone() }
             else if h.frames[index].resume is .FilterStep { method, level: _, advancing: _ } { method.clone() }
             else if !closing && caller < code.len() && h.frames[index].resume is .Generator(root) &&
                 generator_wrapper(h, code[caller].words, h.frames[index].vars, generator_index(h, root)) is .Some(_) {
@@ -195,7 +196,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         if wrapped {
             let w = code[caller].words
             let wrapper = h.frames[index].vars[variable(w[if w[0] == "invoke" { 3 } else { 1 }])]
-            let owner = "IteratorIterator"
+            let owner = if h.frames[index].resume is .CacheCast { method: _, id: _ } { "CachingIterator" } else { "IteratorIterator" }
             if h.frames[index].resume is .FilterStep { method, level, advancing } {
                 owner = if method == "accept" { "CallbackFilterIterator" } else { "FilterIterator" }
                 if method != "accept" {

@@ -122,7 +122,7 @@ priv fn wrapped_step(mut h: Heap, code: Vec<Instruction>, id: u64, state: u64, m
         let value = detail(h, state, if method == "current" { 1 } else { 2 })
         return if value == Value.Undefined { Value.Null } else { move value }
     }
-    if caching_iterator(owner) { return cache_step(mut h, code, state, inner, method, mut budget, mut out) }
+    if caching_iterator(owner) { return cache_step(mut h, code, state, inner, method, false, mut budget, mut out) }
     if inherits(h.tables[id], "FilterIterator") { out.unsupported = true; return .Null }
     let .Int(offset) = detail(h, state, 3) else { assert false; return .Null }
     let .Int(limit) = detail(h, state, 4) else { assert false; return .Null }
@@ -356,6 +356,9 @@ priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, pc: u
         }
         let pos = if name == "seek" { spl_integer(mut h, read_value(h, w[4], mut out), label, 1, "offset", mut out) } else { 0 }
         if !out.fatal.is_empty() { return .Null }
+        if caching_iterator(owner) && (name == "rewind" || name == "next" || name == "__toString") {
+            return cache_call(mut h, code, pc, id, name, mut next, mut out)
+        }
         if name == "accept" && dual_step(mut h, code, id, "valid", 0, mut out) == Value.Bool(false) { return .Bool(false) }
         if start_wrapped(mut h, code, pc, id, name, mut out) is .Some(entry) { next = entry; return .Null }
         return dual_step(mut h, code, id, name, pos, mut out)
