@@ -82,7 +82,7 @@ priv fn assertion_spelling(v: Value, mut text: std.bytes.Bytes) {
     }
 }
 
-priv fn assertion_segment(bytes: Vec<u8>, mut text: std.bytes.Bytes) {
+priv fn assertion_segment(bytes: Vec<u8>, quote: u8, mut text: std.bytes.Bytes) {
     for b in bytes {
         if b < 32 {
             text.push_byte(92)
@@ -92,7 +92,7 @@ priv fn assertion_segment(bytes: Vec<u8>, mut text: std.bytes.Bytes) {
             text.push_byte(code)
             if code == '0' { text.push_byte('0'+b/8); text.push_byte('0'+b%8) }
         } else {
-            if b == 34 || b == 36 || b == 92 { text.push_byte(92) }
+            if b == quote || b == 36 || b == 92 { text.push_byte(92) }
             text.push_byte(b)
         }
     }
@@ -104,7 +104,7 @@ priv fn assertion_interpolation(source: Vec<Token>, start: u64, end: u64) -> Val
     let text = std.bytes.Bytes.new()
     text.push_byte(34)
     let i = start+1
-    if assertion_literal(source[i].text, source[i].line) is .Binary(first) { assertion_segment(first, mut text) }
+    if assertion_literal(source[i].text, source[i].line) is .Binary(first) { assertion_segment(first, 34, mut text) }
     while i+3 < end {
         i += 2
         let dynamic = source[i].text == "@legacy_name"
@@ -148,7 +148,7 @@ priv fn assertion_interpolation(source: Vec<Token>, start: u64, end: u64) -> Val
             if wrap { text.push_byte('}') }
         }
         if braces { text.push_byte('}') }
-        assertion_segment(segment, mut text)
+        assertion_segment(segment, 34, mut text)
     }
     text.push_byte(34)
     .Binary(text.into_vec())
@@ -167,6 +167,15 @@ priv fn assertion_tokens(source: Vec<Token>, begin: u64, end: u64) -> Vec<Assert
             continue
         }
         let line = source[i].line
+        if source[i].text.starts_with("`") {
+            let ignored: Vec<Instruction> = []
+            let text = std.bytes.Bytes.new()
+            text.push_byte(96)
+            assertion_segment(quoted_bytes(mut ignored, source[i].text, line) ?? [], 96, mut text)
+            text.push_byte(96)
+            result.push(AssertionToken { text: "@interpolation", value: .Binary(text.into_vec()) })
+            continue
+        }
         let value = assertion_literal(source[i].text, line)
         let size = result.len()
         if source[i].text == ")" && size >= 2 && result[size-2].text == "(" && (size == 2 || precedence(result[size-3].text) > 0 || result[size-3].text == "(") {
