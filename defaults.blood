@@ -101,11 +101,11 @@ priv fn object_initializer(mut p: Parser) -> str fails { std.Malformed } {
                 expect(mut p, ":")?
             }
             if peek(p) == "new" { let _ = object_initializer(mut p)? }
-            else { let _ = class_initializer(mut p)? }
+            else { let _ = class_initializer(mut p, line)? }
             if !accept(mut p, ",") { expect(mut p, ")")?; break }
         }
     }
-    if accept(mut p, ".") || accept(mut p, "<") || accept(mut p, ">") { let _ = class_initializer(mut p)?; name = "" }
+    if accept(mut p, ".") || accept(mut p, "<") || accept(mut p, ">") { let _ = class_initializer(mut p, line)?; name = "" }
     // The callee replays all expressions. Reflection can describe a bare constructor directly.
     "#object:$name"
 }
@@ -151,7 +151,7 @@ priv fn incompatible_default(code: Vec<Instruction>, hint: str, text: str) -> st
     kind
 }
 
-priv fn declared_initializer(mut p: Parser, shared: bool) -> str fails { std.Malformed } {
+priv fn declared_initializer(mut p: Parser, shared: bool, site: u64) -> str fails { std.Malformed } {
     if shared && p.cursor+2 < p.tokens.len() && peek(p) == "(" && std.text.eq_ignore_ascii_case(p.tokens[p.cursor+1].text, "object") && p.tokens[p.cursor+2].text == ")" {
         let at = row(p)
         emit(mut p, at, ["declaration_error", "Object casts are not supported in this context"])
@@ -186,7 +186,7 @@ priv fn declared_initializer(mut p: Parser, shared: bool) -> str fails { std.Mal
             else { qualified(p.scope, local) }
         return "#$kind:$start:$name:$member:$line:$display"
     }
-    if !closure_start(p) { return class_initializer(mut p)? }
+    if !closure_start(p) { return class_initializer(mut p, site)? }
     let target = constant_closure(mut p)?
     if shared { "#shared:$target" } else { "#fresh:$target" }
 }
@@ -210,7 +210,16 @@ priv fn lexical_magic(p: Parser, token: str) -> str {
     full
 }
 
-priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
+priv fn initializer_member(mut p: Parser, site: u64) -> str fails { std.Malformed } {
+    if !accept(mut p, "{") { return identifier(mut p)? }
+    let key = class_initializer(mut p, site)?
+    expect(mut p, "}")?
+    // Keep nested separators out of the outer initializer.
+    if key.len() > 65536 { fail std.Malformed { at: row(p) } }
+    "@${std.enc.hex_str(key)}"
+}
+
+priv fn class_initializer(mut p: Parser, site: u64) -> str fails { std.Malformed } {
     let first_line = row(p)
     let text = ""
     let term = ""
@@ -235,13 +244,13 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
             p.cursor += p.tokens[p.cursor].interpolation
             "n"
         } else if accept(mut p, "(") {
-            let inner = class_initializer(mut p)?
+            let inner = class_initializer(mut p, site)?
             expect(mut p, ")")?
-            if peek(p) != "->" && peek(p) != "?->" { fail std.Malformed { at } }
+            if peek(p) != "->" && peek(p) != "?->" && peek(p) != "::" { fail std.Malformed { at } }
             move inner
         } else if is_variable(p) && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "::" {
             let error = constant_scope_error(peek(p), p.tokens[p.cursor+2].text)
-            emit(mut p, at, ["declaration_error", move error])
+            emit(mut p, site, ["declaration_error", move error])
             p.cursor += 3
             "n"
         } else if is_variable(p) {
@@ -261,40 +270,31 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
             let token = std.text.ascii_upper_str(take_token(mut p)?)
             "s${std.enc.hex_str(lexical_magic(p, token))}"
         }
-        else if (p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "::") ||
+        else if (p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "::" && identifier_start(peek(p).byte(0))) ||
             (peek(p) == "\\" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "::") {
             let owner = class_reference(mut p)?
             expect(mut p, "::")?
-            let name = if accept(mut p, "{") {
-                let key = class_initializer(mut p)?
-                expect(mut p, "}")?
-                // Keep nested separators out of the outer initializer.
-                if key.len() > 65536 { fail std.Malformed { at: row(p) } }
-                "@${std.enc.hex_str(key)}"
-            } else { identifier(mut p)? }
+            let name = initializer_member(mut p, site)?
             if std.text.eq_ignore_ascii_case(name, "class") { name = "class" }
             let error = if name == "class" { relative_scope_error(p, owner) } else { "" }
             if error.is_empty() { error = constant_scope_error(owner, name) }
             if !error.is_empty() { emit(mut p, at, ["declaration_error", move error]) }
             "$owner::$name"
-        } else { initializer(mut p)? }
+        } else { initializer(mut p, site)? }
         if peek(p) == "(" {
             emit(mut p, at, ["declaration_error", "Constant expression contains invalid operations"])
             p.cursor += 1
             while !accept(mut p, ")") {
-                let _ = class_initializer(mut p)?
+                let _ = class_initializer(mut p, site)?
                 if !accept(mut p, ",") { expect(mut p, ")")?; break }
             }
         }
-        if peek(p) == "::" && p.cursor+1 < p.tokens.len() && std.text.eq_ignore_ascii_case(p.tokens[p.cursor+1].text, "class") {
-            emit(mut p, at, ["declaration_error", "(expression)::class cannot be used in constant expressions"])
-            p.cursor += 2
-        }
+        let literal_offset = peek(p) == "[" && (item.starts_with("[") || item.starts_with("s") && !item.contains("::"))
         if peek(p) == "[" {
             let path = "#dim:${std.enc.hex_str(item)}"
             while accept(mut p, "[") {
                 if accept(mut p, "]") { emit(mut p, at, ["declaration_error", "Cannot use [] for reading"]); break }
-                let key = class_initializer(mut p)?
+                let key = class_initializer(mut p, site)?
                 expect(mut p, "]")?
                 if key.len() > 65536 { fail std.Malformed { at } }
                 path.push(":${std.enc.hex_str(key)}")
@@ -310,6 +310,29 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
                 path.push(":$op:$field")
             }
             item = move path
+        }
+        // Dynamic scope errors belong to the declaration, even when the
+        // property or offset supplying the class spans several lines.
+        if accept(mut p, "::") {
+            let member = initializer_member(mut p, site)?
+            let class_name = std.text.eq_ignore_ascii_case(member, "class")
+            if item.ends_with("::class") && !class_name {
+                item = "${item[..item.len()-7]}::$member"
+            } else if !item.contains("::") && !item.contains("#") && !item.contains("[") && !item.contains(" ") && item.starts_with("s") {
+                let scope = binary_text(literal(item))
+                if scope.starts_with("\\") { scope = scope[1..].clone() }
+                if scope.is_empty() || relative_name(std.text.ascii_lower_str(scope)) { fail std.Malformed { at: site } }
+                for i in 0..scope.len() {
+                    if !identifier_byte(scope.byte(i)) && scope.byte(i) != '\\' { fail std.Malformed { at: site } }
+                }
+                item = if class_name { "s${std.enc.hex_str(scope)}" } else { "$scope::$member" }
+            } else {
+                // PHP can fold a literal offset to a valid class name.
+                if !class_name && (literal_offset || item.starts_with("#;") || (!item.contains("::") && !item.starts_with("#"))) { fail std.Malformed { at: site } }
+                let error = if class_name { "(expression)::class cannot be used in constant expressions" }
+                    else { "Dynamic class names are not allowed in compile-time class constant references" }
+                emit(mut p, site, ["declaration_error", move error])
+            }
         }
         if !signs.is_empty() {
             if item.len() > 65536 { fail std.Malformed { at } }
@@ -332,7 +355,7 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
         text.push(" ")
     }
     if accept(mut p, "??") {
-        let other = class_initializer(mut p)?
+        let other = class_initializer(mut p, site)?
         if other.starts_with("#coalesce:") { return "#coalesce:${std.enc.hex_str(text)}:${other[10..]}" }
         return "#coalesce:${std.enc.hex_str(text)}:${std.enc.hex_str(other)}"
     }
@@ -660,7 +683,7 @@ priv fn array_operand(move item: str, line: u64) -> str {
 
 // Declaration headers hold one string per default. Scalar tokens use hex for
 // binary data, so commas and brackets can delimit nested arrays unambiguously.
-priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
+priv fn initializer(mut p: Parser, site: u64) -> str fails { std.Malformed } {
     if accept(mut p, "\\") { return "#${identifier(mut p)?}" }
     if std.text.eq_ignore_ascii_case(peek(p), "null") { p.cursor += 1; return "n" }
     if !peek(p).is_empty() && identifier_start(peek(p).byte(0)) &&
@@ -676,7 +699,7 @@ priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
         let line = row(p)
         check_array_item(mut p, close)
         let spread = accept(mut p, "...")
-        let first = declared_initializer(mut p, false)?
+        let first = declared_initializer(mut p, false, site)?
         if spread {
             let kind = spread_scalar(p.code, first)
             if !kind.is_empty() { emit(mut p, line, ["declaration_error", "Only arrays and Traversables can be unpacked, $kind given"]) }
@@ -684,7 +707,7 @@ priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
         } else if accept(mut p, "=>") {
             if first.starts_with("[") { fail std.Malformed { at: row(p) } }
             let at = row(p)
-            let value = declared_initializer(mut p, false)?
+            let value = declared_initializer(mut p, false, site)?
             text.push(",${array_operand(move first, line)},${array_operand(move value, at)}")
         } else { text.push(",+,${array_operand(move first, line)}") }
         if !accept(mut p, ",") { expect(mut p, close)?; break }

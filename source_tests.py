@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+backtrace/bug39445
 assert/bug70293 magic_methods/bug69427
 multibyte/multibyte_encoding_006
 bug35634 bug39542 bug72594 bug70179
@@ -1213,6 +1214,11 @@ if __name__ == '__main__':
         namespace Example;
         function where($source=[__DiR__, __FiLe__, __LiNe__, __NameSpace__]) {var_dump($source);}
         where();''')
+    compare_source('Literal class strings survive folding inside declarations', b'''<?php
+        class Item { const VALUE = 17; }
+        #[Example('Item'::VALUE)] class Box { const V = Item::class::VALUE; }
+        function readValue($v = ('Item')::VALUE) { echo $v; }
+        readValue(); echo Box::V, (new ReflectionClass(Box::class))->getAttributes()[0]->getArguments()[0];''', b'171717')
     compare_source('Folding a branch removes its constant lookup from the warning location', b'''<?php
         const FLAG = false, LABEL = 'text';
         const A =

@@ -315,7 +315,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             let key = constant_identifier(mut p, member_line)?
             record_doc(mut member_attrs, attrs.doc, "16", key, member_line)
             member_attributes(mut member_attrs, attrs.records, owner, "16", key)
-            let value = if accept(mut p, "=") { class_initializer(mut p)? } else { "" }
+            let value = if accept(mut p, "=") { class_initializer(mut p, member_line)? } else { "" }
             expect(mut p, ";")?
             emit(mut p, member_line, ["constant", owner.clone(), move key, move value, "public", "", "case", owner.clone(), attrs.deprecated.clone(), attrs.since.clone()])
             continue
@@ -348,13 +348,14 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             let doc = attrs.doc.clone()
             loop {
                 let local = doc_at(p, p.cursor)
+                let key_line = row(p)
                 let key = constant_identifier(mut p, hint_line)?
                 record_doc(mut member_attrs, if local.is_empty() { doc.clone() } else { move local }, "16", key, member_line)
                 doc = ""
                 member_attributes(mut member_attrs, attrs.records, owner, "16", key)
                 expect(mut p, "=")?
                 let expression_line = row(p)
-                let value = declared_initializer(mut p, true)?
+                let value = declared_initializer(mut p, true, key_line)?
                 emit(mut p, member_line, ["constant", owner.clone(), move key, move value, access.clone(), hint.clone(), if is_final { "final" } else { "" }, owner.clone(), attrs.deprecated.clone(), attrs.since.clone(), "$expression_line"])
                 if !accept(mut p, ",") { break }
             }
@@ -432,7 +433,7 @@ priv fn class_body(mut p: Parser, line: u64, kind: str, owner: str, readonly: bo
             let explicit = accept(mut p, "=")
             let init_line = row(p)
             let initial = if explicit {
-                let value = declared_initializer(mut p, true)?
+                let value = declared_initializer(mut p, true, hint_line)?
                 if value.contains("#@property") { value.replace("#@property", "s${std.enc.hex_str(field[1..])}") } else { move value }
             } else if hint.is_empty() { "n" } else { "" }
             if compound_default(initial) { emit(mut p, init_line, ["property_expression", field.clone()]) }
