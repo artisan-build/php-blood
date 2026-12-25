@@ -1,8 +1,12 @@
 namespace php_blood
 
+priv struct FloatGrid {
+    start: f64, end: f64, delta: f64, steps: u64, first: u64, span: u64
+}
+
 // Goualard's gamma-section method (doi:10.1145/3503512). Walk from the
 // endpoint with coarser spacing, reflecting the grid for negative ranges.
-priv fn interval_draw(mut h: Heap, engine: u64, args: Vec<Value>, mut out: Output) -> Value needs { Entropy } {
+priv fn float_grid(mut h: Heap, args: Vec<Value>, mut out: Output) -> Option<FloatGrid> {
     let label = "Random\\Randomizer::getFloat()"
     let bounds: Vec<f64> = []
     let names: Vec<str> = ["#1 ($$min)", "#2 ($$max)"]
@@ -15,7 +19,7 @@ priv fn interval_draw(mut h: Heap, engine: u64, args: Vec<Value>, mut out: Outpu
         let value = declared_value(mut h, args[i], "float", h.strict, mut out)
         if value == Value.Undefined {
             out.fatal = "TypeError: $label: Argument ${names[i]} must be of type float, ${given_type(h, args[i])} given"
-            return .Null
+            return .None
         }
         bounds.push(as_float(value))
     }
@@ -25,18 +29,18 @@ priv fn interval_draw(mut h: Heap, engine: u64, args: Vec<Value>, mut out: Outpu
             mode = binary_text(detail(h, obj, 0))
         } else {
             out.fatal = "TypeError: $label: Argument #3 ($$boundary) must be of type Random\\IntervalBoundary, ${given_type(h, args[2])} given"
-            return .Null
+            return .None
         }
     }
     for i in 0..2 {
-        if !bounds[i].is_finite() { out.fatal = "ValueError: $label: Argument ${names[i]} must be finite"; return .Null }
+        if !bounds[i].is_finite() { out.fatal = "ValueError: $label: Argument ${names[i]} must be finite"; return .None }
     }
     let low = bounds[0]
     let high = bounds[1]
     if high < low || (high == low && mode != "ClosedClosed") {
         let relation = if mode == "ClosedClosed" { "greater than or equal to" } else { "greater than" }
         out.fatal = "ValueError: $label: Argument #2 ($$max) must be $relation argument #1 ($$min)"
-        return .Null
+        return .None
     }
     let upward = low.abs() > high.abs()
     let start = if upward { low } else { high }
@@ -54,13 +58,17 @@ priv fn interval_draw(mut h: Heap, engine: u64, args: Vec<Value>, mut out: Outpu
     let skip: u64 = if (if upward { mode.ends_with("Open") } else { mode.starts_with("Open") }) { 1 } else { 0 }
     if steps < first+skip {
         out.fatal = "ValueError: The given interval is empty, there are no floats between argument #1 ($$min) and argument #2 ($$max)"
-        return .Null
+        return .None
     }
-    let index = first+draw_offset(mut h, engine, steps-first-skip, std.u64.MAX, mut out)
-    if index == steps { return .Double(end.to_bits()) }
+    let delta = if upward { step } else { -step }
+    .Some(FloatGrid { start, end, delta, steps, first, span: steps-first-skip })
+}
+
+priv fn grid_value(grid: FloatGrid, offset: u64) -> Value {
+    let index = grid.first+offset
+    if index == grid.steps { return .Double(grid.end.to_bits()) }
     // A grid can have more than 2^53 points. Keep the low two bits
     // separate, and work in quarters until cancellation has taken place.
-    let delta = if upward { step } else { -step }
-    let bulk = start*0.25+(index >> 2).to_f64()*delta
-    .Double((bulk*4.0+(index & 3).to_f64()*delta).to_bits())
+    let bulk = grid.start*0.25+(index >> 2).to_f64()*grid.delta
+    .Double((bulk*4.0+(index & 3).to_f64()*grid.delta).to_bits())
 }

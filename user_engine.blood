@@ -1,12 +1,14 @@
 namespace php_blood
 
+priv enum DrawKind { Raw, Integer { base: u64, span: u64 }, Interval(FloatGrid) }
+
 priv struct UserDraw {
-    root: u64, method: str, inputs: Vec<Value>, needed: u64, bytes: Vec<u8>
+    root: u64, method: str, inputs: Vec<Value>, needed: u64, bytes: Vec<u8>, kind: DrawKind, failures: u64
 }
 
-priv fn start_draw(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, inputs: Vec<Value>, needed: u64, mut out: Output) -> u64 {
+priv fn start_draw(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, inputs: Vec<Value>, needed: u64, kind: DrawKind, mut out: Output) -> u64 {
     let root = create(mut h, .Object(id))
-    let draw = UserDraw { root, method: method.clone(), inputs: inputs.clone(), needed, bytes: [] }
+    let draw = UserDraw { root, method: method.clone(), inputs: inputs.clone(), needed, bytes: [], kind: kind.clone(), failures: 0 }
     continue_draw(mut h, code, pc, move draw, .Undefined, mut out)
 }
 
@@ -22,6 +24,19 @@ priv fn continue_draw(mut h: Heap, code: Vec<Instruction>, pc: u64, move draw: U
         }
         if draw.method == "nextInt" { draw.needed = draw.bytes.len() }
     } else if value != Value.Undefined { out.unsupported = true }
+    let result = Value.Null
+    if draw.bytes.len() == draw.needed && draw.method != "getBytes" && out.fatal.is_empty() {
+        let bits: u64 = 0
+        for i in 0..draw.bytes.len() { bits = bits | (draw.bytes[i].to_u64() << (8*i)) }
+        if draw.kind is .Integer { base, span } {
+            let mask: u64 = if draw.needed == 4 { 0xffffffff } else { std.u64.MAX }
+            if range_offset(bits, span, mask) is .Some(offset) { result = .Int(signed_rank(base+offset)) }
+        } else if draw.kind is .Interval(grid) {
+            if range_offset(bits, grid.span, std.u64.MAX) is .Some(offset) { result = grid_value(grid, offset) }
+        } else if draw.method == "nextInt" { result = .Int((bits >> 1).to_i64()) }
+        else { result = .Double(((bits >> 11).to_f64()/9007199254740992.0).to_bits()) }
+        if result == Value.Null && !rejected_draw(mut draw.failures, mut out) { draw.bytes = [] }
+    }
     if draw.bytes.len() < draw.needed && out.fatal.is_empty() && !out.unsupported {
         let .Object(id) = h.cells[root].value else { assert false; return pc }
         let .Object(engine) = detail(h, id, 0) else { assert false; return pc }
@@ -37,12 +52,7 @@ priv fn continue_draw(mut h: Heap, code: Vec<Instruction>, pc: u64, move draw: U
         let inputs = trace_inputs(mut h, draw.inputs)
         internal_exception(mut h, code, draw.method, "Random\\Randomizer", root, inputs, mut out)
     } else if !out.unsupported {
-        let result = if draw.method == "getBytes" { Value.Binary(std.mem.take(mut draw.bytes)) } else {
-            let bits: u64 = 0
-            for i in 0..draw.bytes.len() { bits = bits | (draw.bytes[i].to_u64() << (8*i)) }
-            if draw.method == "nextInt" { Value.Int((bits >> 1).to_i64()) }
-            else { Value.Double(((bits >> 11).to_f64()/9007199254740992.0).to_bits()) }
-        }
+        if draw.method == "getBytes" { result = .Binary(std.mem.take(mut draw.bytes)) }
         write_slot(mut h, w[2], move result, mut out)
     }
     release(mut h, root)
