@@ -1941,6 +1941,21 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
             raise SystemExit(f'failed {path}')
     reflection = root.parents[1] / 'ext/reflection/tests'
     compare_source('ReflectionClass autoload', *fixture_parts(reflection / 'bug26640.phpt'))
+    compare_source('Deprecated method lookup runs the handler before choosing loaders', b'''<?php
+        function loadMethod($name) {
+            echo $name, ';';
+            if ($name === 'Late') { class Late { function run() {} } }
+        }
+        $name = 'Late::run';
+        set_error_handler(function () use (&$name) {
+            $name = 'Changed::run';
+            spl_autoload_register('loadMethod');
+            echo new Exception;
+        });
+        echo (new ReflectionMethod($name))->class;
+        set_error_handler(function () { throw new Exception('stop'); });
+        try { new ReflectionMethod('Never::run'); } catch (Throwable $e) { echo $e; }
+        try { new ReflectionMethod('Missing::run', null); } catch (Throwable $e) { echo $e; }''')
     compare_source('reflection preserves lookup inputs and distinguishes wrapped loader failures', b'''<?php
 $key = 'x';
 spl_autoload_register(function($name) use (&$key) {
@@ -2091,7 +2106,14 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
         }
         echo new ReflectionEnumBackedCase(PropertyHookType::class, 'Get');
         var_dump(ReflectionEnum::IS_FINAL, ReflectionEnumBackedCase::IS_PUBLIC);''')
-    for case in ['bug36308', 'ReflectionAttribute_toString', 'ReflectionClass_toString_004', 'ReflectionClass_toString_007',
+    compare_source('Inherited private reflector methods are visible by name but absent from lists', br'''<?php
+        $r = new ReflectionClass(ReflectionEnum::class);
+        var_dump(method_exists($r->name, '__clone'), $r->hasMethod('__clone'),
+            $r->getMethods(ReflectionMethod::IS_PRIVATE));
+        echo $r->getMethod('__clone'), $r->getMethod('getCase'), $r->getMethod('getMethods');
+        var_dump($r->getProperty('name')->class);''')
+    for case in ['bug36308', 'ReflectionAttribute_toString', 'ReflectionClass_toString_001',
+                 'ReflectionClass_toString_004', 'ReflectionClass_toString_007',
                  'ReflectionClassConstant_getValue_typed',
                  'ReflectionProperty_toString_001', 'ReflectionClassConstant_toString_error']:
         path = reflection / (case+'.phpt')

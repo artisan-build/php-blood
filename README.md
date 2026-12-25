@@ -255,6 +255,8 @@ Starting with `zend.enable_gc=0` leaves cycles lost before the first `gc_enable(
 
 Method reflection distinguishes the lookup class from the declaring class. For example, `new ReflectionMethod(SplStack::class, 'add')` can invoke `add` on a queue because `SplDoublyLinkedList` declares the method. `enqueue` belongs to `SplQueue` alone.
 
+Kin can also inspect `ReflectionClass`, `ReflectionObject` and `ReflectionEnum` themselves. On `ReflectionEnum`, `method_exists()` with the class name returns false for `__clone`. `ReflectionClass::hasMethod()` returns true and `getMethod()` finds the private method on `ReflectionClass`. A list from `getMethods()` omits it.
+
 [`MultipleIterator`](multiple_iterator.blood) advances `Generator`, `ArrayIterator` and `EmptyIterator` children together. PHP accepts `2` and `"2"` as separate attachment labels, but both become the same key in an associative result row. The later child wins. Cloning resets the flags to zero and shares child cursors. User-defined iterator classes, changing the attachment list inside a generator and nested multiple iterators remain unsupported.
 
 An exhausted generator that never yielded accepts `rewind()` even though a second `foreach` throws. Once it has yielded and advanced past the first value, both operations can throw.
@@ -539,7 +541,7 @@ Kin checks 250 additional [reflection extension programs](https://github.com/php
 
 `ReflectionParameter` prints a constant default by name, even if the constant is undefined. A parameter declared `iterable` prints as `Traversable|array` in this description, although casting its `ReflectionNamedType` to a string gives `iterable`. Kin handles literal arrays and scalar defaults here. Deferred arrays containing constants and object initializers remain unsupported.
 
-Class, method, property, class constant and enum reflectors can autoload class names passed as strings. A throwing loader reaches `ReflectionMethod` callers directly. `ReflectionProperty` wraps the same failure in a `ReflectionException` and keeps the loader exception in `getPrevious()`. The deprecated single-argument method constructor does not yet autoload in Kin.
+Class, method, property, class constant and enum reflectors can autoload class names passed as strings. A throwing loader reaches `ReflectionMethod` callers directly. `ReflectionProperty` wraps the same failure in a `ReflectionException` and keeps the loader exception in `getPrevious()`. The deprecated `new ReflectionMethod('Late::run')` can use an autoloader registered by its own deprecation handler. Passing an explicit `null` as the second argument skips the deprecation.
 
 [`ReflectionClass`](reflection.blood) accepts an object or a class name. `ReflectionObject` keeps the instance alive and sees dynamic fields added or removed after construction. Calling its constructor again replaces the inspected instance. `Error` and `Exception` both store the source line, but only `Exception` declares a default for it. Queries cover canonical names, namespaces, parents, modifiers, instantiability, cloning, instance and subclass checks, interfaces and direct trait imports and aliases. `newInstance()` and `newInstanceArgs()` call public user constructors, including inherited ones. The array form preserves named arguments and references. `newInstanceWithoutConstructor()` skips even private constructors on user classes. Promoted parameter defaults stay unapplied, but destructors still run. Most internal constructors remain unsupported.
 
