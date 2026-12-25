@@ -101,7 +101,8 @@ priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Ou
             if owner == "ReflectionObject" || owner == "ReflectionEnum" { text.push(", overwrites ReflectionClass") }
             if owner == "ReflectionEnumUnitCase" { text.push(", overwrites ReflectionClassConstant") }
             if owner == "ReflectionEnumBackedCase" { text.push(", overwrites ReflectionEnumUnitCase") }
-            if linked_type(owner) && h.tables[id].attribute_scope != owner { text.push(", inherits $owner") }
+            let scope = h.tables[id].attribute_scope
+            if (linked_type(owner) || owner == "Iterator") && !scope.is_empty() && scope != owner { text.push(", inherits $owner") }
             let contract = internal_prototype(owner, name)
             if !contract.is_empty() { text.push(", prototype $contract") }
             if name == "__construct" { text.push(", ctor") }
@@ -110,7 +111,7 @@ priv fn reflector_text(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Ou
             if (flags & 64) != 0 { text.push("abstract ") }
             if (flags & 16) != 0 { text.push("static ") }
             text.push("${w[2]} method $name ] {\n")
-            text.push(signature_text(mut h, code, owner, w, "", linked_type(owner) || (date_reflector(owner) && tentative_date_return(name)), mut out))
+            text.push(signature_text(mut h, code, owner, w, "", tentative_contract(owner, name), mut out))
             return .Binary(std.bytes.of_str(text))
         }
         if target < code.len() && (code[target].words[0] == "hook" || code[target].words[0] == "abstract_hook") {

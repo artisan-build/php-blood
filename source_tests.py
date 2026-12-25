@@ -1075,6 +1075,14 @@ if __name__ == '__main__':
             public function &getTimestamp() { static $n = 2; return $n; }
         }
         echo 'declared';''')
+    compare_source('storage methods and their prototypes expose different return contracts', b'''<?php
+        $r=new ReflectionClass(SplObjectStorage::class);
+        foreach (['seek','count','offsetSet','attach','serialize'] as $name) {
+            $m=$r->getMethod($name); echo $m;
+            if ($m->hasPrototype()) echo $m->getPrototype();
+            foreach ($m->getAttributes() as $attr) var_dump($attr->getTarget(),$attr->getArguments());
+        }
+        echo new ReflectionMethod(SeekableIterator::class,'current');''')
     compare_source('native method order controls tentative return diagnostics', b'''<?php
         class Bag extends SplObjectStorage {
             function current() {}
@@ -2120,6 +2128,8 @@ for ($i = 0; $i < 2; ++$i) {
                  'spl_iterator_to_array_error', 'SplFixedArray_change_size_during_iteration', 'SplFixedArray_offsetExists_less_than_zero',
                  'SplFixedArray_setsize_grow', 'fixedarray_006', 'fixedarray_007', 'fixedarray_014',
                  'recursive_tree_iterator_002', 'recursive_tree_iterator_004', 'recursive_tree_iterator_008',
+                 'SplObjectStorage/SplObjectStorage_offsetGet', 'SplObjectStorage/SplObjectStorage_offsetGet_missing_object',
+                 'SplObjectStorage/SplObjectStorage_unset', 'SplObjectStorage/bug65967',
                  'bug75173', 'bug75155']:
         path = spl / (case + '.phpt')
         parts = read_fixture(path)
@@ -2306,8 +2316,9 @@ for ($i = 0; $i < 2; ++$i) {
                  'ArrayObject/ArrayObject_dump_during_sort', 'ArrayObject/ArrayObject_exchange_array_during_sorting',
                  'ArrayObject/ArrayObject__serialize_saves_iterator_class',
                  'ArrayObject/arrayObject_getIteratorClass_basic1', 'ArrayObject/arrayObject_setIteratorClass_error1',
-                 'SplObjectStorage/observer_001', 'SplObjectStorage/observer_002', 'SplObjectStorage/observer_008',
-                 'SplObjectStorage/bug53144', 'SplObjectStorage/bug61453',
+                 'SplObjectStorage/observer_001', 'SplObjectStorage/observer_002', 'SplObjectStorage/observer_007',
+                 'SplObjectStorage/observer_008', 'SplObjectStorage/observer_009', 'SplObjectStorage/observer_010',
+                 'SplObjectStorage/bug49263', 'SplObjectStorage/bug53071', 'SplObjectStorage/bug53144', 'SplObjectStorage/bug61453',
                  'SplObjectStorage/SplObjectStorage_current_empty_storage',
                  'SplObjectStorage/SplObjectStorage_getInfo_empty_storage',
                  'SplObjectStorage/SplObjectStorage_setInfo_empty_storage',

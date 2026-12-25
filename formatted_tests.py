@@ -616,6 +616,7 @@ if __name__ == '__main__':
                     'spl_autoload_013', 'spl_autoload_unregister_without_registrations',
                     'class_uses_variation', 'class_implements_variation',
                     'SplObjectStorage/SplObjectStorage_coalesce', 'SplObjectStorage/SplObjectStorage_var_dump',
+                    'SplObjectStorage/observer_003', 'SplObjectStorage/observer_004',
                     'SplObjectStorage/observer_005', 'SplObjectStorage/observer_006', 'serialize_property_tables',
                     'ArrayObject/arrayObject_getFlags_basic2', 'ArrayObject/arrayObject_setFlags_basic1',
                     'ArrayObject/arrayObject_setFlags_basic2',

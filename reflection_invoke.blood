@@ -9,7 +9,7 @@ priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label
     if reflector_constructor(owner, name) { out.unsupported = true; return b }
     let closure = label == "getClosure"
     let generated = target == code.len() && class_kind(code, owner) == "enum" && enum_methods(code, owner).contains(name)
-    if !generated && !invoke && !linked_type(owner) && owner != "Generator" && (target >= code.len() || code[target].words[0] == "abstract_hook") {
+    if !generated && !invoke && !container_method_owner(owner) && owner != "Generator" && (target >= code.len() || code[target].words[0] == "abstract_hook") {
         if closure { out.unsupported = true }
         else { out.fatal = "ReflectionException: Trying to invoke abstract method $owner::$name()" }
         return b
@@ -47,7 +47,7 @@ priv fn reflected_method_binding(h: Heap, code: Vec<Instruction>, id: u64, label
             return b
         }
         if invoke { return resolve_callable(h, code, obj, mut out) }
-        if linked_type(owner) || owner == "Generator" { b.builtin = "$owner::$name" }
+        if container_method_owner(owner) || owner == "Generator" { b.builtin = "$owner::$name" }
         b.called = h.tables[receiver].lineage[0].clone()
         b.receiver = obj.clone()
     } else if closure {
@@ -263,7 +263,7 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
             let name = b.builtin[b.scope.len()+2..].clone()
             let values: Vec<Value> = []
             if packed && args[1] is .Array(src) {
-                if linked_type(b.scope) || b.scope == "Generator" {
+                if container_method_owner(b.scope) || b.scope == "Generator" {
                     native_method_arguments(h, src, internal_signature(b.scope, name), mut values, mut out)
                 } else { enum_arguments(h, src, name, mut values, mut out) }
             } else { for i in 1..args.len() { values.push(args[i].clone()) } }
@@ -273,12 +273,12 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
                     if spread || h.tables[obj].generator == 0 { out.unsupported = true; return pc }
                     return drive_generator(mut h, code, pc, obj, name, .Some(move values), mut out)
                 }
-                if linked_type(b.scope) && b.receiver is .Object(obj) {
-                    if spread || !linked_backed(h.tables[obj]) { out.unsupported = true; return pc }
+                if container_method_owner(b.scope) && b.receiver is .Object(obj) {
+                    if spread || (!linked_backed(h.tables[obj]) && !inherits(h.tables[obj], "SplObjectStorage")) { out.unsupported = true; return pc }
                     bound = h.vars[variable(w[4])]
                     let strict = h.strict
                     h.strict = false
-                    linked_apply(mut h, obj, b.scope, name, mut values, w[2], mut out)
+                    container_apply(mut h, obj, b.scope, name, mut values, w[2], mut out)
                     h.strict = strict
                 } else {
                     let result = enum_result(mut h, code, b.scope, name, values, false, mut out)

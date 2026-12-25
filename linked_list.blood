@@ -137,7 +137,11 @@ priv fn native_method_arguments(h: Heap, src: u64, header: Vec<str>, mut args: V
     }
 }
 
-priv fn linked_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, offset: u64, mut out: Output) {
+priv fn container_method_owner(owner: str) -> bool {
+    linked_type(owner) || owner == "SplObjectStorage"
+}
+
+priv fn container_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, offset: u64, mut out: Output) {
     let w = code[pc].words
     if method == "__construct" || method == "__clone" { return }
     let owner = synthetic_owner(h.tables[id].fields[0].owner, method)
@@ -154,7 +158,7 @@ priv fn linked_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, metho
             if !out.fatal.is_empty() { return }
         } else { args.push(read_value(h, w[i], mut out)) }
     }
-    linked_apply(mut h, id, owner, label, mut args, w[2], mut out)
+    container_apply(mut h, id, owner, label, mut args, w[2], mut out)
     if !out.fatal.is_empty() {
         let inputs = trace_inputs(mut h, args)
         let receiver = create(mut h, .Object(id))
@@ -163,7 +167,12 @@ priv fn linked_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, metho
     }
 }
 
-priv fn linked_apply(mut h: Heap, id: u64, owner: str, label: str, mut args: Vec<Value>, dst: str, mut out: Output) {
+priv fn container_apply(mut h: Heap, id: u64, owner: str, label: str, mut args: Vec<Value>, dst: str, mut out: Output) {
+    if owner == "SplObjectStorage" {
+        let result = object_storage_call(mut h, id, label, mut args, mut out)
+        if out.fatal.is_empty() && !out.unsupported { write_slot(mut h, dst, move result, mut out) }
+        return
+    }
     let src = iterator_storage(h, id)
     let size = h.tables[src].entries.len()
     let method = std.text.ascii_lower_str(label)

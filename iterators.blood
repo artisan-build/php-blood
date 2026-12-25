@@ -208,10 +208,10 @@ priv fn collection_methods(name: str) -> Vec<str> {
     []
 }
 
-priv fn collection_signature(code: Vec<Instruction>, target: u64, owner: str, contract: str, method: str, mut out: Output) {
-    let header = code[target].words
+priv fn collection_header(contract: str, method: str) -> Vec<str> {
     let fixed = contract == "SplFixedArray"
     let hint = match method {
+        "seek" => "void", "hasChildren" => "bool", "getChildren" => "?RecursiveIterator", "getInnerIterator" => "?Iterator",
         "serialize" | "unserialize" => "",
         "next" | "rewind" | "attach" | "detach" | "notify" | "update" => "void",
         "offsetSet" | "offsetUnset" => "void",
@@ -221,16 +221,23 @@ priv fn collection_signature(code: Vec<Instruction>, target: u64, owner: str, co
         "getIterator" => if fixed { "Iterator" } else { "Traversable" },
         "jsonSerialize" => if fixed { "array" } else { "mixed" }, _ => "mixed",
     }
-    if header[0] == "static_method" { out.fatal = "Fatal error: Cannot make non static method $contract::$method() static in class $owner"; return }
-    if header[2] != "public" { out.fatal = "Fatal error: Access level to ${header[1]}() must be public (as in class $contract)"; return }
-    // Internal interfaces enforce parameters even when the return type is tentative.
-    let required: Vec<str> = ["abstract_method", "$contract::$method", "public", move hint]
+    let required: Vec<str> = ["internal_method", "$contract::$method", "public", move hint]
+    if method == "seek" { required.push("$$offset"); required.push(""); required.push("int") }
     if method == "unserialize" { required.push("$$data"); required.push(""); required.push("string") }
     if method == "update" { required.push("$$subject"); required.push(""); required.push("SplSubject") }
     if method == "attach" || method == "detach" { required.push("$$observer"); required.push(""); required.push("SplObserver") }
     if method.starts_with("offset") { required.push("$$offset"); required.push(""); required.push("mixed") }
     if method == "offsetSet" { required.push("$$value"); required.push(""); required.push("mixed") }
-    let tentative = !fixed || (method != "getIterator" && method != "jsonSerialize")
+    required
+}
+
+priv fn collection_signature(code: Vec<Instruction>, target: u64, owner: str, contract: str, method: str, mut out: Output) {
+    let header = code[target].words
+    if header[0] == "static_method" { out.fatal = "Fatal error: Cannot make non static method $contract::$method() static in class $owner"; return }
+    if header[2] != "public" { out.fatal = "Fatal error: Access level to ${header[1]}() must be public (as in class $contract)"; return }
+    let required = collection_header(contract, method)
+    required[0] = "abstract_method"
+    let tentative = contract != "SplFixedArray" || (method != "getIterator" && method != "jsonSerialize")
     internal_contract(code, target, move required, tentative, mut out)
 }
 
