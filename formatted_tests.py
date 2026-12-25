@@ -43,6 +43,7 @@ COMPANIONS = {
     ROOT / 'early_binding_unreachable.inc': 'a3f70498b0349c42763cd600c6235a7a6b91d02576b4bc1e511bc0f99f02b71a',
     ROOT / 'no_early_binding_if_already_declared.inc': '053e2f6e92f34af18848eb6287334ab08ed220b2cb9ebb9ad0a13f3baa62d4a4',
     ROOT / 'try/exceptions.inc': '5c5332f21cea299dc1abfa3fbcd2f3d39c9fe04bdce25de22661e7a86f06251c',
+    ROOT / 'return_types/classes.php.inc': 'eeca4803e9767c27b430ddda8bcf7672516e095afc908e84d8276a5c2b4b3b2a',
     ROOT / 'anon/bug77652.inc': 'a84ed18381cd4e7537c8038749935409be3bacc2ca7cfcf8a17867f0bccd009d',
     ROOT / 'constexpr/constant_expressions_exceptions.inc': 'b4471d4f130a2ec400090bfc916ae22d9ca313cef9ec99edbc493eca683b790e',
     **{ROOT / f'constants/fixtures/folder{i}/fixture.inc':
@@ -280,7 +281,7 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
             if name.startswith(b'highlight.'):
                 args.extend(['--highlight', name.decode(), value])
         for name, value in options.items():
-            if (name in (b'disable_classes', b'error_log', b'opcache.optimization_level', b'opcache.jit_hot_func', b'pcre.jit')
+            if (name in (b'disable_classes', b'error_log', b'opcache.enable_cli', b'opcache.optimization_level', b'opcache.jit_hot_func', b'pcre.jit')
                     or name.startswith((b'session.', b'INI:')) or b'[' in name
                     or (name in (b'register_argc_argv', b'zend.exception_ignore_args') and not value)):
                 args.extend(['--config-only', name.decode(), str(value)])

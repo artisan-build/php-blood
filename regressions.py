@@ -135,6 +135,18 @@ string(1) "2"
 '''
     if check_fixture(Path('threshold.phpt'), parse_fixture(threshold)) != 'pass':
         raise SystemExit('Inactive JIT threshold lost its startup setting')
+    cli_cache = title + b'''--INI--
+opcache.enable_cli=1
+--FILE--
+<?php $k='opcache.enable_cli'; var_dump(ini_get($k), get_cfg_var($k), ini_set($k, 0), ini_get($k));
+--EXPECT--
+string(1) "1"
+string(1) "1"
+bool(false)
+string(1) "1"
+'''
+    if check_fixture(Path('cli_cache.phpt'), parse_fixture(cli_cache)) != 'pass':
+        raise SystemExit('Lost read-only CLI cache setting')
     for invalid in [b'-1', b'256', b'02', b'2;foo', b'2\n#extension=foo', b'2\n;bad=value']:
         if parse_fixture(threshold.replace(b'func=2', b'func=' + invalid)) is not None:
             raise SystemExit('Accepted ambiguous JIT threshold or comment')
@@ -271,6 +283,7 @@ bool(true)
         if not fixture or fixture[3] != {b'precision': digits}:
             raise SystemExit(f'Lost PHPT precision: {digits}')
     for section in [b'--INI--\nopcache.optimization_level=-1', b'--INI--\nopcache.optimization_level=0;foo',
+                    b'--INI--\nopcache.enable_cli=2', b'--INI--\nopcache.enable_cli=1;foo',
                     b'--INI--\narg_separator.output=;', b'--INI--\narg_separator.output=&amp;',
                     b'--INI--\npcre.jit=1', b'--INI--\npcre.recursion_limit=100001', b'--INI--\npcre.backtrack_limit=1000001',
                     b'--INI--\npcre.recursion_limit=1;foo', b'--INI--\npcre.backtrack_limit=-1',

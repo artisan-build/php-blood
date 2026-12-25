@@ -2033,6 +2033,29 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 next = ins.target
             }
         }
+        else if op == "eval_anonymous" {
+            let at = ins.target
+            while at < code.len() && code[at].words[0] == "class" { at = code[at].target }
+            if at >= code.len() || code[at].words[0] != "pending_anonymous" { out.unsupported = true; break }
+            let serial: u64 = 0
+            for entry in code { if entry.words[0] == "class" && entry.words[1].contains("@anonymous") { serial += 1 } }
+            let name = "${ins.words[1]}${anonymous_suffix(serial)}"
+            if ins.words.len() == 5 {
+                let text = binary_text(read_value(h, ins.words[2], mut out))
+                let prefix = ins.words[3]
+                let suffix = ins.words[4]
+                if text.len() > 1048576 || text.len() <= prefix.len()+suffix.len() || !text.starts_with(prefix) || !text.ends_with(suffix) { out.unsupported = true; break }
+                let field = text[prefix.len()..text.len()-suffix.len()].clone()
+                if !identifier_start(field.byte(0)) { out.unsupported = true; break }
+                for i in 1..field.len() { if !identifier_byte(field.byte(i)) { out.unsupported = true; break } }
+                if out.unsupported { break }
+                code[at].words[5] = move field
+            }
+            code[at].words[0] = "class"
+            code[at].words[1] = name.clone()
+            code[pc+1].words[2] = move name
+            code[pc+1].target = at
+        }
         else if op == "eval_new" {
             // Only the unqualified class operand can vary between calls.
             let text = binary_text(read_value(h, ins.words[1], mut out))
