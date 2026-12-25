@@ -1138,6 +1138,8 @@ Base64 reads and writes keep independent incomplete groups. A failed read can le
 
 Removing a Base64 encoder flushes its pending group through later filters. On a memory stream containing `abcd`, read `Y` and then remove the read encoder. PHP returns `WJjjZA==` next, with an extra `j`. [PHP resets the read position](https://github.com/php/php-src/blob/php-8.5.7/main/streams/filter.c#L455-L468) before subtracting it from the buffer length, leaving the previous suffix in place.
 
+The same thing happens with a PHP-defined read filter. Uppercase `abcdefg`, read `ABC`, then remove a filter that emits `!` when closing. With the default chunk size PHP returns `DEFGEFG!`. With two-byte chunks only `D` remains buffered, so PHP returns `DD!efg`. A failed flush warns and leaves the filter attached.
+
 Appending `convert.base64-decode` can [fail before the first filtered read](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/tests/filters/filter_errors_convert_base64_decode.phpt). If the remaining bytes are already buffered and contain invalid padding, PHP warns twice and leaves them readable. Prepending skips the waiting bytes.
 
 Kin supports these read filters in `php://filter` URLs over data, memory, temporary streams and absolute supplied paths. The [PHP wrapper](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/php_fopen_wrapper.c#L339-L383) opens the inner stream before looking up filters. `php://filter/resource=data:,ab` returns `ab` but also warns twice because PHP looks for a filter named `resource=data:,ab`. `php://filter//resource=data:,ab` returns the same bytes quietly. URL filters have no separate resource handles. Kin limits the filter list to 4,096 bytes and refuses nested filter URLs.

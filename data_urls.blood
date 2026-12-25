@@ -1163,7 +1163,11 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         for i in 0..h.streams.len() {
             for j in 0..h.streams[i].chain.len() {
                 if h.streams[i].chain[j].id != id { continue }
-                if h.streams[i].chain[j].kind == "callback" { out.unsupported = true; return .Null }
+                if h.streams[i].chain[j].kind == "callback" {
+                    if h.brigades.input != 0 { out.unsupported = true; return .Null }
+                    h.brigades.stream = i
+                    return .Undefined
+                }
                 if h.streams[i].chain[j].receiver != 0 {
                     h.next_resource += 2
                     diagnose(mut out, "Warning: stream_filter_remove(): Unable to flush filter, not removing")
@@ -1185,16 +1189,8 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
                         h.streams[i].chain[j].removed = false
                         return .Bool(false)
                     }
-                    if !tail.is_empty() {
-                        // PHP compacts unread bytes, then subtracts the already
-                        // reset read position. The old suffix stays visible.
-                        let n = h.streams[i].consumed
-                        let size = h.streams[i].decoded.len()
-                        if size+tail.len() > 1048576 { out.unsupported = true; return .Null }
-                        for k in 0..size-n { h.streams[i].decoded[k] = h.streams[i].decoded[k+n] }
-                        h.streams[i].consumed = 0
-                        for b in tail { h.streams[i].decoded.push(b) }
-                    }
+                    append_filter_tail(mut h.streams[i], tail, mut out)
+                    if out.unsupported { return .Null }
                 }
                 // PHP returns only the write handle when it installs both.
                 let both = h.streams[i].chain[j].mode == 3

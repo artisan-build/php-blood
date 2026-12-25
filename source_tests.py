@@ -3646,6 +3646,23 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(fgetcsv($s, escape:''), stream_get_contents($s, 1, 0), feof($s));
         var_dump(stream_copy_to_stream($s, $t, 2, 1), stream_copy_to_stream($s, $t));
         rewind($s); var_dump(stream_get_line($s, 2, ','), ftell($s), ftell($t));''')
+    compare_source('removing a read filter replays only the last buffer suffix', br'''<?php
+        class F extends php_user_filter {
+            function filter($in, $out, &$n, $closing): int {
+                while ($b = stream_bucket_make_writeable($in)) {
+                    $b->data = strtoupper($b->data); stream_bucket_append($out, $b);
+                }
+                if ($closing) stream_bucket_append($out, stream_bucket_new($this->stream, '!'));
+                return PSFS_PASS_ON;
+            }
+            function onClose(): void { global $f; var_dump($f); }
+        }
+        stream_filter_register('f', F::class);
+        foreach ([2, 8192] as $size) {
+            $s = fopen('php://memory', 'w+'); fwrite($s, 'abcdefg'); rewind($s);
+            stream_set_chunk_size($s, $size); $f = stream_filter_append($s, 'f', 1);
+            var_dump(fread($s, 3), stream_filter_remove($f), stream_get_contents($s)); fclose($s);
+        }''')
     compare_source('only the last stream owner triggers filter cleanup', br'''<?php
         class F extends php_user_filter {
             function onClose(): void { echo 'closed'; debug_print_backtrace(); }
