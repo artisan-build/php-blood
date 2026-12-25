@@ -3646,6 +3646,24 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(fgetcsv($s, escape:''), stream_get_contents($s, 1, 0), feof($s));
         var_dump(stream_copy_to_stream($s, $t, 2, 1), stream_copy_to_stream($s, $t));
         rewind($s); var_dump(stream_get_line($s, 2, ','), ftell($s), ftell($t));''')
+    compare_source('filtered transfers expose completed blocks to output handlers', br'''<?php
+        class F extends php_user_filter {
+            function filter($in, $out, &$n, $closing): int {
+                while ($b = stream_bucket_make_writeable($in)) {
+                    $b->data .= '!'; stream_bucket_append($out, $b);
+                }
+                return PSFS_PASS_ON;
+            }
+        }
+        stream_filter_register('f', F::class);
+        $s = fopen('php://memory', 'w+'); $t = fopen('php://memory', 'w+');
+        fwrite($s, str_repeat('a', 8193)); rewind($s); stream_filter_append($s, 'f', 1);
+        ob_start(function ($bytes) use ($s) {
+            return strlen($bytes) . ':' . ftell($s) . ':' . (int)feof($s) . ';';
+        }, 1);
+        $n = fpassthru($s); ob_end_flush(); var_dump($n);
+        rewind($s); var_dump(stream_copy_to_stream($s, $t, 8193), ftell($s));
+        rewind($t); var_dump(substr(stream_get_contents($t), -2));''')
     compare_source('removing a read filter replays only the last buffer suffix', br'''<?php
         class F extends php_user_filter {
             function filter($in, $out, &$n, $closing): int {
