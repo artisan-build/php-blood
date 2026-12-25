@@ -2060,7 +2060,8 @@ for ($i = 0; $i < 2; ++$i) {
                  'SplDoublyLinkedList_offsetUnset_greater_than_elements', 'SplDoublyLinkedList_top_empty',
                  'SplQueue_setIteratorMode', 'SplQueue_setIteratorMode_param_lifo', 'SplStack_setIteratorMode',
                  'spl_iterator_to_array_error', 'SplFixedArray_change_size_during_iteration', 'SplFixedArray_offsetExists_less_than_zero',
-                 'SplFixedArray_setsize_grow', 'fixedarray_006', 'fixedarray_007', 'fixedarray_014']:
+                 'SplFixedArray_setsize_grow', 'fixedarray_006', 'fixedarray_007', 'fixedarray_014',
+                 'bug75173', 'bug75155']:
         path = spl / (case + '.phpt')
         parts = read_fixture(path)
         result = check_fixture(path, parts) if parts else 'excluded'
@@ -2094,7 +2095,13 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump($cached->valid(),$cached->key(),$cached->current(),$direct->current());
         try{iterator_to_array(new IteratorIterator(new LimitIterator($a,3)));}
         catch(OutOfBoundsException $e){echo $e->getTraceAsString();}''')
+    compare_source('AppendIterator refreshes the key on current and keeps a hidden foreach cursor', b'''<?php
+        $a=new ArrayIterator(['first'=>2,'second'=>5]);$i=new AppendIterator;
+        $i->append($a);$a->next();var_dump($i->key(),$i->current(),$i->key());
+        foreach($i as $v){var_dump(spl_object_id(new stdClass));break;}
+        var_dump(spl_object_id(new stdClass));''')
     for case in ['ArrayObject/array_009', 'iterator_024', 'iterator_028', 'iterator_070', 'spl_004',
+                 'iterator_013', 'spl_006', 'bug74519',
                  'iterator_010', 'iterator_011', 'iterator_012', 'iterator_032', 'iterator_038', 'gh19577',
                  'spl_limit_iterator_check_limits', 'spl_iterator_iterator_constructor', 'ArrayObject/array_016',
                  'spl_iterator_getcallchildren', 'spl_recursive_iterator_iterator_key_case',

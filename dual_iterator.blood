@@ -1,10 +1,11 @@
 namespace php_blood
 
 priv fn dual_iterator(name: str) -> bool {
-    name == "IteratorIterator" || name == "InfiniteIterator" || name == "NoRewindIterator" || name == "LimitIterator"
+    name == "IteratorIterator" || name == "InfiniteIterator" || name == "NoRewindIterator" || name == "LimitIterator" || name == "AppendIterator"
 }
 
 priv fn dual_owner(owner: str, name: str) -> str {
+    if owner == "AppendIterator" && name == "key" { return "IteratorIterator" }
     if name == "getInnerIterator" || (owner == "LimitIterator" && (name == "current" || name == "key")) || (owner == "InfiniteIterator" && name != "__construct" && name != "next") { return "IteratorIterator" }
     owner.clone()
 }
@@ -35,7 +36,7 @@ priv fn dual_error(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, name: 
     } else { internal_exception(mut h, code, name, owner, receiver, inputs, mut out) }
     if !nested { return }
     let current = id
-    while true {
+    for _ in 0..65 {
         let .Array(state) = h.cells[h.tables[current].reflected_object].value else { return }
         let inner = h.tables[state].entries[0].cell
         let .Object(child) = h.cells[inner].value else { return }
@@ -54,20 +55,34 @@ priv fn dual_error(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, name: 
     }
 }
 
+priv struct IteratorBudget { remaining: u64, depth: u64 }
+
 priv fn dual_step(mut h: Heap, id: u64, method: str, position: i64, mut out: Output) -> Value {
-    let budget: u64 = 100000
+    let budget = IteratorBudget { remaining: 100000, depth: 0 }
     dual_advance(mut h, id, method, position, mut budget, mut out)
 }
 
 // NoRewindIterator reads through to its source. The others keep a snapshot
 // even when another reference moves the underlying cursor.
-priv fn dual_advance(mut h: Heap, id: u64, method: str, position: i64, mut budget: u64, mut out: Output) -> Value {
-    if budget == 0 { out.unsupported = true }
+priv fn dual_advance(mut h: Heap, id: u64, method: str, position: i64, mut budget: IteratorBudget, mut out: Output) -> Value {
+    if budget.remaining == 0 || budget.depth > 65 { out.unsupported = true }
     if out.unsupported || !out.fatal.is_empty() { return .Null }
-    budget -= 1
+    budget.remaining -= 1
     let owner = h.tables[id].lineage[0].clone()
-    if !dual_iterator(owner) { return native_step(mut h, id, method, mut out) }
+    if !dual_iterator(owner) {
+        if owner != "ArrayIterator" && owner != "RecursiveArrayIterator" && owner != "EmptyIterator" { out.unsupported = true; return .Null }
+        return native_step(mut h, id, method, mut out)
+    }
     let .Array(state) = h.cells[h.tables[id].reflected_object].value else { out.unsupported = true; return .Null }
+    budget.depth += 1
+    let value = if owner == "AppendIterator" { append_step(mut h, state, method, mut budget, mut out) }
+        else { wrapped_step(mut h, id, state, method, position, mut budget, mut out) }
+    budget.depth -= 1
+    move value
+}
+
+priv fn wrapped_step(mut h: Heap, id: u64, state: u64, method: str, position: i64, mut budget: IteratorBudget, mut out: Output) -> Value {
+    let owner = h.tables[id].lineage[0].clone()
     let .Object(inner) = detail(h, state, 0) else { assert false; return .Null }
     if method == "getInnerIterator" { return .Object(inner) }
     set_detail(mut h, state, 5, .Null)
@@ -135,12 +150,23 @@ priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, w: Ve
     let label = "${dual_owner(owner, name)}::$name"
     let ctor = name == "__construct"
     let count = w.len()-4
-    let min: u64 = if ctor || name == "seek" { 1 } else { 0 }
+    let min: u64 = if (ctor && owner != "AppendIterator") || name == "seek" || name == "append" { 1 } else { 0 }
     let max = if ctor && owner == "LimitIterator" { 3 } else if ctor && owner == "IteratorIterator" { 2 } else { min }
     if count < min || count > max {
         let bound = if max == 0 { "exactly 0 arguments" } else if max == 1 { "exactly 1 argument" } else if count == 0 { "at least 1 argument" } else { "at most $max arguments" }
         out.fatal = "ArgumentCountError: $label() expects $bound, $count given"
         return .Null
+    }
+    if name == "append" {
+        let arg = read_value(h, w[4], mut out)
+        if !exact_type(h, arg, "Iterator") {
+            out.fatal = "TypeError: $label(): Argument #1 ($$iterator) must be of type Iterator, ${given_type(h, arg)} given"
+            return .Null
+        }
+        let .Array(state) = h.cells[h.tables[id].reflected_object].value else { out.unsupported = true; return .Null }
+        let .Object(list) = detail(h, state, 3) else { assert false; return .Null }
+        let _ = storage_offset(mut h, list, "offsetset", .Null, move arg, mut out)
+        return dual_step(mut h, id, name, 0, mut out)
     }
     if !ctor {
         let pos = if name == "seek" { spl_integer(mut h, read_value(h, w[4], mut out), label, 1, "offset", mut out) } else { 0 }
@@ -148,6 +174,16 @@ priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, w: Ve
         return dual_step(mut h, id, name, pos, mut out)
     }
     if h.tables[id].reflected_object != 0 { out.fatal = "BadMethodCallException: $owner::getIterator() must be called exactly once per instance"; return .Null }
+    if owner == "AppendIterator" {
+        let list = array_iterator(mut h, "ArrayIterator")
+        let state = trace_inputs(mut h, [.Null, .Undefined, .Undefined, move list, .Null, .Null])
+        h.tables[state].internal_storage = true
+        let token = handle(mut h)
+        h.cells[h.tables[state].entries[3].cell].iterator_handle = token
+        let cell = create(mut h, .Array(state))
+        h.tables[id].reflected_object = cell
+        return .Null
+    }
     let arg = read_value(h, w[4], mut out)
     let type = if owner == "IteratorIterator" { "Traversable" } else { "Iterator" }
     if !exact_type(h, arg, type) {
