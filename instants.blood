@@ -218,14 +218,20 @@ priv fn static_date_header(name: str) -> Vec<str> {
     ["static_method", "$owner::createFrom$suffix", "public", "static", "$$object", "", hint.clone()]
 }
 
+priv fn interval_header(name: str) -> Vec<str> {
+    match std.text.ascii_lower_str(name) {
+        "__construct" => ["method", "__construct", "public", "", "$$duration", "", "string"],
+        "format" | "__serialize" | "__unserialize" => instant_method_header(name, false),
+        _ => [],
+    }
+}
+
 priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) -> Vec<str> {
     if name.contains("::") { return static_date_header(name) }
     let .Object(id) = h.cells[h.vars[variable(slot)]].value else { return [] }
     if inherits(h.tables[id], "DateInterval") {
         if implementation(code, h.tables[id].lineage[0], name) < code.len() { return [] }
-        if std.text.eq_ignore_ascii_case(name, "__construct") { return ["method", "__construct", "public", "", "$$duration", "", "string"] }
-        if std.text.eq_ignore_ascii_case(name, "format") || std.text.eq_ignore_ascii_case(name, "__serialize") || std.text.eq_ignore_ascii_case(name, "__unserialize") { return instant_method_header(name, false) }
-        return []
+        return interval_header(name)
     }
     let zone = inherits(h.tables[id], "DateTimeZone")
     if !zone && !inherits(h.tables[id], "DateTimeInterface") { return [] }

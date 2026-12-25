@@ -1755,6 +1755,10 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
         var_dump($e->valid(), iterator_to_array($e));
         try { $e->current(); } catch (BadMethodCallException $ex) { echo $ex->getMessage(); }''')
     compare_source('date prototypes and internal default spellings', b'''<?php
+        foreach ((new ReflectionClass(DateInterval::class))->getMethods() as $method) {
+            echo $method;
+            foreach ($method->getAttributes() as $attr) { var_dump($attr->getArguments()); }
+        }
         $p = new ReflectionParameter([DateTimeZone::class, 'getTransitions'], 'timestampBegin');
         var_dump($p->getDefaultValueConstantName(), $p->getDefaultValue());
         echo $p->getDeclaringFunction();

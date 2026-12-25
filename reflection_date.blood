@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv fn date_reflector(owner: str) -> bool {
-    owner == "DateTime" || owner == "DateTimeImmutable" || owner == "DateTimeZone" || owner == "DateTimeInterface"
+    owner == "DateTime" || owner == "DateTimeImmutable" || owner == "DateTimeZone" || owner == "DateTimeInterface" || owner == "DateInterval"
 }
 
 priv fn date_method_flags(owner: str, name: str) -> i64 {
@@ -28,17 +28,19 @@ priv fn date_signature(owner: str, name: str) -> Vec<str> {
         "listIdentifiers" => ["", "", "", "array", "$$timezoneGroup", "DateTimeZone::ALL", "int", "$$countryCode", "n", "?string"],
         "listAbbreviations" => ["", "", "", "array"],
         "__wakeup" => ["", "", "", "void"],
+        "createFromDateString" => ["", "", "", "DateInterval", "$$datetime", "", "string"],
         "diff" => ["", "", "", "DateInterval", "$$targetObject", "", "DateTimeInterface", "$$absolute", "f", "bool"],
         "modify" => ["", "", "", owner.clone(), "$$modifier", "", "string"],
         "add" | "sub" => ["", "", "", owner.clone(), "$$interval", "", "DateInterval"],
         _ => if date_method_flags(owner, name) == 17 { static_date_header(full) }
+            else if owner == "DateInterval" { interval_header(name) }
             else { instant_method_header(name, owner == "DateTimeZone") },
     }
     if w.is_empty() { return [] }
     w[0] = "internal_method"
     w[1] = move full
     w[2] = "public"
-    if name == "__construct" && owner != "DateTimeZone" { w[5] = "s${std.enc.hex_str("now")}"; w[8] = "n" }
+    if name == "__construct" && (owner == "DateTime" || owner == "DateTimeImmutable") { w[5] = "s${std.enc.hex_str("now")}"; w[8] = "n" }
     if name == "getTransitions" { w[5] = "#PHP_INT_MIN"; w[8] = "i2147483647" }
     if name == "setTime" { w[11] = "i0"; w[14] = "i0" }
     if name == "setISODate" { w[11] = "i1" }
