@@ -43,8 +43,19 @@ priv fn draw_range(mut h: Heap, engine: u64, low: i64, high: i64, mut out: Outpu
     let base = unsigned_bits(low) ^ sign
     let span = (unsigned_bits(high) ^ sign)-base
     let mask: u64 = if span > 0xffffffff { std.u64.MAX } else { 0xffffffff }
-    let rank = base+draw_offset(mut h, engine, span, mask, mut out)
+    signed_rank(base+draw_offset(mut h, engine, span, mask, mut out))
+}
+
+priv fn signed_rank(rank: u64) -> i64 {
+    let sign: u64 = 1 << 63
     if rank < sign { std.i64.MIN+rank.to_i64() } else { (rank-sign).to_i64() }
+}
+
+priv fn range_offset(bits: u64, span: u64, mask: u64) -> Option<u64> {
+    if span == mask { return .Some(bits) }
+    let size = span+1
+    if bits > mask-((mask%size+1)%size) { return .None }
+    .Some(bits%size)
 }
 
 priv fn draw_offset(mut h: Heap, engine: u64, span: u64, mask: u64, mut out: Output) -> u64 needs { Entropy } {
@@ -55,15 +66,8 @@ priv fn draw_offset(mut h: Heap, engine: u64, span: u64, mask: u64, mut out: Out
             bits = bits | (engine_word(mut h, engine, mut out) << 32)
         }
         if out.unsupported { return 0 }
-        if span != mask {
-            let size = span+1
-            if bits > mask-((mask%size+1)%size) {
-                if rejected_draw(mut failures, mut out) { return 0 }
-                continue
-            }
-            bits %= size
-        }
-        return bits
+        if range_offset(bits, span, mask) is .Some(offset) { return offset }
+        if rejected_draw(mut failures, mut out) { return 0 }
     }
 }
 
@@ -102,12 +106,19 @@ priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
     let .Object(engine) = h.cells[cell].value else { out.unsupported = true; return .Null }
     let user = !engine_class(h.tables[engine].lineage[0])
     if user && (method == "nextInt" || method == "nextFloat") {
-        next = start_draw(mut h, code, pc, id, method, args, 8, mut out)
+        next = start_draw(mut h, code, pc, id, method, args, 8, .Raw, mut out)
         return .Null
     }
-    if user && method != "getBytes" { out.unsupported = true; return .Null }
+    if user && method != "getBytes" && method != "getInt" && method != "getFloat" { out.unsupported = true; return .Null }
     let mt = h.tables[engine].lineage[0] == "Random\\Engine\\Mt19937"
-    if method == "getFloat" { return interval_draw(mut h, engine, args, mut out) }
+    if method == "getFloat" {
+        let .Some(grid) = float_grid(mut h, args, mut out) else { return .Null }
+        if user {
+            next = start_draw(mut h, code, pc, id, method, args, 8, .Interval(grid), mut out)
+            return .Null
+        }
+        return grid_value(grid, draw_offset(mut h, engine, grid.span, std.u64.MAX, mut out))
+    }
     if method == "nextInt" { return .Int((engine_word(mut h, engine, mut out) >> 1).to_i64()) }
     if method == "nextFloat" {
         let bits = engine_word(mut h, engine, mut out)
@@ -199,6 +210,14 @@ priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
         let high = spl_integer(mut h, args[1], label, 2, "max", mut out)
         if !out.fatal.is_empty() { return .Null }
         if high < low { out.fatal = "ValueError: $label(): Argument #2 ($$max) must be greater than or equal to argument #1 ($$min)"; return .Null }
+        if user {
+            let sign: u64 = 1 << 63
+            let base = unsigned_bits(low) ^ sign
+            let span = (unsigned_bits(high) ^ sign)-base
+            let width: u64 = if span > 0xffffffff { 8 } else { 4 }
+            next = start_draw(mut h, code, pc, id, method, args, width, .Integer { base, span }, mut out)
+            return .Null
+        }
         // Legacy scaling affects getInt, but not shuffles or key selection.
         if mt && h.tables[engine].engine_words.len() == 626 && h.tables[engine].engine_words[625] == 1 {
             return .Int(legacy_range(engine_word(mut h, engine, mut out), low, high))
@@ -211,7 +230,7 @@ priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
         if n <= 0 { out.fatal = "ValueError: $label(): Argument #1 ($$length) must be greater than 0"; return .Null }
         if n > 1048576 { out.unsupported = true; return .Null }
         if user {
-            next = start_draw(mut h, code, pc, id, method, args, n.to_u64(), mut out)
+            next = start_draw(mut h, code, pc, id, method, args, n.to_u64(), .Raw, mut out)
             return .Null
         }
         let bytes: Vec<u8> = []

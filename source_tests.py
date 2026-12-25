@@ -1395,6 +1395,8 @@ if __name__ == '__main__':
     for case in ['serialize_disallowed', 'methods/__serialize_indirects', 'gh_19765_unserialize',
                  'gh_9186_unserialize', 'methods/getInt_gh9415', 'compatibility_array_rand',
                  'methods/pickArrayKeys_error', 'methods/getBytesFromString_error',
+                 'methods/getInt_expansion_32', 'methods/getInt_expansion_64',
+                 'methods/getFloat_extreme_range', 'methods/getFloat_opposite_signs',
                  'methods/getBytes_expansion', 'engine_unsafe_throws', 'engine_unsafe_exits']:
         path = random_tests.parent / '03_randomizer' / (case+'.phpt')
         if check_fixture(path, read_fixture(path)) != 'pass':
@@ -1409,6 +1411,16 @@ if __name__ == '__main__':
         $r = new Random\Randomizer($e);
         var_dump($r->nextInt(), $r->nextFloat(), $e->calls);
         try { $r->getBytes(1); } catch (Random\BrokenRandomEngineError $x) { echo $x; }''')
+    compare_source('User engines retry whole words and count rejected draws, not callbacks', br'''<?php
+        class E implements Random\Engine {
+            public int $calls = 0;
+            public function generate(): string { return ++$this->calls === 3 ? "abc" : "\xff\xff\xff"; }
+        }
+        $e = new E;
+        $r = new Random\Randomizer($e);
+        var_dump($r->getInt(0, 9), $e->calls);
+        try { $r->getInt(-1, PHP_INT_MAX); } catch (Random\BrokenRandomEngineError $x) { echo $x; }
+        echo $e->calls;''')
     compare_source('Randomizer consumes a wide draw even for a single possible float', br'''<?php
         $e = new Random\Engine\Mt19937(421);
         $r = new Random\Randomizer($e);
