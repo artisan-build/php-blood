@@ -1121,6 +1121,11 @@ if __name__ == '__main__':
         namespace Mixed { const Key=1; use const other\Key; echo Key; }''', b'2')
     compare_source('short ternary chains and nested middle arms stay legal', b'''<?php
         var_dump(0 ?: false ?: 3, true ? false ? 1 : 2 : 3, (1 ? 0 : 1) ?: 4, 0 ?: (1 ? 5 : 6));''')
+    compare_source('INI bitwise operators share precedence and use signed 32-bit words', br'''<?php
+        $s = "a=1|2&4\nb=1|(2&4)\nc=2147483648|0\nd=E_ALL & ~E_WARNING";
+        foreach ([INI_SCANNER_NORMAL, INI_SCANNER_RAW, INI_SCANNER_TYPED] as $mode) {
+            var_dump(parse_ini_string($s, false, $mode));
+        }''')
     compare_source('typed INI scanner keeps quoted and expanded values as strings', br'''<?php
         putenv('KIN_SETTING=123');
         $ini = <<<'INI'
@@ -1986,6 +1991,8 @@ for ($i = 0; $i < 2; ++$i) {
             raise SystemExit(f'Failed standard extension PHPT: {case}')
         print('PASS', case)
     cases = '''
+        gh11010 strings/bug51899 file/bug51094 file/bug63512
+        general_functions/bug47859 general_functions/parse_ini_numeric_entry_name
         url/base64_encode_basic_002 url/parse_url_relative_scheme url/parse_url_basic_011
         strings/parse_str_basic1
         file/basename_basic file/basename_variation1 file/basename_variation2
