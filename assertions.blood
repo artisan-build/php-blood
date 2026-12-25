@@ -398,21 +398,49 @@ priv fn assertion_result(mut h: Heap, mut args: Vec<Value>, mut pending: u64, mu
     .Bool(passed)
 }
 
-priv fn failed_assertion(mut h: Heap, code: Vec<Instruction>, pc: u64, move dst: str, move inputs: Vec<Value>, mut out: Output) -> u64 {
+priv fn failed_assertion(mut h: Heap, code: Vec<Instruction>, pc: u64, move dst: str, move inputs: Vec<Value>, mut out: Output) -> u64 needs { LibMath, WallClock, Regex, Digest } {
     let callback = assert_callback_value(h)
     if callback != Value.Null {
         let binding = resolve_callable(h, code, callback, mut out)
         if !out.fatal.is_empty() {
-            if !(callback is .Binary(_)) { out.unsupported = true; return pc }
-            out.fatal = "Error: Invalid callback ${binary_text(callback)}, ${loader_reason(h, code, callback)}"
+            out.fatal = ""
+            let label = if callback is .Array(id) { binary_text(array_callback_label(h, id) ?? Value.Binary(std.bytes.of_str("Array"))) }
+                else if callback is .Object(obj) { "${h.tables[obj].lineage[0]}::__invoke" }
+                else { binary_text(convert(mut h, callback, "string", mut out)) }
+            out.fatal = "Error: Invalid callback $label, ${loader_reason(h, code, callback)}"
             window_error(mut h, code, "assert", inputs, mut out)
         } else {
-            if binding.target == code.len() { out.unsupported = true; return pc }
-            if h.assert_callback == 0 { set_assert_callback(mut h, move callback) }
-            let cell = h.callbacks[h.assert_callback-1]
             let args: Vec<Value> = [.Binary(std.bytes.of_str(out.file)), .Int(out.line.to_i64()), .Null]
             if inputs.len() == 2 && inputs[1] != Value.Null { args.push(inputs[1].clone()) }
-            return callback_frame(mut h, code, pc, cell, .Assertion { dst: move dst, inputs: move inputs }, move args, mut out)
+            if binding.target < code.len() {
+                if h.assert_callback == 0 { set_assert_callback(mut h, move callback) }
+                let cell = h.callbacks[h.assert_callback-1]
+                return callback_frame(mut h, code, pc, cell, .Assertion { dst: move dst, inputs: move inputs }, move args, mut out)
+            }
+            let name = binding.builtin
+            if name == "var_dump" {
+                let seen: Vec<u64> = []
+                for arg in args { dump(h, arg, "", mut seen, mut out.data) }
+            } else if unary_string(name) || type_predicate(name) || name == "gettype" {
+                out.fatal = "ArgumentCountError: $name() expects exactly 1 argument, ${args.len()} given"
+            } else if counting(name) {
+                out.fatal = "ArgumentCountError: $name() expects at most 2 arguments, ${args.len()} given"
+            } else if name == "substr" || name == "array_slice" || name == "array_chunk" {
+                let pending = args.len()
+                let join = empty_join()
+                let hooks: Vec<u64> = []
+                let result = window_result(mut h, code, name, mut args, false, mut pending, mut join, mut hooks, mut out)
+                let discarded = create(mut h, move result)
+                release(mut h, discarded)
+            } else if !window_builtin(name) || variadic_window(name) || !function_deprecation(name).is_empty() || window_arity(name, window_labels(name), args.len(), mut out) {
+                out.unsupported = true
+                return pc
+            }
+            if !out.fatal.is_empty() {
+                callback_error(mut h, code, pc, "assert", inputs, mut out)
+                let row = trace_inputs(mut h, args)
+                prepend_internal_frame(mut h, 0, name, "", 0, row)
+            }
         }
     }
     finish_assertion(mut h, code, pc, dst, inputs, mut out)
