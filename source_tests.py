@@ -3697,6 +3697,16 @@ for ($i = 0; $i < 2; ++$i) {
     extra = b'<?php $name="A {} class B";eval("class $name {}");'
     if run(['./php_blood', '--php'], extra) != (2, b'', b'Unsupported PHP operands on line 1\n'):
         raise SystemExit('Interpolated eval must refuse additional declarations')
+    extra = b'<?php $name="A(); echo 1; new B";eval("new $name();");'
+    if run(['./php_blood', '--php'], extra) != (2, b'', b'Unsupported PHP operands on line 1\n'):
+        raise SystemExit('An interpolated class operand must not introduce statements')
+    compare_source('evaluated construction resolves each name and retains the eval frame', b'''<?php
+        class A {} class B {}
+        spl_autoload_register(function($name) {});
+        foreach (['A','Missing','B'] as $name) {
+            try { echo get_class(eval("
+                return new $name();")); } catch (Error $e) { echo $e; }
+        }''')
     shadowed = b'<?php define("CODE","echo 1;");const CODE="echo 2;";eval(CODE);'
     if run(['./php_blood', '--php'], shadowed) != (2, b'', b'Unsupported PHP operands on line 1\n'):
         raise SystemExit('A shadowed constant must not supply the executed eval body')

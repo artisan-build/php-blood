@@ -1506,15 +1506,73 @@ priv fn eval_literal(mut p: Parser) -> str fails { std.Malformed } {
         if eval_parameter(mut p, line)? is .Some(result) { return result.clone() }
         // Reserve the declaration before linking jumps and calls. Never grow
         // the instruction vector while frames are using its end as a sentinel.
+        let start = p.cursor
+        let span = p.tokens[start].interpolation
         let body = expression(mut p)?
         expect(mut p, ")")?
         let guard = p.code.len()
-        emit(mut p, line, ["eval_class", move body])
-        let file = "${p.filename}($line) : eval()'d code"
-        let unit = SourceUnit { name: "", source: "<?php class Pending {}", short_tags: false, prepend: false, missing: false }
-        let result = compile_unit(mut p, unit, line, move file, "eval")?
+        let template = "class Pending {}"
+        let declaration: Vec<str> = ["eval_class", body.clone()]
+        if p.cursor == start+span+1 && (span == 7 || span == 9 || span == 11) {
+            let errors: Vec<Instruction> = []
+            let prefix = std.text.from_utf8_slice(quoted_bytes(mut errors, p.tokens[start+1].text, line)?)?
+            let suffix = std.text.from_utf8_slice(quoted_bytes(mut errors, p.tokens[start+span-2].text, line)?)?
+            if !errors.is_empty() { fail std.Malformed { at: line } }
+            let pos = prefix.find("new ") ?? prefix.len()
+            if suffix == "();" && pos < prefix.len() {
+                let before = prefix[..pos+4].clone()
+                let i: u64 = 0
+                while i < pos && numeric_space(before.byte(i)) { i += 1 }
+                if i != pos && before[i..] != "return new " {
+                    if before.byte(i) != 36 || !identifier_start(before.byte(i+1)) { fail std.Malformed { at: line } }
+                    i += 2
+                    while i < pos && identifier_byte(before.byte(i)) { i += 1 }
+                    while i < pos && numeric_space(before.byte(i)) { i += 1 }
+                    if i >= pos || before.byte(i) != '=' { fail std.Malformed { at: line } }
+                    i += 1
+                    while i < pos && numeric_space(before.byte(i)) { i += 1 }
+                    if i != pos { fail std.Malformed { at: line } }
+                }
+                emit(mut p, line, ["eval_new", move body, before.clone()])
+                let end_line = p.tokens[start+span-1].line
+                let result = eval_text(mut p, end_line, "${before}Pending();")?
+                for at in guard+1..p.code.len() {
+                    if p.code[at].words[0] == "new" && p.code[at].words[2] == "Pending" {
+                        p.code[guard].target = at
+                        return result
+                    }
+                }
+                fail std.Malformed { at: line }
+            }
+            // A second occurrence of the same identifier may begin a
+            // single-quoted literal in the method body. Link the method now;
+            // at execution only its owner and literal bytes can change.
+            if prefix == "class " && span == 11 && p.tokens[start+5].text.starts_with("\"") && p.tokens[start+3].text == p.tokens[start+7].text {
+                let middle = std.text.from_utf8_slice(quoted_bytes(mut errors, p.tokens[start+5].text, line)?)?
+                if !errors.is_empty() || !middle.ends_with("'") || middle.contains("KinEvalName") || suffix.contains("KinEvalName") { fail std.Malformed { at: line } }
+                template = "class Pending${middle}KinEvalName$suffix"
+                declaration.push(move middle)
+                declaration.push(move suffix)
+            }
+        }
+        emit(mut p, line, move declaration)
+        let result = eval_text(mut p, line, template)?
         for at in guard+1..p.code.len() {
             if p.code[at].words[0] != "class" { continue }
+            if p.code[guard].words.len() == 4 {
+                if p.code[at].target != p.code.len() || !p.code[at].words[2].is_empty() { fail std.Malformed { at: line } }
+                let members = class_members(p.code, at, p.code[at].target)
+                if members.len() != 3 || !concrete(p.code[at+1].words[0]) || p.code[members[2]].words[0] != "class_end" { fail std.Malformed { at: line } }
+                let marker = "s${std.enc.hex_str(std.bytes.of_str("KinEvalName"))}"
+                for i in at+1..p.code.len() {
+                    if p.code[i].words[0] == "set" && p.code[i].words[2].starts_with(marker) {
+                        let tail = p.code[i].words[2][marker.len()..].clone()
+                        p.code[guard].words.push("${i-at}")
+                        p.code[guard].words.push(move tail)
+                    }
+                }
+                if p.code[guard].words.len() != 6 { fail std.Malformed { at: line } }
+            }
             p.code[at].words[1] = "@eval:$guard"
             p.code[guard].target = at
             return result

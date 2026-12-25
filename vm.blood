@@ -1130,6 +1130,12 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         let .Autoload(call) = move frame.resume else { assert false; return caller }
         release(mut h, result)
         out.line = frame.line
+        // A failed lookup raises before the caller's next instruction can
+        // restore its eval or include frame.
+        if caller < h.unit_at.len() {
+            h.active_unit = h.unit_at[caller]
+            out.file = source_file(h, code, caller)
+        }
         return autoload_next(mut h, code, caller, move call, mut out)
     }
     if frame.resume is .Destructor(root) {
@@ -1945,9 +1951,20 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 next = ins.target
             }
         }
+        else if op == "eval_new" {
+            // Only the unqualified class operand can vary between calls.
+            let text = binary_text(read_value(h, ins.words[1], mut out))
+            let prefix = ins.words[2]
+            if text.len() > 1048576 || !text.starts_with(prefix) || !text.ends_with("();") || text.len() <= prefix.len()+3 { out.unsupported = true; break }
+            let name = text[prefix.len()..text.len()-3].clone()
+            if !identifier_start(name.byte(0)) || reserved_class_name(name) || !reserved_token(name).is_empty() { out.unsupported = true; break }
+            for i in 1..name.len() { if !identifier_byte(name.byte(i)) { out.unsupported = true; break } }
+            if out.unsupported { break }
+            code[ins.target].words[2] = move name
+        }
         else if op == "eval_class" {
-            // Only accept a single unqualified identifier in an empty class.
-            // The string is data, never another program to execute.
+            // Only accept a single unqualified identifier. The rest of a
+            // nonempty declaration must match the linked template exactly.
             let text = binary_text(read_value(h, ins.words[1], mut out))
             if text.len() > 1048576 || !text.starts_with("class ") { out.unsupported = true; break }
             let start: u64 = 6
@@ -1956,19 +1973,33 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let end = start+1
             while end < text.len() && identifier_byte(text.byte(end)) { end += 1 }
             let name = text[start..end].clone()
-            let braces: Vec<u8> = ['{', '}']
-            for brace in braces {
-                while end < text.len() && ini_space(text.byte(end)) { end += 1 }
-                if end == text.len() || text.byte(end) != brace { out.unsupported = true; break }
-                end += 1
+            if ins.words.len() == 6 {
+                if text != "class $name${ins.words[2]}$name${ins.words[3]}" { out.unsupported = true; break }
+            } else {
+                let braces: Vec<u8> = ['{', '}']
+                for brace in braces {
+                    while end < text.len() && ini_space(text.byte(end)) { end += 1 }
+                    if end == text.len() || text.byte(end) != brace { out.unsupported = true; break }
+                    end += 1
+                }
+                if out.unsupported || end != text.len() { out.unsupported = true; break }
             }
-            if out.unsupported || end != text.len() || reserved_class_name(name) || !reserved_token(name).is_empty() { out.unsupported = true; break }
+            if reserved_class_name(name) || !reserved_token(name).is_empty() { out.unsupported = true; break }
             let at = ins.target
             if code[at].words[0] == "class" {
                 if !std.text.eq_ignore_ascii_case(code[at].words[1], name) { out.unsupported = true; break }
                 // Report a redeclaration inside the eval frame, not its caller.
                 code[at-1].words[0] = "conditional_class"
-            } else { code[at].words[1] = move name }
+            } else {
+                if ins.words.len() == 6 {
+                    let delta = std.num.parse_u64(ins.words[4]) ?? 0
+                    if delta < 2 || delta >= code[at].target-at { out.unsupported = true; break }
+                    code[at+delta].words[2] = "s${std.enc.hex_str(std.bytes.of_str(name))}${ins.words[5]}"
+                    let method = code[at+1].words[1].split("::")[1].clone()
+                    code[at+1].words[1] = "$name::$method"
+                }
+                code[at].words[1] = move name
+            }
         }
         else if op == "filter_include" {
             let first = out.notices.len()
