@@ -325,6 +325,20 @@ def controls():
         script.write_bytes(source)
         if check_output(b'EXPECT', source, b'NULL\nreleased:require', script=script, missing='missing.inc') != 'pass':
             raise SystemExit('Wrapper construction lost the context, destructor or include frame')
+        source = b'''<?php
+            class NoStat { public $context; function __destruct() { echo 'released:'; } }
+            stream_wrapper_register('demo', NoStat::class);
+            set_include_path('demo://a');
+            set_error_handler(function($n,$message) { throw new Exception($message); });
+            try { include 'missing.inc'; } catch (Exception $e) { echo $e->getMessage(); }'''
+        script.write_bytes(source)
+        expected = b'released:include(): NoStat::url_stat is not implemented!'
+        if check_output(b'EXPECT', source, expected, script=script, missing='missing.inc') != 'pass':
+            raise SystemExit('Missing url_stat must warn after wrapper destruction')
+        source = source.replace(b'public $context;', b'public $context; function url_stat($p,$f) { return []; }')
+        args = ['./php_blood', '--php', '--missing-unit', 'missing.inc', '--source-name', script]
+        if run(args, source)[0] != 2:
+            raise SystemExit('An empty stat array must not be treated as a missing file')
     for source, message in [(b'<?php echo [1,\n2);', "Unclosed '[' on line 1 does not match ')'"),
                             (b'<?php echo 1; }', "Unmatched '}'"),
                             (b'<?php function f(){\n echo "}";\n', "Unclosed '{' on line 1")]:
@@ -641,7 +655,7 @@ if __name__ == '__main__':
                          'strings/implode_basic', 'strings/join_variation3', 'strings/join_variation4',
                          'strings/join_variation5', 'strings/join_variation6',
                          'strings/chop_basic', 'strings/chop_variation3', 'strings/chop_variation4',
-                         'strings/chunk_split_variation7', 'strings/chunk_split_variation9',
+                         'strings/chunk_split_variation5', 'strings/chunk_split_variation7', 'strings/chunk_split_variation9',
                          'strings/ord_not_1_byte', 'strings/strtolower', 'strings/strtoupper1',
                          'strings/str_word_count1',
                          'strings/strtok_variation3', 'strings/strtok_variation4',

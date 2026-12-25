@@ -143,7 +143,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         let dumping = (h.frames[index].resume is .Header || chunk) && caller > 0 && code[caller-1].words[0] == "dump" && code[caller-1].target > 0
         // A handler receives the offending method's line, but its caller
         // is the statement linking the class, which can be several lines earlier.
-        let include_notice = caller > 0 && caller <= code.len() && (code[caller-1].words[0] == "open_missing" || code[caller-1].words[0] == "fail_include")
+        let include_notice = caller > 0 && caller <= code.len() && (code[caller-1].words[0] == "open_missing" || code[caller-1].words[0] == "fail_include" || code[caller-1].words[0] == "stat_result")
         let native_notice = !include_notice && h.frames[index].resume is .Warning(context) && !context.origin.builtin.is_empty()
         // The direct strlen opcode invokes __toString without a native frame.
         let inline_length = caller < code.len() && code[caller].words[0] == "strlen"
@@ -186,8 +186,8 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         // The wrapper constructor and url_stat run inside the include frame.
         if caller > 0 && caller < code.len() && caller+1 < code.len() && (code[caller].words[0] == "construct" || code[caller].words[0] == "invoke") {
             let flags = code[if code[caller].words[0] == "construct" { caller+1 } else { caller-1 }]
-            if flags.words[0] == "set" && flags.target != 0 && flags.target < code.len() && code[flags.target].words[0] == "include_stat" {
-                let _ = trace_row(mut h, dst, at, code[flags.target].words[1], "", 0, options)
+            if flags.words[0] == "stat_method" {
+                let _ = trace_row(mut h, dst, at, flags.words[1], "", 0, options)
                 continue
             }
         }
