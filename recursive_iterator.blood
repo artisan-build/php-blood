@@ -104,7 +104,32 @@ priv fn child_constructor_trace(mut h: Heap, id: u64, receiver: u64, mut out: Ou
     prepend_internal_frame(mut h, 0, "__construct", "ArrayIterator", receiver, inner)
 }
 
-priv fn recursive_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, w: Vec<str>, mut out: Output) -> Value {
+@derive(Copy)
+priv struct TraversalOptions { mode: i64, flags: i64, cache: i64 }
+
+priv fn finish_aggregate(mut h: Heap, code: Vec<Instruction>, pc: u64, options: TraversalOptions, result: u64, mut out: Output) {
+    let w = code[pc].words
+    let receiver = h.vars[variable(w[3])]
+    let .Object(id) = h.cells[receiver].value else { assert false; return }
+    let owner = h.tables[id].lineage[0].clone()
+    out.line = code[pc].line
+    out.file = source_file(h, code, pc)
+    let source = h.cells[result].value.clone()
+    if source is .Object(obj) && inherits(h.tables[obj], "Traversable") {
+        initialize_traversal(mut h, code, id, w, move source, options, mut out)
+    } else {
+        let aggregate = h.cells[h.vars[variable(w[4])]].value
+        out.fatal = "LogicException: ${given_type(h, aggregate)}::getIterator() must return an object that implements Traversable"
+    }
+    if !out.fatal.is_empty() {
+        let args = trace_inputs(mut h, callback_inputs(h, w, h.vars, 4))
+        internal_exception(mut h, code, "__construct", owner, receiver, args, mut out)
+    }
+    release(mut h, result)
+}
+
+priv fn recursive_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, pc: u64, mut next: u64, mut out: Output) -> Value {
+    let w = code[pc].words
     let method = std.text.ascii_lower_str(w[1])
     let count = w.len()-4
     let owner = recursive_owner(h.tables[id].lineage[0], name)
@@ -152,48 +177,16 @@ priv fn recursive_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, 
         let third = if count > 2 && out.fatal.is_empty() { spl_integer(mut h, read_value(h, w[6], mut out), label, 3, if tree { "cachingIteratorFlags" } else { "flags" }, mut out) } else { 16 }
         let mode = if !tree { second } else if count > 3 && out.fatal.is_empty() { spl_integer(mut h, read_value(h, w[7], mut out), label, 4, "mode", mut out) } else { 1 }
         if !out.fatal.is_empty() { return .Null }
-        let source = if h.tables[obj].lineage[0] == "ArrayObject" { iterator_view(mut h, code, obj, mut out) } else { move arg }
-        let .Object(root) = source else { return .Null }
-        let flags: i64 = 0
-        if h.tables[root].lineage[0] != "RecursiveArrayIterator" && h.tables[root].lineage[0] != "RecursiveCachingIterator" {
-            if inherits(h.tables[root], "RecursiveIterator") || inherits(h.tables[root], "IteratorAggregate") { out.unsupported = true }
-            else if tree { out.fatal = "TypeError: RecursiveCachingIterator::__construct(): Argument #1 ($$iterator) must be of type RecursiveIterator, ${given_type(h, source)} given" }
-            else { out.fatal = "InvalidArgumentException: An instance of RecursiveIterator or IteratorAggregate creating it is required" }
-        } else if tree { flags = cache_flags(mut h, .Int(third), "RecursiveCachingIterator::__construct", 2, mut out) }
-        if tree && !out.fatal.is_empty() {
-            // The nested constructor sees the resolved iterator and integer
-            // flags, while its caller retains the original arguments.
-            let receiver = h.vars[variable(w[3])]
-            let args = trace_inputs(mut h, callback_inputs(h, w, h.vars, 4))
-            let nested = trace_inputs(mut h, [move source, .Int(third)])
-            internal_exception(mut h, code, name, owner, receiver, args, mut out)
-            prepend_internal_frame(mut h, 0, name, "RecursiveCachingIterator", receiver, nested)
+        let options = TraversalOptions { mode, flags: second, cache: third }
+        let kind = h.tables[obj].lineage[0].clone()
+        if inherits(h.tables[obj], "IteratorAggregate") && kind != "ArrayObject" {
+            let target = implementation(code, kind, "getIterator")
+            if target == code.len() || w[0] != "construct" { out.unsupported = true; return .Null }
+            next = hook_frame(mut h, code, pc, target, .Object(obj), kind, .Aggregate(options), [], mut out)
             return .Null
         }
-        if out.unsupported || !out.fatal.is_empty() {
-            let rejected = create(mut h, move source)
-            release(mut h, rejected)
-            return .Null
-        }
-        if tree {
-            let .Object(wrapper) = instantiate(mut h, code, "RecursiveCachingIterator", mut out) else { return .Null }
-            initialize_wrapper(mut h, wrapper, move source, flags, -1)
-            source = .Object(wrapper)
-            h.tables[id].tree_flags = second
-            if h.tables[id].tree_parts.is_empty() {
-                for part in ["", "| ", "  ", "|-", "\\-", "", ""] { h.tables[id].tree_parts.push(std.bytes.of_str(part)) }
-            }
-        }
-        let stack = trace_inputs(mut h, [move source])
-        let token = handle(mut h)
-        h.cells[h.tables[stack].entries[0].cell].iterator_handle = token
-        h.tables[stack].internal_storage = true
-        h.tables[stack].spl_flags = mode
-        let previous = h.tables[id].reflected_object
-        let owner = create(mut h, .Array(stack))
-        h.tables[id].reflected_object = owner
-        h.tables[id].spl_flags = -1
-        release(mut h, previous)
+        let source = if kind == "ArrayObject" { iterator_view(mut h, code, obj, mut out) } else { move arg }
+        initialize_traversal(mut h, code, id, w, move source, options, mut out)
         return .Null
     }
     let .Array(stack) = h.cells[h.tables[id].reflected_object].value else { out.unsupported = true; return .Null }
@@ -219,4 +212,49 @@ priv fn recursive_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, 
         return recursive_child(mut h, code, inner, method == "callhaschildren", mut out)
     }
     .Null
+}
+
+// Resolve an aggregate exactly once. A second aggregate returned by
+// getIterator() is checked as-is, even if it could supply a recursive child.
+priv fn initialize_traversal(mut h: Heap, code: Vec<Instruction>, id: u64, w: Vec<str>, move source: Value, options: TraversalOptions, mut out: Output) {
+    let .Object(root) = source else { return }
+    let tree = h.tables[id].lineage[0] == "RecursiveTreeIterator"
+    let flags: i64 = 0
+    if h.tables[root].lineage[0] != "RecursiveArrayIterator" && h.tables[root].lineage[0] != "RecursiveCachingIterator" {
+        if inherits(h.tables[root], "RecursiveIterator") { out.unsupported = true }
+        else if tree { out.fatal = "TypeError: RecursiveCachingIterator::__construct(): Argument #1 ($$iterator) must be of type RecursiveIterator, ${given_type(h, source)} given" }
+        else { out.fatal = "InvalidArgumentException: An instance of RecursiveIterator or IteratorAggregate creating it is required" }
+    } else if tree { flags = cache_flags(mut h, .Int(options.cache), "RecursiveCachingIterator::__construct", 2, mut out) }
+    if tree && !out.fatal.is_empty() {
+        let receiver = h.vars[variable(w[3])]
+        let args = trace_inputs(mut h, callback_inputs(h, w, h.vars, 4))
+        let nested = trace_inputs(mut h, [move source, .Int(options.cache)])
+        internal_exception(mut h, code, "__construct", "RecursiveTreeIterator", receiver, args, mut out)
+        prepend_internal_frame(mut h, 0, "__construct", "RecursiveCachingIterator", receiver, nested)
+        return
+    }
+    if out.unsupported || !out.fatal.is_empty() {
+        let rejected = create(mut h, move source)
+        release(mut h, rejected)
+        return
+    }
+    if tree {
+        let .Object(wrapper) = instantiate(mut h, code, "RecursiveCachingIterator", mut out) else { return }
+        initialize_wrapper(mut h, wrapper, move source, flags, -1)
+        source = .Object(wrapper)
+        h.tables[id].tree_flags = options.flags
+        if h.tables[id].tree_parts.is_empty() {
+            for part in ["", "| ", "  ", "|-", "\\-", "", ""] { h.tables[id].tree_parts.push(std.bytes.of_str(part)) }
+        }
+    }
+    let stack = trace_inputs(mut h, [move source])
+    let token = handle(mut h)
+    h.cells[h.tables[stack].entries[0].cell].iterator_handle = token
+    h.tables[stack].internal_storage = true
+    h.tables[stack].spl_flags = options.mode
+    let previous = h.tables[id].reflected_object
+    let owner = create(mut h, .Array(stack))
+    h.tables[id].reflected_object = owner
+    h.tables[id].spl_flags = -1
+    release(mut h, previous)
 }

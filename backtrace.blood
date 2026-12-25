@@ -133,7 +133,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         let native_notice = h.frames[index].resume is .Warning(context) && !context.origin.builtin.is_empty()
         // The direct strlen opcode invokes __toString without a native frame.
         let inline_length = caller < code.len() && code[caller].words[0] == "strlen"
-        let line = if collecting || dumping || flushing || exiting || consuming || native_notice || h.frames[index].resume is .ExitCast { name: _, offset: _ } { 0 }
+        let line = if collecting || dumping || flushing || exiting || consuming || native_notice || h.frames[index].resume is .Aggregate(_) || h.frames[index].resume is .ExitCast { name: _, offset: _ } { 0 }
             else if chunk { at }
             else if inline_length { at }
             else if h.frames[index].resume is .Warning(warning) && warning.origin.before_call { warning.origin.notice.line }
@@ -241,7 +241,14 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
             }
             if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
         }
-        let outer = if collecting {
+        let outer = if h.frames[index].resume is .Aggregate(_) {
+            let words = code[caller].words
+            let wrapper = h.frames[index].vars[variable(words[3])]
+            let .Object(id) = h.cells[wrapper].value else { assert false; continue }
+            values = callback_inputs(h, words, h.frames[index].vars, 4)
+            let owner = h.tables[id].lineage[0].clone()
+            trace_row(mut h, dst, at, "__construct", owner, wrapper, options)
+        } else if collecting {
             trace_row(mut h, dst, code[caller].line, "gc_collect_cycles", "", 0, options)
         } else if flushing {
             trace_row(mut h, dst, at, code[caller-1].words[2], "", 0, options)

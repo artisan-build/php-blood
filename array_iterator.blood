@@ -299,7 +299,7 @@ priv fn recursive_child(mut h: Heap, code: Vec<Instruction>, id: u64, probe: boo
     move result
 }
 
-priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> bool {
+priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: u64, mut out: Output) -> bool {
     let w = code[pc].words
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
     let native = h.tables[id].lineage[h.tables[id].lineage.len()-1].clone()
@@ -315,8 +315,9 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
         }
         for name in internal_methods(owner) {
             if !std.text.eq_ignore_ascii_case(name, w[1]) { continue }
-            let result = if recursive { recursive_call(mut h, code, id, name, w, mut out) }
+            let result = if recursive { recursive_call(mut h, code, id, name, pc, mut next, mut out) }
                 else { dual_call(mut h, code, id, name, w, mut out) }
+            if next != pc+1 { return true }
             if !out.fatal.is_empty() && !recursive {
                 dual_error(mut h, code, pc, id, name, callback_inputs(h, w, h.vars, 4), mut out)
             } else if !out.fatal.is_empty() {
