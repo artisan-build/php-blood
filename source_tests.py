@@ -1392,6 +1392,36 @@ if __name__ == '__main__':
         if check_fixture(path, read_fixture(path)) != 'pass':
             raise SystemExit(f'Failed random engine PHPT: {case}')
         print('PASS', case)
+    for case in ['serialize_disallowed', 'methods/__serialize_indirects', 'gh_19765_unserialize',
+                 'gh_9186_unserialize', 'methods/getInt_gh9415', 'compatibility_array_rand',
+                 'methods/pickArrayKeys_error', 'methods/getBytesFromString_error']:
+        path = random_tests.parent / '03_randomizer' / (case+'.phpt')
+        if check_fixture(path, read_fixture(path)) != 'pass':
+            raise SystemExit(f'Failed Randomizer PHPT: {case}')
+        print('PASS', case)
+    compare_source('Randomizer changes draw width above a 256 byte alphabet', br'''<?php
+        $r = new Random\Randomizer(new Random\Engine\Xoshiro256StarStar(5));
+        $s = str_repeat("ab\0Z",64);
+        foreach ([$s, $s."!", "abc"] as $text) {
+            var_dump(bin2hex($r->getBytesFromString($text, 13)), $r->nextInt());
+        }
+        $a = ["x"=>1, 5=>2, 9=>3];
+        var_dump($r->shuffleArray($a), $a, $r->shuffleBytes("Ab\0cd"));''')
+    compare_source('Randomizer rejects the fifty first duplicate draw', br'''<?php
+        $e = new Random\Engine\Mt19937(1);
+        $state = $e->__serialize();
+        for ($i=0; $i<60; $i++) $state[1][$i] = "00000000";
+        $e->__unserialize($state);
+        try { (new Random\Randomizer($e))->pickArrayKeys([0,1,2,3],2); }
+        catch (Random\RandomError $x) { echo $x; }
+        var_dump($e->__serialize()[1][624]);''')
+    compare_source('Randomizer shares draws and chains the cause of a failed restore', br'''<?php
+        $e = new Random\Engine\Mt19937(87);
+        $r = new Random\Randomizer(engine: $e);
+        var_dump($r->nextInt(), $r->nextFloat(), bin2hex($r->getBytes(5)), bin2hex($e->generate()));
+        $copy = unserialize(serialize($r));
+        try { $r->__unserialize($r->__serialize()); } catch (Exception $x) { echo $x; }
+        var_dump($r->getInt(max: PHP_INT_MAX, min: PHP_INT_MIN), $copy->getInt(PHP_INT_MIN, PHP_INT_MAX));''')
     compare_source('PCG jumps compose and rejected distances leave the state alone', br'''<?php
         $a = new Random\Engine\PcgOneseq128XslRr64("12345678abcdefgh");
         $b = clone $a;

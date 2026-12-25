@@ -54,6 +54,17 @@ test "random engine clones release snapshots and debug arrays" {
     }
 }
 
+test "Randomizer releases a shared engine after a rejected restore" {
+    let code = compile_php("<?php $$e=new Random\\Engine\\PcgOneseq128XslRr64(3); $$r=new Random\\Randomizer($$e); $$s=unserialize(serialize($$r)); try{$$r->__unserialize($$s->__serialize());}catch(Exception $$x){echo (int)($$x->getPrevious() instanceof Error);} echo (int)($$s->nextInt()===$$r->nextInt());")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "11")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "getopt releases repeated options and the script argument snapshot" {
     let code = compile_php("<?php $$argv=[];$$o=getopt('a',['a'],$$i);echo count($$o['a'])+$$i;")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
