@@ -1,0 +1,129 @@
+namespace php_blood
+
+// The hidden stack owns one iterator per active level. A manual next() before
+// the first rewind inspects the root's current element instead of skipping it.
+priv fn leave_level(mut h: Heap, stack: u64) {
+    let entry = h.tables[stack].entries.pop() catch { std.NotFound => { assert false; return } }
+    release(mut h, entry.cell)
+}
+
+priv fn recursive_step(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
+    let .Array(stack) = h.cells[h.tables[id].reflected_object].value else { out.unsupported = true; return .Null }
+    let mode = h.tables[stack].spl_flags
+    if method == "rewind" {
+        while h.tables[stack].entries.len() > 1 { leave_level(mut h, stack) }
+        let .Object(root) = detail(h, stack, 0) else { assert false; return .Null }
+        let _ = native_step(mut h, root, "rewind", mut out)
+        h.tables[stack].cursor = 0
+    }
+    // Inspect, descend after SELF_FIRST, advance, or emit an interrupted parent.
+    for _ in 0..100000 {
+        let depth = h.tables[stack].entries.len()-1
+        let .Object(inner) = detail(h, stack, depth) else { assert false; return .Null }
+        if method != "rewind" && method != "next" { return native_step(mut h, inner, method, mut out) }
+        let phase = h.tables[stack].cursor
+        if phase == 2 { let _ = native_step(mut h, inner, "next", mut out) }
+        h.tables[stack].cursor = 2
+        if phase == 3 { return .Null }
+        if native_step(mut h, inner, "valid", mut out) == Value.Bool(false) {
+            if depth == 0 { return .Null }
+            leave_level(mut h, stack)
+            if mode == 2 { return .Null }
+            continue
+        }
+        if phase != 1 {
+            if recursive_child(mut h, code, inner, true, mut out) == Value.Bool(false) { return .Null }
+            if h.tables[id].spl_flags >= 0 && depth.to_i64() >= h.tables[id].spl_flags {
+                if mode == 0 { continue }
+                return .Null
+            }
+            if mode == 1 { h.tables[stack].cursor = 1; return .Null }
+            if mode != 0 && mode != 2 { return .Null }
+        }
+        if depth >= 255 { out.unsupported = true; return .Null }
+        let child = recursive_child(mut h, code, inner, false, mut out)
+        if !out.fatal.is_empty() || out.unsupported { return .Null }
+        let .Object(next) = child else { out.unsupported = true; return .Null }
+        if h.tables[next].lineage[0] != "RecursiveArrayIterator" { out.unsupported = true; return .Null }
+        let cell = create(mut h, move child)
+        let token = handle(mut h)
+        h.cells[cell].iterator_handle = token
+        append_dense(mut h, stack, cell)
+        let _ = native_step(mut h, next, "rewind", mut out)
+        h.tables[stack].cursor = 0
+    }
+    out.unsupported = true
+    .Null
+}
+
+priv fn child_constructor_trace(mut h: Heap, id: u64, receiver: u64, mut out: Output) {
+    let value = native_step(mut h, id, "current", mut out)
+    let inner = trace_inputs(mut h, [move value, .Int(h.tables[id].spl_flags)])
+    prepend_internal_frame(mut h, 0, "__construct", "ArrayIterator", receiver, inner)
+}
+
+priv fn recursive_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, w: Vec<str>, mut out: Output) -> Value {
+    let method = std.text.ascii_lower_str(w[1])
+    let count = w.len()-4
+    let label = "RecursiveIteratorIterator::$name"
+    let ctor = method == "__construct"
+    let limit: u64 = if ctor { 3 } else if method == "setmaxdepth" || method == "getsubiterator" { 1 } else { 0 }
+    if (ctor && count == 0) || count > limit {
+        let bound = if count == 0 { "at least 1 argument" } else if limit == 0 { "exactly 0 arguments" } else if limit == 1 { "at most 1 argument" } else { "at most 3 arguments" }
+        out.fatal = "ArgumentCountError: $label() expects $bound, $count given"
+        return .Null
+    }
+    let arg = if count > 0 { read_value(h, w[4], mut out) } else { Value.Undefined }
+    if ctor {
+        let .Object(obj) = arg else {
+            out.fatal = "TypeError: $label(): Argument #1 ($$iterator) must be of type object, ${given_type(h, arg)} given"
+            return .Null
+        }
+        let mode = if count > 1 { spl_integer(mut h, read_value(h, w[5], mut out), label, 2, "mode", mut out) } else { 0 }
+        if count > 2 && out.fatal.is_empty() { let _ = spl_integer(mut h, read_value(h, w[6], mut out), label, 3, "flags", mut out) }
+        if !out.fatal.is_empty() { return .Null }
+        let source = if h.tables[obj].lineage[0] == "ArrayObject" { iterator_view(mut h, code, obj, mut out) } else { move arg }
+        let .Object(root) = source else { return .Null }
+        if h.tables[root].lineage[0] != "RecursiveArrayIterator" {
+            if inherits(h.tables[root], "RecursiveIterator") || inherits(h.tables[root], "IteratorAggregate") { out.unsupported = true }
+            else { out.fatal = "InvalidArgumentException: An instance of RecursiveIterator or IteratorAggregate creating it is required" }
+            let rejected = create(mut h, move source)
+            release(mut h, rejected)
+            return .Null
+        }
+        let stack = trace_inputs(mut h, [move source])
+        let token = handle(mut h)
+        h.cells[h.tables[stack].entries[0].cell].iterator_handle = token
+        h.tables[stack].internal_storage = true
+        h.tables[stack].spl_flags = mode
+        let previous = h.tables[id].reflected_object
+        let owner = create(mut h, .Array(stack))
+        h.tables[id].reflected_object = owner
+        h.tables[id].spl_flags = -1
+        release(mut h, previous)
+        return .Null
+    }
+    let .Array(stack) = h.cells[h.tables[id].reflected_object].value else { out.unsupported = true; return .Null }
+    let depth = h.tables[stack].entries.len()-1
+    if collection_methods("Iterator").contains(method) { return recursive_step(mut h, code, id, method, mut out) }
+    if method == "getdepth" { return .Int(depth.to_i64()) }
+    if method == "getmaxdepth" { return if h.tables[id].spl_flags == -1 { Value.Bool(false) } else { Value.Int(h.tables[id].spl_flags) } }
+    if method == "setmaxdepth" {
+        let max = if count == 0 { -1 } else { spl_integer(mut h, arg, label, 1, "maxDepth", mut out) }
+        if max < -1 { out.fatal = "ValueError: $label(): Argument #1 ($$maxDepth) must be greater than or equal to -1" }
+        if out.fatal.is_empty() { h.tables[id].spl_flags = if max > 2147483647 { 2147483647 } else { max } }
+    }
+    if method == "getsubiterator" || method == "getinneriterator" {
+        if count == 0 || arg == Value.Null { return detail(h, stack, depth) }
+        let .Int(level) = declared_value(mut h, arg, "int", h.strict, mut out) else {
+            out.fatal = "TypeError: $label(): Argument #1 ($$level) must be of type ?int, ${given_type(h, arg)} given"
+            return .Null
+        }
+        if level >= 0 && level <= depth.to_i64() { return detail(h, stack, level.to_u64()) }
+    }
+    if method == "callhaschildren" || method == "callgetchildren" {
+        let .Object(inner) = detail(h, stack, depth) else { assert false; return .Null }
+        return recursive_child(mut h, code, inner, method == "callhaschildren", mut out)
+    }
+    .Null
+}

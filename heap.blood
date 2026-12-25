@@ -231,8 +231,15 @@ priv fn release(mut h: Heap, cell: u64) {
         let old = h.cells[cell].value.clone()
         h.cells[cell].value = .Undefined
         let pending = h.pending.len()
-        drop_value(mut h, old)
         let iterator = h.cells[cell].iterator_handle
+        // Releasing a foreach cursor unwinds child levels even on break or throw.
+        if iterator != 0 && old is .Object(obj) && h.tables[obj].lineage[0] == "RecursiveIteratorIterator" {
+            if h.cells[h.tables[obj].reflected_object].value is .Array(stack) && h.tables[stack].entries.len() > 1 {
+                while h.tables[stack].entries.len() > 1 { leave_level(mut h, stack) }
+                h.tables[stack].cursor = if h.tables[stack].spl_flags == 2 { 3 } else { 2 }
+            }
+        }
+        drop_value(mut h, old)
         if iterator != 0 { recycle_handle(mut h, iterator, pending) }
     }
 }
