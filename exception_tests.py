@@ -7,6 +7,12 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('early static signature rejects a named literal offset before entry', b'''<?php
+        class C{static function take(&$x){}}
+        try{C::take(x:[1][0]);}catch(Error $e){echo 'caught';}''', 255)
+    compare_source('dynamic named literal offset fails inside the call site', b'''<?php
+        function take(&$x){} $f='take';
+        try{$f(x:[1][0]);}catch(Error $e){echo $e->getMessage();}''', b'Cannot use temporary expression in write context')
     diagnostics('known reference parameter rejects optimized argument access before entry', b'''<?php
         function take(&$x){} function go(){try{take(func_get_args()[0]);}catch(Error $e){echo 'caught';}}
         echo 'entered'; go(1);''', 255)

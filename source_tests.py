@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+bug67368
 binary bug46811 bug60362 bug66015 bug69568
 bug51827
 exit/bug79948
@@ -127,6 +128,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+bug52614 bug72038 bug73960 bug79947 gh16408
 gh12102_1 gh12102_3
 bug70804 bug72918 bug71724 bug74810 bug72335 bug76869 bug69957 bug75079 bug81159
 gh13145 gh18581 gh19044 gh8962 gh20672
@@ -1116,6 +1118,10 @@ if __name__ == '__main__':
         namespace Mixed { const Key=1; use const other\Key; echo Key; }''', b'2')
     compare_source('short ternary chains and nested middle arms stay legal', b'''<?php
         var_dump(0 ?: false ?: 3, true ? false ? 1 : 2 : 3, (1 ? 0 : 1) ?: 4, 0 ?: (1 ? 5 : 6));''')
+    compare_source('a computed key can replace the array even during a value read', b'''<?php
+        $a=[1]; function &live(){global $a;return $a;} function replaceKey(){global $a;$a=[3];return 0;}
+        function show($x){echo $x;} class C{function take(&$x){$x++;}}
+        show(live()[replaceKey()]); $o=new C; $o->take(x:live()[0]); echo $a[0];''', b'34')
     compare_source('named offset binds the result before computing the key', b'''<?php
         $a=[1]; function &live(){global $a;return $a;} function snapshot(){global $a;return $a;}
         function indexOf(){echo 'key';return 0;} function take(&$x){$x++;}
