@@ -1,10 +1,14 @@
 namespace php_blood
 
 priv struct Bucket { handle: i64, bytes: Vec<u8> }
-priv struct Brigades { input: i64, stream: u64, incoming: Vec<Bucket>, outgoing: Vec<Bucket>, result: Vec<u8> }
+priv struct Brigades { input: i64, stream: u64, incoming: Vec<Bucket>, outgoing: Vec<Bucket>, limit: u64, scanned: u64 }
 
 priv fn empty_brigades() -> Brigades {
-    Brigades { input: 0, stream: 0, incoming: [], outgoing: [], result: [] }
+    Brigades { input: 0, stream: 0, incoming: [], outgoing: [], limit: 0, scanned: 0 }
+}
+
+priv fn callback_read(op: str) -> bool {
+    op == "stream_get_contents" || op == "fread" || op == "fgetc" || op == "fgets"
 }
 
 priv fn bucket_value(mut h: Heap, code: Vec<Instruction>, move bytes: Vec<u8>, mut out: Output) -> Value {
@@ -92,18 +96,34 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
         }
         if status == 2 {
             for bucket in h.brigades.outgoing {
-                if h.brigades.result.len()+bucket.bytes.len() > 1048576 { out.unsupported = true; return pc }
-                for b in bucket.bytes { h.brigades.result.push(b) }
+                if h.streams[index].decoded.len()+bucket.bytes.len() > 1048576 { out.unsupported = true; return pc }
+                for b in bucket.bytes { h.streams[index].decoded.push(b) }
             }
         } else if status == 0 { h.streams[index].eof = true }
         else if status != 1 { out.unsupported = true; return pc }
         h.brigades.outgoing = []
     }
-    if h.streams[index].eof {
-        let bytes = std.mem.take(mut h.brigades.result)
+    let first = h.streams[index].consumed
+    let available = h.streams[index].decoded.len()-first
+    let take = if available < h.brigades.limit { available } else { h.brigades.limit }
+    let ready = h.streams[index].eof || take == h.brigades.limit
+    // fgets checks an existing buffer immediately. During a refill it waits
+    // for a whole chunk of output (or EOF) before searching for a newline.
+    if call.op == "fgets" && (ready || h.brigades.input == 0 || take-h.brigades.scanned >= h.streams[index].chunk_size) {
+        for i in h.brigades.scanned..take {
+            if h.streams[index].decoded[first+i] == 10 { take = i+1; ready = true; break }
+        }
+        h.streams[index].position += take-h.brigades.scanned
+        h.brigades.scanned = take
+    }
+    if ready {
+        let bytes = h.streams[index].decoded[first..first+take].to_vec()
+        h.streams[index].consumed += take
+        if take == available { h.streams[index].decoded = []; h.streams[index].consumed = 0 }
+        h.streams[index].position += take-h.brigades.scanned
         h.brigades = empty_brigades()
-        h.streams[index].position += bytes.len()
-        write_slot(mut h, call.dst, .Binary(move bytes), mut out)
+        let failed = take == 0 && (call.op == "fgets" || call.op == "fgetc" || (call.op == "fread" && status == 0))
+        write_slot(mut h, call.dst, if failed { .Bool(false) } else { .Binary(move bytes) }, mut out)
         return pc+1
     }
     let start = h.streams[index].cursor

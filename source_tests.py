@@ -3664,6 +3664,18 @@ for ($i = 0; $i < 2; ++$i) {
         stream_set_chunk_size($s, 2); stream_filter_register('brackets', Brackets::class);
         stream_filter_append($s, 'brackets', STREAM_FILTER_READ);
         var_dump(stream_get_contents($s), ftell($s), stream_get_contents($s)); fclose($s);''')
+    compare_source('filtered line reads include closing output in the unread buffer', br'''<?php
+        class Trailer extends php_user_filter {
+            function filter($in, $out, &$n, $closing): int {
+                while ($b = stream_bucket_make_writeable($in)) stream_bucket_append($out, $b);
+                if ($closing) stream_bucket_append($out, stream_bucket_new($this->stream, '!?'));
+                return PSFS_PASS_ON;
+            }
+        }
+        $s = fopen('php://memory', 'w+'); fwrite($s, "ab\ncd"); rewind($s);
+        stream_filter_register('trailer', Trailer::class); stream_filter_append($s, 'trailer', 1);
+        var_dump(fgets($s), stream_get_meta_data($s)['unread_bytes'], feof($s));
+        var_dump(fgetc($s), fread($s, 2), ftell($s), stream_get_contents($s), feof($s));''')
     compare_source('user filter defaults and tentative resource arguments', b'''<?php
         class F extends php_user_filter { function onCreate():bool { return false; } }
         $f = new F;
