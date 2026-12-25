@@ -428,6 +428,14 @@ def dispatch():
         var_dump(ini_get($k),gc_enabled(),gc_collect_cycles(),gc_enabled());
         ini_set($k,'yes'); var_dump(gc_enabled(),ini_get($k));
         ini_restore($k); var_dump(gc_enabled(),ini_get($k));''')
+    compare_source('each explicit collection runs at most two waves of destructors', b'''<?php
+        class Chain {
+            public $self;
+            function __construct(public $n){$this->self=$this;}
+            function __destruct(){echo $this->n; if($this->n)new Chain($this->n-1);}
+        }
+        new Chain(3);
+        for($i=0;$i<4;$i++)var_dump(gc_collect_cycles());''')
     compare_source('a resurrected cycle counts only on its second collection', b'''<?php
         class A {public $x; function __destruct(){global $saved; $saved=$this;}}
         $o=new A; $o->x=$o; unset($o); var_dump(gc_collect_cycles(),$saved);
