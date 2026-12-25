@@ -335,8 +335,28 @@ priv fn path_of(mut p: Parser) -> str fails { std.Malformed } {
     path_tail(mut p, move path)?
 }
 
+priv enum PathUse { Operand, ClassName, General }
+
+priv fn operand_path(mut p: Parser) -> str fails { std.Malformed } {
+    let path = name_of(mut p)?
+    read_path(mut p, move path, .Operand)?
+}
+
+// Bare property variables are read at the operation, after the receiver
+// check on a read and after the RHS on an assignment.
+priv fn resolve_property_operand(mut p: Parser, line: u64, mut path: str, rhs: str) {
+    let parts = path.split("/.:")
+    if parts.len() != 2 || parts[1].len() < 3 || parts[1].byte(1) != 36 { return }
+    let slot = parts[1][..1].clone()
+    let name = parts[1][1..].clone()
+    let key = property_slot(mut p, line, p.code.len(), slot.clone())
+    path = "${parts[0]}/.:$key"
+    if rhs.is_empty() { emit(mut p, line, ["check_var", move slot, move name]) }
+    else { emit(mut p, line, ["check_property_write", move slot, move name, parts[0].clone(), rhs.clone()]) }
+}
+
 priv fn path_tail(mut p: Parser, move path: str) -> str fails { std.Malformed } {
-    read_path(mut p, move path, false)?
+    read_path(mut p, move path, .General)?
 }
 
 priv fn constant_array_operand(code: Vec<Instruction>, begin: u64, slot: str) -> bool {
@@ -375,7 +395,8 @@ priv fn braced_method(p: Parser) -> bool {
     i == p.tokens.len() || p.tokens[i].text == "("
 }
 
-priv fn read_path(mut p: Parser, move path: str, class_name: bool) -> str fails { std.Malformed } {
+priv fn read_path(mut p: Parser, move path: str, usage: PathUse) -> str fails { std.Malformed } {
+    let class_name = usage is .ClassName
     let skips: Vec<u64> = []
     while peek(p) == "[" || peek(p) == "->" || (class_name && peek(p) == "?->") {
         if peek(p) == "->" || peek(p) == "?->" {
@@ -399,7 +420,25 @@ priv fn read_path(mut p: Parser, move path: str, class_name: bool) -> str fails 
                     let result = expression(mut p)?
                     expect(mut p, "}")?
                     move result
-                } else { method_slot(mut p, line)? }
+                } else {
+                    // isset and empty silence the property lookup, not the
+                    // expression that supplies the property name.
+                    let name = p.tokens[p.cursor].text.clone()
+                    let global = global_operand(p)
+                    let variable = method_slot(mut p, line)?
+                    if global || name == "$$" || variable == "this" { move variable } else {
+                        if usage is .Operand && !path.contains("/") {
+                            let defer_name = match peek(p) {
+                                "[" | "->" | "?->" | "::" | "??" | "??=" | "++" | "--" => false,
+                                "=" => p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text != "&",
+                                _ => !compound_operator(peek(p)),
+                            }
+                            if defer_name { return "$path/.:$variable$name" }
+                        }
+                        emit(mut p, line, ["check_var", variable.clone(), move name])
+                        move variable
+                    }
+                }
                 let key = property_slot(mut p, line, begin, move slot)
                 ":$key"
             } else { identifier(mut p)? }
@@ -562,7 +601,7 @@ priv fn statement_operand(mut p: Parser) -> str fails { std.Malformed } {
     }
     if peek(p) == "$$this" { emit(mut p, line, ["check_this"]) }
     let name = peek(p).to_owned()
-    let dst = path_of(mut p)?
+    let dst = operand_path(mut p)?
     if peek(p) == "{" { fail std.Malformed { at: row(p) } }
     if peek(p) == ";" {
         if !dst.contains("/") { return dst }

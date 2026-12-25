@@ -4576,6 +4576,17 @@ foreach (['stdout', 'stderr', 'output'] as $name) {
         $map=['A'=>'class A { const OTHER=C::Y; const X=B::X; }','B'=>'class B { const X=42; }'];
         spl_autoload_register(function($n) use ($map) { echo $n; eval($map[$n]); });
         var_dump(A::X,A::X);''')
+    compare_source('a missing property name can finish a write despite a throwing handler', br'''<?php
+        set_error_handler(function ($n, $message) { throw new Exception($message); });
+        try { var_dump($missing->$key); } catch (Exception $e) { echo $e->getMessage(); }
+        foreach ([new stdClass, null] as $o) {
+            try { $o->$key = 42; }
+            catch (Throwable $e) {
+                var_dump($o, $e->getMessage(), $e->getPrevious()?->getMessage());
+            }
+        }
+        $o = new stdClass;
+        $o->$key = ($key = 'late'); var_dump($o);''')
     compare_source('a mapped parent stays hidden until its child reaches the declaration', br'''<?php
         $map=['A'=>'class A { const X="base"; }',
               'B'=>'echo "before"; class B extends A { const X=parent::X."!"; }'];

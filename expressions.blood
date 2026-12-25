@@ -360,6 +360,7 @@ priv fn path_operand(mut p: Parser, line: u64, move path: str, move name: str) -
     let step = peek(p) == "++" || peek(p) == "--"
     let check = if step { path.contains("/") && !single_offset(path) } else { !path.contains("/+") }
     if !name.is_empty() && name != "$$this" && check { emit(mut p, line, ["check_var", path.clone(), move name]) }
+    if path.contains("/.:") { resolve_property_operand(mut p, line, mut path, "") }
     if !step { return members(mut p, move path)? }
     let op = take_token(mut p)?
     increment(mut p, line, path, op, true)
@@ -574,7 +575,7 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
     if is_variable(p) {
         let name = peek(p).to_owned()
         if name == "$$this" { emit(mut p, line, ["check_this"]) }
-        let path = path_of(mut p)?
+        let path = operand_path(mut p)?
         return path_operand(mut p, line, move path, move name)?
     }
     if accept(mut p, "(unset)") {

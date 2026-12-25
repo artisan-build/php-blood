@@ -726,6 +726,21 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut ou
         if frame.resume is .Warning(_) && frame.caller > 0 && frame.caller < code.len() {
             let prior = code[frame.caller-1].words[0]
             if prior == "check_update" { return frame.caller-1 }
+            if prior == "check_property_write" {
+                // The missing name has already become the empty string. A
+                // failed assignment chains the handler's exception behind it.
+                let w = code[frame.caller-1].words
+                let receiver = h.cells[h.vars[variable(w[3])]].value
+                if receiver is .Object(obj) {
+                    if h.tables[obj].lineage[0] != "stdClass" { out.unsupported = true; return frame.caller }
+                    let value = read_value(h, w[4], mut out)
+                    write_slot(mut h, "${w[3]}/.", move value, mut out)
+                } else {
+                    let kind = given_type(h, receiver)
+                    writeback_error(mut h, code, "Error: Attempt to assign property \"\" on $kind", mut out)
+                    return frame.caller
+                }
+            }
             let copy = code[frame.caller].words
             if (prior == "++" || prior == "--") && copy[0] == "copy" && copy.len() == 4 && copy[3] == prior && !copy[1].contains("/") {
                 let original = h.cells[h.vars[variable(copy[2])]].value.clone()
