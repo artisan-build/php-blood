@@ -1306,7 +1306,15 @@ if __name__ == '__main__':
                 var_dump($delta, date_interval_format($delta, '%R%Y-%M-%D %H:%I:%S.%F %a'));
             }
         }''')
-    for case in ['DateInterval_format', 'DateInterval_format_a',
+    compare_source('intervals accumulate days but replace months and narrow only some display fields', b'''<?php
+        foreach (['P1M1W/P2M2D', 'P2147483648DT2147483648S', 'PT', 'P1D1W', 42] as $s) {
+            try {
+                $i = new DateInterval(duration: $s);
+                var_dump($i, $i->format('%m %D %S %a'));
+            } catch (DateMalformedIntervalStringException $e) { echo $e; }
+        }''')
+    for case in ['DateInterval_format', 'DateInterval_format_a', 'DateInterval_days_prop1',
+                 'DateInterval_write_property_return',
                  'gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
                  'localtime_variation4', 'localtime_variation5', 'gh14383', 'gh7758',
                  'date_timestamp_get', 'timestamp-in-dst', 'bug70245', 'bug74652',
