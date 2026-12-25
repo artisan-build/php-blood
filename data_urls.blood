@@ -18,20 +18,29 @@ priv fn decode_url(text: Vec<u8>, raw: bool) -> Value {
     .Binary(move bytes)
 }
 
-priv fn decode_base64(text: Vec<u8>, strict: bool) -> Value {
+@derive(Copy)
+priv enum Base64Mode { Strict, Loose, Stream }
+
+priv fn decode_base64(text: Vec<u8>, mode: Base64Mode) -> Value {
+    let strict = mode is .Strict
     let bytes: Vec<u8> = []
     let padding: u64 = 0
     let bits: u64 = 0
     let buffer: u64 = 0
     for b in text {
         if b == 32 || b == 9 || b == 10 || b == 13 { continue }
-        if b == '=' { padding += 1; continue }
+        if b == '=' {
+            if mode is .Stream && (bits == 0 || bits == 6) { return .Bool(false) }
+            padding += 1
+            continue
+        }
         let digit = if b >= 'A' && b <= 'Z' { b-'A' }
             else if b >= 'a' && b <= 'z' { b-'a'+26 }
             else if b >= '0' && b <= '9' { b-'0'+52 }
             else if b == '+' { 62 } else if b == '/' { 63 } else { 64 }
         if strict && (digit == 64 || padding != 0) { return .Bool(false) }
         if digit == 64 { continue }
+        if mode is .Stream && padding != 0 { return .Bool(false) }
         buffer = (buffer << 6) | digit.to_u64()
         bits += 6
         if bits >= 8 {
@@ -66,7 +75,7 @@ priv fn encode_base64(text: Vec<u8>) -> Value {
 
 priv fn url_bytes(op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(text) = args[0] else { assert false; return .Null }
-    if op == "base64_decode" { return decode_base64(text, args.len() == 2 && args[1] == Value.Bool(true)) }
+    if op == "base64_decode" { return decode_base64(text, if args.len() == 2 && args[1] == Value.Bool(true) { .Strict } else { .Loose }) }
     if op == "urldecode" || op == "rawurldecode" { return decode_url(text, op == "rawurldecode") }
     if op == "base64_encode" {
         if text.len() > 786432 { out.unsupported = true; return .Null }
@@ -97,12 +106,121 @@ priv struct ChunkState { phase: ChunkPhase, remaining: u64 }
 
 priv struct ByteFilter {
     id: i64, mode: i64, kind: str, prepend: bool, removed: bool,
+    width: u64, separator: Vec<u8>, binary: bool, force: bool,
     read: ChunkState, write: ChunkState
 }
 
 priv fn new_filter(id: i64, mode: i64, move kind: str, prepend: bool) -> ByteFilter {
     let state = ChunkState { phase: .Start, remaining: 0 }
-    ByteFilter { id, mode, kind: move kind, prepend, removed: false, read: state, write: state }
+    ByteFilter { id, mode, kind: move kind, prepend, removed: false, read: state, write: state,
+        width: 0, separator: [13,10], binary: false, force: false }
+}
+
+priv fn conversion_options(h: Heap, mut filter: ByteFilter, options: Value, mut out: Output) {
+    let .Array(table) = options else { out.unsupported = true; return }
+    for item in h.tables[table].entries {
+        if item.cell == 0 || !(item.key is .Binary(_)) { continue }
+        let key = binary_text(item.key)
+        let value = h.cells[item.cell].value
+        if key == "line-length" {
+            let .Int(n) = value else { out.unsupported = true; return }
+            filter.width = n.to_u64() & 4294967295
+        } else if key == "line-break-chars" {
+            let .Binary(s) = value else { out.unsupported = true; return }
+            filter.separator = s.clone()
+        } else if key == "binary" { filter.binary = truth(h, value) }
+        else if key == "force-encode-first" { filter.force = truth(h, value) }
+    }
+}
+
+priv fn convert_read(filter: ByteFilter, mut bytes: Vec<u8>, mut out: Output) -> bool {
+    let kind = std.text.ascii_lower_str(filter.kind)
+    if kind == "convert.base64-decode" {
+        let .Binary(result) = decode_base64(bytes, .Stream) else { return false }
+        bytes = result.clone()
+        return true
+    }
+    let result: Vec<u8> = []
+    if kind == "convert.base64-encode" {
+        if bytes.len() > 786432 { out.unsupported = true; return false }
+        let .Binary(encoded) = encode_base64(bytes) else { assert false; return false }
+        let width = filter.width/4*4
+        for i in 0..encoded.len() {
+            if width != 0 && i != 0 && i%width == 0 {
+                if result.len()+filter.separator.len() > 1048576 { out.unsupported = true; return false }
+                for b in filter.separator { result.push(b) }
+            }
+            result.push(encoded[i])
+        }
+    } else if kind == "convert.quoted-printable-encode" {
+        let wrap = filter.width >= 4
+        let hex = "0123456789ABCDEF"
+        let column: u64 = 0
+        let i: u64 = 0
+        let spaces: u64 = 0
+        let trailing = false
+        let capacity = bytes.len()
+        let resume: u64 = 0
+        while i < bytes.len() {
+            let b = bytes[i]
+            if i >= resume && wrap && !filter.binary && !filter.separator.is_empty() && b == filter.separator[0] {
+                let n: u64 = 1
+                while n < filter.separator.len() && i+n < bytes.len() && bytes[i+n] == filter.separator[n] { n += 1 }
+                if n == filter.separator.len() {
+                    for part in filter.separator { result.push(part) }
+                    i += n; column = 0; continue
+                }
+                if i+n == bytes.len() { break }
+                resume = i+n+1
+            }
+            let space = !filter.binary && (b == 9 || b == 32)
+            if space && wrap && i >= spaces {
+                spaces = i+1
+                while spaces < bytes.len() && (bytes[spaces] == 9 || bytes[spaces] == 32) { spaces += 1 }
+                // PHP stops its whitespace lookahead one byte before EOF.
+                let n: u64 = 0
+                while n < filter.separator.len() && spaces+n+1 < bytes.len() && bytes[spaces+n] == filter.separator[n] { n += 1 }
+                trailing = spaces+n+1 >= bytes.len() || (n != 0 && n == filter.separator.len())
+            }
+            let literal = if space { !trailing } else { (!filter.force || (wrap && column != 0)) && b > 32 && b < 127 && b != '=' }
+            let width: u64 = if literal { 1 } else { 3 }
+            if wrap && column+width >= filter.width {
+                if result.len()+filter.separator.len()+1 > 1048576 { out.unsupported = true; return false }
+                result.push('=')
+                for part in filter.separator { result.push(part) }
+                column = 0
+                // A full output bucket retries the same byte at column zero.
+                // Only that retry rechecks force-encode-first after a soft break.
+                while capacity < result.len() { capacity *= 2 }
+                if capacity == result.len() { capacity *= 2; continue }
+            }
+            if literal { result.push(b) } else {
+                result.push('='); result.push(hex.byte(b.to_u64()/16)); result.push(hex.byte(b.to_u64()%16))
+            }
+            column += width
+            i += 1
+        }
+    } else {
+        let i: u64 = 0
+        while i < bytes.len() {
+            if bytes[i] != '=' { result.push(bytes[i]); i += 1; continue }
+            i += 1
+            if i+1 < bytes.len() && hex_value(bytes[i]) < 16 && hex_value(bytes[i+1]) < 16 {
+                result.push((hex_value(bytes[i])*16+hex_value(bytes[i+1])).to_u8())
+                i += 2
+            } else if !filter.separator.is_empty() && i+filter.separator.len() <= bytes.len() && bytes[i..i+filter.separator.len()].to_vec() == filter.separator {
+                i += filter.separator.len()
+            } else if i == bytes.len() || (i+1 == bytes.len() && hex_value(bytes[i]) < 16) { break }
+            else if filter.separator == [13,10] && (bytes[i] == 13 || bytes[i] == 10) { i += 1 }
+            else {
+                while i < bytes.len() && (bytes[i] == 9 || bytes[i] == 32) { i += 1 }
+                if i < bytes.len() { return false }
+            }
+        }
+    }
+    if result.len() > 1048576 { out.unsupported = true; return false }
+    bytes = move result
+    true
 }
 
 // A malformed delimiter switches to passthrough at the offending byte.
@@ -158,7 +276,7 @@ priv struct ByteMap { rotate: bool, upper: bool, lower: bool, active: bool }
 priv fn plain_bytes() -> ByteMap { ByteMap { rotate: false, upper: false, lower: false, active: false } }
 
 priv fn compose_filter(mut map: ByteMap, kind: str, prepend: bool) {
-    if kind == "dechunk" { return }
+    if kind == "dechunk" || kind.starts_with("convert.") { return }
     map.active = true
     if kind == "string.rot13" { map.rotate = !map.rotate }
     else if !prepend || (!map.upper && !map.lower) {
@@ -193,7 +311,7 @@ priv fn chunked(chain: Vec<ByteFilter>, mode: i64) -> bool {
 
 // Unlike a byte map, dechunk changes the length. Apply preceding byte
 // conversions to the headers too, in actual prepend/append order.
-priv fn filter_chunks(mut chain: Vec<ByteFilter>, mode: i64, mut bytes: Vec<u8>) {
+priv fn filter_chunks(mut chain: Vec<ByteFilter>, mode: i64, mut bytes: Vec<u8>, op: str, mut out: Output) -> bool {
     for prepend in [true, false] {
         for j in 0..chain.len() {
             let i = if prepend { chain.len()-1-j } else { j }
@@ -201,6 +319,12 @@ priv fn filter_chunks(mut chain: Vec<ByteFilter>, mode: i64, mut bytes: Vec<u8>)
             if chain[i].kind == "dechunk" {
                 if mode == 1 { dechunk(mut chain[i].read, mut bytes) }
                 else { dechunk(mut chain[i].write, mut bytes) }
+            } else if chain[i].kind.starts_with("convert.") {
+                if !convert_read(chain[i], mut bytes, mut out) {
+                    bytes = []
+                    if !out.unsupported { diagnose(mut out, "Warning: $op(): Stream filter (${chain[i].kind}): invalid byte sequence") }
+                    return false
+                }
             } else {
                 let map = plain_bytes()
                 compose_filter(mut map, chain[i].kind, false)
@@ -208,6 +332,7 @@ priv fn filter_chunks(mut chain: Vec<ByteFilter>, mode: i64, mut bytes: Vec<u8>)
             }
         }
     }
+    true
 }
 
 priv struct DataStream {
@@ -480,6 +605,10 @@ priv fn byte_filter(h: Heap, code: Vec<Instruction>, name: Vec<u8>, op: str, mut
     let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
     let kind = std.text.from_utf8_slice(name[..end]) ?? ""
     if kind == "string.rot13" || kind == "string.toupper" || kind == "string.tolower" || kind == "dechunk" { return kind }
+    if kind.starts_with("convert.") {
+        let lower = std.text.ascii_lower_str(kind)
+        if lower == "convert.base64-encode" || lower == "convert.base64-decode" || lower == "convert.quoted-printable-encode" || lower == "convert.quoted-printable-decode" { return kind }
+    }
     // Never report a missing filter for a known factory we cannot run.
     if kind == "consumed" || kind.starts_with("convert.") { out.unsupported = true; return "" }
     let lookup = filter_factory(h, name)
@@ -566,7 +695,7 @@ priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64,
     let chunks = chunked(h.streams[index].chain, 2)
     if chunks {
         decoded = data[..count].to_vec()
-        filter_chunks(mut h.streams[index].chain, 2, mut decoded)
+        if !filter_chunks(mut h.streams[index].chain, 2, mut decoded, op, mut out) { return .Bool(false) }
         if decoded.is_empty() { return .Int(count.to_i64()) }
     }
     let stored = if chunks { decoded.len() } else { count }
@@ -619,7 +748,7 @@ priv fn passthru_step(mut h: Heap, read: StreamRead, mut out: Output) {
     }
     if read.decoded {
         if h.streams[index].position != read.position { out.unsupported = true; return }
-        let bytes = read_chunks(mut h.streams[index], false, 8192)
+        let bytes = read_chunks(mut h.streams[index], false, 8192, mut out)
         out.data.push_bytes(bytes)
         if bytes.len() == 8192 {
             out.passthru = .Some(StreamRead { index, cursor: h.streams[index].cursor, size: read.size, mapped: false,
@@ -729,7 +858,7 @@ priv fn stream_read_ahead(mut stream: DataStream, map: ByteMap, start: u64, end:
     stream.buffered_end = if loaded > stream.bytes.len() { stream.bytes.len() } else { loaded }
 }
 
-priv fn fill_decoded(mut stream: DataStream, count: u64) {
+priv fn fill_decoded(mut stream: DataStream, count: u64, mut out: Output) {
     let chunk = if stream.wrapped { 8192 } else { stream.chunk_size }
     let want = if count < chunk { count } else { chunk }
     if stream.consumed == stream.decoded.len() {
@@ -743,18 +872,18 @@ priv fn fill_decoded(mut stream: DataStream, count: u64) {
         let bucket = stream.bytes[start..end].to_vec()
         stream.cursor = end
         if stream.wrapped && end-start < chunk { stream.eof = true }
-        filter_chunks(mut stream.chain, 1, mut bucket)
+        if !filter_chunks(mut stream.chain, 1, mut bucket, "stream_get_contents", mut out) { break }
         for b in bucket { stream.decoded.push(b) }
     }
 }
 
 // The source cursor advances by encoded bytes. The caller sees only the
 // decoded position and may consume the same bucket across several calls.
-priv fn read_chunks(mut stream: DataStream, line: bool, count: u64) -> Vec<u8> {
+priv fn read_chunks(mut stream: DataStream, line: bool, count: u64, mut out: Output) -> Vec<u8> {
     let result: Vec<u8> = []
     while result.len() < count {
         if stream.consumed == stream.decoded.len() {
-            fill_decoded(mut stream, count-result.len())
+            fill_decoded(mut stream, count-result.len(), mut out)
             if stream.decoded.is_empty() { break }
         }
         let b = stream.decoded[stream.consumed]
@@ -821,8 +950,13 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         if !prepend && (mode & 1) != 0 { compose_filter(mut h.streams[index].buffered_map, kind, false) }
         let handle = h.next_resource
         h.next_resource += 1
-        if kind == "dechunk" && (mode & 1) != 0 && h.streams[index].buffered_end > h.streams[index].cursor { out.unsupported = true; return .Null }
-        h.streams[index].chain.push(new_filter(handle, mode, move kind, prepend))
+        if (kind == "dechunk" || kind.starts_with("convert.")) && (mode & 1) != 0 && h.streams[index].buffered_end > h.streams[index].cursor { out.unsupported = true; return .Null }
+        let filter = new_filter(handle, mode, move kind, prepend)
+        if filter.kind.starts_with("convert.") {
+            if mode != 1 { out.unsupported = true; return .Null }
+            if args.len() > 3 { conversion_options(h, mut filter, args[3], mut out) }
+        }
+        h.streams[index].chain.push(move filter)
         return .Stream(handle)
     }
     if stream_setting(op) {
@@ -848,6 +982,8 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         op != "ftell" && op != "feof" && !(op == "fclose" && id > 3) { out.unsupported = true; return .Null }
     let unread = h.streams[index].consumed < h.streams[index].decoded.len()
     if unread && (op == "fseek" || op == "ftruncate") { out.unsupported = true; return .Null }
+    let converting = for filter in h.streams[index].chain { if (filter.mode & 1) != 0 && filter.kind.starts_with("convert.") { break true } } else { false }
+    if op == "fgetcsv" && converting { out.unsupported = true; return .Null }
     if op == "fgetcsv" { return csv_read(mut h, index, args, mut out) }
     if op == "fflush" { return .Bool(true) }
     if op == "ftruncate" {
@@ -939,6 +1075,15 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     let start = h.streams[index].cursor
     let size = h.streams[index].bytes.len()
     let available = if start < size { size-start } else { 0 }
+    if converting {
+        if op != "stream_get_contents" || limit >= 0 || unread { out.unsupported = true; return .Null }
+        let bytes = if available > 0 { h.streams[index].bytes[start..size].to_vec() } else { [] }
+        let _ = filter_chunks(mut h.streams[index].chain, 1, mut bytes, op, mut out)
+        h.streams[index].cursor += available
+        h.streams[index].position += bytes.len()
+        h.streams[index].eof = true
+        return .Binary(move bytes)
+    }
     if unread || chunked(h.streams[index].chain, 1) {
         if op == "stream_get_line" {
             let ending = if args.len() == 3 && args[2] is .Binary(text) { text.clone() } else { [] }
@@ -963,22 +1108,22 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
                 }
                 if count == max || h.streams[index].eof {
                     if count == 0 { return .Bool(false) }
-                    return .Binary(read_chunks(mut h.streams[index], false, count))
+                    return .Binary(read_chunks(mut h.streams[index], false, count, mut out))
                 }
                 // A record must remain buffered until the delimiter or EOF.
-                fill_decoded(mut h.streams[index], max)
+                fill_decoded(mut h.streams[index], max, mut out)
                 if !h.streams[index].eof && h.streams[index].decoded.len()-h.streams[index].consumed == left { return .Bool(false) }
             }
         }
         if op == "fpassthru" && !out.buffers.is_empty() && !out.handling_output {
             // Determine the return value without moving the cursor seen by handlers.
             let preview = h.streams[index].clone()
-            let total = read_chunks(mut preview, false, std.u64.MAX).len()
+            let total = read_chunks(mut preview, false, std.u64.MAX, mut out).len()
             let read = StreamRead { index, cursor: start, size, mapped: false, decoded: true, position: h.streams[index].position }
             passthru_step(mut h, read, mut out)
             return .Int(total.to_i64())
         }
-        let result = read_chunks(mut h.streams[index], op == "fgets", if limit < 0 { std.u64.MAX } else { limit.to_u64() })
+        let result = read_chunks(mut h.streams[index], op == "fgets", if limit < 0 { std.u64.MAX } else { limit.to_u64() }, mut out)
         if copy { return write_bytes(mut h, destination, op, result, result.len(), mut out) }
         if op == "fpassthru" { out.data.push_bytes(result); return .Int(result.len().to_i64()) }
         if result.is_empty() && (op == "fgetc" || op == "fgets") { return .Bool(false) }
@@ -1231,7 +1376,7 @@ priv fn terminal_stream(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<
     let decoded = if error.is_empty() {
         let payload: Vec<u8> = []
         for i in comma+1..input.len() { payload.push(input[i]) }
-        if encoded { decode_base64(payload, true) } else { decode_url(payload, false) }
+        if encoded { decode_base64(payload, .Strict) } else { decode_url(payload, false) }
     } else { Value.Bool(false) }
     let .Binary(bytes) = decoded else {
         let url = binary_text(args[0])
@@ -1270,7 +1415,6 @@ priv fn stream_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Va
     let id = h.next_resource
     h.next_resource += resources
     let chain: Vec<ByteFilter> = []
-    let map = plain_bytes()
     let first_notice = out.notices.len()
     if !filters.is_empty() {
         let access = if op == "fopen" { binary_text(args[1]) } else { "r" }
@@ -1292,7 +1436,7 @@ priv fn stream_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Va
                     if mode == 3 { let _ = byte_filter(h, code, name, op, mut out) }
                     continue
                 }
-                if (mode & 1) != 0 { compose_filter(mut map, kind, false) }
+                if kind.starts_with("convert.") && mode != 1 { out.unsupported = true; return .Null }
                 // URL filters have no independently visible resource handles.
                 chain.push(new_filter(0, mode, move kind, false))
             }
@@ -1309,10 +1453,8 @@ priv fn stream_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Va
         let skip = if offset < 0 { size+offset } else { offset }
         bytes = bytes[skip.to_u64()..].to_vec()
     }
-    if op != "fopen" && chunked(chain, 1) {
-        filter_chunks(mut chain, 1, mut bytes)
-    } else if op != "fopen" && map.active {
-        for b in mut bytes { b = map_byte(map, b) }
+    if op != "fopen" && !chain.is_empty() {
+        if !filter_chunks(mut chain, 1, mut bytes, op, mut out) && op == "readfile" { return .Int(-1) }
     }
     if op == "readfile" {
         let end = bytes.len()

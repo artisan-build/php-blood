@@ -645,7 +645,7 @@ if __name__ == '__main__':
                          'file/basename', 'file/pathinfo_basic', 'file/fnmatch_maxpathlen',
                          'file/stream_001', 'file/stream_supports_lock',
                          'filters/basic', 'filters/php_user_filter_01', 'filters/php_user_filter_02', 'filters/php_user_filter_03',
-                         'filters/object_init_failure', 'filters/object_init_failure_2',
+                         'filters/object_init_failure', 'filters/object_init_failure_2', 'filters/convert',
                          'streams/stream_get_meta_data_file_basic',
                          'streams/stream_context_set_option_basic', 'streams/stream_context_set_option_error',
                          'array/min_variation1', 'array/min_variation2', 'array/max_variation1', 'array/max_variation2',

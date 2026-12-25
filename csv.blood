@@ -70,9 +70,9 @@ priv fn csv_end(bytes: Vec<u8>, start: u64, end: u64) -> u64 {
     at
 }
 
-priv fn csv_line(mut stream: DataStream, mut bytes: Vec<u8>, limit: u64) -> bool {
+priv fn csv_line(mut stream: DataStream, mut bytes: Vec<u8>, limit: u64, mut out: Output) -> bool {
     if stream.consumed < stream.decoded.len() || chunked(stream.chain, 1) {
-        let line = read_chunks(mut stream, true, limit)
+        let line = read_chunks(mut stream, true, limit, mut out)
         for b in line { bytes.push(b) }
         return !line.is_empty()
     }
@@ -101,11 +101,11 @@ priv fn csv_read(mut h: Heap, index: u64, args: Vec<Value>, mut out: Output) -> 
     }
     let bytes: Vec<u8> = []
     let limit = if length == 0 { std.u64.MAX } else { length.to_u64() }
-    if !csv_line(mut h.streams[index], mut bytes, limit) { return .Bool(false) }
-    csv_record(mut h, move bytes, dialect, index)
+    if !csv_line(mut h.streams[index], mut bytes, limit, mut out) { return .Bool(false) }
+    csv_record(mut h, move bytes, dialect, index, mut out)
 }
 
-priv fn csv_record(mut h: Heap, move bytes: Vec<u8>, dialect: CsvDialect, stream: u64) -> Value {
+priv fn csv_record(mut h: Heap, move bytes: Vec<u8>, dialect: CsvDialect, stream: u64, mut out: Output) -> Value {
     let row = allocate(mut h)
     let end = csv_end(bytes, 0, bytes.len())
     if end == 0 {
@@ -126,7 +126,7 @@ priv fn csv_record(mut h: Heap, move bytes: Vec<u8>, dialect: CsvDialect, stream
             loop {
                 if at == bytes.len() {
                     // The length limit applies only to the first physical line.
-                    if stream == std.u64.MAX || !csv_line(mut h.streams[stream], mut bytes, std.u64.MAX) { break }
+                    if stream == std.u64.MAX || !csv_line(mut h.streams[stream], mut bytes, std.u64.MAX, mut out) { break }
                     end = csv_end(bytes, at, bytes.len())
                 }
                 let b = bytes[at]
