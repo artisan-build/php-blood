@@ -912,7 +912,7 @@ priv fn filter_failure(op: str, name: Vec<u8>, located: bool, mut out: Output) {
 }
 
 priv fn stream_builtin(op: str) -> bool {
-    if op == "opendir" || op == "closedir" || op == "rewinddir" || op == "readdir" || op == "scandir" { return true }
+    if op == "opendir" || op == "dir" || op == "closedir" || op == "rewinddir" || op == "readdir" || op == "scandir" { return true }
     if op == "stream_bucket_new" || op == "stream_bucket_make_writeable" || op == "stream_bucket_append" || op == "stream_bucket_prepend" { return true }
     if filter_attach(op) || op == "stream_filter_remove" { return true }
     if stream_setting(op) { return true }
@@ -1305,8 +1305,26 @@ priv fn supplied_directory(h: Heap, key: str) -> bool {
     false
 }
 
+priv fn directory_operation(mut h: Heap, id: i64, op: str, method: bool, mut out: Output) {
+    if resource_kind(h, id) != "stream" {
+        out.fatal = if method { "TypeError: Directory::$op(): cannot use Directory resource after it has been closed" }
+            else { "TypeError: $op(): Argument #1 ($$dir_handle) must be an open stream resource" }
+        return
+    }
+    let index = stream_index(mut h, id)
+    if index == h.streams.len() || !(h.streams[index].sink is .Directory) {
+        out.fatal = if method { "Error: Internal directory stream has been altered" }
+            else { "TypeError: $op(): Argument #1 ($$dir_handle) must be a valid Directory resource" }
+    } else if op == "read" || op == "readdir" {
+        out.unsupported = true
+    } else if op == "close" || op == "closedir" {
+        h.streams[index].closed = true
+        if h.last_directory == id { h.last_directory = 0 }
+    }
+}
+
 priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
-    if op == "opendir" || op == "scandir" {
+    if op == "opendir" || op == "dir" || op == "scandir" {
         if op == "scandir" && args[0] is .Binary(bytes) && bytes.is_empty() {
             out.fatal = "ValueError: scandir(): Argument #1 ($$directory) must not be empty"
             return .Null
@@ -1346,6 +1364,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         stream.writable = false
         h.streams.push(move stream)
         h.last_directory = id
+        if op == "dir" { return directory_object(mut h, code, args[0].clone(), .Stream(id)) }
         return .Stream(id)
     }
     if op == "closedir" || op == "rewinddir" || op == "readdir" {
@@ -1354,16 +1373,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
             h.last_directory
         }
         if id == 0 { out.fatal = "TypeError: No resource supplied"; return .Null }
-        if resource_kind(h, id) != "stream" { out.fatal = "TypeError: $op(): Argument #1 ($$dir_handle) must be an open stream resource"; return .Null }
-        let index = stream_index(mut h, id)
-        if index == h.streams.len() || !(h.streams[index].sink is .Directory) {
-            out.fatal = "TypeError: $op(): Argument #1 ($$dir_handle) must be a valid Directory resource"
-        } else if op == "readdir" {
-            out.unsupported = true
-        } else if op == "closedir" {
-            h.streams[index].closed = true
-            if h.last_directory == id { h.last_directory = 0 }
-        }
+        directory_operation(mut h, id, op, false, mut out)
         return .Null
     }
     if op == "stream_is_local" && !(args[0] is .Stream(_)) { return local_path(mut h, args[0], mut out) }

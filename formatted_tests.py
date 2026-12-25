@@ -125,7 +125,7 @@ def check_fixture(path, parts):
     needs_directory = b'__DIR__' in source and path.is_relative_to(ROOT.parents[1])
     readers = ('realpath', 'stream_resolve_include_path', 'fopen', 'file_get_contents', 'file', 'parse_ini_file', 'readfile',
                'filesize', 'filetype', 'file_exists', 'is_file', 'is_dir', 'is_link', 'is_readable',
-               'show_source', 'highlight_file', 'php_strip_whitespace')
+               'show_source', 'highlight_file', 'php_strip_whitespace', 'dir', 'opendir', 'scandir')
     needs_filename |= b'basename(__FILE__)' in source
     reads_source = b'__FILE__' in source and (re.search(rb'\b(?:' + '|'.join(readers).encode() + rb')\s*\(', source, re.I)
         or re.search(rb'''\b(?:include|require)(?:_once)?\s*\(?\s*(?:['"]php://filter/[^'"]*/resource=['"]\s*\.\s*)?__FILE__\b''', source, re.I))
@@ -366,6 +366,15 @@ def controls():
         if check_output(b'EXPECT', source, b'dir:5:4:Unknown', script=script) != 'pass':
             raise SystemExit('The last directory must survive unset until closed')
         source = b'''<?php
+            $d = dir(__DIR__); $h = $d->handle;
+            $d->rewind(); closedir($h);
+            try { $d->read(); } catch (TypeError $e) { echo $e->getMessage(); }
+            $d = dir(__DIR__); $h = $d->handle; $d->close(); echo ':', get_resource_type($h);'''
+        script.write_bytes(source)
+        expected = b'Directory::read(): cannot use Directory resource after it has been closed:Unknown'
+        if check_output(b'EXPECT', source, expected, script=script) != 'pass':
+            raise SystemExit('Directory methods and functions must share the open handle')
+        source = b'''<?php
             $dir = 'file://'.__DIR__.'/';
             echo filetype($dir), ':', (int)is_dir($dir), (int)is_file($dir), (int)file_exists($dir);
             set_error_handler(function($n, $s) { echo ':', $s; });
@@ -569,7 +578,7 @@ def controls():
     if run(companion, source) != (0, b'bool(false)\nabc:input.txt:/app/sub/input.txt:/app/sub/input.txt', b''):
         raise SystemExit('The working directory fallback must not count as an include path hit')
     for expr in [b'opendir("/app/s")', b'opendir("/app/other")',
-                 b'is_dir("/app/s")', b'scandir("/app")', b'readdir(opendir("/app"))',
+                 b'is_dir("/app/s")', b'scandir("/app")', b'readdir(opendir("/app"))', b'dir("/app")->read()',
                  b'realpath("/app/other")', b'parse_ini_file("/app/other")', b'file_get_contents("/app/../app/sub/input.txt")',
                  b'stream_resolve_include_path("../input.txt")', b'fopen("../input.txt","r",true)',
                  b'fwrite(fopen("/app/sub/input.txt","r+"),"x")', b'ftruncate(fopen("/app/sub/input.txt","r+"),0)']:
@@ -723,6 +732,7 @@ if __name__ == '__main__':
                          'file/stream_001', 'file/stream_supports_lock',
                          'dir/closedir_without_arg', 'dir/closedir_variation3', 'dir/rewinddir_variation3',
                          'dir/opendir_error2', 'dir/readdir_variation7',
+                         'dir/dir_variation5', 'directory/DirectoryClass_readonly_handle', 'directory/DirectoryClass_readonly_path',
                          'filters/basic', 'filters/php_user_filter_01', 'filters/php_user_filter_02', 'filters/php_user_filter_03',
                          'filters/php_user_filter_onCreate_failure', 'filters/read',
                          'filters/gh20370', 'filters/gh20370_dynamic_stream_property',
