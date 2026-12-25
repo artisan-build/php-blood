@@ -200,6 +200,16 @@ priv fn storage_count(h: Heap, src: u64) -> i64 {
     count
 }
 
+priv fn seek_array(mut h: Heap, id: u64, n: i64, mut out: Output) {
+    let src = iterator_storage(h, id)
+    let size = h.tables[src].entries.len()
+    let i = storage_entry(h, src, 0)
+    let left = n
+    while left > 0 && i < size { i = storage_entry(h, src, i+1); left -= 1 }
+    if n >= 0 { h.tables[id].cursor = i }
+    if n < 0 || i == size { out.fatal = "OutOfBoundsException: Seek position $n is out of range" }
+}
+
 priv fn native_step(mut h: Heap, id: u64, method: str, mut out: Output) -> Value {
     if inherits(h.tables[id], "EmptyIterator") {
         if method == "valid" { return .Bool(false) }
@@ -290,6 +300,21 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
     let w = code[pc].words
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
     let native = h.tables[id].lineage[h.tables[id].lineage.len()-1].clone()
+    while native == "IteratorIterator" {
+        let owner = h.tables[id].lineage[0].clone()
+        for name in internal_methods(owner) {
+            if !std.text.eq_ignore_ascii_case(name, w[1]) { continue }
+            let result = dual_call(mut h, code, id, name, w, mut out)
+            if !out.fatal.is_empty() {
+                dual_error(mut h, code, pc, id, name, callback_inputs(h, w, h.vars, 4), mut out)
+            } else if w[0] != "construct" && !out.unsupported { write_slot(mut h, w[2], move result, mut out) }
+            return true
+        }
+        let .Array(state) = h.cells[h.tables[id].reflected_object].value else { return false }
+        let .Object(inner) = detail(h, state, 0) else { return false }
+        id = inner
+        native = h.tables[id].lineage[h.tables[id].lineage.len()-1].clone()
+    }
     if native == "RecursiveIteratorIterator" {
         if w[0] != "construct" && h.tables[id].reflected_object == 0 {
             out.fatal = "Error: The RecursiveIteratorIterator instance wasn't initialized properly"
@@ -424,7 +449,6 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
         return true
     }
     let src = iterator_storage(h, id)
-    let size = h.tables[src].entries.len()
     let result = Value.Null
     if weak && w[0] == "construct" { return true }
     if !weak && method == "__serialize" && w.len() == 4 { result = .Array(array_payload(mut h, id)) }
@@ -495,13 +519,7 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ou
     else if method == "seek" && !aggregate && w.len() == 5 {
         let raw = read_value(h, w[4], mut out)
         let n = spl_integer(mut h, raw, "ArrayIterator::seek", 1, "offset", mut out)
-        if out.fatal.is_empty() {
-            let i = storage_entry(h, src, 0)
-            let left = n
-            while left > 0 && i < size { i = storage_entry(h, src, i+1); left -= 1 }
-            if n >= 0 { h.tables[id].cursor = i }
-            if n < 0 || i == size { out.fatal = "OutOfBoundsException: Seek position $n is out of range" }
-        }
+        if out.fatal.is_empty() { seek_array(mut h, id, n, mut out) }
         if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "ArrayIterator->seek", 4, mut out); return true }
     } else if method == "append" && w.len() == 5 {
         if h.tables[src].handle != 0 {

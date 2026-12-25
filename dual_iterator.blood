@@ -1,0 +1,191 @@
+namespace php_blood
+
+priv fn dual_iterator(name: str) -> bool {
+    name == "IteratorIterator" || name == "InfiniteIterator" || name == "NoRewindIterator" || name == "LimitIterator"
+}
+
+priv fn dual_owner(owner: str, name: str) -> str {
+    if name == "getInnerIterator" || (owner == "LimitIterator" && (name == "current" || name == "key")) || (owner == "InfiniteIterator" && name != "__construct" && name != "next") { return "IteratorIterator" }
+    owner.clone()
+}
+
+priv fn dual_error(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, name: str, args: Vec<Value>, mut out: Output) {
+    let owner = dual_owner(h.tables[id].lineage[0], name)
+    let w = code[pc].words
+    let receiver = h.vars[variable(w[if w[0] == "next" { 1 } else { 3 }])]
+    let inputs = trace_inputs(mut h, args)
+    if out.fatal.starts_with("LogicException: Class to downcast") {
+        let cast = declared_value(mut h, args[1], "string", h.strict, mut out)
+        set_detail(mut h, inputs, 1, move cast)
+    }
+    let nested = out.fatal.starts_with("OutOfBoundsException:") || out.fatal.starts_with("BadMethodCallException: Accessing")
+    if iterator_consumer(code, pc) {
+        let setup = code[pc-2].words
+        let operation = setup[0].clone()
+        let values: Vec<Value> = []
+        if operation == "map_init" {
+            operation = "iterator_apply"
+            if h.cells[h.vars[variable(setup[1])]].value is .Array(list) {
+                for j in 0..h.tables[list].entries.len() { values.push(detail(h, list, j)) }
+            }
+        } else { values = callback_inputs(h, setup, h.vars, 2) }
+        let params = trace_inputs(mut h, values)
+        internal_exception(mut h, code, operation, "", 0, params, mut out)
+        prepend_internal_frame(mut h, 0, name, owner, receiver, inputs)
+    } else { internal_exception(mut h, code, name, owner, receiver, inputs, mut out) }
+    if !nested { return }
+    let current = id
+    while true {
+        let .Array(state) = h.cells[h.tables[current].reflected_object].value else { return }
+        let inner = h.tables[state].entries[0].cell
+        let .Object(child) = h.cells[inner].value else { return }
+        let step = detail(h, state, 5)
+        if step is .Int(n) {
+            let params = trace_inputs(mut h, [.Int(n)])
+            prepend_internal_frame(mut h, 0, "seek", "ArrayIterator", inner, params)
+            return
+        }
+        if !(step is .Binary(_)) { return }
+        let op = binary_text(step)
+        let scope = dual_owner(h.tables[child].lineage[0], op)
+        let params = allocate(mut h)
+        prepend_internal_frame(mut h, 0, op, scope, inner, params)
+        current = child
+    }
+}
+
+priv fn dual_step(mut h: Heap, id: u64, method: str, position: i64, mut out: Output) -> Value {
+    let budget: u64 = 100000
+    dual_advance(mut h, id, method, position, mut budget, mut out)
+}
+
+// NoRewindIterator reads through to its source. The others keep a snapshot
+// even when another reference moves the underlying cursor.
+priv fn dual_advance(mut h: Heap, id: u64, method: str, position: i64, mut budget: u64, mut out: Output) -> Value {
+    if budget == 0 { out.unsupported = true }
+    if out.unsupported || !out.fatal.is_empty() { return .Null }
+    budget -= 1
+    let owner = h.tables[id].lineage[0].clone()
+    if !dual_iterator(owner) { return native_step(mut h, id, method, mut out) }
+    let .Array(state) = h.cells[h.tables[id].reflected_object].value else { out.unsupported = true; return .Null }
+    let .Object(inner) = detail(h, state, 0) else { assert false; return .Null }
+    if method == "getInnerIterator" { return .Object(inner) }
+    set_detail(mut h, state, 5, .Null)
+    if owner == "NoRewindIterator" {
+        if method == "rewind" { return .Null }
+        let value = dual_advance(mut h, inner, method, 0, mut budget, mut out)
+        if !out.fatal.is_empty() { set_detail(mut h, state, 5, .Binary(std.bytes.of_str(method))) }
+        return move value
+    }
+    let pos = h.tables[id].cursor.to_i64()
+    if method == "getPosition" { return .Int(pos) }
+    if method == "valid" { return .Bool(detail(h, state, 1) != Value.Undefined) }
+    if method == "current" || method == "key" {
+        let value = detail(h, state, if method == "current" { 1 } else { 2 })
+        return if value == Value.Undefined { Value.Null } else { move value }
+    }
+    let .Int(offset) = detail(h, state, 3) else { assert false; return .Null }
+    let .Int(limit) = detail(h, state, 4) else { assert false; return .Null }
+    set_detail(mut h, state, 1, .Undefined)
+    set_detail(mut h, state, 2, .Undefined)
+    if method == "next" {
+        let _ = dual_advance(mut h, inner, "next", 0, mut budget, mut out)
+        if !out.fatal.is_empty() { set_detail(mut h, state, 5, .Binary(std.bytes.of_str("next"))); return .Null }
+        pos += 1
+        h.tables[id].cursor = pos.to_u64()
+        if limit >= 0 && pos-offset >= limit { return .Null }
+        if owner == "InfiniteIterator" && dual_advance(mut h, inner, "valid", 0, mut budget, mut out) == Value.Bool(false) {
+            let _ = dual_advance(mut h, inner, "rewind", 0, mut budget, mut out)
+        }
+    } else {
+        let target = if method == "rewind" { offset } else { position }
+        if method == "rewind" {
+            let _ = dual_advance(mut h, inner, "rewind", 0, mut budget, mut out)
+            pos = 0
+            h.tables[id].cursor = 0
+        }
+        if !out.fatal.is_empty() { set_detail(mut h, state, 5, .Binary(std.bytes.of_str("rewind"))); return .Null }
+        if out.unsupported { return .Null }
+        if target < offset { out.fatal = "OutOfBoundsException: Cannot seek to $target which is below the offset $offset"; return .Null }
+        if limit >= 0 && target-offset >= limit { out.fatal = "OutOfBoundsException: Cannot seek to $target which is behind offset $offset plus count $limit"; return .Null }
+        if target != pos && inherits(h.tables[inner], "ArrayIterator") {
+            seek_array(mut h, inner, target, mut out)
+            if !out.fatal.is_empty() { set_detail(mut h, state, 5, .Int(target)); return .Null }
+            pos = target
+        } else {
+            if target < pos { let _ = dual_advance(mut h, inner, "rewind", 0, mut budget, mut out); pos = 0 }
+            while pos < target && dual_advance(mut h, inner, "valid", 0, mut budget, mut out) == Value.Bool(true) {
+                let _ = dual_advance(mut h, inner, "next", 0, mut budget, mut out)
+                pos += 1
+            }
+        }
+        h.tables[id].cursor = pos.to_u64()
+    }
+    if dual_advance(mut h, inner, "valid", 0, mut budget, mut out) == Value.Bool(true) {
+        let data = dual_advance(mut h, inner, "current", 0, mut budget, mut out)
+        let key = dual_advance(mut h, inner, "key", 0, mut budget, mut out)
+        set_detail(mut h, state, 1, move data)
+        set_detail(mut h, state, 2, move key)
+    }
+    if method == "seek" { Value.Int(pos) } else { Value.Null }
+}
+
+priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, w: Vec<str>, mut out: Output) -> Value {
+    let owner = h.tables[id].lineage[0].clone()
+    let label = "${dual_owner(owner, name)}::$name"
+    let ctor = name == "__construct"
+    let count = w.len()-4
+    let min: u64 = if ctor || name == "seek" { 1 } else { 0 }
+    let max = if ctor && owner == "LimitIterator" { 3 } else if ctor && owner == "IteratorIterator" { 2 } else { min }
+    if count < min || count > max {
+        let bound = if max == 0 { "exactly 0 arguments" } else if max == 1 { "exactly 1 argument" } else if count == 0 { "at least 1 argument" } else { "at most $max arguments" }
+        out.fatal = "ArgumentCountError: $label() expects $bound, $count given"
+        return .Null
+    }
+    if !ctor {
+        let pos = if name == "seek" { spl_integer(mut h, read_value(h, w[4], mut out), label, 1, "offset", mut out) } else { 0 }
+        if !out.fatal.is_empty() { return .Null }
+        return dual_step(mut h, id, name, pos, mut out)
+    }
+    if h.tables[id].reflected_object != 0 { out.fatal = "BadMethodCallException: $owner::getIterator() must be called exactly once per instance"; return .Null }
+    let arg = read_value(h, w[4], mut out)
+    let type = if owner == "IteratorIterator" { "Traversable" } else { "Iterator" }
+    if !exact_type(h, arg, type) {
+        out.fatal = "TypeError: $label(): Argument #1 ($$iterator) must be of type $type, ${given_type(h, arg)} given"
+        return .Null
+    }
+    let .Object(obj) = arg else { assert false; return .Null }
+    let offset: i64 = 0
+    let limit: i64 = -1
+    if owner == "LimitIterator" {
+        if count > 1 { offset = spl_integer(mut h, read_value(h, w[5], mut out), label, 2, "offset", mut out) }
+        if count > 2 && out.fatal.is_empty() { limit = spl_integer(mut h, read_value(h, w[6], mut out), label, 3, "limit", mut out) }
+        if !out.fatal.is_empty() { return .Null }
+        if offset < 0 { out.fatal = "ValueError: $label(): Argument #2 ($$offset) must be greater than or equal to 0"; return .Null }
+        if limit < -1 { out.fatal = "ValueError: $label(): Argument #3 ($$limit) must be greater than or equal to -1"; return .Null }
+    } else if count == 2 {
+        let raw = read_value(h, w[5], mut out)
+        if raw != Value.Null {
+            let cast = declared_value(mut h, raw, "string", h.strict, mut out)
+            if cast == Value.Undefined { out.fatal = "TypeError: $label(): Argument #2 ($$class) must be of type ?string, ${given_type(h, raw)} given"; return .Null }
+            if h.tables[obj].lineage[0] == "ArrayObject" && !std.text.eq_ignore_ascii_case(binary_text(cast), "ArrayObject") {
+                out.fatal = "LogicException: Class to downcast to not found or not base class or does not implement Traversable"
+                return .Null
+            }
+        }
+    }
+    let source = if h.tables[obj].lineage[0] == "ArrayObject" { iterator_view(mut h, code, obj, mut out) } else { move arg }
+    let .Object(root) = source else { return .Null }
+    let kind = h.tables[root].lineage[0].clone()
+    if dual_iterator(kind) {
+        if h.tables[root].spl_flags >= 64 { out.unsupported = true; return .Null }
+        h.tables[id].spl_flags = h.tables[root].spl_flags+1
+    } else if kind != "ArrayIterator" && kind != "RecursiveArrayIterator" && kind != "EmptyIterator" { out.unsupported = true; return .Null }
+    let state = trace_inputs(mut h, [move source, .Undefined, .Undefined, .Int(offset), .Int(limit), .Null])
+    h.tables[state].internal_storage = true
+    let token = handle(mut h)
+    h.cells[h.tables[state].entries[0].cell].iterator_handle = token
+    let cell = create(mut h, .Array(state))
+    h.tables[id].reflected_object = cell
+    .Null
+}
