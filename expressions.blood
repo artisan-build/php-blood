@@ -432,17 +432,8 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
             return members(mut p, move dst)?
         }
         let call: Vec<str> = ["exit", dst.clone()]
-        if accept(mut p, "(") {
-            while !accept(mut p, ")") {
-                if peek(p) == "status" && p.tokens[p.cursor+1].text == ":" && call.len() == 2 { p.cursor += 2 }
-                let arg = expression(mut p)?
-                let saved = temporary(mut p)
-                emit(mut p, line, ["copy", saved.clone(), move arg])
-                call.push(move saved)
-                if !accept(mut p, ",") { expect(mut p, ")")?; break }
-            }
-        }
-        emit(mut p, line, move call)
+        if peek(p) == "(" { arguments(mut p, line, move call)? }
+        else { emit(mut p, line, move call) }
         return dst
     }
     if std.text.eq_ignore_ascii_case(peek(p), "yield") {
@@ -1106,7 +1097,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             while call.len() <= index { call.push("") }
         }
         if output { call[index] = move arg }
-        else if op == "clone" && arg.starts_with("@") && !arg.contains("/") && !spread { call[index] = move arg }
+        else if (op == "clone" || (array_forwarder(op) && index == base+1)) && arg.starts_with("@") && !arg.contains("/") && !spread { call[index] = move arg }
         else if spread || array_edit(op) || op == "settype" || op == "parse_str" || op == "getopt" || preg_call(op) || replacement_call(op) {
             let saved = temporary(mut p)
             emit(mut p, line, [if reference { "ref" } else { "copy" }, saved.clone(), move arg])
@@ -1166,6 +1157,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
         let args = temporary(mut p)
         emit(mut p, line, ["array", args.clone()])
         emit(mut p, line, ["callback_args", args.clone(), call[3].clone(), "callable", op.clone(), "", call[2].clone()])
+        emit(mut p, line, ["unset", call[3].clone()])
         emit_callback(mut p, line, ["callable", op.clone(), dst.clone(), call[2].clone(), "...$args"])
         return
     }

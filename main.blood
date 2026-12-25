@@ -631,8 +631,11 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         let result = h.cells[c].value.clone()
         write_slot(mut h, words[2], move result, mut out)
     }
+    // An array literal owns its object elements once inserted. Retaining the
+    // expression temporary delays destruction after unpacking the array.
+    let consumed = op == "element" && v is .Object(_) && words[2].starts_with("@") && !words[2].contains("/")
     drop_value(mut h, v)
-    if op == "return" { bind(mut h, .Var(variable(words[2])), 0) }
+    if op == "return" || consumed { bind(mut h, .Var(variable(words[2])), 0) }
 }
 
 priv fn run(lines: Vec<str>) -> Output {

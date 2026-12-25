@@ -2,47 +2,60 @@ namespace php_blood
 
 priv fn exit_request(mut h: Heap, code: Vec<Instruction>, pc: u64, offset: u64, name: str, mut out: Output) -> u64 {
     let w = code[pc].words
-    let packed = offset < w.len() && w[offset].starts_with("...")
-    let raw = Value.Int(0)
-    if packed {
-        let slot = w[offset][3..].clone()
-        let .Array(row) = read_value(h, slot, mut out) else { out.unsupported = true; return pc }
-        if h.tables[row].entries.len() != 1 || !(h.tables[row].entries[0].key is .Int(_)) { out.unsupported = true; return pc }
-        raw = detail(h, row, 0)
-        if raw is .Object(_) { out.unsupported = true; return pc }
-    } else if w.len() > offset+1 {
-        out.fatal = "ArgumentCountError: $name() expects at most 1 argument, ${w.len()-offset} given"
-        builtin_error(mut h, code, pc, name, offset, mut out)
+    let inputs = callback_inputs(h, w, h.vars, offset)
+    if inputs.len() > 1 {
+        out.fatal = "ArgumentCountError: $name() expects at most 1 argument, ${inputs.len()} given"
+        callback_error(mut h, code, pc, name, inputs, mut out)
         return pc+1
-    } else if w.len() > offset { raw = read_value(h, w[offset], mut out) }
+    }
+    let raw = if inputs.is_empty() { Value.Int(0) } else { inputs[0].clone() }
     let strict = h.strict && !array_callback(w[1])
     if !strict && raw is .Object(id) {
         let owner = h.tables[id].lineage[0].clone()
         let method = implementation(code, owner, "__toString")
-        if method < code.len() { return hook_frame(mut h, code, pc, method, raw, owner, .Argument(variable(w[offset])), [], mut out) }
+        if method < code.len() {
+            return hook_frame(mut h, code, pc, method, raw, owner, .ExitCast { name: name.clone(), offset }, [], mut out)
+        }
         if inherits(h.tables[id], "Throwable") { raw = .Binary(exception_text(mut h, id, mut out)) }
     }
     let status = if raw == Value.Null && !strict {
         diagnose(mut out, "Deprecated: $name(): Passing null to parameter #1 ($$status) of type string|int is deprecated")
         Value.Int(0)
     } else { declared_value(mut h, raw, "string|int", strict, mut out) }
-    if status is .Int(n) { out.status = (n & 255).to_u8() }
-    else if status is .Binary(bytes) { out.data.push_bytes(bytes) }
-    else {
-        if packed { out.unsupported = true; return pc }
+    if status == Value.Undefined {
         out.fatal = "TypeError: $name(): Argument #1 ($$status) must be of type string|int, ${given_type(h, raw)} given"
-        builtin_error(mut h, code, pc, name, offset, mut out)
+        callback_error(mut h, code, pc, name, inputs, mut out)
         return pc+1
     }
+    if !out.notices.is_empty() {
+        notice_origin(mut out, 0, name, inputs)
+        out.notices[0].exit_status = .Some(move status)
+        return pc+1
+    }
+    finish_exit(mut h, code, pc+1, status, mut out)
+}
+
+priv fn finish_exit(mut h: Heap, code: Vec<Instruction>, next: u64, status: Value, mut out: Output) -> u64 {
+    if status is .Int(n) { out.status = (n & 255).to_u8() }
+    else if status is .Binary(bytes) { out.data.push_bytes(bytes) }
     if status is .Binary(_) && !out.buffers.is_empty() {
         drain_chunks(mut out, false)
         if out.buffer_call is .Some(call) {
             out.buffer_call = .Some(BufferCall { index: call.index, phase: call.phase, exiting: true })
-            return pc+1
+            return next
         }
     }
     abandon_stack(mut h, code, false, mut out)
     code.len()
+}
+
+// A handler that throws or exits interrupts integer coercion. PHP still
+// tries the string arm, but the handler controls how execution unwinds.
+priv fn interrupted_exit(h: Heap, origin: PendingNotice, mut out: Output) {
+    if origin.exit_status is .Some(status) {
+        if status is .Binary(bytes) { out.data.push_bytes(bytes) }
+        else if origin.inputs[0] is .Double(_) { out.data.push_bytes(number_bytes(origin.inputs[0], h.precision)) }
+    }
 }
 
 // Both exit and a fatal bailout bypass active catch and finally blocks.
@@ -52,6 +65,7 @@ priv fn abandon_stack(mut h: Heap, code: Vec<Instruction>, fatal: bool, mut out:
         let frame = h.frames.pop() catch { std.NotFound => { assert false; return } }
         if frame.resume is .Warning(context) {
             finish_warning(mut h, context, mut out)
+            interrupted_exit(h, context.origin, mut out)
             out.notices = []
             out.pending_debug = []
             out.byte_write = .None
