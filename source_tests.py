@@ -2112,10 +2112,16 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(isset($i[0]),$i->hasNext(),$a->current(),$i->getFlags());
         $i->next();var_dump($view,$copy,(string)$i,$i->valid(),$i->hasNext());
         $i[3]=7;unset($i[0]);var_dump($view,count($i));$i->rewind();var_dump($view);''')
+    compare_source('RecursiveCachingIterator keeps one child while the inner cursor moves ahead', b'''<?php
+        $i=new RecursiveCachingIterator(new RecursiveArrayIterator([[3,5],7]),256);
+        $r=new RecursiveIteratorIterator($i,RecursiveIteratorIterator::SELF_FIRST);
+        $r->rewind();$child=$r->getChildren();
+        var_dump($child===$i->getChildren(),$child->valid(),$child->hasNext(),$i->getInnerIterator()->current());
+        $r->next();var_dump($child===$r->getInnerIterator(),$child->getCache(),$r->hasNext());''')
     for case in ['ArrayObject/array_009', 'iterator_024', 'iterator_028', 'iterator_070', 'spl_004',
                  'spl_iterator_caching_getcache_error', 'spl_iterator_caching_count_basic',
                  'spl_cachingiterator___toString_basic', 'spl_iterator_caching_count_error', 'spl_caching_iterator_constructor_flags',
-                 'iterator_013', 'spl_006', 'bug74519',
+                 'iterator_013', 'iterator_027', 'iterator_043', 'spl_006', 'bug74519',
                  'iterator_010', 'iterator_011', 'iterator_012', 'iterator_032', 'iterator_038', 'gh19577',
                  'spl_limit_iterator_check_limits', 'spl_iterator_iterator_constructor', 'ArrayObject/array_016',
                  'spl_iterator_getcallchildren', 'spl_recursive_iterator_iterator_key_case',

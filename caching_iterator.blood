@@ -1,5 +1,9 @@
 namespace php_blood
 
+priv fn caching_iterator(owner: str) -> bool {
+    owner == "CachingIterator" || owner == "RecursiveCachingIterator"
+}
+
 priv fn cache_flags(mut h: Heap, raw: Value, label: str, index: u64, mut out: Output) -> i64 {
     let flags = spl_integer(mut h, raw, label, index, "flags", mut out) & 65535
     let mode = flags & 15
@@ -9,9 +13,13 @@ priv fn cache_flags(mut h: Heap, raw: Value, label: str, index: u64, mut out: Ou
     flags
 }
 
+priv fn cache_class(h: Heap, state: u64) -> str {
+    if h.tables[state].entries.len() == 8 { "RecursiveCachingIterator" } else { "CachingIterator" }
+}
+
 priv fn full_cache(h: Heap, state: u64, mut out: Output) -> bool {
     if detail(h, state, 3) is .Int(flags) { if (flags & 256) != 0 { return true } }
-    out.fatal = "BadMethodCallException: CachingIterator does not use a full cache (see CachingIterator::__construct)"
+    out.fatal = "BadMethodCallException: ${cache_class(h, state)} does not use a full cache (see CachingIterator::__construct)"
     false
 }
 
@@ -56,10 +64,12 @@ priv fn cache_offset(mut h: Heap, state: u64, method: str, raw: Value, move valu
 
 // The inner iterator already points at the next element. The wrapper holds
 // the current value, its key, flags, full cache, nested trace and saved text.
-priv fn cache_step(mut h: Heap, state: u64, inner: u64, method: str, mut budget: IteratorBudget, mut out: Output) -> Value {
+priv fn cache_step(mut h: Heap, code: Vec<Instruction>, state: u64, inner: u64, method: str, mut budget: IteratorBudget, mut out: Output) -> Value {
     let .Int(flags) = detail(h, state, 3) else { assert false; return .Null }
+    if method == "getChildren" { return detail(h, state, 7) }
+    if method == "hasChildren" { return .Bool(detail(h, state, 7) != Value.Null) }
     if method == "getFlags" { return .Int(if detail(h, state, 1) == Value.Undefined { flags } else { flags | 65536 }) }
-    if method == "hasNext" { return dual_advance(mut h, inner, "valid", 0, mut budget, mut out) }
+    if method == "hasNext" { return dual_advance(mut h, code, inner, "valid", 0, mut budget, mut out) }
     if method == "getCache" || method == "count" {
         if !full_cache(h, state, mut out) { return .Null }
         let .Array(cache) = detail(h, state, 4) else { assert false; return .Null }
@@ -68,7 +78,7 @@ priv fn cache_step(mut h: Heap, state: u64, inner: u64, method: str, mut budget:
     if method == "__toString" {
         if (flags & 9) != 0 { return detail(h, state, 6) }
         if (flags & 6) == 0 {
-            out.fatal = "BadMethodCallException: CachingIterator does not fetch string value (see CachingIterator::__construct)"
+            out.fatal = "BadMethodCallException: ${cache_class(h, state)} does not fetch string value (see CachingIterator::__construct)"
             return .Binary([])
         }
         let item = detail(h, state, if (flags & 2) != 0 { 2 } else { 1 })
@@ -77,21 +87,32 @@ priv fn cache_step(mut h: Heap, state: u64, inner: u64, method: str, mut budget:
     }
     if method == "rewind" {
         clear_cache(mut h, state)
-        let _ = dual_advance(mut h, inner, "rewind", 0, mut budget, mut out)
+        let _ = dual_advance(mut h, code, inner, "rewind", 0, mut budget, mut out)
         if !out.fatal.is_empty() { set_detail(mut h, state, 5, .Binary(std.bytes.of_str("rewind"))); return .Null }
     }
     set_detail(mut h, state, 1, .Undefined)
     set_detail(mut h, state, 2, .Undefined)
     set_detail(mut h, state, 6, .Binary([]))
-    if dual_advance(mut h, inner, "valid", 0, mut budget, mut out) != Value.Bool(true) { return .Null }
-    let data = dual_advance(mut h, inner, "current", 0, mut budget, mut out)
-    let key = dual_advance(mut h, inner, "key", 0, mut budget, mut out)
+    let recursive = cache_class(h, state) == "RecursiveCachingIterator"
+    if recursive { set_detail(mut h, state, 7, .Null) }
+    if dual_advance(mut h, code, inner, "valid", 0, mut budget, mut out) != Value.Bool(true) { return .Null }
+    let data = dual_advance(mut h, code, inner, "current", 0, mut budget, mut out)
+    let key = dual_advance(mut h, code, inner, "key", 0, mut budget, mut out)
     set_detail(mut h, state, 1, data.clone())
     set_detail(mut h, state, 2, key.clone())
     if (flags & 256) != 0 {
         let .Array(cache) = detail(h, state, 4) else { assert false; return .Null }
         let item = create(mut h, data.clone())
         replace_entry(mut h, cache, move key, item)
+    }
+    // Save the child before advancing. Repeated getChildren() calls return
+    // this same wrapper, even if the underlying cursor has moved since.
+    if recursive && recursive_child(mut h, code, inner, true, mut out) == Value.Bool(true) {
+        let child = recursive_child(mut h, code, inner, false, mut out)
+        if !out.fatal.is_empty() || out.unsupported { return .Null }
+        let .Object(wrapper) = instantiate(mut h, code, "RecursiveCachingIterator", mut out) else { return .Null }
+        initialize_wrapper(mut h, wrapper, move child, flags, -1)
+        set_detail(mut h, state, 7, .Object(wrapper))
     }
     if (flags & 9) != 0 {
         let source = if (flags & 8) != 0 { Value.Object(inner) } else { move data }
@@ -100,7 +121,7 @@ priv fn cache_step(mut h: Heap, state: u64, inner: u64, method: str, mut budget:
     }
     // A conversion error still consumes the inner element.
     let failure = std.mem.take(mut out.fatal)
-    let _ = dual_advance(mut h, inner, "next", 0, mut budget, mut out)
+    let _ = dual_advance(mut h, code, inner, "next", 0, mut budget, mut out)
     if !out.fatal.is_empty() { set_detail(mut h, state, 5, .Binary(std.bytes.of_str("next"))) }
     else { out.fatal = move failure }
     .Null
