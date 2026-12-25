@@ -2091,7 +2091,8 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
         }
         echo new ReflectionEnumBackedCase(PropertyHookType::class, 'Get');
         var_dump(ReflectionEnum::IS_FINAL, ReflectionEnumBackedCase::IS_PUBLIC);''')
-    for case in ['bug36308', 'ReflectionAttribute_toString', 'ReflectionClass_toString_004', 'ReflectionClass_toString_007',
+    for case in ['bug36308', 'ReflectionAttribute_toString', 'ReflectionClass_toString_001',
+                 'ReflectionClass_toString_004', 'ReflectionClass_toString_007',
                  'ReflectionClassConstant_getValue_typed',
                  'ReflectionProperty_toString_001', 'ReflectionClassConstant_toString_error']:
         path = reflection / (case+'.phpt')

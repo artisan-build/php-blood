@@ -10,6 +10,7 @@ priv fn reflector_constructor(owner: str, name: str) -> bool {
 }
 
 priv fn internal_method_flags(owner: str, name: str) -> i64 {
+    if owner == "ReflectionClass" && name == "__clone" { return 4 }
     if reflected_collection_interface(owner) || engine_interface(owner) { return 65 }
     if date_reflector(owner) { return date_method_flags(owner, name) }
     if owner == "Closure" { return match name { "__construct" => 4, "bind" | "fromCallable" | "getCurrent" => 17, _ => 1 } }
@@ -26,11 +27,45 @@ priv fn reflected_collection_interface(owner: str) -> bool {
 }
 
 priv fn native_method_table(owner: str) -> bool {
+    if owner == "ReflectionClass" { return true }
     random_class(owner) || owner == "Random\\Engine" || owner == "Random\\CryptoSafeEngine" || owner == "Generator" || owner == "Fiber" || date_reflector(owner) || linked_type(owner) || owner == "SplObjectStorage" || owner == "php_user_filter" || reflected_collection_interface(owner)
 }
 
 priv fn internal_signature(owner: str, name: str) -> Vec<str> {
     if reflected_collection_interface(owner) { return collection_header(synthetic_owner(owner, name), name) }
+    if owner == "ReflectionClass" && name != "__construct" {
+        let result = match name {
+            "__clone" | "setStaticPropertyValue" | "resetAsLazyGhost" | "resetAsLazyProxy" => "void",
+            "__toString" | "getName" | "getNamespaceName" | "getShortName" => "string",
+            "getFileName" | "getDocComment" | "getExtensionName" => "string|false",
+            "getStartLine" | "getEndLine" => "int|false", "getModifiers" => "int",
+            "getConstructor" => "?ReflectionMethod", "getMethod" => "ReflectionMethod", "getProperty" => "ReflectionProperty",
+            "getReflectionConstant" => "ReflectionClassConstant|false", "getParentClass" => "ReflectionClass|false",
+            "getConstant" | "getStaticPropertyValue" => "mixed", "getExtension" => "?ReflectionExtension",
+            "newInstanceArgs" => "?object", "getLazyInitializer" => "?callable",
+            "newInstance" | "newInstanceWithoutConstructor" | "newLazyGhost" | "newLazyProxy" | "initializeLazyObject" | "markLazyObjectAsInitialized" => "object",
+            "getMethods" | "getProperties" | "getConstants" | "getReflectionConstants" | "getInterfaces" | "getInterfaceNames" | "getTraits" | "getTraitNames" | "getTraitAliases" | "getStaticProperties" | "getDefaultProperties" | "getAttributes" => "array",
+            _ => if internal_methods(owner).contains(name) { "bool" } else { return [] },
+        }
+        let params: Vec<str> = match name {
+            "hasMethod" | "hasProperty" | "hasConstant" | "getMethod" | "getProperty" | "getConstant" | "getReflectionConstant" => ["$$name", "", "string"],
+            "getMethods" | "getProperties" | "getConstants" | "getReflectionConstants" => ["$$filter", "n", "?int"],
+            "isInstance" | "initializeLazyObject" | "markLazyObjectAsInitialized" | "isUninitializedLazyObject" | "getLazyInitializer" => ["$$object", "", "object"],
+            "newInstance" => ["$$args", "...", "mixed"], "newInstanceArgs" => ["$$args", "[,]", "array"],
+            "newLazyGhost" => ["$$initializer", "", "callable", "$$options", "i0", "int"],
+            "newLazyProxy" => ["$$factory", "", "callable", "$$options", "i0", "int"],
+            "resetAsLazyGhost" => ["$$object", "", "object", "$$initializer", "", "callable", "$$options", "i0", "int"],
+            "resetAsLazyProxy" => ["$$object", "", "object", "$$factory", "", "callable", "$$options", "i0", "int"],
+            "isSubclassOf" => ["$$class", "", "ReflectionClass|string"], "implementsInterface" => ["$$interface", "", "ReflectionClass|string"],
+            "getStaticPropertyValue" => ["$$name", "", "string", "$$default", "<default>", "mixed"],
+            "setStaticPropertyValue" => ["$$name", "", "string", "$$value", "", "mixed"],
+            "getAttributes" => ["$$name", "n", "?string", "$$flags", "i0", "int"],
+            _ => [],
+        }
+        let w: Vec<str> = ["internal_method", "$owner::$name", if name == "__clone" { "private" } else { "public" }, move result]
+        for item in params { w.push(item.clone()) }
+        return w
+    }
     if owner == "Random\\Randomizer" {
         let label = "$owner::$name"
         return match name {
@@ -185,6 +220,7 @@ priv fn enum_methods(code: Vec<Instruction>, owner: str) -> Vec<str> {
 }
 
 priv fn internal_prototype(owner: str, name: str) -> str {
+    if owner == "ReflectionClass" && name == "__toString" { return "Stringable" }
     if engine_class(owner) && name == "generate" { return "Random\\Engine" }
     if date_prototype(owner, name) { return "DateTimeInterface" }
     if owner == "Generator" && collection_methods("Iterator").contains(name) { return "Iterator" }
