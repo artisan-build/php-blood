@@ -2,6 +2,28 @@ namespace php_blood
 
 priv fn dormant(t: Table) -> bool { t.lazy != 0 && !t.initializing }
 
+// A ghost backs up its property hash for rollback. A dynamic write separates
+// that hash, copying indirect declared slots by value. Direct reads still use
+// the slots, while enumeration sees the values at the instant of separation.
+priv fn separate_properties(mut h: Heap, id: u64) {
+    h.tables[id].shared_properties = false
+    for i in 0..h.tables[id].fields.len() {
+        if h.tables[id].fields[i].owner.is_empty() { break }
+        let c = h.tables[id].entries[i].cell
+        let copy = if h.cells[c].value == Value.Undefined { 0 } else { copy_element(mut h, c) }
+        h.tables[id].property_copy.push(copy)
+    }
+}
+
+priv fn property_entry(t: Table, i: u64) -> u64 {
+    if i < t.property_copy.len() { t.property_copy[i] } else { t.entries[i].cell }
+}
+
+priv fn clear_property_copy(mut h: Heap, id: u64) {
+    let cells = std.mem.take(mut h.tables[id].property_copy)
+    for c in cells { release(mut h, c) }
+}
+
 // The internal array owns the callback followed by one default per field.
 // Removing a default marks that field as independent of the initializer.
 priv fn lazy_state(h: Heap, id: u64) -> u64 {
@@ -117,7 +139,10 @@ priv fn visible_field_count(h: Heap, id: u64) -> u64 {
     let t = h.tables[id]
     if dormant(t) && h.tables[lazy_state(h, id)].materialized { return live_count(t).to_u64() }
     let count: u64 = 0
-    for e in t.entries { if e.cell != 0 && h.cells[e.cell].value != Value.Undefined { count += 1 } }
+    for i in 0..t.entries.len() {
+        let c = property_entry(t, i)
+        if c != 0 && h.cells[c].value != Value.Undefined { count += 1 }
+    }
     count
 }
 
@@ -204,6 +229,7 @@ priv fn lazy_query(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, 
             let class = h.tables[id].lineage[0].clone()
             if !internal_type(class).is_empty() && class != "stdClass" { out.unsupported = true; return .Null }
             let old = h.tables[id].reflected_object
+            clear_property_copy(mut h, id)
             h.tables[id].reflected_object = 0
             h.tables[id].proxy = false
             release(mut h, old)
@@ -282,6 +308,7 @@ priv fn lazy_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, move a
     if !h.tables[id].proxy {
         let copy = duplicate(mut h, id)
         backup = create(mut h, .Array(copy))
+        h.tables[id].shared_properties = h.tables[id].materialized
         restore_defaults(mut h, id)
     }
     h.tables[id].initializing = true
@@ -293,6 +320,8 @@ priv fn lazy_frame(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, move a
 priv fn rollback_lazy(mut h: Heap, root: u64, backup: u64) {
     let .Object(id) = h.cells[root].value else { assert false; return }
     h.tables[id].initializing = false
+    h.tables[id].shared_properties = false
+    clear_property_copy(mut h, id)
     if backup == 0 { release(mut h, root); return }
     let .Array(copy) = h.cells[backup].value else { assert false; return }
     for i in 0..h.tables[id].entries.len() {
@@ -340,6 +369,7 @@ priv fn finish_lazy(mut h: Heap, code: Vec<Instruction>, root: u64, backup: u64,
     else { constructed(mut h, code, id) }
     if !out.fatal.is_empty() || out.unsupported { rollback_lazy(mut h, root, backup); return }
     h.tables[id].initializing = false
+    h.tables[id].shared_properties = false
     clear_lazy(mut h, id)
     release(mut h, backup)
     release(mut h, root)
