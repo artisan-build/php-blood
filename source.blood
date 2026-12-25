@@ -13,6 +13,7 @@ priv struct Parser {
     disabled: Vec<str>,
     docs: Vec<DocComment>,
     units: Vec<SourceUnit>, included_bytes: u64,
+    including: Vec<u64>, root_directory: str,
     ticks: u64,
     probe_end: u64,
     foreach_end: u64,
@@ -1025,7 +1026,7 @@ priv struct SourceUnit { name: str, source: str, short_tags: bool, prepend: bool
 
 // An include shares the caller's variables but starts its own line numbering.
 // Match only explicitly supplied relative names. Never open a host path.
-priv fn include_unit(mut p: Parser, units: Vec<SourceUnit>, move directive: str) -> str fails { std.Malformed } {
+priv fn include_unit(mut p: Parser, move directive: str) -> str fails { std.Malformed } {
     let line = row(p)
     p.cursor += 1
     let wrapped = accept(mut p, "(")
@@ -1042,30 +1043,53 @@ priv fn include_unit(mut p: Parser, units: Vec<SourceUnit>, move directive: str)
     let separator = relative && accept(mut p, "DIRECTORY_SEPARATOR")
     if separator { expect(mut p, ".")? }
     let prefix = if relative && !separator { "/" } else { "" }
-    let index: u64 = 0
-    while index < units.len() {
-        let path = "$prefix${units[index].name}"
-        if accept(mut p, "'$path'") || accept(mut p, "\"$path\"") { break }
-        index += 1
+    // PHP searches include_path before the calling file's directory. An
+    // explicit __DIR__ prefix bypasses that first search.
+    let sibling = ""
+    if !p.including.is_empty() {
+        let name = p.units[p.including[p.including.len()-1]].name
+        let bytes = std.bytes.of_str(name)
+        let end = name.len()
+        while end > 0 && bytes[end-1] != '/' { end -= 1 }
+        sibling = name[..end].clone()
     }
-    if index == units.len() { fail std.Malformed { at: line } }
-    let unit = units[index]
+    let index: u64 = 0
+    let base = if relative { sibling.clone() } else { "" }
+    loop {
+        while index < p.units.len() {
+            let name = p.units[index].name.clone()
+            if name.starts_with(base) {
+                let path = "$prefix${name[base.len()..]}"
+                if accept(mut p, "'$path'") || accept(mut p, "\"$path\"") { break }
+            }
+            index += 1
+        }
+        if index < p.units.len() { break }
+        if base == sibling { fail std.Malformed { at: line } }
+        base = sibling.clone()
+        index = 0
+    }
+    if p.including.len() >= 8 || p.including.contains(index) { fail std.Malformed { at: line } }
+    let unit = p.units[index].clone()
     if wrapped { expect(mut p, ")")? }
     if peek(p) != ";" && peek(p) != ")" && peek(p) != "," && peek(p) != "]" { fail std.Malformed { at: line } }
     let file = unit_path(p, unit)
     if unit.missing {
-        let path = if relative { move file } else { unit.name.clone() }
+        let path = if relative { move file } else { unit.name[base.len()..].clone() }
         let result = temporary(mut p)
         // A handler can throw or replace itself between the two diagnostics.
         emit(mut p, line, ["open_missing", directive.clone(), path.clone()])
         emit(mut p, line, ["fail_include", move directive, move path, result.clone()])
         return move result
     }
-    compile_unit(mut p, unit, line, move file, move directive)?
+    p.including.push(index)
+    let result = compile_unit(mut p, unit, line, move file, move directive)?
+    p.including.truncate(p.including.len()-1)
+    move result
 }
 
 priv fn unit_path(p: Parser, unit: SourceUnit) -> str {
-    let dir = if p.directory.is_empty() { "" } else { binary_text(literal(p.directory)) }
+    let dir = if p.root_directory.is_empty() { "" } else { binary_text(literal(p.root_directory)) }
     if dir.is_empty() { unit.name.clone() } else if dir == "/" { "/${unit.name}" } else { "$dir/${unit.name}" }
 }
 
@@ -1187,6 +1211,7 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
         if std.text.eq_ignore_ascii_case(token.text, "goto") || std.text.eq_ignore_ascii_case(token.text, "eval") { fail std.Malformed { at: token.line } }
     }
     let directory = p.directory.clone()
+    if !unit.name.is_empty() { p.directory = p.root_directory.clone() }
     if unit.name.contains("/") {
         let path = std.bytes.of_str(file)
         let end = path.len()
@@ -1229,8 +1254,11 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
     for marker in prelude { p.code.push(marker.clone()) }
     patch_here(mut p, first-1)
     let end: u64 = first
+    let nested: u64 = first
     for i in first..p.code.len() {
+        if i < nested { continue }
         let op = p.code[i].words[0].clone()
+        if op == "include_unit" { nested = p.code[i].target; continue }
         // A failed eval never enters its body or registers its declarations.
         // An untaken branch must not report the failure at all.
         if eval && (op == "parse_error" || op == "declaration_error" || op == "modifier_error") {
@@ -1293,7 +1321,7 @@ priv fn compile_program(source: str, move directory: str, filename: str, units: 
             if std.text.eq_ignore_ascii_case(token.text, "goto") { fail std.Malformed { at: token.line } }
         }
     }
-    let p = Parser { disabled: disabled.clone(), docs: move docs, units: units.clone(), included_bytes: 0, ticks: 0, probe_end: 0, foreach_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
+    let p = Parser { disabled: disabled.clone(), docs: move docs, units: units.clone(), including: [], root_directory: directory.clone(), included_bytes: 0, ticks: 0, probe_end: 0, foreach_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
     p.tokens = move tokens
     // The main script is a second compilation unit. Its declarations become
     // visible only after the startup file returns, even for forward calls.

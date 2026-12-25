@@ -67,19 +67,25 @@ priv fn trace_row(mut h: Heap, dst: u64, line: u64, name: str, scope: str, recei
     row
 }
 
-priv fn trace_unit(mut h: Heap, dst: u64, entry: Instruction, nested: bool) {
-    if entry.words[3] == "prepend" || entry.words[3] == "main" { return }
-    let row = allocate(mut h)
-    let cell = create(mut h, .Array(row))
-    append_dense(mut h, dst, cell)
-    debug_item(mut h, row, "file", .Binary(std.bytes.of_str(h.filename)))
-    debug_item(mut h, row, "line", .Int(entry.line.to_i64()))
-    // DEBUG_BACKTRACE_IGNORE_ARGS does not hide this synthetic argument.
-    if nested && entry.words[3] != "eval" {
-        let args = trace_inputs(mut h, [.Binary(std.bytes.of_str(entry.words[1]))])
-        debug_item(mut h, row, "args", .Array(args))
+priv fn trace_units(mut h: Heap, code: Vec<Instruction>, dst: u64, start: u64, stop: u64, limit: i64) {
+    let site = start
+    while site != 0 && site != stop && (limit == 0 || h.tables[dst].entries.len().to_i64() < limit) {
+        let entry = code[site-1]
+        if entry.words[3] == "prepend" || entry.words[3] == "main" { return }
+        let row = allocate(mut h)
+        let cell = create(mut h, .Array(row))
+        append_dense(mut h, dst, cell)
+        let file = source_file(h, code, site-1)
+        debug_item(mut h, row, "file", .Binary(std.bytes.of_str(file)))
+        debug_item(mut h, row, "line", .Int(entry.line.to_i64()))
+        // DEBUG_BACKTRACE_IGNORE_ARGS does not hide this synthetic argument.
+        if h.tables[dst].entries.len() > 1 && entry.words[3] != "eval" {
+            let args = trace_inputs(mut h, [.Binary(std.bytes.of_str(entry.words[1]))])
+            debug_item(mut h, row, "args", .Array(args))
+        }
+        debug_item(mut h, row, "function", .Binary(std.bytes.of_str(entry.words[3])))
+        site = h.unit_at[site-1]
     }
-    debug_item(mut h, row, "function", .Binary(std.bytes.of_str(entry.words[3])))
 }
 
 priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i64) -> u64 {
@@ -101,8 +107,9 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         // between the code it called and the function that entered it.
         let site = if index+1 == depth { h.active_unit }
             else if h.frames[index+1].caller < h.unit_at.len() { h.unit_at[h.frames[index+1].caller] } else { 0 }
-        if site != 0 && h.unit_at[h.frames[index].target] != site {
-            trace_unit(mut h, dst, code[site-1], i != 0)
+        if site != 0 {
+            let stop = h.unit_at[h.frames[index].target]
+            trace_units(mut h, code, dst, site, stop, limit)
             if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
         }
         let closing = h.frames[index].resume is .Generator(g) && h.generators[generator_index(h, g)].closing
@@ -364,9 +371,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         }
     }
     let unit = if depth == 0 { h.active_unit } else if h.frames[0].caller < h.unit_at.len() { h.unit_at[h.frames[0].caller] } else { 0 }
-    if unit != 0 && (limit == 0 || h.tables[dst].entries.len().to_i64() < limit) {
-        trace_unit(mut h, dst, code[unit-1], depth != 0)
-    }
+    if unit != 0 { trace_units(mut h, code, dst, unit, 0, limit) }
     dst
 }
 
