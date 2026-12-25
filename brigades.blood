@@ -3,12 +3,12 @@ namespace php_blood
 priv struct Bucket { handle: i64, bytes: Vec<u8> }
 priv struct Brigades {
     input: i64, stream: u64, slot: u64, incoming: Vec<Bucket>, outgoing: Vec<Bucket>, refill: Vec<u8>,
-    csv: Option<CsvContinuation>, writing: bool, depth: u64, copy_block: Vec<u8>,
+    csv: Option<CsvContinuation>, writing: bool, used: Option<i64>, depth: u64, copy_block: Vec<u8>,
     limit: u64, scanned: u64, buffer_start: u64, transferred: u64, output_block: u64, pending: Option<WindowCall>
 }
 
 priv fn empty_brigades() -> Brigades {
-    Brigades { input: 0, stream: 0, slot: 0, incoming: [], outgoing: [], refill: [], csv: .None, writing: false, depth: 0, copy_block: [], limit: 0, scanned: 0, buffer_start: 0, transferred: 0, output_block: 0, pending: .None }
+    Brigades { input: 0, stream: 0, slot: 0, incoming: [], outgoing: [], refill: [], csv: .None, writing: false, used: .None, depth: 0, copy_block: [], limit: 0, scanned: 0, buffer_start: 0, transferred: 0, output_block: 0, pending: .None }
 }
 
 priv fn callback_read(op: str) -> bool {
@@ -36,11 +36,12 @@ priv fn close_filters(mut h: Heap, code: Vec<Instruction>, pc: u64, move resume:
                 }
             }
             // Flush the writer before either direction receives onClose.
-            let last = h.streams[i].chain.len()-1
-            if h.streams[i].chain[last].mode == 2 && h.streams[i].chain[last].kind == "callback" {
+            for writer in j..h.streams[i].chain.len() {
+                if h.streams[i].chain[writer].mode != 2 || h.streams[i].chain[writer].kind != "callback" { continue }
                 if h.brigades.input != 0 || h.brigades.pending is .Some(_) { out.unsupported = true; return pc }
                 if explicit == 0 { resume = .FilterShutdown(i) }
                 h.brigades.stream = i
+                h.brigades.slot = writer
                 h.brigades.writing = true
                 return invoke_filter(mut h, code, pc, move resume, true, mut out)
             }
@@ -250,7 +251,7 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
             h.streams[index].buffered_end = 0
             h.brigades = empty_brigades()
             if filter_mode(h.streams[index], call.inputs) == 3 {
-                return create_user_filter(mut h, code, pc, move call, mut out)
+                return create_filter_writer(mut h, code, pc, move call, mut out)
             }
             let handle = h.next_resource
             h.next_resource += 1
@@ -455,7 +456,6 @@ priv fn cancel_buffered_filter(mut h: Heap, mut out: Output) {
 
 priv fn invoke_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move resume: Resume, closing: bool, mut out: Output) -> u64 {
     let index = h.brigades.stream
-    if h.brigades.writing { h.brigades.slot = h.streams[index].chain.len()-1 }
     let slot = h.brigades.slot
     let root = h.streams[index].chain[slot].receiver
     let .Object(obj) = h.cells[root].value else { assert false; return pc }
@@ -489,26 +489,40 @@ priv fn invoke_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move resume:
     let owner = h.tables[obj].lineage[0].clone()
     let target = implementation(code, owner, "filter")
     let counting = if resume is .BuiltinArgument(call) { call.op == "stream_filter_append" || (h.brigades.writing && call.op != "stream_filter_remove") } else { h.brigades.writing }
-    let consumed = if counting { Value.Int(0) } else { Value.Null }
+    let consumed = if counting && h.brigades.used is .None { Value.Int(0) } else { Value.Null }
     let args: Vec<Value> = [.Stream(input), .Stream(input+1), consumed, .Bool(closing)]
     hook_frame(mut h, code, pc, target, .Object(obj), owner, move resume, move args, mut out)
 }
 
 priv fn finish_write_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move resume: Resume, status: i64, consumed: i64, mut out: Output) -> u64 {
     let index = h.brigades.stream
-    let slot = h.streams[index].chain.len()-1
+    let slot = h.brigades.slot
     let root = h.streams[index].chain[slot].receiver
     let .Object(obj) = h.cells[root].value else { assert false; return pc }
     let _ = filter_stream(mut h, obj, .Null, mut out)
-    // Commit the transformed buckets directly, without invoking the filter
-    // again. The stream advances by output length, fwrite returns input used.
-    h.streams[index].chain[slot].mode = 0
+    let closing = !(resume is .BuiltinArgument(call)) || call.op == "fclose"
+    let used = h.brigades.used ?? consumed
     if status == 2 {
+        for next in slot+1..h.streams[index].chain.len() {
+            if h.streams[index].chain[next].mode != 2 { continue }
+            if !h.brigades.incoming.is_empty() {
+                if handles_notice(out, 2) { out.unsupported = true; return pc }
+                let label = if resume is .BuiltinArgument(call) { call.op.clone() } else { out.unsupported = true; return pc }
+                diagnose(mut out, "Warning: $label(): Unprocessed filter buckets remaining on input brigade")
+            }
+            h.brigades.used = .Some(used)
+            h.brigades.slot = next
+            h.brigades.incoming = std.mem.take(mut h.brigades.outgoing)
+            return invoke_filter(mut h, code, pc, move resume, closing, mut out)
+        }
+        // Bypass the chain when committing its final output. Only the head
+        // writer supplies the input count, regardless of the output size.
+        let chain = std.mem.take(mut h.streams[index].chain)
         let buckets = std.mem.take(mut h.brigades.outgoing)
         for bucket in buckets { let _ = write_bytes(mut h, index, "fwrite", bucket.bytes, bucket.bytes.len(), mut out) }
+        h.streams[index].chain = move chain
     }
     if resume is .BuiltinArgument(call) && call.op == "stream_filter_remove" {
-        if status == 0 { h.streams[index].chain[slot].mode = 2 }
         let .BuiltinArgument(remove) = move resume else { assert false; return pc }
         return read_filter_step(mut h, code, pc, move remove, status, mut out)
     }
@@ -516,7 +530,8 @@ priv fn finish_write_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move r
     let block = std.mem.take(mut h.brigades.copy_block)
     let prior = h.brigades.transferred
     h.brigades = empty_brigades()
-    if !(resume is .BuiltinArgument(call)) || call.op == "fclose" {
+    if closing {
+        for filter in mut h.streams[index].chain { if filter.mode == 2 { filter.mode = 0 } }
         h.streams[index].closed = true
         h.streams[index].bytes = []
         return close_filters(mut h, code, pc, move resume, mut out)
@@ -527,13 +542,15 @@ priv fn finish_write_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move r
         diagnose(mut out, "Warning: ${write.op}(): Unprocessed filter buckets remaining on input brigade")
     }
     let result = if write.op == "rewind" || write.op == "fseek" || write.op == "fflush" {
-        stream_operation(mut h, code, write.op, write.inputs, mut out)
-    } else if status == 0 || consumed < 0 { Value.Bool(false) } else { Value.Int(consumed) }
-    h.streams[index].chain[slot].mode = 2
+        let chain = std.mem.take(mut h.streams[index].chain)
+        let value = stream_operation(mut h, code, write.op, write.inputs, mut out)
+        h.streams[index].chain = move chain
+        move value
+    } else if status == 0 || used < 0 { Value.Bool(false) } else { Value.Int(used) }
     if write.op == "stream_copy_to_stream" {
-        if status == 0 || consumed <= 0 { result = .Bool(false) }
+        if status == 0 || used <= 0 { result = .Bool(false) }
         else {
-            let count = consumed.to_u64()
+            let count = used.to_u64()
             if count > block.len() { out.unsupported = true; return pc }
             let total = prior+count
             let limit = if write.inputs.len() > 2 && write.inputs[2] is .Int(n) && n >= 0 { n.to_u64() } else { std.u64.MAX }

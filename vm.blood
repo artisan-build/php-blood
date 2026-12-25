@@ -876,6 +876,9 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     h.vars = move frame.vars
     // Local cleanup runs after popping the callee, at the caller's location.
     if h.pending.len() > frame.pending_base { out.line = frame.line }
+    // Filter diagnostics belong to the stream operation even when the
+    // callback and the caller were declared in different source units.
+    if h.brigades.depth == h.frames.len()+1 && caller < code.len() { out.file = source_file(h, code, caller) }
     if writing {
         let status = if h.cells[result].value is .Int(n) { n } else { -1 }
         release(mut h, result)
@@ -1336,7 +1339,7 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
                 write_slot(mut h, call.dst, .Stream(filter_handle), mut out)
                 return caller+1
             }
-            if !rejected { call.filter_attempt = 0 }
+            if !rejected { return create_filter_writer(mut h, code, caller, move call, mut out) }
             return create_user_filter(mut h, code, caller, move call, mut out)
         }
         if call.join.cursor > 0 || call.replace.active { call.join.item = h.cells[result].value.clone() }

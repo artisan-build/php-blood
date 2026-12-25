@@ -3790,6 +3790,26 @@ for ($i = 0; $i < 2; ++$i) {
         $tail = stream_filter_append($s, 'wrap', STREAM_FILTER_READ, 'C');
         var_dump(stream_filter_remove($middle), is_resource($tail));
         var_dump(stream_get_contents($s)); unset($s); echo 'done';''')
+    compare_source('only the first writer counts input and removal leaves its paired reader', br'''<?php
+        class Mark extends php_user_filter {
+            function filter($in, $out, &$used, $closing): int {
+                var_dump($this->params, $used, $closing);
+                while ($b = stream_bucket_make_writeable($in)) {
+                    $used += $b->datalen;
+                    $b->data = $this->params . $b->data;
+                    stream_bucket_append($out, $b);
+                }
+                return PSFS_PASS_ON;
+            }
+            function onClose(): void { echo 'close:', $this->params, ';'; }
+        }
+        stream_filter_register('mark', Mark::class);
+        $s = fopen('php://memory', 'w+');
+        $both = stream_filter_append($s, 'mark', STREAM_FILTER_ALL, 'A');
+        stream_filter_prepend($s, 'mark', STREAM_FILTER_WRITE, 'B');
+        var_dump(fwrite($s, 'xy'), ftell($s), stream_filter_remove($both));
+        var_dump(fwrite($s, 'z'), ftell($s)); rewind($s);
+        var_dump(stream_get_contents($s)); fclose($s);''')
     compare_source('copy retries the original suffix after a partial filtered write', br'''<?php
         class Partial extends php_user_filter {
             function filter($in, $out, &$used, $closing): int {

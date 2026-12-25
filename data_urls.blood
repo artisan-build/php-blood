@@ -717,14 +717,13 @@ priv fn attach_inherited(mut h: Heap, code: Vec<Instruction>, call: WindowCall, 
     let custom = implementation(code, owner, "filter") < code.len()
     if !h.streams[index].chain.is_empty() {
         let first = h.streams[index].chain[0]
-        if mode == 3 && first.receiver != 0 && first.id == 0 && h.streams[index].chain.len() == 1 {
-            mode = 2
-        } else {
-            if !custom || mode != 1 || h.streams[index].data_url { out.unsupported = true; return 0 }
+        let paired = mode == 2 && first.receiver != 0 && first.id == 0 && h.streams[index].chain.len() == 1
+        if !paired {
+            if !custom || h.streams[index].data_url { out.unsupported = true; return 0 }
             for prior in h.streams[index].chain {
-                if prior.kind != "callback" || prior.mode == 2 { out.unsupported = true; return 0 }
+                if prior.kind != "callback" { out.unsupported = true; return 0 }
             }
-            if call.op == "stream_filter_append" && h.streams[index].consumed < h.streams[index].decoded.len() { out.unsupported = true; return 0 }
+            if mode != 2 && call.op == "stream_filter_append" && h.streams[index].consumed < h.streams[index].decoded.len() { out.unsupported = true; return 0 }
         }
     }
     let start = h.streams[index].cursor
@@ -739,12 +738,17 @@ priv fn attach_inherited(mut h: Heap, code: Vec<Instruction>, call: WindowCall, 
     // RFC2397 has no write operation. Only its onClose hook runs.
     if h.streams[index].data_url && filter.mode == 2 { filter.mode = 0 }
     filter.receiver = create(mut h, .Object(obj))
+    // PHP closes the entire read chain before the write chain.
+    let last = h.streams[index].chain.len()
+    let at = for i in 0..last {
+        let prior = h.streams[index].chain[i].mode
+        if filter.mode != 0 && (prior > filter.mode || (prior == filter.mode && filter.prepend)) { break i }
+    } else { last }
     h.streams[index].chain.push(move filter)
-    if call.op == "stream_filter_prepend" && mode == 1 {
-        let last = h.streams[index].chain.len()-1
+    if at != last {
         let head = h.streams[index].chain[last].clone()
-        for j in 0..last { h.streams[index].chain[last-j] = h.streams[index].chain[last-j-1].clone() }
-        h.streams[index].chain[0] = move head
+        for j in 0..last-at { h.streams[index].chain[last-j] = h.streams[index].chain[last-j-1].clone() }
+        h.streams[index].chain[at] = move head
     }
     if buffered {
         let bytes = h.streams[index].bytes[start..end].to_vec()
@@ -781,6 +785,12 @@ priv fn rejected_url_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move c
     pc+1
 }
 
+priv fn create_filter_writer(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, mut out: Output) -> u64 {
+    if call.inputs.len() == 2 { call.inputs.push(.Int(2)) } else { call.inputs[2] = .Int(2) }
+    call.filter_attempt = 0
+    create_user_filter(mut h, code, pc, move call, mut out)
+}
+
 priv fn create_user_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, mut out: Output) -> u64 {
     let .Binary(name) = call.inputs[1] else { assert false; return pc }
     let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
@@ -815,7 +825,7 @@ priv fn create_user_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move ca
         release(mut h, root)
         if out.unsupported { return pc }
         if handle == -1 { return invoke_filter(mut h, code, pc, .BuiltinArgument(move call), false, mut out) }
-        if handle == 0 { return create_user_filter(mut h, code, pc, move call, mut out) }
+        if handle == 0 { return create_filter_writer(mut h, code, pc, move call, mut out) }
         if h.raised == 0 { write_slot(mut h, call.dst, .Stream(handle), mut out) }
         return pc+1
     }
@@ -926,12 +936,14 @@ priv fn resize_stream(mut h: Heap, index: u64, size: u64, mut out: Output) {
 
 priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64, mut out: Output) -> Value {
     let flush = op == "fflush" || op == "rewind" || op == "fseek" || op == "stream_filter_remove"
-    for filter in h.streams[index].chain {
+    for j in 0..h.streams[index].chain.len() {
+        let filter = h.streams[index].chain[j]
         if filter.receiver == 0 || filter.mode != 2 { continue }
         if !flush && count == 0 { return .Int(0) }
         if filter.kind == "callback" {
             if h.brigades.input != 0 || h.brigades.pending is .Some(_) { out.unsupported = true; return .Null }
             h.brigades.stream = index
+            h.brigades.slot = j
             h.brigades.writing = true
             if op == "stream_copy_to_stream" { h.brigades.copy_block = data[..count].to_vec() }
             if !flush { h.brigades.incoming.push(Bucket { handle: 0, bytes: data[..count].to_vec() }) }
@@ -949,7 +961,14 @@ priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64,
         let pending = for filter in h.streams[index].chain { if (filter.mode & 2) != 0 && !filter.pending.is_empty() { break true } } else { false }
         if !pending { return .Int(0) }
     }
-    if h.streams[index].consumed < h.streams[index].decoded.len() { out.unsupported = true; return .Null }
+    // A seekable stream discards unread filtered output before writing at
+    // the public position, which can differ from the backing read cursor.
+    if h.streams[index].consumed < h.streams[index].decoded.len() {
+        if !(h.streams[index].sink is .Memory) || !h.streams[index].writable || count == 0 { out.unsupported = true; return .Null }
+        h.streams[index].cursor = h.streams[index].position
+        h.streams[index].decoded = []
+        h.streams[index].consumed = 0
+    }
     if h.streams[index].sink is .Input && h.streams[index].writable { out.unsupported = true; return .Null }
     if count == 0 && !flush { return .Int(0) }
     if h.streams[index].sink is .Input { return .Bool(false) }
