@@ -68,7 +68,7 @@ priv fn window_required(op: str) -> u64 {
     if context_builtin(op) { return if op == "stream_context_set_option" || op == "stream_context_set_options" || op == "stream_context_set_params" { 2 } else { 1 } }
     if op == "get_resources" || op == "header_remove" || op == "http_response_code" { return 0 }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return 0 }
-    if op == "stream_get_line" || op == "stream_copy_to_stream" { return 2 }
+    if op == "stream_get_line" || op == "stream_copy_to_stream" || stream_setting(op) { return 2 }
     if stream_builtin(op) { return if op == "fread" || op == "fseek" || op == "fwrite" || op == "fputs" || op == "ftruncate" || op == "fputcsv" { 2 } else { 1 } }
     if op == "spl_autoload_register" || op == "spl_autoload_functions" { return 0 }
     if op == "spl_autoload_unregister" || op == "spl_autoload_call" { return 1 }
@@ -229,7 +229,9 @@ priv fn window_labels(op: str) -> Vec<str> {
         "fopen" => ["filename", "mode", "use_include_path", "context"],
         "fread" | "fgets" => ["stream", "length"],
         "fwrite" | "fputs" => ["stream", "data", "length"],
-        "ftruncate" => ["stream", "size"],
+        "ftruncate" | "stream_set_chunk_size" | "stream_set_read_buffer" | "stream_set_write_buffer" | "set_file_buffer" => ["stream", "size"],
+        "stream_set_blocking" | "socket_set_blocking" => ["stream", "enable"],
+        "stream_set_timeout" | "socket_set_timeout" => ["stream", "seconds", "microseconds"],
         "ftell" | "feof" | "rewind" | "fclose" | "fflush" | "fgetc" | "fpassthru" => ["stream"],
         "stream_is_local" | "stream_supports_lock" | "stream_isatty" => ["stream"],
         "stream_get_meta_data" | "socket_get_status" => ["stream"],
@@ -600,6 +602,9 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     let slice = op == "array_slice" || op == "substr"
     let chunk = op == "array_chunk"
     let argc = args.len()
+    if op == "socket_set_timeout" {
+        diagnose(mut out, "Deprecated: Function socket_set_timeout() is deprecated since 8.5, use stream_set_timeout() instead")
+    }
     if !((scan_builtin(op) || op == "setlocale") && argc >= 2) && !window_arity(op, labels, argc, mut out) { return .Null }
     if op == "localeconv" { return locale_conventions(mut h) }
     if op == "headers_list" { return .Array(allocate(mut h)) }
@@ -782,7 +787,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "object" => if op == "spl_object_hash" { "object" } else if op == "date_interval_format" { "DateInterval" } else if op.starts_with("timezone_") { "DateTimeZone" } else if op.ends_with("_set") || op == "date_add" || op == "date_sub" || op == "date_modify" { "DateTime" } else { "DateTimeInterface" },
             "timestampBegin" | "timestampEnd" | "whence" => "int",
             "timestamp" => if op == "date_timestamp_set" { "int" } else { "?int" },
-            "hour" | "week" | "dayOfWeek" | "microsecond" => "int", "baseTimestamp" => "?int",
+            "hour" | "week" | "dayOfWeek" | "microsecond" | "seconds" | "microseconds" => "int", "baseTimestamp" => "?int",
             "month" | "day" | "year" | "minute" | "second" => if op == "gmmktime" || op == "mktime" { "?int" } else { "int" },
             "json" => "string", "associative" => if op == "localtime" { "bool" } else { "?bool" },
             "class" | "trait" | "enum" | "interface" => "string",

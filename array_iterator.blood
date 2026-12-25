@@ -299,6 +299,19 @@ priv fn recursive_child(mut h: Heap, code: Vec<Instruction>, id: u64, probe: boo
     move result
 }
 
+// Calls and method_exists both follow the active cursor. An empty or
+// exhausted AppendIterator has no receiver for forwarded methods.
+priv fn iterator_receiver(h: Heap, id: u64) -> Option<u64> {
+    let owner = h.tables[id].lineage[0]
+    let recursive = recursive_wrapper(owner)
+    if !recursive && !dual_iterator(owner) { return .None }
+    let .Array(stack) = h.cells[h.tables[id].reflected_object].value else { return .None }
+    if h.tables[stack].entries.is_empty() { return .None }
+    let level = if recursive { h.tables[stack].entries.len()-1 } else { 0 }
+    let .Object(inner) = detail(h, stack, level) else { return .None }
+    .Some(inner)
+}
+
 priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: u64, mut out: Output) -> bool {
     let w = code[pc].words
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
@@ -340,10 +353,7 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ne
             } else if w[0] != "construct" && !out.unsupported { write_slot(mut h, w[2], move result, mut out) }
             return true
         }
-        // SPL forwards methods absent on the wrapper to the active level.
-        let .Array(stack) = h.cells[h.tables[id].reflected_object].value else { return false }
-        let level = if recursive { h.tables[stack].entries.len()-1 } else { 0 }
-        let .Object(inner) = detail(h, stack, level) else { return false }
+        let .Some(inner) = iterator_receiver(h, id) else { return false }
         id = inner
         native = h.tables[id].lineage[h.tables[id].lineage.len()-1].clone()
     }
