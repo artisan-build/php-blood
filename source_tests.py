@@ -3638,6 +3638,14 @@ for ($i = 0; $i < 2; ++$i) {
         set_error_handler(function($n, $m) { throw new Exception($m); });
         try { fwrite($s, 'x'); } catch (Throwable $e) { echo $e; }
         fclose($s); var_dump(get_resources('stream filter'));''')
+    compare_source('failed record reads stay at EOF until an actual seek', b'''<?php
+        class F extends php_user_filter {}
+        stream_filter_register('demo', F::class);
+        $s = fopen('php://memory', 'w+'); $t = fopen('php://memory', 'w+');
+        fwrite($s, 'a,b'); rewind($s); stream_filter_append($s, 'demo');
+        var_dump(fgetcsv($s, escape:''), stream_get_contents($s, 1, 0), feof($s));
+        var_dump(stream_copy_to_stream($s, $t, 2, 1), stream_copy_to_stream($s, $t));
+        rewind($s); var_dump(stream_get_line($s, 2, ','), ftell($s), ftell($t));''')
     compare_source('user filter defaults and tentative resource arguments', b'''<?php
         class F extends php_user_filter { function onCreate():bool { return false; } }
         $f = new F;
@@ -4110,6 +4118,9 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(highlight_file('data:,x',true),show_source(...['php://memory',true]));
         try { show_source(''); } catch (ValueError $e) { echo $e->getMessage(); }
         var_dump(error_get_last(),stream_context_create());''')
+    refused = b'<?php class F extends php_user_filter {} stream_filter_register("f","F"); $s=tmpfile(); stream_filter_append($s,"f");'
+    if run(['./php_blood', '--php'], refused) != (2, b'', b'Unsupported PHP operands on line 1\n'):
+        raise SystemExit('Refused filter attachment must release its new receiver')
     for call, path in product(['file_get_contents', 'file', 'md5_file', 'sha1_file', 'highlight_file', 'show_source', 'php_strip_whitespace'], ['README.md', 'file:///example', 'https://example.invalid', 'php://stdin']):
         source = f'<?php var_dump({call}("{path}"));'.encode()
         if run(['./php_blood', '--php'], source) != (2, b'', b'Unsupported PHP operands on line 1\n'):

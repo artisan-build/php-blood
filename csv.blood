@@ -91,13 +91,17 @@ priv fn csv_line(mut stream: DataStream, mut bytes: Vec<u8>, limit: u64, mut out
     stream.cursor > start
 }
 
-priv fn csv_read(mut h: Heap, index: u64, args: Vec<Value>, mut out: Output) -> Value {
+priv fn csv_read(mut h: Heap, index: u64, args: Vec<Value>, inherited: bool, mut out: Output) -> Value {
     let dialect = csv_dialect("fgetcsv", args, mut out)
     if !out.fatal.is_empty() { return .Null }
     let length = if args.len() > 1 && args[1] is .Int(n) { n } else { 0 }
     if length < 0 || length == std.i64.MAX {
         out.fatal = "ValueError: fgetcsv(): Argument #2 ($$length) must be between 0 and 9223372036854775806"
         return .Null
+    }
+    if inherited {
+        let _ = inherited_read_failure(mut h, index, "fgetcsv", mut out)
+        return .Bool(false)
     }
     let bytes: Vec<u8> = []
     let limit = if length == 0 { std.u64.MAX } else { length.to_u64() }
