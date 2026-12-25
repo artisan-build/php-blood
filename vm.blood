@@ -1789,7 +1789,10 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             write_slot(mut h, ins.words[3], .Bool(true), mut out)
         }
         else if op == "guard_literal" {
-            if read_value(h, ins.words[1], mut out) != literal(ins.words[2]) { out.unsupported = true; break }
+            if read_value(h, ins.words[1], mut out) != literal(ins.words[2]) {
+                if ins.target == 0 { out.unsupported = true; break }
+                next = ins.target
+            }
         }
         else if op == "eval_class" {
             // Only accept a single unqualified identifier in an empty class.
@@ -1852,7 +1855,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         else if op == "eval_failure" {
             out.file = ins.words[1].clone()
             out.fatal = ins.words[2].clone()
-            if out.fatal.starts_with("ParseError:") {
+            if out.fatal.starts_with("ParseError:") || out.fatal.starts_with("CompileError:") {
                 engine_error(mut h, code, mut out)
                 out.file = h.filename.clone()
             } else {
