@@ -2048,6 +2048,8 @@ for ($i = 0; $i < 2; ++$i) {
                  'general_functions/008', 'math/constants', 'math/acos_variation', 'math/asin_variation',
                  'math/atan_variation', 'math/log10_variation', 'serialize/004', 'serialize/bug23298', 'serialize/bug24063',
                  'general_functions/get_resource_type_basic', 'general_functions/intval_binary_prefix',
+                 'general_functions/get_cfg_var_array', 'general_functions/get_cfg_var_basic',
+                 *(f'general_functions/get_cfg_var_variation{i}' for i in (2, 4, 5, 7, 9)),
                  'general_functions/getopt', *(f'general_functions/getopt_{i:03}' for i in range(2, 10)),
                  *(f'general_functions/register_shutdown_functions_without_previous_call_frame_{i:02}' for i in range(1, 5)),
                  'general_functions/getenv', 'general_functions/putenv', 'general_functions/putenv_bug75574_utf8',
