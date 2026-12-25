@@ -711,6 +711,8 @@ With [PHP-defined engines](user_engine.blood), `nextInt` uses one short result, 
 
 PHP-defined engines can supply bytes for `shuffleBytes` and `getBytesFromString`. In weak typing mode, if `generate()` throws during `getBytesFromString(42, "7")`, the trace shows `getBytesFromString('42', '7')`. PHP replaces the first argument with its string conversion but leaves the length as the caller supplied it.
 
+`get_class_vars(Random\Randomizer::class)` lists `engine` as `null`, even though the property has no default. `ReflectionClass::getDefaultProperties()` leaves it out. The reflected property is public, protected for writes and readonly. The `getFloat` boundary default resolves to the same `Random\IntervalBoundary::ClosedOpen` case as a direct lookup.
+
 `shuffleArray` and `pickArrayKeys` retain their input across PHP engine callbacks. Unsetting the caller’s variable leaves the shuffle intact, while updating a referenced element changes the result. Three official cases exercise [all-zero bytes](https://github.com/php/php-src/blob/php-8.5.7/ext/random/tests/03_randomizer/engine_unsafe_nul.phpt), all-one bits and empty strings. An engine that always returns zeros can shuffle 123 elements but fails when asked to pick ten of their keys.
 
 `array_rand`, `shuffle` and `str_shuffle` draw from the global sequence. Asking for every key of a multi-element array consumes no draws: PHP picks the smaller of the requested and excluded sets and returns the chosen keys in their original order. `shuffle` renumbers keys, while `str_shuffle` moves individual bytes, even inside a UTF-8 character.

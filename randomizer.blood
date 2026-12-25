@@ -159,6 +159,13 @@ priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
     }
     if method == "shuffleBytes" || method == "getBytesFromString" {
         let name = if method == "shuffleBytes" { "bytes" } else { "string" }
+        if !h.strict && args[0] is .Object(obj) {
+            let target = implementation(code, h.tables[obj].lineage[0], "__toString")
+            if target < code.len() {
+                next = start_draw(mut h, code, pc, id, method, args, 0, .Cast(target), mut out)
+                return .Null
+            }
+        }
         let value = if args[0] == Value.Null && !h.strict {
             diagnose(mut out, "Deprecated: $label(): Passing null to parameter #1 ($$$name) of type string is deprecated")
             Value.Binary([])
