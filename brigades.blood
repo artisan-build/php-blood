@@ -1,10 +1,10 @@
 namespace php_blood
 
 priv struct Bucket { handle: i64, bytes: Vec<u8> }
-priv struct Brigades { input: i64, stream: u64, incoming: Vec<Bucket>, outgoing: Vec<Bucket>, limit: u64, scanned: u64 }
+priv struct Brigades { input: i64, stream: u64, incoming: Vec<Bucket>, outgoing: Vec<Bucket>, limit: u64, scanned: u64, buffer_start: u64 }
 
 priv fn empty_brigades() -> Brigades {
-    Brigades { input: 0, stream: 0, incoming: [], outgoing: [], limit: 0, scanned: 0 }
+    Brigades { input: 0, stream: 0, incoming: [], outgoing: [], limit: 0, scanned: 0, buffer_start: 0 }
 }
 
 priv fn callback_read(op: str) -> bool {
@@ -123,10 +123,23 @@ priv fn brigade_operation(mut h: Heap, code: Vec<Instruction>, op: str, id: i64,
     .Null
 }
 
+priv fn append_filter_tail(mut stream: DataStream, tail: Vec<u8>, mut out: Output) {
+    if tail.is_empty() { return }
+    // PHP compacts unread bytes, then subtracts the already reset read
+    // position. The old suffix stays visible before the closing output.
+    let n = stream.consumed
+    let size = stream.decoded.len()
+    if size+tail.len() > 1048576 { out.unsupported = true; return }
+    for k in 0..size-n { stream.decoded[k] = stream.decoded[k+n] }
+    stream.consumed = 0
+    for b in tail { stream.decoded.push(b) }
+}
+
 priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, status: i64, mut out: Output) -> u64 {
     let index = h.brigades.stream
     let root = h.streams[index].chain[0].receiver
     let .Object(obj) = h.cells[root].value else { assert false; return pc }
+    let removing = call.op == "stream_filter_remove"
     if h.brigades.input != 0 {
         set_detail(mut h, obj, 2, .Null)
         if !h.brigades.incoming.is_empty() {
@@ -134,9 +147,45 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
             diagnose(mut out, "Warning: ${call.op}(): Unprocessed filter buckets remaining on input brigade")
             h.brigades.incoming = []
         }
+        if removing {
+            if status == 2 {
+                for bucket in h.brigades.outgoing { append_filter_tail(mut h.streams[index], bucket.bytes, mut out) }
+            }
+            h.brigades = empty_brigades()
+            if status == 0 {
+                let first = out.notices.len()
+                diagnose(mut out, "Warning: stream_filter_remove(): Unable to flush filter, not removing")
+                notice_origin(mut out, first, call.op, call.trace)
+                write_slot(mut h, call.dst, .Bool(false), mut out)
+                return pc+1
+            }
+            if status != 1 && status != 2 { out.unsupported = true; return pc }
+            h.streams[index].chain[0].removed = true
+            h.streams[index].chain[0].mode = 0
+            h.streams[index].chain[0].receiver = 0
+            let owner = h.tables[obj].lineage[0].clone()
+            let target = implementation(code, owner, "onClose")
+            if target < code.len() {
+                let next = hook_frame(mut h, code, pc, target, .Object(obj), owner, .BuiltinArgument(move call), [], mut out)
+                release(mut h, root)
+                return next
+            }
+            release(mut h, root)
+            write_slot(mut h, call.dst, .Bool(true), mut out)
+            return pc+1
+        }
         if status == 2 {
             for bucket in h.brigades.outgoing {
                 if h.streams[index].decoded.len()+bucket.bytes.len() > 1048576 { out.unsupported = true; return pc }
+                // Zend compacts only when the next bucket will not fit.
+                // Keep prior fills until this read has copied its result.
+                let end = h.streams[index].decoded.len()+bucket.bytes.len()
+                if end-h.brigades.buffer_start > h.streams[index].read_capacity {
+                    h.brigades.buffer_start = h.streams[index].consumed
+                    if end-h.brigades.buffer_start > h.streams[index].read_capacity {
+                        h.streams[index].read_capacity += bucket.bytes.len()
+                    }
+                }
                 for b in bucket.bytes { h.streams[index].decoded.push(b) }
             }
         } else if status == 0 { h.streams[index].eof = true }
@@ -146,6 +195,9 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
     let first = h.streams[index].consumed-h.brigades.scanned
     let available = h.streams[index].decoded.len()-first
     let take = if available < h.brigades.limit { available } else { h.brigades.limit }
+    // A failed refill returns only previously drained bytes. After a
+    // positive short read get_contents retries and drains the pending tail.
+    if status == 0 && (call.op != "stream_get_contents" || h.brigades.scanned == 0) { take = h.brigades.scanned }
     let ready = h.streams[index].eof || take == h.brigades.limit
     // fgets checks an existing buffer immediately. During a refill it waits
     // for a whole chunk of output (or EOF) before searching for a newline.
@@ -161,26 +213,29 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
         h.streams[index].consumed = first+take
         h.brigades.scanned = take
     }
-    if ready {
+    if ready && !removing {
         let bytes = h.streams[index].decoded[first..first+take].to_vec()
-        if take == available { h.streams[index].decoded = []; h.streams[index].consumed = 0 }
+        if h.brigades.buffer_start != 0 {
+            h.streams[index].decoded = h.streams[index].decoded[h.brigades.buffer_start..].to_vec()
+            h.streams[index].consumed -= h.brigades.buffer_start
+        }
         if call.op != "fgets" { h.streams[index].position += take }
         h.brigades = empty_brigades()
-        let failed = take == 0 && (call.op == "fgets" || call.op == "fgetc" || (call.op == "fread" && status == 0))
+        let failed = (call.op == "fgets" && status == 0) || (take == 0 && (call.op == "fgets" || call.op == "fgetc" || (call.op == "fread" && status == 0)))
         write_slot(mut h, call.dst, if failed { .Bool(false) } else { .Binary(move bytes) }, mut out)
         return pc+1
     }
     let start = h.streams[index].cursor
     let size = h.streams[index].bytes.len()
     let chunk = h.streams[index].chunk_size
-    let count = if start >= size { 0 } else if size-start < chunk { size-start } else { chunk }
+    let count = if removing || start >= size { 0 } else if size-start < chunk { size-start } else { chunk }
     if count > 0 {
         let bytes = h.streams[index].bytes[start..start+count].to_vec()
         h.brigades.incoming.push(Bucket { handle: 0, bytes: move bytes })
         h.streams[index].cursor += count
     }
     let closing = count == 0
-    h.streams[index].eof = closing
+    if !removing { h.streams[index].eof = closing }
     let input = h.next_resource
     h.next_resource += 2
     h.brigades.input = input
