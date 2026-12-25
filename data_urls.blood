@@ -674,6 +674,9 @@ priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64,
     if h.streams[index].consumed < h.streams[index].decoded.len() { out.unsupported = true; return .Null }
     if h.streams[index].sink is .Input && h.streams[index].writable { out.unsupported = true; return .Null }
     if count == 0 { return .Int(0) }
+    for filter in h.streams[index].chain {
+        if (filter.mode & 2) != 0 && filter.kind.starts_with("convert.") { out.unsupported = true; return .Null }
+    }
     if h.streams[index].sink is .Input { return .Bool(false) }
     if !(h.streams[index].sink is .Memory) && !(h.streams[index].sink is .Temporary) {
         let bytes = data[..count]
@@ -949,13 +952,30 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         // affects future fills, as does removing a filter.
         if !prepend && (mode & 1) != 0 { compose_filter(mut h.streams[index].buffered_map, kind, false) }
         let handle = h.next_resource
-        h.next_resource += 1
-        if (kind == "dechunk" || kind.starts_with("convert.")) && (mode & 1) != 0 && h.streams[index].buffered_end > h.streams[index].cursor { out.unsupported = true; return .Null }
+        let start = h.streams[index].cursor
+        let end = h.streams[index].buffered_end
+        if kind == "dechunk" && (mode & 1) != 0 && end > start { out.unsupported = true; return .Null }
         let filter = new_filter(handle, mode, move kind, prepend)
         if filter.kind.starts_with("convert.") {
-            if mode != 1 { out.unsupported = true; return .Null }
             if args.len() > 3 { conversion_options(h, mut filter, args[3], mut out) }
+            if (mode & 1) != 0 && end > start {
+                if end != h.streams[index].bytes.len() || h.streams[index].consumed < h.streams[index].decoded.len() { out.unsupported = true; return .Null }
+                let pending: Vec<u8> = []
+                for i in start..end { pending.push(map_byte(h.streams[index].buffered_map, h.streams[index].bytes[i])) }
+                if !prepend {
+                    if std.text.ascii_lower_str(filter.kind) != "convert.base64-decode" { out.unsupported = true; return .Null }
+                    if !convert_read(filter, mut pending, mut out) {
+                        diagnose(mut out, "Warning: $op(): Stream filter (${filter.kind}): invalid byte sequence")
+                        diagnose(mut out, "Warning: $op(): Filter failed to process pre-buffered data")
+                        return .Bool(false)
+                    }
+                }
+                h.streams[index].cursor = end
+                h.streams[index].decoded = move pending
+                h.streams[index].consumed = 0
+            }
         }
+        h.next_resource += 1
         h.streams[index].chain.push(move filter)
         return .Stream(handle)
     }
@@ -1075,7 +1095,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     let start = h.streams[index].cursor
     let size = h.streams[index].bytes.len()
     let available = if start < size { size-start } else { 0 }
-    if converting {
+    if converting && !(unread && available == 0) {
         if op != "stream_get_contents" || limit >= 0 || unread { out.unsupported = true; return .Null }
         let bytes = if available > 0 { h.streams[index].bytes[start..size].to_vec() } else { [] }
         let _ = filter_chunks(mut h.streams[index].chain, 1, mut bytes, op, mut out)
@@ -1436,7 +1456,6 @@ priv fn stream_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Va
                     if mode == 3 { let _ = byte_filter(h, code, name, op, mut out) }
                     continue
                 }
-                if kind.starts_with("convert.") && mode != 1 { out.unsupported = true; return .Null }
                 // URL filters have no independently visible resource handles.
                 chain.push(new_filter(0, mode, move kind, false))
             }

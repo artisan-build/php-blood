@@ -102,7 +102,11 @@ def fixture_extensions():
 
 
 ARCHIVE = Path('.tools/php-8.5.7')
+FILTER_ERRORS = ARCHIVE / 'ext/standard/tests/filters/filter_errors.inc'
+FILTER_ERRORS_SHA = '1e378cef0b9e62d941be5cca878e5aecda5ead36b34a49dfc1522e7e05d8eef2'
 EXTERNAL_SECTIONS = {
+    (FILTER_ERRORS.with_name('filter_errors_convert_base64_decode.phpt'), b'SKIPIF'):
+        (FILTER_ERRORS.name, FILTER_ERRORS_SHA),
     (ARCHIVE / 'ext/standard/tests/image/image_type_to_extension.phpt', b'SKIPIF'):
         ('skipif_imagetype.inc', 'd31043b19d5dd1a27fec421387363f5b88e1c2db531d6e9e62fe0e5ad4590be3'),
     (ARCHIVE / 'Zend/tests/exit/bug79948.phpt', b'auto_prepend_file'):
@@ -194,6 +198,16 @@ def parse_fixture(data, path=None):
             if stream_guard:
                 probe = 'echo (int) in_array($argv[1], stream_get_filters(), true);'
                 if not pinned_cli() or run([PHP, *FLAGS, '-r', probe, '--', stream_guard[1]], b'') != (0, b'1', b''):
+                    return None
+                continue
+            if guard == b"<?php require 'filter_errors.inc'; filter_errors_skipif('convert.base64-decode'); ?>":
+                if not external_section(path, kind, b'filter_errors.inc') or not pinned_cli():
+                    return None
+                probe = '''if (!function_exists('fnmatch')) exit(1);
+                    foreach (stream_get_filters() as $pattern)
+                        if (fnmatch($pattern, 'convert.base64-decode')) exit(0);
+                    exit(1);'''
+                if run([PHP, *FLAGS, '-r', probe], b'') != (0, b'', b''):
                     return None
                 continue
             if guard == b"<?php\n    require_once('skipif_imagetype.inc');\n?>":

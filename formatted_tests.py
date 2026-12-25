@@ -7,7 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from harness import ENV, FLAGS, PHP, read_fixture, run
+from harness import ENV, FILTER_ERRORS, FILTER_ERRORS_SHA, FLAGS, PHP, read_fixture, run
 
 ROOT = Path('.tools/php-8.5.7/Zend/tests')
 MISSING_UNITS = {
@@ -18,6 +18,7 @@ MISSING_UNITS = {
 }
 MATH_FUNCTIONS = 'sin cos tan asin acos atan log10 deg2rad rad2deg sinh cosh tanh asinh acosh atanh'.split()
 COMPANIONS = {
+    FILTER_ERRORS: FILTER_ERRORS_SHA,
     ROOT / 'bug39542/bug39542.inc': '52f2585deb170949d48ee4f66e3867bfc36a1ac7a24d2d8af91b7d963dd1db79',
     ROOT / 'dim_assign_001.txt': '5b2d1e3e93b7342c999aaa368454f623e7d7f43ff218a89b825dd33b26f3d2ea',
     ROOT.parents[1] / 'ext/json/tests/json_validate_requires.inc': '192a9f16af196bff96c8e196665d227562fc29e0b16d15b63f37cac069df4114',
@@ -646,6 +647,7 @@ if __name__ == '__main__':
                          'file/stream_001', 'file/stream_supports_lock',
                          'filters/basic', 'filters/php_user_filter_01', 'filters/php_user_filter_02', 'filters/php_user_filter_03',
                          'filters/object_init_failure', 'filters/object_init_failure_2', 'filters/convert',
+                         'filters/filter_errors_convert_base64_decode',
                          'streams/stream_get_meta_data_file_basic',
                          'streams/stream_context_set_option_basic', 'streams/stream_context_set_option_error',
                          'array/min_variation1', 'array/min_variation2', 'array/max_variation1', 'array/max_variation2',
