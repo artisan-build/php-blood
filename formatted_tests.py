@@ -764,7 +764,7 @@ if __name__ == '__main__':
             usort_object1 usort_object2 usort_variation5 usort_variation7
         '''.split()
         extensions['standard'].extend('array/sort/'+name for name in sorts)
-        for name in ['ob_clean_basic_001', 'ob_end_clean_basic_001', 'ob_end_flush_basic_001',
+        for name in ['bug74725', 'ob_clean_basic_001', 'ob_end_clean_basic_001', 'ob_end_flush_basic_001',
                      'ob_flush_basic_001', 'ob_get_level_basic_001', 'ob_013', 'ob_start_basic_005',
                      'ob_start_basic_006', 'ob_start_callback_output/handler_inconsistent_echo',
                      *(f'ob_start_basic_unerasable_{i:03}' for i in range(2, 6)),

@@ -13,7 +13,9 @@ priv struct Output {
     buffer_call: Option<BufferCall>, handling_output: bool,
     pending_writes: Vec<Vec<u8>>, passthru: Option<StreamRead>,
     direct_prefix: std.bytes.Bytes,
-    data: std.bytes.Bytes, errors: std.bytes.Bytes, inline_errors: bool, line: u64, unsupported: bool, fatal: str,
+    data: std.bytes.Bytes, errors: std.bytes.Bytes, line: u64, unsupported: bool, fatal: str,
+    display: IniSetting, html_errors: IniSetting, error_prepend: IniSetting, error_append: IniSetting,
+    docref_root: IniSetting, docref_ext: IniSetting, user_agent: IniSetting, charset: IniSetting, internal_encoding: IniSetting,
     uncaught: str, file: str, reporting: i64, reporting_setting: IniSetting, suppression: Vec<i64>, handlers: Vec<Callback>, exceptions: Vec<Callback>,
     notices: Vec<PendingNotice>, last: Option<Notice>, shutdown: Vec<ShutdownCall>, shutdown_index: u64, parser_error: bool
 }
@@ -23,7 +25,10 @@ priv fn output(inline_errors: bool) -> Output {
         direct_prefix: std.bytes.Bytes.new(),
         buffer_call: .None, handling_output: false, pending_writes: [], passthru: .None,
         ignore_repeated_errors: ini_setting("0"), ignore_repeated_source: ini_setting("0"), last_file: "",
-        header_root: 0, sent_line: 0, sent_file: "", sending: .None, pending_debug: [], byte_write: .None, buffers: [], data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), inline_errors, line: 1, unsupported: false, fatal: "",
+        header_root: 0, sent_line: 0, sent_file: "", sending: .None, pending_debug: [], byte_write: .None, buffers: [], data: std.bytes.Bytes.new(), errors: std.bytes.Bytes.new(), line: 1, unsupported: false, fatal: "",
+        display: ini_setting(if inline_errors { "1" } else { "stderr" }), html_errors: ini_setting("0"),
+        charset: ini_setting("UTF-8"), internal_encoding: ini_setting(""),
+        error_prepend: ini_setting(""), error_append: ini_setting(""), docref_root: ini_setting(""), docref_ext: ini_setting(""), user_agent: ini_setting(""),
         uncaught: "", file: "Standard input code", reporting: -1, reporting_setting: ini_setting("-1"), suppression: [], handlers: [], exceptions: [], notices: [], last: .None,
         shutdown: [], shutdown_index: 0, parser_error: false, status: 0, fatal_call: "", fatal_args: [], uncaught_file: "",
         engine_message: [], uncaught_detail: [] }
@@ -38,13 +43,36 @@ priv fn diagnose(mut out: Output, message: str) {
 }
 
 priv fn display_error(mut out: Output, prefix: str, message: Vec<u8>, line: u64) {
+    display_diagnostic(mut out, prefix, message, line, "", prefix == "Fatal error: " || prefix == "Parse error: ")
+}
+
+priv fn display_diagnostic(mut out: Output, prefix: str, message: Vec<u8>, line: u64, trace: str, escape: bool) {
+    let mode = match std.text.ascii_lower_str(std.text.from_utf8_slice(out.display.current) ?? "") {
+        "stderr" => 2, "stdout" | "on" | "yes" | "true" => 1,
+        _ => based_integer(out.display.current, 10) & 255,
+    }
+    if mode == 0 { return }
     let file = if line != 0 || !out.uncaught.is_empty() { out.file.clone() } else if out.parser_error { "[no active file]" } else { "Unknown" }
     let text = std.bytes.Bytes.new()
-    if out.inline_errors { text.push_byte(10) }
-    text.push_str(prefix)
-    text.push_bytes(message)
-    text.push_str(" in $file on line $line\n")
-    if out.inline_errors { out.data.push_bytes(text.into_vec()) } else { out.errors.push_bytes(text.into_vec()) }
+    let html = ini_enabled(out.html_errors.current)
+    let inline = html || mode != 2
+    if inline { for b in out.error_prepend.current { if b == 0 { break }; text.push_byte(b) } }
+    if html {
+        let label = prefix.split(":")[0]
+        text.push_str("<br />\n<b>$label</b>:  ")
+        if escape { escape_diagnostic(out, message, mut text) } else { text.push_bytes(message) }
+        text.push_str(" in <b>$file</b> on line <b>$line</b><br />\n")
+    } else {
+        if inline { text.push_byte(10) }
+        text.push_str(prefix)
+        text.push_bytes(message)
+        text.push_str(" in $file on line $line\n")
+    }
+    text.push_str(trace)
+    if inline {
+        for b in out.error_append.current { if b == 0 { break }; text.push_byte(b) }
+        out.data.push_bytes(text.into_vec())
+    } else { out.errors.push_bytes(text.into_vec()) }
 }
 
 priv fn literal(s: str) -> Value {
@@ -875,7 +903,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         }
         if args.len() > offset && args[offset] == "--internal-encoding" {
             if offset+1 >= args.len() || !std.text.eq_ignore_ascii_case(args[offset+1], "utf-8") { return 2 }
-            h.internal_encoding = ini_setting(args[offset+1])
+            result.internal_encoding = ini_setting(args[offset+1])
             h.startup.push(StartupSetting { name: "internal_encoding", value: args[offset+1].clone() })
             offset += 2
         }
@@ -1038,18 +1066,15 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 h.fatal_trace = create(mut h, .Array(frames))
             }
             if (result.reporting & level) != 0 {
-                if result.last is .Some(n) && level == 256 {
-                    let message = n.text.clone()
-                    display_error(mut result, "Fatal error: ", message, result.line)
-                } else {
-                    let message = result.fatal.clone()
-                    diagnose(mut result, message)
-                }
                 let trace = if !trace_enabled { "" } else if !result.uncaught.is_empty() { "Stack trace:\n${result.uncaught}\n" }
                 else if h.fatal_trace != 0 && h.cells[h.fatal_trace].value is .Array(frames) {
                     "Stack trace:\n${render_trace(h, frames, 0)}#${h.tables[frames].entries.len()} {main}\n"
                 } else { "Stack trace:\n${numbered_trace(mut h, code, 0)}\n" }
-                if inline_errors { result.data.push_str(trace) } else { result.errors.push_str(trace) }
+                let label = if level == 4 { "Parse error: " } else { "Fatal error: " }
+                let message = if result.last is .Some(n) && level == 256 { n.text.clone() }
+                    else if result.fatal.starts_with(label) { std.bytes.of_str(result.fatal[label.len()..]) }
+                    else { std.bytes.of_str(result.fatal) }
+                display_diagnostic(mut result, label, message, result.line, trace, level == 4 || level == 1)
             }
             if !result.parser_error && (level == 256 || level == 64) && result.shutdown_index < result.shutdown.len() {
                 abandon_stack(mut h, code, true, mut result)
