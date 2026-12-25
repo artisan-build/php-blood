@@ -1742,6 +1742,20 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 code[at-1].words[0] = "conditional_class"
             } else { code[at].words[1] = move name }
         }
+        else if op == "open_missing" || op == "fail_include" {
+            let directive = ins.words[1]
+            let path = ins.words[2]
+            let first = out.notices.len()
+            if op == "open_missing" {
+                diagnose(mut out, "Warning: $directive($path): Failed to open stream: No such file or directory")
+            } else if directive.starts_with("require") {
+                out.fatal = "Error: Failed opening required '$path' (include_path='.:')"
+            } else {
+                diagnose(mut out, "Warning: $directive(): Failed opening '$path' for inclusion (include_path='.:')")
+                write_slot(mut h, ins.words[3], .Bool(false), mut out)
+            }
+            notice_origin(mut out, first, directive, [])
+        }
         else if op == "include_unit" {
             // PHP records the unit before executing it, even if its body throws.
             let skip = ins.words[3].ends_with("_once") && (ins.words[1] == h.filename || h.included_units.contains(ins.words[1]))

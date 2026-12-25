@@ -130,7 +130,8 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         let dumping = (h.frames[index].resume is .Header || chunk) && caller > 0 && code[caller-1].words[0] == "dump" && code[caller-1].target > 0
         // A handler receives the offending method's line, but its caller
         // is the statement linking the class, which can be several lines earlier.
-        let native_notice = h.frames[index].resume is .Warning(context) && !context.origin.builtin.is_empty()
+        let include_notice = caller > 0 && caller <= code.len() && (code[caller-1].words[0] == "open_missing" || code[caller-1].words[0] == "fail_include")
+        let native_notice = !include_notice && h.frames[index].resume is .Warning(context) && !context.origin.builtin.is_empty()
         // The direct strlen opcode invokes __toString without a native frame.
         let inline_length = caller < code.len() && code[caller].words[0] == "strlen"
         let line = if collecting || dumping || flushing || exiting || consuming || native_notice || h.frames[index].resume is .Aggregate(_) || h.frames[index].resume is .ExitCast { name: _, offset: _ } { 0 }
@@ -179,7 +180,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
                 debug_item(mut h, wrapper, "file", .Binary(std.bytes.of_str(call.file)))
                 debug_item(mut h, wrapper, "line", .Int(at.to_i64()))
             } else if at != 0 { set_detail(mut h, wrapper, 0, .Binary(std.bytes.of_str(call.file))) }
-            if (options & 2) == 0 {
+            if !include_notice && (options & 2) == 0 {
                 let args = trace_inputs(mut h, call.inputs)
                 debug_item(mut h, wrapper, "args", .Array(args))
             }
