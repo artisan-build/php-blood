@@ -2009,6 +2009,12 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
         if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
             raise SystemExit(f'failed {path}')
     reflection = root.parents[1] / 'ext/reflection/tests'
+    for case in ['getDefaultProperties_001', 'getMethods_004', 'hasMethod_001', 'modifiers_001',
+                 'isIterable_gh20217', 'isIterateable_basic', 'isIterateable_variation1']:
+        path = reflection / ('ReflectionClass_'+case+'.phpt')
+        parts = read_fixture(path)
+        if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
+            raise SystemExit(f'failed {path}')
     compare_source('ReflectionClass autoload', *fixture_parts(reflection / 'bug26640.phpt'))
     compare_source('Deprecated method lookup runs the handler before choosing loaders', b'''<?php
         function loadMethod($name) {
