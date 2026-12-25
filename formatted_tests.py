@@ -516,7 +516,7 @@ if __name__ == '__main__':
                     'iterator_count', 'iterator_count_exception', 'iterator_to_array', 'iterator_to_array_nonscalar_keys',
                     'iterator_069', 'RecursiveIteratorIterator_dtor_order', 'gh18421',
                     'iterator_026', 'iterator_036', 'iterator_042', 'AppendIterator_invalid_ctor',
-                    'recursive_tree_iterator_001',
+                    'recursive_tree_iterator_001', 'recursive_tree_iterator_006', 'recursive_tree_iterator_007',
                     'SplFixedArray_indirect_modification', 'SplFixedArray_serialize', 'fixedarray_016', 'fixedarray_021',
                     'ArrayObject/array_001', 'ArrayObject/array_002', 'ArrayObject/array_010', 'ArrayObject/array_019',
                     'spl_autoload_013', 'spl_autoload_unregister_without_registrations',

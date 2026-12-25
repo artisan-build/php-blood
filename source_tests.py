@@ -2119,6 +2119,17 @@ for ($i = 0; $i < 2; ++$i) {
         $r->rewind();$child=$r->getChildren();
         var_dump($child===$i->getChildren(),$child->valid(),$child->hasNext(),$i->getInnerIterator()->current());
         $r->next();var_dump($child===$r->getInnerIterator(),$child->getCache(),$r->hasNext());''')
+    compare_source('Recursive traversal releases a temporary factory and traces both constructors on failure', b'''<?php
+        class Factory implements IteratorAggregate {
+            function __construct(public bool $flat) {}
+            function getIterator(): Traversable {
+                return $this->flat ? new ArrayIterator : new RecursiveArrayIterator([[1],2]);
+            }
+            function __destruct() { echo 'released;'; }
+        }
+        $t=new RecursiveTreeIterator(new Factory(false));
+        foreach($t as $entry) echo $entry;
+        try { new RecursiveTreeIterator(new Factory(true)); } catch (Throwable $e) { echo $e; }''')
     compare_source('Tree prefixes follow live siblings even outside the valid range', b'''<?php
         $t=new RecursiveTreeIterator(new RecursiveArrayIterator([[1,2],3]),0);
         $t->setPostfix('!');var_dump($t->valid(),$t->current(),$t->key());
@@ -2127,6 +2138,7 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump($t->valid(),$t->current(),$t->key());''')
     for case in ['ArrayObject/array_009', 'iterator_024', 'iterator_028', 'iterator_070', 'spl_004',
                  'recursive_tree_iterator_003', 'recursive_tree_iterator_setpostfix',
+                 'RecursiveIteratorIterator_invalid_aggregate',
                  'spl_iterator_caching_getcache_error', 'spl_iterator_caching_count_basic',
                  'spl_cachingiterator___toString_basic', 'spl_iterator_caching_count_error', 'spl_caching_iterator_constructor_flags',
                  'iterator_013', 'iterator_027', 'iterator_043', 'spl_006', 'bug74519',
