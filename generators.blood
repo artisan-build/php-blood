@@ -49,6 +49,7 @@ priv fn mark_generator(mut p: Parser, start: u64, line: u64) {
 // the VM instead, and the resume frame keeps the generator itself alive.
 priv struct Generator {
     accessor: Option<u64>,
+    multiple_method: str, multiple_index: u64,
     suppression: Vec<i64>, suppression_base: u64,
     extra: Vec<u64>, factory: u64, closing: bool, prior: u64, child: u64,
     vars: Vec<u64>, regions: Vec<Region>, target: u64, pc: u64, argc: u64,
@@ -97,6 +98,7 @@ priv fn make_generator(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> 
     let accessor = active_accessor(h, frame)
     let gen = Generator { accessor, suppression: [], suppression_base: 0, extra: move extra, factory, closing: false, prior: 0, child: 0, vars: std.mem.take(mut h.vars), regions: [], target: frame.target, pc: frame.target+1,
         argc: frame.argc, scope: move frame.scope, called: move frame.called, key, value, largest: -1,
+        multiple_method: "", multiple_index: 0,
         yields: 0, rewindable: false, pending_relay: false, recovering: false, running: false, closed: false, result: 0 }
     h.generators.push(move gen)
     h.tables[id].generator = h.generators.len()
@@ -118,6 +120,13 @@ priv fn make_generator(mut h: Heap, code: Vec<Instruction>, mut out: Output) -> 
 
 priv fn generator_result(mut h: Heap, code: Vec<Instruction>, pc: u64, g: u64, mut out: Output) -> u64 {
     let w = code[pc].words
+    if !h.generators[g].running && !h.generators[g].multiple_method.is_empty() {
+        let method = std.mem.take(mut h.generators[g].multiple_method)
+        let index = h.generators[g].multiple_index
+        let receiver = if w[0] == "invoke" { w[3] } else { w[1] }
+        let .Object(id) = h.cells[h.vars[variable(receiver)]].value else { out.unsupported = true; return pc }
+        return drive_multiple(mut h, code, pc, id, method, index, mut out)
+    }
     let closed = h.generators[g].closed
     // Another caller can advance a shared child without resuming us.
     let active = g
@@ -165,9 +174,10 @@ priv fn generator_result(mut h: Heap, code: Vec<Instruction>, pc: u64, g: u64, m
 priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) -> u64 {
     let g = h.tables[id].generator-1
     let w = code[pc].words
-    let delegated = w[0] == "delegate"
-    let looped = w[0] == "next" || w[0] == "next_ref" || delegated
-    let method = if delegated {
+    let multiple = !h.generators[g].running && !h.generators[g].multiple_method.is_empty()
+    let delegated = !multiple && w[0] == "delegate"
+    let looped = !multiple && (w[0] == "next" || w[0] == "next_ref" || delegated)
+    let method = if multiple { if h.generators[g].yields == 0 { "rewind" } else { "next" } } else if delegated {
         let cursor = h.cells[h.vars[variable(w[2])]].value
         if h.generators[g].running { out.fatal = "Error: Impossible to yield from the Generator being currently run"; return pc }
         if cursor == Value.Int(0) && h.generators[g].closed {
@@ -191,7 +201,7 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
         out.fatal = "Error: Call to undefined method Generator::${w[1]}()"
         return pc
     }
-    if !looped && w.len() != (if input { 5 } else { 4 }) {
+    if !multiple && !looped && w.len() != (if input { 5 } else { 4 }) {
         let label = if method == "getreturn" { "getReturn" } else { method.clone() }
         let expected = if input { "1 argument" } else { "0 arguments" }
         out.fatal = "ArgumentCountError: Generator::$label() expects exactly $expected, ${w.len()-4} given"
@@ -215,7 +225,7 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
         let iterator = marker_object(mut h, "InternalIterator")
         write_slot(mut h, w[2], .Object(iterator), mut out)
     }
-    if method == "rewind" && ((!first && !h.generators[g].rewindable) || h.generators[g].closed) {
+    if method == "rewind" && !first && (!h.generators[g].rewindable || h.generators[g].closed) {
         out.fatal = "Exception: Cannot rewind a generator that was already run"
         if !looped { builtin_error(mut h, code, pc, "Generator->rewind", 4, mut out) }
         return pc
@@ -388,7 +398,7 @@ priv fn pause_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
     if tag != 0 && call[0] == "delegate" && h.generators[g].yields == 1 { h.generators[g].pending_relay = true }
     let method = std.text.ascii_lower_str(call[1])
     // A fresh generator has to reach its first yield before taking input.
-    let prime = (h.generators[g].yields == 1 || h.generators[g].recovering) && call[0] == "invoke" && (method == "next" || method == "send" || method == "throw")
+    let prime = h.generators[g].multiple_method.is_empty() && (h.generators[g].yields == 1 || h.generators[g].recovering) && call[0] == "invoke" && (method == "next" || method == "send" || method == "throw")
     h.generators[g].recovering = false
     let next = if prime { frame.caller } else { generator_result(mut h, code, frame.caller, g, mut out) }
     release(mut h, root)

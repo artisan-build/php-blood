@@ -210,6 +210,7 @@ array_self_add_globals generators/finally/run_on_dtor
 bug55247 dynamic_call/bug69124 dynamic_call/dynamic_call_to_ref_returning_function
 magic_methods/call_static_002 magic_methods/call_static_007 exceptions/exception_before_fatal
 generators/generator_with_nonscalar_keys
+generators/generator_in_multipleiterator
 generators/send_returns_current
 generators/yield_ref_function_call_by_reference
 type_declarations/typed_properties_034 type_declarations/typed_properties_064 type_declarations/typed_properties_065
@@ -1878,6 +1879,14 @@ for ($i = 0; $i < 2; ++$i) {
         unset($o); var_dump(spl_object_hash(object:new stdClass));''')
     compare_source('storage failures include the native method frame', b'''<?php
         try { (new SplObjectStorage)->getHash(1); } catch (TypeError $e) { echo $e->getTraceAsString(); }''')
+    compare_source('MultipleIterator advances each child once and can rewind an empty generator', b'''<?php
+        function items($n) { for ($i=0;$i<$n;++$i) yield $i+10=>$i; }
+        $m=new MultipleIterator(2); $empty=items(0);
+        $m->attachIterator(new ArrayIterator([7,8]),'a'); $m->attachIterator(items(3),'b');
+        $m->attachIterator($empty,'c');
+        foreach ($m as $k=>$v) var_dump($k,$v);
+        $empty->rewind(); var_dump($empty->valid());
+        try { $m->rewind(); } catch (Exception $e) { echo $e->getMessage(); }''')
     compare_source('MultipleIterator clones reset flags but share their child cursors', b'''<?php
         $m=new MultipleIterator(3);$a=new ArrayIterator([1,2]);$m->attachIterator($a,'left');
         $copy=clone $m;$copy->next();var_dump($copy->getFlags(),$copy->current(),$m->current());

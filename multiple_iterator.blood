@@ -1,24 +1,57 @@
 namespace php_blood
 
+priv fn drive_multiple(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, start: u64, mut out: Output) -> u64 {
+    let child: u64 = 0
+    let result = multiple_step(mut h, id, method, start, mut child, mut out)
+    if child != 0 { return drive_generator(mut h, code, pc, child, mut out) }
+    let w = code[pc].words
+    if w[0] == "invoke" {
+        if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "MultipleIterator->$method", 4, mut out) }
+        else if !out.unsupported { write_slot(mut h, w[2], move result, mut out) }
+        return pc+1
+    }
+    if !out.fatal.is_empty() || out.unsupported { return pc }
+    resume_step(mut h, code, pc, id, method, move result, mut out)
+}
+
 // The attachment list compares labels strictly. Only the output arrays
 // collapse a decimal string and the corresponding integer into one key.
-priv fn multiple_step(mut h: Heap, id: u64, method: str, mut out: Output) -> Value {
+priv fn multiple_step(mut h: Heap, id: u64, method: str, start: u64, mut pending: u64, mut out: Output) -> Value {
     let src = iterator_storage(h, id)
     let size = h.tables[src].entries.len()
     let all = (h.tables[id].spl_flags & 1) != 0
     let assoc = (h.tables[id].spl_flags & 2) != 0
     let keys: Vec<Value> = []
     let values: Vec<Value> = []
-    for i in 0..size {
+    let moving = method == "rewind" || method == "next"
+    for i in start..size {
         let pair = storage_pair(h, src, i)
         let .Object(child) = detail(h, pair, 0) else { assert false; return .Null }
         let name = h.tables[child].lineage[0]
-        if name != "ArrayIterator" && name != "EmptyIterator" { out.unsupported = true; return .Null }
-        if method == "rewind" || method == "next" {
+        let tag = h.tables[child].generator
+        if tag != 0 {
+            let g = tag-1
+            let fresh = h.generators[g].yields == 0
+            if method == "rewind" && !fresh && (h.generators[g].closed || !h.generators[g].rewindable) {
+                out.fatal = "Exception: Cannot rewind a generator that was already run"
+                return .Null
+            }
+            if !h.generators[g].closed && (fresh || method == "next") {
+                if h.generators[g].running { out.fatal = "Error: Cannot resume an already running generator"; return .Null }
+                // Reads rebuild the row after priming a lazy child. Advances
+                // must not move earlier children again when this one yields.
+                h.generators[g].multiple_method = method.clone()
+                h.generators[g].multiple_index = if !moving { 0 } else if fresh && method == "next" { i } else { i+1 }
+                pending = child
+                return .Null
+            }
+            if moving { continue }
+        } else if name != "ArrayIterator" && name != "EmptyIterator" { out.unsupported = true; return .Null }
+        if moving {
             let _ = native_step(mut h, child, method, mut out)
             continue
         }
-        let valid = native_step(mut h, child, "valid", mut out) == Value.Bool(true)
+        let valid = if tag != 0 { !h.generators[tag-1].closed } else { native_step(mut h, child, "valid", mut out) == Value.Bool(true) }
         if method == "valid" {
             if valid != all { return .Bool(valid) }
             continue
@@ -27,7 +60,10 @@ priv fn multiple_step(mut h: Heap, id: u64, method: str, mut out: Output) -> Val
         let label = if assoc { detail(h, pair, 1) } else { Value.Int(i.to_i64()) }
         if label == Value.Null { out.fatal = "InvalidArgumentException: Sub-Iterator is associated with NULL"; return .Null }
         keys.push(offset_key(move label, mut out))
-        values.push(if valid { native_step(mut h, child, method, mut out) } else { Value.Null })
+        values.push(if !valid { Value.Null } else if tag != 0 {
+            let cell = if method == "key" { h.generators[tag-1].key } else { h.generators[tag-1].value }
+            h.cells[cell].value.clone()
+        } else { native_step(mut h, child, method, mut out) })
     }
     if method == "valid" { return .Bool(all && size > 0) }
     if method == "next" || method == "rewind" { return .Null }
@@ -68,7 +104,7 @@ priv fn multiple_call(mut h: Heap, id: u64, w: Vec<str>, mut out: Output) -> Val
     }
     if name == "countIterators" { return .Int(h.tables[src].entries.len().to_i64()) }
     if name == "getFlags" { return .Int(h.tables[id].spl_flags) }
-    if collection_methods("Iterator").contains(method) { return multiple_step(mut h, id, method, mut out) }
+    if collection_methods("Iterator").contains(method) { out.unsupported = true; return .Null }
     let arg = if count > 0 { read_value(h, w[4], mut out) } else { Value.Int(1) }
     if name == "__construct" || name == "setFlags" {
         let flags = spl_integer(mut h, arg, "MultipleIterator::$name", 1, "flags", mut out)
