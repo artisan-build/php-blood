@@ -4,6 +4,12 @@ priv fn dual_iterator(name: str) -> bool {
     name == "IteratorIterator" || name == "InfiniteIterator" || name == "NoRewindIterator" || name == "LimitIterator" || name == "AppendIterator" || caching_iterator(name)
 }
 
+priv fn wrapper_base(t: Table) -> str {
+    let owner = t.lineage[0]
+    if !dual_iterator(owner) && t.lineage[t.lineage.len()-1] == "IteratorIterator" { return "IteratorIterator" }
+    owner.clone()
+}
+
 priv fn dual_owner(owner: str, name: str) -> str {
     if owner == "AppendIterator" && name == "key" { return "IteratorIterator" }
     if caching_iterator(owner) {
@@ -15,9 +21,9 @@ priv fn dual_owner(owner: str, name: str) -> str {
 }
 
 priv fn dual_error(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, name: str, args: Vec<Value>, mut out: Output) {
-    let owner = dual_owner(h.tables[id].lineage[0], name)
+    let owner = dual_owner(wrapper_base(h.tables[id]), name)
     let w = code[pc].words
-    let receiver = h.vars[variable(w[if w[0] == "next" { 1 } else { 3 }])]
+    let receiver = h.vars[variable(w[if w[0] == "next" || w[0] == "delegate" { 1 } else { 3 }])]
     let inputs = trace_inputs(mut h, args)
     if out.fatal.starts_with("LogicException: Class to downcast") {
         let cast = declared_value(mut h, args[1], "string", h.strict, mut out)
@@ -75,11 +81,15 @@ priv fn dual_advance(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, 
     if budget.remaining == 0 || budget.depth > 65 { out.unsupported = true }
     if out.unsupported || !out.fatal.is_empty() { return .Null }
     budget.remaining -= 1
-    let owner = h.tables[id].lineage[0].clone()
+    let owner = wrapper_base(h.tables[id])
     if !dual_iterator(owner) {
         if recursive_wrapper(owner) { return recursive_step(mut h, code, id, method, mut out) }
         if owner != "ArrayIterator" && owner != "RecursiveArrayIterator" && owner != "EmptyIterator" { out.unsupported = true; return .Null }
         return native_step(mut h, id, method, mut out)
+    }
+    if h.tables[id].reflected_object == 0 {
+        out.fatal = "Error: The object is in an invalid state as the parent constructor was not called"
+        return .Null
     }
     let .Array(state) = h.cells[h.tables[id].reflected_object].value else { out.unsupported = true; return .Null }
     budget.depth += 1
@@ -156,7 +166,7 @@ priv fn wrapped_step(mut h: Heap, code: Vec<Instruction>, id: u64, state: u64, m
 
 priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, pc: u64, mut next: u64, mut out: Output) -> Value {
     let w = code[pc].words
-    let owner = h.tables[id].lineage[0].clone()
+    let owner = wrapper_base(h.tables[id])
     let label = "${dual_owner(owner, name)}::$name"
     let ctor = name == "__construct"
     let count = w.len()-4
