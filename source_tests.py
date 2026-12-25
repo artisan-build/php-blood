@@ -1075,6 +1075,15 @@ if __name__ == '__main__':
             public function &getTimestamp() { static $n = 2; return $n; }
         }
         echo 'declared';''')
+    compare_source('native method order controls tentative return diagnostics', b'''<?php
+        class Bag extends SplObjectStorage {
+            function current() {}
+            function valid() {}
+        }
+        class Clock extends DateTime {
+            function getTimestamp() {}
+            function format($f) {}
+        }''')
     compare_source('a sensitive wrapper hides its private readonly field from dumps', b'''<?php
         $v = new SensitiveParameterValue('sample');
         $r = new ReflectionClass($v);
@@ -2297,7 +2306,8 @@ for ($i = 0; $i < 2; ++$i) {
                  'ArrayObject/ArrayObject_dump_during_sort', 'ArrayObject/ArrayObject_exchange_array_during_sorting',
                  'ArrayObject/ArrayObject__serialize_saves_iterator_class',
                  'ArrayObject/arrayObject_getIteratorClass_basic1', 'ArrayObject/arrayObject_setIteratorClass_error1',
-                 'SplObjectStorage/observer_001', 'SplObjectStorage/bug53144', 'SplObjectStorage/bug61453',
+                 'SplObjectStorage/observer_001', 'SplObjectStorage/observer_002', 'SplObjectStorage/observer_008',
+                 'SplObjectStorage/bug53144', 'SplObjectStorage/bug61453',
                  'SplObjectStorage/SplObjectStorage_current_empty_storage',
                  'SplObjectStorage/SplObjectStorage_getInfo_empty_storage',
                  'SplObjectStorage/SplObjectStorage_setInfo_empty_storage',

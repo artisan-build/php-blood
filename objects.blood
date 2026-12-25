@@ -172,6 +172,12 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
         if std.text.eq_ignore_ascii_case(next, "stdClass") { lineage.push("stdClass"); break }
         if std.text.eq_ignore_ascii_case(next, "EmptyIterator") { lineage.push("EmptyIterator"); break }
         if std.text.eq_ignore_ascii_case(next, "IteratorIterator") { lineage.push("IteratorIterator"); break }
+        if std.text.eq_ignore_ascii_case(next, "SplObjectStorage") {
+            // Identity lookup is incorrect when the subclass chooses its own keys.
+            if implementation(code, name, "getHash") < code.len() { out.unsupported = true; return .Null }
+            lineage.push("SplObjectStorage")
+            break
+        }
         if spl_container(next) { lineage.push(internal_type(next)); break }
         if date_class(next) {
             let base = internal_type(next)
@@ -204,7 +210,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     }
     let id = allocate(mut h)
     h.tables[id].lineage = move lineage
-    if spl_container(next) { init_iterator_storage(mut h, id, internal_type(next)) }
+    if spl_container(next) || std.text.eq_ignore_ascii_case(next, "SplObjectStorage") { init_iterator_storage(mut h, id, internal_type(next)) }
     if std.text.eq_ignore_ascii_case(next, "EmptyIterator") { h.tables[id].interfaces = ["Iterator", "Traversable"] }
     if std.text.eq_ignore_ascii_case(next, "IteratorIterator") { h.tables[id].interfaces = iterator_contracts("IteratorIterator") }
     if inherits(h.tables[id], "DateTime") || inherits(h.tables[id], "DateTimeImmutable") { h.tables[id].interfaces.push("DateTimeInterface") }
@@ -254,13 +260,13 @@ priv fn clone_object(mut h: Heap, src: u64) -> Value {
     if spl_backed(h.tables[src]) && h.tables[src].fields[0].owner == "ArrayIterator" {
         assign(mut h, h.tables[id].entries[0].cell, .Object(src))
         h.tables[id].cursor = 0
-    } else if spl_backed(h.tables[src]) || h.tables[src].lineage[0] == "WeakMap" || h.tables[src].lineage[0] == "SplObjectStorage" || h.tables[src].lineage[0] == "MultipleIterator" {
+    } else if spl_backed(h.tables[src]) || h.tables[src].lineage[0] == "WeakMap" || inherits(h.tables[src], "SplObjectStorage") || h.tables[src].lineage[0] == "MultipleIterator" {
         let copy = storage_copy(mut h, iterator_storage(h, src))
         if linked_backed(h.tables[src]) {
             h.tables[copy].cursor = 1
             h.tables[id].cursor = if h.tables[copy].entries.is_empty() { 0 } else { 1 }
         }
-        if h.tables[src].lineage[0] == "SplObjectStorage" { h.tables[copy].cursor = 0; h.tables[id].cursor = 0 }
+        if inherits(h.tables[src], "SplObjectStorage") { h.tables[copy].cursor = 0; h.tables[id].cursor = 0 }
         if h.tables[src].lineage[0] == "WeakMap" {
             for i in 0..h.tables[copy].entries.len() {
                 if h.tables[copy].entries[i].key is .Object(key) { h.tables[key].weak_maps.push(copy) }
@@ -571,7 +577,7 @@ priv fn append_properties(mut h: Heap, id: u64, dst: u64) {
         insert(mut h, dst, .Int(0), c)
         return
     }
-    let start: u64 = if spl_backed(h.tables[id]) { 1 } else { 0 }
+    let start: u64 = if spl_backed(h.tables[id]) || inherits(h.tables[id], "SplObjectStorage") { 1 } else { 0 }
     for i in start..h.tables[id].entries.len() {
         let c = property_entry(h.tables[id], i)
         if h.cells[c].value == Value.Undefined { continue }

@@ -123,7 +123,17 @@ priv fn restore_spl_members(mut h: Heap, id: u64, members: u64, mut out: Output)
         let entry = h.tables[members].entries[i].clone()
         if entry.cell == 0 { continue }
         let name = if entry.key is .Int(n) { "$n" } else { binary_text(entry.key) }
-        if name.contains("\0") { out.unsupported = true; return }
+        if name.contains("\0") {
+            // Slot zero is native storage, never a restorable PHP property.
+            let index = for j in 1..h.tables[id].fields.len() {
+                if entry.key == Value.Binary(property_key(h.tables[id].fields[j])) { break j }
+            } else { 0 }
+            if index == 0 || h.tables[id].fields[index].locked || h.tables[id].fields[index].hooks.virtual { out.unsupported = true; return }
+            let value = detail(h, members, i)
+            store_property(mut h, id, index, move value, mut out)
+            if !out.fatal.is_empty() { return }
+            continue
+        }
         let .Some(place) = property_write(mut h, id, name, .Assign, mut out) else { return }
         let value = detail(h, members, i)
         assign(mut h, lookup(h, place), move value)
@@ -158,7 +168,7 @@ priv fn object_storage_call(mut h: Heap, id: u64, w: Vec<str>, mut out: Output) 
     }
     if (method == "addall" || method == "removeall" || method == "removeallexcept") && w.len() == 5 {
         let .Object(other) = read_value(h, w[4], mut out) else { out.unsupported = true; return .Null }
-        if h.tables[other].lineage[0] != "SplObjectStorage" { out.unsupported = true; return .Null }
+        if !inherits(h.tables[other], "SplObjectStorage") { out.unsupported = true; return .Null }
         let input = iterator_storage(h, other)
         if method == "addall" {
             for j in 0..h.tables[input].entries.len() {

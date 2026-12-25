@@ -263,7 +263,7 @@ priv fn signature(code: Vec<Instruction>, w: Vec<str>) -> str {
 // Resolve ancestry only when it can still change the verdict. A definite
 // parameter mismatch wins over an unknown return type. A definite tentative
 // return mismatch can itself settle the check with a deprecation.
-priv fn date_deprecation(code: Vec<Instruction>, header: Vec<str>, required: Vec<str>, tentative: bool, mut missing: Vec<str>) -> bool {
+priv fn internal_deprecation(code: Vec<Instruction>, header: Vec<str>, required: Vec<str>, tentative: bool, mut missing: Vec<str>) -> bool {
     let names: Vec<str> = []
     let candidate = header.clone()
     let owner = header[1].split("::")[0].clone()
@@ -297,7 +297,7 @@ priv fn internal_contract(code: Vec<Instruction>, target: u64, move required: Ve
     let deprecated = false
     if required[0] == "internal_method" {
         let missing: Vec<str> = []
-        deprecated = date_deprecation(code, header, required, tentative, mut missing)
+        deprecated = internal_deprecation(code, header, required, tentative, mut missing)
         if !missing.is_empty() {
             out.fatal = "Fatal error: Could not check compatibility between $actual and $spec, because class ${missing[0]} is not available"
             return
@@ -365,22 +365,50 @@ priv fn signature_dependencies(code: Vec<Instruction>, spec: Vec<str>, impl: Vec
     if impl[3] != "never" { unresolved_types(code, scoped_hint(code, child, impl[3]), scoped_hint(code, parent, spec[3]), mut names) }
 }
 
+priv fn native_contract(owner: str, method: str) -> Vec<str> {
+    if owner != "SplObjectStorage" { return date_signature(owner, method) }
+    let hint = match method {
+        "contains" | "valid" | "offsetExists" => "bool",
+        "addAll" | "removeAll" | "removeAllExcept" | "count" | "key" => "int",
+        "getInfo" | "offsetGet" => "mixed", "current" => "object",
+        "getHash" | "serialize" => "string", "__serialize" | "__debugInfo" => "array",
+        _ => "void",
+    }
+    let w: Vec<str> = ["internal_method", "$owner::$method", "public", move hint]
+    let params: Vec<str> = match method {
+        "attach" => ["$$object", "", "object", "$$info", "n", "mixed"],
+        "detach" | "contains" | "getHash" => ["$$object", "", "object"],
+        "offsetSet" => ["$$object", "", "", "$$info", "n", "mixed"],
+        "offsetGet" | "offsetExists" | "offsetUnset" => ["$$object", "", ""],
+        "addAll" | "removeAll" | "removeAllExcept" => ["$$storage", "", "SplObjectStorage"],
+        "setInfo" => ["$$info", "", "mixed"], "count" => ["$$mode", "#COUNT_NORMAL", "int"],
+        "seek" => ["$$offset", "", "int"], "unserialize" => ["$$data", "", "string"],
+        "__unserialize" => ["$$data", "", "array"], _ => [],
+    }
+    for param in params { w.push(param.clone()) }
+    w
+}
+
+priv fn tentative_contract(owner: str, method: str) -> bool {
+    if owner == "SplObjectStorage" { method != "seek" } else { tentative_date_return(method) }
+}
+
 priv fn variance_names(code: Vec<Instruction>, at: u64) -> Vec<str> {
     let names: Vec<str> = []
     let owner = code[at].words[1]
-    let date = internal_type(code[at].words[2])
+    let native = internal_type(code[at].words[2])
     for i in class_members(code, at, code[at].target) {
         let w = code[i].words
         if w[0] == "setter_contract" { unresolved_types(code, w[1], w[2], mut names) }
     }
-    if date_reflector(date) {
-        for method in internal_methods(date) {
+    if date_reflector(native) || native == "SplObjectStorage" {
+        for method in internal_methods(native) {
             if method == "__construct" { continue }
             let target = implementation(code, owner, method)
             if target == code.len() { continue }
-            let required = date_signature(date, method)
+            let required = native_contract(native, method)
             if required.is_empty() { continue }
-            let _ = date_deprecation(code, code[target].words, required, tentative_date_return(method), mut names)
+            let _ = internal_deprecation(code, code[target].words, required, tentative_contract(native, method), mut names)
         }
     }
     for base in bases(code, owner, []) {
@@ -659,7 +687,7 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
             out.fatal = "Fatal error: Class $owner cannot extend final class ${internal_type(dependency)}"
             return
         }
-        if i == at && (std.text.eq_ignore_ascii_case(dependency, "stdClass") || std.text.eq_ignore_ascii_case(dependency, "EmptyIterator") || std.text.eq_ignore_ascii_case(dependency, "IteratorIterator") || spl_container(dependency) || date_class(dependency) || !exception_type(dependency).is_empty()) { continue }
+        if i == at && (std.text.eq_ignore_ascii_case(dependency, "stdClass") || std.text.eq_ignore_ascii_case(dependency, "EmptyIterator") || std.text.eq_ignore_ascii_case(dependency, "IteratorIterator") || std.text.eq_ignore_ascii_case(dependency, "SplObjectStorage") || spl_container(dependency) || date_class(dependency) || !exception_type(dependency).is_empty()) { continue }
         if w[0] == "implements" {
             let key = std.text.ascii_lower_str(dependency)
             if key == "datetimeinterface" {
@@ -738,26 +766,28 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
     let aggregate = false
     let traversable = false
     let serializable = false
-    let date = if interfaces.contains("datetimeinterface") { "DateTimeInterface" }
+    let native = if interfaces.contains("datetimeinterface") { "DateTimeInterface" }
         else if !code[at].words[2].is_empty() { internal_type(unalias(h, code[at].words[2])) } else { "" }
-    if date_reflector(date) {
-        for target in own {
-            let header = code[target].words
-            if !concrete(header[0]) && header[0] != "abstract_method" && header[0] != "abstract_static" { continue }
-            for method in internal_methods(date) {
-                if method == "__construct" || !std.text.eq_ignore_ascii_case(header[1], "$owner::$method") { continue }
-                let expected_static = date_method_flags(date, method) == 17
+    if date_reflector(native) || native == "SplObjectStorage" {
+        // PHP visits the parent's method table, not the child's source order.
+        for method in internal_methods(native) {
+            if method == "__construct" { continue }
+            for target in own {
+                let header = code[target].words
+                if !concrete(header[0]) && header[0] != "abstract_method" && header[0] != "abstract_static" { continue }
+                if !std.text.eq_ignore_ascii_case(header[1], "$owner::$method") { continue }
+                let expected_static = native != "SplObjectStorage" && date_method_flags(native, method) == 17
                 if expected_static != (header[0] == "static_method" || header[0] == "abstract_static") {
                     let was = if expected_static { "static" } else { "non static" }
                     let now = if expected_static { "non static" } else { "static" }
                     out.line = code[target].line
-                    out.fatal = "Fatal error: Cannot make $was method $date::$method() $now in class $owner"
+                    out.fatal = "Fatal error: Cannot make $was method $native::$method() $now in class $owner"
                     return
                 }
-                if header[2] != "public" { out.line = code[target].line; out.fatal = "Fatal error: Access level to ${header[1]}() must be public (as in class $date)"; return }
-                let required = date_signature(date, method)
+                if header[2] != "public" { out.line = code[target].line; out.fatal = "Fatal error: Access level to ${header[1]}() must be public (as in class $native)"; return }
+                let required = native_contract(native, method)
                 if required.is_empty() { out.unsupported = true; return }
-                internal_contract(code, target, move required, tentative_date_return(method), mut out)
+                internal_contract(code, target, move required, tentative_contract(native, method), mut out)
                 if !out.fatal.is_empty() { return }
             }
         }
