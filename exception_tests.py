@@ -7,6 +7,11 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('assertion fatal bailout bypasses the exception handler', b'''<?php
+        @assert_options(3, 1);
+        set_exception_handler(function($e) { echo 'handled'; });
+        register_shutdown_function(function() { echo 'shutdown'; });
+        try { assert(false); } finally { echo 'finally'; }''', 255)
     diagnostics('a hidden eval compile failure survives into shutdown with its trace', b'''<?php
         function broken($n) { eval('class C { function f() { $a[]; } }'); }
         register_shutdown_function(function(){var_dump(class_exists('C',false),error_get_last());});

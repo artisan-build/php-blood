@@ -434,34 +434,37 @@ priv fn finish_assertion(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str,
             if prior != 0 { chain_previous(mut h, error, h.cells[prior].value.clone()) }
         }
         release(mut h, prior)
-        if bail { h.regions = [] }
+        if bail && h.cells[h.raised].value is .Object(error) {
+            // PHP prints this fatal directly, bypassing even set_exception_handler.
+            let message = exception_text(mut h, error, mut out)
+            uncaught_error(h, error, message, mut out)
+            abandon_stack(mut h, code, true, mut out)
+            return code.len()
+        }
         return pc+1
     }
     let first = out.notices.len()
-    if ini_enabled(h.assert_flags[3].current) {
+    if ini_enabled(h.assert_flags[3].current) && (h.raised == 0 || !handles_notice(out, 2)) {
         let text = if description == Value.Null { "Assertion" } else { binary_text(description) }
         diagnose(mut out, "Warning: assert(): $text failed")
         notice_origin(mut out, first, "assert", inputs)
     }
-    if bail {
-        if h.raised != 0 && h.cells[h.raised].value is .Object(error) {
-            let message = exception_text(mut h, error, mut out)
-            let .Int(line) = detail(h, error, 4) else { out.unsupported = true; return pc }
-            out.file = binary_text(detail(h, error, 3))
-            let text = std.bytes.Bytes.new()
-            text.push_str("Uncaught ")
-            text.push_bytes(message)
-            text.push_str("\n  thrown")
-            report(mut out, Notice { level: 2, text: text.into_vec(), line: line.to_u64() })
-            release(mut h, h.raised)
-            h.raised = 0
-        }
-        if first < out.notices.len() {
-            out.notices[out.notices.len()-1].exit_status = .Some(.Int(0))
-            return pc+1
-        }
-        return finish_exit(mut h, code, pc+1, .Int(0), mut out)
-    }
+    // A user error handler can still change assert.bail before returning.
+    if bail && first == out.notices.len() { return assert_bailout(mut h, code, pc+1, mut out) }
     if h.raised == 0 { write_slot(mut h, dst, .Bool(false), mut out) }
     pc+1
+}
+
+priv fn assert_bailout(mut h: Heap, code: Vec<Instruction>, next: u64, mut out: Output) -> u64 {
+    if h.raised != 0 && h.cells[h.raised].value is .Object(error) {
+        let message = exception_text(mut h, error, mut out)
+        let .Int(line) = detail(h, error, 4) else { out.unsupported = true; return next }
+        out.file = binary_text(detail(h, error, 3))
+        let text = std.bytes.Bytes.new()
+        text.push_str("Uncaught ")
+        text.push_bytes(message)
+        text.push_str("\n  thrown")
+        fallback(mut out, Notice { level: 2, text: text.into_vec(), line: (line & 4294967295).to_u64() })
+    }
+    finish_exit(mut h, code, next, .Int(0), mut out)
 }
