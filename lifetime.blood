@@ -46,6 +46,17 @@ priv fn enter_destructor(mut h: Heap, code: Vec<Instruction>, caller: u64, base:
         release(mut h, root)
         return caller
     }
+    if h.cells[root].value is .Stream(stream) {
+        // An assignment can transfer ownership inside one instruction.
+        // Drop the queue marker before testing for a surviving alias.
+        h.cells[root].value = .Undefined
+        release(mut h, root)
+        let i = stream_index(mut h, stream)
+        if h.streams[i].closed || resource_live(h, stream) { return caller }
+        h.streams[i].closed = true
+        for filter in h.streams[i].chain { if filter.receiver != 0 && filter.mode == 2 { h.next_resource += 2 } }
+        return close_filters(mut h, code, caller, .FilterDrop(i), mut out)
+    }
     let collected = h.cells[root].value is .Int(_)
     if h.cells[root].value is .Int(handle) {
         if handle >= 0 {

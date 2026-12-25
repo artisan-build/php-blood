@@ -3646,6 +3646,14 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(fgetcsv($s, escape:''), stream_get_contents($s, 1, 0), feof($s));
         var_dump(stream_copy_to_stream($s, $t, 2, 1), stream_copy_to_stream($s, $t));
         rewind($s); var_dump(stream_get_line($s, 2, ','), ftell($s), ftell($t));''')
+    compare_source('only the last stream owner triggers filter cleanup', br'''<?php
+        class F extends php_user_filter {
+            function onClose(): void { echo 'closed'; debug_print_backtrace(); }
+        }
+        stream_filter_register('f', F::class);
+        $s = fopen('php://memory', 'w+'); $f = stream_filter_append($s, 'f');
+        $a = [$s]; unset($s); var_dump(is_resource($f));
+        unset($a); var_dump(is_resource($f));''')
     compare_source('filter close hooks observe different handle lifetimes at shutdown', br'''<?php
         class Closing extends php_user_filter {
             function onClose(): void {
