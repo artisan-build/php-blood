@@ -18,6 +18,7 @@ MISSING_UNITS = {
 }
 MATH_FUNCTIONS = 'sin cos tan asin acos atan log10 deg2rad rad2deg sinh cosh tanh asinh acosh atanh'.split()
 COMPANIONS = {
+    ROOT / 'bug39542/bug39542.inc': '52f2585deb170949d48ee4f66e3867bfc36a1ac7a24d2d8af91b7d963dd1db79',
     ROOT / 'dim_assign_001.txt': '5b2d1e3e93b7342c999aaa368454f623e7d7f43ff218a89b825dd33b26f3d2ea',
     ROOT.parents[1] / 'ext/json/tests/json_validate_requires.inc': '192a9f16af196bff96c8e196665d227562fc29e0b16d15b63f37cac069df4114',
     ROOT / 'globals.inc': 'bf6c6b4708b0cebad0c35dcbb9faacd6d0ae18a1b2e625bfbdbbe30dabe4769f',
@@ -129,6 +130,8 @@ def check_fixture(path, parts):
             continue
         sibling = any(Path(name).parent == Path(relative).parent and
                       b"require_once '" + helper.name.encode() + b"';" in data for name, data in units)
+        if helper.parent == path.with_suffix('') and helper.suffix == '.inc' and b'spl_autoload_register(' in source:
+            sibling = True
         if helper.parent == path.parent and helper.suffix == '.inc' and re.search(
                 rb'\b(?:require|include)(?:_once)?\s+__DIR__\s*\.\s*"/\{\$\w+\}\.inc";', source):
             sibling = True
@@ -257,7 +260,7 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
             if name.startswith(b'highlight.'):
                 args.extend(['--highlight', name.decode(), value])
         for name, value in options.items():
-            if (name in (b'disable_classes', b'opcache.optimization_level', b'opcache.jit_hot_func', b'pcre.jit')
+            if (name in (b'disable_classes', b'error_log', b'opcache.optimization_level', b'opcache.jit_hot_func', b'pcre.jit')
                     or name.startswith((b'session.', b'INI:')) or b'[' in name
                     or (name in (b'register_argc_argv', b'zend.exception_ignore_args') and not value)):
                 args.extend(['--config-only', name.decode(), str(value)])
@@ -392,6 +395,14 @@ def controls():
         raise SystemExit('Interpolated require_once did not select exactly one supplied file')
     if run(args, b'<?php $name="../a"; require __DIR__."/{$name}.inc";')[:2] != (2, b''):
         raise SystemExit('Interpolated require accepted an unsupplied path')
+    args = ['./php_blood', '--php', '--source-unit', 'a.inc', '<?php echo "root";',
+            '--source-unit', 'lib/a.inc', '<?php echo "lib";', '--source-name', '/app/main.php']
+    source = b'''<?php $name='a'; foreach(['/app/lib:/app','/app:/app/lib','/app/lib'] as $path){
+        set_include_path($path); require_once $name.'.inc'; }'''
+    if run(args, source) != (0, b'libroot', b''):
+        raise SystemExit('Computed require_once lost the resolved file identity')
+    if run(args, b'<?php $name="../a"; require $name.".inc";')[:2] != (2, b''):
+        raise SystemExit('Computed require accepted a parent directory')
     source = b'<?php function f(&$x){return include "step.inc";} $x=5;var_dump(f($x),$x);'
     unit = b'<?php $x++;return debug_backtrace(2,1)[0]["function"];'
     result = run(['./php_blood', '--php', '--source-unit', 'step.inc', unit], source)

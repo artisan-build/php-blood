@@ -27,6 +27,7 @@ priv fn class_probe(op: str) -> bool {
 priv fn image_label(op: str) -> bool { op == "image_type_to_extension" || op == "image_type_to_mime_type" }
 
 priv fn window_builtin(op: str) -> bool {
+    if op == "error_log" { return true }
     if image_label(op) { return true }
     if ip_builtin(op) { return true }
     if op == "bindec" || op == "octdec" || op == "hexdec" || op == "base_convert" { return true }
@@ -54,6 +55,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if op == "error_log" { return 1 }
     if image_label(op) { return 1 }
     if op == "fnmatch" { return 2 }
     if ip_builtin(op) { return 1 }
@@ -110,6 +112,7 @@ priv fn window_required(op: str) -> u64 {
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if op == "error_log" { return ["message", "message_type", "destination", "additional_headers"] }
     if stat_builtin(op) { return ["filename"] }
     if ip_builtin(op) { return ["ip"] }
     if op == "number_format" { return ["num", "decimals", "decimal_separator", "thousands_separator"] }
@@ -711,6 +714,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         return implode_bytes(mut h, op, mut args, direct, mut join, mut out)
     }
     let before_conversion = out.notices.len()
+    let log_mode: i64 = 0
     let dividend: i64 = 0
     let image_type: i64 = 0
     let wrapper_class = ""
@@ -727,6 +731,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             if label == "mode" && args[i] == Value.Undefined { args[i] = .Int(0); continue }
         }
         if args[i] == Value.Undefined {
+            if op == "error_log" { args[i] = if i == 1 { .Int(0) } else { .Null }; continue }
             if op == "stream_context_create" || label == "option_name" { args[i] = .Null; continue }
             if (preg_builtin(op) || op == "preg_split") && i >= 2 { args[i] = .Int(0); continue }
             if preg_replace_op(op) && i >= 3 { args[i] = .Int(-1); continue }
@@ -860,6 +865,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let hint = match label {
+            "message" => "string", "message_type" => "int", "destination" | "additional_headers" => "?string",
             "ip" => if op == "long2ip" { "int" } else { "string" },
             "num" => match op {
                 "base_convert" => "string", "round" => "int|float",
@@ -926,7 +932,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             out.fatal = "TypeError: $op(): Argument $parameter must be of type $expected, ${given_type(h, raw)} given"
             return .Null
         }
-        if (op == "fnmatch" || file_digest(op) || file_highlight(op)) && value is .Binary(bytes) && bytes.contains(0) {
+        if (label == "destination" || op == "fnmatch" || file_digest(op) || file_highlight(op)) && value is .Binary(bytes) && bytes.contains(0) {
             out.fatal = "ValueError: $op(): Argument $parameter must not contain any null bytes"
             return .Null
         }
@@ -949,9 +955,20 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             return .Int(dividend/n)
         }
         if label == "image_type" && value is .Int(kind) { image_type = kind; continue }
+        if label == "message_type" && value is .Int(n) { log_mode = signed_int32(n); continue }
         args[i] = move value
         // Suspend after each conversion: the handler may change its own mask.
         if filter_attach(op) && out.notices.len() > before_conversion { return .Undefined }
+    }
+    if op == "error_log" {
+        // The pinned CLI writes to stderr. Never send email or open a file.
+        if log_mode == 1 || log_mode == 3 || out.notices.len() > before_conversion { out.unsupported = true; return .Null }
+        if log_mode == 2 { out.fatal = "ValueError: TCP/IP option is not available for error logging"; return .Null }
+        let .Binary(bytes) = args[0] else { assert false; return .Null }
+        let end = for i in 0..bytes.len() { if bytes[i] == 0 { break i } } else { bytes.len() }
+        out.errors.push_bytes(bytes[..end])
+        out.errors.push_byte(10)
+        return .Bool(true)
     }
     if image_label(op) {
         // Only the MIME lookup narrows PHP's integer to a C int.

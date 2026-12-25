@@ -11,7 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
-bug35634 bug72594 bug70179
+bug35634 bug39542 bug72594 bug70179
 dim_assign_001
 require_once_warning_to_exception
 exceptions/exception_during_include_stat
@@ -3009,6 +3009,9 @@ for ($i = 0; $i < 2; ++$i) {
         echo fgetc($s); stream_filter_append($s,'string.rot13',STREAM_FILTER_READ);
         var_dump(stream_get_line($s,10,'Q')); fpassthru($s);
         rewind($s); fpassthru($s); fclose($s); var_dump(get_resource_type($b));''')
+    compare_source('CLI logging stops at NUL and preserves the original mode in traces', br'''<?php
+        var_dump(error_log("a\0b"),error_log("c\n",4));
+        try {error_log('d','2');} catch(ValueError $e){echo $e;}''')
     compare_source('filter conversion can throw before a handle exists', b'''<?php
         $s=fopen('php://memory','w+');
         set_error_handler(function($n,$msg){var_dump(get_resources('stream filter'));throw new Exception($msg);});
