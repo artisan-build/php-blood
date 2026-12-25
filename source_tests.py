@@ -2541,6 +2541,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'streams/stream_context_create_error', 'streams/stream_context_set_options_basic',
                  'streams/stream_context_get_params_001', 'streams/stream_context_set_params_notification_error',
                  'streams/stream_context_set_params_notification_valid_then_invalid', 'streams/stream_filter_register',
+                 'streams/bug46147', 'streams/bug76859',
                  'strings/show_source_basic', 'strings/show_source_variation1', 'strings/show_source_variation2', 'strings/bug71806',
                  'strings/chunk_split', 'strings/chunk_split_basic',
                  *(f'strings/chunk_split_variation{i}' for i in (4,6,8,11,12,13)),
@@ -2993,6 +2994,21 @@ for ($i = 0; $i < 2; ++$i) {
         foreach (['demo', 'Demo', "demo\0tail", 'demo', 'convert.*'] as $name)
             var_dump(stream_filter_register($name, 'NotLoaded'));
         var_dump($before, stream_get_filters());''')
+    compare_source('dual filter removal leaves the read chain intact', br'''<?php
+        $s=fopen('php://memory','w+');
+        $f=stream_filter_append($s,'string.rot13',params:[]);
+        fwrite($s,"Ab\0\xff");
+        var_dump(stream_filter_remove($f), is_resource($f));
+        fwrite($s,'Ab'); rewind($s); var_dump(stream_get_contents($s));
+        try {stream_filter_remove($f);} catch(TypeError $e){echo $e;}''')
+    compare_source('appended filters transform unread bytes, prepended filters wait for the next fill', b'''<?php
+        $s=fopen('php://memory','w+'); fwrite($s,'abcDe'); rewind($s);
+        $a=stream_filter_append($s,'string.toupper',STREAM_FILTER_READ);
+        echo fgetc($s); stream_filter_remove($a);
+        $b=stream_filter_prepend($s,'string.tolower',STREAM_FILTER_READ);
+        echo fgetc($s); stream_filter_append($s,'string.rot13',STREAM_FILTER_READ);
+        var_dump(stream_get_line($s,10,'Q')); fpassthru($s);
+        rewind($s); fpassthru($s); fclose($s); var_dump(get_resource_type($b));''')
     compare_source('user filter defaults and tentative resource arguments', b'''<?php
         class F extends php_user_filter { function onCreate():bool { return false; } }
         $f = new F;

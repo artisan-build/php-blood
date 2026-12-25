@@ -2015,6 +2015,17 @@ test "stream contexts release stored bytes and callback descriptors" {
     }
 }
 
+test "stream closure releases both filter chains and detached handles" {
+    let code = compile_php("<?php $$s=fopen('php://memory','w+'); $$f=stream_filter_append($$s,'string.rot13'); stream_filter_remove($$f); stream_filter_append($$s,'string.toupper',1); fwrite($$s,'abc'); rewind($$s); echo fread($$s,3); fclose($$s);")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "NOP")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {

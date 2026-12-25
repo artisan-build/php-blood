@@ -90,8 +90,45 @@ priv fn encode_url(text: Vec<u8>, raw: bool, mut out: Output) -> Vec<u8> {
 @derive(Copy)
 priv enum StreamSink { Memory, Temporary, Input, Output, Stdout, Stderr }
 
+priv struct ByteFilter { id: i64, mode: i64, kind: str, prepend: bool, removed: bool }
+
+// ROT13 commutes with case conversion. Only the last case conversion matters.
+@derive(Copy)
+priv struct ByteMap { rotate: bool, upper: bool, lower: bool, active: bool }
+
+priv fn plain_bytes() -> ByteMap { ByteMap { rotate: false, upper: false, lower: false, active: false } }
+
+priv fn compose_filter(mut map: ByteMap, kind: str, prepend: bool) {
+    map.active = true
+    if kind == "string.rot13" { map.rotate = !map.rotate }
+    else if !prepend || (!map.upper && !map.lower) {
+        map.upper = kind == "string.toupper"
+        map.lower = !map.upper
+    }
+}
+
+priv fn stream_map(stream: DataStream, mode: i64) -> ByteMap {
+    let map = plain_bytes()
+    for filter in stream.chain {
+        if (filter.mode & mode) != 0 { compose_filter(mut map, filter.kind, filter.prepend) }
+    }
+    map
+}
+
+priv fn map_byte(map: ByteMap, byte: u8) -> u8 {
+    let b = byte
+    if map.upper && b >= 'a' && b <= 'z' { b -= 32 }
+    if map.lower && b >= 'A' && b <= 'Z' { b += 32 }
+    if map.rotate {
+        if (b >= 'a' && b <= 'm') || (b >= 'A' && b <= 'M') { b += 13 }
+        else if (b >= 'n' && b <= 'z') || (b >= 'N' && b <= 'Z') { b -= 13 }
+    }
+    b
+}
+
 priv struct DataStream {
     sink: StreamSink,
+    chain: Vec<ByteFilter>, buffered_map: ByteMap,
     uri: Vec<u8>, mode: str, buffered_end: u64,
     chunk_size: u64, buffered: bool, read_capacity: u64,
     id: i64, wrapped: bool, data_url: bool, writable: bool, append: bool, bytes: Vec<u8>,
@@ -102,7 +139,7 @@ priv struct DataStream {
 
 priv fn empty_stream(id: i64, sink: StreamSink) -> DataStream {
     DataStream { id, sink, uri: [], mode: "wb", buffered_end: 0, chunk_size: 8192, buffered: true, read_capacity: 0, wrapped: false, data_url: false, writable: true, append: false,
-        bytes: [], position: 0, cursor: 0, eof: false, closed: false }
+        chain: [], buffered_map: plain_bytes(), bytes: [], position: 0, cursor: 0, eof: false, closed: false }
 }
 
 priv fn stream_index(mut h: Heap, id: i64) -> u64 {
@@ -121,6 +158,9 @@ priv fn stream_closed(h: Heap, id: i64) -> bool {
     for stream in h.streams {
         if stream.id == id { return stream.closed }
         if stream.wrapped && stream.id+1 == id { return stream.closed || !resource_live(h, stream.id) }
+        for filter in stream.chain {
+            if filter.id == id { return filter.removed || stream.closed || !resource_live(h, stream.id) }
+        }
     }
     false
 }
@@ -135,7 +175,11 @@ priv fn default_context(mut h: Heap) -> i64 {
 
 priv fn resource_kind(h: Heap, id: i64) -> str {
     if context_resource(h, id) { return "stream-context" }
-    if stream_closed(h, id) { "Unknown" } else { "stream" }
+    if stream_closed(h, id) { return "Unknown" }
+    for stream in h.streams {
+        for filter in stream.chain { if filter.id == id { return "stream filter" } }
+    }
+    "stream"
 }
 
 priv fn resource_list(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
@@ -158,6 +202,9 @@ priv fn resource_list(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
     for stream in h.streams {
         let slot = stream.id.to_u64()
         if stream.wrapped && live[slot] && !stream.closed { live[slot+1] = true }
+        if live[slot] && !stream.closed {
+            for filter in stream.chain { if !filter.removed { live[filter.id.to_u64()] = true } }
+        }
     }
     for ctx in h.contexts {
         if ctx.owner != 0 && live[ctx.owner.to_u64()] && !stream_closed(h, ctx.owner) { live[ctx.id.to_u64()] = true }
@@ -266,6 +313,7 @@ priv fn stream_setting(op: str) -> bool {
 }
 
 priv fn stream_builtin(op: str) -> bool {
+    if op == "stream_filter_append" || op == "stream_filter_prepend" || op == "stream_filter_remove" { return true }
     if stream_setting(op) { return true }
     if op == "stream_get_meta_data" || op == "socket_get_status" { return true }
     if op == "stream_is_local" || op == "stream_supports_lock" || op == "stream_isatty" { return true }
@@ -309,18 +357,24 @@ priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64,
     let start = if h.streams[index].append { size } else { h.streams[index].cursor }
     if start+count > size { resize_stream(mut h, index, start+count, mut out) }
     if out.unsupported { return .Null }
-    for i in 0..count { h.streams[index].bytes[start+i] = data[i] }
+    let map = stream_map(h.streams[index], 2)
+    for i in 0..count { h.streams[index].bytes[start+i] = map_byte(map, data[i]) }
     h.streams[index].cursor = start+count
     h.streams[index].position += count
     .Int(count.to_i64())
 }
 
-priv fn record_length(bytes: Vec<u8>, start: u64, count: u64, ending: Vec<u8>) -> u64 {
+priv fn read_byte(stream: DataStream, map: ByteMap, at: u64) -> u8 {
+    let transform = if at < stream.buffered_end { stream.buffered_map } else { map }
+    map_byte(transform, stream.bytes[at])
+}
+
+priv fn record_length(stream: DataStream, map: ByteMap, start: u64, count: u64, ending: Vec<u8>) -> u64 {
     if ending.is_empty() || ending.len() > count { return count }
     let prefix = byte_prefix(ending, false)
     let matched: u64 = 0
     for i in 0..count {
-        let b = bytes[start+i]
+        let b = read_byte(stream, map, start+i)
         while matched > 0 && b != ending[matched] { matched = prefix[matched-1] }
         if b == ending[matched] { matched += 1 }
         if matched == ending.len() { return i+1-matched }
@@ -330,6 +384,14 @@ priv fn record_length(bytes: Vec<u8>, start: u64, count: u64, ending: Vec<u8>) -
 
 @derive(Copy)
 priv struct StreamRead { index: u64, cursor: u64, size: u64, mapped: bool }
+
+priv fn passthru_bytes(stream: DataStream, start: u64, end: u64, mut out: Output) {
+    if stream.chain.is_empty() { out.data.push_bytes(stream.bytes[start..end]); return }
+    let map = stream_map(stream, 1)
+    let bytes: Vec<u8> = []
+    for i in start..end { bytes.push(read_byte(stream, map, i)) }
+    out.data.push_bytes(bytes)
+}
 
 // A handler can inspect ftell and feof after each 8 KiB read. A mapped
 // file instead advances once, after its single output callback returns.
@@ -348,7 +410,7 @@ priv fn passthru_step(mut h: Heap, read: StreamRead, mut out: Output) {
     if read.mapped { return }
     if count < 8192 { h.streams[index].eof = true }
     else { out.passthru = .Some(StreamRead { index, cursor: end, size: read.size, mapped: false }) }
-    if count > 0 { out.data.push_bytes(h.streams[index].bytes[read.cursor..end]) }
+    if count > 0 { passthru_bytes(h.streams[index], read.cursor, end, mut out) }
 }
 
 // Data URL parameters can already occupy keys such as mode and uri. PHP
@@ -435,6 +497,23 @@ priv fn stream_read_ahead(mut stream: DataStream, start: u64, end: u64, record: 
 priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     if op == "stream_is_local" && !(args[0] is .Stream(_)) { return local_path(mut h, args[0], mut out) }
     let .Stream(id) = args[0] else { assert false; return .Null }
+    if op == "stream_filter_remove" {
+        if resource_kind(h, id) != "stream filter" {
+            out.fatal = "TypeError: stream_filter_remove(): supplied resource is not a valid stream filter resource"
+            return .Null
+        }
+        for i in 0..h.streams.len() {
+            for j in 0..h.streams[i].chain.len() {
+                if h.streams[i].chain[j].id != id { continue }
+                // PHP returns only the write handle when it installs both.
+                let both = h.streams[i].chain[j].mode == 3
+                h.streams[i].chain[j].mode = if both { 1 } else { 0 }
+                h.streams[i].chain[j].removed = true
+                return .Bool(true)
+            }
+        }
+        assert false
+    }
     if op == "stream_get_meta_data" || op == "socket_get_status" { return stream_metadata(mut h, id, mut out) }
     // The comparison CLI has pipes for all three standard descriptors.
     if op == "stream_isatty" { return .Bool(false) }
@@ -454,6 +533,22 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
     if op == "stream_set_blocking" || op == "socket_set_blocking" { return .Bool(true) }
     let index = stream_index(mut h, id)
     if index == h.streams.len() { out.unsupported = true; return .Null }
+    if op == "stream_filter_append" || op == "stream_filter_prepend" {
+        let sink = h.streams[index].sink
+        if !(sink is .Memory) && !(sink is .Input) && !(sink is .Temporary) { out.unsupported = true; return .Null }
+        let kind = binary_text(args[1]).split("\0")[0].clone()
+        if kind != "string.rot13" && kind != "string.toupper" && kind != "string.tolower" { out.unsupported = true; return .Null }
+        let mode = if args.len() > 2 && args[2] is .Int(n) { n & 3 } else { 0 }
+        if mode == 0 { mode = if h.streams[index].writable { 3 } else { 1 } }
+        let prepend = op == "stream_filter_prepend"
+        // Appending immediately transforms unread bytes. Prepending only
+        // affects future fills, as does removing a filter.
+        if !prepend && (mode & 1) != 0 { compose_filter(mut h.streams[index].buffered_map, kind, false) }
+        let handle = h.next_resource
+        h.next_resource += 1
+        h.streams[index].chain.push(ByteFilter { id: handle, mode, kind: move kind, prepend, removed: false })
+        return .Stream(handle)
+    }
     if stream_setting(op) {
         let .Int(size) = args[1] else { assert false; return .Null }
         if op == "stream_set_chunk_size" {
@@ -475,6 +570,7 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
     if h.streams[index].sink is .Input && h.streams[index].writable && op == "ftruncate" { out.unsupported = true; return .Null }
     if !(h.streams[index].sink is .Memory) && !(h.streams[index].sink is .Temporary) && !(h.streams[index].sink is .Input) && op != "fflush" && op != "fwrite" && op != "fputs" &&
         op != "ftell" && op != "feof" && !(op == "fclose" && id > 3) { out.unsupported = true; return .Null }
+    if !h.streams[index].chain.is_empty() && op == "fgetcsv" { out.unsupported = true; return .Null }
     if op == "fgetcsv" { return csv_read(mut h, index, args, mut out) }
     if op == "fflush" { return .Bool(true) }
     if op == "ftruncate" {
@@ -561,8 +657,9 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
     let start = h.streams[index].cursor
     let size = h.streams[index].bytes.len()
     let available = if start < size { size-start } else { 0 }
+    let map = stream_map(h.streams[index], 1)
     if op == "fpassthru" {
-        let mapped = (h.streams[index].sink is .Input || h.streams[index].sink is .Temporary) && start%4096 == 0 && available > 0
+        let mapped = !map.active && (h.streams[index].sink is .Input || h.streams[index].sink is .Temporary) && start%4096 == 0 && available > 0
         if !out.buffers.is_empty() && !out.handling_output && available > 0 {
             let read = StreamRead { index, cursor: start, size, mapped }
             if mapped {
@@ -570,7 +667,7 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
                 out.passthru = .Some(read)
             } else { passthru_step(mut h, read, mut out) }
         } else {
-            if available > 0 { out.data.push_bytes(h.streams[index].bytes[start..size]) }
+            if available > 0 { passthru_bytes(h.streams[index], start, size, mut out) }
             h.streams[index].position += available
             h.streams[index].cursor += available
             h.streams[index].eof = !mapped
@@ -582,7 +679,7 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
     let count = if short { available } else { limit.to_u64() }
     let skip: u64 = 0
     if op == "stream_get_line" && args.len() == 3 && args[2] is .Binary(ending) {
-        let length = record_length(h.streams[index].bytes, start, count, ending)
+        let length = record_length(h.streams[index], map, start, count, ending)
         if length < count { count = length; skip = ending.len(); short = false }
     }
     if op == "fgets" {
@@ -590,13 +687,15 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
     }
     if short { h.streams[index].eof = true }
     if count+skip == 0 && (op == "fgets" || op == "fgetc" || op == "stream_get_line") { return .Bool(false) }
-    if op == "fgets" || op == "stream_get_line" || (h.streams[index].buffered && h.streams[index].chunk_size > 1) {
+    let buffered = h.streams[index].buffered_end
+    let bytes: Vec<u8> = []
+    for i in 0..count { bytes.push(read_byte(h.streams[index], map, start+i)) }
+    if map.active || op == "fgets" || op == "stream_get_line" || (h.streams[index].buffered && h.streams[index].chunk_size > 1) {
         stream_read_ahead(mut h.streams[index], start, start+count+skip, op == "stream_get_line")
+        if h.streams[index].buffered_end > buffered { h.streams[index].buffered_map = map }
     }
     h.streams[index].position += count+skip
     h.streams[index].cursor += count+skip
-    let bytes: Vec<u8> = []
-    for i in 0..count { bytes.push(h.streams[index].bytes[start+i]) }
     if copy { return write_bytes(mut h, destination, op, bytes, count, mut out) }
     .Binary(move bytes)
 }
@@ -791,7 +890,7 @@ priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, bytes: Vec<u8>, li
         }
         let sink = if resources == 1 && binary_text(args[0]) != "php://memory" { StreamSink.Input } else { StreamSink.Memory }
         let access = if sink is .Input || data_url { binary_text(args[1]) } else { "" }
-        h.streams.push(DataStream { id, sink, uri: uri.clone(), mode: move access, buffered_end: 0, chunk_size: 8192, buffered: sink is .Input, read_capacity: 0, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
+        h.streams.push(DataStream { id, sink, chain: [], buffered_map: plain_bytes(), uri: uri.clone(), mode: move access, buffered_end: 0, chunk_size: 8192, buffered: sink is .Input, read_capacity: 0, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
         return .Stream(id)
     }
     let offset = if args.len() > 3 && args[3] is .Int(n) { n } else { 0 }
