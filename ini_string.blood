@@ -31,8 +31,10 @@ priv fn ini_scalar(mut h: Heap, move bytes: Vec<u8>, typed: bool, mut out: Outpu
     .Binary(move bytes)
 }
 
-priv fn ini_problem(mut out: Output, line: u64, detail: str) -> Value {
-    diagnose(mut out, "Warning: syntax error, unexpected $detail in Unknown on line $line\n")
+priv struct IniLine { file: str, number: u64 }
+
+priv fn ini_problem(mut out: Output, line: IniLine, detail: str) -> Value {
+    diagnose(mut out, "Warning: syntax error, unexpected $detail in ${line.file} on line ${line.number}\n")
     .Undefined
 }
 
@@ -53,7 +55,7 @@ priv fn ini_raw(input: Vec<u8>, mut i: u64) -> Value {
 }
 
 // Resolve only the request's environment. No host configuration is visible.
-priv fn ini_expansion(mut h: Heap, input: Vec<u8>, mut i: u64, line: u64, mut bytes: Vec<u8>, mut out: Output) -> bool {
+priv fn ini_expansion(mut h: Heap, input: Vec<u8>, mut i: u64, line: IniLine, mut bytes: Vec<u8>, mut out: Output) -> bool {
     i += 1
     let start = i
     while i < input.len() && input[i] != '}' && !(input[i] == ':' && i+1 < input.len() && input[i+1] == '-') { i += 1 }
@@ -90,7 +92,7 @@ priv fn ini_expansion(mut h: Heap, input: Vec<u8>, mut i: u64, line: u64, mut by
     true
 }
 
-priv fn ini_atom(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: u64, typed: bool, mut out: Output) -> Value {
+priv fn ini_atom(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: IniLine, typed: bool, mut out: Output) -> Value {
     let bytes: Vec<u8> = []
     let quoted = false
     let end: u64 = 0
@@ -110,7 +112,7 @@ priv fn ini_atom(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: u64, typed: 
                     if !ini_expansion(mut h, input, mut i, line, mut bytes, mut out) { return .Undefined }
                     continue
                 }
-                if b == 34 && input[i] == 10 { line += 1 }
+                if b == 34 && input[i] == 10 { line.number += 1 }
                 if b == 34 && input[i] == 92 && i+1 < input.len() && (input[i+1] == 34 || input[i+1] == 92 || input[i+1] == 36) { i += 1 }
                 bytes.push(input[i])
                 i += 1
@@ -169,7 +171,7 @@ priv fn ini_token(b: u8) -> str {
 }
 
 // &, ^ and | have equal precedence here, unlike in PHP expressions.
-priv fn ini_expression(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: u64, typed: bool, depth: u64, mut out: Output) -> Value {
+priv fn ini_expression(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: IniLine, typed: bool, depth: u64, mut out: Output) -> Value {
     if depth > 64 { out.unsupported = true; return .Undefined }
     let left = Value.Undefined
     let op: u8 = 0
@@ -198,7 +200,8 @@ priv fn ini_expression(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: u64, t
         let next: u8 = if i < input.len() { input[i] } else { 0 }
         let done = next == 0 || next == 10 || next == 13 || next == ';' || (next == ')' && depth > 0)
         if start == i && (!done || op != 0 || depth > 0 || !invert.is_empty()) {
-            return ini_problem(mut out, if next == 10 || next == 13 { line+1 } else { line }, ini_token(next))
+            if next == 10 || next == 13 { line.number += 1 }
+            return ini_problem(mut out, line, ini_token(next))
         }
         if depth > 0 || op != 0 || !invert.is_empty() || !done {
             let text = std.text.from_utf8_slice(input[start..i]) ?? ""
@@ -234,15 +237,28 @@ priv fn ini_name(input: Vec<u8>, start: u64, end: u64, raw: bool) -> Value {
     string_key(input[start..end].to_vec())
 }
 
-priv fn parse_ini_text(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
-    let .Binary(input) = args[0] else { assert false; return .Null }
+priv fn parse_ini_text(mut h: Heap, args: Vec<Value>, file: bool, mut out: Output) -> Value {
+    let .Binary(bytes) = args[0] else { assert false; return .Null }
+    let line = IniLine { file: "Unknown", number: 1 }
+    let input = if file {
+        if bytes.is_empty() || bytes.contains(0) {
+            let reason = if bytes.is_empty() { "be empty" } else { "contain any null bytes" }
+            out.fatal = "ValueError: parse_ini_file(): Argument #1 ($$filename) must not $reason"
+            return .Null
+        }
+        line.file = binary_text(args[0])
+        let index = supplied_index(h, line.file)
+        if index == h.source_files.len() { out.unsupported = true; return .Null }
+        // PHP opens the file even when the requested scanner mode is invalid.
+        h.next_resource += 1
+        h.source_files[index].bytes.clone()
+    } else { bytes.clone() }
     let sections = args.len() > 1 && args[1] == Value.Bool(true)
     let mode = if args.len() > 2 { args[2].clone() } else { Value.Int(0) }
     let raw = mode == Value.Int(1)
     if !raw && mode != Value.Int(0) && mode != Value.Int(2) { diagnose(mut out, "Warning: Invalid scanner mode"); return .Bool(false) }
     let root = allocate(mut h)
     let table = root
-    let line: u64 = 1
     let i: u64 = 0
     while i < input.len() && input[i] != 0 { i += 1 }
     input.truncate(i)
@@ -254,7 +270,7 @@ priv fn parse_ini_text(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value 
         if input[i] == 10 || input[i] == 13 {
             if input[i] == 13 && i+1 < input.len() && input[i+1] == 10 { i += 1 }
             i += 1
-            line += 1
+            line.number += 1
             continue
         }
         if input[i] == ';' {

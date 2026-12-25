@@ -88,7 +88,7 @@ priv fn encode_url(text: Vec<u8>, raw: bool, mut out: Output) -> Vec<u8> {
 }
 
 @derive(Copy)
-priv enum StreamSink { Memory, Output, Stdout, Stderr }
+priv enum StreamSink { Memory, Temporary, Input, Output, Stdout, Stderr }
 
 priv struct DataStream {
     sink: StreamSink,
@@ -98,7 +98,7 @@ priv struct DataStream {
     position: u64, cursor: u64, eof: bool, closed: bool
 }
 
-priv fn output_stream(id: i64, sink: StreamSink) -> DataStream {
+priv fn empty_stream(id: i64, sink: StreamSink) -> DataStream {
     DataStream { id, sink, wrapped: false, data_url: false, writable: true, append: false,
         bytes: [], position: 0, cursor: 0, eof: false, closed: false }
 }
@@ -106,7 +106,7 @@ priv fn output_stream(id: i64, sink: StreamSink) -> DataStream {
 priv fn stream_index(mut h: Heap, id: i64) -> u64 {
     for i in 0..h.streams.len() { if h.streams[i].id == id { return i } }
     let index = h.streams.len()
-    if id == 2 || id == 3 { h.streams.push(output_stream(id, if id == 2 { .Stdout } else { .Stderr })) }
+    if id == 2 || id == 3 { h.streams.push(empty_stream(id, if id == 2 { .Stdout } else { .Stderr })) }
     index
 }
 
@@ -123,8 +123,16 @@ priv fn stream_closed(h: Heap, id: i64) -> bool {
     false
 }
 
+priv fn default_context(mut h: Heap) -> i64 {
+    if h.stream_context == 0 {
+        h.stream_context = h.next_resource
+        h.next_resource += 1
+    }
+    h.stream_context
+}
+
 priv fn resource_kind(h: Heap, id: i64) -> str {
-    if id == 4 { return "stream-context" }
+    if id == h.stream_context { return "stream-context" }
     if stream_closed(h, id) { "Unknown" } else { "stream" }
 }
 
@@ -141,8 +149,9 @@ priv fn resource_list(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
     }
     // CLI streams are permanent. Opening a wrapper creates the default
     // context, then the wrapper and its private memory stream in that order.
-    let live: Vec<bool> = [false, true, true, true, h.next_resource > 5]
-    for _ in 5..h.next_resource.to_u64() { live.push(false) }
+    let live: Vec<bool> = [false, true, true, true]
+    for _ in 4..h.next_resource.to_u64() { live.push(false) }
+    if h.stream_context != 0 { live[h.stream_context.to_u64()] = true }
     for cell in h.cells { if cell.value is .Stream(id) { live[id.to_u64()] = true } }
     for stream in h.streams {
         let slot = stream.id.to_u64()
@@ -160,7 +169,7 @@ priv fn resource_list(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
 }
 
 priv fn stream_builtin(op: str) -> bool {
-    if op == "stream_copy_to_stream" || op == "stream_get_line" { return true }
+    if op == "stream_copy_to_stream" || op == "stream_get_line" || op == "fpassthru" { return true }
     if op == "fgetcsv" || op == "fputcsv" { return true }
     if op == "fwrite" || op == "fputs" || op == "fflush" || op == "ftruncate" || op == "fgets" || op == "fgetc" { return true }
     op == "fread" || op == "ftell" || op == "feof" || op == "rewind" || op == "stream_get_contents" || op == "fseek" || op == "fclose"
@@ -174,13 +183,15 @@ priv fn resize_stream(mut h: Heap, index: u64, size: u64, mut out: Output) {
         for _ in old..size { h.streams[index].bytes.push(0) }
     } else {
         h.streams[index].bytes.truncate(size)
-        if h.streams[index].cursor > size { h.streams[index].cursor = size }
+        if !(h.streams[index].sink is .Temporary) && h.streams[index].cursor > size { h.streams[index].cursor = size }
     }
 }
 
 priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64, mut out: Output) -> Value {
+    if h.streams[index].sink is .Input && h.streams[index].writable { out.unsupported = true; return .Null }
     if count == 0 { return .Int(0) }
-    if !(h.streams[index].sink is .Memory) {
+    if h.streams[index].sink is .Input { return .Bool(false) }
+    if !(h.streams[index].sink is .Memory) && !(h.streams[index].sink is .Temporary) {
         let bytes = data[..count]
         if h.streams[index].sink is .Stderr { out.errors.push_bytes(bytes) }
         else if h.streams[index].sink is .Output { out.data.push_bytes(bytes) }
@@ -216,11 +227,35 @@ priv fn record_length(bytes: Vec<u8>, start: u64, count: u64, ending: Vec<u8>) -
     count
 }
 
+@derive(Copy)
+priv struct StreamRead { index: u64, cursor: u64, size: u64, mapped: bool }
+
+// A handler can inspect ftell and feof after each 8 KiB read. A mapped
+// file instead advances once, after its single output callback returns.
+priv fn passthru_step(mut h: Heap, read: StreamRead, mut out: Output) {
+    out.passthru = .None
+    let index = read.index
+    if h.streams[index].closed || h.streams[index].cursor != read.cursor || h.streams[index].bytes.len() != read.size {
+        out.unsupported = true
+        return
+    }
+    let left = read.size-read.cursor
+    let count = if read.mapped || left < 8192 { left } else { 8192 }
+    let end = read.cursor+count
+    h.streams[index].cursor = end
+    h.streams[index].position += count
+    if read.mapped { return }
+    if count < 8192 { h.streams[index].eof = true }
+    else { out.passthru = .Some(StreamRead { index, cursor: end, size: read.size, mapped: false }) }
+    if count > 0 { out.data.push_bytes(h.streams[index].bytes[read.cursor..end]) }
+}
+
 priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Stream(id) = args[0] else { assert false; return .Null }
     let index = stream_index(mut h, id)
     if index == h.streams.len() { out.unsupported = true; return .Null }
-    if !(h.streams[index].sink is .Memory) && op != "fflush" && op != "fwrite" && op != "fputs" &&
+    if h.streams[index].sink is .Input && h.streams[index].writable && op == "ftruncate" { out.unsupported = true; return .Null }
+    if !(h.streams[index].sink is .Memory) && !(h.streams[index].sink is .Temporary) && !(h.streams[index].sink is .Input) && op != "fflush" && op != "fwrite" && op != "fputs" &&
         op != "ftell" && op != "feof" && !(op == "fclose" && id > 3) { out.unsupported = true; return .Null }
     if op == "fgetcsv" { return csv_read(mut h, index, args, mut out) }
     if op == "fflush" { return .Bool(true) }
@@ -306,6 +341,22 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
     let start = h.streams[index].cursor
     let size = h.streams[index].bytes.len()
     let available = if start < size { size-start } else { 0 }
+    if op == "fpassthru" {
+        let mapped = (h.streams[index].sink is .Input || h.streams[index].sink is .Temporary) && start%4096 == 0 && available > 0
+        if !out.buffers.is_empty() && !out.handling_output && available > 0 {
+            let read = StreamRead { index, cursor: start, size, mapped }
+            if mapped {
+                out.data.push_bytes(h.streams[index].bytes[start..size])
+                out.passthru = .Some(read)
+            } else { passthru_step(mut h, read, mut out) }
+        } else {
+            if available > 0 { out.data.push_bytes(h.streams[index].bytes[start..size]) }
+            h.streams[index].position += available
+            h.streams[index].cursor += available
+            h.streams[index].eof = !mapped
+        }
+        return .Int(available.to_i64())
+    }
     // Reading exactly the remaining bytes does not observe the end yet.
     let short = limit < 0 || limit.to_u64() > available
     let count = if short { available } else { limit.to_u64() }
@@ -327,11 +378,18 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
     .Binary(move bytes)
 }
 
-// The source name is an exact key for stdin bytes, never a path to open.
+// Supplied absolute names are exact keys, never paths to open on the host.
+priv fn supplied_index(h: Heap, path: str) -> u64 {
+    for i in 0..h.source_files.len() { if h.source_files[i].path == path { return i } }
+    h.source_files.len()
+}
+
 priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(input) = args[0] else { assert false; return .Null }
+    if input.is_empty() && op == "readfile" { out.fatal = "ValueError: Path must not be empty"; return .Null }
     if input.contains(0) {
-        out.fatal = "ValueError: $op(): Argument #1 ($$filename) must not contain any null bytes"
+        let label = if op == "realpath" { "path" } else { "filename" }
+        out.fatal = "ValueError: $op(): Argument #1 ($$$label) must not contain any null bytes"
         return .Null
     }
     if op == "file" && args.len() > 1 && args[1] is .Int(flags) && (flags & 23) != flags {
@@ -340,28 +398,35 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     }
     let comma = for i in 0..input.len() { if input[i] == ',' { break i } } else { input.len() }
     let prefix = std.text.from_utf8_slice(input[0..comma]) ?? ""
-    let source = !h.source_bytes.is_empty() && binary_text(args[0]) == h.filename
+    let path = if prefix.starts_with("/") { binary_text(args[0]) } else { "" }
+    let index = supplied_index(h, path)
+    let source = index < h.source_files.len()
+    if op == "realpath" {
+        if !source || path.contains("//") || path.contains("/./") || path.contains("/../") { out.unsupported = true; return .Null }
+        return args[0].clone()
+    }
     let memory = !source && comma == input.len() && (prefix == "php://memory" || prefix == "php://temp")
     let sink = op == "fopen" && comma == input.len() && (prefix == "php://output" || prefix == "php://stdout" || prefix == "php://stderr")
     if !source && !memory && !sink && !prefix.starts_with("data:") { out.unsupported = true; return .Null }
     let context: u64 = if op == "fopen" { 3 } else { 2 }
-    if args.len() > context && args[context] != Value.Null && args[context] != Value.Stream(4) {
+    if args.len() > context && args[context] != Value.Null && args[context] != Value.Stream(h.stream_context) {
         out.fatal = "TypeError: $op(): supplied resource is not a valid Stream-Context resource"
         return .Null
     }
+    let _ = default_context(mut h)
     if sink {
         let modes: Vec<str> = ["w", "wb", "wt", "a", "ab", "at"]
         if !modes.contains(binary_text(args[1])) { out.unsupported = true; return .Null }
         let id = h.next_resource
         h.next_resource += 1
         let kind = if prefix == "php://output" { StreamSink.Output } else if prefix == "php://stdout" { StreamSink.Stdout } else { StreamSink.Stderr }
-        h.streams.push(output_stream(id, kind))
+        h.streams.push(empty_stream(id, kind))
         return .Stream(id)
     }
     if op == "fopen" && !memory {
         let mode = binary_text(args[1])
         let modes: Vec<str> = ["r", "rb", "rt", "r+", "rb+", "r+b"]
-        if !modes.contains(mode) || (source && mode.contains("+")) { out.unsupported = true; return .Null }
+        if !modes.contains(mode) || (source && index == 0 && mode.contains("+")) { out.unsupported = true; return .Null }
     }
     let limit = if args.len() > 4 && args[4] is .Int(n) { n } else { std.i64.MAX }
     if limit < 0 {
@@ -370,7 +435,7 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     }
     if memory { return stream_result(mut h, op, args, [], limit, if prefix == "php://temp" { 2 } else { 1 }, mut out) }
     if source {
-        let bytes = h.source_bytes.clone()
+        let bytes = h.source_files[index].bytes.clone()
         return stream_result(mut h, op, args, bytes, limit, 1, mut out)
     }
     let start: u64 = if prefix.starts_with("data://") { 7 } else { 5 }
@@ -427,6 +492,18 @@ priv fn file_lines(mut h: Heap, bytes: Vec<u8>, flags: i64) -> Value {
 priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, bytes: Vec<u8>, limit: i64, resources: i64, mut out: Output) -> Value {
     let id = h.next_resource
     h.next_resource += resources
+    if op == "readfile" {
+        if resources == 2 && !out.buffers.is_empty() && !out.handling_output && bytes.len() > 8192 {
+            let end = bytes.len()
+            while end > 8192 {
+                let start = (end-1)/8192*8192
+                out.pending_writes.push(bytes[start..end].to_vec())
+                end = start
+            }
+            out.data.push_bytes(bytes[..end])
+        } else { out.data.push_bytes(bytes) }
+        return .Int(bytes.len().to_i64())
+    }
     if op == "file" { return file_lines(mut h, bytes, if args.len() > 1 && args[1] is .Int(n) { n } else { 0 }) }
     if op == "fopen" {
         h.stream_bytes += bytes.len()
@@ -440,7 +517,8 @@ priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, bytes: Vec<u8>, li
             if b == 'a' { append = true }
             if !data_url && (append || b == 'w' || b == '+') { writable = true }
         }
-        h.streams.push(DataStream { id, sink: .Memory, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
+        let sink = if binary_text(args[0]).starts_with("/") { StreamSink.Input } else { StreamSink.Memory }
+        h.streams.push(DataStream { id, sink, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
         return .Stream(id)
     }
     let offset = if args.len() > 3 && args[3] is .Int(n) { n } else { 0 }
