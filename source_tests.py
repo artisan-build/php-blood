@@ -2601,7 +2601,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'streams/stream_context_create_error', 'streams/stream_context_set_options_basic',
                  'streams/stream_context_get_params_001', 'streams/stream_context_set_params_notification_error',
                  'streams/stream_context_set_params_notification_valid_then_invalid', 'streams/stream_filter_register',
-                 'streams/bug46147', 'streams/bug76859',
+                 'streams/bug46147', 'streams/bug76859', 'filters/chunked_001',
                  'strings/show_source_basic', 'strings/show_source_variation1', 'strings/show_source_variation2', 'strings/bug71806',
                  'strings/chunk_split', 'strings/chunk_split_basic',
                  *(f'strings/chunk_split_variation{i}' for i in (4,6,8,11,12,13)),
@@ -3073,6 +3073,21 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(readfile($url));
         set_error_handler(function($n,$s){throw new Exception($s);});
         try {readfile($url);} catch(Throwable $e){echo $e;}''')
+    compare_source('dechunk preserves parser state across writes and rewinds', br'''<?php
+        $s=fopen('php://memory','w+');
+        stream_filter_append($s,'dechunk',STREAM_FILTER_WRITE);
+        foreach (["2;ext\r", "\na", "B\r\n1\n\0\n0\n", "ignored"] as $part)
+            var_dump(fwrite($s,$part),ftell($s));
+        rewind($s); var_dump(stream_get_contents($s));
+        $s=fopen('php://filter/dechunk|string.toupper/resource=data:,2%0Axy%0A0%0A','r');
+        var_dump(stream_get_contents($s)); rewind($s); var_dump(stream_get_contents($s));
+        var_dump(file_get_contents('php://filter/dechunk/resource=data:,1%0Ax%0D!abc'));''')
+    compare_source('dechunk seeks in encoded bytes but exposes decoded positions', b'''<?php
+        $u='php://filter/dechunk/resource=data:,2%0Aab%0A4%0Ax,y%0A%0A0%0A';
+        var_dump(file_get_contents($u,false,null,5,2));
+        $s=fopen($u,'r');
+        var_dump(fread($s,2),ftell($s),stream_get_meta_data($s)['unread_bytes'],feof($s));
+        var_dump(fgetcsv($s,escape:''),ftell($s),feof($s));''')
     compare_source('dual filter removal leaves the read chain intact', br'''<?php
         $s=fopen('php://memory','w+');
         $f=stream_filter_append($s,'string.rot13',params:[]);
@@ -3182,6 +3197,14 @@ for ($i = 0; $i < 2; ++$i) {
         ob_start(function($b)use($f){return strlen($b).':'.ftell($f).':'.(int)feof($f).';';},1);
         $n=fpassthru($f);ob_end_flush();var_dump($n,fpassthru($f));
         ob_start();$n=readfile('data:,A%00%FF');var_dump($n);echo bin2hex(ob_get_clean());''')
+    compare_source('chunked transfers expose decoded positions across record and output boundaries', br'''<?php
+        $s=fopen('php://memory','w+'); $d=fopen('php://memory','w+');
+        fwrite($s,"2\naB\n2004\nCxy".str_repeat('z',8193)."\n0\n"); rewind($s);
+        stream_filter_append($s,'dechunk',STREAM_FILTER_READ);
+        var_dump(stream_get_line($s,10,'BC'),stream_copy_to_stream($s,$d,2));
+        rewind($d); var_dump(stream_get_contents($d));
+        ob_start(function($b)use($s){return strlen($b).':'.ftell($s).':'.(int)feof($s).';';},1);
+        $n=fpassthru($s); ob_end_flush(); var_dump($n);''')
     compare_source('quoted CSV fields read past the first line limit', br'''<?php
         $f=fopen('php://memory','w+');fwrite($f,"\"ab\ncd\",z\r\n\n");rewind($f);
         for($i=0;$i<3;$i++)var_dump(fgetcsv($f,2,escape:''),ftell($f),feof($f));

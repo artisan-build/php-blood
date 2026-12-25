@@ -205,8 +205,9 @@ bool(true)
     utf8 = b'''--SKIPIF--
 <?php if (@preg_match('/./u', '') === false) die('skip no utf8'); ?>
 '''
+    filters = b'--SKIPIF--\n<?php $filters=stream_get_filters(); if (!in_array("dechunk", $filters)) die("skip unavailable"); ?>\n'
     extensions = b'--EXTENSIONS--\r\nstandard\r\nspl\r\n'
-    for section in [guard, braced, windows, preload, function, method, minimum, maximum, shifted, utf8, guard.replace(b'!=', b'<'), extensions, extensions + guard]:
+    for section in [guard, braced, windows, preload, function, method, minimum, maximum, shifted, utf8, filters, guard.replace(b'!=', b'<'), extensions, extensions + guard]:
         if parse_fixture(title + section + metadata + body) != parse_fixture(title + body):
             raise SystemExit('Prerequisite changed the fixture')
     for invalid in [extensions * 2, b'--EXTENSIONS--\n', extensions + b'not_loaded\n',
@@ -215,6 +216,8 @@ bool(true)
         if parse_fixture(title + invalid + body) is not None:
             raise SystemExit(f'Accepted invalid extension requirements: {invalid!r}')
     for invalid in [guard + guard, guard.replace(b'8', b'4'), guard.replace(b'!=', b'=='),
+                    filters.replace(b'dechunk', b'unknown_kin_filter'), filters.replace(b'!', b''),
+                    filters.replace(b'?>', b'echo 1; ?>'), filters + b'--INI--\ndisable_functions=stream_get_filters\n',
                     utf8.replace(b'/./u', b'/x/u'), utf8.replace(b'false', b'false || true'),
                     utf8.replace(b'?>', b'echo 1; ?>'), utf8 + b'--INI--\ndisable_functions=preg_match\n',
                     function.replace(b'STRLEN', b'unknown_kin_function'), function.replace(b'!', b''),

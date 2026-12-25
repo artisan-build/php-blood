@@ -187,6 +187,15 @@ def parse_fixture(data, path=None):
             digest = hashlib.sha256(guard).hexdigest()
             if digest == '76e536812458355300f56363436aacef48feb67409ce5c6a8edd072521d5723e' and pinned_cli():
                 continue
+            stream_guard = re.fullmatch(
+                rb'<\?php\s+\$filters\s*=\s*stream_get_filters\(\);\s*if\s*\(\s*!\s*'
+                rb'in_array\(\s*"([a-zA-Z0-9_.-]+)",\s*\$filters\s*\)\s*\)\s*'
+                rb'die\(\s*"skip [a-zA-Z0-9 .-]+"\s*\);\s*\?>', guard)
+            if stream_guard:
+                probe = 'echo (int) in_array($argv[1], stream_get_filters(), true);'
+                if not pinned_cli() or run([PHP, *FLAGS, '-r', probe, '--', stream_guard[1]], b'') != (0, b'1', b''):
+                    return None
+                continue
             if guard == b"<?php\n    require_once('skipif_imagetype.inc');\n?>":
                 if not external_section(path, kind, b'skipif_imagetype.inc') or not pinned_cli():
                     return None
