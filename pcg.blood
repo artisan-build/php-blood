@@ -1,0 +1,36 @@
+namespace php_blood
+
+// PCG XSL RR 128/64, one fixed stream (pcg-random.org). The product of
+// two 32-bit limbs plus a limb and carry fits in a checked u64. Ignore
+// carries past the fourth limb to compute (a*b + c) modulo 2^128.
+priv fn pcg_affine(a: Vec<u64>, b: Vec<u64>, c: Vec<u64>) -> Vec<u64> {
+    let result = c.clone()
+    for i in 0..4 {
+        let carry: u64 = 0
+        for j in 0..(4-i) {
+            let n = a[i]*b[j] + result[i+j] + carry
+            result[i+j] = n & 0xffffffff
+            carry = n >> 32
+        }
+    }
+    move result
+}
+
+priv fn pcg_advance(mut words: Vec<u64>, distance: u64, seeding: bool) {
+    // PHP serializes the high half first, each half little-endian.
+    let state: Vec<u64> = [words[1] & 0xffffffff, words[1] >> 32, words[0] & 0xffffffff, words[0] >> 32]
+    let factor: Vec<u64> = [0x9fccf645, 0x4385df64, 0x1fc65da4, 0x2360ed05]
+    let delta: Vec<u64> = [0xf767814f, 0x14057b7e, 0x4c957f2d, 0x5851f42d]
+    if seeding { state = pcg_affine(state, [1,0,0,0], delta) }
+    let remaining = distance
+    while remaining != 0 {
+        if (remaining & 1) != 0 { state = pcg_affine(state, factor, delta) }
+        remaining = remaining >> 1
+        if remaining == 0 { break }
+        // Compose the current jump with itself for the next bit.
+        delta = pcg_affine(delta, factor, delta)
+        factor = pcg_affine(factor, factor, [0,0,0,0])
+    }
+    words[0] = (state[3] << 32) | state[2]
+    words[1] = (state[1] << 32) | state[0]
+}
