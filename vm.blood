@@ -1828,6 +1828,28 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 }
             }
         }
+        else if op == "stat_method" {
+            let owner = binary_text(read_value(h, ins.words[2], mut out))
+            let missing = implementation(code, owner, "url_stat") == code.len() && implementation(code, owner, "__call") == code.len()
+            if missing { next += 1 }
+            else {
+                // Calls consume temporary arguments. Keep the class name
+                // only for the diagnostic on the path that skips the call.
+                write_slot(mut h, ins.words[2], .Null, mut out)
+                write_slot(mut h, ins.words[3], .Int(2), mut out)
+            }
+        }
+        else if op == "stat_result" {
+            // The warning follows destruction of the wrapper. Only arrays
+            // count as a successful stat, even when a scalar is truthy.
+            let source = read_value(h, ins.words[2], mut out)
+            if source is .Binary(_) {
+                let owner = binary_text(source)
+                let first = out.notices.len()
+                diagnose(mut out, "Warning: ${ins.words[1]}(): $owner::url_stat is not implemented!")
+                notice_origin(mut out, first, ins.words[1], [])
+            } else if read_value(h, ins.words[3], mut out) is .Array(_) { out.unsupported = true; break }
+        }
         else if op == "check_include_path" {
             if h.include_path.current != h.include_path.initial || h.cwd != h.initial_cwd || h.include_path.initial == std.bytes.of_str(".") {
                 // The compiler linked one supplied body. Never run it if a
