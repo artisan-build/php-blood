@@ -3386,6 +3386,16 @@ for ($i = 0; $i < 2; ++$i) {
         runIt('class C { private public $x; }');
         runIt('return ( ;');
         runIt('return ++$n;');''')
+    compare_source('eval reads a map offset once and ignores invalid unselected declarations', br'''<?php
+        $map=[0=>'return 7;',1=>'return 19;',2=>'class C { const X="$x"; }'];
+        $i=1; var_dump(eval($map[$i--]),eval($map[$i]),$i);''')
+    compare_source('autoload resolves only the requested constant dependency', br'''<?php
+        $map=['A'=>'class A { const OTHER=C::Y; const X=B::X; }','B'=>'class B { const X=42; }'];
+        spl_autoload_register(function($n) use ($map) { echo $n; eval($map[$n]); });
+        var_dump(A::X,A::X);''')
+    replaced = b'<?php $m=[0=>"echo 1;"]; $m[0]="echo 2;"; eval($m[0]);'
+    if run(['./php_blood', '--php'], replaced) != (2, b'', b'Unsupported PHP operands on line 1\n'):
+        raise SystemExit('A changed offset must not execute a stale eval body')
     altered = b'<?php function f($s){$t=&$s;$t="echo 2;";eval($s);} f("echo 1;");'
     if run(['./php_blood', '--php'], altered) != (2, b'', b'Unsupported PHP operands on line 1\n'):
         raise SystemExit('A changed parameter must not execute a linked eval body')
