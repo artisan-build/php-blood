@@ -3626,6 +3626,18 @@ for ($i = 0; $i < 2; ++$i) {
         $s = fopen('php://memory', 'w+');
         var_dump(stream_filter_prepend($s, 'a.b.c', STREAM_FILTER_WRITE, ['limit'=>3]));
         var_dump(get_resources('stream filter'));''')
+    compare_source('throwing during filter creation still installs both directions', b'''<?php
+        class F extends php_user_filter {
+            function onCreate(): bool { echo "creating"; throw new Exception('stop'); }
+        }
+        stream_filter_register('demo', F::class);
+        $s = fopen('php://memory', 'w+');
+        stream_set_chunk_size($s, 2); fwrite($s, 'abcd'); rewind($s);
+        try { stream_filter_append($s, 'demo'); } catch (Throwable $e) { echo $e; }
+        var_dump(get_resources('stream filter'), fread($s, 2), feof($s), fread($s, 2));
+        set_error_handler(function($n, $m) { throw new Exception($m); });
+        try { fwrite($s, 'x'); } catch (Throwable $e) { echo $e; }
+        fclose($s); var_dump(get_resources('stream filter'));''')
     compare_source('user filter defaults and tentative resource arguments', b'''<?php
         class F extends php_user_filter { function onCreate():bool { return false; } }
         $f = new F;

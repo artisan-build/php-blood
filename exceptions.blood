@@ -652,6 +652,13 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut ou
             chain_previous(mut h, id, prior)
             release(mut h, root)
         }
+        let second_filter = false
+        if frame.resume is .BuiltinArgument(call) && call.filter_attempt > 0 {
+            // An exception leaves the filter attached. PHP allocates the
+            // other direction too, but skips its callback while unwinding.
+            let .Object(obj) = h.cells[h.vars[receiver_slot()]].value else { assert false; return 0 }
+            second_filter = attach_inherited(mut h, code, call, obj, mut out) == 0 && !out.unsupported
+        }
         unwind_slots(mut h, 0)
         h.vars = move frame.vars
         out.line = frame.line
@@ -745,9 +752,10 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut ou
         if frame.resume is .StringSort(_) {
             let .StringSort(call) = move frame.resume else { assert false; return 0 }
             let _ = continue_string_sort(mut h, code, frame.caller, move call, .Binary([]), true, mut out)
-        } else if frame.resume is .BuiltinArgument(call) && call.filter_attempt > 0 {
-            // Unlike false, an exception leaves a live filter on the stream.
-            out.unsupported = true
+        } else if second_filter {
+            let .BuiltinArgument(call) = move frame.resume else { assert false; return 0 }
+            call.filter_attempt = 0
+            let _ = create_user_filter(mut h, code, frame.caller, move call, mut out)
             return frame.caller
         } else if frame.resume is .BuiltinArgument(call) && call.join.csv is .Some(_) {
             // fputcsv writes the row before propagating the failed conversion.

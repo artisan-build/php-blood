@@ -812,6 +812,11 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     while !h.regions.is_empty() && h.regions[h.regions.len()-1].depth == h.frames.len() { let _ = pop_region(mut h) }
     let frame = h.frames.pop() catch { std.NotFound => { assert false; return 0 } }
     let debug_text = std.bytes.Bytes.new()
+    let filter_handle: i64 = 0
+    if frame.resume is .BuiltinArgument(call) && call.filter_attempt > 0 && h.cells[result].value != Value.Bool(false) {
+        let .Object(obj) = h.cells[h.vars[receiver_slot()]].value else { assert false; return caller }
+        filter_handle = attach_inherited(mut h, code, call, obj, mut out)
+    }
     if frame.resume is .Cloning(id) && code[caller].words[0] == "callable" {
         release(mut h, result)
         result = create(mut h, .Object(id))
@@ -1266,7 +1271,12 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
             let rejected = h.cells[result].value == Value.Bool(false)
             release(mut h, result)
             out.line = frame.line
-            if !rejected { out.unsupported = true; return caller }
+            if out.unsupported { return caller }
+            if filter_handle != 0 {
+                write_slot(mut h, call.dst, .Stream(filter_handle), mut out)
+                return caller+1
+            }
+            if !rejected { call.filter_attempt = 0 }
             return create_user_filter(mut h, code, caller, move call, mut out)
         }
         if call.join.cursor > 0 || call.replace.active { call.join.item = h.cells[result].value.clone() }
