@@ -918,11 +918,40 @@ priv fn call_result(code: Vec<Instruction>, i: u64, path: str) -> bool {
         w[0] == "range" || w[0] == "array_column" || window_builtin(w[0]) || array_reader(w[0])) && w[1] == path
 }
 
+priv fn early_static_reference(code: Vec<Instruction>, i: u64) -> bool {
+    let w = code[i].words
+    let named = w[0] == "spread_args"
+    let kind: u64 = if named { 3 } else { 5 }
+    if w.len() < 6 || w[kind] != "invoke" || !w[4].contains("::") { return false }
+    let at = class_at(code, w[4].split("::")[0])
+    if at == 0 || at >= i || code[at].target > i || code[at-1].words[0] != "early_class" { return false }
+    for j in class_members(code, at, code[at].target) {
+        let header = code[j].words
+        if header[0] == "static_method" && std.text.eq_ignore_ascii_case(header[1], w[4]) {
+            let index = if named { named_index(header, .Binary(std.bytes.of_str(w[5]))) } else { code[i].target }
+            return reference_parameter(header, index)
+        }
+    }
+    false
+}
+
+priv fn temporary_argument_error(fetch: Instruction, late: bool) -> Vec<str> {
+    if late { return ["argument_error", "Error: Cannot use temporary expression in write context"] }
+    if fetch.target == std.u64.MAX-1 { return ["declaration_error", "Cannot use result of built-in function in write context"] }
+    ["declaration_error", "Cannot use temporary expression in write context"]
+}
+
 // Resolve forward calls before any output, including calls in untaken branches.
 priv fn link_calls(mut p: Parser) fails { std.Malformed } {
     for i in 0..p.code.len() {
         let op = p.code[i].words[0].clone()
         let named = op == "spread_args" && p.code[i].words[3] == "call" && !p.code[i].words[5].is_empty()
+        if i > 0 && (op == "dynamic_arg" || (op == "spread_args" && !named && !p.code[i].words[5].is_empty())) {
+            if literal_fetch(p.code[i-1]) && p.code[i-1].words[2] == p.code[i].words[2] && early_static_reference(p.code, i) {
+                p.code[i-1].words = temporary_argument_error(p.code[i-1], false)
+            }
+            continue
+        }
         if !named && op != "call" && op != "call_ref" && op != "send" && op != "function" && op != "resolve" { continue }
         let name = p.code[i].words[if named { 4 } else if op == "send" { 3 } else { 1 }].clone()
         let at = p.code[i].line
@@ -978,18 +1007,11 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
             // Taking a reference needs the original property cell, not the
             // temporary produced by reading the property for a value argument.
             if by_ref && i > 0 && literal_fetch(p.code[i-1]) && p.code[i-1].words[2] == p.code[i].words[2] {
-                p.code[i-1].words = if late { ["argument_error", "Error: Cannot use temporary expression in write context"] }
-                    else if p.code[i-1].target == std.u64.MAX-1 { ["declaration_error", "Cannot use result of built-in function in write context"] }
-                    else { ["declaration_error", "Cannot use temporary expression in write context"] }
+                p.code[i-1].words = temporary_argument_error(p.code[i-1], late)
                 continue
             }
-            if by_ref && i > 0 && p.code[i-1].words[0] == "dimension" && p.code[i-1].words[2] == p.code[i].words[2] && p.code[i-1].target > 0 && p.code[i-1].target < i {
-                let origin = i-1-p.code[i-1].target
+            if by_ref && i > 0 && p.code[i-1].target == std.u64.MAX-2 && p.code[i-1].words[0] == "dimension" && p.code[i-1].words[2] == p.code[i].words[2] {
                 let source = p.code[i-1].words[1].clone()
-                let kind = p.code[origin].words[0].clone()
-                if kind == "call" { p.code[origin].words[0] = "call_ref" }
-                if kind == "callable" { p.code[origin].words[0] = "callable_ref" }
-                if kind == "invoke" { p.code[origin].target = i }
                 p.code[i-1].words = ["jump"]
                 p.code[i-1].target = i
                 p.code[i].words[2] = move source

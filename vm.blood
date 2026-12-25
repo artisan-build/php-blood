@@ -2066,7 +2066,8 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                 write_slot(mut h, ins.words[1], move v, mut out)
             }
         }
-        else if literal_fetch(ins) && next < code.len() && code[next].words[0] == "dynamic_arg" && code[next].words[2] == ins.words[2] && dynamic_reference(h, code, code[next]) {
+        else if literal_fetch(ins) && next < code.len() && (named_reference(h, code, code[next], ins.words[2]) ||
+            (code[next].words[0] == "dynamic_arg" && code[next].words[2] == ins.words[2] && dynamic_reference(h, code, code[next]))) {
             out.fatal = "Error: Cannot use temporary expression in write context"
         }
         else if op == "ref" && ins.words[2].contains("/.") {
@@ -2085,7 +2086,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             next = property_reference(mut h, code, next, code[next].words[1], "${ins.words[1]}/.${ins.words[3]}", mut out)
         }
         else if op == "parent_hook" { next = call_parent_hook(mut h, code, pc, mut out) }
-        else if op == "dimension" && next < code.len() && named_reference(h, code, code[next], ins.words[2]) && !(h.cells[h.vars[variable(ins.words[1])]].value is .Object(_)) {
+        else if op == "dimension" && next < code.len() && named_reference(h, code, code[next], ins.words[2]) && !(h.cells[h.vars[variable(ins.words[1].split("/")[0])]].value is .Object(_)) {
             execute(mut h, ["ref", ins.words[2].clone(), ins.words[1].clone()], mut out)
         }
         else if op == "dimension" || op == "list_item" || ((op == "isset" || op == "copy" || op == "unset") && ins.words[1].contains("/") && !ins.words[1].contains("/.")) {
