@@ -250,6 +250,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "htmlspecialchars" | "htmlentities" => ["string", "flags", "encoding", "double_encode"],
         "base64_encode" | "rawurlencode" | "urlencode" | "rawurldecode" | "urldecode" => ["string"],
         "quoted_printable_encode" | "quoted_printable_decode" => ["string"],
+        "utf8_encode" | "utf8_decode" => ["string"],
         "convert_uuencode" | "convert_uudecode" => ["string"],
         "crc32" | "hex2bin" | "strrev" | "str_shuffle" | "lcfirst" | "ucfirst" | "str_rot13" => ["string"],
         "addslashes" | "stripslashes" | "stripcslashes" | "quotemeta" => ["string"],
@@ -319,14 +320,35 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
         let last = w.len()-1
         for i in base..last { inputs.push(read_value(h, w[i], mut out)) }
         let .Array(id) = h.cells[h.vars[variable(w[last][3..])]].value else { assert false; return pc }
-        let count = order_arguments(mut h.tables[id], window_header(op), inputs.len())-inputs.len()
-        if variadic_window(op) && count != h.tables[id].entries.len() {
-            out.unsupported = true
-            return pc+1
-        }
-        for i in 0..count {
-            let cell = h.tables[id].entries[i].cell
-            inputs.push(if cell == 0 { Value.Undefined } else { h.cells[cell].value.clone() })
+        if w[1] == "call_user_func" && byte_transform(op) {
+            // The wrapper collects names before entering the target. Leave
+            // its original argument order intact for exception traces.
+            let header = window_header(op)
+            let fixed = inputs.len()
+            for entry in h.tables[id].entries {
+                if entry.key is .Int(_) { inputs.push(h.cells[entry.cell].value.clone()); fixed += 1; continue }
+                let index = named_index(header, entry.key)
+                if index == (header.len()-4)/3 { out.fatal = "Error: Unknown named parameter $$${binary_text(entry.key)}" }
+                else if index < fixed { out.fatal = "Error: Named parameter $$${binary_text(entry.key)} overwrites previous argument" }
+                if !out.fatal.is_empty() { break }
+                while inputs.len() <= index { inputs.push(.Undefined) }
+                inputs[index] = h.cells[entry.cell].value.clone()
+            }
+            if !out.fatal.is_empty() {
+                window_deprecation(op, mut out)
+                callback_error(mut h, code, pc, "", [], mut out)
+                return pc+1
+            }
+        } else {
+            let count = order_arguments(mut h.tables[id], window_header(op), inputs.len())-inputs.len()
+            if variadic_window(op) && count != h.tables[id].entries.len() {
+                out.unsupported = true
+                return pc+1
+            }
+            for i in 0..count {
+                let cell = h.tables[id].entries[i].cell
+                inputs.push(if cell == 0 { Value.Undefined } else { h.cells[cell].value.clone() })
+            }
         }
     } else {
         for i in base..w.len() {
@@ -367,8 +389,15 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
         return pc+1
     }
     if op == "str_shuffle" && h.mt.words.is_empty() { seed_twister(mut h.mt, 0, true, false, mut out) }
+    window_deprecation(op, mut out)
     let call = WindowCall { op: op.clone(), dst: dst.clone(), inputs: move inputs, pending: 0, trace: [], join: empty_join(), replace: empty_replacement() }
     continue_window(mut h, code, pc, move call, mut out)
+}
+
+// Emit once on entry, before validation or a resumable __toString call.
+priv fn window_deprecation(op: str, mut out: Output) {
+    let info = function_deprecation(op)
+    if info.len() == 2 { diagnose(mut out, "Deprecated: Function $op() is deprecated since ${info[0]}, ${info[1]}") }
 }
 
 // PHP's frameless shortcuts convert temporary values, not the arguments shown
@@ -605,9 +634,6 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     let slice = op == "array_slice" || op == "substr"
     let chunk = op == "array_chunk"
     let argc = args.len()
-    if op == "socket_set_timeout" {
-        diagnose(mut out, "Deprecated: Function socket_set_timeout() is deprecated since 8.5, use stream_set_timeout() instead")
-    }
     if !((scan_builtin(op) || op == "setlocale") && argc >= 2) && !window_arity(op, labels, argc, mut out) { return .Null }
     if op == "localeconv" { return locale_conventions(mut h) }
     if op == "headers_list" { return .Array(allocate(mut h)) }

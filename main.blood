@@ -821,6 +821,16 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             offset += 2
         }
         let short_tags = ini_enabled(h.short_tag_setting.current)
+        let trailer = text.len() != input.len()
+        if trailer {
+            let quoted = binary_quotes(input.view_of().to_vec(), short_tags) catch {
+                std.Malformed { at } => {
+                    std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line $at\n")?
+                    return 2
+                }
+            }
+            if !quoted.is_empty() { text = move quoted; trailer = false }
+        }
         if args.len() > offset && args[offset] == "--input-separators" {
             if args.len() <= offset+1 || args[offset+1].is_empty() || args[offset+1].len() > 16 { return 2 }
             h.input_separators = std.bytes.of_str(args[offset+1])
@@ -972,7 +982,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 return 2
             }
         }
-        if text.len() != input.len() {
+        if trailer {
             let first: u64 = if !code.is_empty() && (code[0].words[0] == "strict" || code[0].words[0] == "weak") { 1 } else { 0 }
             if code.len() <= first || code[first].words[0] != "halt_offset" {
                 std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line 1\n")?

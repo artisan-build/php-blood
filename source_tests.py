@@ -2392,6 +2392,12 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('metaphone stops at NUL and checks its limit before expanding X', br'''<?php
         echo metaphone("ex\0tra", max_phonemes:2), ':', metaphone('xylophone',1);
         echo ':', metaphone('knight'), ':', metaphone('dough');''', b'EKS:S:NFT:T')
+    compare_source('binary quotes preserve the original bytes and escape rules', b'''<?php
+        var_dump('\xe6\\n$cost', "\xff\\n", '\x80', "\xc3\xa9");''')
+    compare_source('legacy Latin-1 conversions replace each unrepresentable sequence once', br'''<?php
+        var_dump(utf8_encode(string:"\x00\x80\xff"), utf8_decode("\xc3\xa9\xe2\x82\xac\xe2\x82!"));
+        try { call_user_func('utf8_decode', other: 'x'); } catch (Throwable $e) { echo $e; }
+        try { call_user_func('utf8_encode', string: []); } catch (Throwable $e) { echo $e; }''')
     compare_source('digests retain NUL bytes and strict errors omit the anonymous class suffix', br'''<?php
         declare(strict_types=1);
         var_dump(md5(binary:true,string:"a\0b"),sha1("a\0b"));
