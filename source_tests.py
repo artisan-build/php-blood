@@ -3663,6 +3663,30 @@ for ($i = 0; $i < 2; ++$i) {
             stream_filter_append($s, 'probe', STREAM_FILTER_WRITE, $initialize);
             fflush($s); fclose($s);
         }''')
+    compare_source('URL filters own separate directions and close on short wrapped reads', br'''<?php
+        class Trace extends php_user_filter {
+            public $calls = 0;
+            function filter($in, $out, &$used, $closing): int {
+                var_dump($this->filtername, $this->params, ++$this->calls, $closing);
+                while ($b = stream_bucket_make_writeable($in)) {
+                    $used += $b->datalen;
+                    echo $b->datalen, "\n";
+                    stream_bucket_append($out, $b);
+                }
+                return PSFS_PASS_ON;
+            }
+            function onClose(): void { echo 'closed:', $this->calls, "\n"; }
+        }
+        stream_filter_register('trace.*', Trace::class);
+        foreach ([8191, 8192, 8193] as $size) {
+            $s = fopen('php://filter/trace%2Ex/resource=php://temp', 'w+');
+            var_dump(get_resources('stream filter'));
+            fwrite($s, str_repeat('a', $size)); rewind($s);
+            stream_set_chunk_size($s, 2);
+            var_dump(strlen(stream_get_contents($s))); fclose($s);
+        }
+        $s = fopen('php://filter/write=trace.x/resource=data:,abc', 'r');
+        var_dump(stream_get_contents($s)); fclose($s);''')
     compare_source('copy retries the original suffix after a partial filtered write', br'''<?php
         class Partial extends php_user_filter {
             function filter($in, $out, &$used, $closing): int {

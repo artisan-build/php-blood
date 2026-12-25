@@ -318,14 +318,16 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
     }
     let start = h.streams[index].cursor
     let size = h.streams[index].bytes.len()
-    let chunk = h.streams[index].chunk_size
+    // The outer temp/data wrapper forwards chunk settings to its inner
+    // stream but still asks it for 8192 bytes and copies its EOF flag.
+    let chunk = if h.streams[index].wrapped { 8192 } else { h.streams[index].chunk_size }
     let count = if removing || start >= size { 0 } else if size-start < chunk { size-start } else { chunk }
     if count > 0 {
         let bytes = h.streams[index].bytes[start..start+count].to_vec()
         h.brigades.incoming.push(Bucket { handle: 0, bytes: move bytes })
         h.streams[index].cursor += count
     }
-    let closing = count == 0
+    let closing = count == 0 || (h.streams[index].wrapped && count < chunk)
     if !removing { h.streams[index].eof = closing }
     return invoke_filter(mut h, code, pc, .BuiltinArgument(move call), closing, mut out)
 }
