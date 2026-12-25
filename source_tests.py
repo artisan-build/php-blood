@@ -2238,6 +2238,14 @@ for ($i = 0; $i < 2; ++$i) {
                  'SplObjectStorage/SplObjectStorage_seek']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
+    for case in ['inet', 'bug55472', 'ip_x86_64', 'ip2long_variation2_x64', 'inet_ipv6']:
+        compare_source('network '+case, *fixture_parts(standard / 'network' / (case+'.phpt')))
+    compare_source('IP conversions distinguish packed bytes, mapped IPv4 and nulls in text', br'''<?php
+        foreach (['::ffff:c000:201', '::192.0.2.4', '1:0:0:1:0:0:1:2', '1:::2', '::ffff:01.2.3.4'] as $ip) {
+            $packed=inet_pton(...['ip'=>$ip]);var_dump($packed,inet_ntop($packed));
+        }
+        var_dump(long2ip(4294967297), inet_ntop("\0\0\0\1"));
+        try { ip2long("1.2.3.4\0"); } catch (ValueError $e) { echo $e->getMessage(); }''')
     compare_source('associative callbacks stop per key and keep shared references', b'''<?php
         $v=3;$a=['x'=>&$v,7=>2];$b=['x'=>3,7=>5];$c=['x'=>4,7=>2];
         $cmp=function($a,$b){echo $a,':',$b,';';return $a-$b;};
