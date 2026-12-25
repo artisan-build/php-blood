@@ -2328,7 +2328,18 @@ for ($i = 0; $i < 2; ++$i) {
         $i=new Odd(new ArrayIterator([2,3,'stop'=>4]));
         try {foreach($i as $k=>$v) var_dump($k,$v);} catch(Exception $e){echo $e;}
         var_dump($i->key(),$i->current());''')
-    for case in ['CallbackFilterIteratorTest-002', 'ArrayObject/array_005', 'ArrayObject/array_009', 'iterator_005', 'iterator_024', 'iterator_028', 'iterator_068', 'iterator_070', 'spl_004',
+    compare_source('cache exposes the candidate before casting and advances even if the cast throws', b'''<?php
+        class Text {
+            function __toString():string {
+                global $a,$i;
+                var_dump($i->current()===$this,$a->key(),$i->getCache());
+                throw new Exception('stop');
+            }
+        }
+        $a=new ArrayIterator([new Text,5]);$i=new CachingIterator($a,257);
+        try {$i->rewind();} catch(Throwable $e){echo $e;}
+        var_dump($i->valid(),$i->key(),$a->key(),$i->__toString());''')
+    for case in ['CallbackFilterIteratorTest-002', 'ArrayObject/array_005', 'ArrayObject/array_009', 'iterator_003', 'iterator_005', 'iterator_024', 'iterator_028', 'iterator_068', 'iterator_070', 'spl_004',
                  'recursive_tree_iterator_003', 'recursive_tree_iterator_setpostfix',
                  'RecursiveIteratorIterator_invalid_aggregate',
                  'spl_iterator_caching_getcache_error', 'spl_iterator_caching_count_basic',
