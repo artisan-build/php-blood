@@ -66,7 +66,7 @@ priv fn edit_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u
     else {
         let cell = if op == "shuffle" && !cells.is_empty() { cells[0] } else { h.vars[variable(w[base])] }
         let result = if op == "shuffle" {
-            shuffle_array(mut h, code, pc, cell, mut out)
+            shuffle_array(mut h, cell, mut out)
             Value.Bool(true)
         } else if array_sort(op) {
             let flags = sort_flags(mut h, op, if argc == 2 { args[1].clone() } else { Value.Undefined }, op, mut out)
@@ -94,22 +94,10 @@ priv fn edit_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u
 
 // Helpers can edit the loop's array through an alias in an earlier frame.
 // Value loops own separate snapshots and must keep their original positions.
-priv fn reference_cursors(h: Heap, code: Vec<Instruction>, pc: u64, cell: u64) -> Vec<u64> {
+priv fn reference_cursors(h: Heap, cell: u64) -> Vec<u64> {
     let cursors: Vec<u64> = []
-    for i in 0..code.len() {
-        let ins = code[i]
-        if ins.words[0] != "next_ref" { continue }
-        let root = variable(ins.words[1])
-        let slot = variable(ins.words[2])
-        for j in 0..h.frames.len()+1 {
-            let current = j == h.frames.len()
-            let at = if current { pc } else { h.frames[j].caller }
-            if at <= i || at >= ins.target { continue }
-            let source = if current { h.vars[root] } else { h.frames[j].vars[root] }
-            if source != cell { continue }
-            let cursor = if current { h.vars[slot] } else { h.frames[j].vars[slot] }
-            if h.cells[cursor].value is .Int(_) { cursors.push(cursor) }
-        }
+    for entry in h.array_loops {
+        if entry.root == cell && h.cells[entry.slot].value is .Int(_) { cursors.push(entry.slot) }
     }
     cursors
 }
@@ -170,7 +158,7 @@ priv fn insert_values(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, cel
             } else if n < 0 { stop = size+n } else if n < size-first { stop = first+n }
         }
     }
-    let cursors = reference_cursors(h, code, pc, cell)
+    let cursors = reference_cursors(h, cell)
     if !splice {
         for cursor in cursors {
             if h.cells[cursor].value is .Int(n) { assign(mut h, cursor, .Int(n+args.len().to_i64()-1)) }

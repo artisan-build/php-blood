@@ -171,7 +171,20 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
             real
         }
     } else if h.cells[root].value is .Array(src) {
-        if by_ref { writable(mut h, root) } else { src }
+        // Only reset separates a shared array. A copy taken inside the
+        // loop can still see writes through subsequently fetched aliases.
+        if by_ref && n == 0 && !reference_cursors(h, root).contains(cursor) {
+            let table = writable(mut h, root)
+            // Slots are weak: cleanup, break and exceptions release the
+            // temporary. Drop dead registrations on the next loop.
+            let active: Vec<LoopCursor> = []
+            for entry in h.array_loops {
+                if h.cells[entry.slot].owners != 0 { active.push(entry) }
+            }
+            active.push(LoopCursor { root, slot: cursor })
+            h.array_loops = move active
+            table
+        } else { src }
     } else {
         diagnose(mut out, "Warning: foreach() argument must be of type array|object, ${given_type(h, h.cells[root].value)} given")
         return done
