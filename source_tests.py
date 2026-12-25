@@ -11,6 +11,9 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+zend_ini/zend_ini_parse_quantity zend_ini/zend_ini_parse_quantity_zero
+zend_ini/zend_ini_parse_quantity_binary_prefixes zend_ini/zend_ini_parse_quantity_hex_prefixes
+zend_ini/zend_ini_parse_quantity_octal_prefixes
 backtrace/bug39445
 assert/bug70293 magic_methods/bug69427
 multibyte/multibyte_encoding_006
@@ -200,9 +203,6 @@ record_errors_001
 constants/class_constant_to_reference_cached constants/class_constants_005 constants/class_constants_006 constants/class_constants_007
 type_declarations/typed_properties_052 type_declarations/typed_properties_084 method_static_var
 zend_ini/gh16892
-zend_ini/zend_ini_parse_quantity zend_ini/zend_ini_parse_quantity_zero
-zend_ini/zend_ini_parse_quantity_binary_prefixes zend_ini/zend_ini_parse_quantity_hex_prefixes
-zend_ini/zend_ini_parse_quantity_octal_prefixes
 bug50174 bug55156
 anon/011 anon/anon_class_name
 magic_methods/bug30791 magic_methods/bug72177 magic_methods/bug72177_2 magic_methods/dtor_scope
