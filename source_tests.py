@@ -2257,6 +2257,9 @@ for ($i = 0; $i < 2; ++$i) {
         try { array_udiff($a, [2,1], false, $cmp); } catch (TypeError $e) { echo $e->getMessage(); }
         $r=array_uintersect($a,[3,2],[1,3],$cmp);$s=array_udiff($a,[1,2],$cmp);
         $v=8;$s[]=5;var_dump(key($r),$r,$s,array_udiff($a,$cmp));''')
+    compare_source('key intersection consumes a match that difference can reuse', b'''<?php
+        $a=['A'=>1,'a'=>2];$b=['a'=>0];
+        var_dump(array_diff_ukey($a,$b,'strcasecmp'),array_intersect_ukey($a,$b,'strcasecmp'));''')
     compare_source('native sort signatures preserve the SORT_REGULAR constant', b'''<?php
         foreach (['sort','natcasesort','uksort'] as $name) {
             $r=new ReflectionFunction($name); echo $r;
@@ -2437,6 +2440,10 @@ for ($i = 0; $i < 2; ++$i) {
         array/array_diff_key_variation4 array/array_diff_key_variation6 array/array_diff_key_variation8
         array/array_intersect_key_basic array/array_intersect_key_variation4
         array/array_intersect_key_variation6 array/array_intersect_key_variation8
+        array/array_diff_ukey_basic array/array_diff_ukey_variation5 array/array_diff_ukey_variation6
+        array/array_diff_ukey_variation8 array/array_diff_ukey_variation10
+        array/array_intersect_ukey_basic array/array_intersect_ukey_variation5 array/array_intersect_ukey_variation6
+        array/array_intersect_ukey_variation7 array/array_intersect_ukey_variation8 array/array_intersect_ukey_variation9
         strings/str_contains strings/str_ends_with strings/str_starts_with strings/stripos
         strings/strnatcmp_basic strings/strncasecmp_error strings/strncasecmp_variation1
         strings/strncasecmp_variation3 strings/strncasecmp_variation6 strings/strncasecmp_variation7

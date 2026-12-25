@@ -38,7 +38,7 @@ priv fn release_value_set(mut h: Heap, i: u64) {
     }
 }
 
-priv fn set_pair(mut s: ValueSet, count: u64) -> Vec<u64> {
+priv fn set_pair(mut s: ValueSet, count: u64, keys: bool) -> Vec<u64> {
     while s.phase is .Sort {
         let col = s.col
         if !(s.sort.step is .Done) {
@@ -53,16 +53,17 @@ priv fn set_pair(mut s: ValueSet, count: u64) -> Vec<u64> {
         else { s.sort = start_user_sort(s.lists[s.col].len()) }
     }
     if s.at[0] == s.lists[0].len() { return [] }
-    if s.phase is .Search {
+    while s.phase is .Search {
         while s.col < s.lists.len() && s.at[s.col] == s.lists[s.col].len() {
             if s.intersect { return [] }
+            if keys { s.at[s.col] = 0 }
             s.col += 1
         }
-        if s.col == s.lists.len() {
-            s.keep[s.lists[0][s.at[0]]] = true
-            s.at[0] += 1
-            s.phase = .EqualRun
-        }
+        if s.col < s.lists.len() { break }
+        s.keep[s.lists[0][s.at[0]]] = true
+        s.at[0] += 1
+        if s.at[0] == s.lists[0].len() { return [] }
+        if keys { s.col = 1 } else { s.phase = .EqualRun }
     }
     let pos = s.at[0]
     if pos == s.lists[0].len() { return [] }
@@ -75,7 +76,8 @@ priv fn value_set_row(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut
     let .Int(index) = h.cells[h.vars[variable(w[2])]].value else { assert false; return pc }
     let i = index.to_u64()
     let count = h.tables[id].entries.len()-1
-    let pair = set_pair(mut h.comparisons[i], count)
+    let keys = key_set(w[7])
+    let pair = set_pair(mut h.comparisons[i], count, keys)
     if pair.is_empty() {
         let checked = h.comparisons[i].lists.len()
         if checked < count {
@@ -104,7 +106,7 @@ priv fn value_set_row(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut
     for j in 0..2 {
         let k = if h.comparisons[i].retry { 2-2*j } else { 2*j }
         let .Array(src) = detail(h, id, pair[k]) else { assert false; return pc }
-        let value = detail(h, src, pair[k+1])
+        let value = if keys { h.tables[src].entries[pair[k+1]].key.clone() } else { detail(h, src, pair[k+1]) }
         let c = create(mut h, move value)
         append_dense(mut h, row, c)
     }
@@ -143,6 +145,19 @@ priv fn value_set_result(mut h: Heap, i: u64, op: str, result: Value, mut out: O
             else { h.comparisons[i].at[0] += 1 }
         },
         .Search => {
+            // Key difference searches from the beginning for each key. Key
+            // intersection consumes a match and never groups equivalent keys.
+            if key_set(op) {
+                if h.comparisons[i].intersect {
+                    if after || n == 0 { h.comparisons[i].at[col] += 1 }
+                    if after { return }
+                    if n == 0 { h.comparisons[i].col += 1; return }
+                } else if n != 0 { h.comparisons[i].at[col] += 1; return }
+                else { h.comparisons[i].at[col] = 0 }
+                h.comparisons[i].at[0] += 1
+                h.comparisons[i].col = 1
+                return
+            }
             if after || n == 0 { h.comparisons[i].at[col] += 1 }
             if after { return }
             if (n == 0) == h.comparisons[i].intersect { h.comparisons[i].col += 1 }

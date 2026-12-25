@@ -1,8 +1,9 @@
 namespace php_blood
 
 priv fn walking(op: str) -> bool { op == "array_walk" || op == "array_walk_recursive" }
-priv fn value_set(op: str) -> bool { op == "array_udiff" || op == "array_uintersect" }
-priv fn set_callback(op: str) -> bool { value_set(op) || op == "array_udiff_assoc" || op == "array_uintersect_assoc" }
+priv fn key_set(op: str) -> bool { op == "array_diff_ukey" || op == "array_intersect_ukey" }
+priv fn sorted_set(op: str) -> bool { key_set(op) || op == "array_udiff" || op == "array_uintersect" }
+priv fn set_callback(op: str) -> bool { sorted_set(op) || op == "array_udiff_assoc" || op == "array_uintersect_assoc" }
 priv fn user_sort(op: str) -> bool { op == "usort" || op == "uasort" || op == "uksort" }
 priv fn preg_callback_op(op: str) -> bool { op == "preg_replace_callback" || op == "preg_replace_callback_array" }
 
@@ -154,7 +155,7 @@ priv fn start_map(mut h: Heap, code: Vec<Instruction>, pc: u64, autoload: bool, 
             return pc
         }
         // The non-associative variants sort each array before checking the next.
-        let check = if value_set(op) { 1 } else { count-1 }
+        let check = if sorted_set(op) { 1 } else { count-1 }
         for i in 0..check {
             let value = detail(h, id, i)
             if value is .Array(_) { continue }
@@ -165,8 +166,8 @@ priv fn start_map(mut h: Heap, code: Vec<Instruction>, pc: u64, autoload: bool, 
         let dst = allocate(mut h)
         write_slot(mut h, w[2], .Array(dst), mut out)
         write_slot(mut h, w[3], move callback, mut out)
-        let cursor = if value_set(op) {
-            let state = start_value_set(h, id, count-1, op == "array_uintersect")
+        let cursor = if sorted_set(op) {
+            let state = start_value_set(h, id, count-1, op == "array_uintersect" || op == "array_intersect_ukey")
             h.comparisons.push(move state)
             (h.comparisons.len()-1).to_i64()
         } else { 1 }
