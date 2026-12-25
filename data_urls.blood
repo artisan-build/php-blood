@@ -726,6 +726,21 @@ priv fn attach_inherited(mut h: Heap, code: Vec<Instruction>, call: WindowCall, 
     handle
 }
 
+// Rejection affects just one direction. Wait for both fopen warnings
+// before creating the writer or making the stream visible to the caller.
+priv fn rejected_url_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, mut out: Output) -> u64 {
+    let .Stream(stream) = call.inputs[0] else { assert false; return pc }
+    let index = stream_index(mut h, stream)
+    if call.inputs[2] == Value.Int(3) && h.streams[index].chain.is_empty() {
+        call.inputs[2] = .Int(2)
+        call.filter_attempt = 0
+        return create_user_filter(mut h, code, pc, move call, mut out)
+    }
+    h.streams[index].opening = []
+    write_slot(mut h, call.dst, .Stream(stream), mut out)
+    pc+1
+}
+
 priv fn create_user_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, mut out: Output) -> u64 {
     let .Binary(name) = call.inputs[1] else { assert false; return pc }
     let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
@@ -733,25 +748,19 @@ priv fn create_user_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move ca
     if call.filter_attempt >= lookup.attempts {
         let first = out.notices.len()
         filter_failure(call.op, name[..end].to_vec(), lookup.located, mut out)
-        if call.op == "fopen" {
-            let .Stream(stream) = call.inputs[0] else { assert false; return pc }
-            let index = stream_index(mut h, stream)
-            if handles_notice(out, 2) { out.unsupported = true; return pc }
-            if call.inputs[2] == Value.Int(3) && h.streams[index].chain.is_empty() {
-                call.inputs[2] = .Int(2)
-                call.filter_attempt = 0
-                return create_user_filter(mut h, code, pc, move call, mut out)
-            }
-            h.streams[index].opening = []
-            write_slot(mut h, call.dst, .Stream(stream), mut out)
-            return pc+1
-        }
         if handles_notice(out, 2) {
             for input in call.trace {
                 if input is .Array(_) || input is .Object(_) { out.unsupported = true; return pc }
             }
             notice_origin(mut out, first, call.op, call.trace)
+            if call.op == "fopen" {
+                for i in first..out.notices.len() {
+                    out.notices[i].window = .Some(WindowResume { op: "fopen", dst: call.dst.clone(), args: call.inputs.clone() })
+                }
+                return pc+1
+            }
         }
+        if call.op == "fopen" { return rejected_url_filter(mut h, code, pc, move call, mut out) }
         write_slot(mut h, call.dst, .Bool(false), mut out)
         return pc+1
     }

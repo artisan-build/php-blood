@@ -3707,6 +3707,21 @@ for ($i = 0; $i < 2; ++$i) {
             } catch (Exception $e) { echo $e->getMessage(), "\n"; }
             var_dump(get_resources('stream filter'), count(get_resources('stream')));
         }''')
+    compare_source('URL filter warnings finish before the next direction opens', br'''<?php
+        class Reject extends php_user_filter {
+            function onCreate(): bool { echo "create\n"; return false; }
+        }
+        stream_filter_register('deny.*', Reject::class);
+        foreach ([0, 1, 2, 3] as $stop) {
+            $seen = 0;
+            set_error_handler(function ($level, $message) use (&$seen, $stop) {
+                echo $message, ':', count(get_resources('stream')), "\n";
+                if (++$seen === $stop) throw new Exception('stop');
+            });
+            try { fclose(fopen('php://filter/deny.x/resource=php://temp', 'w+')); }
+            catch (Exception $e) { echo $e->getMessage(), "\n"; }
+            restore_error_handler(); var_dump(count(get_resources('stream')));
+        }''')
     compare_source('copy retries the original suffix after a partial filtered write', br'''<?php
         class Partial extends php_user_filter {
             function filter($in, $out, &$used, $closing): int {
