@@ -133,6 +133,7 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
         "isinternal" => .Bool(internal),
         "getextension" | "getextensionname" => extension_result(mut h, method, if internal { class_extension(owner) } else { "" }),
         "iscloneable" => {
+            if owner == "Directory" { return .Bool(false) }
             if kind != "class" && kind != "final" { return .Bool(false) }
             if internal && (owner == "Random\\Randomizer" || owner == "Random\\Engine\\Secure" || owner == "WeakReference" || owner == "Generator" || owner == "InternalIterator" || recursive_wrapper(owner) || dual_iterator(owner) || owner == "Fiber" || owner == "FiberError" || owner.starts_with("Reflection")) { return .Bool(false) }
             if derives(code, owner, "Exception") || derives(code, owner, "Error") { return .Bool(false) }
@@ -167,6 +168,7 @@ priv fn reflection_query(mut h: Heap, code: Vec<Instruction>, owner: str, method
                 if hidden { out.fatal = "ReflectionException: Access to non-public constructor of class $owner"; return .Null }
                 if ctor < code.len() || (internal && owner != "stdClass" && owner != "StreamBucket") { out.unsupported = true; return .Null }
             } else if internal {
+                if owner == "Directory" { return directory_object(mut h, code, .Undefined, .Undefined) }
                 if random_class(owner) || owner == "Closure" || owner == "Generator" || owner == "InternalIterator" || owner == "Fiber" || owner == "FiberError" || owner == "WeakReference" || owner == "ReflectionReference" || owner == "ReflectionGenerator" || owner == "ReflectionFiber" || owner == "WeakMap" || owner == "__PHP_Incomplete_Class" {
                     out.fatal = "ReflectionException: Class $owner is an internal class marked as final that cannot be instantiated without invoking its constructor"
                     return .Null
