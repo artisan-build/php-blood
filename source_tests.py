@@ -1444,6 +1444,16 @@ if __name__ == '__main__':
         $r = new Random\Randomizer(new Random\Engine\Mt19937(42));
         $args = ['length' => 7, 'string' => new S];
         var_dump($r->getBytesFromString(...$args), isset($r), isset($args));''')
+    compare_source('Randomizer exposes its readonly engine and enum default to reflection', br'''<?php
+        $r = new Random\Randomizer;
+        $c = new ReflectionClass($r);
+        $p = $c->getProperty('engine');
+        echo $p;
+        var_dump(property_exists($r, 'engine'), $p->getValue($r) === $r->engine,
+            $p->getModifiers(), $p->hasDefaultValue(), get_class_vars($c->name), $c->getDefaultProperties());
+        $b = $c->getMethod('getFloat')->getParameters()[2];
+        echo $b;
+        var_dump($b->getDefaultValueConstantName(), $b->getDefaultValue() === Random\IntervalBoundary::ClosedOpen);''')
     compare_source('Randomizer consumes a wide draw even for a single possible float', br'''<?php
         $e = new Random\Engine\Mt19937(421);
         $r = new Random\Randomizer($e);
