@@ -696,6 +696,7 @@ if __name__ == '__main__':
                          'general_functions/parse_ini_string_002', 'general_functions/parse_ini_string_error',
                          'versioning/phpversion', 'versioning/php_sapi_name',
                          'strings/htmlspecialchars_decode_variation6', 'strings/bug44703',
+                         'strings/htmlentities13', 'strings/htmlentities21', 'strings/htmlentities22', 'strings/htmlentities23',
                          'strings/pack_A', 'strings/pack_Z', 'strings/pack64',
                          'strings/hex2bin_error',
                          'math/decbin_basic', 'math/decoct_basic', 'math/dechex_basic',

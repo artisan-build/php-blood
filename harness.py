@@ -306,6 +306,9 @@ def parse_fixture(data, path=None):
                     if value.lower() in (b'on', b'off', b'yes', b'no', b'true', b'false', b'none', b'null'):
                         return None
                     options[name] = value.decode('ascii')
+                elif name == b'filter.default' and value == b'unsafe_raw':
+                    # The filter extension's unchanged startup default.
+                    options[name] = value.decode('ascii')
                 elif (name, value) in ((b'session.use_cookies', b'0'), (b'session.serialize_handler', b'php'),
                                        (b'session.save_handler', b'files')):
                     # No session module is loaded on the pinned CLI.
@@ -325,6 +328,7 @@ def parse_fixture(data, path=None):
                 elif name == b'default_charset' and value.lower() in (
                     b'utf-8', b'iso-8859-1', b'iso-8859-15', b'cp1252', b'windows-1252',
                     b'iso-8859-5', b'cp1251', b'windows-1251', b'cp866', b'koi8-r', b'macroman',
+                    b'euc-jp', b'sjis', b'shift_jis', b'big5', b'big5-hkscs', b'gb2312',
                 ):
                     options[name] = value.decode('ascii')
                 elif name in (b'highlight.string', b'highlight.comment', b'highlight.keyword', b'highlight.default', b'highlight.html'):
