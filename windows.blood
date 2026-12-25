@@ -69,6 +69,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "preg_last_error" || op == "preg_last_error_msg" { return 0 }
     if op == "getenv" { return 0 }
     if op == "putenv" || op == "spl_object_hash" { return 1 }
+    if op == "stream_bucket_new" || op == "stream_bucket_append" || op == "stream_bucket_prepend" { return 2 }
     if op == "stream_filter_register" || filter_attach(op) { return 2 }
     if inventory_builtin(op) { return if op == "get_extension_funcs" || op == "extension_loaded" { 1 } else { 0 } }
     if op == "getopt" || op == "str_getcsv" || path_builtin(op) || stat_builtin(op) { return 1 }
@@ -125,6 +126,9 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "getenv" { return ["name", "local_only"] }
     if op == "putenv" { return ["assignment"] }
     if op == "localeconv" || op == "tmpfile" { return [] }
+    if op == "stream_bucket_new" { return ["stream", "buffer"] }
+    if op == "stream_bucket_make_writeable" { return ["brigade"] }
+    if op == "stream_bucket_append" || op == "stream_bucket_prepend" { return ["brigade", "bucket"] }
     if op == "stream_filter_register" { return ["filter_name", "class"] }
     if filter_attach(op) { return ["stream", "filter_name", "mode", "params"] }
     if op == "stream_filter_remove" { return ["stream_filter"] }
@@ -919,7 +923,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "context" | "stream_or_context" => if context_builtin(op) { "resource" } else { "?resource" },
             "option_name" => "?string",
             "table" => "int", "encoding" => if op == "get_html_translation_table" { "string" } else { "?string" },
-            "resource" | "stream" | "stream_filter" => "resource", "type" => "?string", "ending" => "string",
+            "resource" | "stream" | "stream_filter" | "brigade" => "resource", "type" => "?string", "ending" => "string",
+            "bucket" => "StreamBucket", "buffer" => "string",
             "response_code" | "image_type" => "int", "header" | "constant_name" => "string",
             "extension" => if op == "phpversion" { "?string" } else { "string" }, "assignment" => "string",
             "name" => if op == "header_remove" || op == "getenv" { "?string" } else { "string" },

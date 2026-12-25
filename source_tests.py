@@ -3460,6 +3460,17 @@ for ($i = 0; $i < 2; ++$i) {
         foreach (['demo', 'Demo', "demo\0tail", 'demo', 'convert.*'] as $name)
             var_dump(stream_filter_register($name, 'NotLoaded'));
         var_dump($before, stream_get_filters());''')
+    compare_source('stream bucket lengths are independent snapshots and handles outlive streams', br'''<?php
+        class Buffer {function __toString(){return "a\0b";}}
+        $s = fopen('php://memory', 'w+');
+        $b = stream_bucket_new(buffer: new Buffer, stream: $s);
+        fclose($s);
+        var_dump($b);
+        $b->data = 'x'; $b->datalen = 7;
+        var_dump($b, get_resources('userfilter.bucket'));
+        try {stream_bucket_append($b->bucket, $b);} catch (TypeError $e) {echo $e;}
+        $r = new ReflectionClass(StreamBucket::class);
+        var_dump($r->getDefaultProperties(), $r->newInstanceWithoutConstructor());''')
     compare_source('inherited stream filters leave nonempty input unprocessed', b'''<?php
         class EmptyFilter extends php_user_filter {}
         stream_filter_register('example.*', 'Missing');

@@ -77,6 +77,15 @@ priv fn property_members(h: Heap, code: Vec<Instruction>, owner: str) -> Vec<Pro
         return [PropertyInfo { field: sensitive_field(), flags: 4 | 128, initial: "", at: code.len() }]
     }
     let result: Vec<PropertyInfo> = []
+    if owner == "StreamBucket" {
+        for key in ["bucket", "data", "datalen", "dataLength"] {
+            let field = dynamic_field(key.clone())
+            field.owner = owner.clone()
+            if key != "bucket" { field.hint = if key == "data" { "string" } else { "int" } }
+            result.push(PropertyInfo { field: move field, flags: 1, initial: if key == "bucket" { "n" } else { "" }, at: code.len() })
+        }
+        return result
+    }
     let seen: Vec<str> = []
     let chain: Vec<u64> = []
     let parent = owner.clone()
@@ -149,7 +158,7 @@ priv fn property_declaration(h: Heap, code: Vec<Instruction>, owner: str, key: s
 }
 
 priv fn property_reflectors(mut h: Heap, code: Vec<Instruction>, owner: str, selector: Value, inspected: Value, mut out: Output) -> Value {
-    if class_at(code, owner) == code.len() && owner != "stdClass" && owner != "SensitiveParameterValue" && reflector_base(owner).is_empty() &&
+    if class_at(code, owner) == code.len() && owner != "stdClass" && owner != "StreamBucket" && owner != "SensitiveParameterValue" && reflector_base(owner).is_empty() &&
         native_enum(owner).is_empty() && !random_class(owner) && !engine_interface(owner) && exception_type(owner).is_empty() { out.unsupported = true; return .Null }
     if selector is .Int(mask) {
         let result = allocate(mut h)
