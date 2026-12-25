@@ -2598,7 +2598,13 @@ for ($i = 0; $i < 2; ++$i) {
             try { assert(false, null); } catch (AssertionError $e) { echo $e; }
             try { assert(false); } catch (AssertionError $e) { echo $e; }
         }''')
+    compare_source('HTML entity decoding keeps references missing from the target encoding', br'''<?php
+        foreach (['cp1252', 'ISO-8859-15', 'ISO-8859-1'] as $enc) {
+            var_dump(html_entity_decode('&#129;&#164;&#8364;', ENT_QUOTES | ENT_XML1, $enc));
+            var_dump(htmlentities("\x80\x81\xa4", ENT_QUOTES, $enc));
+        }''')
     for case in ['assert/gh18509', 'url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
+                 *(f'strings/htmlentities{i:02}' for i in (1, 10, 11, 12)),
                  'general_functions/is_callable_basic1', 'general_functions/is_callable_basic2',
                  'general_functions/is_callable_variation1', 'general_functions/call_user_func_return',
                  'general_functions/ini_set_types',

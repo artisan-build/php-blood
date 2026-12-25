@@ -259,6 +259,8 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
             args.extend(['--variables-order', options[b'variables_order']])
         if b'internal_encoding' in options:
             args.extend(['--internal-encoding', options[b'internal_encoding']])
+        if b'default_charset' in options:
+            args.extend(['--default-charset', options[b'default_charset']])
         if b'disable_functions' in options:
             args.extend(['--disable-functions', options[b'disable_functions']])
         if options.get(b'include_path') == '.':
@@ -691,7 +693,7 @@ if __name__ == '__main__':
                          'class_object/forward_static_call_003',
                          'general_functions/parse_ini_string_002', 'general_functions/parse_ini_string_error',
                          'versioning/phpversion', 'versioning/php_sapi_name',
-                         'strings/htmlspecialchars_decode_variation6',
+                         'strings/htmlspecialchars_decode_variation6', 'strings/bug44703',
                          'strings/pack_A', 'strings/pack_Z', 'strings/pack64',
                          'strings/hex2bin_error',
                          'math/decbin_basic', 'math/decoct_basic', 'math/dechex_basic',

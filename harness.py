@@ -64,7 +64,7 @@ NETWORK_GUARDS = {
 def fixture_defaults():
     # Compare these settings to the pinned CLI without forwarding fixture text.
     names = ['precision', 'serialize_precision', 'arg_separator.output', 'zend.assertions', 'assert.exception',
-             'date.timezone', 'allow_url_fopen', 'opcache.save_comments', 'opcache.enable_cli']
+             'date.timezone', 'allow_url_fopen', 'opcache.save_comments', 'opcache.enable_cli', 'output_handler']
     query = 'foreach (array_slice($argv, 1) as $key) echo ini_get($key), "\\n";'
     status, values, errors = run([PHP, *FLAGS, '-r', query, '--', *names], b'')
     if status or errors or len(values.splitlines()) != len(names):
@@ -315,6 +315,8 @@ def parse_fixture(data, path=None):
                 elif name == b'variables_order' and re.fullmatch(rb'(?i)[egpcs]{1,5}|"[egpcs]{1,5}"', value):
                     options[name] = value.strip(b'"').decode('ascii')
                 elif name == b'internal_encoding' and value.lower() == b'utf-8':
+                    options[name] = value.decode('ascii')
+                elif name == b'default_charset' and value.lower() in (b'utf-8', b'iso-8859-1', b'iso-8859-15', b'cp1252', b'windows-1252'):
                     options[name] = value.decode('ascii')
                 elif name in (b'highlight.string', b'highlight.comment', b'highlight.keyword', b'highlight.default', b'highlight.html'):
                     if not re.fullmatch(rb'#[0-9a-fA-F]{6}', value):

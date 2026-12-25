@@ -98,7 +98,17 @@ priv fn html_scalar(text: Vec<u8>, mut i: u64) -> u64 {
     n
 }
 
-priv fn html_table(mut h: Heap, flags: u64, latin: bool, names: Vec<str>, points: Vec<u64>) -> Value {
+priv fn html_entity_name(n: u64, names: Vec<str>, points: Vec<u64>) -> str {
+    if n < 160 || names.is_empty() { return "" }
+    if n <= 255 { return names[n-160].clone() }
+    for j in 0..points.len() {
+        if points[j] == n { return names[96+j].clone() }
+        if points[j] > n { break }
+    }
+    ""
+}
+
+priv fn html_table(mut h: Heap, flags: u64, page: Vec<u64>, names: Vec<str>, points: Vec<u64>) -> Value {
     let table = allocate(mut h)
     let basic: Vec<u64> = [34,38,39,60,62]
     for n in basic {
@@ -108,11 +118,19 @@ priv fn html_table(mut h: Heap, flags: u64, latin: bool, names: Vec<str>, points
         let cell = create(mut h, .Binary(std.bytes.of_str("&$name;")))
         insert(mut h, table, .Binary([n.to_u8()]), cell)
     }
+    if !page.is_empty() {
+        // PHP enumerates these tables by encoded byte rather than Unicode point.
+        for j in 0..page.len() {
+            let name = html_entity_name(page[j], names, points)
+            if name.is_empty() { continue }
+            let cell = create(mut h, .Binary(std.bytes.of_str("&$name;")))
+            insert(mut h, table, .Binary([(128+j).to_u8()]), cell)
+        }
+        return .Array(table)
+    }
     for j in 0..names.len() {
-        if latin && j >= 96 { break }
         let key: Vec<u8> = []
-        if latin { key.push((160+j).to_u8()) }
-        else { codepoint_bytes(mut key, if j < 96 { 160+j } else { points[j-96] }) }
+        codepoint_bytes(mut key, if j < 96 { 160+j } else { points[j-96] })
         let cell = create(mut h, .Binary(std.bytes.of_str("&${names[j]};")))
         insert(mut h, table, .Binary(move key), cell)
     }
@@ -159,11 +177,16 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
     let preserve = args.len() == 4 && args[3] == Value.Bool(false)
     let table = op == "get_html_translation_table"
     let all = (op == "htmlentities" || op == "html_entity_decode" || (table && !args.is_empty() && args[0] != Value.Int(0))) && (flags & 48) != 16
-    let latin = encoding == "iso-8859-1" || encoding == "iso8859-1" || (!all && single_byte_html(encoding))
+    let western = encoding == "cp1252" || encoding == "windows-1252" || encoding == "1252"
+    let latin9 = encoding == "iso-8859-15" || encoding == "iso8859-15"
+    let latin = western || latin9 || encoding == "iso-8859-1" || encoding == "iso8859-1" || (!all && single_byte_html(encoding))
     if !latin && !encoding.is_empty() && encoding != "utf-8" && op != "htmlspecialchars_decode" {
         let multibyte: Vec<str> = ["big5","950","gb2312","936","big5-hkscs","shift_jis","sjis","932","sjis-win","cp932","eucjp","euc-jp","eucjp-win"]
-        if single_byte_html(encoding) || multibyte.contains(encoding) { out.unsupported = true; return .Null }
-        if table || (args[0] is .Binary(input) && !input.is_empty() && (!decode || input.contains('&'))) {
+        if single_byte_html(encoding) { out.unsupported = true; return .Null }
+        if multibyte.contains(encoding) {
+            if all || table { out.unsupported = true; return .Null }
+            if args[0] is .Binary(input) { for b in input { if b >= 128 { out.unsupported = true; return .Null } } }
+        } else if table || (args[0] is .Binary(input) && !input.is_empty() && (!decode || input.contains('&'))) {
             let message = "Charset \"$hint\" is not supported, assuming UTF-8"
             if ini_enabled(out.html_errors.current) {
                 let text = std.bytes.Bytes.new()
@@ -176,7 +199,20 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
     if (!decode && !table && (flags & 128) != 0) || ((all || preserve) && (flags & 48) == 48) { out.unsupported = true; return .Null }
     let names = if all || (preserve && (flags & 48) != 16) { html_names() } else { [] }
     let points = if !names.is_empty() { html_points() } else { [] }
-    if table { return html_table(mut h, flags, latin, names, points) }
+    let page: Vec<u64> = []
+    if latin && (all || op == "html_entity_decode") {
+        if western {
+            // Unassigned bytes survive encoding but have no numeric reference.
+            page = [8364,0,8218,402,8222,8230,8224,8225,710,8240,352,8249,338,0,381,0,
+                    0,8216,8217,8220,8221,8226,8211,8212,732,8482,353,8250,339,0,382,376]
+        }
+        for n in (128+page.len())..256 { page.push(n) }
+        if latin9 {
+            page[36] = 8364; page[38] = 352; page[40] = 353; page[52] = 381
+            page[56] = 382; page[60] = 338; page[61] = 339; page[62] = 376
+        }
+    }
+    if table { return html_table(mut h, flags, page, names, points) }
     let .Binary(text) = args[0] else { assert false; return .Null }
     let bytes: Vec<u8> = []
     let i: u64 = 0
@@ -195,8 +231,12 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
             let point = html_reference(text, mut end, flags, names, points)
             if point < 1114112 {
                 if decode && !special_name(point, flags).is_empty() { bytes.push(point.to_u8()); i = end; continue }
-                if op == "html_entity_decode" && point != 34 && point != 39 && html_allowed(point, flags) && (!latin || point < 256) {
-                    if latin { bytes.push(point.to_u8()) } else { codepoint_bytes(mut bytes, point) }
+                if op == "html_entity_decode" && point != 34 && point != 39 && html_allowed(point, flags) {
+                    if latin && point >= 128 {
+                        let index = for j in 0..page.len() { if page[j] == point { break j } } else { page.len() }
+                        if index == page.len() { bytes.push('&'); continue }
+                        bytes.push((128+index).to_u8())
+                    } else { codepoint_bytes(mut bytes, point) }
                     i = end
                     continue
                 }
@@ -207,13 +247,7 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
         let name = special_name(n, flags)
         // XHTML uses the HTML 4 apostrophe in the full entity table only.
         if all && n == 39 && (flags & 1) != 0 { name = "#039" }
-        if all && n >= 160 && n <= 255 { name = names[n-160].clone() }
-        if all && n > 255 {
-            for j in 0..points.len() {
-                if points[j] == n { name = names[96+j].clone(); break }
-                if points[j] > n { break }
-            }
-        }
+        if all && n >= 128 { name = html_entity_name(if latin { page[n-128] } else { n }, names, points) }
         if name.is_empty() { for j in start..i { bytes.push(text[j]) } }
         else { bytes.push('&'); for j in 0..name.len() { bytes.push(name.byte(j)) }; bytes.push(';') }
     }
