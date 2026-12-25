@@ -132,6 +132,8 @@ The [dynamic constant test](https://github.com/php/php-src/blob/php-8.5.7/Zend/t
 
 An autoloader can evaluate a string from a literal map with explicit keys. Kin reads the offset once and checks the selected bytes. In [GH-7771](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/constexpr/gh7771_3.phpt), reading `D::HW` loads `D`, then loads a second class to resolve the constant. PHP reports the invalid interpolation on line 1 of the second evaluated string, even though both loads use the same `eval()` site.
 
+When [the map lists a parent before its child](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/constexpr/constant_expressions_classes.phpt), parsing the parent does not declare it. Asking for `B::HW` can load `B` first, run statements before `class B extends A`, then call the same loader for `A`. During that second call, `class_exists('B', false)` is still false.
+
 Reading `$a[]` in an evaluated method body fails when the `eval()` runs, even if nobody calls the method. PHP skips `catch` and `finally`, but a [shutdown callback can still autoload another class](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/bug55007.phpt). `error_get_last()` reports `E_COMPILE_ERROR` and the evaluated filename even with display suppressed.
 
 Inside an included helper, [evaluated code can include a sibling](https://github.com/php/php-src/blob/php-8.5.7/tests/lang/include_variation3.phpt). Its `__FILE__` ends in `eval()'d code` but `__DIR__` still names the helper's directory. Kin only resolves files supplied to the CLI.
