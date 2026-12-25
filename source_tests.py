@@ -138,6 +138,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+lazy_objects/gc_001 lazy_objects/gc_002 lazy_objects/gc_003 lazy_objects/gc_005
 bug36513 bug71086
 bug18556 bug34786 bug42143 bug43183
 bug76965
@@ -1007,6 +1008,12 @@ if __name__ == '__main__':
         if directory == 'array_map':
             raise SystemExit(survey(root.parents[1] / 'ext/standard/tests/array', 'array_map*.phpt'))
         raise SystemExit(survey(root / directory))
+    compare_source('an inspected ghost can expose different direct and enumerated values', b'''<?php
+        #[AllowDynamicProperties] class C { public int $x=1; }
+        $r=new ReflectionClass(C::class);
+        $o=$r->newLazyGhost(function($o){$o->extra=2; $o->x=3;});
+        var_dump($o);
+        var_dump($o->x, get_object_vars($o), json_encode($o), serialize($o));''')
     compare_source('WeakMap iterators retain the map but skip expired keys before next', b'''<?php
         $m=new WeakMap; $a=new stdClass; $b=new stdClass; $c=new stdClass;
         $m[$a]=1; $m[$b]=2; $m[$c]=3; $i=$m->getIterator(); $j=$m->getIterator();

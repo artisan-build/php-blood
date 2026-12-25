@@ -160,10 +160,11 @@ priv fn json_more(h: Heap, mut state: JsonWriter, mut out: Output) {
         }
         state.path[at].index += 1
         let e = t.entries[i]
-        if e.cell == 0 { continue }
+        let c = property_entry(t, i)
+        if c == 0 { continue }
         if t.handle != 0 && (i >= t.fields.len() || t.fields[i].access != "public" || t.fields[i].name.starts_with("\0")) { continue }
         let getter = t.handle != 0 && t.fields[i].hooks.read != 0 && !in_hook(h, cursor.table, i)
-        let missing = h.cells[e.cell].value == Value.Undefined
+        let missing = h.cells[c].value == Value.Undefined
         if missing && !getter && (t.handle == 0 || !backed_setter(t.fields[i])) { continue }
         if !cursor.first { state.text.push_byte(',') }
         state.path[at].first = false
@@ -177,7 +178,7 @@ priv fn json_more(h: Heap, mut state: JsonWriter, mut out: Output) {
         if getter { state.hook = .Some(cursor.table); return }
         if missing { state.text.push_str("null"); continue }
         if instant_value(t, i) is .Some(projected) { json_item(h, projected, false, mut state, mut out) }
-        else { json_item(h, h.cells[e.cell].value, false, mut state, mut out) }
+        else { json_item(h, h.cells[c].value, false, mut state, mut out) }
     }
 }
 

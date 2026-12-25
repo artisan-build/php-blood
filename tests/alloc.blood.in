@@ -328,6 +328,17 @@ test "unregistered loaders release captured state after an exception" {
     }
 }
 
+test "separated ghost properties release cycles after cloning and rollback" {
+    let code = compile_php("<?php #[AllowDynamicProperties] class C{public $$x;}$$r=new ReflectionClass(C::class);$$g=$$r->newLazyGhost(function($$o){$$o->x=$$o;$$o->extra=5;$$o->x=null;});get_mangled_object_vars($$g);echo $$g->extra;$$c=clone $$g;unset($$g,$$c);gc_collect_cycles();$$g=$$r->newLazyGhost(function($$o){$$o->x=[1];$$o->extra=1;throw new Exception;});get_mangled_object_vars($$g);try{echo $$g->x;}catch(Exception $$e){}")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "lazy initialization releases snapshots on throw and proxy targets on destruction" {
     let code = compile_php("<?php class C{public $$x=5;}$$r=new ReflectionClass(C::class);$$g=$$r->newLazyGhost(function($$o){$$o->x=[1];throw new Exception;});try{echo $$g->x;}catch(Exception $$e){}$$p=$$r->newLazyProxy(fn()=>new C);echo $$p->x;")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex } {

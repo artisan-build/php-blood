@@ -47,14 +47,15 @@ priv fn export_value(h: Heap, v: Value, view: u64, indent: str, mut seen: Vec<u6
     seen.push(id)
     let pad = "$indent  "
     let storage = object && projects_storage(t)
-    let entries = h.tables[if storage { iterator_storage(h, id) } else if view == 0 { id } else { view }].entries
-    for i in 0..entries.len() {
+    let source = h.tables[if storage { iterator_storage(h, id) } else if view == 0 { id } else { view }]
+    for i in 0..source.entries.len() {
         if object && t.lineage[0] == "SensitiveParameterValue" { break }
         if object && i == 0 && (t.lineage[0] == "SplObjectStorage" || t.lineage[0] == "MultipleIterator" || (!storage && spl_backed(t) && view == 0)) { continue }
-        let e = entries[i]
-        if e.cell == 0 { continue }
+        let e = source.entries[i]
+        let c = property_entry(source, i)
+        if c == 0 { continue }
         if object && !storage && view == 0 && t.fields[i].hooks.read != 0 { out.unsupported = true; return }
-        if h.cells[e.cell].value == Value.Undefined { continue }
+        if h.cells[c].value == Value.Undefined { continue }
         text.push_str(pad)
         if object { text.push_byte(32) }
         if object && !storage {
@@ -64,7 +65,7 @@ priv fn export_value(h: Heap, v: Value, view: u64, indent: str, mut seen: Vec<u6
         else if e.key is .Binary(bytes) { export_string(bytes, mut text) }
         text.push_str(" => ")
         if instant_value(t, i) is .Some(projected) { export_value(h, projected, 0, pad, mut seen, mut text, mut out) }
-        else { export_value(h, h.cells[e.cell].value, 0, pad, mut seen, mut text, mut out) }
+        else { export_value(h, h.cells[c].value, 0, pad, mut seen, mut text, mut out) }
         if out.unsupported { return }
         text.push_str(",\n")
     }
