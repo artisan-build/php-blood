@@ -1048,7 +1048,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "parse_url" { return parse_url(mut h, args, mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }
     if op == "md5" || op == "sha1" || file_digest(op) {
-        let input = if file_digest(op) { inline_data(mut h, op, args, mut out) } else { args[0].clone() }
+        let input = if file_digest(op) { inline_data(mut h, code, op, args, mut out) } else { args[0].clone() }
         let .Binary(bytes) = input else { return input }
         let digest = std.bytes.of_str(std.text.repeat("\x00", if op.starts_with("md5") { 16 } else { 20 }))
         let ok = Digest.compute(bytes[..], mut digest)
@@ -1078,8 +1078,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         if out.unsupported { return .Null }
     }
-    if op == "file_get_contents" || op == "fopen" || op == "file" || op == "realpath" || op == "readfile" || op == "stream_resolve_include_path" { return inline_data(mut h, op, args, mut out) }
-    if stream_builtin(op) { return stream_operation(mut h, op, args, mut out) }
+    if op == "file_get_contents" || op == "fopen" || op == "file" || op == "realpath" || op == "readfile" || op == "stream_resolve_include_path" { return inline_data(mut h, code, op, args, mut out) }
+    if stream_builtin(op) { return stream_operation(mut h, code, op, args, mut out) }
     if op == "define" { return register_constant(mut h, binary_text(args[0]), args[1], false, [], mut out) }
     if op == "constant" || op == "defined" { return .Null }
     if op == "parse_ini_string" || op == "parse_ini_file" {
@@ -1111,7 +1111,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         return decode_base(text, base, mut out)
     }
     if op == "explode" { return explode_bytes(mut h, args, mut out) }
-    if byte_transform(op) { return transform_bytes(mut h, op, args, mut out) }
+    if byte_transform(op) { return transform_bytes(mut h, code, op, args, mut out) }
     if rekeys_array(op) { return rekey_array(mut h, op, args, mut join, mut out) }
     if op == "array_fill" || op == "array_pad" { return fill_array(mut h, args, mut out) }
     if op == "array_change_key_case" { return change_key_case(mut h, args, mut out) }
