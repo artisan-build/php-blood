@@ -139,6 +139,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 
 ZEND_CASES = '''
 bug76383
+bug77589
 lazy_objects/gh15999_001
 lazy_objects/gc_001 lazy_objects/gc_002 lazy_objects/gc_003 lazy_objects/gc_005
 bug36513 bug71086
@@ -2221,6 +2222,11 @@ for ($i = 0; $i < 2; ++$i) {
                  *(f'strings/{op}_{suffix}' for op in ('strspn', 'strcspn')
                    for suffix in ('basic', 'variation6', 'variation10', 'variation11', 'variation12')),
                  'array/array_udiff_assoc_variation', 'array/array_uintersect_assoc_basic2',
+                 'array/array_fill_keys', 'array/array_fill_keys_variation2',
+                 'array/array_combine_basic', 'array/array_combine_error2',
+                 'array/array_combine_variation3', 'array/array_combine_variation6',
+                 'array/array_flip_basic', 'array/array_flip_variation5', 'array/array_count_values',
+                 'array/array_unique_basic', *(f'array/array_unique_variation{i}' for i in (2,5,6,7,9)),
                  *(f'array/array_{op}_assoc_variation{i}' for op in ('udiff','uintersect') for i in (1,2,5)),
                  query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
                  'strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
