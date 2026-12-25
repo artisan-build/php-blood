@@ -1943,6 +1943,11 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('token delimiters can change across calls and Soundex skips nonletters', br'''<?php
         var_dump(strtok('a:b,c', ':'), strtok(',', null), strtok(''), strtok(','));
         var_dump(soundex('b-b'), soundex('bhb'), soundex("b\0b"));''')
+    compare_source('zero length bypasses the upper offset bound in substr_compare', br'''<?php
+        $compare=substr_compare(...);
+        var_dump($compare('', 'x', PHP_INT_MAX, 0),
+            substr_compare("a\0B", "A\0b", PHP_INT_MIN, case_insensitive:true));
+        try { substr_compare('', 'x', 1, -1); } catch (ValueError $e) { echo $e->getMessage(); }''')
     compare_source('similar_text breaks ties in argument order and writes a percentage', br'''<?php
         $f=similar_text(...);
         foreach ([['bafoobar','barfoo'],['barfoo','bafoobar'],['',''],["a\0b","\0b\xff"]] as [$a,$b]) {
@@ -2081,6 +2086,7 @@ for ($i = 0; $i < 2; ++$i) {
         strings/str_split_basic strings/str_split_variation6 strings/str_split_variation7
         strings/count_chars strings/count_chars_basic strings/str_word_count
         strings/strtok_basic strings/strtok_variation7 strings/soundex strings/soundex_basic
+        strings/substr_compare strings/bug77853 strings/bug54454 strings/bug55451 strings/bug40754
         strings/similar_text_basic strings/levenshtein strings/levenshtein_bug_16473 strings/levenshtein_bug_6562
         strings/levenshtein_bug_7368 strings/levenshtein_error_conditions
         strings/wordwrap strings/wordwrap_basic strings/wordwrap_error strings/wordwrap_variation5

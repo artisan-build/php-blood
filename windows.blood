@@ -72,7 +72,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "addcslashes" { return 2 }
     if op == "serialize" || op == "unserialize" || op == "http_build_query" || op == "parse_url" { return 1 }
     if math_builtin(op) { return if op == "log" { 1 } else { window_labels(op).len() } }
-    if replacement_call(op) || op == "substr_replace" { return 3 }
+    if replacement_call(op) || op == "substr_replace" || op == "substr_compare" { return 3 }
     if op == "assert" || op == "var_export" || op == "print_r" || value_conversion(op) { return 1 }
     if op == "array_merge" || op == "array_merge_recursive" { return 0 }
     if op == "array_fill" || op == "array_pad" || op == "strncmp" || op == "strncasecmp" { return 3 }
@@ -174,6 +174,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "similar_text" => ["string1", "string2", "percent"],
         "levenshtein" => ["string1", "string2", "insertion_cost", "replacement_cost", "deletion_cost"],
         "strncmp" | "strncasecmp" => ["string1", "string2", "length"],
+        "substr_compare" => ["haystack", "needle", "offset", "length", "case_insensitive"],
         "decbin" | "decoct" | "dechex" => ["num"],
         "file_get_contents" => ["filename", "use_include_path", "context", "offset", "length"],
         "file" => ["filename", "flags", "context"],
@@ -604,6 +605,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             if op == "chunk_split" && i == 1 { args[i] = .Int(76); continue }
             if op == "str_word_count" && i == 1 { args[i] = .Int(0); continue }
             if op == "levenshtein" && i >= 2 { args[i] = .Int(1); continue }
+            if op == "substr_compare" && i == 3 { args[i] = .Null; continue }
             if op == "wordwrap" && i == 1 { args[i] = .Int(75); continue }
             if op == "wordwrap" && i == 2 { args[i] = .Binary([10]); continue }
             if op == "str_pad" && i == 2 { args[i] = .Binary([32]); continue }
@@ -704,7 +706,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "num1" | "num2" => if op == "intdiv" { "int" } else { "float" }, "base" => "int",
             "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" => "string", "filter_value" | "value" => "mixed", "offset" | "limit" => "int",
             "string1" | "string2" | "pad_string" | "separators" => "string", "pad_type" | "flags" | "depth" => "int",
-            "num" | "times" | "start_index" | "case" | "count" => "int", "length" => if chunk || op == "fread" || op == "stream_get_line" || op == "array_pad" || byte_transform(op) || byte_comparison(op) { "int" } else { "?int" }, _ => "bool",
+            "num" | "times" | "start_index" | "case" | "count" => "int", "length" => if chunk || op == "fread" || op == "stream_get_line" || op == "array_pad" || byte_transform(op) || op == "strncmp" || op == "strncasecmp" { "int" } else { "?int" }, _ => "bool",
         }
         if (((hint == "string" || hint == "?string" || label == "allowed_tags") && !h.strict) || op == "strval") && raw is .Object(id) && inherits(h.tables[id], "Stringable") {
             pending = i
