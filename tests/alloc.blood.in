@@ -1970,6 +1970,18 @@ test "filename patterns release the thread locale and terminated buffers" {
     }
 }
 
+test "stream contexts release stored bytes and callback descriptors" {
+    let code = compile_php("<?php $$c=stream_context_create(['w'=>['k'=>'abc']],['notification'=>'strlen']); $$s=stream_context_get_params($$c); stream_context_set_option($$c,'w','k',5); echo $$s['options']['w']['k'];")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        call_with_args(code, [], "abc")
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "abc")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {

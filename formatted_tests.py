@@ -529,6 +529,7 @@ if __name__ == '__main__':
                          'array/array_unique_variation3', 'array/array_unique_variation4',
                          'file/basename', 'file/pathinfo_basic', 'file/fnmatch_maxpathlen',
                          'streams/stream_get_meta_data_file_basic',
+                         'streams/stream_context_set_option_basic', 'streams/stream_context_set_option_error',
                          'array/min_variation1', 'array/min_variation2', 'array/max_variation1', 'array/max_variation2',
                          'array/array_unique_variation8',
                          'array/array_shift_variation5', 'array/array_next_error1', 'array/prev_error2',
