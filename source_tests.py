@@ -3646,6 +3646,48 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(fgetcsv($s, escape:''), stream_get_contents($s, 1, 0), feof($s));
         var_dump(stream_copy_to_stream($s, $t, 2, 1), stream_copy_to_stream($s, $t));
         rewind($s); var_dump(stream_get_line($s, 2, ','), ftell($s), ftell($t));''')
+    compare_source('write filters report input separately from stored bytes', br'''<?php
+        class Writer extends php_user_filter {
+            function filter($in, $out, &$used, $closing): int {
+                var_dump($used, $closing, is_resource($this->stream));
+                while ($b = stream_bucket_make_writeable($in)) {
+                    $used += $b->datalen;
+                    $b->data = '['.$b->data.']'; stream_bucket_append($out, $b);
+                }
+                if ($closing && is_resource($this->stream)) {
+                    stream_bucket_append($out, stream_bucket_new($this->stream, '!'));
+                }
+                return PSFS_PASS_ON;
+            }
+            function onClose(): void { var_dump($this->stream); }
+        }
+        stream_filter_register('writer', Writer::class);
+        foreach (['remove', 'close', 'drop'] as $action) {
+            $s = fopen('php://memory', 'w+'); $f = stream_filter_append($s, 'writer', STREAM_FILTER_WRITE);
+            var_dump(fwrite($s, 'abc', 2), ftell($s));
+            if ($action === 'remove') var_dump(stream_filter_remove($f), ftell($s));
+            rewind($s); var_dump(stream_get_contents($s));
+            if ($action === 'close') fclose($s);
+            unset($s);
+        }''')
+    compare_source('failed CSV filter discards the row without retrying conversion', br'''<?php
+        class Once extends php_user_filter {
+            public $calls = 0;
+            function filter($in, $out, &$used, $closing): int {
+                while ($b = stream_bucket_make_writeable($in)) {
+                    $used += $b->datalen; stream_bucket_append($out, $b);
+                }
+                if (!$this->calls++) throw new Exception('rejected');
+                return PSFS_PASS_ON;
+            }
+        }
+        stream_filter_register('once', Once::class);
+        $s = fopen('php://memory', 'w+'); $f = stream_filter_append($s, 'once');
+        try { fputcsv($s, [1, 2], escape:''); } catch (Exception $e) { echo $e->getMessage(); }
+        var_dump(ftell($s), fwrite($s, 'x'), stream_filter_remove($f));
+        rewind($s);
+        try { fread($s, 10); } catch (Exception $e) { echo $e->getMessage(); }
+        fclose($s);''')
     compare_source('filtered CSV resumes quoted fields beyond the first read limit', br'''<?php
         class F extends php_user_filter {
             function filter($in, $out, &$n, $closing): int {

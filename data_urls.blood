@@ -704,7 +704,6 @@ priv fn attach_inherited(mut h: Heap, code: Vec<Instruction>, call: WindowCall, 
     let supplied = h.streams[index].sink is .Input && !h.streams[index].writable && mode == 1
     if !supplied && !(h.streams[index].sink is .Memory) { out.unsupported = true; return 0 }
     let custom = implementation(code, owner, "filter") < code.len()
-    if custom && mode != 1 { out.unsupported = true; return 0 }
     if !h.streams[index].chain.is_empty() {
         let first = h.streams[index].chain[0]
         if mode != 3 || first.receiver == 0 || first.id != 0 || h.streams[index].chain.len() != 1 { out.unsupported = true; return 0 }
@@ -836,6 +835,13 @@ priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64,
     for filter in h.streams[index].chain {
         if filter.receiver == 0 || filter.mode != 2 { continue }
         if !flush && count == 0 { return .Int(0) }
+        if filter.kind == "callback" {
+            if h.brigades.input != 0 || h.brigades.pending is .Some(_) || op == "stream_copy_to_stream" { out.unsupported = true; return .Null }
+            h.brigades.stream = index
+            h.brigades.writing = true
+            if !flush { h.brigades.incoming.push(Bucket { handle: 0, bytes: data[..count].to_vec() }) }
+            return .Undefined
+        }
         h.next_resource += 2
         if !flush { diagnose(mut out, "Warning: $op(): Unprocessed filter buckets remaining on input brigade") }
         return .Bool(false)
@@ -1177,6 +1183,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
                 if h.streams[i].chain[j].kind == "callback" {
                     if h.brigades.input != 0 || h.brigades.pending is .Some(_) { out.unsupported = true; return .Null }
                     h.brigades.stream = i
+                    h.brigades.writing = h.streams[i].chain[j].mode == 2
                     return .Undefined
                 }
                 if h.streams[i].chain[j].receiver != 0 {
@@ -1319,7 +1326,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     let custom = inherited && h.streams[index].chain[0].kind == "callback"
     if op == "fgetcsv" { return csv_read(mut h, index, args, inherited, mut out) }
     if op == "fflush" || op == "rewind" || op == "fseek" {
-        let _ = write_bytes(mut h, index, op, [], 0, mut out)
+        if write_bytes(mut h, index, op, [], 0, mut out) == Value.Undefined { return .Undefined }
         if op == "fflush" { return .Bool(true) }
     }
     if op == "ftruncate" {
@@ -1336,6 +1343,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         return write_bytes(mut h, index, op, data, count, mut out)
     }
     if op == "fclose" {
+        for filter in h.streams[index].chain { if filter.kind == "callback" && filter.mode == 2 { return .Undefined } }
         h.streams[index].closed = true
         h.streams[index].bytes = []
         h.streams[index].decoded = []
@@ -1409,7 +1417,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     if args.len() > at && args[at] is .Int(offset) && ((copy && offset > 0) || (!copy && offset >= 0 && offset.to_u64() != h.streams[index].position)) {
         if unread { out.unsupported = true; return .Null }
         let buffered = h.streams[index].buffered && offset.to_u64() > h.streams[index].position && offset.to_u64() <= h.streams[index].buffered_end
-        if !buffered { let _ = write_bytes(mut h, index, "fseek", [], 0, mut out) }
+        if !buffered && write_bytes(mut h, index, "fseek", [], 0, mut out) == Value.Undefined { out.unsupported = true; return .Null }
         h.streams[index].position = offset.to_u64()
         h.streams[index].cursor = offset.to_u64()
         h.streams[index].eof = false
