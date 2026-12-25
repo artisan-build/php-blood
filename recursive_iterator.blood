@@ -63,7 +63,7 @@ priv fn recursive_step(mut h: Heap, code: Vec<Instruction>, id: u64, method: str
         let phase = h.tables[stack].cursor
         if phase == 2 || phase == 4 {
             let action = if phase == 2 { "next" } else { "rewind" }
-            if recursive_filter(h.tables[inner]) {
+            if recursive_filter(h.tables[inner]) && h.tables[inner].lineage[0] != "ParentIterator" {
                 if pc >= code.len() { out.unsupported = true; return .Null }
                 // Resume by inspecting the accepted candidate, without moving twice.
                 h.tables[stack].cursor = 0
@@ -120,7 +120,7 @@ priv fn child_error_trace(mut h: Heap, id: u64, outer: u64, mut out: Output) {
         }
         receiver = h.tables[state].entries[0].cell
         let empty = allocate(mut h)
-        let class = wrapper_base(h.tables[inner])
+        let class = dual_owner(wrapper_base(h.tables[inner]), "getChildren")
         prepend_internal_frame(mut h, 0, "getChildren", class, receiver, empty)
         cursor = inner
     }

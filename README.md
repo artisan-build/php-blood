@@ -66,7 +66,7 @@ The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/object
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 2,047 Zend programs against literal `--EXPECT--` bytes.
-  They also check 494 standard extension tests (219 array, 178 string, thirteen HTTP, six path, six file, eight stream, four object, 27 general functions, five math, five network, four image, three versioning, twelve serialization, three URL tests and one top-level INI test), 160 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+  They also check 494 standard extension tests (219 array, 178 string, thirteen HTTP, six path, six file, eight stream, four object, 27 general functions, five math, five network, four image, three versioning, twelve serialization, three URL tests and one top-level INI test), 161 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 347 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 2,289 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
@@ -478,6 +478,8 @@ Both recursive constructors accept a user `IteratorAggregate` that returns a sup
 Subclasses of `FilterIterator` implement `accept()` without arguments. They can inspect `current()` and `key()` before PHP decides whether to keep that item. Kin checks the tentative `bool` return type and preserves the original keys across rejected items.
 
 For a [`RecursiveFilterIterator` subclass](https://github.com/php/php-src/blob/php-8.5.7/ext/spl/tests/iterator_040.phpt), each child starts with fresh property defaults. A counter in `accept()` therefore counts candidates at that level alone. Kin supports inherited construction and child methods over recursive array iterators.
+
+[`ParentIterator`](https://github.com/php/php-src/blob/php-8.5.7/ext/spl/tests/iterator_033.phpt) treats even an empty array as a parent. `accept()` checks the inner cursor directly, so it can return true before `rewind()` when the wrapper's own `valid()` is still false.
 
 [`RecursiveCallbackFilterIterator`](https://github.com/php/php-src/blob/php-8.5.7/ext/spl/tests/RecursiveCallbackFilterIteratorTest.phpt) reuses the callback at each level. Reject an array and its children never reach the callback. With `RecursiveIteratorIterator`, if the callback throws while rewinding a child, an explicit `next()` leaves the parent current. If it throws while advancing within that child, the rejected candidate stays current instead.
 

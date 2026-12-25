@@ -2355,6 +2355,10 @@ for ($i = 0; $i < 2; ++$i) {
         $a=new ArrayIterator([new Text,5]);$i=new CachingIterator($a,257);
         try {$i->rewind();} catch(Throwable $e){echo $e;}
         var_dump($i->valid(),$i->key(),$a->key(),$i->__toString());''')
+    compare_source('ParentIterator accepts the live inner value before and after caching', b'''<?php
+        $a=new RecursiveArrayIterator([[],2]);$p=new ParentIterator($a);
+        var_dump($p->valid(),$p->accept());$p->rewind();$a->next();
+        var_dump($p->valid(),$p->accept(),$p->current());''')
     compare_source('recursive filter children start with fresh subclass properties', b'''<?php
         class First extends RecursiveFilterIterator {
             public $seen=0;
@@ -2369,7 +2373,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'spl_iterator_caching_getcache_error', 'spl_iterator_caching_count_basic',
                  'spl_cachingiterator___toString_basic', 'spl_iterator_caching_count_error', 'spl_caching_iterator_constructor_flags',
                  'iterator_013', 'iterator_027', 'iterator_043', 'spl_006', 'bug74519',
-                 'iterator_010', 'iterator_011', 'iterator_012', 'iterator_032', 'iterator_038', 'iterator_040', 'gh19577',
+                 'iterator_010', 'iterator_011', 'iterator_012', 'iterator_032', 'iterator_033', 'iterator_038', 'iterator_040', 'gh19577',
                  'spl_limit_iterator_check_limits', 'spl_iterator_iterator_constructor', 'ArrayObject/array_016',
                  'spl_iterator_getcallchildren', 'spl_recursive_iterator_iterator_key_case',
                  'recursiveiteratoriterator_getsubiterator_basic', 'recursiveiteratoriterator_getsubiterator_variation',
