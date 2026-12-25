@@ -2822,6 +2822,14 @@ for ($i = 0; $i < 2; ++$i) {
             var_dump(html_entity_decode('&#127;&#129;&#164;&#8364;&#1040;', ENT_QUOTES | ENT_XML1, $enc));
             var_dump(htmlentities("\x80\x81\xa4", ENT_QUOTES, $enc));
         }''')
+    compare_source('Disallowed controls depend on the document and the entity table', br'''<?php
+        foreach (['UTF-8', 'ISO-8859-1', 'MacRoman', 'cp1252'] as $enc) {
+            foreach ([ENT_HTML401, ENT_XML1, ENT_XHTML] as $doc) {
+                $s = "\0\x7f&#0;&#127;&#xD800;";
+                var_dump(htmlspecialchars($s, $doc | ENT_DISALLOWED, $enc, false));
+                var_dump(htmlentities($s, $doc | ENT_DISALLOWED, $enc, false));
+            }
+        }''')
     for case in ['assert/gh18509', 'url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
                  *(f'strings/html_entity_decode_{enc}' for enc in ('cp866', 'iso8859-5', 'iso8859-15', 'koi8-r', 'macroman', 'win1251', 'win1252')),
                  *(f'strings/htmlentities{i:02}' for i in (1, 10, 11, 12)),

@@ -73,6 +73,10 @@ priv fn html_reference(text: Vec<u8>, mut i: u64, flags: u64, names: Vec<str>, p
 
 priv fn html_allowed(n: u64, flags: u64) -> bool {
     if n == 9 || n == 10 || n == 13 { return true }
+    if (flags & 48) == 48 {
+        return n == 12 || (n >= 32 && n < 127) || (n >= 160 && (n < 55296 || n > 57343) &&
+            (n < 64976 || n > 65007) && (n & 65535) < 65534)
+    }
     if n < 32 || (n >= 55296 && n <= 57343) { return false }
     if (flags & 48) == 0 { return n < 127 || n >= 160 }
     n != 65534 && n != 65535
@@ -180,9 +184,12 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
     let western = encoding == "cp1252" || encoding == "windows-1252" || encoding == "1252"
     let latin9 = encoding == "iso-8859-15" || encoding == "iso8859-15"
     let single = single_byte_html(encoding)
+    let disallowed = (flags & 128) != 0 && !decode && !table
+    let legacy = false
     if !single && !encoding.is_empty() && encoding != "utf-8" && op != "htmlspecialchars_decode" {
         let multibyte: Vec<str> = ["big5","950","gb2312","936","big5-hkscs","shift_jis","sjis","932","sjis-win","cp932","eucjp","euc-jp","eucjp-win"]
         if multibyte.contains(encoding) {
+            legacy = true
             if all || table { out.unsupported = true; return .Null }
             if args[0] is .Binary(input) { for b in input { if b >= 128 { out.unsupported = true; return .Null } } }
         } else if table || (args[0] is .Binary(input) && !input.is_empty() && (!decode || input.contains('&'))) {
@@ -195,7 +202,7 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
             diagnose(mut out, "Warning: $op(): $message")
         }
     }
-    if (!decode && !table && (flags & 128) != 0) || ((all || preserve) && (flags & 48) == 48) { out.unsupported = true; return .Null }
+    if (all || preserve) && (flags & 48) == 48 { out.unsupported = true; return .Null }
     let names = if all || (preserve && (flags & 48) != 16) { html_names() } else { [] }
     let points = if !names.is_empty() { html_points() } else { [] }
     let page: Vec<u64> = []
@@ -277,14 +284,29 @@ priv fn html_bytes(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> V
                     i = end
                     continue
                 }
-                if preserve { for j in start..end { bytes.push(text[j]) }; i = end; continue }
+                // HTML 4 permits numeric references even for forbidden literal controls.
+                if preserve && (!disallowed || (flags & 48) == 0 || html_allowed(point, flags)) {
+                    for j in start..end { bytes.push(text[j]) }; i = end; continue
+                }
             }
         }
         if decode { bytes.push(text[start]); continue }
         let name = special_name(n, flags)
         // XHTML uses the HTML 4 apostrophe in the full entity table only.
         if all && n == 39 && (flags & 1) != 0 { name = "#039" }
-        if all && n >= 128 { name = html_entity_name(if single { page[n-128] } else { n }, names, points) }
+        let point = if all && single && n >= 128 { page[n-128] } else { n }
+        if all && n >= 128 { name = html_entity_name(point, names, points) }
+        if disallowed && name.is_empty() && !html_allowed(point, flags) {
+            // Basic escaping has no reverse table outside UTF-8 and Latin-1.
+            if !single && !legacy { codepoint_bytes(mut bytes, 65533); continue }
+            // Full entity conversion passes unmapped bytes through, including MacRoman controls.
+            let mapped = if all { encoding != "macroman" && (n < 128 || point != 0) }
+                         else { n < 126 || encoding == "iso-8859-1" || encoding == "iso8859-1" }
+            if mapped {
+                for b in std.bytes.of_str("&#xFFFD;") { bytes.push(b) }
+                continue
+            }
+        }
         if name.is_empty() { for j in start..i { bytes.push(text[j]) } }
         else { bytes.push('&'); for j in 0..name.len() { bytes.push(name.byte(j)) }; bytes.push(';') }
     }
