@@ -177,7 +177,8 @@ priv fn iterator_contracts(owner: str) -> Vec<str> {
         "arrayiterator" => ["SeekableIterator", "Traversable", "Iterator", "ArrayAccess", "Serializable", "Countable"],
         "recursivearrayiterator" => ["Countable", "Serializable", "ArrayAccess", "Iterator", "Traversable", "SeekableIterator", "RecursiveIterator"],
         "recursiveiterator" | "outeriterator" => ["Iterator", "Traversable"],
-        "recursiveiteratoriterator" => ["OuterIterator", "Traversable", "Iterator"],
+        "recursiveiteratoriterator" | "iteratoriterator" => ["OuterIterator", "Traversable", "Iterator"],
+        "norewinditerator" | "limititerator" | "infiniteiterator" => ["Iterator", "Traversable", "OuterIterator"],
         "splobjectstorage" => ["Countable", "SeekableIterator", "Traversable", "Iterator", "Serializable", "ArrayAccess"],
         _ => [],
     }
@@ -235,6 +236,14 @@ priv fn iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, met
     let owner = h.tables[id].lineage[0].clone()
     let target = implementation(code, owner, method)
     if owner == "MultipleIterator" { return drive_multiple(mut h, code, pc, id, method, 0, mut out) }
+    if dual_iterator(owner) {
+        let value = dual_step(mut h, id, method, 0, mut out)
+        if !out.fatal.is_empty() || out.unsupported {
+            if !out.fatal.is_empty() { dual_error(mut h, code, pc, id, method, [], mut out) }
+            return pc
+        }
+        return resume_step(mut h, code, pc, id, method, move value, mut out)
+    }
     if owner == "RecursiveIteratorIterator" {
         let value = recursive_step(mut h, code, id, method, mut out)
         if !out.fatal.is_empty() || out.unsupported { return pc }

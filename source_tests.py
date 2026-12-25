@@ -2087,7 +2087,16 @@ for ($i = 0; $i < 2; ++$i) {
         $it->next();var_dump($it->current());$it->next();var_dump($it->current());
         try{$it->callGetChildren();}catch(TypeError $e){echo $e->getTraceAsString();}
         $it->setMaxDepth(PHP_INT_MAX);var_dump($it->getMaxDepth());''')
+    compare_source('iterator wrappers cache values except when reading through NoRewindIterator', b'''<?php
+        $a=new ArrayIterator(['first'=>null,'second'=>5]);
+        $direct=new NoRewindIterator($a);$cached=new LimitIterator($a,0,1);
+        $cached->rewind();$a->next();
+        var_dump($cached->valid(),$cached->key(),$cached->current(),$direct->current());
+        try{iterator_to_array(new IteratorIterator(new LimitIterator($a,3)));}
+        catch(OutOfBoundsException $e){echo $e->getTraceAsString();}''')
     for case in ['ArrayObject/array_009', 'iterator_024', 'iterator_028', 'iterator_070', 'spl_004',
+                 'iterator_010', 'iterator_011', 'iterator_012', 'iterator_032', 'iterator_038', 'gh19577',
+                 'spl_limit_iterator_check_limits', 'spl_iterator_iterator_constructor', 'ArrayObject/array_016',
                  'spl_iterator_getcallchildren', 'spl_recursive_iterator_iterator_key_case',
                  'recursiveiteratoriterator_getsubiterator_basic', 'recursiveiteratoriterator_getsubiterator_variation',
                  'recursiveiteratoriterator_getsubiterator_variation_002', 'recursiveiteratoriterator_getsubiterator_variation_003',
