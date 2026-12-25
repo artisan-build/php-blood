@@ -3,12 +3,12 @@ namespace php_blood
 priv struct Bucket { handle: i64, bytes: Vec<u8> }
 priv struct Brigades {
     input: i64, stream: u64, incoming: Vec<Bucket>, outgoing: Vec<Bucket>,
-    csv: Option<CsvContinuation>, writing: bool, depth: u64,
+    csv: Option<CsvContinuation>, writing: bool, depth: u64, copy_block: Vec<u8>,
     limit: u64, scanned: u64, buffer_start: u64, transferred: u64, pending: Option<WindowCall>
 }
 
 priv fn empty_brigades() -> Brigades {
-    Brigades { input: 0, stream: 0, incoming: [], outgoing: [], csv: .None, writing: false, depth: 0, limit: 0, scanned: 0, buffer_start: 0, transferred: 0, pending: .None }
+    Brigades { input: 0, stream: 0, incoming: [], outgoing: [], csv: .None, writing: false, depth: 0, copy_block: [], limit: 0, scanned: 0, buffer_start: 0, transferred: 0, pending: .None }
 }
 
 priv fn callback_read(op: str) -> bool {
@@ -288,6 +288,10 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
                     let dest = stream_index(mut h, target)
                     if h.streams[dest].closed { out.unsupported = true; return pc }
                     let written = write_bytes(mut h, dest, call.op, bytes, take, mut out)
+                    if written == Value.Undefined {
+                        h.brigades.transferred = total-take
+                        return invoke_filter(mut h, code, pc, .BuiltinArgument(move call), false, mut out)
+                    }
                     if written != Value.Int(take.to_i64()) { result = .Bool(false) }
                 }
                 if remaining > 0 && result != Value.Bool(false) && (!h.streams[index].eof || take < available) {
@@ -409,6 +413,8 @@ priv fn finish_write_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move r
         return read_filter_step(mut h, code, pc, move remove, status, mut out)
     }
     let leftover = !h.brigades.incoming.is_empty()
+    let block = std.mem.take(mut h.brigades.copy_block)
+    let prior = h.brigades.transferred
     h.brigades = empty_brigades()
     if !(resume is .BuiltinArgument(call)) || call.op == "fclose" {
         h.streams[index].closed = true
@@ -424,6 +430,33 @@ priv fn finish_write_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move r
         stream_operation(mut h, code, write.op, write.inputs, mut out)
     } else if status == 0 || consumed < 0 { Value.Bool(false) } else { Value.Int(consumed) }
     h.streams[index].chain[slot].mode = 2
+    if write.op == "stream_copy_to_stream" {
+        if status == 0 || consumed <= 0 { result = .Bool(false) }
+        else {
+            let count = consumed.to_u64()
+            if count > block.len() { out.unsupported = true; return pc }
+            let total = prior+count
+            let limit = if write.inputs.len() > 2 && write.inputs[2] is .Int(n) && n >= 0 { n.to_u64() } else { std.u64.MAX }
+            // PHP retries the original input suffix, even if the filter
+            // already appended the entire transformed bucket to the stream.
+            if count < block.len() {
+                let rest = block[count..].to_vec()
+                result = write_bytes(mut h, index, write.op, rest, rest.len(), mut out)
+            } else if total < limit {
+                let .Stream(source) = write.inputs[0] else { assert false; return pc }
+                let src = stream_index(mut h, source)
+                if h.streams[src].closed { out.unsupported = true; return pc }
+                let next = if limit-total > 8192 { 8192 } else { (limit-total).to_i64() }
+                result = stream_operation(mut h, code, write.op, [.Stream(source), write.inputs[1].clone(), .Int(next)], mut out)
+            } else { result = .Int(0) }
+            if result == Value.Undefined {
+                h.brigades.transferred = total
+                if !h.brigades.writing { return read_filter_step(mut h, code, pc, move write, 2, mut out) }
+                return invoke_filter(mut h, code, pc, .BuiltinArgument(move write), false, mut out)
+            }
+            if result == Value.Int(0) { result = .Int(total.to_i64()) }
+        }
+    }
     write_slot(mut h, write.dst, move result, mut out)
     pc+1
 }

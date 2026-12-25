@@ -847,9 +847,10 @@ priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64,
         if filter.receiver == 0 || filter.mode != 2 { continue }
         if !flush && count == 0 { return .Int(0) }
         if filter.kind == "callback" {
-            if h.brigades.input != 0 || h.brigades.pending is .Some(_) || op == "stream_copy_to_stream" { out.unsupported = true; return .Null }
+            if h.brigades.input != 0 || h.brigades.pending is .Some(_) { out.unsupported = true; return .Null }
             h.brigades.stream = index
             h.brigades.writing = true
+            if op == "stream_copy_to_stream" { h.brigades.copy_block = data[..count].to_vec() }
             if !flush { h.brigades.incoming.push(Bucket { handle: 0, bytes: data[..count].to_vec() }) }
             return .Undefined
         }
@@ -1399,11 +1400,18 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     let limit = if args.len() > 1 && args[1] is .Int(n) { n } else { -1 }
     let copy = op == "stream_copy_to_stream"
     let destination = h.streams.len()
+    let callback_writer = false
     if copy {
         let .Stream(target) = args[1] else { assert false; return .Null }
         destination = stream_index(mut h, target)
         if destination == index || destination == h.streams.len() { out.unsupported = true; return .Null }
         limit = if args.len() > 2 && args[2] is .Int(n) && n >= 0 { n } else { -1 }
+        for filter in h.streams[destination].chain {
+            if filter.kind != "callback" || filter.mode != 2 { continue }
+            if !(h.streams[index].sink is .Memory) && !custom { out.unsupported = true; return .Null }
+            callback_writer = true
+            if limit < 0 || limit > 8192 { limit = 8192 }
+        }
         // A rejected write leaves the source one transfer buffer further on.
         if !h.streams[destination].writable && (limit < 0 || limit > 8192) { limit = 8192 }
     }
@@ -1436,7 +1444,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     if inherited && limit != 0 {
         if custom {
             if !callback_read(op) || h.brigades.input != 0 || h.brigades.pending is .Some(_) { out.unsupported = true; return .Null }
-            if copy && (!(h.streams[destination].sink is .Memory) || !h.streams[destination].chain.is_empty()) { out.unsupported = true; return .Null }
+            if copy && !callback_writer && (!(h.streams[destination].sink is .Memory) || !h.streams[destination].chain.is_empty()) { out.unsupported = true; return .Null }
             h.brigades.stream = index
             h.brigades.limit = if limit < 0 { std.u64.MAX } else { limit.to_u64() }
             return .Undefined
