@@ -743,10 +743,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         }
     }
     let out = if !args.is_empty() && args[0] == "--php" {
-        if text.is_empty() && !input.is_empty() {
-            std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line 1\n")?
-            return 2
-        }
         let h = fresh()
         // Do not pass arbitrary host credentials to interpreted code.
         for key in ["LC_ALL", "TZ"] {
@@ -873,8 +869,22 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             offset += 2
         }
         let short_tags = ini_enabled(h.short_tag_setting.current)
+        // Zend checks for a four-byte minimum even for shorter byte-order marks.
+        // Without mbstring its UTF-16LE fallback is named UTF-32LE.
+        let bom = if input.len() >= 4 && multibyte_setting(h) == "1" {
+            let b = input.view_of()[0..4].to_vec()
+            if b[0] == 255 && b[1] == 254 { "UTF-32LE" }
+            else if b[0] == 254 && b[1] == 255 { "UTF-16BE" }
+            else if b[0] == 0 && b[1] == 0 && b[2] == 254 && b[3] == 255 { "UTF-32BE" }
+            else if b[0] == 239 && b[1] == 187 && b[2] == 191 { "UTF-8" }
+            else { "" }
+        } else { "" }
+        if bom.is_empty() && text.is_empty() && !input.is_empty() {
+            std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line 1\n")?
+            return 2
+        }
         let trailer = text.len() != input.len()
-        if trailer {
+        if trailer && bom.is_empty() {
             let quoted = binary_quotes(input.view_of().to_vec(), short_tags) catch {
                 std.Malformed { at } => {
                     std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line $at\n")?
@@ -1035,6 +1045,16 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 if supplied > 1048576 { return 2 }
                 h.script_args.push(args[i].clone())
             }
+        }
+        if !bom.is_empty() {
+            if (reporting & 64) != 0 {
+                let message = "Could not convert the script from the detected encoding \"$bom\" to a compatible encoding"
+                let trace = if ini_enabled(h.fatal_setting.current) { "Stack trace:\n#0 {main}\n" } else { "" }
+                display_diagnostic(mut result, "Fatal error: ", std.bytes.of_str(message), 0, trace, false)
+            }
+            std.sys.Stdio.write_out(result.data)?
+            std.sys.Stdio.write_err_bytes(result.errors)?
+            return 255
         }
         let code = compile_in(text, move directory, h.filename, units, short_tags, h.disabled) catch {
             std.Malformed { at } => {

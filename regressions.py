@@ -11,6 +11,11 @@ from source_tests import survey
 
 
 def fixture_controls():
+    # The CLI without mbstring calls both little-endian encodings UTF-32LE.
+    script = '\ufeff<?php echo 42;'.encode('utf-16-le')
+    diagnostic = b'\nFatal error: Could not convert the script from the detected encoding "UTF-32LE" to a compatible encoding in Unknown on line 0\n'
+    if check_fixture(Path('bom.phpt'), (b'EXPECT', script, diagnostic, {b'zend.multibyte': 1, b'error_reporting': -1})) != 'pass':
+        raise SystemExit('UTF-16LE source diagnostic changed')
     source = b'<?php $dir=__DIR__; $alias=&$dir; $alias.="/elsewhere"; require($dir."/helper.inc");'
     status, output, _ = run(['./php_blood', '--php', '--source-unit', 'helper.inc', '<?php echo 1;',
                              '--source-name', '/example/main.php'], source)
