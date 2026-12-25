@@ -107,7 +107,9 @@ priv fn child_constructor_trace(mut h: Heap, id: u64, receiver: u64, mut out: Ou
 @derive(Copy)
 priv struct TraversalOptions { mode: i64, flags: i64, cache: i64 }
 
-priv fn finish_aggregate(mut h: Heap, code: Vec<Instruction>, pc: u64, options: TraversalOptions, result: u64, mut out: Output) {
+priv enum AggregateTarget { Recursive(TraversalOptions), Wrapper(str) }
+
+priv fn finish_aggregate(mut h: Heap, code: Vec<Instruction>, pc: u64, target: AggregateTarget, result: u64, mut out: Output) {
     let w = code[pc].words
     let receiver = h.vars[variable(w[3])]
     let .Object(id) = h.cells[receiver].value else { assert false; return }
@@ -116,10 +118,12 @@ priv fn finish_aggregate(mut h: Heap, code: Vec<Instruction>, pc: u64, options: 
     out.file = source_file(h, code, pc)
     let source = h.cells[result].value.clone()
     if source is .Object(obj) && inherits(h.tables[obj], "Traversable") {
-        initialize_traversal(mut h, code, id, w, move source, options, mut out)
+        if target is .Recursive(options) { initialize_traversal(mut h, code, id, w, move source, options, mut out) }
+        else { wrap_cursor(mut h, id, move source, 0, -1, mut out) }
     } else {
         let aggregate = h.cells[h.vars[variable(w[4])]].value
-        out.fatal = "LogicException: ${given_type(h, aggregate)}::getIterator() must return an object that implements Traversable"
+        let factory = if target is .Wrapper(base) { base.clone() } else { given_type(h, aggregate) }
+        out.fatal = "LogicException: $factory::getIterator() must return an object that implements Traversable"
     }
     if !out.fatal.is_empty() {
         let args = trace_inputs(mut h, callback_inputs(h, w, h.vars, 4))
@@ -182,7 +186,7 @@ priv fn recursive_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, 
         if inherits(h.tables[obj], "IteratorAggregate") && kind != "ArrayObject" {
             let target = implementation(code, kind, "getIterator")
             if target == code.len() || w[0] != "construct" { out.unsupported = true; return .Null }
-            next = hook_frame(mut h, code, pc, target, .Object(obj), kind, .Aggregate(options), [], mut out)
+            next = hook_frame(mut h, code, pc, target, .Object(obj), kind, .Aggregate(.Recursive(options)), [], mut out)
             return .Null
         }
         let source = if kind == "ArrayObject" { iterator_view(mut h, code, obj, mut out) } else { move arg }
