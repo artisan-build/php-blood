@@ -13,6 +13,7 @@ ROOT = Path('.tools/php-8.5.7/Zend/tests')
 MISSING_UNITS = {ROOT / 'require_once_warning_to_exception.phpt': 'does-not-exist.php'}
 MATH_FUNCTIONS = 'sin cos tan asin acos atan log10 deg2rad rad2deg sinh cosh tanh asinh acosh atanh'.split()
 COMPANIONS = {
+    ROOT.parents[1] / 'ext/json/tests/json_validate_requires.inc': '192a9f16af196bff96c8e196665d227562fc29e0b16d15b63f37cac069df4114',
     ROOT / 'globals.inc': 'bf6c6b4708b0cebad0c35dcbb9faacd6d0ae18a1b2e625bfbdbbe30dabe4769f',
     ROOT / 'property_hooks/set_value_parameter_type_variance_004.inc': '3fc57ed74a5f3bb72185f9a61417975901119db37eeec4d8ec428db35dfcc076',
     ROOT / 'offsets/test_offset_helpers.inc': '34f49d2602d8f797044ffdb96e60d6f634b08849b3e1b5826f7a58a08316cd3d',
@@ -433,6 +434,7 @@ if __name__ == '__main__':
                      'getSetMicroseconds', 'date_time_fractions_serialize', 'bug81097', 'gh20764', 'bug74671',
                      'date_time_fractions_create_from_format', 'bug75232', 'bug73426', 'gh11854'],
             'json': ['001', '003', '004', 'bug50224', 'bug73991', 'pass003', 'json_encode_exceptions',
+                     'pass001.1', 'pass001.1_64bit', 'unsupported_type_error', 'json_validate_002',
                      'json_decode_basic', 'json_decode_exceptions', 'json_validate_003', 'json_validate_005'],
             'reflection': ['007', 'ReflectionClass_getParentClass', 'ReflectionClass_getConstant_basic',
                            '009', '025', 'constructor_promotion', 'ReflectionClassConstant_basic1', 'ReflectionProperty_basic2',

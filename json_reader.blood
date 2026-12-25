@@ -11,9 +11,16 @@ priv fn json_space(data: Vec<u8>, mut r: JsonReader) {
     }
 }
 
-priv fn json_syntax(data: Vec<u8>, at: u64) -> i64 {
+priv fn json_syntax(data: Vec<u8>, at: u64, flags: i64) -> i64 {
     if at < data.len() {
         if data[at] < 32 { return 3 }
+        // PHP scans the next token before rejecting its position. Even a
+        // string after a complete value can report a Unicode error.
+        if data[at] == 34 {
+            let token = JsonReader { at, flags, validate: true, arrays: false, limit: 0, error: 0 }
+            let _ = json_bytes(data, mut token)
+            if token.error != 0 { return token.error }
+        }
         let i = at
         if html_scalar(data, mut i) == 1114112 { return 5 }
     }
@@ -45,12 +52,12 @@ priv fn json_bytes(data: Vec<u8>, mut r: JsonReader) -> Vec<u8> {
             if (r.flags & 2097152) == 0 { r.error = 5; return [] }
             n = 65533
         } else if n == 92 {
-            if r.at == data.len() { break }
+            if r.at == data.len() { r.error = 4; return [] }
             let escape = data[r.at]
             r.at += 1
             if escape == 'u' {
                 n = json_hex(data, mut r.at)
-                if n == 65536 { break }
+                if n == 65536 { r.error = 4; return [] }
                 if n >= 55296 && n <= 57343 {
                     if n >= 56320 || r.at+2 > data.len() || data[r.at] != 92 || data[r.at+1] != 'u' { r.error = 10; return [] }
                     r.at += 2
@@ -61,11 +68,13 @@ priv fn json_bytes(data: Vec<u8>, mut r: JsonReader) -> Vec<u8> {
             } else if escape == 34 || escape == 92 || escape == '/' { n = escape.to_u64() }
             else if escape == 'n' { n = 10 } else if escape == 't' { n = 9 }
             else if escape == 'r' { n = 13 } else if escape == 'b' { n = 8 }
-            else if escape == 'f' { n = 12 } else { break }
+            else if escape == 'f' { n = 12 } else { r.error = 4; return [] }
         }
         if !r.validate { codepoint_bytes(mut bytes, n) }
     }
-    r.error = 4
+    // End of input inside a string acts like a raw NUL, unless the
+    // scanner already rejected an incomplete escape above.
+    r.error = 3
     []
 }
 
@@ -89,7 +98,7 @@ priv fn json_atom(data: Vec<u8>, mut r: JsonReader) -> Value {
     }
     if b == '-' { r.at += 1 }
     if r.at < data.len() && data[r.at] == '0' { r.at += 1 }
-    else if !json_digits(data, mut r.at) { r.error = json_syntax(data, start); return .Null }
+    else if !json_digits(data, mut r.at) { r.error = json_syntax(data, start, r.flags); return .Null }
     if r.at < data.len() && data[r.at] == '.' {
         r.at += 1
         if !json_digits(data, mut r.at) { r.error = 4; return .Null }
@@ -172,7 +181,7 @@ priv fn json_value(mut h: Heap, data: Vec<u8>, mut r: JsonReader, depth: u64, mu
         first = false
         json_space(data, mut r)
     }
-    r.error = json_syntax(data, r.at)
+    r.error = json_syntax(data, r.at, r.flags)
     move result
 }
 
@@ -198,7 +207,7 @@ priv fn read_json(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>
     let r = JsonReader { at: 0, limit: if depth > 0 { depth.to_u64() } else { 0 }, flags, validate, arrays, error: 0 }
     let result = json_value(mut h, data, mut r, 1, mut out)
     json_space(data, mut r)
-    if r.error == 0 && r.at != data.len() { r.error = json_syntax(data, r.at) }
+    if r.error == 0 && r.at != data.len() { r.error = json_syntax(data, r.at, r.flags) }
     if r.error != 0 || out.unsupported {
         let root = create(mut h, move result)
         release(mut h, root)

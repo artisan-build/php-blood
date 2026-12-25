@@ -1678,7 +1678,19 @@ foreach ([PHP_INT_MIN, -1, 0, 1609459200, PHP_INT_MAX, gmmktime(0,0,0,2,1,429496
         var_dump($m, preg_last_error_msg());
     ''')
     json_tests = root.parents[1] / 'ext/json/tests'
+    compare_source('JSON scans unexpected strings before reporting syntax errors', br'''<?php
+        foreach (['"open', '"open\\', '0"\ud800"', '[1"broken', "null\"\xff\"", '0"ok"'] as $text) {
+            var_dump(json_validate($text), json_last_error());
+            try { json_decode($text, flags: JSON_THROW_ON_ERROR); }
+            catch (JsonException $e) { var_dump($e->getCode(), $e->getMessage()); }
+        }''')
+    for case in ['009', 'bug66021', 'json_validate_004', 'pass001']:
+        path = json_tests / (case+'.phpt')
+        parts = read_fixture(path)
+        if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
+            raise SystemExit(f'failed {path}')
     for case in ['002', '005', '006', 'bug40503', 'bug41034', 'bug43941', 'bug46215', 'bug46944', 'bug53946',
+                 'bug54058', 'bug73254',
                  'bug55543', 'bug64695', 'bug68567', 'bug81532', 'inf_nan_error', 'json_last_error_error',
                  'json_last_error_msg_error', 'json_encode_basic_utf8', 'json_encode_invalid_utf8', 'json_encode_numeric',
                  'json_encode_pretty_print2', 'json_encode_u2028_u2029', 'json_encode_unescaped_slashes',
