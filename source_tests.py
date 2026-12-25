@@ -3730,6 +3730,41 @@ for ($i = 0; $i < 2; ++$i) {
             catch (Exception $e) { echo $e->getMessage(), "\n"; }
             restore_error_handler(); var_dump(count(get_resources('stream')));
         }''')
+    compare_source('buffered filter rejection restores the unread input before opening a writer', br'''<?php
+        class Gate extends php_user_filter {
+            function onCreate(): bool { echo 'create;'; return true; }
+            function onClose(): void { echo 'close;'; }
+            function filter($in, $out, &$used, $closing): int {
+                var_dump($used, $closing);
+                while ($b = stream_bucket_make_writeable($in)) {
+                    $used += $b->datalen;
+                    $b->data = strtoupper($b->data); stream_bucket_append($out, $b);
+                }
+                if ($this->params < 0) throw new Exception('stop');
+                return $this->params;
+            }
+        }
+        stream_filter_register('gate', Gate::class);
+        foreach ([-1, 0, 1, 2] as $status) {
+            $s = fopen('php://memory', 'w+'); fwrite($s, 'a:bcdef'); rewind($s);
+            stream_set_chunk_size($s, 4); stream_get_line($s, 10, ':');
+            try { var_dump(stream_filter_append($s, 'gate', STREAM_FILTER_ALL, $status)); }
+            catch (Exception $e) { echo $e->getMessage(); }
+            var_dump(ftell($s), stream_get_contents($s)); fclose($s);
+        }''')
+    compare_source('unclaimed input follows the shared read buffer across a short refill', br'''<?php
+        class WaitForMore extends php_user_filter {
+            public $waiting = true;
+            function filter($in, $out, &$used, $closing): int {
+                if ($this->waiting) { $this->waiting = false; return PSFS_FEED_ME; }
+                while ($b = stream_bucket_make_writeable($in)) stream_bucket_append($out, $b);
+                return PSFS_PASS_ON;
+            }
+        }
+        stream_filter_register('wait', WaitForMore::class);
+        $s = fopen('php://memory', 'w+'); fwrite($s, 'abcde'); rewind($s);
+        stream_set_chunk_size($s, 3); stream_filter_append($s, 'wait', STREAM_FILTER_READ);
+        var_dump(stream_get_contents($s));''')
     compare_source('copy retries the original suffix after a partial filtered write', br'''<?php
         class Partial extends php_user_filter {
             function filter($in, $out, &$used, $closing): int {

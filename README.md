@@ -1124,6 +1124,10 @@ Kin can prepend, append and remove `string.rot13`, `string.toupper` and `string.
 
 That buffer also feeds `fgetcsv`, including quoted fields that cross line breaks. Unlike registration, [filter lookup](https://github.com/php/php-src/blob/php-8.5.7/main/streams/filter.c#L227-L230) stops at the first null byte. A handler that throws during mode conversion prevents attachment.
 
+[Appending a PHP reader](https://github.com/php/php-src/blob/php-8.5.7/main/streams/filter.c#L304-L378) can call `filter()` before `stream_filter_append()` returns. The callback sees the unread bytes and a consumed count of zero. A normal read supplies `null` instead. If the first callback rejects the buffer, PHP keeps the original bytes and never creates the writer. Prepending skips that first callback.
+
+If the reader returns `PSFS_FEED_ME` without taking the first bucket, PHP warns but [reuses the same storage](https://github.com/php/php-src/blob/php-8.5.7/main/streams/streams.c#L546-L643). Read `abcde` in three-byte chunks. The second fill overwrites `ab` with `de`, so the next callback sees `dec` and `de`. Passing both along gives `decde`.
+
 When `stream_filter_append()` or `stream_filter_prepend()` creates a `php_user_filter` subclass, [PHP skips `__construct()`](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/user_filters.c#L302-L339). `onCreate()` sees the requested name and parameters, but `$this->stream` is still null. Returning `false` rejects the filter and can trigger wildcard retries.
 
 The class need not extend `php_user_filter`. Kin also accepts ordinary classes with public `filtername` and `params` properties and a four-argument `filter()` taking the counter by reference. [PHP supplies the stream](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/user_filters.c#L150-L178) even to a private property, but skips an uninitialized `public mixed $stream;`. Assigning `null` in `onCreate()` makes that same property receive the stream. An initialized `int` property instead raises a `TypeError` before the callback runs.

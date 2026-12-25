@@ -709,7 +709,7 @@ priv fn attach_inherited(mut h: Heap, code: Vec<Instruction>, call: WindowCall, 
     let index = stream_index(mut h, stream)
     let owner = h.tables[obj].lineage[0]
     if implementation(code, owner, "__destruct") < code.len() { out.unsupported = true; return 0 }
-    if index == h.streams.len() || h.streams[index].closed || h.streams[index].buffered_end > h.streams[index].cursor { out.unsupported = true; return 0 }
+    if index == h.streams.len() || h.streams[index].closed { out.unsupported = true; return 0 }
     let mode = filter_mode(h.streams[index], call.inputs)
     let supplied = h.streams[index].sink is .Input && !h.streams[index].writable && mode == 1
     let sink = h.streams[index].sink
@@ -720,13 +720,31 @@ priv fn attach_inherited(mut h: Heap, code: Vec<Instruction>, call: WindowCall, 
         if mode != 3 || first.receiver == 0 || first.id != 0 || h.streams[index].chain.len() != 1 { out.unsupported = true; return 0 }
         mode = 2
     }
-    let handle = if mode == 3 || call.op == "fopen" { 0 } else { h.next_resource }
+    let start = h.streams[index].cursor
+    let end = h.streams[index].buffered_end
+    let buffered = mode != 2 && end > start
+    if buffered && (!custom || h.raised != 0 || h.brigades.input != 0 || h.brigades.pending is .Some(_)) { out.unsupported = true; return 0 }
+    let process = buffered && call.op == "stream_filter_append"
+    let handle = if mode == 3 || call.op == "fopen" || process { 0 } else { h.next_resource }
     if handle != 0 { h.next_resource += 1 }
     let filter = new_filter(handle, if mode == 3 { 1 } else { mode }, if custom { "callback" } else { "user" }, call.op == "stream_filter_prepend")
     // RFC2397 has no write operation. Only its onClose hook runs.
     if h.streams[index].data_url && filter.mode == 2 { filter.mode = 0 }
     filter.receiver = create(mut h, .Object(obj))
     h.streams[index].chain.push(move filter)
+    if buffered {
+        let bytes = h.streams[index].bytes[start..end].to_vec()
+        if process {
+            // Appending runs the reader before PHP creates the write side or
+            // publishes a handle. Keep the original buffer until it succeeds.
+            h.brigades.stream = index
+            h.brigades.incoming.push(Bucket { handle: 0, bytes: move bytes })
+            return -1
+        }
+        h.streams[index].decoded = move bytes
+        h.streams[index].cursor = end
+        h.streams[index].buffered_end = 0
+    }
     if call.op == "fopen" && mode != 3 {
         h.streams[index].opening = []
         return stream
@@ -782,6 +800,7 @@ priv fn create_user_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move ca
         let handle = attach_inherited(mut h, code, call, id, mut out)
         release(mut h, root)
         if out.unsupported { return pc }
+        if handle == -1 { return invoke_filter(mut h, code, pc, .BuiltinArgument(move call), false, mut out) }
         if handle == 0 { return create_user_filter(mut h, code, pc, move call, mut out) }
         if h.raised == 0 { write_slot(mut h, call.dst, .Stream(handle), mut out) }
         return pc+1

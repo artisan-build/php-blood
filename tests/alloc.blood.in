@@ -85,6 +85,17 @@ test "throwing from a URL writer factory releases the accepted reader" {
     }
 }
 
+test "a throwing buffered filter releases its reader and leaves the input intact" {
+    let code = compile_php("<?php class F extends php_user_filter{function filter($$i,$$o,&$$n,$$c):int{throw new Exception('boom');}function onClose():void{echo 'X';}}stream_filter_register('f','F');$$s=fopen('php://memory','w+');fwrite($$s,'a:bc');rewind($$s);stream_get_line($$s,9,':');set_error_handler(function(){echo 'bad';});try{stream_filter_append($$s,'f');}catch(Throwable $$e){echo $$e->getMessage();}echo stream_get_contents($$s);")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "boombc")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "read filter callbacks release brigade data and bucket objects" {
     let code = compile_php("<?php class F extends php_user_filter{function filter($$in,$$out,&$$n,$$end):int{while($$b=stream_bucket_make_writeable($$in)){$$b->data=strtoupper($$b->data);stream_bucket_append($$out,$$b);}return PSFS_PASS_ON;}} stream_filter_register('demo','F'); $$s=fopen('php://memory','w+'); fwrite($$s,'abc'); rewind($$s); stream_set_chunk_size($$s,2); stream_filter_append($$s,'demo',1); echo stream_get_contents($$s); fclose($$s);")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
