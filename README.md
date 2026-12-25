@@ -540,11 +540,13 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-Kin checks 254 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
+Kin checks 256 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
+
+In a trait method, `__CLASS__` and `self::class` both resolve to the consuming class. Only `__CLASS__` counts as a named constant for `ReflectionParameter::isDefaultValueConstant()`. Kin also prints nested constructor arguments without creating the objects. Printing the expression does not imply that `getDefaultValue()` can invoke an arbitrary constructor.
 
 `getDocComment()` returns the original bytes or `false`. PHP recognizes `/** text */` but ignores `/**text */`. In `/** first */ public $a, $b, /** third */ $c;` only `$a` and `$c` have documentation. Kin keeps doc comments separate from attributes, including comments on closures inside an attribute argument.
 
-`ReflectionParameter` prints a constant default by name, even if the constant is undefined. A parameter declared `iterable` prints as `Traversable|array` in this description, although casting its `ReflectionNamedType` to a string gives `iterable`. Kin handles literal arrays and scalar defaults here. Deferred arrays containing constants and object initializers remain unsupported.
+`ReflectionParameter` prints a constant default by name, even if the constant is undefined. A parameter declared `iterable` prints as `Traversable|array` in this description, although casting its `ReflectionNamedType` to a string gives `iterable`.
 
 Class, method, property, class constant and enum reflectors can autoload class names passed as strings. A throwing loader reaches `ReflectionMethod` callers directly. `ReflectionProperty` wraps the same failure in a `ReflectionException` and keeps the loader exception in `getPrevious()`. The deprecated `new ReflectionMethod('Late::run')` can use an autoloader registered by its own deprecation handler. Passing an explicit `null` as the second argument skips the deprecation.
 
