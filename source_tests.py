@@ -2085,6 +2085,9 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('RecursiveIteratorIterator unwinds a broken loop before yielding its parent', b'''<?php
         $a=new RecursiveArrayIterator([[3,5],7]);
         $it=new RecursiveIteratorIterator($a,RecursiveIteratorIterator::CHILD_FIRST);
+        var_dump(isset($it->missing));
+        $it->setMaxDepth(2);var_dump(isset($it->missing));
+        $it->setMaxDepth();
         foreach($it as $v){$child=$it->getInnerIterator();break;}
         var_dump($it->getDepth(),$child->current(),$it->getArrayCopy());
         $it->next();var_dump($it->current());$it->next();var_dump($it->current());
