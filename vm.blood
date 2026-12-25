@@ -520,25 +520,32 @@ priv fn check_parameter(mut h: Heap, code: Vec<Instruction>, target: u64, scope:
         out.fatal = missing_scope(h, scope, kind, v)
         if !out.fatal.is_empty() { return }
     }
+    // Both conversion notices and type errors point at the parameter. Keep
+    // the caller separately for the 'called in' part of the exception.
+    let caller = std.mem.take(mut out.file)
+    let line = out.line
+    out.file = source_file(h, code, target)
+    let end = code[target].target
+    if end > target+1 {
+        let last = if code[end-1].words[0] == "generator" { end-2 } else { end-1 }
+        let locations = code[last].words
+        let remaining = (header.len()-pos)/3
+        if locations[0] == "parameter_lines" && remaining < locations.len() {
+            out.line = std.num.parse_u64(locations[locations.len()-remaining]) ?? out.line
+        }
+    }
     let coerced = signature_value(mut h, code, v, kind, strict, mut out)
     if coerced == Value.Undefined || (coerced != v && !h.cells[c].sources.is_empty()) {
-        let end = code[target].target
-        if end > target+1 {
-            let last = if code[end-1].words[0] == "generator" { end-2 } else { end-1 }
-            let locations = code[last].words
-            let remaining = (header.len()-pos)/3
-            if locations[0] == "parameter_lines" && remaining < locations.len() {
-                out.line = std.num.parse_u64(locations[locations.len()-remaining]) ?? out.line
-            }
-        }
         let param = header[pos].replace("&", "")
         let label = if header[pos+1] == "..." { "" } else { " ($param)" }
-        let site = if call_line == 0 { "" } else { ", called in ${out.file} on line $call_line" }
+        let site = if call_line == 0 { "" } else { ", called in $caller on line $call_line" }
         // PHP truncates the whole argument label at an anonymous class's NUL.
         let name = display_class(function_label(header, scope))
         out.fatal = "TypeError: $name(): Argument #${i+1}$label must be of type ${display_hint(kind)}, ${display_class(given_type(h, v))} given$site"
         return
     }
+    out.file = move caller
+    out.line = line
     assign(mut h, c, move coerced)
 }
 
