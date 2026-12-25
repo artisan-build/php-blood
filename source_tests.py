@@ -444,7 +444,7 @@ inheritance/bug42211 inheritance/bug50810 magic_methods/bug77291 method_exists m
 property_exists property_exists_basic traits/property001 traits/bug65579 get_class_methods/bug43483
 get_class_methods/get_class_methods_001 get_class_methods/get_class_methods_002 get_class_methods/get_class_methods_003
 traits/bug55214 traits/bug75607a traits/gh10935
-anon/008 bug42772
+anon/005 anon/008 bug42772
 bug28442 bug30140 bug46308 bug78335 bug81626 gh10168/assign_static_untyped_prop inheritance/bug30451
 lsb/lsb_001 lsb/lsb_002 lsb/lsb_003 lsb/lsb_004 lsb/lsb_005 lsb/lsb_015 lsb/lsb_016 lsb/lsb_017
 lsb/lsb_019 lsb/lsb_020 lsb/lsb_024 magic_methods/bug51822 magic_methods/bug68652
