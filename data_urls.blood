@@ -736,6 +736,26 @@ priv fn supplied_index(h: Heap, path: str) -> u64 {
     h.source_files.len()
 }
 
+priv fn supplied_search(h: Heap, name: str, directory: str, fallback: bool, mut out: Output) -> str {
+    let cwd = std.text.from_utf8_slice(h.cwd) ?? ""
+    let search = std.text.from_utf8_slice(h.include_path.current) ?? ""
+    if cwd.is_empty() || search.is_empty() || search.len() >= 4096 || search.contains("\0") { out.unsupported = true; return "" }
+    let paths = search.split(":")
+    paths.push(directory.clone())
+    if fallback { paths.push(cwd.clone()) }
+    for dir in paths {
+        if dir.is_empty() { continue }
+        if dir.contains("..") || dir.contains("/./") || dir.starts_with("./") || dir.ends_with("/.") || dir.contains("//") { out.unsupported = true; return "" }
+        let path = if dir == "." { if cwd == "/" { "/$name" } else { "$cwd/$name" } } else {
+            let prefix = if dir.starts_with("/") { "" } else if cwd == "/" { "/" } else { "$cwd/" }
+            let slash = if dir.ends_with("/") { "" } else { "/" }
+            "$prefix$dir$slash$name"
+        }
+        if supplied_index(h, path) < h.source_files.len() { return move path }
+    }
+    ""
+}
+
 priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(input) = args[0] else { assert false; return .Null }
     if input.is_empty() && (op == "readfile" || file_digest(op)) { out.fatal = "ValueError: Path must not be empty"; return .Null }
@@ -756,14 +776,43 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     }
     let comma = for i in 0..input.len() { if input[i] == ',' { break i } } else { input.len() }
     let prefix = std.text.from_utf8_slice(input[0..comma]) ?? ""
-    let path = if prefix.starts_with("/") || input.len() > 0 && (input[0] == 'f' || input[0] == 'F') { binary_text(args[0]) } else { "" }
+    let resolve = op == "stream_resolve_include_path"
+    let search = resolve || (op == "fopen" && args.len() > 2 && args[2] == Value.Bool(true)) ||
+        ((op == "file_get_contents" || op == "readfile") && args.len() > 1 && args[1] == Value.Bool(true)) ||
+        (op == "file" && args.len() > 1 && args[1] is .Int(flags) && (flags & 1) != 0)
+    let path = if prefix.starts_with("data:") { "" } else { binary_text(args[0]) }
     let key = local_file_key(path)
+    let resolved = search && !key.is_empty()
+    if key.is_empty() && !path.is_empty() && !path.contains(":") && !h.source_files.is_empty() {
+        let cwd = std.text.from_utf8_slice(h.cwd) ?? ""
+        let name = if path.starts_with("./") { path[2..].clone() } else { path.clone() }
+        if cwd.is_empty() || name.is_empty() || name.contains("/") || name.contains("\\") || name.len() >= 4096 { out.unsupported = true; return .Null }
+        let local = if cwd == "/" { "/$name" } else { "$cwd/$name" }
+        if search && name == path {
+            let directory = binary_text(parent_path(std.bytes.of_str(out.file), 1))
+            key = supplied_search(h, name, directory, false, mut out)
+            if out.unsupported { return .Null }
+            resolved = !key.is_empty()
+        } else { resolved = search }
+        // Opening a stream retries the original name on a search miss.
+        // The resolver itself never makes that extra attempt.
+        if key.is_empty() {
+            if resolve && name == path && (supplied_index(h, local) < h.source_files.len() || h.missing_files.contains(local)) { return .Bool(false) }
+            key = move local
+        }
+    }
     let index = supplied_index(h, key)
     let source = index < h.source_files.len()
+    if resolve {
+        if source { return .Binary(std.bytes.of_str(key)) }
+        if h.missing_files.contains(key) { return .Bool(false) }
+        out.unsupported = true
+        return .Null
+    }
     if op == "realpath" {
-        if source && key != path { return .Bool(false) }
+        if source && path.contains("://") { return .Bool(false) }
         if !source || path.contains("//") || path.contains("/./") || path.contains("/../") { out.unsupported = true; return .Null }
-        return args[0].clone()
+        return .Binary(std.bytes.of_str(key))
     }
     let memory = !source && comma == input.len() && (prefix == "php://memory" || prefix == "php://temp")
     let sink = op == "fopen" && comma == input.len() && (prefix == "php://output" || prefix == "php://stdout" || prefix == "php://stderr")
@@ -773,7 +822,7 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
         if args.len() > (if op == "fopen" { 3 } else { 2 }) { out.unsupported = true; return .Null }
         let _ = default_context(mut h)
         let first = out.notices.len()
-        if key != path {
+        if path.contains("://") {
             diagnose(mut out, "Warning: $op(): Unable to find the wrapper \"${path[..4]}\" - did you forget to enable it when you configured PHP?")
         }
         diagnose(mut out, "Warning: $op(): file:// wrapper is disabled in the server configuration")
@@ -824,6 +873,11 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     if memory { return stream_result(mut h, op, args, [], limit, if prefix == "php://temp" { 2 } else { 1 }, mut out) }
     if source {
         let bytes = h.source_files[index].bytes.clone()
+        if resolved && op == "fopen" {
+            let opened = args.clone()
+            opened[0] = .Binary(std.bytes.of_str(key))
+            return stream_result(mut h, op, opened, bytes, limit, 1, mut out)
+        }
         return stream_result(mut h, op, args, bytes, limit, 1, mut out)
     }
     let start: u64 = if prefix.starts_with("data://") { 7 } else { 5 }

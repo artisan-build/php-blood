@@ -1903,25 +1903,8 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if dynamic || h.include_path.current != h.include_path.initial || h.cwd != h.initial_cwd || h.include_path.initial == std.bytes.of_str(".") {
                 let name = if dynamic { binary_text(read_value(h, ins.words[1], mut out)) } else { ins.words[1].clone() }
                 if dynamic && (name.is_empty() || name.len() >= 4096 || name.contains("/") || name.contains("\\") || name.contains(":") || name.contains("\0")) { out.unsupported = true; break }
-                // The compiler linked one supplied body. Never run it if a
-                // changed search order now selects a different supplied file.
-                let cwd = std.text.from_utf8_slice(h.cwd) ?? ""
-                let search = std.text.from_utf8_slice(h.include_path.current) ?? ""
-                if cwd.is_empty() || search.is_empty() || search.len() >= 4096 || search.contains("\0") { out.unsupported = true; break }
-                let paths = search.split(":")
-                paths.push(binary_text(literal(ins.words[3])))
-                paths.push(cwd.clone())
-                let selected = ""
-                for dir in paths {
-                    if dir.is_empty() { continue }
-                    if dir.contains("..") || dir.contains("/./") || dir.starts_with("./") || dir.ends_with("/.") || dir.contains("//") { out.unsupported = true; break }
-                    let path = if dir == "." { if cwd == "/" { "/$name" } else { "$cwd/$name" } } else {
-                        let prefix = if dir.starts_with("/") { "" } else if cwd == "/" { "/" } else { "$cwd/" }
-                        let slash = if dir.ends_with("/") { "" } else { "/" }
-                        "$prefix$dir$slash$name"
-                    }
-                    if supplied_index(h, path) < h.source_files.len() { selected = move path; break }
-                }
+                // Do not run a statically linked body if the search order changed.
+                let selected = supplied_search(h, name, binary_text(literal(ins.words[3])), true, mut out)
                 let missing = pc+1 < code.len() && code[pc+1].words[0] == "open_missing"
                 if dynamic && !selected.is_empty() && !out.unsupported { write_slot(mut h, ins.words[2], .Binary(std.bytes.of_str(selected)), mut out) }
                 else if dynamic || out.unsupported || (if missing { !selected.is_empty() } else { selected != ins.words[2] }) { out.unsupported = true; break }

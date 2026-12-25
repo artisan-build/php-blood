@@ -1053,6 +1053,8 @@ Kin answers `filesize`, `filetype`, `file_exists`, `is_file`, `is_dir`, `is_link
 
 For a supplied file, `file:///` and `file://localhost/` URLs work with `fopen`, `file_get_contents` and `filesize`. `stream_get_meta_data` preserves the original spelling, including the case of the scheme. `realpath` returns false for that same URL. Unregistering the file wrapper causes an explicit URL to produce one more warning than a plain absolute path.
 
+For a bare supplied filename, `stream_resolve_include_path` searches the include path and then the caller's directory. `fopen` with `use_include_path: true` also tries the current directory on a miss. That fallback leaves the bare name in the stream's `uri`. A successful lookup instead records the resolved absolute path, even for a local file URL.
+
 `stream_get_line` consumes the delimiter only when it fits entirely inside the length limit. `stream_copy_to_stream` copies between distinct buffers. An offset of zero keeps the current position, unlike `stream_get_contents`. A data URL also accepts `r+`, `rb+` and `r+b`. PHP rejects `fwrite` on it but lets `ftruncate` shorten its decoded buffer.
 
 [CSV](csv.blood) uses the same quoted-field reader for `str_getcsv` and `fgetcsv`. The length argument limits the first read. An open quote can make `fgetcsv` read past that limit to finish the record. `fputcsv` can write a row even when `__toString()` throws: the failed field is empty, and later scalar fields still reach the stream before `catch` runs.
