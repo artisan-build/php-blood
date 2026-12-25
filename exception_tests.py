@@ -7,6 +7,14 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('a hidden eval compile failure survives into shutdown with its trace', b'''<?php
+        function broken($n) { eval('class C { function f() { $a[]; } }'); }
+        register_shutdown_function(function(){var_dump(class_exists('C',false),error_get_last());});
+        error_reporting(0);
+        try {broken(7);} finally {echo 'finally';}''', 255)
+    compare_source('unreached eval does not publish a failed declaration', b'''<?php
+        $run=false; if($run)eval('class C { function f() { $a[]; } }');
+        var_dump(class_exists('C',false));''')
     diagnostics('number_format fills named gaps but keeps the original precision in traces', b'''<?php
         try { number_format(num: [], thousands_separator: '|'); } catch (TypeError $e) { echo $e; }
         try { number_format('1', '2', 3, []); } catch (TypeError $e) { echo $e; }''')
