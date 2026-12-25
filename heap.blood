@@ -57,6 +57,7 @@ priv enum Resume {
     ReferenceWrite { cell: u64, failure: str },
     BuiltinArgument(WindowCall),
     FilterShutdown(u64),
+    FilterDrop(u64),
     Autoload(AutoloadCall),
     Json { dst: str, inputs: Vec<Value>, state: JsonWriter },
     Serialize { dst: str, input: Value, state: Serialization },
@@ -253,6 +254,15 @@ priv fn recycle_handle(mut h: Heap, number: u64, pending: u64) {
 priv fn drop_value(mut h: Heap, v: Value) {
     if v is .Array(id) { release_table(mut h, id) }
     if v is .Object(id) { release_table(mut h, id) }
+    if v is .Stream(id) && !h.filters.is_empty() {
+        for i in 0..h.streams.len() {
+            if h.streams[i].id != id || h.streams[i].closed { continue }
+            if h.streams[i].chain.is_empty() || h.streams[i].chain[0].receiver == 0 || resource_live(h, id) { return }
+            let root = create(mut h, .Stream(id))
+            h.pending.push(root)
+            return
+        }
+    }
 }
 
 priv fn release(mut h: Heap, cell: u64) {

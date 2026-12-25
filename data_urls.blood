@@ -460,7 +460,7 @@ priv fn stream_closed(h: Heap, id: i64) -> bool {
         if stream.id == id { return stream.closed }
         if stream.wrapped && stream.id+1 == id { return stream.closed || !resource_live(h, stream.id) }
         for filter in stream.chain {
-            if filter.id == id { return filter.removed || (stream.closed && filter.receiver == 0) || !resource_live(h, stream.id) }
+            if filter.id == id { return filter.removed || (filter.receiver == 0 && (stream.closed || !resource_live(h, stream.id))) }
         }
     }
     false
@@ -505,8 +505,8 @@ priv fn resource_list(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
     for stream in h.streams {
         let slot = stream.id.to_u64()
         if stream.wrapped && live[slot] && !stream.closed { live[slot+1] = true }
-        if live[slot] && !stream.closed {
-            for filter in stream.chain { if filter.id != 0 && !filter.removed { live[filter.id.to_u64()] = true } }
+        for filter in stream.chain {
+            if filter.id != 0 && !filter.removed && (filter.receiver != 0 || (live[slot] && !stream.closed)) { live[filter.id.to_u64()] = true }
         }
     }
     for ctx in h.contexts {
