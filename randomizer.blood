@@ -71,7 +71,7 @@ priv fn draw_offset(mut h: Heap, engine: u64, span: u64, mask: u64, mut out: Out
     }
 }
 
-priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, args: Vec<Value>, mut next: u64, mut out: Output) -> Value needs { Entropy } {
+priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method: str, mut args: Vec<Value>, mut next: u64, mut out: Output) -> Value needs { Entropy } {
     let label = "Random\\Randomizer::$method"
     let cell = h.tables[id].entries[0].cell
     if method == "__construct" {
@@ -109,7 +109,6 @@ priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
         next = start_draw(mut h, code, pc, id, method, args, 8, .Raw, mut out)
         return .Null
     }
-    if user && method != "getBytes" && method != "getInt" && method != "getFloat" { out.unsupported = true; return .Null }
     let mt = h.tables[engine].lineage[0] == "Random\\Engine\\Mt19937"
     if method == "getFloat" {
         let .Some(grid) = float_grid(mut h, args, mut out) else { return .Null }
@@ -126,6 +125,7 @@ priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
         return .Double(((bits >> 11).to_f64()/9007199254740992.0).to_bits())
     }
     if method == "shuffleArray" || method == "pickArrayKeys" {
+        if user { out.unsupported = true; return .Null }
         let .Array(src) = args[0] else {
             out.fatal = "TypeError: $label(): Argument #1 ($$array) must be of type array, ${given_type(h, args[0])} given"
             return .Null
@@ -156,7 +156,13 @@ priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
             out.fatal = "TypeError: $label(): Argument #1 ($$$name) must be of type string, ${given_type(h, args[0])} given"
             return .Null
         }
+        // PHP stores a converted string in the call frame, unlike integer lengths.
+        if !(args[0] is .Binary(_)) { args[0] = value.clone() }
         if method == "shuffleBytes" {
+            if user && text.len() > 1 {
+                next = start_draw(mut h, code, pc, id, method, args, 4, .Shuffle(text.clone()), mut out)
+                return .Null
+            }
             let result = text.clone()
             let left = result.len()
             while left > 1 {
@@ -174,12 +180,17 @@ priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, m
         if text.is_empty() { out.fatal = "ValueError: $label(): Argument #1 ($$string) must not be empty"; return .Null }
         if n <= 0 { out.fatal = "ValueError: $label(): Argument #2 ($$length) must be greater than 0"; return .Null }
         if n > 1048576 { out.unsupported = true; return .Null }
-        let result: Vec<u8> = []
-        result.reserve(n.to_u64())
         // Up to 256 choices, PHP tests each masked byte of a draw before
         // asking the engine for another word. Larger strings use one range per byte.
         let mask: u64 = 0
         while mask+1 < text.len() && mask < 255 { mask = mask*2+1 }
+        if user {
+            let kind = DrawKind.Alphabet { text: text.clone(), mask, length: n.to_u64() }
+            next = start_draw(mut h, code, pc, id, method, args, 4, kind, mut out)
+            return .Null
+        }
+        let result: Vec<u8> = []
+        result.reserve(n.to_u64())
         let width: u64 = if mt { 4 } else { 8 }
         let attempts: u64 = 0
         while result.len() < n.to_u64() {

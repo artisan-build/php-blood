@@ -1421,6 +1421,18 @@ if __name__ == '__main__':
         var_dump($r->getInt(0, 9), $e->calls);
         try { $r->getInt(-1, PHP_INT_MAX); } catch (Random\BrokenRandomEngineError $x) { echo $x; }
         echo $e->calls;''')
+    compare_source('User engines discard surplus shuffle bytes and expose converted strings in traces', br'''<?php
+        class E implements Random\Engine {
+            public int $calls = 0;
+            public function generate(): string {
+                if (++$this->calls > 10) throw new Exception;
+                return "\x03\x00\x01";
+            }
+        }
+        $e = new E;
+        $r = new Random\Randomizer($e);
+        var_dump($r->shuffleBytes("a\0bc"), $e->calls, $r->getBytesFromString("abc", 7), $e->calls);
+        try { $r->getBytesFromString(42, "7"); } catch (Exception $x) { echo $x; }''')
     compare_source('Randomizer consumes a wide draw even for a single possible float', br'''<?php
         $e = new Random\Engine\Mt19937(421);
         $r = new Random\Randomizer($e);
