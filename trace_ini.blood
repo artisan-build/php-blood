@@ -79,6 +79,18 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
     }
     let name = binary_text(key)
     if op == "get_cfg_var" { return startup_value(mut h, name, out) }
+    if name == "opcache.jit_hot_func" || name == "opcache.optimization_level" || name == "opcache.enable_cli" || name == "opcache.save_comments" {
+        if write { return .Bool(false) }
+        if op == "ini_restore" { return .Null }
+        let configured = startup_value(mut h, name, out)
+        if configured is .Binary(_) { return move configured }
+        let default_value = match name {
+            "opcache.jit_hot_func" => "127",
+            "opcache.optimization_level" => "0x7FFEBFFF",
+            _ => "1",
+        }
+        return .Binary(std.bytes.of_str(default_value))
+    }
     if name == "disable_classes" || name.starts_with("session.") {
         return if op == "ini_restore" { .Null } else { .Bool(false) }
     }

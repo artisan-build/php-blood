@@ -1,0 +1,106 @@
+namespace php_blood
+
+// Compare the input with the midpoint in its original units. Scaling the
+// input first puts values such as 1.005 just below the half-way mark.
+priv fn decimal_round(value: f64, places: i64, mode: i64) -> f64 needs { LibMath } {
+    if !value.is_finite() || value == 0.0 || places > 308 { return value }
+    if places < -308 { return 0.0 }
+    let x = value.abs()
+    let distance = if places < 0 { -places } else { places }
+    // libm's pow(10, 23) differs by one ULP from parsing the literal 1e23.
+    let scale = LibMath.power(10.0, distance.to_f64())
+    let units = (if places > 0 { x*scale } else { x/scale }).trunc()
+    // Adjacent decimal units can map to the same double. PHP tests the
+    // higher unit before comparing with the midpoint, even above 2^52.
+    let next = if places > 0 { (units+1.0)/scale } else { (units+1.0)*scale }
+    if next == x { units += 1.0 }
+    if units >= 10000000000000000.0 { return value }
+    let midpoint = if places > 0 { (units+0.5)/scale } else { (units+0.5)*scale }
+    let edge = if places > 0 { units/scale } else { units*scale }
+    let up = match mode {
+        1 => x >= midpoint,
+        2 => x > midpoint,
+        3 => x > midpoint || (x == midpoint && units.to_u64()%2 == 1),
+        4 => x > midpoint || (x == midpoint && units.to_u64()%2 == 0),
+        5 => value > 0.0 && x > edge,
+        6 => value < 0.0 && x > edge,
+        7 => false,
+        _ => x > edge,
+    }
+    if up { units += 1.0 }
+    if distance < 23 {
+        let signed = if value < 0.0 { -units } else { units }
+        return if places > 0 { signed/scale } else { signed*scale }
+    }
+    // PHP's decimal round-trip at large distances loses the sign of zero.
+    let signed = if value < 0.0 { -units.to_i64() } else { units.to_i64() }
+    let rounded = std.num.parse_f64("${signed}e${-places}") ?? value
+    if rounded.is_finite() { rounded } else { value }
+}
+
+priv fn round_call(h: Heap, args: Vec<Value>, mut out: Output) -> Value needs { LibMath } {
+    let places: i64 = 0
+    if args.len() > 1 && args[1] is .Int(n) { places = n }
+    let mode: i64 = 1
+    if args.len() == 3 {
+        if args[2] is .Int(m) { mode = m }
+        else if args[2] is .Object(id) {
+            mode = match binary_text(h.cells[h.tables[id].entries[0].cell].value) {
+                "HalfAwayFromZero" => 1, "HalfTowardsZero" => 2, "HalfEven" => 3, "HalfOdd" => 4,
+                "PositiveInfinity" => 5, "NegativeInfinity" => 6, "TowardsZero" => 7, "AwayFromZero" => 8,
+                _ => 0,
+            }
+        }
+        if mode < 1 || mode > 8 {
+            out.fatal = "ValueError: round(): Argument #3 ($$mode) must be a valid rounding mode (RoundingMode::*)"
+            return .Null
+        }
+    }
+    let x = as_float(args[0])
+    if places >= 0 && args[0] is .Int(_) { return .Double(x.to_bits()) }
+    .Double(decimal_round(x, places, mode).to_bits())
+}
+
+priv fn number_format(args: Vec<Value>, mut out: Output) -> Value needs { LibMath } {
+    let places: i64 = 0
+    if args.len() > 1 && args[1] is .Int(n) { places = n }
+    let point: Vec<u8> = ['.']
+    let group: Vec<u8> = [',']
+    if args.len() > 2 && args[2] is .Binary(bytes) { point = bytes.clone() }
+    if args.len() > 3 && args[3] is .Binary(bytes) { group = bytes.clone() }
+    let x = as_float(args[0])
+    if !x.is_finite() { return .Binary(std.bytes.of_str(if x.is_nan() { "nan" } else { "inf" })) }
+    if places > 1048576 { out.unsupported = true; return .Null }
+    let count: u64 = if places > 0 { places.to_u64() } else { 0 }
+    let digits: Vec<u8> = []
+    let negative = x < 0.0
+    if args[0] is .Int(_) || (x.abs() >= 4503599627370496.0 && x >= -9223372036854775808.0 && x < 9223372036854775808.0) {
+        // Rounding PHP_INT_MAX to tens can exceed the signed range.
+        let n = if args[0] is .Int(v) { v } else { x.to_i64() }
+        let magnitude = if n < 0 { (-(n+1)).to_u64()+1 } else { n.to_u64() }
+        if places < -19 { magnitude = 0 }
+        else if places < 0 {
+            let scale: u64 = 1
+            for _ in 0..(-places).to_u64() { scale *= 10 }
+            magnitude = ((magnitude+scale/2)/scale)*scale
+        }
+        if magnitude == 0 { negative = false }
+        digits = std.bytes.of_str("$magnitude")
+        if count > 0 { digits.push('.'); digits.push_bytes(std.bytes.of_str(std.text.repeat("0", count))) }
+    } else {
+        let rounded = decimal_round(x.abs(), places, 1)
+        if rounded == 0.0 { negative = false }
+        digits = float_field(rounded, 'f', false, count.to_i64())
+    }
+    let end = if count == 0 { digits.len() } else { digits.len()-count-1 }
+    let size = end+count+(end-1)/3*group.len()+(if count > 0 { point.len() } else { 0 })
+    if size > 1048576 || (negative && size == 1048576) { out.unsupported = true; return .Null }
+    let result: Vec<u8> = []
+    if negative { result.push('-') }
+    for i in 0..end {
+        if i > 0 && (end-i)%3 == 0 { result.push_bytes(group) }
+        result.push(digits[i])
+    }
+    if count > 0 { result.push_bytes(point); result.push_bytes(digits[end+1..]) }
+    .Binary(move result)
+}

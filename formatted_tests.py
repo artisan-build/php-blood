@@ -206,7 +206,8 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
         if b'disable_functions' in options:
             args.extend(['--disable-functions', options[b'disable_functions']])
         for name, value in options.items():
-            if (name in (b'disable_classes', b'opcache.optimization_level', b'pcre.jit') or name.startswith(b'session.') or b'[' in name
+            if (name in (b'disable_classes', b'opcache.optimization_level', b'opcache.jit_hot_func', b'pcre.jit')
+                    or name.startswith(b'session.') or b'[' in name
                     or (name in (b'register_argc_argv', b'zend.exception_ignore_args') and not value)):
                 args.extend(['--config-only', name.decode(), str(value)])
         for name, value in environment.items():
@@ -466,6 +467,8 @@ if __name__ == '__main__':
                          'strings/pack_A', 'strings/pack_Z', 'strings/pack64',
                          'strings/hex2bin_error',
                          'math/decbin_basic', 'math/decoct_basic', 'math/dechex_basic',
+                         'math/number_format_decimals', 'math/bug62112',
+                         'math/round_basic', 'math/round_variation1',
                          'math/is_finite_basic', 'math/is_infinite_basic', 'math/is_nan_basic',
                          *(f'math/{op}_basic' for op in MATH_FUNCTIONS),
                          'strings/substr', 'strings/strrchr_variation1', 'strings/strrchr_variation12',

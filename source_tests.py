@@ -51,7 +51,7 @@ heredoc_nowdoc/nowdoc_005 heredoc_nowdoc/nowdoc_006 heredoc_nowdoc/nowdoc_007 he
 heredoc_nowdoc/nowdoc_011 heredoc_nowdoc/nowdoc_012
 lazy_objects/skipLazyInitialization lazy_objects/init_trigger_json_encode_hooks
 fibers/fiber-status generators/nested_calls_with_die
-property_hooks/isset property_hooks/gh16725
+property_hooks/isset property_hooks/gh16725 property_hooks/gh17376
 asymmetric_visibility/ast_printing enum/ast-dumper
 throw/001 throw/002 throw/exit_in_finally throw/leaks
 error_reporting/bug81652 foreach/foreach_017 foreach/bug34065
@@ -2059,6 +2059,13 @@ for ($i = 0; $i < 2; ++$i) {
     for case in ['url/parse_url_error_002', *(f'url/parse_url_basic_{i:03}' for i in range(1,11)),
                  'array/sort/natcasesort_basic', *(f'array/sort/natcasesort_variation{i}' for i in (4, 5, 6, 7, 8, 10, 11)),
                  'general_functions/008', 'math/constants',
+                 'math/round', 'math/round_RoundingMode', 'math/round_basiclong_64bit', 'math/bug25694',
+                 *(f'math/round_gh12143_{i}' for i in range(1, 5)), 'math/round_gh12143_optimize_round',
+                 'math/round_large_exp', 'math/round_modes', 'math/round_modes_ceiling_and_floor',
+                 'math/round_modes_zeros', 'math/round_prerounding', 'math/round_valid_rounding_mode',
+                 'math/number_format_basic', 'math/number_format_basiclong_64bit', 'math/number_format_multichar',
+                 'math/number_format_negative_zero', 'math/number_format_with_3_args', 'math/number_format_with_null_args',
+                 'math/bug28228', 'strings/number_format_basic', 'strings/bug29538',
                  *(f'math/{op}_{suffix}' for op in MATH_FUNCTIONS for suffix in ('variation', 'basiclong_64bit')),
                  'serialize/004', 'serialize/bug23298', 'serialize/bug24063',
                  'general_functions/get_resource_type_basic', 'general_functions/intval_binary_prefix',

@@ -7,6 +7,9 @@ from source_tests import compare_source, mismatch
 
 
 def transfers():
+    diagnostics('number_format fills named gaps but keeps the original precision in traces', b'''<?php
+        try { number_format(num: [], thousands_separator: '|'); } catch (TypeError $e) { echo $e; }
+        try { number_format('1', '2', 3, []); } catch (TypeError $e) { echo $e; }''')
     diagnostics('early static signature rejects a named literal offset before entry', b'''<?php
         class C{static function take(&$x){}}
         try{C::take(x:[1][0]);}catch(Error $e){echo 'caught';}''', 255)
