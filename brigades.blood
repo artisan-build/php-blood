@@ -11,6 +11,45 @@ priv fn callback_read(op: str) -> bool {
     op == "stream_get_contents" || op == "fread" || op == "fgetc" || op == "fgets"
 }
 
+// Explicit close invalidates each handle just before its callback. At
+// request shutdown PHP has already invalidated the newer filter resources.
+priv fn close_filters(mut h: Heap, code: Vec<Instruction>, pc: u64, move resume: Resume, mut out: Output) -> u64 {
+    let explicit = if resume is .BuiltinArgument(call) && call.inputs[0] is .Stream(id) { id } else { 0 }
+    for offset in 0..h.streams.len() {
+        let i = h.streams.len()-1-offset
+        if explicit != 0 && h.streams[i].id != explicit { continue }
+        for j in 0..h.streams[i].chain.len() {
+            let root = h.streams[i].chain[j].receiver
+            if root == 0 { continue }
+            if explicit == 0 && !h.streams[i].closed {
+                h.streams[i].closed = true
+                let id = h.streams[i].id
+                for s in 0..h.streams.len() {
+                    for k in 0..h.streams[s].chain.len() {
+                        if h.streams[s].chain[k].id > id { h.streams[s].chain[k].removed = true }
+                    }
+                }
+            }
+            let .Object(obj) = h.cells[root].value else { assert false; return pc }
+            let owner = h.tables[obj].lineage[0].clone()
+            let target = implementation(code, owner, "onClose")
+            h.streams[i].chain[j].receiver = 0
+            if target < code.len() {
+                if explicit == 0 { resume = .FilterShutdown(i) }
+                let next = hook_frame(mut h, code, pc, target, .Object(obj), owner, move resume, [], mut out)
+                release(mut h, root)
+                return next
+            }
+            release(mut h, root)
+        }
+    }
+    if resume is .BuiltinArgument(call) {
+        write_slot(mut h, call.dst, .Bool(true), mut out)
+        return pc+1
+    }
+    pc
+}
+
 priv fn bucket_value(mut h: Heap, code: Vec<Instruction>, move bytes: Vec<u8>, mut out: Output) -> Value {
     let .Object(obj) = instantiate(mut h, code, "StreamBucket", mut out) else { return .Null }
     let bucket = h.next_resource
