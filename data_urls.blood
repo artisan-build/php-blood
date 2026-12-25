@@ -90,7 +90,66 @@ priv fn encode_url(text: Vec<u8>, raw: bool, mut out: Output) -> Vec<u8> {
 @derive(Copy)
 priv enum StreamSink { Memory, Temporary, Input, Output, Stdout, Stderr }
 
-priv struct ByteFilter { id: i64, mode: i64, kind: str, prepend: bool, removed: bool }
+@derive(Copy)
+priv enum ChunkPhase { Start, Size, Extension, HeaderLF, Body, Separator, BodyLF, Trailer, Raw }
+@derive(Copy)
+priv struct ChunkState { phase: ChunkPhase, remaining: u64 }
+
+priv struct ByteFilter {
+    id: i64, mode: i64, kind: str, prepend: bool, removed: bool,
+    read: ChunkState, write: ChunkState
+}
+
+priv fn new_filter(id: i64, mode: i64, move kind: str, prepend: bool) -> ByteFilter {
+    let state = ChunkState { phase: .Start, remaining: 0 }
+    ByteFilter { id, mode, kind: move kind, prepend, removed: false, read: state, write: state }
+}
+
+// A malformed delimiter switches to passthrough at the offending byte.
+// A zero chunk instead discards everything, even after a stream rewind.
+priv fn dechunk(mut state: ChunkState, mut bytes: Vec<u8>) {
+    let written: u64 = 0
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if state.phase is .Trailer { break }
+        if state.phase is .Start || state.phase is .Size {
+            let digit = hex_value(b)
+            if digit < 16 {
+                state.remaining = (state.remaining << 4) | digit
+                state.phase = .Size
+                continue
+            }
+            state.phase = if state.phase is .Start { ChunkPhase.Raw } else { ChunkPhase.Extension }
+        }
+        if state.phase is .Extension {
+            if b == 13 { state.phase = .HeaderLF; continue }
+            if b != 10 { continue }
+            state.phase = .HeaderLF
+        }
+        if state.phase is .HeaderLF {
+            if b == 10 {
+                state.phase = if state.remaining == 0 { ChunkPhase.Trailer } else { ChunkPhase.Body }
+                continue
+            }
+            state.phase = .Raw
+        }
+        if state.phase is .Separator {
+            state.phase = .BodyLF
+            if b == 13 { continue }
+        }
+        if state.phase is .BodyLF {
+            if b == 10 { state.phase = .Start; continue }
+            state.phase = .Raw
+        }
+        if state.phase is .Body {
+            state.remaining -= 1
+            if state.remaining == 0 { state.phase = .Separator }
+        }
+        bytes[written] = b
+        written += 1
+    }
+    bytes.truncate(written)
+}
 
 // ROT13 commutes with case conversion. Only the last case conversion matters.
 @derive(Copy)
@@ -99,6 +158,7 @@ priv struct ByteMap { rotate: bool, upper: bool, lower: bool, active: bool }
 priv fn plain_bytes() -> ByteMap { ByteMap { rotate: false, upper: false, lower: false, active: false } }
 
 priv fn compose_filter(mut map: ByteMap, kind: str, prepend: bool) {
+    if kind == "dechunk" { return }
     map.active = true
     if kind == "string.rot13" { map.rotate = !map.rotate }
     else if !prepend || (!map.upper && !map.lower) {
@@ -126,10 +186,35 @@ priv fn map_byte(map: ByteMap, byte: u8) -> u8 {
     b
 }
 
+priv fn chunked(chain: Vec<ByteFilter>, mode: i64) -> bool {
+    for filter in chain { if (filter.mode & mode) != 0 && filter.kind == "dechunk" { return true } }
+    false
+}
+
+// Unlike a byte map, dechunk changes the length. Apply preceding byte
+// conversions to the headers too, in actual prepend/append order.
+priv fn filter_chunks(mut chain: Vec<ByteFilter>, mode: i64, mut bytes: Vec<u8>) {
+    for prepend in [true, false] {
+        for j in 0..chain.len() {
+            let i = if prepend { chain.len()-1-j } else { j }
+            if chain[i].prepend != prepend || (chain[i].mode & mode) == 0 { continue }
+            if chain[i].kind == "dechunk" {
+                if mode == 1 { dechunk(mut chain[i].read, mut bytes) }
+                else { dechunk(mut chain[i].write, mut bytes) }
+            } else {
+                let map = plain_bytes()
+                compose_filter(mut map, chain[i].kind, false)
+                for b in mut bytes { b = map_byte(map, b) }
+            }
+        }
+    }
+}
+
 priv struct DataStream {
     sink: StreamSink,
     filter_prefix: str,
     chain: Vec<ByteFilter>, buffered_map: ByteMap,
+    decoded: Vec<u8>, consumed: u64,
     uri: Vec<u8>, mode: str, buffered_end: u64,
     chunk_size: u64, buffered: bool, read_capacity: u64,
     id: i64, wrapped: bool, data_url: bool, writable: bool, append: bool, bytes: Vec<u8>,
@@ -140,7 +225,7 @@ priv struct DataStream {
 
 priv fn empty_stream(id: i64, sink: StreamSink) -> DataStream {
     DataStream { id, sink, uri: [], mode: "wb", buffered_end: 0, chunk_size: 8192, buffered: true, read_capacity: 0, wrapped: false, data_url: false, writable: true, append: false,
-        filter_prefix: "", chain: [], buffered_map: plain_bytes(), bytes: [], position: 0, cursor: 0, eof: false, closed: false }
+        filter_prefix: "", chain: [], buffered_map: plain_bytes(), decoded: [], consumed: 0, bytes: [], position: 0, cursor: 0, eof: false, closed: false }
 }
 
 priv fn stream_index(mut h: Heap, id: i64) -> u64 {
@@ -394,9 +479,9 @@ priv fn byte_filter(h: Heap, code: Vec<Instruction>, name: Vec<u8>, op: str, mut
     // Registration is binary-safe, but PHP looks up a C string here.
     let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
     let kind = std.text.from_utf8_slice(name[..end]) ?? ""
-    if kind == "string.rot13" || kind == "string.toupper" || kind == "string.tolower" { return kind }
+    if kind == "string.rot13" || kind == "string.toupper" || kind == "string.tolower" || kind == "dechunk" { return kind }
     // Never report a missing filter for a known factory we cannot run.
-    if kind == "consumed" || kind == "dechunk" || kind.starts_with("convert.") { out.unsupported = true; return "" }
+    if kind == "consumed" || kind.starts_with("convert.") { out.unsupported = true; return "" }
     let lookup = filter_factory(h, name)
     if lookup.index < h.filters.len() {
         let factory = h.filters[lookup.index]
@@ -457,6 +542,7 @@ priv fn resize_stream(mut h: Heap, index: u64, size: u64, mut out: Output) {
 }
 
 priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64, mut out: Output) -> Value {
+    if h.streams[index].consumed < h.streams[index].decoded.len() { out.unsupported = true; return .Null }
     if h.streams[index].sink is .Input && h.streams[index].writable { out.unsupported = true; return .Null }
     if count == 0 { return .Int(0) }
     if h.streams[index].sink is .Input { return .Bool(false) }
@@ -476,12 +562,20 @@ priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64,
     h.streams[index].buffered_end = 0
     let size = h.streams[index].bytes.len()
     let start = if h.streams[index].append { size } else { h.streams[index].cursor }
-    if start+count > size { resize_stream(mut h, index, start+count, mut out) }
+    let decoded: Vec<u8> = []
+    let chunks = chunked(h.streams[index].chain, 2)
+    if chunks {
+        decoded = data[..count].to_vec()
+        filter_chunks(mut h.streams[index].chain, 2, mut decoded)
+        if decoded.is_empty() { return .Int(count.to_i64()) }
+    }
+    let stored = if chunks { decoded.len() } else { count }
+    if start+stored > size { resize_stream(mut h, index, start+stored, mut out) }
     if out.unsupported { return .Null }
     let map = stream_map(h.streams[index], 2)
-    for i in 0..count { h.streams[index].bytes[start+i] = map_byte(map, data[i]) }
-    h.streams[index].cursor = start+count
-    h.streams[index].position += count
+    for i in 0..stored { h.streams[index].bytes[start+i] = if chunks { decoded[i] } else { map_byte(map, data[i]) } }
+    h.streams[index].cursor = start+stored
+    h.streams[index].position += stored
     .Int(count.to_i64())
 }
 
@@ -556,6 +650,7 @@ priv fn stream_metadata(mut h: Heap, id: i64, mut out: Output) -> Value {
         mode = stream.mode.clone()
         eof = stream.eof
         if stream.buffered_end > stream.cursor { unread = stream.buffered_end-stream.cursor }
+        unread += stream.decoded.len()-stream.consumed
         if stream.sink is .Input { wrapper = "plainfile" }
         else if stream.sink is .Output { kind = "Output"; mode = "wb" }
         else if stream.data_url { wrapper = "RFC2397"; kind = "RFC2397" }
@@ -624,6 +719,37 @@ priv fn stream_read_ahead(mut stream: DataStream, map: ByteMap, start: u64, end:
     stream.buffered_end = if loaded > stream.bytes.len() { stream.bytes.len() } else { loaded }
 }
 
+// The source cursor advances by encoded bytes. The caller sees only the
+// decoded position and may consume the same bucket across several calls.
+priv fn read_chunks(mut stream: DataStream, line: bool, count: u64) -> Vec<u8> {
+    let chunk = if stream.wrapped { 8192 } else { stream.chunk_size }
+    let result: Vec<u8> = []
+    while result.len() < count {
+        if stream.consumed == stream.decoded.len() {
+            stream.decoded = []
+            stream.consumed = 0
+            let want = if count-result.len() < chunk { count-result.len() } else { chunk }
+            while !stream.eof && stream.decoded.len() < want {
+                let start = stream.cursor
+                if start >= stream.bytes.len() { stream.eof = true; break }
+                let end = if chunk < stream.bytes.len()-start { start+chunk } else { stream.bytes.len() }
+                let bucket = stream.bytes[start..end].to_vec()
+                stream.cursor = end
+                if stream.wrapped && end-start < chunk { stream.eof = true }
+                filter_chunks(mut stream.chain, 1, mut bucket)
+                for b in bucket { stream.decoded.push(b) }
+            }
+            if stream.decoded.is_empty() { break }
+        }
+        let b = stream.decoded[stream.consumed]
+        stream.consumed += 1
+        result.push(b)
+        if line && b == 10 { break }
+    }
+    stream.position += result.len()
+    result
+}
+
 priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
     if op == "stream_is_local" && !(args[0] is .Stream(_)) { return local_path(mut h, args[0], mut out) }
     let .Stream(id) = args[0] else { assert false; return .Null }
@@ -673,12 +799,14 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         let mode = if args.len() > 2 && args[2] is .Int(n) { n & 3 } else { 0 }
         if mode == 0 { mode = if h.streams[index].writable { 3 } else { 1 } }
         let prepend = op == "stream_filter_prepend"
+        if !prepend && (mode & 1) != 0 && h.streams[index].consumed < h.streams[index].decoded.len() { out.unsupported = true; return .Null }
         // Appending immediately transforms unread bytes. Prepending only
         // affects future fills, as does removing a filter.
         if !prepend && (mode & 1) != 0 { compose_filter(mut h.streams[index].buffered_map, kind, false) }
         let handle = h.next_resource
         h.next_resource += 1
-        h.streams[index].chain.push(ByteFilter { id: handle, mode, kind: move kind, prepend, removed: false })
+        if kind == "dechunk" && (mode & 1) != 0 && h.streams[index].buffered_end > h.streams[index].cursor { out.unsupported = true; return .Null }
+        h.streams[index].chain.push(new_filter(handle, mode, move kind, prepend))
         return .Stream(handle)
     }
     if stream_setting(op) {
@@ -702,6 +830,8 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     if h.streams[index].sink is .Input && h.streams[index].writable && op == "ftruncate" { out.unsupported = true; return .Null }
     if !(h.streams[index].sink is .Memory) && !(h.streams[index].sink is .Temporary) && !(h.streams[index].sink is .Input) && op != "fflush" && op != "fwrite" && op != "fputs" &&
         op != "ftell" && op != "feof" && !(op == "fclose" && id > 3) { out.unsupported = true; return .Null }
+    let unread = h.streams[index].consumed < h.streams[index].decoded.len()
+    if unread && (op == "fseek" || op == "ftruncate") { out.unsupported = true; return .Null }
     if op == "fgetcsv" { return csv_read(mut h, index, args, mut out) }
     if op == "fflush" { return .Bool(true) }
     if op == "ftruncate" {
@@ -720,6 +850,8 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     if op == "fclose" {
         h.streams[index].closed = true
         h.streams[index].bytes = []
+        h.streams[index].decoded = []
+        h.streams[index].consumed = 0
         return .Bool(true)
     }
     if op == "fseek" {
@@ -745,8 +877,10 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         }
         return .Int(pos)
     }
-    if op == "feof" { return .Bool(h.streams[index].eof && h.streams[index].cursor >= h.streams[index].buffered_end) }
+    if op == "feof" { return .Bool(!unread && h.streams[index].eof && h.streams[index].cursor >= h.streams[index].buffered_end) }
     if op == "rewind" {
+        h.streams[index].decoded = []
+        h.streams[index].consumed = 0
         h.streams[index].buffered_end = 0
         h.streams[index].position = 0
         h.streams[index].cursor = 0
@@ -781,6 +915,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     }
     let at: u64 = if copy { 3 } else { 2 }
     if args.len() > at && args[at] is .Int(offset) && (offset > 0 || (!copy && offset == 0)) {
+        if unread { out.unsupported = true; return .Null }
         h.streams[index].position = offset.to_u64()
         h.streams[index].cursor = offset.to_u64()
         h.streams[index].eof = false
@@ -788,6 +923,12 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     let start = h.streams[index].cursor
     let size = h.streams[index].bytes.len()
     let available = if start < size { size-start } else { 0 }
+    if unread || chunked(h.streams[index].chain, 1) {
+        if op != "stream_get_contents" && op != "fread" && op != "fgets" && op != "fgetc" { out.unsupported = true; return .Null }
+        let result = read_chunks(mut h.streams[index], op == "fgets", if limit < 0 { std.u64.MAX } else { limit.to_u64() })
+        if result.is_empty() && (op == "fgetc" || op == "fgets") { return .Bool(false) }
+        return .Binary(move result)
+    }
     let map = stream_map(h.streams[index], 1)
     if op == "fpassthru" {
         // PHP disables mmap for either filter chain, even on a read.
@@ -1098,12 +1239,25 @@ priv fn stream_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Va
                 }
                 if (mode & 1) != 0 { compose_filter(mut map, kind, false) }
                 // URL filters have no independently visible resource handles.
-                chain.push(ByteFilter { id: 0, mode, kind: move kind, prepend: false, removed: false })
+                chain.push(new_filter(0, mode, move kind, false))
             }
         }
-        if op != "fopen" && map.active {
-            for i in 0..bytes.len() { bytes[i] = map_byte(map, bytes[i]) }
+    }
+    // Seek on the encoded stream. The length limit applies after decoding.
+    if op == "file_get_contents" && args.len() > 3 && args[3] is .Int(offset) && offset != 0 {
+        let size = bytes.len().to_i64()
+        if offset < -size {
+            diagnose(mut out, "Warning: file_get_contents(): Failed to seek to position $offset in the stream")
+            return .Bool(false)
         }
+        if offset >= size { return .Binary([]) }
+        let skip = if offset < 0 { size+offset } else { offset }
+        bytes = bytes[skip.to_u64()..].to_vec()
+    }
+    if op != "fopen" && chunked(chain, 1) {
+        filter_chunks(mut chain, 1, mut bytes)
+    } else if op != "fopen" && map.active {
+        for b in mut bytes { b = map_byte(map, b) }
     }
     if op == "readfile" {
         let end = bytes.len()
@@ -1139,19 +1293,9 @@ priv fn stream_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Va
         }
         let sink = if resources == 1 && binary_text(args[0]) != "php://memory" { StreamSink.Input } else { StreamSink.Memory }
         let access = if sink is .Input || data_url { binary_text(args[1]) } else { "" }
-        h.streams.push(DataStream { id, sink, filter_prefix: filters.clone(), chain: move chain, buffered_map: plain_bytes(), uri: uri.clone(), mode: move access, buffered_end: 0, chunk_size: 8192, buffered: sink is .Input, read_capacity: 0, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
+        h.streams.push(DataStream { id, sink, filter_prefix: filters.clone(), chain: move chain, buffered_map: plain_bytes(), decoded: [], consumed: 0, uri: uri.clone(), mode: move access, buffered_end: 0, chunk_size: 8192, buffered: sink is .Input, read_capacity: 0, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
         return .Stream(id)
     }
-    let offset = if args.len() > 3 && args[3] is .Int(n) { n } else { 0 }
-    let size = bytes.len().to_i64()
-    if offset < -size {
-        diagnose(mut out, "Warning: file_get_contents(): Failed to seek to position $offset in the stream")
-        return .Bool(false)
-    }
-    let first = if offset < 0 { size+offset } else { offset }
-    if first >= size { return .Binary([]) }
-    let end = if limit < size-first { first+limit } else { size }
-    let result: Vec<u8> = []
-    for i in first.to_u64()..end.to_u64() { result.push(bytes[i]) }
-    .Binary(move result)
+    if limit < bytes.len().to_i64() { bytes.truncate(limit.to_u64()) }
+    .Binary(move bytes)
 }
