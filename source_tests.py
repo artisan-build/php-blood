@@ -2085,8 +2085,14 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
             echo $p; var_dump($p == $p->__toString());
         }''')
     for case in ['double_construct', 'export_basic', 'toString_basic', 'getPosition_basic', 'isVariadic_basic', 'invalidMethodInConstructor',
-                 'DefaultValueConstant_basic1', 'DefaultValueConstant_basic2', 'DefaultValueConstant_error']:
+                 'DefaultValueConstant_basic1', 'DefaultValueConstant_basic2', 'DefaultValueConstant_error', 'new_initializer']:
         compare_source('ReflectionParameter '+case, *fixture_parts(reflection / ('ReflectionParameter_'+case+'.phpt')))
+    compare_source('Trait class defaults keep distinct spellings after composition', b'''<?php
+        trait Names { function show($a = __CLASS__, $b = self::class, $c = parent::class) {} }
+        class Base {} class Child extends Base { use Names; }
+        foreach ((new ReflectionMethod(Child::class, 'show'))->getParameters() as $p) {
+            echo $p; var_dump($p->getDefaultValueConstantName(), $p->getDefaultValue());
+        }''')
     for case in ['001', 'getExtensionName', 'isDeprecated_basic',
                  'construct.001', 'getClosureThis', 'getClosureUsedVariables', 'getClosure_basic',
                  'getNamespaceName', 'isAnonymous', 'isClosure_basic', 'isGenerator_basic', 'isVariadic_basic']:

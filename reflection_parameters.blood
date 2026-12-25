@@ -169,6 +169,8 @@ priv fn construct_parameter(mut h: Heap, code: Vec<Instruction>, id: u64, mut ar
 // Reflection reports the lexical name before namespace fallback or lookup.
 // An undefined constant can still have a perfectly valid name here.
 priv fn parameter_constant(text: str, mut out: Output) -> str {
+    if text == "#@class" { return "__CLASS__" }
+    if text == "#@self" || text == "#@parent" { return "" }
     if text.starts_with("#branch:") || text.starts_with("#cast:") { return "" }
     if text.starts_with("[") || text.contains(" ") || text.starts_with("#;") || text.starts_with("#dim:") || text.starts_with("#prop:") || text.starts_with("#unary:") || text.starts_with("#coalesce:") || text.starts_with("#fresh:") || text.starts_with("#object:") { return "" }
     if text.starts_with("#") { return text[1..].clone().split("|")[0].clone() }
@@ -385,11 +387,23 @@ priv fn initializer_text(mut h: Heap, code: Vec<Instruction>, owner: str, fallba
         if target < code.len() && code[target].words[0] == "lambda" { return "Closure(${code[target].words[1]})" }
     }
     if fallback.starts_with("#object:") {
-        let name = fallback[8..]
+        let parts = fallback.split(":")
+        let name = parts[1]
         if name.is_empty() { out.unsupported = true; return "" }
-        if name == "self" || name == "parent" { return "new $name()" }
-        return "new \\$name()"
+        let text = if name == "self" || name == "parent" { "new $name(" } else { "new \\$name(" }
+        for i in 0..(parts.len()-2)/2 {
+            if i != 0 { text.push(", ") }
+            let label = parts[2+2*i]
+            if !label.is_empty() { text.push("$label: ") }
+            let arg = binary_text(literal("s${parts[3+2*i]}"))
+            let tokens = DefaultTokens { items: arg.split(","), cursor: 0 }
+            text.push(reflected_operand(mut h, code, owner, mut tokens, true, mut out))
+        }
+        text.push(")")
+        return text
     }
+    if fallback == "#@self" { return "self::class" }
+    if fallback == "#@parent" { return "parent::class" }
     let constant = parameter_constant(fallback, mut out)
     if !constant.is_empty() {
         if constant.contains("::") && constant.contains("\\") { return "\\$constant" }

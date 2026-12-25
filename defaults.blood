@@ -93,21 +93,23 @@ priv fn object_initializer(mut p: Parser) -> str fails { std.Malformed } {
     if peek(p) == "static" { emit(mut p, line, ["declaration_error", "\"static\" is not allowed in compile-time constants"]) }
     if peek(p) == "class" || is_variable(p) { fail std.Malformed { at: line } }
     let name = class_reference(mut p)?
+    let arguments = ""
     if accept(mut p, "(") {
         while !accept(mut p, ")") {
-            name = ""
+            let label = ""
             if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == ":" {
-                let _ = identifier(mut p)?
+                label = identifier(mut p)?
                 expect(mut p, ":")?
             }
-            if peek(p) == "new" { let _ = object_initializer(mut p)? }
-            else { let _ = class_initializer(mut p, line)? }
+            let arg = if peek(p) == "new" { object_initializer(mut p)? } else { class_initializer(mut p, line)? }
+            if arg.len() > 65536 { fail std.Malformed { at: line } }
+            arguments.push(":$label:${std.enc.hex_str(arg)}")
             if !accept(mut p, ",") { expect(mut p, ")")?; break }
         }
     }
     if accept(mut p, ".") || accept(mut p, "<") || accept(mut p, ">") { let _ = class_initializer(mut p, line)?; name = "" }
-    // The callee replays all expressions. Reflection can describe a bare constructor directly.
-    "#object:$name"
+    // The callee replays the original expression. Reflection needs its spelling only.
+    "#object:$name$arguments"
 }
 
 // Check only values known at declaration time. Constants, objects and
@@ -317,7 +319,10 @@ priv fn conditional_initializer(mut p: Parser, site: u64, minimum: u64) -> str f
             emit(mut p, line, ["declaration_error", "Constant expression contains invalid operations"])
             p.cursor += 1
             "n"
-        } else if std.text.eq_ignore_ascii_case(peek(p), "__CLASS__") { p.cursor += 1; "self::class" }
+        } else if std.text.eq_ignore_ascii_case(peek(p), "__CLASS__") {
+            p.cursor += 1
+            if lexical_magic(p, "__TRAIT__").is_empty() { "self::class" } else { "#@class" }
+        }
         else if std.text.eq_ignore_ascii_case(peek(p), "__PROPERTY__") {
             p.cursor += 1
             let parts = p.context.split("::")
@@ -338,7 +343,9 @@ priv fn conditional_initializer(mut p: Parser, site: u64, minimum: u64) -> str f
             let error = if name == "class" { relative_scope_error(p, owner) } else { "" }
             if error.is_empty() { error = constant_scope_error(owner, name) }
             if !error.is_empty() { emit(mut p, at, ["declaration_error", move error]) }
-            "$owner::$name"
+            if name == "class" && (owner == "self" || owner == "parent") && !lexical_magic(p, "__TRAIT__").is_empty() {
+                "#@$owner"
+            } else { "$owner::$name" }
         } else { initializer(mut p, site)? }
         if peek(p) == "(" {
             emit(mut p, at, ["declaration_error", "Constant expression contains invalid operations"])
@@ -612,6 +619,7 @@ priv fn folded_prefix(h: Heap, signs: str, text: str, mut remaining: u64) -> Val
 // an inherited constant or overrides the name it refers to.
 priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str, mut active: Vec<str>, mut out: Output) -> Value {
     if text.starts_with("#object:") {
+        if text[8..].contains(":") { out.unsupported = true; return .Null }
         let name = unalias(h, lexical_class(code, owner, text[8..].clone()))
         if name.is_empty() || implementation(code, name, "__construct") < code.len() ||
             (class_at(code, name) == code.len() && !std.text.eq_ignore_ascii_case(name, "stdClass")) {
@@ -783,6 +791,11 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
                 let _ = active.pop() ?? ""
                 move v
             }
+        } else if item == "#@class" || item == "#@self" { Value.Binary(std.bytes.of_str(owner)) }
+        else if item == "#@parent" {
+            let parent = parent_name(code, owner)
+            if parent.is_empty() { out.fatal = "Error: Cannot use \"parent\" when current class scope has no parent" }
+            Value.Binary(std.bytes.of_str(parent))
         } else if item == "#@property" { Value.Binary([]) }
         else if item.starts_with("#") { read_global_constant(mut h, code, item[1..].clone().split("|"), mut out) }
         else { literal(item) }
