@@ -585,6 +585,7 @@ if __name__ == '__main__':
                          'strings/strtr_variation6', 'strings/strtr_empty_search_string',
                          'strings/str_getcsv_001', 'file/fputcsv_variation17',
                          'streams/bug44818',
+                         'strings/utf8', 'strings/bug43957',
                          'strings/quoted_printable_encode_002', 'strings/convert_uuencode_basic', 'strings/uuencode',
                          'strings/strncmp_basic', 'strings/strncmp_variation1', 'strings/strncmp_variation2',
                          'strings/parse_str_basic4', 'strings/strncmp_variation3', 'strings/strncmp_variation8',
