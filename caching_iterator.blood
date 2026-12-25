@@ -56,10 +56,10 @@ priv fn cache_offset(mut h: Heap, state: u64, method: str, raw: Value, move valu
 
 // The inner iterator already points at the next element. The wrapper holds
 // the current value, its key, flags, full cache, nested trace and saved text.
-priv fn cache_step(mut h: Heap, state: u64, inner: u64, method: str, mut budget: IteratorBudget, mut out: Output) -> Value {
+priv fn cache_step(mut h: Heap, code: Vec<Instruction>, state: u64, inner: u64, method: str, mut budget: IteratorBudget, mut out: Output) -> Value {
     let .Int(flags) = detail(h, state, 3) else { assert false; return .Null }
     if method == "getFlags" { return .Int(if detail(h, state, 1) == Value.Undefined { flags } else { flags | 65536 }) }
-    if method == "hasNext" { return dual_advance(mut h, inner, "valid", 0, mut budget, mut out) }
+    if method == "hasNext" { return dual_advance(mut h, code, inner, "valid", 0, mut budget, mut out) }
     if method == "getCache" || method == "count" {
         if !full_cache(h, state, mut out) { return .Null }
         let .Array(cache) = detail(h, state, 4) else { assert false; return .Null }
@@ -77,15 +77,15 @@ priv fn cache_step(mut h: Heap, state: u64, inner: u64, method: str, mut budget:
     }
     if method == "rewind" {
         clear_cache(mut h, state)
-        let _ = dual_advance(mut h, inner, "rewind", 0, mut budget, mut out)
+        let _ = dual_advance(mut h, code, inner, "rewind", 0, mut budget, mut out)
         if !out.fatal.is_empty() { set_detail(mut h, state, 5, .Binary(std.bytes.of_str("rewind"))); return .Null }
     }
     set_detail(mut h, state, 1, .Undefined)
     set_detail(mut h, state, 2, .Undefined)
     set_detail(mut h, state, 6, .Binary([]))
-    if dual_advance(mut h, inner, "valid", 0, mut budget, mut out) != Value.Bool(true) { return .Null }
-    let data = dual_advance(mut h, inner, "current", 0, mut budget, mut out)
-    let key = dual_advance(mut h, inner, "key", 0, mut budget, mut out)
+    if dual_advance(mut h, code, inner, "valid", 0, mut budget, mut out) != Value.Bool(true) { return .Null }
+    let data = dual_advance(mut h, code, inner, "current", 0, mut budget, mut out)
+    let key = dual_advance(mut h, code, inner, "key", 0, mut budget, mut out)
     set_detail(mut h, state, 1, data.clone())
     set_detail(mut h, state, 2, key.clone())
     if (flags & 256) != 0 {
@@ -100,7 +100,7 @@ priv fn cache_step(mut h: Heap, state: u64, inner: u64, method: str, mut budget:
     }
     // A conversion error still consumes the inner element.
     let failure = std.mem.take(mut out.fatal)
-    let _ = dual_advance(mut h, inner, "next", 0, mut budget, mut out)
+    let _ = dual_advance(mut h, code, inner, "next", 0, mut budget, mut out)
     if !out.fatal.is_empty() { set_detail(mut h, state, 5, .Binary(std.bytes.of_str("next"))) }
     else { out.fatal = move failure }
     .Null

@@ -2115,7 +2115,7 @@ for ($i = 0; $i < 2; ++$i) {
     for case in ['ArrayObject/array_009', 'iterator_024', 'iterator_028', 'iterator_070', 'spl_004',
                  'spl_iterator_caching_getcache_error', 'spl_iterator_caching_count_basic',
                  'spl_cachingiterator___toString_basic', 'spl_iterator_caching_count_error', 'spl_caching_iterator_constructor_flags',
-                 'iterator_013', 'spl_006', 'bug74519',
+                 'iterator_013', 'iterator_027', 'spl_006', 'bug74519',
                  'iterator_010', 'iterator_011', 'iterator_012', 'iterator_032', 'iterator_038', 'gh19577',
                  'spl_limit_iterator_check_limits', 'spl_iterator_iterator_constructor', 'ArrayObject/array_016',
                  'spl_iterator_getcallchildren', 'spl_recursive_iterator_iterator_key_case',
