@@ -2163,7 +2163,8 @@ for ($i = 0; $i < 2; ++$i) {
         $m=new MultipleIterator(3);$a=new ArrayIterator([1,2]);$m->attachIterator($a,'left');
         $copy=clone $m;$copy->next();var_dump($copy->getFlags(),$copy->current(),$m->current());
         $copy->detachIterator($a);var_dump($copy->countIterators(),$m);''')
-    for case in ['CallbackFilterIteratorTest', 'spl_iterator_apply_error_001', 'multiple_iterator_001', 'heap_top_variation_003', 'SplDoublyLinkedList_bottom_empty', 'SplDoublyLinkedList_lifoMode',
+    for case in ['CallbackFilterIteratorTest', 'RecursiveCallbackFilterIteratorTest',
+                 'spl_iterator_apply_error_001', 'multiple_iterator_001', 'heap_top_variation_003', 'SplDoublyLinkedList_bottom_empty', 'SplDoublyLinkedList_lifoMode',
                  'SplDoublyLinkedList_offsetUnset_greater_than_elements', 'SplDoublyLinkedList_top_empty',
                  'SplQueue_setIteratorMode', 'SplQueue_setIteratorMode_param_lifo', 'SplStack_setIteratorMode',
                  'spl_iterator_to_array_error', 'SplFixedArray_change_size_during_iteration', 'SplFixedArray_offsetExists_less_than_zero',
@@ -2318,6 +2319,21 @@ for ($i = 0; $i < 2; ++$i) {
         $i=new CallbackFilterIterator(new ArrayIterator([3]),fn($v)=>$v+4);
         var_dump($i->accept()); $i->rewind(); var_dump($i->accept());
         try {$i->__construct();} catch(Throwable $e){echo $e;}''')
+    compare_source('a failed recursive filter rewind restores the parent before next', b'''<?php
+        $a=new RecursiveArrayIterator([1,[2,3],4]);
+        $f=new RecursiveCallbackFilterIterator($a,function($v){
+            if($v===2) throw new Exception('stop'); return true;
+        });
+        $i=new RecursiveIteratorIterator($f);
+        $i->rewind();
+        try {$i->next();} catch(Throwable $e){echo $e;}
+        var_dump($i->getDepth(),$i->current()); $i->next(); var_dump($i->current());''')
+    compare_source('recursive filter child errors distinguish a scalar from exhaustion', b'''<?php
+        $f=new RecursiveCallbackFilterIterator(new RecursiveArrayIterator([1]),fn()=>true);
+        $f->rewind();
+        try {$f->getChildren();} catch(Throwable $e){echo $e;}
+        $f->next();
+        try {$f->getChildren();} catch(Throwable $e){echo $e;}''')
     compare_source('a FilterIterator override sees the candidate and its original key', b'''<?php
         class Odd extends FilterIterator {
             function accept():bool {
@@ -2339,7 +2355,8 @@ for ($i = 0; $i < 2; ++$i) {
         $a=new ArrayIterator([new Text,5]);$i=new CachingIterator($a,257);
         try {$i->rewind();} catch(Throwable $e){echo $e;}
         var_dump($i->valid(),$i->key(),$a->key(),$i->__toString());''')
-    for case in ['CallbackFilterIteratorTest-002', 'ArrayObject/array_005', 'ArrayObject/array_009', 'iterator_003', 'iterator_005', 'iterator_024', 'iterator_028', 'iterator_068', 'iterator_070', 'spl_004',
+    for case in ['CallbackFilterIteratorTest-002', 'RecursiveCallbackFilterIterator_trampoline_usage',
+                 'ArrayObject/array_005', 'ArrayObject/array_009', 'iterator_003', 'iterator_005', 'iterator_024', 'iterator_028', 'iterator_068', 'iterator_070', 'spl_004',
                  'recursive_tree_iterator_003', 'recursive_tree_iterator_setpostfix',
                  'RecursiveIteratorIterator_invalid_aggregate',
                  'spl_iterator_caching_getcache_error', 'spl_iterator_caching_count_basic',

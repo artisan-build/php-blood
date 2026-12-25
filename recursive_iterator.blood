@@ -45,7 +45,7 @@ priv fn leave_level(mut h: Heap, stack: u64) {
     release(mut h, entry.cell)
 }
 
-priv fn recursive_step(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, mut out: Output) -> Value {
+priv fn recursive_step(mut h: Heap, code: Vec<Instruction>, id: u64, method: str, pc: u64, mut entry: u64, mut out: Output) -> Value {
     let .Array(stack) = h.cells[h.tables[id].reflected_object].value else { out.unsupported = true; return .Null }
     let mode = h.tables[stack].spl_flags
     if h.tables[id].lineage[0] == "RecursiveTreeIterator" && (method == "current" || method == "key" || method == "getentry" || method == "getprefix") {
@@ -53,9 +53,7 @@ priv fn recursive_step(mut h: Heap, code: Vec<Instruction>, id: u64, method: str
     }
     if method == "rewind" {
         while h.tables[stack].entries.len() > 1 { leave_level(mut h, stack) }
-        let .Object(root) = detail(h, stack, 0) else { assert false; return .Null }
-        let _ = dual_step(mut h, code, root, "rewind", 0, mut out)
-        h.tables[stack].cursor = 0
+        h.tables[stack].cursor = 4
     }
     // Inspect, descend after SELF_FIRST, advance, or emit an interrupted parent.
     for _ in 0..100000 {
@@ -63,7 +61,16 @@ priv fn recursive_step(mut h: Heap, code: Vec<Instruction>, id: u64, method: str
         let .Object(inner) = detail(h, stack, depth) else { assert false; return .Null }
         if method != "rewind" && method != "next" { return dual_step(mut h, code, inner, method, 0, mut out) }
         let phase = h.tables[stack].cursor
-        if phase == 2 { let _ = dual_step(mut h, code, inner, "next", 0, mut out) }
+        if phase == 2 || phase == 4 {
+            let action = if phase == 2 { "next" } else { "rewind" }
+            if h.tables[inner].lineage[0] == "RecursiveCallbackFilterIterator" {
+                if pc >= code.len() { out.unsupported = true; return .Null }
+                // Resume by inspecting the accepted candidate, without moving twice.
+                h.tables[stack].cursor = 0
+                entry = filter_step(mut h, code, pc, action, 0, std.u64.MAX, 0, mut out)
+                if entry != pc+1 { return .Null }
+            } else { let _ = dual_step(mut h, code, inner, action, 0, mut out) }
+        }
         if !out.fatal.is_empty() || out.unsupported { return .Null }
         h.tables[stack].cursor = 2
         if phase == 3 { return .Null }
@@ -86,16 +93,36 @@ priv fn recursive_step(mut h: Heap, code: Vec<Instruction>, id: u64, method: str
         let child = recursive_child(mut h, code, inner, false, mut out)
         if !out.fatal.is_empty() || out.unsupported { return .Null }
         let .Object(next) = child else { out.unsupported = true; return .Null }
-        if h.tables[next].lineage[0] != "RecursiveArrayIterator" && h.tables[next].lineage[0] != "RecursiveCachingIterator" { out.unsupported = true; return .Null }
+        if h.tables[next].lineage[0] != "RecursiveArrayIterator" && h.tables[next].lineage[0] != "RecursiveCachingIterator" && h.tables[next].lineage[0] != "RecursiveCallbackFilterIterator" { out.unsupported = true; return .Null }
         let cell = create(mut h, move child)
         let token = handle(mut h)
         h.cells[cell].iterator_handle = token
         append_dense(mut h, stack, cell)
-        let _ = dual_step(mut h, code, next, "rewind", 0, mut out)
-        h.tables[stack].cursor = 0
+        h.tables[stack].cursor = 4
     }
     out.unsupported = true
     .Null
+}
+
+priv fn child_error_trace(mut h: Heap, id: u64, outer: u64, mut out: Output) {
+    let receiver = outer
+    let cursor = id
+    while h.tables[cursor].lineage[0] == "RecursiveCallbackFilterIterator" {
+        let .Array(state) = h.cells[h.tables[cursor].reflected_object].value else { return }
+        let .Object(inner) = detail(h, state, 0) else { return }
+        if detail(h, state, 5) is .Binary(_) {
+            let callback = detail(h, state, 6)
+            let args = trace_inputs(mut h, [.Null, move callback])
+            prepend_internal_frame(mut h, 0, "__construct", "RecursiveCallbackFilterIterator", receiver, args)
+            return
+        }
+        receiver = h.tables[state].entries[0].cell
+        let empty = allocate(mut h)
+        let class = h.tables[inner].lineage[0].clone()
+        prepend_internal_frame(mut h, 0, "getChildren", class, receiver, empty)
+        cursor = inner
+    }
+    child_constructor_trace(mut h, cursor, receiver, mut out)
 }
 
 priv fn child_constructor_trace(mut h: Heap, id: u64, receiver: u64, mut out: Output) {
@@ -195,7 +222,7 @@ priv fn recursive_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, 
     }
     let .Array(stack) = h.cells[h.tables[id].reflected_object].value else { out.unsupported = true; return .Null }
     let depth = h.tables[stack].entries.len()-1
-    if collection_methods("Iterator").contains(method) || method == "getprefix" || method == "getentry" { return recursive_step(mut h, code, id, method, mut out) }
+    if collection_methods("Iterator").contains(method) || method == "getprefix" || method == "getentry" { return recursive_step(mut h, code, id, method, pc, mut next, mut out) }
     if method == "getdepth" { return .Int(depth.to_i64()) }
     if method == "getmaxdepth" { return if h.tables[id].spl_flags == -1 { Value.Bool(false) } else { Value.Int(h.tables[id].spl_flags) } }
     if method == "setmaxdepth" {
@@ -224,7 +251,7 @@ priv fn initialize_traversal(mut h: Heap, code: Vec<Instruction>, id: u64, w: Ve
     let .Object(root) = source else { return }
     let tree = h.tables[id].lineage[0] == "RecursiveTreeIterator"
     let flags: i64 = 0
-    if h.tables[root].lineage[0] != "RecursiveArrayIterator" && h.tables[root].lineage[0] != "RecursiveCachingIterator" {
+    if h.tables[root].lineage[0] != "RecursiveArrayIterator" && h.tables[root].lineage[0] != "RecursiveCachingIterator" && (tree || h.tables[root].lineage[0] != "RecursiveCallbackFilterIterator") {
         if inherits(h.tables[root], "RecursiveIterator") { out.unsupported = true }
         else if tree { out.fatal = "TypeError: RecursiveCachingIterator::__construct(): Argument #1 ($$iterator) must be of type RecursiveIterator, ${given_type(h, source)} given" }
         else { out.fatal = "InvalidArgumentException: An instance of RecursiveIterator or IteratorAggregate creating it is required" }
