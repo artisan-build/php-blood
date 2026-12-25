@@ -867,12 +867,20 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
             path = move dst
             continue
         }
-        if qualified { let _ = literal_scope(mut p, path, false) }
+        let fixed_scope = qualified && literal_scope(mut p, path, false)
+        if qualified && !p.code.is_empty() {
+            let last = p.code[p.code.len()-1].words
+            if last[0] == "class_name" && last[1] == path { fixed_scope = true }
+        }
         if !direct && (qualified || is_variable(p) || peek(p) == "{") {
             let variable_scope = !path.starts_with("@")
             let receiver = temporary(mut p)
             emit(mut p, line, ["copy", receiver.clone(), move path])
-            if expression_scope { emit(mut p, receiver_line, ["check_scope", receiver.clone()]) }
+            // A runtime class must exist before PHP evaluates a braced
+            // member name. A literal class is looked up after the name.
+            if qualified && !fixed_scope && peek(p) == "{" {
+                emit(mut p, receiver_line, ["load_scope", ":$receiver", "required"])
+            } else if expression_scope { emit(mut p, receiver_line, ["check_scope", receiver.clone()]) }
             if qualified && is_variable(p) && !variable_method(p, p.cursor) {
                 let field = take_token(mut p)?
                 path = temporary(mut p)
