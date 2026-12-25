@@ -44,6 +44,18 @@ priv fn dimension_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
     let path = if w[0] == "ref" { w[2].clone() } else { w[1].clone() }
     let parts = path.split("/")
     let root = h.vars[variable(parts[0])]
+    if w[0] == "dimension" && code[pc].target == std.u64.MAX-2 && h.cells[root].value is .Array(_) {
+        let end = pc
+        while end+1 < code.len() && code[end+1].words[0] == "dimension" && code[end+1].words[1].starts_with("${code[end].words[2]}/") { end += 1 }
+        if end > pc && end+1 < code.len() && (reference_dimension(h, code, end) || named_reference(h, code, code[end+1], code[end].words[2])) {
+            let address = path.clone()
+            for i in pc+1..end+1 { address.push(code[i].words[1][code[i-1].words[2].len()..]) }
+            let named = code[end+1].words[0] == "spread_args"
+            let dst = if named { code[end].words[2].clone() } else { code[end+1].words[1].clone() }
+            execute(mut h, ["ref", move dst, move address], mut out)
+            return if named { end+1 } else { end+2 }
+        }
+    }
     dimension_at(mut h, code, pc, root, parts, mut out)
 }
 

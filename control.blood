@@ -914,6 +914,7 @@ priv fn call_result(code: Vec<Instruction>, i: u64, path: str) -> bool {
     let w = code[i-1].words
     if w[0] == "call" || w[0] == "invoke" || w[0] == "callable" || w[0] == "parent_hook" { return w[2] == path }
     (w[0] == "function_exists" || w[0] == "get_object_vars" || w[0] == "get_mangled_object_vars" ||
+        w[0] == "debug_backtrace" || w[0] == "compact" || w[0] == "get_class_methods" || w[0] == "get_class_vars" ||
         w[0] == "array_mutate" || w[0] == "named_lookup" || array_edit(w[0]) ||
         w[0] == "range" || w[0] == "array_column" || window_builtin(w[0]) || array_reader(w[0])) && w[1] == path
 }
@@ -1010,15 +1011,8 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
                 p.code[i-1].words = temporary_argument_error(p.code[i-1], late)
                 continue
             }
-            if by_ref && i > 0 && p.code[i-1].target == std.u64.MAX-2 && p.code[i-1].words[0] == "dimension" && p.code[i-1].words[2] == p.code[i].words[2] {
-                let source = p.code[i-1].words[1].clone()
-                p.code[i-1].words = ["jump"]
-                p.code[i-1].target = i
-                p.code[i].words[2] = move source
-                if named { p.code[i].words.push("live") } else { p.code[i].words[0] = "ref" }
-                continue
-            }
             let j = i
+            let returned = false
             while by_ref && j > 0 && (p.code[j-1].words[0] == "fetch" || p.code[j-1].words[0] == "dimension") {
                 let path = p.code[i].words[2].clone()
                 let slot = p.code[j-1].words[2].clone()
@@ -1027,12 +1021,18 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
                 let source = if p.code[j].words[0] == "dimension" { p.code[j].words[1].clone() }
                     else { "${p.code[j].words[1]}/.${p.code[j].words[3]}" }
                 p.code[i].words[2] = "$source${path[slot.len()..]}"
+                returned = p.code[j].words[0] == "dimension" && p.code[j].target == std.u64.MAX-2
                 p.code[j].words = ["jump"]
                 p.code[j].target = i
+                if returned { break }
                 if j > 0 && p.code[j-1].words[0] == "check_var" && p.code[j-1].words[1] == p.code[i].words[2] {
                     p.code[j-1].words = ["jump"]
                     p.code[j-1].target = i
                 }
+            }
+            if returned {
+                if named { p.code[i].words.push("live") } else { p.code[i].words[0] = "ref" }
+                continue
             }
             if by_ref && j > 0 && p.code[i].words[2].starts_with("@") {
                 let source = p.code[i].words[2].split("/")[0].clone()
