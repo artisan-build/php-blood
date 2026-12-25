@@ -1860,7 +1860,11 @@ for ($i = 0; $i < 2; ++$i) {
         $q=new SplPriorityQueue;$q->insert('old',1);
         try{$q->__unserialize([[],['flags'=>3,'heap_elements'=>[['priority'=>2,'data'=>'new'],[]]]]);}
         catch(Throwable $e){echo $e->getMessage();}var_dump($q,$q->extract());''')
-    for case in ['heap_top_variation_003', 'SplDoublyLinkedList_bottom_empty', 'SplDoublyLinkedList_lifoMode',
+    compare_source('MultipleIterator clones reset flags but share their child cursors', b'''<?php
+        $m=new MultipleIterator(3);$a=new ArrayIterator([1,2]);$m->attachIterator($a,'left');
+        $copy=clone $m;$copy->next();var_dump($copy->getFlags(),$copy->current(),$m->current());
+        $copy->detachIterator($a);var_dump($copy->countIterators(),$m);''')
+    for case in ['multiple_iterator_001', 'heap_top_variation_003', 'SplDoublyLinkedList_bottom_empty', 'SplDoublyLinkedList_lifoMode',
                  'SplDoublyLinkedList_offsetUnset_greater_than_elements', 'SplDoublyLinkedList_top_empty',
                  'SplQueue_setIteratorMode', 'SplQueue_setIteratorMode_param_lifo', 'SplStack_setIteratorMode',
                  'spl_iterator_to_array_error', 'SplFixedArray_change_size_during_iteration', 'SplFixedArray_offsetExists_less_than_zero',
@@ -1871,7 +1875,7 @@ for ($i = 0; $i < 2; ++$i) {
         if result != 'pass':
             raise SystemExit(f'SPL/{case}: {result}')
         print('PASS SPL', case)
-    for case in ['SplHeap_isEmpty', 'heap_001', 'heap_002', 'heap_007', 'heap_008', 'heap_009',
+    for case in ['bug70053', 'SplHeap_isEmpty', 'heap_001', 'heap_002', 'heap_007', 'heap_008', 'heap_009',
                  'heap_it_current_empty', 'spl_heap_isempty', 'pqueue_001', 'pqueue_003', 'pqueue_004',
                  'pqueue_compare_basic', 'pqueue_current_error', 'spl_pq_top_basic', 'spl_pq_top_error_empty',
                  'SplHeap_serialize_error_handling', 'SplPriorityQueue_unserialize_invalid_flags',
