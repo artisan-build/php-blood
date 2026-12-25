@@ -52,6 +52,7 @@ COMPANIONS = {
     ROOT / 'traits/bug74922b.inc': 'a9e3d09d99ce578b8152c3d6fa51cca36604f4f271188b531df50da359dcc682',
     ROOT.parents[1] / 'ext/standard/tests/url/urls.inc': '07df82a201429af848c05735e9346a1a7cf1e58377d4f1fec57c52c80e6fb1ee',
     ROOT.parents[1] / 'ext/standard/tests/general_functions/parse_ini_booleans.data': '503be9a247c9f8344a0553ff5aad30fde917fd47daa3b23c9c8880bbc18166f9',
+    ROOT.parents[1] / 'ext/standard/tests/general_functions/parse_ini_basic.data': '7f889b25d19f68654de1645ac6a15e7f3ff0550034428e96323ab07552d5fa61',
     ROOT.parents[1] / 'ext/standard/tests/array/compare_function.inc': '5b529c077a165fa1d076782aa45f3885502580f96508be5354eaff0af5763797',
     ROOT.parents[1] / 'ext/standard/tests/math/allowed_rounding_error.inc': '09ce18ba2134e1ab6d2489695dea462fbdb3cb02366af95db40d72ac4f225a4e',
     ROOT.parents[1] / 'tests/lang/015.inc': '55ea543e0f584c719727fab676797601fa1ca5a8ec791ccd19b4710f3fbe116d',
@@ -237,7 +238,7 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
                 args.extend(['--highlight', name.decode(), value])
         for name, value in options.items():
             if (name in (b'disable_classes', b'opcache.optimization_level', b'opcache.jit_hot_func', b'pcre.jit')
-                    or name.startswith(b'session.') or b'[' in name
+                    or name.startswith((b'session.', b'INI:')) or b'[' in name
                     or (name in (b'register_argc_argv', b'zend.exception_ignore_args') and not value)):
                 args.extend(['--config-only', name.decode(), str(value)])
         for name, value in environment.items():

@@ -67,8 +67,9 @@ priv fn ini_raw(input: Vec<u8>, mut i: u64) -> Value {
     byte_window(input, start, stop)
 }
 
-// Resolve only the request's environment. No host configuration is visible.
-priv fn ini_expansion(mut h: Heap, input: Vec<u8>, mut i: u64, line: IniLine, mut bytes: Vec<u8>, mut out: Output) -> bool {
+// Request startup directives precede environment entries, even when empty.
+priv fn ini_expansion(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: IniLine, mut bytes: Vec<u8>, depth: u64, mut out: Output) -> bool {
+    if depth >= 64 { out.unsupported = true; return false }
     i += 1
     let start = i
     while i < input.len() && input[i] != '}' && !(input[i] == ':' && i+1 < input.len() && input[i+1] == '-') { i += 1 }
@@ -79,26 +80,21 @@ priv fn ini_expansion(mut h: Heap, input: Vec<u8>, mut i: u64, line: IniLine, mu
         // A single character followed by :- loses the scanner's token tie.
         if key.len() < 2 { let _ = ini_problem(mut out, line, "TC_FALLBACK, expecting TC_VARNAME"); return false }
         i += 2
-        let first = i
-        while i < input.len() && input[i] != '}' {
-            if input[i] == '{' { out.unsupported = true; return false }
-            i += 1
-        }
+        if !ini_fragments(mut h, input, mut i, input.len(), mut line, mut fallback, true, depth+1, mut out) { return false }
         if i == input.len() { let _ = ini_problem(mut out, line, "end of file, expecting '}'"); return false }
-        if i >= first+2 && (input[first] == 34 || input[first] == 39) && input[i-1] == input[first] {
-            fallback = input[first+1..i-1].to_vec()
-        } else {
-            // Fallbacks resolve constants, but scanner keywords like yes
-            // and off are ordinary text here.
-            fallback = input[first..i].to_vec()
-            let name = std.text.from_utf8_slice(fallback) ?? ""
-            let constant = named_constant(h, name)
-            if constant != Value.Undefined && convert(mut h, constant, "string", mut out) is .Binary(value) { fallback = value.clone() }
-        }
     } else if key.is_empty() { let _ = ini_problem(mut out, line, "'}', expecting TC_VARNAME"); return false }
     i += 1
-    for entry in h.environment {
-        if entry.key == key { fallback = entry.value.clone(); break }
+    let setting = startup_value(mut h, std.text.from_utf8_slice(key) ?? "", out)
+    if setting is .Binary(text) { fallback = text.clone() }
+    else if setting is .Array(_) {
+        let pin = create(mut h, setting)
+        release(mut h, pin)
+        out.unsupported = true
+        return false
+    } else {
+        for entry in h.environment {
+            if entry.key == key { fallback = entry.value.clone(); break }
+        }
     }
     if bytes.len()+fallback.len() > 1048576 { out.unsupported = true; return false }
     for b in fallback { bytes.push(b) }
@@ -116,28 +112,14 @@ priv fn ini_atom(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: IniLine, typ
         if b == '=' { return ini_problem(mut out, line, "'='") }
         if b == 36 && i < input.len() && input[i] == '{' {
             if keyword { return ini_problem(mut out, line, "TC_DOLLAR_CURLY") }
-            if !ini_expansion(mut h, input, mut i, line, mut bytes, mut out) { return .Undefined }
+            if !ini_expansion(mut h, input, mut i, mut line, mut bytes, 0, mut out) { return .Undefined }
             quoted = true
             end = bytes.len()
         } else if b == 34 || b == 39 {
             if keyword { return ini_problem(mut out, line, if b == 34 { "'\"'" } else { "TC_RAW" }) }
             if b == 34 { bytes.truncate(end) }
             quoted = true
-            while i < input.len() && input[i] != b {
-                if b == 34 && input[i] == 36 && i+1 < input.len() && input[i+1] == '{' {
-                    i += 1
-                    if !ini_expansion(mut h, input, mut i, line, mut bytes, mut out) { return .Undefined }
-                    continue
-                }
-                if b == 34 && input[i] == 10 { line.number += 1 }
-                if b == 34 && input[i] == 92 && i+1 < input.len() && (input[i+1] == 34 || input[i+1] == 92 || input[i+1] == 36) { i += 1 }
-                bytes.push(input[i])
-                i += 1
-            }
-            if i == input.len() && b == 39 { return ini_problem(mut out, line, "end of file") }
-            if i == input.len() { return ini_problem(mut out, line, "end of file, expecting TC_DOLLAR_CURLY or TC_QUOTED_STRING or '\"'") }
-            i += 1
-            if b == 34 { while i < input.len() && ini_space(input[i]) { i += 1 } }
+            if !ini_quoted(mut h, input, mut i, input.len(), mut line, mut bytes, 0, mut out) { return .Undefined }
             end = bytes.len()
         } else {
             if b == '|' || b == '&' || b == '~' || b == '!' || b == '^' || b == '(' || b == ')' {
@@ -275,11 +257,58 @@ priv fn ini_expression(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: IniLin
     }
 }
 
-priv fn ini_name(input: Vec<u8>, start: u64, end: u64, raw: bool) -> Value {
-    if !raw && end >= start+2 && (input[start] == 34 || input[start] == 39) && input[end-1] == input[start] {
-        return string_key(input[start+1..end-1].to_vec())
+priv fn ini_quoted(mut h: Heap, input: Vec<u8>, mut i: u64, end: u64, mut line: IniLine, mut bytes: Vec<u8>, depth: u64, mut out: Output) -> bool {
+    let quote = input[i-1]
+    while i < end && input[i] != quote {
+        if quote == 34 {
+            if input[i] == 36 && i+1 < end && input[i+1] == '{' {
+                i += 1
+                if !ini_expansion(mut h, input, mut i, mut line, mut bytes, depth, mut out) { return false }
+                continue
+            }
+            if input[i] == 10 { line.number += 1 }
+            if input[i] == 92 && i+1 < end {
+                // A backslash at the end of a Windows path survives the quote.
+                let next = input[i+1]
+                if next == 92 || next == 36 || (next == 34 && i+2 < input.len() && input[i+2] != 10 && input[i+2] != 13) { i += 1 }
+            }
+        }
+        bytes.push(input[i])
+        i += 1
     }
-    string_key(input[start..end].to_vec())
+    if i >= end {
+        let _ = ini_problem(mut out, line, if quote == 39 { "end of file" } else { "end of file, expecting TC_DOLLAR_CURLY or TC_QUOTED_STRING or '\"'" })
+        return false
+    }
+    i += 1
+    if quote == 34 { while i < end && ini_space(input[i]) { i += 1 } }
+    true
+}
+
+// Offsets and fallbacks resolve constants. Section labels only interpolate.
+priv fn ini_fragments(mut h: Heap, input: Vec<u8>, mut i: u64, end: u64, mut line: IniLine, mut bytes: Vec<u8>, constants: bool, depth: u64, mut out: Output) -> bool {
+    while i < end {
+        let b = input[i]
+        if depth > 0 && b == '}' { break }
+        if b == 36 && i+1 < end && input[i+1] == '{' {
+            i += 1
+            if !ini_expansion(mut h, input, mut i, mut line, mut bytes, depth, mut out) { return false }
+        } else if b == 34 || b == 39 {
+            i += 1
+            if !ini_quoted(mut h, input, mut i, end, mut line, mut bytes, depth, mut out) { return false }
+        } else {
+            let start = i
+            while i < end && input[i] != 34 && input[i] != 39 && !(depth > 0 && input[i] == '}') &&
+                !(input[i] == 36 && i+1 < end && input[i+1] == '{') { i += 1 }
+            let value = if constants { named_constant(h, std.text.from_utf8_slice(input[start..i]) ?? "") } else { Value.Undefined }
+            if value != Value.Undefined && convert(mut h, value, "string", mut out) is .Binary(text) {
+                if bytes.len()+text.len() > 1048576 { out.unsupported = true; return false }
+                for c in text { bytes.push(c) }
+            } else { for j in start..i { bytes.push(input[j]) } }
+        }
+        if bytes.len() > 1048576 || i > end { out.unsupported = true; return false }
+    }
+    true
 }
 
 priv fn parse_ini_text(mut h: Heap, args: Vec<Value>, file: bool, mut out: Output) -> Value {
@@ -327,9 +356,12 @@ priv fn parse_ini_text(mut h: Heap, args: Vec<Value>, file: bool, mut out: Outpu
             let start = i
             while i < input.len() && input[i] != ']' && input[i] != 10 && input[i] != 13 { i += 1 }
             if i == input.len() || input[i] != ']' { let _ = ini_problem(mut out, line, "end of file, expecting ']'"); break }
+            let label: Vec<u8> = []
+            if raw { label = input[start..i].to_vec() }
+            else if !ini_fragments(mut h, input, mut start, i, mut line, mut label, false, 0, mut out) { break }
             if sections {
                 table = allocate(mut h)
-                query_field(mut h, root, [ini_name(input, start, i, raw)], .Array(table))
+                query_field(mut h, root, [string_key(label)], .Array(table))
             }
             i += 1
             continue
@@ -356,7 +388,11 @@ priv fn parse_ini_text(mut h: Heap, args: Vec<Value>, file: bool, mut out: Outpu
         keys.push(string_key(input[start..bracket].to_vec()))
         if bracket < end {
             if input[end-1] != ']' { out.unsupported = true; break }
-            keys.push(if end == bracket+2 { Value.Null } else { ini_name(input, bracket+1, end-1, false) })
+            let pos = bracket+1
+            while pos < end-1 && ini_space(input[pos]) { pos += 1 }
+            let offset: Vec<u8> = []
+            if !ini_fragments(mut h, input, mut pos, end-1, mut line, mut offset, true, 0, mut out) { break }
+            keys.push(if offset.is_empty() { Value.Null } else { string_key(offset) })
         }
         i += 1
         while i < input.len() && ini_space(input[i]) { i += 1 }
