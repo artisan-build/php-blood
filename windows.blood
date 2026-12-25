@@ -26,7 +26,7 @@ priv fn window_builtin(op: str) -> bool {
     if op == "random_bytes" || op == "random_int" { return true }
     if op == "header" || op == "header_remove" || op == "http_response_code" { return true }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return true }
-    if op == "php_sapi_name" || op == "ini_parse_quantity" { return true }
+    if op == "php_sapi_name" || op == "ini_parse_quantity" || op == "parse_ini_string" { return true }
     if op == "str_getcsv" || op == "get_resources" || op == "fopen" || stream_builtin(op) { return true }
     if autoload_builtin(op) { return true }
     if calendar_builtin(op) { return true }
@@ -68,7 +68,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "get_html_translation_table" { return 0 }
     if class_probe(op) { return 1 }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" { return 1 }
-    if op == "constant" || op == "defined" || op == "ini_parse_quantity" { return 1 }
+    if op == "constant" || op == "defined" || op == "ini_parse_quantity" || op == "parse_ini_string" { return 1 }
     if op == "addcslashes" { return 2 }
     if op == "serialize" || op == "unserialize" || op == "http_build_query" || op == "parse_url" { return 1 }
     if math_builtin(op) { return if op == "log" { 1 } else { window_labels(op).len() } }
@@ -161,6 +161,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "version_compare" => ["version1", "version2", "operator"],
         "assert" => ["assertion", "description"],
         "ini_parse_quantity" => ["shorthand"],
+        "parse_ini_string" => ["ini_string", "process_sections", "scanner_mode"],
         "fdiv" | "intdiv" => ["num1", "num2"],
         "var_export" | "print_r" => ["value", "return"],
         "str_replace" | "str_ireplace" => ["search", "replace", "subject", "count"],
@@ -574,6 +575,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
                 if i == 4 { args[i] = .Binary(['\\']) }
                 continue
             }
+            if op == "parse_ini_string" && i == 1 { args[i] = .Bool(false); continue }
             if op == "http_build_query" && i == 1 { args[i] = .Binary([]); continue }
             if op == "http_build_query" && i == 2 { args[i] = .Null; continue }
             if (op == "mktime" || op == "gmmktime") && i > 0 { args[i] = .Null; continue }
@@ -669,6 +671,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let hint = match label {
+            "ini_string" => "string", "scanner_mode" => "int",
             "allowed_tags" => "array|string|null",
             "short_options" => "string", "long_options" => "array",
             "from" | "to" => if stream { "resource" } else if label == "from" && argc == 2 { "array" } else { "string" },
@@ -797,6 +800,12 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if stream_builtin(op) { return stream_operation(mut h, op, args, mut out) }
     if op == "define" { return register_constant(mut h, binary_text(args[0]), args[1], false, [], mut out) }
     if op == "constant" || op == "defined" { return .Null }
+    if op == "parse_ini_string" {
+        let first = out.notices.len()
+        let result = parse_ini_text(mut h, args, mut out)
+        notice_origin(mut out, first, op, args)
+        return result
+    }
     if op == "ini_parse_quantity" && args[0] is .Binary(bytes) {
         let first = out.notices.len()
         let result = ini_quantity(bytes, "", mut out)

@@ -1,0 +1,221 @@
+namespace php_blood
+
+priv fn ini_space(b: u8) -> bool { b == 32 || b == 9 }
+
+priv fn ini_keyword(text: str) -> Value {
+    match std.text.ascii_lower_str(text) {
+        "true" | "yes" | "on" => .Bool(true),
+        "false" | "no" | "off" | "none" => .Bool(false),
+        "null" => .Null,
+        _ => .Undefined,
+    }
+}
+
+priv fn ini_scalar(mut h: Heap, move bytes: Vec<u8>, typed: bool, mut out: Output) -> Value {
+    let text = std.text.from_utf8_slice(bytes) ?? ""
+    let word = ini_keyword(text)
+    if word != Value.Undefined {
+        if typed { return word }
+        return if word == Value.Bool(true) { .Binary([49]) } else { .Binary([]) }
+    }
+    if !text.is_empty() && identifier_start(text.byte(0)) {
+        let constant = named_constant(h, text)
+        if constant != Value.Undefined { return convert(mut h, constant, "string", mut out) }
+    }
+    // The scanner accepts signed integers, but only unsigned decimal
+    // fractions. Exponents stay strings even when PHP would add them.
+    if typed && !bytes.is_empty() && bytes[0] != '+' && !bytes.contains('e') && !bytes.contains('E') {
+        let parsed = numeric(bytes)
+        if parsed.full && (parsed.value is .Int(_) || (bytes[0] != '-' && bytes.contains('.'))) { return parsed.value.clone() }
+    }
+    .Binary(move bytes)
+}
+
+priv fn ini_problem(mut out: Output, line: u64, detail: str) -> Value {
+    diagnose(mut out, "Warning: syntax error, unexpected $detail in Unknown on line $line\n")
+    .Undefined
+}
+
+priv fn ini_raw(input: Vec<u8>, mut i: u64) -> Value {
+    let start = i
+    let stop = input.len()
+    let quote = start
+    while i < input.len() && input[i] != 10 && input[i] != 13 {
+        if input[i] == 34 { quote = i }
+        if input[i] == ';' && stop == input.len() { stop = i }
+        i += 1
+    }
+    if stop > i { stop = i }
+    if start < i && input[start] == 34 && quote > start && quote >= stop { stop = quote+1 }
+    while stop > start && ini_space(input[stop-1]) { stop -= 1 }
+    if stop >= start+2 && input[start] == 34 && input[stop-1] == 34 { return byte_window(input, start+1, stop-1) }
+    byte_window(input, start, stop)
+}
+
+// Resolve only the request's environment. No host configuration is visible.
+priv fn ini_expansion(mut h: Heap, input: Vec<u8>, mut i: u64, line: u64, mut bytes: Vec<u8>, mut out: Output) -> bool {
+    i += 1
+    let start = i
+    while i < input.len() && input[i] != '}' && !(input[i] == ':' && i+1 < input.len() && input[i+1] == '-') { i += 1 }
+    if i == input.len() { let _ = ini_problem(mut out, line, "end of file, expecting TC_FALLBACK or '}'"); return false }
+    let key = input[start..i].to_vec()
+    let fallback: Vec<u8> = []
+    if input[i] == ':' {
+        // A single character followed by :- loses the scanner's token tie.
+        if key.len() < 2 { let _ = ini_problem(mut out, line, "TC_FALLBACK, expecting TC_VARNAME"); return false }
+        i += 2
+        let first = i
+        while i < input.len() && input[i] != '}' {
+            if input[i] == '{' { out.unsupported = true; return false }
+            i += 1
+        }
+        if i == input.len() { let _ = ini_problem(mut out, line, "end of file, expecting '}'"); return false }
+        if i >= first+2 && (input[first] == 34 || input[first] == 39) && input[i-1] == input[first] {
+            fallback = input[first+1..i-1].to_vec()
+        } else {
+            // Fallbacks resolve constants, but scanner keywords like yes
+            // and off are ordinary text here.
+            fallback = input[first..i].to_vec()
+            let name = std.text.from_utf8_slice(fallback) ?? ""
+            let constant = named_constant(h, name)
+            if constant != Value.Undefined && convert(mut h, constant, "string", mut out) is .Binary(value) { fallback = value.clone() }
+        }
+    } else if key.is_empty() { let _ = ini_problem(mut out, line, "'}', expecting TC_VARNAME"); return false }
+    i += 1
+    for entry in h.environment {
+        if entry.key == key { fallback = entry.value.clone(); break }
+    }
+    if bytes.len()+fallback.len() > 1048576 { out.unsupported = true; return false }
+    for b in fallback { bytes.push(b) }
+    true
+}
+
+priv fn ini_value(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: u64, typed: bool, mut out: Output) -> Value {
+    let bytes: Vec<u8> = []
+    let quoted = false
+    let end: u64 = 0
+    while i < input.len() && input[i] != 10 && input[i] != 13 && input[i] != ';' {
+        let b = input[i]
+        i += 1
+        if b == '=' { return ini_problem(mut out, line, "'='") }
+        if b == 36 && i < input.len() && input[i] == '{' {
+            if !ini_expansion(mut h, input, mut i, line, mut bytes, mut out) { return .Undefined }
+            quoted = true
+            end = bytes.len()
+        } else if b == 34 || b == 39 {
+            quoted = true
+            while i < input.len() && input[i] != b {
+                if b == 34 && input[i] == 36 && i+1 < input.len() && input[i+1] == '{' {
+                    i += 1
+                    if !ini_expansion(mut h, input, mut i, line, mut bytes, mut out) { return .Undefined }
+                    continue
+                }
+                if b == 34 && input[i] == 10 { line += 1 }
+                if b == 34 && input[i] == 92 && i+1 < input.len() && (input[i+1] == 34 || input[i+1] == 92 || input[i+1] == 36) { i += 1 }
+                bytes.push(input[i])
+                i += 1
+            }
+            if i == input.len() && b == 39 { return ini_problem(mut out, line, "end of file") }
+            if i == input.len() { return ini_problem(mut out, line, "end of file, expecting TC_DOLLAR_CURLY or TC_QUOTED_STRING or '\"'") }
+            i += 1
+            while i < input.len() && ini_space(input[i]) { i += 1 }
+            end = bytes.len()
+        } else {
+            if b == '|' || b == '&' || b == '~' || b == '!' || b == '^' || b == '(' || b == ')' {
+                out.unsupported = true
+                return .Undefined
+            }
+            bytes.push(b)
+            if !ini_space(b) { end = bytes.len() }
+        }
+    }
+    bytes.truncate(end)
+    if quoted { return .Binary(move bytes) }
+    ini_scalar(mut h, move bytes, typed, mut out)
+}
+
+priv fn ini_name(input: Vec<u8>, start: u64, end: u64, raw: bool) -> Value {
+    if !raw && end >= start+2 && (input[start] == 34 || input[start] == 39) && input[end-1] == input[start] {
+        return string_key(input[start+1..end-1].to_vec())
+    }
+    string_key(input[start..end].to_vec())
+}
+
+priv fn parse_ini_text(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
+    let .Binary(input) = args[0] else { assert false; return .Null }
+    let sections = args.len() > 1 && args[1] == Value.Bool(true)
+    let mode = if args.len() > 2 { args[2].clone() } else { Value.Int(0) }
+    let raw = mode == Value.Int(1)
+    if !raw && mode != Value.Int(0) && mode != Value.Int(2) { diagnose(mut out, "Warning: Invalid scanner mode"); return .Bool(false) }
+    let root = allocate(mut h)
+    let table = root
+    let line: u64 = 1
+    let i: u64 = 0
+    while i < input.len() && input[i] != 0 { i += 1 }
+    input.truncate(i)
+    i = 0
+    if input.len() >= 3 && input[0] == 239 && input[1] == 187 && input[2] == 191 { i = 3 }
+    loop {
+        if i == input.len() { return .Array(root) }
+        if ini_space(input[i]) { i += 1; continue }
+        if input[i] == 10 || input[i] == 13 {
+            if input[i] == 13 && i+1 < input.len() && input[i+1] == 10 { i += 1 }
+            i += 1
+            line += 1
+            continue
+        }
+        if input[i] == ';' {
+            while i < input.len() && input[i] != 10 && input[i] != 13 { i += 1 }
+            continue
+        }
+        if input[i] == '[' {
+            i += 1
+            let start = i
+            while i < input.len() && input[i] != ']' && input[i] != 10 && input[i] != 13 { i += 1 }
+            if i == input.len() || input[i] != ']' { let _ = ini_problem(mut out, line, "end of file, expecting ']'"); break }
+            if sections {
+                table = allocate(mut h)
+                query_field(mut h, root, [ini_name(input, start, i, raw)], .Array(table))
+            }
+            i += 1
+            continue
+        }
+        let start = i
+        while i < input.len() && input[i] != '=' && input[i] != ';' && input[i] != 10 && input[i] != 13 && input[i] != '[' && input[i] != 34 { i += 1 }
+        if i < input.len() && input[i] == 34 { let _ = ini_problem(mut out, line, "'\"'"); break }
+        let bracket = i
+        if i < input.len() && input[i] == '[' {
+            while i < input.len() && input[i] != '=' && input[i] != ';' && input[i] != 10 && input[i] != 13 { i += 1 }
+        }
+        if i == input.len() || input[i] != '=' { continue }
+        let end = i
+        while end > start && ini_space(input[end-1]) { end -= 1 }
+        if start == end { let _ = ini_problem(mut out, line, "'='"); break }
+        let name = std.text.from_utf8_slice(input[start..end]) ?? ""
+        let word = ini_keyword(name)
+        if word != Value.Undefined {
+            let token = if word == Value.Null { "NULL_NULL" } else if word == Value.Bool(true) { "BOOL_TRUE" } else { "BOOL_FALSE" }
+            let _ = ini_problem(mut out, line, token)
+            break
+        }
+        let keys: Vec<Value> = []
+        if bracket > end { bracket = end }
+        keys.push(string_key(input[start..bracket].to_vec()))
+        if bracket < end {
+            if input[end-1] != ']' { out.unsupported = true; break }
+            keys.push(if end == bracket+2 { Value.Null } else { ini_name(input, bracket+1, end-1, false) })
+        }
+        i += 1
+        while i < input.len() && ini_space(input[i]) { i += 1 }
+        if i < input.len() && input[i] == ';' {
+            while i < input.len() && input[i] != 10 && input[i] != 13 { i += 1 }
+            if i == input.len() { let _ = ini_problem(mut out, line, "end of file"); break }
+        }
+        let value = if raw { ini_raw(input, mut i) } else { ini_value(mut h, input, mut i, mut line, mode == Value.Int(2), mut out) }
+        if value == Value.Undefined { break }
+        query_field(mut h, table, keys, move value)
+    }
+    let pin = create(mut h, .Array(root))
+    release(mut h, pin)
+    .Bool(false)
+}
