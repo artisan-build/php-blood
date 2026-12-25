@@ -137,8 +137,8 @@ priv fn restore_fixed(mut h: Heap, id: u64, data: u64, mut out: Output) {
 }
 
 // The user-visible iterator owns a native cursor which in turn keeps the
-// fixed array alive. Each getIterator() allocates both object handles.
-priv fn fixed_iterator(mut h: Heap, id: u64) -> Value {
+// container alive. Each getIterator() allocates both object handles.
+priv fn internal_iterator(mut h: Heap, id: u64) -> Value {
     let cursor = marker_object(mut h, "InternalIterator")
     let owner = create(mut h, .Object(id))
     h.tables[cursor].reflected_object = owner
@@ -149,28 +149,44 @@ priv fn fixed_iterator(mut h: Heap, id: u64) -> Value {
     .Object(wrapper)
 }
 
-priv fn fixed_source(h: Heap, id: u64) -> u64 {
+priv fn iterator_owner(h: Heap, id: u64) -> u64 {
     let .Object(cursor) = h.cells[h.tables[id].reflected_object].value else { assert false; return 0 }
     let .Object(array) = h.cells[h.tables[cursor].reflected_object].value else { assert false; return 0 }
-    iterator_storage(h, array)
+    array
 }
 
-priv fn fixed_step(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) {
+priv fn internal_position(mut h: Heap, id: u64, owner: u64, advance: bool) -> u64 {
+    let pos = h.tables[id].cursor
+    if h.tables[owner].lineage[0] == "WeakMap" {
+        let src = iterator_storage(h, owner)
+        // Expiring the current key moves the cursor before next() advances it.
+        pos = storage_entry(h, src, pos)
+        if advance && pos < h.tables[src].entries.len() { pos = storage_entry(h, src, pos+1) }
+    } else if advance { pos += 1 }
+    h.tables[id].cursor = pos
+    pos
+}
+
+priv fn internal_step(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) {
     let w = code[pc].words
     let method = std.text.ascii_lower_str(w[1])
-    let src = fixed_source(h, id)
-    let index = h.tables[id].cursor
+    let owner = iterator_owner(h, id)
+    let weak = h.tables[owner].lineage[0] == "WeakMap"
+    let src = iterator_storage(h, owner)
+    let index = internal_position(mut h, id, owner, method == "next" && w.len() == 4)
     let valid = index < h.tables[src].entries.len()
     let result = Value.Null
     if w.len() != 4 { out.fatal = "ArgumentCountError: InternalIterator::$method() expects exactly 0 arguments, ${w.len()-4} given" }
     else if method == "valid" { result = .Bool(valid) }
-    else if method == "key" { result = .Int(index.to_i64()) }
+    else if method == "key" {
+        if !weak { result = .Int(index.to_i64()) }
+        else if valid { result = h.tables[src].entries[index].key.clone() }
+    }
     else if method == "rewind" { h.tables[id].cursor = 0 }
-    else if method == "next" { h.tables[id].cursor += 1 }
     else if method == "current" {
         if valid { result = h.cells[h.tables[src].entries[index].cell].value.clone() }
-        else { out.fatal = "OutOfBoundsException: Index invalid or out of range" }
-    } else { out.fatal = "Error: Call to undefined method InternalIterator::${w[1]}()"; return }
+        else if !weak { out.fatal = "OutOfBoundsException: Index invalid or out of range" }
+    } else if method != "next" { out.fatal = "Error: Call to undefined method InternalIterator::${w[1]}()"; return }
     if !out.fatal.is_empty() { builtin_error(mut h, code, pc, "InternalIterator->$method", 4, mut out) }
     else { write_slot(mut h, w[2], move result, mut out) }
 }
@@ -194,7 +210,7 @@ priv fn fixed_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, method
     if argc != count {
         let expected = if method == "__construct" { "at most 1 argument" } else if count == 1 { "exactly 1 argument" } else { "exactly $count arguments" }
         out.fatal = "ArgumentCountError: SplFixedArray::$label() expects $expected, $argc given"
-    } else if method == "getiterator" { result = fixed_iterator(mut h, id) }
+    } else if method == "getiterator" { result = internal_iterator(mut h, id) }
     else if method == "__serialize" { result = .Array(fixed_properties(mut h, id)) }
     else if method == "__unserialize" {
         let arg = read_value(h, w[4], mut out)

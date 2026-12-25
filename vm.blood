@@ -115,9 +115,10 @@ priv fn advance_iterator(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         if h.tables[obj].lineage[0] == "WeakMap" { iterator_storage(h, obj) }
         else if h.tables[obj].lineage[0] == "InternalIterator" && !h.tables[obj].interfaces.is_empty() {
             if by_ref { out.fatal = "Error: An iterator cannot be used with foreach by reference"; return done }
-            if n == 0 { h.tables[obj].cursor = 0 } else { h.tables[obj].cursor += 1 }
-            n = h.tables[obj].cursor.to_i64()
-            fixed_source(h, obj)
+            let owner = iterator_owner(h, obj)
+            if n == 0 { h.tables[obj].cursor = 0 }
+            n = internal_position(mut h, obj, owner, n != 0).to_i64()
+            iterator_storage(h, owner)
         }
         else if spl_backed(h.tables[obj]) && implementation(code, h.tables[obj].lineage[0], "getIterator") == code.len() {
             if by_ref && fixed_backed(h.tables[obj]) { out.fatal = "Error: An iterator cannot be used with foreach by reference"; return done }
@@ -2365,7 +2366,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         } else if (op == "construct" || op == "invoke") && !h.loaders.is_empty() && reflection_loader(mut h, code, pc, mut out) is .Some(loader) {
             next = loader
         } else if op == "invoke" && h.cells[h.vars[variable(ins.words[3])]].value is .Object(id) && h.tables[id].lineage[0] == "InternalIterator" && !h.tables[id].interfaces.is_empty() {
-            fixed_step(mut h, code, pc, id, mut out)
+            internal_step(mut h, code, pc, id, mut out)
             if ins.words[3].starts_with("@") { bind(mut h, .Var(variable(ins.words[3])), 0) }
         } else if (op == "invoke" || op == "construct") && (array_iterator_call(mut h, code, pc, mut out) || sensitive_call(mut h, ins.words, mut out) || marker_call(mut h, code, ins.words, mut out) || reflection_call(mut h, code, ins.words, mut out)) {
             if op == "invoke" && pc+1 < code.len() && code[pc+1].words[0] == "discard" {
