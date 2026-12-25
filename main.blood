@@ -315,6 +315,7 @@ priv fn read_dimensions(h: Heap, parts: Vec<str>, update: str, mut fixed: str, m
             let name = property_name(h, parts[i][1..].clone(), mut out)
             c = property_read(h, obj, name, mut out)
             if c == 0 || !out.fatal.is_empty() { return .Null }
+            if i+1 == parts.len() { return read_property_value(h, obj, name, c) }
             continue
         }
         if h.cells[c].value is .Object(id) {
@@ -617,7 +618,9 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
     if p is .Item { table, index } && h.tables[table].handle != 0 {
         let field = h.tables[table].fields[index].clone()
         let strict = h.strict
-        let checked = declared_value(mut h, v, field.hint, strict, mut out)
+        let checked = if inherits(h.tables[table], "DateInterval") && interval_component(field.name) {
+            interval_assignment(mut h, field.name, v, mut out)
+        } else { declared_value(mut h, v, field.hint, strict, mut out) }
         if checked == Value.Undefined {
             out.fatal = "TypeError: Cannot assign ${given_type(h, v)} to ${property_label(field)}"
         } else {

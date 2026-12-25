@@ -1289,6 +1289,13 @@ if __name__ == '__main__':
         var_dump(strlen(random_bytes(length:256)),strlen($f(257)),strlen($f('513')));
         try { $f(-1); } catch (ValueError $e) { echo $e->getMessage(); }''')
     date_tests = root.parents[1] / 'ext/date/tests'
+    # The EXPECT section ends in a newline that PHP does not emit. Use PHPT
+    # matching for the oracle only, then compare both CLI modes byte for byte.
+    path = date_tests / 'date_interval_format.phpt'
+    parts = read_fixture(path)
+    if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
+        raise SystemExit(f'Failed {path}')
+    print('PASS date', path.stem)
     compare_source('current dates preserve zones and explicit epoch overrides', b'''<?php
         $before = time();
         $d = new DateTimeImmutable(timezone: new DateTimeZone('+05:45'));
@@ -1306,7 +1313,36 @@ if __name__ == '__main__':
                 var_dump($delta, date_interval_format($delta, '%R%Y-%M-%D %H:%I:%S.%F %a'));
             }
         }''')
-    for case in ['DateInterval_format', 'DateInterval_format_a',
+    compare_source('intervals accumulate days but replace months and narrow only some display fields', b'''<?php
+        foreach (['P1M1W/P2M2D', 'P2147483648DT2147483648S', 'PT', 'P1D1W', 42] as $s) {
+            try {
+                $i = new DateInterval(duration: $s);
+                var_dump($i, $i->format('%m %D %S %a'));
+            } catch (DateMalformedIntervalStringException $e) { echo $e; }
+        }''')
+    compare_source('calendar month overflow, immutable results and fractional borrowing', b'''<?php
+        $d = new DateTimeImmutable('2023-01-31 23:59:59.900000+05:30');
+        $i = new DateInterval('P1M');
+        $next = $d->add(interval: $i);
+        var_dump($d, $next, $next->sub($i));
+        $i->invert = 1;
+        $i->f = 0.25;
+        var_dump($d->sub($i));
+        $d->add($i);
+        (void) $d->sub($i);
+    ''')
+    compare_source('interval field assignments return the input before coercion', b'''<?php
+        $i = new DateInterval('P1D');
+        var_dump($i->m = '2.3', $i->m);
+        foreach ([0.000249, -1, 1.1234569] as $f) {
+            var_dump($i->f = $f, $i->f, get_object_vars($i)['f'], $i->format('%F'));
+            unset($i->f);
+            var_dump($i->f);
+        }
+    ''')
+    for case in ['bug80998', 'bug76462', 'bug75222', 'bug69587', 'bug52738',
+                 'date_add_basic', 'date_sub_basic', 'DateInterval_format', 'DateInterval_format_a', 'DateInterval_days_prop1',
+                 'DateInterval_write_property_return',
                  'gmmktime_basic', 'gmmktime_variation8', 'gmdate_variation12_64bits',
                  'localtime_variation4', 'localtime_variation5', 'gh14383', 'gh7758',
                  'date_timestamp_get', 'timestamp-in-dst', 'bug70245', 'bug74652',

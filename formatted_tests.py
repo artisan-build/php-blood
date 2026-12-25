@@ -381,7 +381,7 @@ if __name__ == '__main__':
                      'preg_replace_callback_array2', 'preg_replace_callback_array_error',
                      'preg_replace_callback_array_fatal_error', 'preg_replace_callback_array_numeric_index_error',
                      'preg_replace_callback_array_trampoline', 'preg_replace_callback_trampoline'],
-            'date': ['DateTime_constants', 'DateTimeImmutable_constants', 'DateTimeInterface_constants',
+            'date': ['bug74852', 'bug49778', 'DateTime_constants', 'DateTimeImmutable_constants', 'DateTimeInterface_constants',
                      'getSetMicroseconds', 'date_time_fractions_serialize', 'bug81097', 'gh20764', 'bug74671',
                      'date_time_fractions_create_from_format', 'bug75232', 'bug73426', 'gh11854'],
             'json': ['001', '003', '004', 'bug50224', 'bug73991', 'pass003', 'json_encode_exceptions',

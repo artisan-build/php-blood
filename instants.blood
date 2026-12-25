@@ -215,7 +215,12 @@ priv fn static_date_header(name: str) -> Vec<str> {
 priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) -> Vec<str> {
     if name.contains("::") { return static_date_header(name) }
     let .Object(id) = h.cells[h.vars[variable(slot)]].value else { return [] }
-    if inherits(h.tables[id], "DateInterval") && std.text.eq_ignore_ascii_case(name, "format") { return instant_method_header(name, false) }
+    if inherits(h.tables[id], "DateInterval") {
+        if implementation(code, h.tables[id].lineage[0], name) < code.len() { return [] }
+        if std.text.eq_ignore_ascii_case(name, "__construct") { return ["method", "__construct", "public", "", "$$duration", "", "string"] }
+        if std.text.eq_ignore_ascii_case(name, "format") { return instant_method_header(name, false) }
+        return []
+    }
     let zone = inherits(h.tables[id], "DateTimeZone")
     if !zone && !inherits(h.tables[id], "DateTimeInterface") { return [] }
     if h.tables[id].lineage.len() > 1 && implementation(code, h.tables[id].lineage[0], name) < code.len() { return [] }
@@ -240,6 +245,8 @@ priv fn instant_method_header(name: str, zone: bool) -> Vec<str> {
     if std.text.eq_ignore_ascii_case(name, "__unserialize") { return ["method", "__unserialize", "public", "void", "$$data", "", "array"] }
     match std.text.ascii_lower_str(name) {
         "diff" => ["method", "diff", "public", "DateInterval", "$$targetObject", "", "DateTimeInterface", "$$absolute", "f", "bool"],
+        "add" => ["method", "add", "public", "static", "$$interval", "", "DateInterval"],
+        "sub" => ["method", "sub", "public", "static", "$$interval", "", "DateInterval"],
         "format" => ["method", "format", "public", "string", "$$format", "", "string"],
         "settimestamp" => ["method", "setTimestamp", "public", "static", "$$timestamp", "", "int"],
         "setdate" => ["method", "setDate", "public", "static", "$$year", "", "int", "$$month", "", "int", "$$day", "", "int"],
@@ -339,11 +346,11 @@ priv fn invoke_instant(mut h: Heap, code: Vec<Instruction>, pc: u64, header: Vec
             }
         } else { args.push(read_value(h, w[i], mut out)) }
     }
-    let setter = method.starts_with("set")
+    let setter = method.starts_with("set") || method == "add" || method == "sub"
     if setter && owner == "DateTimeImmutable" && pc+1 < code.len() && code[pc+1].words[0] == "discard" {
         warn_discard("method", "$owner::$method", "as $owner::$method() does not modify the object itself", out.line, mut out)
     }
-    if method == "__construct" {
+    if method == "__construct" && owner != "DateInterval" {
         if (owner == "DateTimeZone" && args.len() != 1) || args.len() > 2 {
             let expected = if owner == "DateTimeZone" { "exactly 1 argument" } else { "at most 2 arguments" }
             out.fatal = "ArgumentCountError: $owner::__construct() expects $expected, ${args.len()} given"
@@ -396,11 +403,14 @@ priv fn invoke_instant(mut h: Heap, code: Vec<Instruction>, pc: u64, header: Vec
         } else {
             let v = if args[0] == Value.Null && !h.strict && (hint == "string" || hint == "int" || hint == "int|float") {
                 diagnose(mut out, "Deprecated: $call: Passing null to parameter #1 ($$$label) of type $hint is deprecated")
-                if method == "format" { Value.Binary([]) } else { Value.Int(0) }
+                if hint == "string" { Value.Binary([]) } else { Value.Int(0) }
             } else { declared_value(mut h, args[0], hint, h.strict, mut out) }
             if v == Value.Undefined {
                 out.fatal = "TypeError: $call: Argument #1 ($$$label) must be of type $hint, ${given_type(h, args[0])} given"
                 Value.Null
+            } else if label == "interval" && v is .Object(delta) {
+                let .Object(id) = h.cells[receiver].value else { assert false; return true }
+                apply_interval(mut h, id, delta, method == "sub", mut out)
             } else if owner == "DateTimeZone" && method == "getOffset" {
                 let .Object(id) = h.cells[receiver].value else { assert false; return true }
                 let .Some(zone) = h.tables[id].timezone else { out.unsupported = true; return true }
@@ -421,7 +431,12 @@ priv fn invoke_instant(mut h: Heap, code: Vec<Instruction>, pc: u64, header: Vec
                 Value.Null
             } else if owner == "DateInterval" && v is .Binary(pattern) {
                 let .Object(id) = h.cells[receiver].value else { assert false; return true }
-                interval_format(h, id, pattern, mut out)
+                if method == "__construct" {
+                    construct_interval(mut h, id, pattern, mut out)
+                    if !out.fatal.is_empty() { args[0] = v.clone() }
+                    Value.Null
+                }
+                else { interval_format(h, id, pattern, mut out) }
             } else if factory { timestamp_object(mut h, owner, v, mut out) }
             else {
                 let .Object(id) = h.cells[receiver].value else { assert false; return true }

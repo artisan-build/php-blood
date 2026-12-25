@@ -56,16 +56,116 @@ priv fn interval_between(mut h: Heap, base: u64, target: u64, absolute: bool, mu
     let number = handle(mut h)
     h.tables[id].handle = number
     h.tables[id].lineage.push("DateInterval")
-    let fields = ["y", "m", "d", "h", "i", "s"]
     // Across offsets the later instant may fall in an earlier local month.
     let years = floor_div(months, 12)
-    let parts = [years, months-years*12, days, clock/3600, clock/60%60, clock%60]
+    let parts: Vec<i64> = [years, months-years*12, days, clock/3600, clock/60%60, clock%60]
+    interval_fields(mut h, id, parts, us, reverse && !absolute, .Int(finish.days-start.days+carry))
+    .Object(id)
+}
+
+priv fn interval_fields(mut h: Heap, id: u64, parts: Vec<i64>, us: i64, inverted: bool, move total: Value) {
+    let fields = ["y", "m", "d", "h", "i", "s"]
     for i in 0..fields.len() { add_field(mut h, id, dynamic_field(fields[i].clone()), .Int(parts[i])) }
     add_field(mut h, id, dynamic_field("f"), .Double((us.to_f64()/1000000.0).to_bits()))
-    add_field(mut h, id, dynamic_field("invert"), .Int(if reverse && !absolute { 1 } else { 0 }))
-    add_field(mut h, id, dynamic_field("days"), .Int(finish.days-start.days+carry))
+    add_field(mut h, id, dynamic_field("invert"), .Int(if inverted { 1 } else { 0 }))
+    add_field(mut h, id, dynamic_field("days"), move total)
     add_field(mut h, id, dynamic_field("from_string"), .Bool(false))
-    .Object(id)
+}
+
+priv fn construct_interval(mut h: Heap, id: u64, input: Vec<u8>, mut out: Output) {
+    if duration_parts(input, mut out) is .Some(parts) {
+        interval_fields(mut h, id, parts, 0, false, .Bool(false))
+    } else if !out.unsupported {
+        let text = std.text.from_utf8_slice(input) ?? ""
+        if text.is_empty() && !input.is_empty() { out.unsupported = true; return }
+        out.fatal = "DateMalformedIntervalStringException: Unknown or bad format ($text)"
+    }
+}
+
+priv fn duration_parts(input: Vec<u8>, mut out: Output) -> Option<Vec<i64>> {
+    let parts: Vec<i64> = [0, 0, 0, 0, 0, 0]
+    let i: u64 = 0
+    let found = false
+    while i < input.len() {
+        let c = input[i]
+        if numeric_space(c) || c == '/' || c == ',' || c == '.' { i += 1; continue }
+        if c == 0 || (c == 'R' && input.len()-i > 1) || (c >= '0' && c <= '9' && input.len()-i >= 8) { out.unsupported = true; return .None }
+        if c != 'P' { return .None }
+        i += 1
+        // A new P resets unit order. Only weeks and days accumulate; other units overwrite.
+        let last: u64 = 0
+        while i < input.len() {
+            if input[i] == 'T' && last < 5 { last = 5; i += 1; continue }
+            let start = i
+            while i < input.len() && input[i] >= '0' && input[i] <= '9' { i += 1 }
+            if i == start { break }
+            if i == input.len() || i-start > 12 { return .None }
+            if input[i] == '-' && i-start == 4 { out.unsupported = true; return .None }
+            let unit: u64 = match input[i] {
+                'Y' => 1, 'M' => if last >= 5 { 7 } else { 2 }, 'W' => 3, 'D' => 4,
+                'H' => 6, 'S' => 8, _ => return .None,
+            }
+            if unit <= last || (last < 5 && unit > 5) { return .None }
+            let slot = if unit <= 2 { unit-1 } else if unit <= 4 { 2 } else { unit-3 }
+            let n = date_number(input, start, i-start)
+            if slot == 2 {
+                let count = if unit == 3 { n*7 } else { n }
+                if parts[slot] > 9223372036854775807-count { out.unsupported = true; return .None }
+                parts[slot] += count
+            } else { parts[slot] = n }
+            last = unit
+            i += 1
+        }
+        if last == 0 || last == 5 { return .None }
+        found = true
+    }
+    if found { .Some(move parts) } else { .None }
+}
+
+priv fn interval_component(name: str) -> bool {
+    match name { "y" | "m" | "d" | "h" | "i" | "s" | "f" | "invert" => true, _ => false }
+}
+
+priv fn interval_assignment(mut h: Heap, name: str, v: Value, mut out: Output) -> Value {
+    if name != "f" {
+        let .Int(n) = convert(mut h, v, "int", mut out) else { out.unsupported = true; return .Null }
+        return .Int(if name == "invert" { signed_int32(n) } else { n })
+    }
+    // The setter truncates once. Never truncate the rounded public float a second time.
+    let fraction = as_float(convert(mut h, v, "float", mut out))
+    if !(fraction >= -1000000000.0 && fraction <= 1000000000.0) { out.unsupported = true; return .Null }
+    let us = (fraction*1000000.0).to_i64()
+    .Double((us.to_f64()/1000000.0).to_bits())
+}
+
+priv fn interval_micros(raw: Value, mut out: Output) -> i64 {
+    let .Double(bits) = raw else { out.unsupported = true; return 0 }
+    let f = std.f64.from_bits(bits)
+    if !(f >= -1000000000.0 && f <= 1000000000.0) { out.unsupported = true; return 0 }
+    (f*1000000.0+if f < 0.0 { -0.5 } else { 0.5 }).to_i64()
+}
+
+priv fn apply_interval(mut h: Heap, id: u64, delta: u64, subtract: bool, mut out: Output) -> Value {
+    let .Some(time) = h.tables[id].instant else { out.unsupported = true; return .Null }
+    let .Int(invert) = calendar_part(h, delta, "invert") else { out.unsupported = true; return .Null }
+    let fraction = interval_micros(calendar_part(h, delta, "f"), mut out)
+    if out.unsupported { return .Null }
+    let sign: i64 = if subtract != (invert != 0) { -1 } else { 1 }
+    let parts: Vec<i64> = []
+    for field in ["y", "m", "d", "h", "i", "s"] {
+        let .Int(n) = calendar_part(h, delta, field) else { out.unsupported = true; return .Null }
+        if n < -1000000000000 || n > 1000000000000 { out.unsupported = true; return .Null }
+        parts.push(sign*n)
+    }
+    // Move to the target month before normalizing the day. February 31 rolls into March.
+    let local = civil_time(time)
+    let month = local.month+parts[1]
+    let years = floor_div(month-1, 12)
+    let day = calendar_day(local.year+parts[0]+years, month-years*12, local.day+parts[2])
+    let us = time.micros+sign*fraction
+    let carry = floor_div(us, 1000000)
+    let clock = local.time+parts[3]*3600+parts[4]*60+parts[5]+carry-zone_seconds(time.zone)
+    store_instant(mut h, id, Instant { seconds: calendar_seconds(day, clock), micros: us-carry*1000000, zone: time.zone })
 }
 
 priv fn interval_format(h: Heap, id: u64, pattern: Vec<u8>, mut out: Output) -> Value {
@@ -90,10 +190,10 @@ priv fn interval_format(h: Heap, id: u64, pattern: Vec<u8>, mut out: Output) -> 
         }
         if field.is_empty() { text.push_byte('%'); text.push_byte(c); continue }
         let raw = calendar_part(h, id, field)
-        let value = if raw is .Int(n) { n } else if field == "f" && raw is .Double(bits) {
-            let fraction = std.f64.from_bits(bits)
-            if !(fraction >= 0.0 && fraction < 1.0) { out.unsupported = true; return .Null }
-            (fraction*1000000.0+0.5).to_i64()
+        if field == "days" && raw == Value.Bool(false) { text.push_str("(unknown)"); continue }
+        // PHP narrows the displayed components except seconds and total days.
+        let value = if raw is .Int(n) { if field == "s" || field == "days" { n } else { signed_int32(n) } } else if field == "f" {
+            interval_micros(raw, mut out)
         } else { out.unsupported = true; return .Null }
         text.push_str(date_digits(value, if c == 'F' { 6 } else if c >= 'A' && c <= 'Z' { 2 } else { 1 }))
     }

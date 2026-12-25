@@ -551,6 +551,10 @@ Three [date extension tests](https://github.com/php/php-src/tree/php-8.5.7/ext/d
 
 [`DateTime::diff`](intervals.blood) and `date_diff` distinguish elapsed days from calendar components. January 31 to March 1, 2023 gives 29 days. Reverse the arguments and PHP reports one month and one day, still 29 elapsed days. The absolute flag clears the sign without recomputing those components. Kin formats intervals from UTC and fixed-offset differences. This does not model daylight-saving transitions.
 
+`new DateInterval('P1W2D')` has `d = 9`, but `days` is false and `%a` prints `(unknown)`. PHP only computes that total when comparing two dates. Kin accepts ordered duration units, including repeated `P` groups. In `P1M1W/P2M2D`, the second month count replaces the first while the days add up. Calendar endpoints and recurrence rules remain outside this parser.
+
+`add` and `sub` normalize the day after moving to the target month. Add a month to January 31, 2023 and PHP lands on March 3. Subtract that month and you get February 3. `DateTimeImmutable` returns a copy; `DateTime`, `date_add` and `date_sub` update the original.
+
 [`ReflectionClassConstant`](reflection_constants.blood) exposes the declaring class, modifiers, enum case status, deprecation, type and value. `getConstants(0)` selects nothing but can still throw if an initializer fails. `getReflectionConstant('Good')->getValue()` can succeed on the same class because it resolves only the named constant. Doc comments and class constant reflector string formatting remain unsupported.
 
 `ReflectionEnum` lists cases in declaration order and excludes constants that alias them. A case reflector can return its singleton or backing value without validating the entire enum. Two cases can both return `1` through reflection before a direct case read rejects the duplicate. Enum reflector string formatting remains unsupported.
