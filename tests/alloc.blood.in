@@ -15,11 +15,11 @@ priv fn request(lines: Vec<str>) needs { Allocator } {
     assert !result.data.is_empty() && result.errors.is_empty()
 }
 
-priv fn call_request(code: Vec<Instruction>) needs { LibMath, Entropy, WallClock, Regex } {
+priv fn call_request(code: Vec<Instruction>) needs { LibMath, Entropy, WallClock, Regex, Digest } {
     call_with_args(code, [], "5")
 }
 
-priv fn call_with_args(code: Vec<Instruction>, move args: Vec<str>, expected: str) needs { LibMath, Entropy, WallClock, Regex } {
+priv fn call_with_args(code: Vec<Instruction>, move args: Vec<str>, expected: str) needs { LibMath, Entropy, WallClock, Regex, Digest } {
     let h = fresh()
     h.script_args = move args
     let out = output(false)
@@ -30,9 +30,22 @@ priv fn call_with_args(code: Vec<Instruction>, move args: Vec<str>, expected: st
     audit(h)
 }
 
+test "string digests release binary buffers across requests" {
+    let code = compile_php("<?php echo strlen(sha1('abc',true))-strlen(md5('abc',true))+1;")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        // OpenSSL caches the provider and algorithm descriptors process-wide.
+        call_request(code)
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "getopt releases repeated options and the script argument snapshot" {
     let code = compile_php("<?php $$argv=[];$$o=getopt('a',['a'],$$i);echo count($$o['a'])+$$i;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_with_args(code, ["-a", "--a"], "5")
@@ -42,7 +55,7 @@ test "getopt releases repeated options and the script argument snapshot" {
 }
 
 test "nested heredocs share a marker without retaining embedded tokens" {
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         // The first compilation has a one-time allocation even for a scalar.
         call_request(compile_php("<?php echo 5;")?)
         let baseline = Allocator.live()
@@ -55,7 +68,7 @@ test "nested heredocs share a marker without retaining embedded tokens" {
 
 test "scanned fields write back through unpacked references" {
     let code = compile_php("<?php $$args=[&$$a,&$$b];sscanf('abc:5','%[a-z]:%d',...$$args);echo $$b;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -66,7 +79,7 @@ test "scanned fields write back through unpacked references" {
 
 test "nested iterator wrappers release cached objects and inner cursors" {
     let code = compile_php("<?php $$it=new LimitIterator(new InfiniteIterator(new ArrayIterator([new stdClass,5])),1,3);foreach($$it as $$v){}unset($$it);echo $$v;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -77,7 +90,7 @@ test "nested iterator wrappers release cached objects and inner cursors" {
 
 test "interrupted recursive traversal releases hidden cursors and preserves the returned child" {
     let code = compile_php("<?php $$it=new RecursiveIteratorIterator(new RecursiveArrayIterator([[[5]],2]));foreach($$it as $$v){$$inner=$$it->getInnerIterator();break;}unset($$it);echo $$inner->current();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -88,7 +101,7 @@ test "interrupted recursive traversal releases hidden cursors and preserves the 
 
 test "recursive array children outlive their parent and release nested objects" {
     let code = compile_php("<?php $$it=new RecursiveArrayIterator([[(object)['v'=>5]],null]);$$child=$$it->getChildren();$$it->next();try{$$it->getChildren();}catch(TypeError $$e){}unset($$it,$$e);echo $$child->current()->v;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -99,7 +112,7 @@ test "recursive array children outlive their parent and release nested objects" 
 
 test "multiple iterator releases generator children after an interrupted loop" {
     let code = compile_php("<?php function g(){yield (object)['v'=>5];yield 6;}$$m=new MultipleIterator;$$m->attachIterator(g());$$m->attachIterator(g());foreach($$m as $$row){break;}unset($$m);echo $$row[1]->v;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -110,7 +123,7 @@ test "multiple iterator releases generator children after an interrupted loop" {
 
 test "multiple iterator rows keep objects alive after detachment" {
     let code = compile_php("<?php $$m=new MultipleIterator;$$a=new ArrayIterator([(object)['v'=>5]]);$$m->attachIterator($$a);foreach($$m as $$k=>$$row){}$$m->detachIterator($$a);unset($$m,$$a);echo $$row[0]->v;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -121,7 +134,7 @@ test "multiple iterator rows keep objects alive after detachment" {
 
 test "priority queue extraction retains returned objects after the heap is released" {
     let code = compile_php("<?php $$q=new SplPriorityQueue;$$q->insert(9,1);$$q->insert((object)['v'=>5],2);$$c=unserialize(serialize($$q));$$o=$$c->extract();unset($$q,$$c);echo $$o->v;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -132,7 +145,7 @@ test "priority queue extraction retains returned objects after the heap is relea
 
 test "dequeued objects survive list removal and round trips" {
     let code = compile_php("<?php $$q=new SplQueue;$$q->enqueue((object)['v'=>5]);$$q->enqueue(9);$$c=unserialize(serialize($$q));$$o=$$c->dequeue();unset($$q,$$c);echo $$o->v;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -143,7 +156,7 @@ test "dequeued objects survive list removal and round trips" {
 
 test "CSV field callbacks release the partial row and the decoded fields" {
     let code = compile_php("<?php class C {function __toString(){return 'a,b c';}} $$f=fopen('php://memory','w+');fputcsv($$f,[1,new C],escape:'');rewind($$f);echo strlen(fgetcsv($$f,escape:'')[1]);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -154,7 +167,7 @@ test "CSV field callbacks release the partial row and the decoded fields" {
 
 test "memory stream buffers and closed resource snapshots leave no owners" {
     let code = compile_php("<?php $$f=fopen('php://temp','w+');fwrite($$f,'hello');$$list=get_resources();rewind($$f);echo strlen(fgets($$f));fclose($$f);unset($$f,$$list);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -165,7 +178,7 @@ test "memory stream buffers and closed resource snapshots leave no owners" {
 
 test "constant snapshots release groups without consuming the declared array" {
     let code = compile_php("<?php define('Values',[5]);$$groups=get_defined_constants(true);$$groups['user']['Values'][0]++;unset($$groups);echo Values[0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -176,7 +189,7 @@ test "constant snapshots release groups without consuming the declared array" {
 
 test "a function reflector outlives the extension and function list" {
     let code = compile_php("<?php $$f=(new ReflectionExtension('json'))->getFunctions()['json_encode'];echo strlen($$f->getExtensionName())+1;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -187,7 +200,7 @@ test "a function reflector outlives the extension and function list" {
 
 test "argument destructors release unfinished nested receivers" {
     let code = compile_php("<?php class A{function __destruct(){}}class B{function __construct(...$$args){}}try{new B(new A,new B(new A,[]+0));}catch(Throwable $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -198,7 +211,7 @@ test "argument destructors release unfinished nested receivers" {
 
 test "eval releases its returned closure and captured array" {
     let code = compile_php("<?php $$f=eval('$$a=[5];return fn()=>$$a[0];');echo $$f();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -209,7 +222,7 @@ test "eval releases its returned closure and captured array" {
 
 test "regex matches release compiled patterns, named offsets and failed captures" {
     let code = compile_php("<?php preg_match_all('/(?<x>a)|(?<x>b)(*MARK:B)/J','aba',$$m,768); preg_match('/(?<a>a)?(b)(*MARK:B)/','b',$$m,768); @preg_match('/[/', 'x', $$m);echo count($$m);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -220,7 +233,7 @@ test "regex matches release compiled patterns, named offsets and failed captures
 
 test "regex replacements release filtered subjects and split offsets" {
     let code = compile_php("<?php $$a = preg_split('/(,)/', ',a,b,c', 2, 7); $$b = preg_filter(['/a/', '/b/'], ['b', 'a'], ['a', 'z']); echo count($$a)+count($$b);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -231,7 +244,7 @@ test "regex replacements release filtered subjects and split offsets" {
 
 test "regex callback frames release captures after an exception" {
     let code = compile_php("<?php try{preg_replace_callback('/./',fn($$m)=>throw new Exception,'abc',-1,$$n);}catch(Throwable $$e){echo $$n+strlen(preg_replace_callback('/./','count','abcd'));}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -242,7 +255,7 @@ test "regex callback frames release captures after an exception" {
 
 test "regex callback maps release intermediate subjects after late validation" {
     let code = compile_php("<?php $$n=5;try{preg_replace_callback_array(['/a/'=>fn()=>'b','/b/'=>'missing'],['a','a'],-1,$$n);}catch(TypeError $$e){echo $$n;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -253,7 +266,7 @@ test "regex callback maps release intermediate subjects after late validation" {
 
 test "typed properties release rejected nested query results" {
     let code = compile_php("<?php class C{public int $$n=5;}$$o=new C;try{parse_str('a[b][]=x', $$o->n);}catch(TypeError $$e){echo $$o->n;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -264,7 +277,7 @@ test "typed properties release rejected nested query results" {
 
 test "a failed string return retains its cause through a local catch" {
     let code = compile_php("<?php class S{function __toString(){throw new Exception('5');}} function f():string{try{return new S;}catch(TypeError $$e){return $$e->getPrevious()->getMessage();}}echo f();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -275,7 +288,7 @@ test "a failed string return retains its cause through a local catch" {
 
 test "dropping a suspended generator restores its saved reporting mask" {
     let code = compile_php("<?php function f(){@(yield 1);}error_reporting(5+2);$$g=f();$$g->current();unset($$g);echo error_reporting()-2;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -286,7 +299,7 @@ test "dropping a suspended generator restores its saved reporting mask" {
 
 test "a suspended GC destructor releases its stack separately from the collector" {
     let code = compile_php("<?php class C{public $$x;function __construct(){$$this->x=$$this;}function __destruct(){global $$d;if(!$$d){$$d=Fiber::getCurrent();echo Fiber::suspend();}}} $$d=null; $$f=new Fiber(function(){new C;new C;gc_collect_cycles();}); $$f->start();unset($$f);$$d->resume(5);unset($$d);gc_collect_cycles();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -297,7 +310,7 @@ test "a suspended GC destructor releases its stack separately from the collector
 
 test "a fiber owns the active generator through suspension and forced closure" {
     let code = compile_php("<?php function inner(){try{yield 1;yield Fiber::suspend(2);}finally{echo 3;}} function outer(){yield from inner();} $$g=outer(); $$f=new Fiber(function()use($$g){$$g->next();}); echo $$f->start(); gc_collect_cycles(); unset($$f); echo (int)$$g->valid();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_with_args(code, [], "230")
@@ -308,7 +321,7 @@ test "a fiber owns the active generator through suspension and forced closure" {
 
 test "forced fiber close unwinds nested finally blocks without returning" {
     let code = compile_php("<?php function step($$n):int{try{if($$n)return step($$n-1);return Fiber::suspend();}finally{if(!$$n)echo 5;}}$$f=new Fiber(fn()=>step(3));$$f->start();unset($$f);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -319,7 +332,7 @@ test "forced fiber close unwinds nested finally blocks without returning" {
 
 test "suspended fibers own their frames until resumed or discarded" {
     let code = compile_php("<?php function pauseHere(){return Fiber::suspend(2);} $$f=new Fiber(function($$x){return $$x+pauseHere();});$$f->start(3);$$f->resume(2);echo $$f->getReturn();$$g=new Fiber(fn()=>pauseHere());$$g->start();unset($$g);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -330,7 +343,7 @@ test "suspended fibers own their frames until resumed or discarded" {
 
 test "failed property reflection retains the loader exception until the wrapper dies" {
     let code = compile_php("<?php spl_autoload_register(function($$n){throw new Exception($$n);});try{new ReflectionProperty('Ghost','x');}catch(ReflectionException $$e){echo strlen($$e->getPrevious()->getMessage());}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -341,7 +354,7 @@ test "failed property reflection retains the loader exception until the wrapper 
 
 test "recursive variance linking releases suspended declarations" {
     let code = compile_php("<?php class A{function f():B{}}spl_autoload_register(function($$name){if($$name==='B'){class B extends A{function f():C{return new C;}}}else{class C extends B{public $$x=5;}}});echo (new B)->f()->x;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -352,7 +365,7 @@ test "recursive variance linking releases suspended declarations" {
 
 test "unregistered loaders release captured state after an exception" {
     let code = compile_php("<?php $$i=0;$$f=function($$name)use(&$$i){$$i+=strlen($$name);throw new Exception($$name);};spl_autoload_register($$f);try{new Ghost;}catch(Exception $$e){}spl_autoload_unregister($$f);echo $$i;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -363,7 +376,7 @@ test "unregistered loaders release captured state after an exception" {
 
 test "separated ghost properties release cycles after cloning and rollback" {
     let code = compile_php("<?php #[AllowDynamicProperties] class C{public $$x;}$$r=new ReflectionClass(C::class);$$g=$$r->newLazyGhost(function($$o){$$o->x=$$o;$$o->extra=5;$$o->x=null;});get_mangled_object_vars($$g);echo $$g->extra;$$c=clone $$g;unset($$g,$$c);gc_collect_cycles();$$g=$$r->newLazyGhost(function($$o){$$o->x=[1];$$o->extra=1;throw new Exception;});get_mangled_object_vars($$g);try{echo $$g->x;}catch(Exception $$e){}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -374,7 +387,7 @@ test "separated ghost properties release cycles after cloning and rollback" {
 
 test "lazy initialization releases snapshots on throw and proxy targets on destruction" {
     let code = compile_php("<?php class C{public $$x=5;}$$r=new ReflectionClass(C::class);$$g=$$r->newLazyGhost(function($$o){$$o->x=[1];throw new Exception;});try{echo $$g->x;}catch(Exception $$e){}$$p=$$r->newLazyProxy(fn()=>new C);echo $$p->x;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -385,7 +398,7 @@ test "lazy initialization releases snapshots on throw and proxy targets on destr
 
 test "reset detaches typed references and releases old proxy targets" {
     let code = compile_php("<?php class C{public int $$x=5;function __destruct(){}}$$r=new ReflectionClass(C::class);$$o=new C;$$a=&$$o->x;$$r->resetAsLazyProxy($$o,fn()=>new C);$$a='ok';$$r->initializeLazyObject($$o);$$r->resetAsLazyGhost($$o,fn()=>null);echo $$o->x;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -396,7 +409,7 @@ test "reset detaches typed references and releases old proxy targets" {
 
 test "lazy codecs release pending sleep names and nested roots" {
     let code = compile_php("<?php class C{public $$x=5;function __sleep(){return ['x'];}}$$r=new ReflectionClass(C::class);$$g=$$r->newLazyGhost(function(){throw new Exception;});try{serialize([$$g]);}catch(Exception $$e){}$$p=$$r->newLazyProxy(fn()=>new C);$$s=serialize([$$p,$$p]);$$q=$$r->newLazyProxy(fn()=>new C);echo json_decode(json_encode([$$q]))[0]->x;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -407,7 +420,7 @@ test "lazy codecs release pending sleep names and nested roots" {
 
 test "JSON releases nested property hook results" {
     let code = compile_php("<?php class C{public $$x=4{get=>$$this->x+1;}}$$json=json_encode([new C]);echo json_decode($$json)[0]->x;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -418,7 +431,7 @@ test "JSON releases nested property hook results" {
 
 test "JSON callbacks release nested return values and unwind pinned receivers" {
     let code = compile_php("<?php class C implements JsonSerializable{public $$i=0;function jsonSerialize():mixed{if($$this->i++){throw new Exception('stop',5);}return [$$this];}}$$c=new C;try{json_encode([$$c,$$c],512);}catch(Exception $$e){echo $$e->getCode();}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -429,7 +442,7 @@ test "JSON callbacks release nested return values and unwind pinned receivers" {
 
 test "JSON decoding releases overwritten children and incomplete trees" {
     let code = compile_php("<?php $$x=json_decode('{\"a\":{},\"a\":[{}]}');try{json_decode('[{},[{},'.chr(255),flags:JSON_THROW_ON_ERROR);}catch(JsonException $$e){echo $$e->getCode();}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -440,7 +453,7 @@ test "JSON decoding releases overwritten children and incomplete trees" {
 
 test "JSON errors release nested partial output and the captured exception trace" {
     let code = compile_php("<?php try{json_encode([[chr(255)]],JSON_THROW_ON_ERROR);}catch(JsonException $$e){echo $$e->getCode();}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -451,7 +464,7 @@ test "JSON errors release nested partial output and the captured exception trace
 
 test "a fiber reflector reads the suspended stack without consuming it" {
     let code = compile_php("<?php function waitHere($$x){return Fiber::suspend($$x);}$$f=new Fiber(fn($$x)=>waitHere($$x));$$r=new ReflectionFiber($$f);$$f->start(x:3);unset($$f);$$t=$$r->getTrace();$$r->getFiber()->resume(2);echo $$r->getFiber()->getReturn()+$$t[1]['args'][0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -462,7 +475,7 @@ test "a fiber reflector reads the suspended stack without consuming it" {
 
 test "a generator reflector retains the suspended chain and releases trace arguments" {
     let code = compile_php("<?php function child($$x){yield $$x;}function outer(){yield from child(5);}$$g=outer();$$g->valid();$$r=new ReflectionGenerator($$g);unset($$g);$$trace=$$r->getTrace();echo $$trace[0]['args'][0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -473,7 +486,7 @@ test "a generator reflector retains the suspended chain and releases trace argum
 
 test "reference IDs outlive wrappers without retaining the referent" {
     let code = compile_php("<?php $$x=5;$$a=[&$$x];$$r=ReflectionReference::fromArrayElement($$a,0);$$id=$$r->getId();unset($$r);if($$id===ReflectionReference::fromArrayElement($$a,0)->getId())echo $$x;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -484,7 +497,7 @@ test "reference IDs outlive wrappers without retaining the referent" {
 
 test "attribute constructor traces retain rejected arguments until the exception dies" {
     let code = compile_php("<?php #[Deprecated(since:[5])] function f(){} try{(new ReflectionFunction('f'))->getAttributes()[0]->newInstance();}catch(TypeError $$e){$$d=new Deprecated(message:$$e->getTrace()[0]['args'][1][0]);echo $$d->message;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -495,7 +508,7 @@ test "attribute constructor traces retain rejected arguments until the exception
 
 test "attribute validation releases arguments and constructor receivers" {
     let code = compile_php("<?php #[Attribute(1|2)] class Tag{function __construct(public array $$x){}} #[Tag(x:[5])]class A{} $$a=(new ReflectionClass('A'))->getAttributes()[0]; $$o=$$a->newInstance(); echo $$o->x[0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -506,7 +519,7 @@ test "attribute validation releases arguments and constructor receivers" {
 
 test "reflected constructors release failed instances and packed arguments" {
     let code = compile_php("<?php class A{function __construct(public int $$x){if(!$$x)throw new Exception;}} $$r=new ReflectionClass('A'); try{$$r->newInstance(0);}catch(Exception $$e){} $$o=$$r->newInstanceArgs(['x'=>5]);echo $$o->x;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -517,7 +530,7 @@ test "reflected constructors release failed instances and packed arguments" {
 
 test "object reflectors release replaced receivers and cycles" {
     let code = compile_php("<?php $$r=new ReflectionObject(new stdClass); $$o=new stdClass; $$r->__construct($$o); $$o->r=$$r; $$o->x=5; $$p=$$r->getProperties(); echo $$p[1]->getValue($$o); unset($$o,$$r,$$p); gc_collect_cycles();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -528,7 +541,7 @@ test "object reflectors release replaced receivers and cycles" {
 
 test "reflected calls release their receiver and trace snapshots" {
     let code = compile_php("<?php class A{private function f(int $$x){return $$x+count(debug_backtrace());}} $$r=new ReflectionMethod('A','f'); $$v=$$r->invoke(new A,'1'); echo $$r->invokeArgs(new A,['x'=>$$v]);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -539,7 +552,7 @@ test "reflected calls release their receiver and trace snapshots" {
 
 test "a reflected closure can capture its own reflector" {
     let code = compile_php("<?php $$x=5; $$f=function($$a,$$b)use(&$$r,&$$x){return $$x;}; $$r=new ReflectionFunction($$f); unset($$x); $$a=$$r->getClosureUsedVariables(); echo $$a['x']; $$params=$$r->getParameters(); $$decl=$$params[0]->getDeclaringFunction(); unset($$a,$$r,$$f,$$params,$$decl); gc_collect_cycles();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -550,7 +563,7 @@ test "a reflected closure can capture its own reflector" {
 
 test "compound type reflectors release nested member lists" {
     let code = compile_php("<?php class A{public (X&Y)|int $$x;} $$t=(new ReflectionProperty('A','x'))->getType(); $$parts=$$t->getTypes(); echo count($$parts[0]->getTypes())+strlen($$parts[1]->getName());")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -561,7 +574,7 @@ test "compound type reflectors release nested member lists" {
 
 test "property reflectors release lists, private defaults and live reads" {
     let code = compile_php("<?php class A{private $$v=[2];public static $$s=3;} $$a=new A; $$p=(new ReflectionClass($$a))->getProperties(); echo $$p[0]->getDefaultValue()[0]+$$p[1]->getValue();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -572,7 +585,7 @@ test "property reflectors release lists, private defaults and live reads" {
 
 test "attribute arguments release earlier arrays when a later constant fails" {
     let code = compile_php("<?php class A{function __construct(#[Tag([5],LATER)] public $$x){}} $$a=(new ReflectionProperty('A','x'))->getAttributes()[0]; try{$$a->getArguments();}catch(Error $$e){} define('LATER',1);echo $$a->getArguments()[0][0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -583,7 +596,7 @@ test "attribute arguments release earlier arrays when a later constant fails" {
 
 test "failed constant resolution releases partially populated reflection results" {
     let code = compile_php("<?php class A{const Good=[5];const Bad=UNKNOWN;} $$r=new ReflectionClass('A');try{$$r->getConstants();}catch(Error $$e){} try{$$r->getConstant('Good');}catch(Error $$e){} echo $$r->getReflectionConstant('Good')->getValue()[0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -594,7 +607,7 @@ test "failed constant resolution releases partially populated reflection results
 
 test "a reflected parent and a missing name release their object graphs" {
     let code = compile_php("<?php class Alpha{} class Child extends Alpha{} try{new ReflectionClass('Unknown');}catch(ReflectionException $$e){} $$r=new ReflectionClass(new Child);echo strlen($$r->getParentClass()->getName());")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -605,7 +618,7 @@ test "a reflected parent and a missing name release their object graphs" {
 
 test "conditional classes release skipped, failed and active definitions" {
     let code = compile_php("<?php if(false){class A{}} try{class A{use Missing;}}catch(Error $$e){} if(true){class A{function f(){return 5;}}} echo (new A)->f();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -616,7 +629,7 @@ test "conditional classes release skipped, failed and active definitions" {
 
 test "unpacking releases overwritten fields with repeated keys" {
     let code = compile_php("<?php $$a=unpack('C/C',pack('C2',9,5));echo $$a[1];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -627,7 +640,7 @@ test "unpacking releases overwritten fields with repeated keys" {
 
 test "HTML entity tables release names on each request" {
     let code = compile_php("<?php echo strlen(html_entity_decode(htmlentities('&euro;&A',double_encode:false)));")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -638,7 +651,7 @@ test "HTML entity tables release names on each request" {
 
 test "object storage retains keys across clones and releases cyclic pairs" {
     let code = compile_php("<?php $$s=new SplObjectStorage;$$k=new stdClass;$$s[$$k]=5;$$c=clone $$s;$$c[$$k]=3;echo $$s[$$k];unset($$s[$$k]);$$c[$$c]=$$k;unset($$c,$$k);gc_collect_cycles();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -649,7 +662,7 @@ test "object storage retains keys across clones and releases cyclic pairs" {
 
 test "a throwing default releases previously constructed arguments" {
     let code = compile_php("<?php class B {function __construct(){throw new Exception;}} function f($$a=new stdClass,$$b=new B){echo 1;} try{f();}catch(Exception $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -660,7 +673,7 @@ test "a throwing default releases previously constructed arguments" {
 
 test "a getter hands its temporary receiver to offsetSet" {
     let code = compile_php("<?php class B implements ArrayAccess {function offsetSet($$k,$$v):void{echo $$v;}function offsetGet($$k):mixed{return null;}function offsetExists($$k):bool{return false;}function offsetUnset($$k):void{}} class A {public $$x {get => new B;}} $$a=new A;$$a->x[]=5;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -671,7 +684,7 @@ test "a getter hands its temporary receiver to offsetSet" {
 
 test "a throwing header callback releases captured state and preserves the body" {
     let code = compile_php("<?php $$o=new stdClass;header_register_callback(function() use ($$o){throw new Exception;});ob_start();echo 5;try{ob_end_flush();}catch(Exception){}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -682,7 +695,7 @@ test "a throwing header callback releases captured state and preserves the body"
 
 test "a throwing output handler releases its capture and deferred dump writes" {
     let code = compile_php("<?php $$o=new stdClass;ob_start(function($$s) use ($$o){throw new Exception;},1);try{var_dump('abc');}catch(Throwable){}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_with_args(code, [], "string(3) \"abc\"\n")
@@ -693,7 +706,7 @@ test "a throwing output handler releases its capture and deferred dump writes" {
 
 test "nested output buffers release captured bytes" {
     let code = compile_php("<?php ob_start();echo 'ab';ob_start();echo 'cd';ob_flush();echo 'e';ob_end_flush();echo strlen(ob_get_clean());")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -704,7 +717,7 @@ test "nested output buffers release captured bytes" {
 
 test "a failed exception setter releases the pending previous exception and keeps earlier writes" {
     let code = compile_php("<?php class E extends Exception {protected $$code {set {if ($$value==2) throw new Error; $$this->code=$$value;}}} $$e=new E('old',1); try {$$e->__construct('5',2,new Exception);} catch(Error){echo $$e->getMessage();}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -715,7 +728,7 @@ test "a failed exception setter releases the pending previous exception and keep
 
 test "a suspended exception renderer releases its chain when conversion throws" {
     let code = compile_php("<?php class M {function __toString(){throw new Error('5');}} class E extends Exception {function __construct(){$$this->message=new M;}} try {echo new Exception('next',0,new E);} catch (Error $$e){echo $$e->getMessage();}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -726,7 +739,7 @@ test "a suspended exception renderer releases its chain when conversion throws" 
 
 test "uncaught exception holds its receiver through a reference return" {
     let code = compile_php("<?php class E extends Exception {private $$s='done';function &__toString():string{echo 5;return $$this->s;}}throw new E;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -737,7 +750,7 @@ test "uncaught exception holds its receiver through a reference return" {
 
 test "legacy bytes reach unserialize even when modern hooks exist" {
     let code = compile_php("<?php class A implements Serializable{public $$n;function serialize(){return '';}function unserialize($$s){$$this->n=$$s;}function __serialize():array{return [];}function __unserialize(array $$d){}} echo unserialize('C:1:\"A\":1:{5}')->n;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -748,7 +761,7 @@ test "legacy bytes reach unserialize even when modern hooks exist" {
 
 test "nested restoration pins payloads and cancels pending hooks on throw" {
     let code = compile_php("<?php class A{public $$n;function __unserialize(array $$d){$$this->n=$$d[0];}} class B{function __wakeup(){throw new Exception;}} $$a=unserialize('O:1:\"A\":1:{i:0;i:5;}');try{unserialize('a:2:{i:0;O:1:\"B\":0:{}i:1;O:1:\"A\":1:{i:0;i:2;}}');}catch(Exception $$e){echo $$a->n;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -759,7 +772,7 @@ test "nested restoration pins payloads and cancels pending hooks on throw" {
 
 test "restored object references retain types and release cycles" {
     let code = compile_php("<?php class A{public int $$n=1;public $$alias;public $$self;} $$a=new A;$$a->alias=&$$a->n;$$a->self=$$a;$$b=unserialize(serialize($$a));$$b->alias=5;echo $$b->self->n;unset($$a,$$b);gc_collect_cycles();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -770,7 +783,7 @@ test "restored object references retain types and release cycles" {
 
 test "decoded references survive overwritten array entries" {
     let code = compile_php("<?php $$a=unserialize('a:3:{i:0;a:1:{i:0;i:5;}i:0;N;i:1;R:3;}'); echo $$a[1]; $$b=unserialize('a:1:{i:0;R:1;}'); unset($$b); gc_collect_cycles();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -781,7 +794,7 @@ test "decoded references survive overwritten array entries" {
 
 test "serialization releases active tables when nested hooks throw" {
     let code = compile_php("<?php class A{function __serialize(){return [$$this,new B];}} class B{function __serialize(){throw new Exception;}} try{serialize([new A]);}catch(Exception $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -792,7 +805,7 @@ test "serialization releases active tables when nested hooks throw" {
 
 test "collection unwinds generator frames and releases hidden yields" {
     let code = compile_php("<?php function gen(&$$g){try{yield 1;}finally{}} function other(&$$g){yield [$$g];return 42;} $$a=gen($$a); $$a->valid(); $$b=other($$b); $$b->next(); unset($$a,$$b); echo 2+gc_collect_cycles();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -803,7 +816,7 @@ test "collection unwinds generator frames and releases hidden yields" {
 
 test "nested cycle collection releases indirect destructors and pending exceptions" {
     let code = compile_php("<?php class A {public $$x; function __destruct(){gc_collect_cycles();throw new Exception('x');}} $$a=new A; $$b=new A; $$a->x=$$b; $$b->x=$$a; unset($$a,$$b); try{gc_collect_cycles();}catch(Exception $$e){echo $$e->getPrevious()->getMessage();} echo gc_collect_cycles();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_with_args(code, [], "x0")
@@ -814,7 +827,7 @@ test "nested cycle collection releases indirect destructors and pending exceptio
 
 test "collection severs cycles through weak keys and reference cells" {
     let code = compile_php("<?php $$m=new WeakMap; $$o=new stdClass; $$m[$$o]=[$$o]; $$a=[]; $$a[]=&$$a; unset($$o,$$a); echo 2+gc_collect_cycles()+count($$m);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -825,7 +838,7 @@ test "collection severs cycles through weak keys and reference cells" {
 
 test "expired keys release nested maps and cloned entries" {
     let code = compile_php("<?php $$k=new stdClass; $$w=WeakReference::create($$k); $$m=new WeakMap; $$n=new WeakMap; $$m[$$k]=$$n; $$n[$$k]=1; $$a=clone $$m; unset($$n,$$k); if($$w->get()===null) echo 5+count($$a)+count($$m);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -836,7 +849,7 @@ test "expired keys release nested maps and cloned entries" {
 
 test "recursive overlays release partial copies on nested append failure" {
     let code = compile_php("<?php $$a=['x'=>[PHP_INT_MAX=>5]]; try{array_merge_recursive($$a,['x'=>[2]]);}catch(Error $$e){echo $$a['x'][PHP_INT_MAX];}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -847,7 +860,7 @@ test "recursive overlays release partial copies on nested append failure" {
 
 test "key conversion releases replaced arrays and abandoned keys" {
     let code = compile_php("<?php class K{function __toString(){return '1';}} class Bad{function __toString(){throw new Exception;}} $$a=array_combine([new K,1],[[4],[5]]); try{array_fill_keys([new K,new Bad],$$a);}catch(Exception $$e){echo $$a[1][0];}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -858,7 +871,7 @@ test "key conversion releases replaced arrays and abandoned keys" {
 
 test "jumps release iterators and install catch handlers at the destination" {
     let code = compile_php("<?php foreach([new stdClass] as $$a){goto x;} try{x:throw new Exception;}catch(Exception $$e){goto y;}finally{echo 5;} y:")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -869,7 +882,7 @@ test "jumps release iterators and install catch handlers at the destination" {
 
 test "invalid computed constant names release the temporary array" {
     let code = compile_php("<?php class C { const A=self::{[1,[2]]}; } try {echo C::A;} catch(TypeError $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -880,7 +893,7 @@ test "invalid computed constant names release the temporary array" {
 
 test "deprecated constants can read their own message without retaining nested arrays" {
     let code = compile_php("<?php class C { #[Deprecated(self::M)] const M='old'; const A=[5]; const B=self::A; } set_error_handler(function(){}); C::M; $$x=C::B; $$x[0]=6; echo C::B[0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -891,7 +904,7 @@ test "deprecated constants can read their own message without retaining nested a
 
 test "a nested replacement releases the interrupted closure after unwinding" {
     let code = compile_php("<?php set_error_handler(function(){set_error_handler(function(){echo 5;}); trigger_error('inside'); throw new Exception;}); try{trigger_error('outside');}catch(Exception $$e){} restore_error_handler();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -902,7 +915,7 @@ test "a nested replacement releases the interrupted closure after unwinding" {
 
 test "throwing deprecation handlers release arguments and queued warnings" {
     let code = compile_php("<?php #[Deprecated, NoDiscard] function f($$x){echo 3;} set_error_handler(function(){throw new Exception;}); try{f(new stdClass);}catch(Exception $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -913,7 +926,7 @@ test "throwing deprecation handlers release arguments and queued warnings" {
 
 test "a throwing conversion handler releases the pinned array after the write" {
     let code = compile_php("<?php $$a=[false]; set_error_handler(function(){throw new Exception;}); try{$$a[0][1]=5;}catch(Exception $$e){echo $$a[0][1];}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -924,7 +937,7 @@ test "a throwing conversion handler releases the pinned array after the write" {
 
 test "string offset warnings release suspended writes on return and throw" {
     let code = compile_php("<?php $$s='abc'; set_error_handler(function(){}); $$s[true]='56'; set_error_handler(function(){throw new Exception;}); try{$$s[false]='3';}catch(Exception $$e){echo $$s[1];}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -935,7 +948,7 @@ test "string offset warnings release suspended writes on return and throw" {
 
 test "native shutdown callbacks release discarded arrays and trace arguments" {
     let code = compile_php("<?php set_exception_handler(function($$e){echo 5;});register_shutdown_function('explode',',','a,b');register_shutdown_function('strlen',[1,2]);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -946,7 +959,7 @@ test "native shutdown callbacks release discarded arrays and trace arguments" {
 
 test "exit releases live frames and drains shutdown callbacks" {
     let code = compile_php("<?php function f(){ $$a=[1,2]; try{exit(7);}finally{echo 1;} } register_shutdown_function(function(){echo 5;}); f();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -957,7 +970,7 @@ test "exit releases live frames and drains shutdown callbacks" {
 
 test "interrupted exit releases the packed status and warning frame" {
     let code = compile_php("<?php set_error_handler(function(){throw new Exception;});try{exit(...['status'=>3.75]);}catch(Exception $$e){echo 'C';}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_with_args(code, [], "3.75C")
@@ -968,7 +981,7 @@ test "interrupted exit releases the packed status and warning frame" {
 
 test "early returns release suspended frames and live iterators" {
     let code = compile_php("<?php function f(&$$a, $$n) { foreach ($$a as &$$x) { if (!$$n) return; $$x++; return f($$a, $$n-1); } } $$a = [1]; f($$a, 4); echo $$a[0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -979,7 +992,7 @@ test "early returns release suspended frames and live iterators" {
 
 test "static rebinding transfers the constraint to the new cell" {
     let code = compile_php("<?php class A{public static array $$a=[1];} $$r=&A::$$a; $$v=[]; A::$$a=&$$v; $$r=2; A::$$a[]=3; echo $$r+$$v[0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -990,7 +1003,7 @@ test "static rebinding transfers the constraint to the new cell" {
 
 test "static array cycles share one inherited root per request" {
     let code = compile_php("<?php class A{public static $$x;}class B extends A{} $$a=[5,&$$a]; B::$$x=$$a; unset($$a); echo A::$$x[0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1001,7 +1014,7 @@ test "static array cycles share one inherited root per request" {
 
 test "object view releases earlier getters if a later one throws" {
     let code = compile_php("<?php class A{public object $$a{get=>new stdClass;}public int $$b{get{throw new Exception;}}}try{get_object_vars(new A);}catch(Exception $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1012,7 +1025,7 @@ test "object view releases earlier getters if a later one throws" {
 
 test "extract pins its source across a colliding reference import" {
     let code = compile_php("<?php $$a=['a'=>new stdClass,'x'=>5]; extract($$a,EXTR_REFS); echo $$x;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1023,7 +1036,7 @@ test "extract pins its source across a colliding reference import" {
 
 test "compact releases a partial result on recursive input" {
     let code = compile_php("<?php $$a=new stdClass; $$x=['a']; $$x[]=&$$x; try {compact($$x);} catch(Error $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1034,7 +1047,7 @@ test "compact releases a partial result on recursive input" {
 
 test "dynamic aliases survive global removal and release with the frame" {
     let code = compile_php("<?php function f($$n){global $$$$n; $$$$n=5; unset($$GLOBALS[$$n]); echo $$$$n;} f('a b');")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1045,7 +1058,7 @@ test "dynamic aliases survive global removal and release with the frame" {
 
 test "array sets release shared cells, membership keys and replaced objects" {
     let code = compile_php("<?php $$x=1;$$a=[&$$x,2,3];$$b=array_intersect($$a,[1,2]);$$c=array_replace(['o'=>new stdClass],['o'=>$$b]);$$b[0]=5;echo $$x;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1056,7 +1069,7 @@ test "array sets release shared cells, membership keys and replaced objects" {
 
 test "throwing column access releases partial results and getter frames" {
     let code = compile_php("<?php class C{public $$x{get{throw new Exception;}}}try{array_column([['x'=>new stdClass],new C],'x');}catch(Exception $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1067,7 +1080,7 @@ test "throwing column access releases partial results and getter frames" {
 
 test "early array matches release the remaining objects and reduction carry" {
     let code = compile_php("<?php $$a=[new stdClass,new stdClass];$$b=array_filter($$a);$$x=array_find($$b,fn($$v)=>true);echo array_reduce($$b,fn($$n,$$v)=>$$n+1,3);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1078,7 +1091,7 @@ test "early array matches release the remaining objects and reduction carry" {
 
 test "throwing map releases partial output and callback arguments" {
     let code = compile_php("<?php function f($$x){if($$x)throw new Exception;return new stdClass;}try{array_map('f',[0,1]);}catch(Exception $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1089,7 +1102,7 @@ test "throwing map releases partial output and callback arguments" {
 
 test "interrupted argument unpacking releases captured values" {
     let code = compile_php("<?php function g(){yield new stdClass;yield 1.2=>2;}function f(...$$a){echo 0;}try{f(...g());}catch(Error $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1100,7 +1113,7 @@ test "interrupted argument unpacking releases captured values" {
 
 test "variadic aliases and argument snapshots release their roots" {
     let code = compile_php("<?php class A { static function bump(int &...$$v) { ++$$v[1]; return func_get_args(); } } $$n = '4'; $$args = A::bump($$n, $$n); echo $$args[0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1111,7 +1124,7 @@ test "variadic aliases and argument snapshots release their roots" {
 
 test "conditional declarations and extra arguments stay request local" {
     let code = compile_php("<?php function install() { function f($$x) { $$args = func_get_args(); return $$args[1][0]; } } if (!function_exists('f')) install(); echo f(1, [5]);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1122,7 +1135,7 @@ test "conditional declarations and extra arguments stay request local" {
 
 test "clones and self-referential objects release their request storage" {
     let code = compile_php("<?php class A { protected int $$x = 4; public $$self; function f() { return $$this->x; } } class B extends A { function f() { return parent::f()+1; } } $$a=new B; $$a->self=$$a; $$b=clone $$a; echo $$b->self->f();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1133,7 +1146,7 @@ test "clones and self-referential objects release their request storage" {
 
 test "trait default comparison releases both evaluated arrays" {
     let code = compile_php("<?php const V=[2,3];trait L{public $$x=V;}trait R{public $$x=[2,3];}class C{use L,R;}echo array_sum((new C)->x);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1144,7 +1157,7 @@ test "trait default comparison releases both evaluated arrays" {
 
 test "trait aliases and cloned interface memberships release request storage" {
     let code = compile_php("<?php interface I { function f(): int; } trait T { private int $$x=5; function read(): int {return $$this->x;} } abstract class A implements I {} class C extends A { use T {read as f;} } $$a=new C; $$b=clone $$a; if ($$b instanceof I) echo $$b->f();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1155,7 +1168,7 @@ test "trait aliases and cloned interface memberships release request storage" {
 
 test "shutdown drains a cycle through a magic getter" {
     let code = compile_php("<?php class C { public $$self; function __get($$name){return 5;} function __destruct(){echo $$this->self->n;} } $$x=new C; $$x->self=$$x; unset($$x);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1166,7 +1179,7 @@ test "shutdown drains a cycle through a magic getter" {
 
 test "exception chains and handler frames die with the request" {
     let code = compile_php("<?php function f(){try{throw new Exception('a',5);}finally{throw new Error('b');}} try{f();}catch(Throwable $$e){echo $$e->getPrevious()->getCode();}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1177,7 +1190,7 @@ test "exception chains and handler frames die with the request" {
 
 test "escaping recursive closures and captured handlers release their roots" {
     let code = compile_php("<?php $$f=function($$n)use(&$$f){if($$n<1)return 0;return 1+$$f($$n-1);}; register_shutdown_function(fn(...$$a)=>$$f($$a[0]),2,[$$f]);echo $$f(5);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1188,7 +1201,7 @@ test "escaping recursive closures and captured handlers release their roots" {
 
 test "constants drop recursive failures and release nested defaults" {
     let code = compile_php("<?php class C { const A=[[5]]; public $$x=self::A; } $$a=[new C]; $$a[]=&$$a; try{define('BAD',$$a);}catch(ValueError $$e){} define('GOOD',[(new C)->x]); class D {const X=[1,self::Y];}\ntry{new D;}catch(Error $$e){$$trace=$$e->getTraceAsString(); echo GOOD[0][0][0];}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1199,7 +1212,7 @@ test "constants drop recursive failures and release nested defaults" {
 
 test "foreach destinations release temporary references after each write" {
     let code = compile_php("<?php $$a=[1,2];$$o=new stdClass;foreach($$a as $$o->k=>&$$o->v){$$o->v+=3;}unset($$o);echo $$a[1];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1210,7 +1223,7 @@ test "foreach destinations release temporary references after each write" {
 
 test "object casts preserve shared cells across live iteration" {
     let code = compile_php("<?php $$n=3; $$o=(object)['n'=>&$$n]; foreach($$o as &$$v){ ++$$v; } unset($$v); $$a=(array)$$o; ++$$a['n']; echo $$n;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1221,7 +1234,7 @@ test "object casts preserve shared cells across live iteration" {
 
 test "unpacked arguments separate copies and release references" {
     let code = compile_php("<?php function bump(&$$x,&...$$tail){++$$x;++$$tail[0];} $$a=[1,2]; $$b=$$a; bump(...$$a); echo $$a[0]+$$a[1];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1232,7 +1245,7 @@ test "unpacked arguments separate copies and release references" {
 
 test "named variadics release references and skipped defaults" {
     let code = compile_php("<?php function f($$a=[1],$$b=2,&...$$tail){ ++$$tail['n']; echo $$a[0]+$$b+$$tail['n']; } $$n=1; f(n:$$n,b:2);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1243,7 +1256,7 @@ test "named variadics release references and skipped defaults" {
 
 test "clone updates release the failed copy and its type error" {
     let code = compile_php("<?php class X{function __construct(public public(set) readonly int $$n){} function __clone(){$$this->n=2;}} $$x=new X(1); try{clone($$x,['n'=>[]]);}catch(TypeError $$e){} echo clone($$x,['n'=>5])->n;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1254,7 +1267,7 @@ test "clone updates release the failed copy and its type error" {
 
 test "clone callbacks release copies retained by a throwing hook trace" {
     let code = compile_php("<?php class C{public $$n=1;function __clone(){if($$this->n==2)throw new Exception;$$this->n++;}}$$x=new C;$$f=clone(...);$$y=$$f($$x);try{array_map($$f,[$$x,$$y]);}catch(Throwable $$e){echo $$y->n+count($$e->getTrace());}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1265,7 +1278,7 @@ test "clone callbacks release copies retained by a throwing hook trace" {
 
 test "cloned readonly slots and detached references release their objects" {
     let code = compile_php("<?php readonly class C{function __construct(public object $$v){}function __clone(){$$this->v=clone $$this->v;}}$$a=new C(new stdClass);$$r=&$$a->v;$$r->x=5;$$r=null;$$b=clone $$a;$$a->v->x=2;echo $$b->v->x;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1276,7 +1289,7 @@ test "cloned readonly slots and detached references release their objects" {
 
 test "case lists and static defaults share request-local enum objects" {
     let code = compile_php("<?php enum E:int{case A=5;case B=7;}function f(E $$x=E::A){static $$a=E::A;if($$a===$$x)echo $$x->value;}$$b=E::cases();unset($$b[0]);if(E::from(5)===E::cases()[0])f();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1287,7 +1300,7 @@ test "case lists and static defaults share request-local enum objects" {
 
 test "selected subarrays outlive temporary constant operands" {
     let code = compile_php("<?php class T{const X=[[2]][0];public $$x=null ?? [][0] ?? [[3]][0];} $$a=T::X; $$a[0]=0; echo T::X[0]+(new T)->x[0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1298,7 +1311,7 @@ test "selected subarrays outlive temporary constant operands" {
 
 test "class constant errors release temporary arrays" {
     let code = compile_php("<?php class T{const int X=INPUT;const array Y=[[1],2];}define('INPUT',[1]);try{new T;}catch(TypeError $$e){$$a=T::Y;$$a[0][0]=4;echo $$a[0][0]+T::Y[0][0];}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1309,7 +1322,7 @@ test "class constant errors release temporary arrays" {
 
 test "a failed conversion through an alias releases the pinned cell and exception chain" {
     let code = compile_php("<?php class S{function __toString(){throw new Exception;}} class T{public static string $$x='5';} $$r=&T::$$x;try{$$r=new S;}catch(TypeError $$e){echo $$r;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1320,7 +1333,7 @@ test "a failed conversion through an alias releases the pinned cell and exceptio
 
 test "throwing string conversion releases its destination" {
     let code = compile_php("<?php class S{function __toString(){throw new Exception;}} class T{public string $$x='5';} $$o=new T;try{$$o->x=new S;}catch(Exception $$e){echo $$o->x;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1331,7 +1344,7 @@ test "throwing string conversion releases its destination" {
 
 test "cloned property sources detach independently" {
     let code = compile_php("<?php class Box{public ?int $$a;public ?string $$b;} $$o=new Box;$$r=null;$$o->a=&$$r;$$o->b=&$$r;$$p=clone $$o;unset($$o);try{$$r=1;}catch(TypeError $$e){unset($$p->b);}$$r='5';echo $$p->a;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1342,7 +1355,7 @@ test "cloned property sources detach independently" {
 
 test "suspended getters retain backing storage until their last reader leaves" {
     let code = compile_php("<?php class A{public $$x=3 {get{yield 2;yield $$this->x;}}}$$a=new A;if(isset($$a->x)){$$g=$$a->x;$$first=$$g->current();unset($$a);$$g->next();echo $$first+$$g->current();unset($$g);}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1353,7 +1366,7 @@ test "suspended getters retain backing storage until their last reader leaves" {
 
 test "hook frames release receivers after setter type failures" {
     let code = compile_php("<?php class A{public int $$x {set=> $$value+1;get=> $$this->x+1;}}$$a=new A;try{$$a->x=[];}catch(TypeError $$e){$$a->x=3;}echo $$a->x;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1364,7 +1377,7 @@ test "hook frames release receivers after setter type failures" {
 
 test "references outlive getter frames and object iteration" {
     let code = compile_php("<?php class A{private $$y=2;public $$x {&get=>$$this->y;}}$$a=new A;$$r=&$$a->x;foreach($$a as &$$v){$$v+=3;}unset($$a);echo $$r;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1375,7 +1388,7 @@ test "references outlive getter frames and object iteration" {
 
 test "global aliases and lazy static objects release their roots" {
     let code = compile_php("<?php function f(){global $$a;static $$x=new stdClass;$$a=$$x;}f();$$a->n=5;unset($$a);f();echo $$a->n;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1386,7 +1399,7 @@ test "global aliases and lazy static objects release their roots" {
 
 test "sorting moves cells without splitting aliases or leaking deleted entries" {
     let code = compile_php("<?php $$x=1; $$a=[3,&$$x,2,4]; unset($$a[2]); $$b=$$a; sort($$a); $$x=5; echo $$a[0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1397,7 +1410,7 @@ test "sorting moves cells without splitting aliases or leaking deleted entries" 
 
 test "string sorts release both operands when the second conversion throws" {
     let code = compile_php("<?php class S{function __toString(){static $$n=0;if(++$$n==2)throw new Exception;return 'z';}}$$a=[new S,new S];$$b=$$a;try{sort($$a,SORT_STRING);}catch(Exception $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1408,7 +1421,7 @@ test "string sorts release both operands when the second conversion throws" {
 
 test "throwing sort callbacks release their snapshot and preserve aliases" {
     let code = compile_php("<?php $$x=1;$$a=[7=>&$$x,2=>3];$$copy=$$a;try{usort($$a,function($$u,$$v){throw new Exception;});}catch(Exception $$e){$$x=5;echo $$a[0];}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1419,7 +1432,7 @@ test "throwing sort callbacks release their snapshot and preserve aliases" {
 
 test "splice keeps nested arrays and shared replacement cells alive" {
     let code = compile_php("<?php $$x=1; $$a=[&$$x]; array_push($$a,$$a); array_unshift($$a,0); $$r=array_splice($$a,1,2,[&$$x]); $$x=5; echo $$r[1][0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1430,7 +1443,7 @@ test "splice keeps nested arrays and shared replacement cells alive" {
 
 test "removed callbacks and nested arrays survive losing their source cells" {
     let code = compile_php("<?php $$a = [fn() => 2, [3]]; $$f = array_shift($$a); $$b = array_pop($$a); echo $$f() + $$b[0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1441,7 +1454,7 @@ test "removed callbacks and nested arrays survive losing their source cells" {
 
 test "throwing key releases the suspended iterator value" {
     let code = compile_php("<?php class I implements Iterator {function rewind():void{} function valid():bool{return true;} function current():mixed{return new stdClass;} function key():mixed{throw new Exception;} function next():void{}} $$v=5;try{foreach(new I as $$k=>$$v){}}catch(Exception $$e){echo $$v;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1452,7 +1465,7 @@ test "throwing key releases the suspended iterator value" {
 
 test "generator close releases locals and restores nested handlers" {
     let code = compile_php("<?php function f(){try{yield func_get_args();}finally{echo 5;}} $$g=f(new stdClass);$$g->rewind();unset($$g);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1463,7 +1476,7 @@ test "generator close releases locals and restores nested handlers" {
 
 test "generator send and throw release the active frame" {
     let code = compile_php("<?php function f(){try{$$n=yield;yield new stdClass;}catch(Exception $$e){return $$n;}} $$g=f();$$g->send(5);$$g->throw(new Exception);echo $$g->getReturn();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1474,7 +1487,7 @@ test "generator send and throw release the active frame" {
 
 test "delegation releases shared output and forwarded exceptions" {
     let code = compile_php("<?php function f(){try{yield from [new stdClass];}catch(Exception $$e){return 5;}} function g($$x){return yield from $$x;} $$x=f();$$a=g($$x);$$b=g($$x);$$a->current();$$b->current();$$a->throw(new Exception);echo $$a->getReturn();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1485,7 +1498,7 @@ test "delegation releases shared output and forwarded exceptions" {
 
 test "iterator consumers release collected values" {
     let code = compile_php("<?php $$i=new ArrayIterator([new stdClass,2]);$$a=iterator_to_array($$i,false);function items(){yield new stdClass;} $$n=items() |> iterator_to_array(...) |> iterator_count(...); echo $$n+iterator_count($$i)+count([...$$i]);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1496,7 +1509,7 @@ test "iterator consumers release collected values" {
 
 test "iterator clone keeps the original and its reference alive" {
     let code = compile_php("<?php $$a=new ArrayIterator([1]);$$b=clone $$a;unset($$a);$$b->append(2);foreach($$b as &$$v){$$v+=3;}unset($$b);echo $$v;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1507,7 +1520,7 @@ test "iterator clone keeps the original and its reference alive" {
 
 test "recursive count releases path and exception trace" {
     let code = compile_php("<?php $$a=[1];try{count($$a,2);}catch(ValueError $$e){$$trace=$$e->getTraceAsString();echo sizeof([&$$a,&$$a,null],1);}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1518,7 +1531,7 @@ test "recursive count releases path and exception trace" {
 
 test "magic offset writes release temporary references and removed objects" {
     let code = compile_php("<?php class A{private $$values=[];function &__get($$key){return $$this->values[$$key];}} $$a=new A;$$a->list[]=new stdClass;unset($$a->list[0]);$$r=&$$a->list;$$r[]=5;echo $$a->list[1];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1529,7 +1542,7 @@ test "magic offset writes release temporary references and removed objects" {
 
 test "a by-value result can destroy its own reference destination" {
     let code = compile_php("<?php function f(){return null;} $$a=[&$$a]; $$v=@($$a[0]=&f());echo $$v??5;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1540,7 +1553,7 @@ test "a by-value result can destroy its own reference destination" {
 
 test "failed reference return after finally releases the saved object" {
     let code = compile_php("<?php function &f():int {$$x=1;try{return $$x;}finally{$$x=new stdClass;}} try{$$r=&f();}catch(TypeError $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1551,7 +1564,7 @@ test "failed reference return after finally releases the saved object" {
 
 test "ArrayAccess references outlive the object that provided them" {
     let code = compile_php("<?php class A implements ArrayAccess {public $$n=3;function &offsetGet($$k):mixed{return $$this->n;} function offsetSet($$k,$$v):void{} function offsetUnset($$k):void{} function offsetExists($$k):bool{return true;}} $$a=new A; $$a[1]++; $$x=&$$a[1]; unset($$a); echo ++$$x;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1562,7 +1575,7 @@ test "ArrayAccess references outlive the object that provided them" {
 
 test "fixed iterators retain their owner through a cycle" {
     let code = compile_php("<?php $$a=new SplFixedArray(6); $$i=$$a->getIterator(); $$a[5]=$$i; unset($$a); for($$n=0;$$n<5;++$$n) $$i->next(); echo $$i->current()->key();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1573,7 +1586,7 @@ test "fixed iterators retain their owner through a cycle" {
 
 test "fixed array clones keep their own cells across shrink and regrowth" {
     let code = compile_php("<?php $$a=SplFixedArray::fromArray([2=>new stdClass]); $$b=clone $$a; $$a->setSize(0); $$a->setSize(2); unset($$b[2]); echo count($$a)+count($$b);")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1584,7 +1597,7 @@ test "fixed array clones keep their own cells across shrink and regrowth" {
 
 test "custom array views release restored storage on early loop exit" {
     let code = compile_php("<?php class Items extends ArrayIterator {} $$a=new ArrayObject([5],0,Items::class); $$b=unserialize(serialize($$a)); foreach($$b as $$v){echo $$v;break;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1595,7 +1608,7 @@ test "custom array views release restored storage on early loop exit" {
 
 test "an iterator owns its backing object across array exchange" {
     let code = compile_php("<?php $$a=new ArrayObject([1]); $$i=$$a->getIterator(); $$b=clone $$a; $$a->exchangeArray([4]); unset($$a); $$r=&$$i[0]; ++$$r; echo $$i->current();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1606,7 +1619,7 @@ test "an iterator owns its backing object across array exchange" {
 
 test "builtin argument conversion releases captured objects on throw" {
     let code = compile_php("<?php class X { function __toString(){throw new Exception('stop!');} } try { trim(123, new X); } catch (Exception $$e) {echo strlen($$e->getMessage());}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1617,7 +1630,7 @@ test "builtin argument conversion releases captured objects on throw" {
 
 test "format fields release partial output and chained conversion errors" {
     let code = compile_php("<?php class X { function __toString(){return 'ab';} } class Y { function __toString(){throw new Exception;} } $$x=new X; try { sprintf('abc%s%s%q', $$x,new Y,1); } catch (ValueError $$e) {echo strlen(vsprintf('%s-%s', [$$x,$$x]));}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1628,7 +1641,7 @@ test "format fields release partial output and chained conversion errors" {
 
 test "join resumes across nested conversions and releases its buffer on throw" {
     let code = compile_php("<?php class X { function __toString(){return implode('',[1,2]);} } class Y { function __toString(){throw new Exception;} } $$x=new X; try { join('-', [$$x,new Y]); } catch (Exception $$e) {echo strlen(implode('-', [$$x,$$x]));}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1639,7 +1652,7 @@ test "join resumes across nested conversions and releases its buffer on throw" {
 
 test "settype wraps the value installed by a warning handler" {
     let code = compile_php("<?php $$v=NAN; set_error_handler(function()use(&$$v){$$v=[5];}); settype($$v,'object'); restore_error_handler(); echo $$v->scalar[0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1650,7 +1663,7 @@ test "settype wraps the value installed by a warning handler" {
 
 test "export releases earlier getter results when the next getter throws" {
     let code = compile_php("<?php class X{public $$a{get=>[new stdClass];} public $$b{get{throw new Exception;}}} try{var_export(new X,true);}catch(Exception $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1661,7 +1674,7 @@ test "export releases earlier getter results when the next getter throws" {
 
 test "internal exception frames keep arguments alive across unwinding" {
     let code = compile_php("<?php function f(#[SensitiveParameter] $$a){array_chunk($$a,0);} try{f([5]);}catch(ValueError $$e){$$t=$$e->getTrace();unset($$e);echo $$t[0]['args'][0][0];}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1672,7 +1685,7 @@ test "internal exception frames keep arguments alive across unwinding" {
 
 test "sensitive trace wrappers retain nested values until release" {
     let code = compile_php("<?php function f(#[SensitiveParameter] ...$$xs){return debug_backtrace();} $$t=f(new stdClass,[5]);$$v=$$t[0]['args'][1];unset($$t);echo $$v->getValue()[0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1683,7 +1696,7 @@ test "sensitive trace wrappers retain nested values until release" {
 
 test "closure defaults release both cached and per-call objects" {
     let code = compile_php("<?php class A {public $$f=static function(){static $$n=0;return ++$$n;};}function f($$cb=static function(){return 2;}){return $$cb();}$$a=new A;$$b=new A;echo ($$a->f)()+($$b->f)()+f();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1694,7 +1707,7 @@ test "closure defaults release both cached and per-call objects" {
 
 test "explicit invocation retains both argument views until trace release" {
     let code = compile_php("<?php $$f=function(int $$x){$$x++;return debug_backtrace(0);};$$a=$$f->__invoke('2');echo $$a[0]['args'][0]+$$a[1]['args'][0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1705,7 +1718,7 @@ test "explicit invocation retains both argument views until trace release" {
 
 test "trace snapshots release closure views and captured arguments" {
     let code = compile_php("<?php function f($$cb,$$o){$$e=new Exception;$$s=print_r($$e->getTrace(),true);return $$e;} $$e=f(fn()=>42,new stdClass);echo count($$e->getTrace())+4;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1716,7 +1729,7 @@ test "trace snapshots release closure views and captured arguments" {
 
 test "recursive walks release active cursors on exceptions" {
     let code = compile_php("<?php $$a=[[4,6]];$$copy=$$a;try{array_walk_recursive($$a,function(&$$v){$$v++;throw new Exception;});}catch(Exception $$e){echo $$a[0][0];}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1727,7 +1740,7 @@ test "recursive walks release active cursors on exceptions" {
 
 test "multisort moves reference cells once even with duplicate columns" {
     let code = compile_php("<?php $$x=5;$$a=[2,1];$$b=[3,&$$x];array_multisort($$a,$$b,$$a);echo $$b[0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1738,7 +1751,7 @@ test "multisort moves reference cells once even with duplicate columns" {
 
 test "nested list aliases survive changes to the parent array" {
     let code = compile_php("<?php class A{static $$x;} $$a=[[1,2]]; $$b='v'; [0=>&$$$$b,($$a['more']=1)=>&A::$$x]=$$a[0]; $$v=3; echo $$a[0][0]+A::$$x;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1749,7 +1762,7 @@ test "nested list aliases survive changes to the parent array" {
 
 test "array callbacks retain explicit references across magic dispatch" {
     let code = compile_php("<?php function inc(&$$i){$$i++;} class A{function __call($$n,$$args){call_user_func_array('inc',$$args);}} $$x=4;call_user_func_array([new A,'go'],[&$$x]);echo $$x;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1760,7 +1773,7 @@ test "array callbacks retain explicit references across magic dispatch" {
 
 test "forward a typed method result into a reference parameter" {
     let code = compile_php("<?php class A{public int $$n=4;function &get(){return $$this->n;} function inc(&$$i){$$i++;}} $$a=new A; $$a->inc($$a->get()); echo $$a->n;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1771,7 +1784,7 @@ test "forward a typed method result into a reference parameter" {
 
 test "rebound internal methods release the closure and exception frames" {
     let code = compile_php("<?php $$d=new DateTime('@5'); $$f=$$d->getTimestamp(...); try { $$f->call(new DateTime('@2'), 1); } catch (ArgumentCountError $$e) { echo $$f(); }")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1782,7 +1795,7 @@ test "rebound internal methods release the closure and exception frames" {
 
 test "current dates release clock buffers and temporary receivers" {
     let code = compile_php("<?php $$d=new DateTimeImmutable(); echo $$d->setTimestamp(5)->getTimestamp();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1793,7 +1806,7 @@ test "current dates release clock buffers and temporary receivers" {
 
 test "date format diagnostics release overwritten messages and snapshots" {
     let code = compile_php("<?php date_create_from_format('!Y-m-d','2024/02/03'); $$a=date_get_last_errors(); DateTime::createFromFormat('!Y-m-d H:i:s+', '2023-02-29 24:00:00abc'); echo count($$a['errors']) + DateTime::getLastErrors()['warning_count'];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1804,7 +1817,7 @@ test "date format diagnostics release overwritten messages and snapshots" {
 
 test "date restoration releases queued payloads and failed hooks" {
     let code = compile_php("<?php $$d=new DateTimeImmutable('@0.000005'); $$a=unserialize(serialize([$$d,$$d])); try { unserialize('O:8:\"DateTime\":0:{}'); } catch (Error $$e) { if ($$a[0] === $$a[1]) echo $$a[1]->getMicrosecond(); }")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1815,7 +1828,7 @@ test "date restoration releases queued payloads and failed hooks" {
 
 test "interval restoration releases payloads and fractional updates" {
     let code = compile_php("<?php $$i=new DateInterval('P1D'); $$i->f=0.000005; $$a=unserialize(serialize([$$i,$$i])); $$d=new DateTimeImmutable('@0'); if ($$a[0] === $$a[1]) echo $$d->add($$a[1])->getMicrosecond();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1826,7 +1839,7 @@ test "interval restoration releases payloads and fractional updates" {
 
 test "cloned timestamp objects release debug views" {
     let code = compile_php("<?php $$a=DateTime::createFromTimestamp(-0.999995); $$b=clone $$a; $$s=print_r($$b,true); echo $$b->getMicrosecond();")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1837,7 +1850,7 @@ test "cloned timestamp objects release debug views" {
 
 test "an indirect append releases the returned offset reference" {
     let code = compile_php("<?php class A implements ArrayAccess{public $$data=[];function &offsetGet($$k):mixed{return $$this->data[];}function offsetSet($$k,$$v):void{}function offsetUnset($$k):void{}function offsetExists($$k):bool{return false;}} $$a=new A;$$a[][][0]=5;echo $$a->data[0][0][0];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1848,7 +1861,7 @@ test "an indirect append releases the returned offset reference" {
 
 test "calendar projections release keyed and dense arrays" {
     let code = compile_php("<?php $$a=getdate(0); $$b=localtime(0); $$c=localtime(4,true); echo $$a['mon']+$$b[4]+$$c['tm_sec'];")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1859,7 +1872,7 @@ test "calendar projections release keyed and dense arrays" {
 
 test "capturing a debug view releases temporary objects" {
     let code = compile_php("<?php class X{function __debugInfo(){return [new stdClass,$$this];}} $$s=print_r(new X,true); if(str_contains($$s,'*RECURSION*')) echo 5;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1870,7 +1883,7 @@ test "capturing a debug view releases temporary objects" {
 
 test "translation releases the matched replacement after a throwing conversion" {
     let code = compile_php("<?php class X{function __toString(){throw new Exception;}} try{strtr('abb',['a'=>'next','bb'=>new X]);}catch(Exception $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1881,7 +1894,7 @@ test "translation releases the matched replacement after a throwing conversion" 
 
 test "failed INI parsing releases the partially built section" {
     let code = compile_php("<?php if (@parse_ini_string(\"[group]\\nx[]=1\\nx[]=2\\ny==\",true,2) === false) echo 5;")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1892,7 +1905,7 @@ test "failed INI parsing releases the partially built section" {
 
 test "substring replacement releases both sides of an interrupted splice" {
     let code = compile_php("<?php class X{function __toString(){throw new Exception;}} try{substr_replace(['abc','def'],['x',new X],1,1);}catch(Exception $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1903,7 +1916,7 @@ test "substring replacement releases both sides of an interrupted splice" {
 
 test "replacement releases prior subjects when a conversion throws" {
     let code = compile_php("<?php class X{function __toString(){throw new Exception;}} try{str_replace(['a','b'],['b','c'],['aba',new X],$$n);}catch(Exception $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
@@ -1914,7 +1927,7 @@ test "replacement releases prior subjects when a conversion throws" {
 
 test "request locale and suspended alternatives release their storage" {
     let code = compile_php("<?php class X{function __toString(){throw new Exception;}} setlocale(LC_ALL,'C'); $$a=localeconv(); try{setlocale(LC_TIME,['missing',new X]);}catch(Exception $$e){echo 5;}")?
-    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
         let baseline = Allocator.live()
         for _ in 0..100 {
             call_request(code)
