@@ -1065,6 +1065,8 @@ That buffer also feeds `fgetcsv`, including quoted fields that cross line breaks
 
 Kin also supports [Base64 and quoted-printable conversion filters](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/tests/filters/convert.phpt). Unlike `quoted_printable_encode()`, the default filter turns CRLF into `=0D=0A`. A line length of at least four enables wrapping. Base64 wraps between quartets, so a width of seven gives four characters per line.
 
+PHP creates separate read and write filters. Passing an array as the line separator to a Base64 encoder warns twice when both directions are enabled, even before any I/O. The Base64 decoder ignores that option. An explicit `null` instead of an options array fails, whereas omitting the argument works. Kin refuses object separators.
+
 The [quoted-printable stream decoder](https://github.com/php/php-src/blob/php-8.5.7/ext/standard/filters.c#L952-L958) accepts lowercase hex but uses the uppercase offset. `=4a` becomes `j` while `=4A` becomes `J`. The standalone `quoted_printable_decode()` returns `J` for both. The stream decoder keeps a partial escape across reads and writes, even through `fflush()`.
 
 Base64 reads and writes keep independent incomplete groups. A failed read can leave valid bytes in the buffer. With four-byte input chunks, `fread($s, 4)` on `QUJD=` through `convert.base64-decode` warns and returns `false`. The next read returns `ABC`. With the default chunk size, PHP rejects all five bytes together.

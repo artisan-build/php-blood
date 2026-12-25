@@ -3087,6 +3087,14 @@ for ($i = 0; $i < 2; ++$i) {
         stream_filter_prepend($s,'convert.quoted-printable-encode',1,
             ['line-length'=>8,'force-encode-first'=>true]);
         var_dump(stream_get_contents($s));''')
+    compare_source('conversion options are read once per direction and only by interested filters', br'''<?php
+        $s=fopen('php://memory','w+'); fwrite($s,'abcdef'); rewind($s);
+        var_dump(stream_filter_append($s,'convert.base64-encode',1,null));
+        stream_filter_append($s,'convert.base64-encode',3,['line-length'=>'4x','line-break-chars'=>[]]);
+        var_dump(stream_get_contents($s));
+        $s=fopen('data:,QUJD','r');
+        stream_filter_prepend($s,'convert.base64-decode',1,['line-break-chars'=>[]]);
+        var_dump(stream_get_contents($s));''')
     compare_source('failed buffered conversion leaves the original bytes readable', br'''<?php
         foreach (['QQ==','QQ=Z'] as $data) {
             $s=fopen('php://memory','w+');
