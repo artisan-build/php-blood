@@ -65,7 +65,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "date_date_set" { return 4 }
     if op == "date_time_set" || op == "date_isodate_set" { return 3 }
     if op == "checkdate" { return 3 }
-    if op == "date_format" || op == "date_timestamp_set" || op == "date_timezone_set" || op == "timezone_offset_get" { return 2 }
+    if op == "date_format" || op == "date_interval_format" || op == "date_diff" || op == "date_timestamp_set" || op == "date_timezone_set" || op == "timezone_offset_get" { return 2 }
     if op == "time" || op == "date_create" || op == "date_create_immutable" { return 0 }
     if op == "date_default_timezone_get" || op == "date_get_last_errors" || op == "localtime" || op == "getdate" { return 0 }
     if calendar_builtin(op) { return 1 }
@@ -141,7 +141,8 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "date_create_from_format" || op == "date_create_immutable_from_format" { return ["format", "datetime", "timezone"] }
     if op == "date_create" || op == "date_create_immutable" { return ["datetime", "timezone"] }
     if op == "strtotime" { return ["datetime", "baseTimestamp"] }
-    if op == "date_format" { return ["object", "format"] }
+    if op == "date_format" || op == "date_interval_format" { return ["object", "format"] }
+    if op == "date_diff" { return ["baseObject", "targetObject", "absolute"] }
     if op == "date_timestamp_set" { return ["object", "timestamp"] }
     if op == "timezone_open" { return ["timezone"] }
     if op == "date_timezone_set" { return ["object", "timezone"] }
@@ -731,8 +732,9 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "url" => "string", "component" => "int",
             "path" | "suffix" => "string", "levels" => "int",
             "datetime" => if op == "timezone_offset_get" { "DateTimeInterface" } else { "string" },
+            "baseObject" | "targetObject" => "DateTimeInterface",
             "timezone" => if op == "timezone_open" { "string" } else if op == "date_timezone_set" { "DateTimeZone" } else { "?DateTimeZone" },
-            "object" => if op == "spl_object_hash" { "object" } else if op.starts_with("timezone_") { "DateTimeZone" } else if op.ends_with("_set") { "DateTime" } else { "DateTimeInterface" },
+            "object" => if op == "spl_object_hash" { "object" } else if op == "date_interval_format" { "DateInterval" } else if op.starts_with("timezone_") { "DateTimeZone" } else if op.ends_with("_set") { "DateTime" } else { "DateTimeInterface" },
             "timestampBegin" | "timestampEnd" | "whence" => "int",
             "timestamp" => if op == "date_timestamp_set" { "int" } else { "?int" },
             "hour" | "week" | "dayOfWeek" | "microsecond" => "int", "baseTimestamp" => "?int",

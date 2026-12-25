@@ -121,6 +121,7 @@ priv fn serialized_instant(mut h: Heap, data: u64, owner: str, mut out: Output) 
 }
 
 priv fn calendar_owner(t: Table) -> str {
+    if inherits(t, "DateInterval") { return "DateInterval" }
     if inherits(t, "DateTimeZone") { "DateTimeZone" } else if inherits(t, "DateTimeImmutable") { "DateTimeImmutable" } else { "DateTime" }
 }
 
@@ -214,6 +215,7 @@ priv fn static_date_header(name: str) -> Vec<str> {
 priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) -> Vec<str> {
     if name.contains("::") { return static_date_header(name) }
     let .Object(id) = h.cells[h.vars[variable(slot)]].value else { return [] }
+    if inherits(h.tables[id], "DateInterval") && std.text.eq_ignore_ascii_case(name, "format") { return instant_method_header(name, false) }
     let zone = inherits(h.tables[id], "DateTimeZone")
     if !zone && !inherits(h.tables[id], "DateTimeInterface") { return [] }
     if h.tables[id].lineage.len() > 1 && implementation(code, h.tables[id].lineage[0], name) < code.len() { return [] }
@@ -237,6 +239,7 @@ priv fn instant_method_header(name: str, zone: bool) -> Vec<str> {
     if std.text.eq_ignore_ascii_case(name, "__construct") { return ["method", "__construct", "public", "", "$$datetime", "", "string", "$$timezone", "", "?DateTimeZone"] }
     if std.text.eq_ignore_ascii_case(name, "__unserialize") { return ["method", "__unserialize", "public", "void", "$$data", "", "array"] }
     match std.text.ascii_lower_str(name) {
+        "diff" => ["method", "diff", "public", "DateInterval", "$$targetObject", "", "DateTimeInterface", "$$absolute", "f", "bool"],
         "format" => ["method", "format", "public", "string", "$$format", "", "string"],
         "settimestamp" => ["method", "setTimestamp", "public", "static", "$$timestamp", "", "int"],
         "setdate" => ["method", "setDate", "public", "static", "$$year", "", "int", "$$month", "", "int", "$$day", "", "int"],
@@ -377,6 +380,9 @@ priv fn invoke_instant(mut h: Heap, code: Vec<Instruction>, pc: u64, header: Vec
     }
     let result = if method == "createFromFormat" {
         format_factory(mut h, owner, header, args, mut out)
+    } else if method == "diff" {
+        let .Object(id) = h.cells[receiver].value else { assert false; return true }
+        date_difference(mut h, id, owner, args, mut out)
     } else if header.len() > 7 {
         let .Object(id) = h.cells[receiver].value else { assert false; return true }
         calendar_method(mut h, id, header, args, mut out)
@@ -413,6 +419,9 @@ priv fn invoke_instant(mut h: Heap, code: Vec<Instruction>, pc: u64, header: Vec
                 let .Array(data) = v else { assert false; return true }
                 restore_instant(mut h, id, data, mut out)
                 Value.Null
+            } else if owner == "DateInterval" && v is .Binary(pattern) {
+                let .Object(id) = h.cells[receiver].value else { assert false; return true }
+                interval_format(h, id, pattern, mut out)
             } else if factory { timestamp_object(mut h, owner, v, mut out) }
             else {
                 let .Object(id) = h.cells[receiver].value else { assert false; return true }
