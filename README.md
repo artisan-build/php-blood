@@ -537,6 +537,8 @@ Three [date extension tests](https://github.com/php/php-src/tree/php-8.5.7/ext/d
 
 PHP refuses to extend any enum, yet `ReflectionEnum::isFinal()` returns false for its built-in enums and true for user enums. Kin checks case identity through reflection and serialization for `RoundingMode`, `Random\IntervalBoundary`, `PropertyHookType`, `Uri\UriComparisonMode` and `Uri\WhatWg\UrlValidationErrorType`.
 
+`ReflectionMethod` exposes the nine `Generator` methods and their declared return types. The five iteration methods have `Iterator` prototypes. A reflected `send` appears between the generator function and `ReflectionMethod::invokeArgs` in `debug_backtrace()`. The generator sees the value even when the caller passes it by name.
+
 [`ReflectionGenerator`](reflection_generator.blood) follows `yield from` to the executing child for `getExecutingGenerator()` and the innermost trace frame. `getFunction()` and `getExecutingLine()` describe the original generator. After it closes, PHP still accepts a new reflector and reports the function, but asking for the line throws. All seven upstream generator reflection programs match the pinned CLI directly. Four disagree with their file or whitespace expectations on stdin, so only three count above.
 
 [`ReflectionReference`](reflection_reference.blood) inspects the actual key. `$a['0']` can read integer key zero while `ReflectionReference::fromArrayElement($a, '0')` throws `Array key not found`. A wrapper keeps the alias alive. Its ID alone does not. Kin assigns each inspected reference 20 opaque bytes using `getentropy` on first `getId()` and compares identity and length against PHP, never the random bytes across processes.

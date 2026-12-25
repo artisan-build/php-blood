@@ -208,6 +208,25 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         let driver = if explicit && h.frames[index].resume is .Generator(root) { root }
             else if h.frames[index].resume is .Fiber(root) { if closing_fiber(h, root) { continue }; root }
             else { 0 }
+        let driver_name = if explicit { h.generators[generator_index(h, driver)].driver.clone() }
+            else if driver != 0 { std.text.ascii_lower_str(code[caller].words[1]) } else { "" }
+        if driver_name == "getreturn" { driver_name = "getReturn" }
+        if explicit && reflector != 0 {
+            let inner = trace_row(mut h, dst, 0, driver_name, "Generator", driver, options)
+            if (options & 2) == 0 {
+                let words = code[caller].words
+                let inputs: Vec<Value> = []
+                if driver_name == "send" || driver_name == "throw" {
+                    let value = h.cells[h.frames[index].vars[variable(words[5])]].value
+                    if std.text.eq_ignore_ascii_case(words[1], "invokeArgs") && value is .Array(src) {
+                        for entry in h.tables[src].entries { if entry.cell != 0 { inputs.push(h.cells[entry.cell].value.clone()) } }
+                    } else { inputs.push(value.clone()) }
+                }
+                let args = trace_inputs(mut h, inputs)
+                debug_item(mut h, inner, "args", .Array(args))
+            }
+            if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { break }
+        }
         let outer = if flushing {
             trace_row(mut h, dst, at, code[caller-1].words[2], "", 0, options)
         } else if exiting {
@@ -220,12 +239,10 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
                 values.push(h.cells[h.frames[index].vars[variable(arg)]].value.clone())
             }
             trace_row(mut h, dst, at, "var_dump", "", 0, options)
-        } else if driver != 0 {
+        } else if driver != 0 && reflector == 0 {
             let words = code[caller].words
             for j in 4..words.len() { values.push(h.cells[h.frames[index].vars[variable(words[j])]].value.clone()) }
-            let method = if explicit { h.generators[generator_index(h, driver)].driver.clone() } else { std.text.ascii_lower_str(words[1]) }
-            if method == "getreturn" { method = "getReturn" }
-            trace_row(mut h, dst, at, method, if explicit { "Generator" } else { "Fiber" }, driver, options)
+            trace_row(mut h, dst, at, driver_name, if explicit { "Generator" } else { "Fiber" }, driver, options)
         } else if fallback {
             values = callback_inputs(h, code[caller].words, h.frames[index].vars)
             trace_row(mut h, dst, at, "call_user_func", "", 0, options)

@@ -153,11 +153,7 @@ priv fn generator_result(mut h: Heap, code: Vec<Instruction>, pc: u64, g: u64, m
     }
     // A fresh generator can finish while being primed for throw(). There
     // is then no suspended yield to catch the caller's exception.
-    if method == "throw" && closed && h.generators[g].yields == 0 {
-        let exception = read_value(h, w[4], mut out)
-        raise_value(mut h, move exception, mut out)
-        return pc
-    }
+    if method == "throw" && closed && h.generators[g].yields == 0 { return pc }
     let result = match method {
         "valid" => Value.Bool(!closed),
         "current" | "send" | "throw" => if closed { Value.Null } else { h.cells[value].value.clone() },
@@ -184,7 +180,7 @@ priv fn generator_view(mut h: Heap, code: Vec<Instruction>, g: u64) -> u64 {
     view
 }
 
-priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, name: str, mut out: Output) -> u64 {
+priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, name: str, reflected: Option<Vec<Value>>, mut out: Output) -> u64 {
     let g = h.tables[id].generator-1
     let w = code[pc].words
     let multiple = !h.generators[g].running && !h.generators[g].multiple_method.is_empty()
@@ -214,10 +210,11 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, n
         out.fatal = "Error: Call to undefined method Generator::${w[1]}()"
         return pc
     }
-    if !multiple && !looped && w.len() != (if input { 5 } else { 4 }) {
+    let argc = if reflected is .Some(args) { args.len() } else { w.len()-4 }
+    if !multiple && !looped && argc != (if input { 1 } else { 0 }) {
         let label = if method == "getreturn" { "getReturn" } else if method == "__debuginfo" { "__debugInfo" } else { method.clone() }
         let expected = if input { "1 argument" } else { "0 arguments" }
-        out.fatal = "ArgumentCountError: Generator::$label() expects exactly $expected, ${w.len()-4} given"
+        out.fatal = "ArgumentCountError: Generator::$label() expects exactly $expected, $argc given"
         builtin_error(mut h, code, pc, "Generator->$label", 4, mut out)
         return pc
     }
@@ -226,7 +223,8 @@ priv fn drive_generator(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, n
         write_slot(mut h, w[2], .Array(view), mut out)
         return pc+1
     }
-    let sent = if input { read_value(h, if delegated { w[5] } else { w[4] }, mut out) } else { Value.Null }
+    let sent = if !input { Value.Null } else if reflected is .Some(args) { args[0].clone() }
+        else { read_value(h, if delegated { w[5] } else { w[4] }, mut out) }
     if method == "throw" {
         if !(sent is .Object(ex)) || !inherits(h.tables[ex], "Throwable") {
             out.fatal = "TypeError: Generator::throw(): Argument #1 ($$exception) must be of type Throwable, ${given_type(h, sent)} given"

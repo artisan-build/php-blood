@@ -1879,6 +1879,15 @@ for ($i = 0; $i < 2; ++$i) {
         unset($o); var_dump(spl_object_hash(object:new stdClass));''')
     compare_source('storage failures include the native method frame', b'''<?php
         try { (new SplObjectStorage)->getHash(1); } catch (TypeError $e) { echo $e->getTraceAsString(); }''')
+    compare_source('reflected generator calls keep the driver and reflection wrapper in the trace', b'''<?php
+        function rows() { var_dump(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS)); $v=yield 1; yield $v; }
+        $g=rows(); $class=new ReflectionClass(Generator::class);
+        foreach ($class->getMethods() as $r) {
+            var_dump($r->name, (string)$r->getReturnType(), $r->hasPrototype());
+        }
+        $send=$class->getMethod('send'); echo $send;
+        var_dump($send->invokeArgs($g,['value'=>42]),$class->getMethod('key')->invoke($g));
+        $read=$class->getMethod('current')->getClosure($g); var_dump($read());''')
     compare_source('generator callbacks preserve the driver and prime before accepting an exception', b'''<?php
         function sequence($active) {
             var_dump(array_column(debug_backtrace(), 'function'));
