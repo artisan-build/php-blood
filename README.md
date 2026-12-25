@@ -66,7 +66,7 @@ The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/object
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
 * [Literal tests](source_tests.py) compare 2,032 Zend programs against literal `--EXPECT--` bytes.
-  They also check 461 standard extension tests (193 array, 178 string, thirteen HTTP, six path, six file, five stream, four object, 27 general functions, five math, five network, three versioning, twelve serialization, three URL tests and one top-level INI test), 146 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+  They also check 472 standard extension tests (204 array, 178 string, thirteen HTTP, six path, six file, five stream, four object, 27 general functions, five math, five network, three versioning, twelve serialization, three URL tests and one top-level INI test), 146 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 341 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 2,275 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
@@ -841,7 +841,7 @@ The first argument also depends on how the caller produced it. `array_walk([1, 2
 
 `array_values` can keep the current pointer of a packed list. Deleting the last element can force a fresh list even when the remaining keys still start at zero and have no gaps. PHP also treats `&$this` as a detached reference: assigning through it leaves the receiver intact. Slicing `[&$this]` unwraps that reference, so a later `call_user_func_array` can warn about passing a value.
 
-[Array operations](array_sets.blood) support `array_merge`, `array_replace`, `array_diff` and `array_intersect`, including the `_key` and `_assoc` variants. Value comparisons use string spellings, so `false` matches null but not zero. Custom comparators and conversion through `__toString` inside these operations remain unsupported.
+[Array operations](array_sets.blood) support `array_merge`, `array_replace`, `array_diff` and `array_intersect`, including the `_key` and `_assoc` variants. Value comparisons use string spellings, so `false` matches null but not zero. Conversion through `__toString` inside these operations remains unsupported.
 
 `array_merge_recursive` appends numeric keys and collects colliding string values. `array_replace_recursive` descends only when both values are arrays. With `$x = [1]; $a = ['k' => &$x];`, PHP 8.5.7 throws `Recursion detected` for `array_replace_recursive($a, $a)` even though the input has no cycle. Adding `$y =& $x` makes the same call succeed. Kin reproduces that alternating behavior for shared references. It limits recursive work to 65,536 visited or copied entries and 128 active table IDs.
 
@@ -896,6 +896,8 @@ Unpacking can change an exception trace. `strpos(42, [])` rejects the needle and
 `array_udiff_assoc` and `array_uintersect_assoc` call the comparator only for matching keys. Both accept just one array and a callback. PHP validates the callback, never calls it and returns every entry, even for the difference.
 
 [`array_udiff` and `array_uintersect`](value_set.blood) sort each input before checking the next one. Give PHP `[3, 1]`, `false` and a comparator and the comparator runs before PHP rejects `false`. Even a single array can trigger comparisons. The result retains the first array’s original order and keys.
+
+With `strcasecmp`, both `A` and `a` match a single `a` in the second array. `array_diff_ukey` removes both, but `array_intersect_ukey` keeps only `A`: the intersection consumes the match while the difference searches again for each key.
 
 In UTF-8 source, the [lexer](source.blood) accepts high bytes in identifiers, including `$🐘`. Names keep their original bytes. A precomposed `é` and an `e` followed by a combining acute accent name two different variables. Class lookup folds ASCII letters only: `École` matches `ÉCOLE` but differs from `école`.
 
