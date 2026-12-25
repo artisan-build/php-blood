@@ -927,10 +927,17 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             }
             h.filename = args[offset+1].clone()
             offset += 2
-            h.source_bytes = input.view_of().to_vec()
+            h.source_files.push(SuppliedFile { path: h.filename.clone(), bytes: input.view_of().to_vec() })
             let path = std.bytes.of_str(h.filename)
             let end = path.len()
             while end > 1 && path[end-1] != 47 { end -= 1 }
+            let prefix = h.filename[..end]
+            for unit in units {
+                if unit.missing { continue }
+                let file = "$prefix${unit.name}"
+                if file == h.filename { return 2 }
+                h.source_files.push(SuppliedFile { path: move file, bytes: std.bytes.of_str(unit.source) })
+            }
             if end > 1 { end -= 1 }
             "s${std.enc.hex_str(path[..end])}"
         } else if text.contains("__") { provide { Directory } { directory_literal() } } else { "" }

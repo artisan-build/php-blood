@@ -13,6 +13,7 @@ ROOT = Path('.tools/php-8.5.7/Zend/tests')
 MISSING_UNITS = {ROOT / 'require_once_warning_to_exception.phpt': 'does-not-exist.php'}
 MATH_FUNCTIONS = 'sin cos tan asin acos atan log10 deg2rad rad2deg sinh cosh tanh asinh acosh atanh'.split()
 COMPANIONS = {
+    ROOT / 'dim_assign_001.txt': '5b2d1e3e93b7342c999aaa368454f623e7d7f43ff218a89b825dd33b26f3d2ea',
     ROOT.parents[1] / 'ext/json/tests/json_validate_requires.inc': '192a9f16af196bff96c8e196665d227562fc29e0b16d15b63f37cac069df4114',
     ROOT / 'globals.inc': 'bf6c6b4708b0cebad0c35dcbb9faacd6d0ae18a1b2e625bfbdbbe30dabe4769f',
     ROOT / 'property_hooks/set_value_parameter_type_variance_004.inc': '3fc57ed74a5f3bb72185f9a61417975901119db37eeec4d8ec428db35dfcc076',
@@ -119,7 +120,10 @@ def check_fixture(path, parts):
                       for expr in expressions for argument in (f' {expr}', f'({expr})'))
         via_directory = re.search(rb'(\$[A-Za-z_]\w*)\s*=\s*__DIR__;\s*(?:require|include)(?:_once)?\(\1\s*\.\s*([\x22\x27])/'
                                   + re.escape(relative.encode()) + rb'\2\);', source)
-        if sibling or via_directory or any(d.encode() in source for d in directives):
+        reads_helper = any(f'{op}({expr})'.encode() in source or f'{op}({expr},'.encode() in source
+                           for expr in expressions if expr.startswith('__DIR__')
+                           for op in ('realpath', 'fopen', 'file_get_contents', 'file'))
+        if sibling or via_directory or reads_helper or any(d.encode() in source for d in directives):
             data = helper.read_bytes()
             if sha256(data).hexdigest() != digest:
                 return 'excluded'
@@ -375,6 +379,12 @@ def controls():
     parts = (b'EXPECT', source, b'<?php:5:6:8:A\x00\xff', {})
     if check_fixture(Path('named,source.phpt'), parts) != 'pass':
         raise SystemExit('Named source did not preserve stream IDs and binary trailer')
+    companion = ['./php_blood', '--php', '--source-unit', 'sub/input.txt', 'abc', '--source-name', '/app/script.php']
+    for expr in [b'realpath("/app/other")', b'file_get_contents("/app/../app/sub/input.txt")',
+                 b'fwrite(fopen("/app/sub/input.txt","r+"),"x")', b'ftruncate(fopen("/app/sub/input.txt","r+"),0)']:
+        status, output, _ = run(companion, b'<?php echo '+expr+b';')
+        if status != 2 or output:
+            raise SystemExit(f'Accepted unsupported companion access: {expr!r}')
     for expr in [b'fopen(__FILE__,"w")', b'file_get_contents(__FILE__.".other")']:
         status, output, _ = run(['./php_blood', '--php', '--source-name', '/virtual.php'], b'<?php echo '+expr+b';')
         if status != 2 or output:
