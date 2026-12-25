@@ -1817,12 +1817,19 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if implementation(code, owner, method) < code.len() || implementation(code, owner, "__call") < code.len() {
                 write_slot(mut h, ins.words[3], .Object(obj), mut out)
             } else if method == "stream_close" { next += 1 }
-            else if method == "stream_set_option" || method == "stream_stat" {
+            else if method == "stream_open" || method == "stream_read" { next = ins.target }
+            else {
                 let first = out.notices.len()
-                diagnose(mut out, "Warning: ${ins.words[1]}(): $owner::$method is not implemented!")
+                let suffix = if method == "stream_eof" { " Assuming EOF" } else { "" }
+                diagnose(mut out, "Warning: ${ins.words[1]}(): $owner::$method is not implemented!$suffix")
                 notice_origin(mut out, first, ins.words[1], [])
-                next += 1
-            } else { out.unsupported = true; break }
+                next = if method == "stream_eof" { ins.target } else { next+1 }
+            }
+        }
+        else if op == "wrapper_read" {
+            let value = read_value(h, ins.words[1], mut out)
+            if value == Value.Bool(false) { next = ins.target }
+            else if value != Value.Null && value != literal("s") { out.unsupported = true; break }
         }
         else if op == "wrapper_once" {
             // Even an already included URL opens again. Only the stat and
@@ -1957,7 +1964,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let first = out.notices.len()
             if op == "open_missing" && ins.words.len() == 4 {
                 let owner = binary_text(read_value(h, ins.words[3], mut out))
-                diagnose(mut out, "Warning: $directive($path): Failed to open stream: \"$owner::stream_open\" call failed")
+                let missing = implementation(code, owner, "stream_open") == code.len() && implementation(code, owner, "__call") == code.len()
+                let reason = if missing { "is not implemented" } else { "call failed" }
+                diagnose(mut out, "Warning: $directive($path): Failed to open stream: \"$owner::stream_open\" $reason")
             } else if op == "open_missing" {
                 diagnose(mut out, "Warning: $directive($path): Failed to open stream: No such file or directory")
             } else if directive.starts_with("require") {

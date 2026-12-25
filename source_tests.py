@@ -1039,6 +1039,10 @@ if __name__ == '__main__':
     compare_source('include_once records a URL even when setting buffer mode throws', wrapper)
     wrapper = wrapper.replace(b"throw new Exception('stop');", b'return true;')
     compare_source('a repeated wrapper URL opens and closes without a second read', wrapper)
+    compare_source('a missing EOF method warns and fails the include before close',
+                   wrapper.replace(b'stream_eof', b'unused'))
+    compare_source('false from stream_read fails before EOF and still registers the URL',
+                   wrapper.replace(b"return '';", b'return false;'))
     if run(['./php_blood', '--php'], wrapper.replace(b"return '';", b"return 'data';"))[0] != 2:
         raise SystemExit('A nonempty user stream must not be accepted as an empty include')
     compare_source('folded and deferred unary signs differ on negative zero and array errors', b'''<?php
