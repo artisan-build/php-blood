@@ -2,6 +2,27 @@ namespace php_blood
 
 priv fn path_builtin(op: str) -> bool { op == "basename" || op == "dirname" || op == "pathinfo" }
 
+priv fn filename_match(h: Heap, args: Vec<Value>, mut out: Output) -> Value needs { Regex } {
+    let .Binary(pattern) = args[0] else { assert false; return .Null }
+    let .Binary(filename) = args[1] else { assert false; return .Null }
+    if filename.len() >= 4096 || pattern.len() >= 4096 {
+        let which = if filename.len() >= 4096 { "Filename" } else { "Pattern" }
+        diagnose(mut out, "Warning: fnmatch(): $which exceeds the maximum allowed length of 4096 characters")
+        return .Bool(false)
+    }
+    let flags = if args.len() == 3 && args[2] is .Int(n) { n } else { 0 }
+    // Exclude glibc's recursive extended-pattern syntax.
+    if (flags & 32) != 0 { out.unsupported = true; return .Null }
+    let glob = pattern.clone()
+    let name = filename.clone()
+    glob.push(0)
+    name.push(0)
+    let utf8: i32 = if h.locales.is_empty() || h.locales[0] != "C" { 1 } else { 0 }
+    let result = Regex.filename(glob, name, (flags & 31).to_i32(), utf8)
+    if result < 0 { out.unsupported = true; return .Null }
+    .Bool(result == 1)
+}
+
 // Walk back through the input once, without resolving dot segments or symlinks.
 priv fn parent_path(path: Vec<u8>, levels: i64) -> Value {
     if path.is_empty() { return .Binary([]) }
