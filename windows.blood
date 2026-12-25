@@ -1,7 +1,7 @@
 namespace php_blood
 
 priv fn string_window(op: str) -> bool {
-    if path_builtin(op) || op == "strtr" { return true }
+    if path_builtin(op) || op == "strtr" || op == "substr_replace" { return true }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" { return true }
     byte_search(op) || byte_transform(op) || byte_comparison(op) || base_string(op) || op == "implode" || op == "join" || op == "explode" || op == "substr" || op == "version_compare"
 }
@@ -72,7 +72,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "addcslashes" { return 2 }
     if op == "serialize" || op == "unserialize" || op == "http_build_query" || op == "parse_url" { return 1 }
     if math_builtin(op) { return if op == "log" { 1 } else { window_labels(op).len() } }
-    if replacement_call(op) { return 3 }
+    if replacement_call(op) || op == "substr_replace" { return 3 }
     if op == "assert" || op == "var_export" || op == "print_r" || value_conversion(op) { return 1 }
     if op == "array_merge" || op == "array_merge_recursive" { return 0 }
     if op == "array_fill" || op == "array_pad" || op == "strncmp" || op == "strncasecmp" { return 3 }
@@ -218,6 +218,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "strspn" | "strcspn" => ["string", "characters", "offset", "length"],
         "strpbrk" => ["string", "characters"],
         "strtr" => ["string", "from", "to"],
+        "substr_replace" => ["string", "replace", "offset", "length"],
         "substr" => ["string", "offset", "length"],
         "array_slice" => ["array", "offset", "length", "preserve_keys"],
         "array_chunk" => ["array", "length", "preserve_keys"],
@@ -323,6 +324,7 @@ priv fn native_string(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Out
 }
 
 priv fn resume_elements(mut h: Heap, mut call: WindowCall, mut out: Output) -> Value {
+    if call.op == "substr_replace" { return replace_span(mut h, call.inputs, mut call.replace, mut call.join, mut out) }
     if call.op == "fputcsv" { return csv_write(mut h, call.inputs, mut call.join, mut out) }
     if call.op == "strtr" { return translate_bytes(mut h, call.inputs, mut call.join, mut out) }
     if formatting(call.op) { return format_values(mut h, call.op, call.inputs, mut call.join, mut out) }
@@ -363,7 +365,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         write_slot(mut h, call.dst, .Array(roots), mut out)
         return restore_next(mut h, code, pc, call.dst, move call.inputs, 1, mut out)
     }
-    if replacement_call(call.op) && !call.replace.active && pending == call.inputs.len() && out.fatal.is_empty() {
+    if (replacement_call(call.op) || call.op == "substr_replace") && !call.replace.active && pending == call.inputs.len() && out.fatal.is_empty() {
         call.replace.active = true
         result = resume_elements(mut h, mut call, mut out)
     }
@@ -629,7 +631,22 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             return .Null
         }
         if preg_replace_op(op) && i == 4 { continue }
-        if replacement_call(op) || (preg_replace_op(op) && i < 3) {
+        if op == "substr_replace" && i >= 2 {
+            let hint = if i == 2 { "array|int" } else { "array|int|null" }
+            if i == 2 && raw == Value.Null && !h.strict {
+                diagnose(mut out, "Deprecated: $op(): Passing null to parameter $parameter of type $hint is deprecated")
+                args[i] = .Int(0)
+                continue
+            }
+            let value = declared_value(mut h, raw, hint, h.strict, mut out)
+            if value == Value.Undefined {
+                out.fatal = "TypeError: $op(): Argument $parameter must be of type $hint, ${given_type(h, raw)} given"
+                return .Null
+            }
+            args[i] = move value
+            continue
+        }
+        if replacement_call(op) || op == "substr_replace" || (preg_replace_op(op) && i < 3) {
             if i == 3 || raw is .Array(_) || raw is .Binary(_) { continue }
             if !h.strict && raw is .Object(id) && inherits(h.tables[id], "Stringable") { pending = i; return .Null }
             if raw == Value.Null && !h.strict {
@@ -722,6 +739,17 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if preg_call(op) {
         if preg_replace_op(op) && args[0] is .Binary(_) && args[1] is .Array(_) {
             out.fatal = "TypeError: $op(): Argument #1 ($$pattern) must be of type array when argument #2 ($$replacement) is an array, string given"
+        }
+        return .Null
+    }
+    if op == "substr_replace" {
+        if args[0] is .Binary(_) {
+            for i in 2..argc {
+                if args[i] is .Array(_) {
+                    out.fatal = "TypeError: $op(): Argument #${i+1} ($$${labels[i]}) cannot be an array when working on a single string"
+                    break
+                }
+            }
         }
         return .Null
     }
