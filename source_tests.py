@@ -2625,6 +2625,7 @@ for ($i = 0; $i < 2; ++$i) {
         url/parse_url_relative_scheme url/parse_url_basic_011
         url/bug47174 url/bug52327 url/bug53248 url/bug54180 url/bug55399
         url/bug63162 url/bug68917 url/bug69976 url/bug73192 url/bug74780
+        filters/001
         strings/parse_str_basic1
         file/basename_basic file/basename_variation1 file/basename_variation2
         file/dirname_basic file/pathinfo_basic1 file/pathinfo_basic2
@@ -3077,6 +3078,13 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(readfile($url));
         set_error_handler(function($n,$s){throw new Exception($s);});
         try {readfile($url);} catch(Throwable $e){echo $e;}''')
+    compare_source('consumed seeks past fetched bytes and clears EOF on closing flush', b'''<?php
+        foreach ([1,3] as $mode) {
+            $s=fopen('php://memory','w+'); fwrite($s,'abcdefg'); rewind($s);
+            stream_set_chunk_size($s,2); $f=stream_filter_append($s,'consumed',$mode);
+            var_dump($mode==1 ? fread($s,1) : fgets($s),ftell($s),feof($s));
+            var_dump(stream_filter_remove($f),ftell($s),stream_get_contents($s));
+        }''')
     compare_source('conversion filters preserve case in padding warnings and count converted bytes', br'''<?php
         foreach (['QQ===','QUJD=','QQ=Z','QUJD'] as $text) {
             $url='php://filter/convert.BASE64-decode/resource=data:,'.$text;
