@@ -1,0 +1,77 @@
+namespace php_blood
+
+// Supply the optional module's declarations in the VM's class format. This
+// keeps source offsets intact and reuses ordinary enum lookup and identity.
+priv fn zend_test_declarations(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) {
+    let _ = register_constant(mut h, "ZEND_TEST_DEPRECATED", .Int(42), false, ["deprecated", "n", "n"], mut out)
+    for owner in ["_ZendTestInterface", "ZendTestUnitEnum", "ZendTestStringEnum", "ZendTestIntEnum", "ZendTestEnumWithInterface"] {
+        let marker = code.len()
+        let kind = if owner == "_ZendTestInterface" { "interface" } else { "enum" }
+        code.push(Instruction { words: ["early_class"], line: 0, target: 0 })
+        code.push(Instruction { words: ["class", owner.clone(), "", kind.clone(), ""], line: 0, target: 0 })
+        if kind == "interface" {
+            code.push(Instruction { words: ["constant", owner.clone(), "DUMMY", "i0", "public", "", "", owner.clone(), "", "", "0"], line: 0, target: 0 })
+        } else {
+            let backing = if owner == "ZendTestIntEnum" { "int" } else if owner == "ZendTestStringEnum" { "string" } else { "" }
+            code.push(Instruction { words: ["enum_type", owner.clone(), backing.clone()], line: 0, target: 0 })
+            if owner == "ZendTestEnumWithInterface" {
+                code.push(Instruction { words: ["implements", owner.clone(), "_ZendTestInterface"], line: 0, target: 0 })
+            }
+            let keys = ["Foo", "Bar", "Baz", "FortyTwo"]
+            let values: Vec<str> = if backing == "string" { ["Test1", "Test2", "Test2\\a", "42"] } else if backing == "int" { ["i1", "i3", "i-1"] } else { ["", ""] }
+            for i in 0..values.len() {
+                let value = if backing == "string" { folded_literal(h, .Binary(std.bytes.of_str(values[i]))) } else { values[i].clone() }
+                code.push(Instruction { words: ["constant", owner.clone(), keys[i].clone(), move value, "public", "", "case", owner.clone(), "", ""], line: 0, target: 0 })
+            }
+        }
+        code.push(Instruction { words: ["class_end"], line: 0, target: 0 })
+        let end = code.len()
+        code[marker].target = end
+        code[marker+1].target = end
+    }
+}
+
+priv fn zend_test_builtin(op: str) -> bool {
+    if !op.starts_with("zend_") { return false }
+    match op {
+        "zend_get_unit_enum" | "zend_test_nullable_array_return" | "zend_test_void_return" | "zend_test_deprecated" |
+        "zend_test_deprecated_attr" | "zend_test_deprecated_nodiscard" | "zend_test_nodiscard" | "zend_iterable" => true,
+        _ => quantity_probe(op) || !zend_union(op).is_empty(),
+    }
+}
+
+priv fn zend_union(op: str) -> str {
+    match op {
+        "zend_number_or_string" => "string|int|float", "zend_number_or_string_or_null" => "string|int|float|null",
+        "zend_string_or_stdclass" => "stdClass|string", "zend_string_or_stdclass_or_null" => "stdClass|string|null",
+        "zend_string_or_object" => "object|string", "zend_string_or_object_or_null" => "object|string|null",
+        _ => "",
+    }
+}
+
+priv fn zend_probe_result(mut h: Heap, op: str, args: Vec<Value>, mut pending: u64, mut out: Output) -> Value {
+    if op == "zend_get_unit_enum" { return .Object(enum_singleton(mut h, "ZendTestUnitEnum", "Foo")) }
+    if op == "zend_test_nodiscard" || op == "zend_test_deprecated_nodiscard" { return .Int(1) }
+    if op == "zend_iterable" {
+        for i in 0..args.len() {
+            if exact_type(h, args[i], "iterable") || (i == 1 && args[i] == Value.Null) { continue }
+            let hint = if i == 0 { "Traversable|array" } else { "Traversable|array|null" }
+            out.fatal = "TypeError: $op(): Argument #${i+1} ($$arg${i+1}) must be of type $hint, ${given_type(h, args[i])} given"
+            break
+        }
+        return .Null
+    }
+    let hint = zend_union(op)
+    if hint.is_empty() { return .Null }
+    let arg = args[0]
+    if !h.strict && arg == Value.Null && !hint.ends_with("|null") {
+        let label = if hint == "stdClass|string" { "string" } else { hint.clone() }
+        diagnose(mut out, "Deprecated: $op(): Passing null to parameter #1 ($$param) of type $label is deprecated")
+        return if hint.contains("int") { .Int(0) } else { .Binary([]) }
+    }
+    let value = declared_value(mut h, arg, hint, h.strict, mut out)
+    if value != Value.Undefined { return value }
+    if !h.strict && arg is .Object(id) && inherits(h.tables[id], "Stringable") { pending = 0; return .Null }
+    out.fatal = "TypeError: $op(): Argument #1 ($$param) must be of type $hint, ${given_type(h, arg)} given"
+    .Null
+}
