@@ -456,6 +456,7 @@ arg_unpack/internal
 arg_unpack/basic arg_unpack/non_integer_keys arg_unpack/string_keys arg_unpack/traversable_throwing_exception
 named_params/unknown_named_param generators/bug75786
 arrow_functions/008 generators/basic_yield_from_proxying generators/bug69989_2 generators/bug70904 generators/bug70965
+generators/bug69989_3 generators/iterator_wrapper_leak
 generators/bug71013 generators/bug71601 generators/bug78434 generators/bug79600 generators/bug79927 generators/bug80240
 generators/dangling_send_target generators/multiple_yield_from_on_same_generator generators/recursive_yield_from
 generators/repeated_yield_from_with_immediate_release generators/return_from_by_ref_generator generators/throw_into_yield_from_array
@@ -2140,6 +2141,19 @@ for ($i = 0; $i < 2; ++$i) {
         $it->next();var_dump($it->current());$it->next();var_dump($it->current());
         try{$it->callGetChildren();}catch(TypeError $e){echo $e->getTraceAsString();}
         $it->setMaxDepth(PHP_INT_MAX);var_dump($it->getMaxDepth());''')
+    compare_source('IteratorIterator subclasses can defer the parent constructor until rewind', b'''<?php
+        class Deferred extends IteratorIterator {
+            function __construct() {}
+            function rewind(): void {
+                parent::__construct(new ArrayIterator([3,6]));
+                parent::rewind();
+            }
+            function current(): mixed { return parent::current()*2; }
+        }
+        $i=new Deferred;
+        try { $i->key(); } catch (Error $e) { echo $e; }
+        var_dump(iterator_to_array($i));
+        try { $i->rewind(); } catch (BadMethodCallException $e) { echo $e; }''')
     compare_source('IteratorIterator can select the parent factory while retaining the child receiver', b'''<?php
         class Items implements IteratorAggregate {
             function getIterator(): Traversable { return new ArrayIterator([get_called_class()]); }

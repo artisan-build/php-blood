@@ -455,7 +455,7 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
             if p.returns_ref { emit(mut p, line, ["declaration_error", "Cannot use \"yield from\" inside a by-reference generator"]) }
             let source = assignment_expr(mut p)?
             let last = p.code.len()
-            let at = if last > 0 && p.code[last-1].words[0] == "element" { p.code[last-1].line }
+            let at = if last > 0 && (p.code[last-1].words[0] == "element" || p.code[last-1].words[0] == "constructed") { p.code[last-1].line }
                 else { p.tokens[p.cursor-1].line }
             return delegate_loop(mut p, at, move source)
         }
@@ -668,6 +668,8 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
             }
             emit(mut p, class_line, move call)
         }
+        // Delegation uses the last argument's line, not the closing brace of an anonymous class.
+        let end_line = if p.code.len() > allocation+2 { p.code[p.code.len()-2].line } else { class_line }
         if anonymous {
             let owner = anonymous_name(mut p, class_line, serial)?
             p.code[allocation].words[2] = owner.clone()
@@ -683,7 +685,7 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
             p.loops = move loops
         }
         // Argument evaluation and the constructor can both throw.
-        emit(mut p, line, ["constructed", dst.clone()])
+        emit(mut p, end_line, ["constructed", dst.clone()])
         if accept(mut p, "=") {
             emit(mut p, p.tokens[p.cursor-1].line, ["parse_error", "syntax error, unexpected token \"=\""])
             let _ = assignment_expr(mut p)?

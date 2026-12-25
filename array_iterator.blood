@@ -339,7 +339,7 @@ priv fn recursive_child(mut h: Heap, code: Vec<Instruction>, id: u64, probe: boo
 priv fn iterator_receiver(h: Heap, id: u64) -> Option<u64> {
     let owner = h.tables[id].lineage[0]
     let recursive = recursive_wrapper(owner)
-    if !recursive && !dual_iterator(owner) { return .None }
+    if !recursive && !inherits(h.tables[id], "IteratorIterator") { return .None }
     let .Array(stack) = h.cells[h.tables[id].reflected_object].value else { return .None }
     if h.tables[stack].entries.is_empty() { return .None }
     let level = if recursive { h.tables[stack].entries.len()-1 } else { 0 }
@@ -356,13 +356,20 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ne
         if remaining == 0 { out.unsupported = true; return true }
         remaining -= 1
         let recursive = native == "RecursiveIteratorIterator"
-        let owner = h.tables[id].lineage[0].clone()
+        let owner = wrapper_base(h.tables[id])
+        let requested = w[1].clone()
+        if owner != h.tables[id].lineage[0] {
+            let parts = w[1].split("::")
+            let scope = if parts.len() == 2 { class_name(h, code, parts[0]) } else { h.tables[id].lineage[0].clone() }
+            if parts.len() == 2 { requested = parts[1].clone() }
+            if implementation(code, scope, requested) < code.len() { return false }
+        }
         if recursive && w[0] != "construct" && h.tables[id].reflected_object == 0 {
             out.fatal = "Error: The RecursiveIteratorIterator instance wasn't initialized properly"
             return true
         }
         for name in internal_methods(owner) {
-            if !std.text.eq_ignore_ascii_case(name, w[1]) { continue }
+            if !std.text.eq_ignore_ascii_case(name, requested) { continue }
             let result = if recursive { recursive_call(mut h, code, id, name, pc, mut next, mut out) }
                 else { dual_call(mut h, code, id, name, pc, mut next, mut out) }
             if next != pc+1 { return true }
