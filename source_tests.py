@@ -2550,6 +2550,14 @@ for ($i = 0; $i < 2; ++$i) {
             try { echo http_build_query($input); } catch (Throwable $e) { echo $e->getMessage(); }
         }''')
     query = 'http/http_build_query/'
+    compare_source('unpacked math preserves wrapper order and binds the inner trace by name', b'''<?php
+        declare(strict_types=1);
+        var_dump(call_user_func('sin', ...['2']));
+        try { sin('2'); } catch (TypeError $e) { echo $e->getMessage(); }
+        try { call_user_func('log', ...['base'=>4]); } catch (ArgumentCountError $e) { var_dump($e->getTrace()); }
+        var_dump(pi(...[]) === M_PI, atan2(...['x'=>1, 'y'=>2]));
+        try { pi(...[1]); } catch (ArgumentCountError $e) { echo $e->getMessage(); }
+        try { call_user_func('log', ...['base'=>-2, 'num'=>8]); } catch (ValueError $e) { var_dump($e->getTrace()); }''')
     compare_source('URL ports accept decimal prefixes and distinguish missing components', b'''<?php
         foreach (['//h:1a','//h:0','//h:','//h:65536','//h:123456','//h?#'] as $u) {
             var_dump(parse_url($u),parse_url($u, PHP_URL_PORT));
@@ -2558,6 +2566,12 @@ for ($i = 0; $i < 2; ++$i) {
                  'url/base64_decode_basic_001', 'url/base64_decode_basic_002', 'url/bug55273',
                  'array/sort/natcasesort_basic', *(f'array/sort/natcasesort_variation{i}' for i in (4, 5, 6, 7, 8, 10, 11)),
                  'general_functions/008', 'general_functions/highlight_heredoc', 'strings/005', 'math/constants',
+                 'math/abs', 'math/log_error', 'math/sqrt_variation', 'math/pow-operator', 'math/pi_basic', 'math/intdiv_64bit',
+                 'math/bug24142', 'math/bug30069', 'math/bug74039',
+                 *(f'math/{op}_{suffix}' for op in ('atan2', 'exp', 'expm1', 'fmod', 'hypot', 'log', 'log1p', 'sqrt')
+                   for suffix in ('basic', 'basiclong_64bit')),
+                 *(f'math/{op}_basiclong_64bit' for op in ('abs', 'ceil', 'floor', 'is_finite', 'is_infinite', 'is_nan')),
+                 *(f'math/{op}_{suffix}' for op in ('decbin', 'decoct', 'dechex') for suffix in ('basiclong_64bit', 'variation1_64bit')),
                  'math/base_convert_error', 'math/base_convert_variation2', 'math/base_convert_variation3',
                  *(f'math/{op}_{suffix}' for op in ('bindec', 'octdec', 'hexdec') for suffix in ('basiclong_64bit', 'variation2')),
                  'math/round', 'math/round_RoundingMode', 'math/round_basiclong_64bit', 'math/bug25694',
