@@ -58,9 +58,15 @@ zend.enable_gc=off
 --FILE--
 <?php
 $a=[]; $a[]=&$a; unset($a);
-$b=[]; $b[]=&$b; gc_enable(); gc_disable(); unset($b);
+function enableAndChoose() { gc_enable(); return 'protected'; }
+$b=[]; $b[]=&$b;
+var_dump(gc_status()[enableAndChoose()]);
+gc_disable(); unset($b);
+var_dump(gc_status()['protected']);
 var_dump(gc_enabled(), gc_collect_cycles(), gc_collect_cycles());
 --EXPECT--
+bool(true)
+bool(false)
 bool(false)
 int(1)
 int(0)

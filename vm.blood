@@ -2285,14 +2285,28 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if !out.fatal.is_empty() { builtin_error(mut h, code, pc, ins.words[2], 3, mut out) }
             write_slot(mut h, ins.words[1], move value, mut out)
         }
-        else if op == "gc_collect_cycles" {
-            let .Array(deferred) = h.cells[h.vars[variable(ins.words[1])]].value else { assert false; return false }
+        else if op == "gc_status_field" {
+            let key = binary_text(read_value(h, ins.words[2], mut out))
+            if key == "protected" {
+                let flag = read_value(h, ins.words[3], mut out)
+                write_slot(mut h, ins.words[1], move flag, mut out)
+            } else if key != "running" { out.unsupported = true; break }
+        }
+        else if op == "gc_collect_cycles" || op == "gc_flags" {
             let nested = for frame in h.frames {
                 if frame.caller < code.len() && code[frame.caller].words[0] == "gc_collect_cycles" { break true }
             } else { false }
-            if nested { write_slot(mut h, ins.words[1], .Int(0), mut out) }
-            else if collect_cycles(mut h, deferred) is .Some(count) { write_slot(mut h, ins.words[1], .Int(count), mut out) }
-            else { next = pc }
+            if op == "gc_flags" {
+                // The offset expression may itself enable the collector.
+                let protected = h.gc_tracked is .None
+                write_slot(mut h, ins.words[1], .Bool(nested), mut out)
+                write_slot(mut h, ins.words[2], .Bool(protected), mut out)
+            } else if nested { write_slot(mut h, ins.words[1], .Int(0), mut out) }
+            else {
+                let .Array(deferred) = h.cells[h.vars[variable(ins.words[1])]].value else { assert false; return false }
+                if collect_cycles(mut h, deferred) is .Some(count) { write_slot(mut h, ins.words[1], .Int(count), mut out) }
+                else { next = pc }
+            }
         }
         else if op == "inspection_error" {
             out.fatal = ins.words[1].clone()
