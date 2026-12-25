@@ -657,22 +657,11 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut ou
             else if frame.resume is .FilterDrop(index) { index }
             else if frame.resume is .BuiltinArgument(call) && call.op == "fclose" && call.inputs[0] is .Stream(stream) { stream_index(mut h, stream) }
             else { h.streams.len() }
-        if closing_stream < h.streams.len() {
-            // A throwing read hook suppresses the write hook, but PHP still
-            // releases its receiver and invalidates the public handle.
-            let i = closing_stream
-            for j in 0..h.streams[i].chain.len() {
-                let root = h.streams[i].chain[j].receiver
-                if root == 0 { continue }
-                h.streams[i].chain[j].receiver = 0
-                release(mut h, root)
-            }
-        }
+        if closing_stream < h.streams.len() { abandon_filters(mut h, closing_stream) }
         let filtering = h.brigades.depth == h.frames.len()+1 && h.brigades.input != 0
         if filtering {
             let .Object(obj) = h.cells[h.vars[receiver_slot()]].value else { assert false; return 0 }
-            set_detail(mut h, obj, 2, .Null)
-            if closing_stream < h.streams.len() { h.streams[closing_stream].closed = true }
+            filter_stream(mut h, obj, .Null, mut out)
             if frame.resume is .BuiltinArgument(call) && call.op == "stream_filter_remove" {
                 out.line = frame.line
                 if !handles_notice(out, 2) { diagnose(mut out, "Warning: stream_filter_remove(): Unable to flush filter, not removing") }
