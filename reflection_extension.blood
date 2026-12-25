@@ -7,6 +7,7 @@ priv fn extension_names() -> Vec<str> {
 }
 
 priv fn inventory_builtin(op: str) -> bool {
+    if op == "stream_get_wrappers" || op == "stream_get_transports" || op == "stream_get_filters" { return true }
     if op == "phpversion" || op == "zend_version" || op == "php_ini_loaded_file" || op == "php_ini_scanned_files" { return true }
     op == "spl_classes" || op == "get_defined_constants" || op == "get_defined_functions" || op == "get_loaded_extensions" || op == "get_extension_funcs" || op == "extension_loaded"
 }
@@ -43,6 +44,9 @@ priv fn inventory_array(mut h: Heap, names: Vec<str>) -> Value {
 }
 
 priv fn inventory_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    if op == "stream_get_wrappers" { return inventory_array(mut h, stream_wrappers()) }
+    if op == "stream_get_transports" { return inventory_array(mut h, ["tcp", "udp", "unix", "udg"]) }
+    if op == "stream_get_filters" { return inventory_array(mut h, ["string.rot13", "string.toupper", "string.tolower", "convert.*", "consumed", "dechunk"]) }
     // Pinned CLI with -n. Command-line settings do not load an INI file.
     if op == "php_ini_loaded_file" || op == "php_ini_scanned_files" { return .Bool(false) }
     if op == "zend_version" { return .Binary(std.bytes.of_str("4.5.7")) }

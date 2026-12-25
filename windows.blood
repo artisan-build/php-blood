@@ -121,11 +121,10 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "fputcsv" { return ["stream", "fields", "separator", "enclosure", "escape", "eol"] }
     if op == "get_defined_constants" { return ["categorize"] }
     if op == "spl_object_hash" { return ["object"] }
-    if op == "spl_classes" { return [] }
     if op == "get_loaded_extensions" { return ["zend_extensions"] }
     if op == "get_defined_functions" { return ["exclude_disabled"] }
     if op == "phpversion" || op == "extension_loaded" || op == "get_extension_funcs" { return ["extension"] }
-    if op == "zend_version" || op == "php_ini_loaded_file" || op == "php_ini_scanned_files" { return [] }
+    if inventory_builtin(op) { return [] }
     if op == "ord" { return ["character"] }
     if unary_string(op) { return ["string"] }
     if op == "parse_str" { return ["string", "result"] }
@@ -225,6 +224,8 @@ priv fn window_labels(op: str) -> Vec<str> {
         "fwrite" | "fputs" => ["stream", "data", "length"],
         "ftruncate" => ["stream", "size"],
         "ftell" | "feof" | "rewind" | "fclose" | "fflush" | "fgetc" | "fpassthru" => ["stream"],
+        "stream_is_local" | "stream_supports_lock" | "stream_isatty" => ["stream"],
+        "stream_get_meta_data" | "socket_get_status" => ["stream"],
         "fseek" => ["stream", "offset", "whence"],
         "stream_get_contents" => ["stream", "length", "offset"],
         "stream_get_line" => ["stream", "length", "ending"],
@@ -690,6 +691,14 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let stream = label == "stream" || (op == "stream_copy_to_stream" && i < 2)
+        if op == "stream_is_local" {
+            if raw is .Stream(id) && (id == h.stream_context || stream_closed(h, id)) {
+                out.fatal = "TypeError: stream_is_local(): supplied resource is not a valid stream resource"
+                return .Null
+            }
+            if raw is .Object(id) && inherits(h.tables[id], "Stringable") { pending = i; return .Null }
+            continue
+        }
         if stream && op != "fscanf" && raw is .Stream(id) && (id == h.stream_context || stream_closed(h, id)) {
             out.fatal = "TypeError: $op(): Argument $parameter must be an open stream resource"
             return .Null
