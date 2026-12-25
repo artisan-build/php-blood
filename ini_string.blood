@@ -90,7 +90,7 @@ priv fn ini_expansion(mut h: Heap, input: Vec<u8>, mut i: u64, line: u64, mut by
     true
 }
 
-priv fn ini_value(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: u64, typed: bool, mut out: Output) -> Value {
+priv fn ini_atom(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: u64, typed: bool, mut out: Output) -> Value {
     let bytes: Vec<u8> = []
     let quoted = false
     let end: u64 = 0
@@ -118,20 +118,113 @@ priv fn ini_value(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: u64, typed:
             if i == input.len() && b == 39 { return ini_problem(mut out, line, "end of file") }
             if i == input.len() { return ini_problem(mut out, line, "end of file, expecting TC_DOLLAR_CURLY or TC_QUOTED_STRING or '\"'") }
             i += 1
-            while i < input.len() && ini_space(input[i]) { i += 1 }
+            if b == 34 { while i < input.len() && ini_space(input[i]) { i += 1 } }
             end = bytes.len()
         } else {
             if b == '|' || b == '&' || b == '~' || b == '!' || b == '^' || b == '(' || b == ')' {
-                out.unsupported = true
-                return .Undefined
+                i -= 1
+                break
             }
             bytes.push(b)
             if !ini_space(b) { end = bytes.len() }
         }
     }
+    // A newline or semicolon absorbs trailing blanks. At EOF they are
+    // their own token, except after keywords and double-quoted strings.
+    let trailing = if i == input.len() { bytes.len()-end } else { 0 }
     bytes.truncate(end)
-    if quoted { return .Binary(move bytes) }
-    ini_scalar(mut h, move bytes, typed, mut out)
+    let reserved = trailing > 0 && !quoted && ini_keyword(std.text.from_utf8_slice(bytes) ?? "") != Value.Undefined
+    let result = if quoted { Value.Binary(move bytes) } else { ini_scalar(mut h, move bytes, typed, mut out) }
+    if trailing > 0 && !reserved && result is .Binary(text) {
+        let padded = text.clone()
+        for j in i-trailing..i { padded.push(input[j]) }
+        return .Binary(move padded)
+    }
+    result
+}
+
+// INI uses the leading decimal digits and a signed C int, even on 64-bit PHP.
+priv fn ini_word(value: Value) -> i64 {
+    if value is .Int(n) { return signed_low_word(n) }
+    if value is .Double(bits) { return signed_low_word(wrapped_integer(std.f64.from_bits(bits))) }
+    let .Binary(bytes) = value else { return 0 }
+    let i: u64 = 0
+    while i < bytes.len() && numeric_space(bytes[i]) { i += 1 }
+    let negative = i < bytes.len() && bytes[i] == '-'
+    if negative || (i < bytes.len() && bytes[i] == '+') { i += 1 }
+    let n: i64 = 0
+    while i < bytes.len() && std.text.is_ascii_digit(bytes[i]) {
+        let digit = bytes[i].to_i64()-48
+        if n > (std.i64.MAX-digit)/10 { return if negative { 0 } else { -1 } }
+        n = n*10+digit
+        i += 1
+    }
+    signed_low_word(if negative { -n } else { n })
+}
+
+priv fn ini_token(b: u8) -> str {
+    if b == 0 || b == 10 || b == 13 || b == ';' { return "END_OF_LINE" }
+    let text = std.text.from_utf8_slice([b]) ?? ""
+    "'$text'"
+}
+
+// &, ^ and | have equal precedence here, unlike in PHP expressions.
+priv fn ini_expression(mut h: Heap, input: Vec<u8>, mut i: u64, mut line: u64, typed: bool, depth: u64, mut out: Output) -> Value {
+    if depth > 64 { out.unsupported = true; return .Undefined }
+    let left = Value.Undefined
+    let op: u8 = 0
+    loop {
+        while i < input.len() && ini_space(input[i]) { i += 1 }
+        let invert: Vec<u8> = []
+        while i < input.len() && (input[i] == '!' || input[i] == '~') {
+            invert.push(input[i])
+            i += 1
+            while i < input.len() && ini_space(input[i]) { i += 1 }
+        }
+        let start = i
+        let right = if i < input.len() && input[i] == '(' {
+            i += 1
+            let v = ini_expression(mut h, input, mut i, mut line, typed, depth+1, mut out)
+            if v == Value.Undefined { return .Undefined }
+            if i == input.len() || input[i] != ')' {
+                let token = ini_token(if i < input.len() { input[i] } else { 0 })
+                return ini_problem(mut out, line, "$token, expecting '^' or '|' or '&' or ')'")
+            }
+            i += 1
+            move v
+        } else { ini_atom(mut h, input, mut i, mut line, typed, mut out) }
+        if right == Value.Undefined { return .Undefined }
+        while i < input.len() && ini_space(input[i]) { i += 1 }
+        let next: u8 = if i < input.len() { input[i] } else { 0 }
+        let done = next == 0 || next == 10 || next == 13 || next == ';' || (next == ')' && depth > 0)
+        if start == i && (!done || op != 0 || depth > 0 || !invert.is_empty()) {
+            return ini_problem(mut out, if next == 10 || next == 13 { line+1 } else { line }, ini_token(next))
+        }
+        if depth > 0 || op != 0 || !invert.is_empty() || !done {
+            let text = std.text.from_utf8_slice(input[start..i]) ?? ""
+            let word = ini_keyword(text.trim())
+            if word != Value.Undefined {
+                if depth == 0 && op == 0 && invert.is_empty() { return ini_problem(mut out, line, ini_token(next)) }
+                let token = if word == Value.Null { "NULL_NULL" } else if word == Value.Bool(true) { "BOOL_TRUE" } else { "BOOL_FALSE" }
+                return ini_problem(mut out, line, token)
+            }
+        }
+        if op == 0 && invert.is_empty() { left = move right }
+        else {
+            let n = ini_word(right)
+            for j in 0..invert.len() {
+                n = if invert[invert.len()-j-1] == '~' { n ^ -1 } else if n == 0 { 1 } else { 0 }
+            }
+            if op == '|' { n = ini_word(left) | n }
+            if op == '&' { n = ini_word(left) & n }
+            if op == '^' { n = ini_word(left) ^ n }
+            left = if typed { .Int(n) } else { .Binary(std.bytes.of_str("$n")) }
+        }
+        if done { return left }
+        if next != '|' && next != '^' && next != '&' { return ini_problem(mut out, line, ini_token(next)) }
+        op = next
+        i += 1
+    }
 }
 
 priv fn ini_name(input: Vec<u8>, start: u64, end: u64, raw: bool) -> Value {
@@ -211,7 +304,7 @@ priv fn parse_ini_text(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value 
             while i < input.len() && input[i] != 10 && input[i] != 13 { i += 1 }
             if i == input.len() { let _ = ini_problem(mut out, line, "end of file"); break }
         }
-        let value = if raw { ini_raw(input, mut i) } else { ini_value(mut h, input, mut i, mut line, mode == Value.Int(2), mut out) }
+        let value = if raw { ini_raw(input, mut i) } else { ini_expression(mut h, input, mut i, mut line, mode == Value.Int(2), 0, mut out) }
         if value == Value.Undefined { break }
         query_field(mut h, table, keys, move value)
     }
