@@ -11,7 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
-bug42767
+bug42767 bug69201
 weakrefs/gh10043-007 weakrefs/gh10043-008 weakrefs/weakmap_iteration weakrefs/weakrefs_006
 foreach/foreach_002 gc/gc_004 gc/gc_007
 constant_arrays gc/bug79900 gc/gc_001 gc/gc_002 gc/gc_003 gc/gc_015 gc/gc_018 gc/gc_019
@@ -138,6 +138,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+bug67111 bug71470
 bug76383
 bug77589
 lazy_objects/gh15999_001
@@ -2054,7 +2055,7 @@ for ($i = 0; $i < 2; ++$i) {
         $m=new MultipleIterator(3);$a=new ArrayIterator([1,2]);$m->attachIterator($a,'left');
         $copy=clone $m;$copy->next();var_dump($copy->getFlags(),$copy->current(),$m->current());
         $copy->detachIterator($a);var_dump($copy->countIterators(),$m);''')
-    for case in ['multiple_iterator_001', 'heap_top_variation_003', 'SplDoublyLinkedList_bottom_empty', 'SplDoublyLinkedList_lifoMode',
+    for case in ['spl_iterator_apply_error_001', 'multiple_iterator_001', 'heap_top_variation_003', 'SplDoublyLinkedList_bottom_empty', 'SplDoublyLinkedList_lifoMode',
                  'SplDoublyLinkedList_offsetUnset_greater_than_elements', 'SplDoublyLinkedList_top_empty',
                  'SplQueue_setIteratorMode', 'SplQueue_setIteratorMode_param_lifo', 'SplStack_setIteratorMode',
                  'spl_iterator_to_array_error', 'SplFixedArray_change_size_during_iteration', 'SplFixedArray_offsetExists_less_than_zero',
@@ -2070,7 +2071,14 @@ for ($i = 0; $i < 2; ++$i) {
         $cb=function(&$n)use($it){$n+=$it->current();return $n<8;};
         var_dump(iterator_apply(args:['n'=>&$n],iterator:$it,callback:$cb),$n,$it->key());
         try{iterator_apply($it,fn()=>true,['bad'=>42]);}catch(Error $e){echo $e->getMessage();}''')
-    for case in ['spl_007', 'spl_iterator_apply_error',
+    compare_source('RecursiveArrayIterator distinguishes a null element from an exhausted cursor', b'''<?php
+        $child=new RecursiveArrayIterator([8]);$it=new RecursiveArrayIterator([$child,[2],null]);
+        var_dump($it->getChildren()===$child);$it->setFlags(RecursiveArrayIterator::CHILD_ARRAYS_ONLY);
+        var_dump($it->hasChildren(),$it->getChildren());$it->next();
+        $copy=$it->getChildren();$copy[0]=9;var_dump($copy->getFlags(),$it->current());$it->next();
+        try{$it->getChildren();}catch(TypeError $e){echo $e->getTraceAsString();}
+        $it->next();var_dump($it->getChildren());''')
+    for case in ['spl_007', 'spl_iterator_apply_error', 'spl_iterator_apply_with_trampoline',
                  'spl_classes', 'bug70053', 'SplHeap_isEmpty', 'heap_001', 'heap_002', 'heap_007', 'heap_008', 'heap_009',
                  'heap_it_current_empty', 'spl_heap_isempty', 'pqueue_001', 'pqueue_003', 'pqueue_004',
                  'pqueue_compare_basic', 'pqueue_current_error', 'spl_pq_top_basic', 'spl_pq_top_error_empty',
