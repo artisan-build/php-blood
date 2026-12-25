@@ -307,6 +307,13 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
 
 
 def controls():
+    source = b'<?php class C { function __construct(public callable $x = 8 / 2) {} }'
+    expected = b'Fatal error: Cannot use int as default value for parameter $x of type callable in %s on line %d'
+    if check_output(b'EXPECTF', source, expected) != 'pass':
+        raise SystemExit('A folded parameter error must precede the promoted property error')
+    source = b'<?php function unused(string $x = 8 / 0) {} echo "declared";'
+    if check_output(b'EXPECT', source, b'declared') != 'pass':
+        raise SystemExit('A throwing default must wait until the call')
     source = b'''<?php
         interface Narrow { function __construct(int $x); }
         interface Wide { function __construct(int|float $x); }

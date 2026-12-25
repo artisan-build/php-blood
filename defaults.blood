@@ -112,10 +112,39 @@ priv fn object_initializer(mut p: Parser) -> str fails { std.Malformed } {
 
 // Check only values known at declaration time. Constants, objects and
 // expressions that still need evaluation belong to the call site.
-priv fn incompatible_default(code: Vec<Instruction>, hint: str, text: str) -> str {
-    if hint.is_empty() || hint == "mixed" || text == "..." || text.contains("#") { return "" }
+priv fn folded_default_type(code: Vec<Instruction>, text: str) -> str {
     if text.contains("::") && !text.ends_with("::class") { return "" }
-    let kind = if text.starts_with("[") { "array" } else { spread_scalar(code, text) }
+    if text.contains(" ") && !text.contains("[") {
+        for piece in text.split(" ") {
+            if folded_default_type(code, piece).is_empty() { return "" }
+        }
+        return "string"
+    }
+    if text.starts_with("#;") && !text[1..].contains("#") && !text.contains("::") && !text.contains("[") {
+        // Evaluate only literal operands. A warning or exception defers the
+        // expression to the call, even when the result type looks obvious.
+        let h = fresh()
+        let probe = output(false)
+        let active: Vec<str> = []
+        let tokens = DefaultTokens { items: text.split(";"), cursor: 1 }
+        let value = initializer_math(mut h, [], "", mut tokens, 1, mut active, mut probe)
+        if probe.last is .Some(_) || !probe.fatal.is_empty() || probe.unsupported { return "" }
+        type_name(value)
+    } else if text.starts_with("#unary:") && !text.contains(" ") {
+        let parts = text.split(":")
+        let signs = binary_text(literal("s${parts[1]}"))
+        let inner = binary_text(literal("s${parts[2]}"))
+        let remaining = signs.len()
+        let value = folded_prefix(fresh(), signs, inner, mut remaining)
+        if remaining != 0 || value == Value.Undefined { return "" }
+        if value is .Bool(b) { if b { "true" } else { "false" } } else { type_name(value) }
+    } else if text.contains("#") { "" }
+    else if text.starts_with("[") { "array" } else { spread_scalar(code, text) }
+}
+
+priv fn incompatible_default(code: Vec<Instruction>, hint: str, text: str) -> str {
+    if hint.is_empty() || hint == "mixed" || text == "..." { return "" }
+    let kind = folded_default_type(code, text)
     let types = type_members(hint)
     if types.contains(kind) || (kind == "int" && types.contains("float")) || (kind == "array" && types.contains("iterable")) { return "" }
     if (kind == "true" || kind == "false") && types.contains("bool") { return "" }
