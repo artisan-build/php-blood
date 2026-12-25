@@ -989,6 +989,8 @@ With `ENT_QUOTES | ENT_XHTML`, [`htmlspecialchars`](html.blood) writes `&apos;` 
 
 [`stream_get_meta_data`](data_urls.blood) reports buffered bytes, not bytes remaining in a stream. Read four bytes from `php://memory` with `fread` and the buffer stays empty. Read the same four bytes with `fgets` through a newline and the next line can already be buffered. `php://temp` omits `eof`, `blocked` and `timed_out`. Kin declines metadata for `tmpfile()` because PHP generates a random path. Stored stream URIs count toward the 1 MiB budget.
 
+`stream_set_chunk_size` returns the previous size. On `php://temp` it changes the inner stream, leaving the outer line reader at 8 KiB. On `php://memory`, enabling read buffering with `stream_set_read_buffer($f, 17)` uses the chunk size, even though the call supplies 17. A zero turns buffering off for `fread`, but `fgets` can still read ahead.
+
 The stream inventories describe PHP’s pinned CLI. Kin never opens network connections. [`stream_is_local`](https://github.com/php/php-src/blob/php-8.5.7/main/streams/streams.c#L2003-L2037) checks the wrapper, so `data:,x` counts as remote. The pinned CLI lacks an HTTPS wrapper: `https://example.invalid` warns and falls back to a local path. Lock and terminal probes model the harness’s pipes and supplied streams.
 
 `stream_get_line` consumes the delimiter only when it fits entirely inside the length limit. `stream_copy_to_stream` copies between distinct buffers. An offset of zero keeps the current position, unlike `stream_get_contents`. A data URL also accepts `r+`, `rb+` and `r+b`. PHP rejects `fwrite` on it but lets `ftruncate` shorten its decoded buffer.

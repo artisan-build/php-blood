@@ -2847,6 +2847,18 @@ for ($i = 0; $i < 2; ++$i) {
             rewind($f); fread($f,4); var_dump(socket_get_status($f));
         }
         var_dump(stream_get_meta_data(fopen('data:text/plain;mode=other;name=a;name=b;uri=ignored,abc','r')));''')
+    compare_source('stream chunk size belongs to the inner stream and record buffers grow', br'''<?php
+        foreach (['php://memory','php://temp'] as $url) {
+            $f=fopen($url,'w+'); fwrite($f,"ab\ncdefghijk\nxyz"); rewind($f); $alias=$f;
+            var_dump(stream_set_chunk_size($alias,3),stream_set_read_buffer($f,17));
+            for ($i=0;$i<4;$i++) var_dump(stream_get_line($f,4,'c'),stream_get_meta_data($f)['unread_bytes'],feof($f));
+            var_dump(stream_set_chunk_size($f,7),set_file_buffer($alias,0),stream_set_timeout($f,1));
+        }''')
+    compare_source('invalid chunk sizes preserve the previous size', br'''<?php
+        $f=fopen('php://memory','r');
+        foreach([1,0,2147483648,5] as $n) try {var_dump(stream_set_chunk_size(size:$n,stream:$f));}
+        catch(ValueError $e){echo $e->getMessage();}
+        var_dump(socket_set_blocking($f,false),socket_set_timeout($f,2));''')
     compare_source('context writes keep earlier options after a malformed wrapper and preserve snapshots', br'''<?php
         $c=stream_context_set_default(['w'=>['k'=>1]]); $before=stream_context_get_options($c);
         try {stream_context_set_options($c,['w'=>['k'=>2,42],'bad'=>false]);}

@@ -93,6 +93,7 @@ priv enum StreamSink { Memory, Temporary, Input, Output, Stdout, Stderr }
 priv struct DataStream {
     sink: StreamSink,
     uri: Vec<u8>, mode: str, buffered_end: u64,
+    chunk_size: u64, buffered: bool, read_capacity: u64,
     id: i64, wrapped: bool, data_url: bool, writable: bool, append: bool, bytes: Vec<u8>,
     // PHP's outer stream counts bytes transferred. The memory buffer's
     // cursor can move independently on truncate or an append-mode write.
@@ -100,7 +101,7 @@ priv struct DataStream {
 }
 
 priv fn empty_stream(id: i64, sink: StreamSink) -> DataStream {
-    DataStream { id, sink, uri: [], mode: "wb", buffered_end: 0, wrapped: false, data_url: false, writable: true, append: false,
+    DataStream { id, sink, uri: [], mode: "wb", buffered_end: 0, chunk_size: 8192, buffered: true, read_capacity: 0, wrapped: false, data_url: false, writable: true, append: false,
         bytes: [], position: 0, cursor: 0, eof: false, closed: false }
 }
 
@@ -200,7 +201,16 @@ priv fn local_path(mut h: Heap, input: Value, mut out: Output) -> Value {
     .Bool(key != "http" && key != "ftp" && key != "data")
 }
 
+priv fn stream_setting(op: str) -> bool {
+    match op {
+        "stream_set_timeout" | "socket_set_timeout" | "stream_set_blocking" | "socket_set_blocking" |
+        "stream_set_chunk_size" | "stream_set_read_buffer" | "stream_set_write_buffer" | "set_file_buffer" => true,
+        _ => false,
+    }
+}
+
 priv fn stream_builtin(op: str) -> bool {
+    if stream_setting(op) { return true }
     if op == "stream_get_meta_data" || op == "socket_get_status" { return true }
     if op == "stream_is_local" || op == "stream_supports_lock" || op == "stream_isatty" { return true }
     if op == "stream_copy_to_stream" || op == "stream_get_line" || op == "fpassthru" { return true }
@@ -343,11 +353,26 @@ priv fn stream_metadata(mut h: Heap, id: i64, mut out: Output) -> Value {
     .Array(result)
 }
 
-priv fn stream_read_ahead(mut stream: DataStream, start: u64, end: u64) {
-    if start == end { return }
+priv fn stream_read_ahead(mut stream: DataStream, start: u64, end: u64, record: bool) {
+    if start == end || stream.buffered_end >= end { return }
     let loaded = stream.buffered_end
     if loaded < start { loaded = start }
-    while loaded < end { loaded += 8192 }
+    // php://temp and data: delegate these settings to the inner stream.
+    // The outer line reader still fills its own default-sized buffer.
+    let chunk = if stream.wrapped { 8192 } else { stream.chunk_size }
+    // stream_get_line keeps the entire record buffered while searching.
+    // Other readers consume each fill before requesting the next one.
+    let retained = if record { loaded-start } else { 0 }
+    if stream.read_capacity < retained+chunk { stream.read_capacity += chunk }
+    if record {
+        let need = end-start
+        if need > stream.read_capacity { stream.read_capacity += ((need-stream.read_capacity+chunk-1)/chunk)*chunk }
+        loaded = start+stream.read_capacity
+    } else {
+        let size = stream.read_capacity
+        loaded += ((end-loaded+size-1)/size)*size
+    }
+    if stream.wrapped && loaded > stream.bytes.len() { stream.eof = true }
     stream.buffered_end = if loaded > stream.bytes.len() { stream.bytes.len() } else { loaded }
 }
 
@@ -369,8 +394,28 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
         out.unsupported = true
         return .Null
     }
+    if op == "stream_set_timeout" || op == "socket_set_timeout" { return .Bool(false) }
+    if op == "stream_set_blocking" || op == "socket_set_blocking" { return .Bool(true) }
     let index = stream_index(mut h, id)
     if index == h.streams.len() { out.unsupported = true; return .Null }
+    if stream_setting(op) {
+        let .Int(size) = args[1] else { assert false; return .Null }
+        if op == "stream_set_chunk_size" {
+            if size <= 0 || size > 2147483647 {
+                let reason = if size <= 0 { "must be greater than 0" } else { "is too large" }
+                out.fatal = "ValueError: $op(): Argument #2 ($$size) $reason"
+                return .Null
+            }
+            let old = h.streams[index].chunk_size
+            h.streams[index].chunk_size = size.to_u64()
+            return .Int(old.to_i64())
+        }
+        if op == "stream_set_read_buffer" {
+            h.streams[index].buffered = size != 0 && !h.streams[index].wrapped
+            return .Int(0)
+        }
+        return if h.streams[index].sink is .Memory || h.streams[index].sink is .Output { .Int(-1) } else { .Int(0) }
+    }
     if h.streams[index].sink is .Input && h.streams[index].writable && op == "ftruncate" { out.unsupported = true; return .Null }
     if !(h.streams[index].sink is .Memory) && !(h.streams[index].sink is .Temporary) && !(h.streams[index].sink is .Input) && op != "fflush" && op != "fwrite" && op != "fputs" &&
         op != "ftell" && op != "feof" && !(op == "fclose" && id > 3) { out.unsupported = true; return .Null }
@@ -402,7 +447,7 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
             _ => { out.unsupported = true; return .Null },
         }
         if offset < -base || offset > std.i64.MAX-base { return .Int(-1) }
-        if !(h.streams[index].sink is .Input) || (base+offset).to_u64() < h.streams[index].cursor { h.streams[index].buffered_end = 0 }
+        if !h.streams[index].buffered || (base+offset).to_u64() < h.streams[index].cursor { h.streams[index].buffered_end = 0 }
         h.streams[index].position = (base+offset).to_u64()
         h.streams[index].cursor = (base+offset).to_u64()
         h.streams[index].eof = false
@@ -417,7 +462,7 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
         }
         return .Int(pos)
     }
-    if op == "feof" { return .Bool(h.streams[index].eof) }
+    if op == "feof" { return .Bool(h.streams[index].eof && h.streams[index].cursor >= h.streams[index].buffered_end) }
     if op == "rewind" {
         h.streams[index].buffered_end = 0
         h.streams[index].position = 0
@@ -489,8 +534,8 @@ priv fn stream_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output
     }
     if short { h.streams[index].eof = true }
     if count+skip == 0 && (op == "fgets" || op == "fgetc" || op == "stream_get_line") { return .Bool(false) }
-    if op == "fgets" || op == "stream_get_line" || h.streams[index].sink is .Input {
-        stream_read_ahead(mut h.streams[index], start, start+count+skip)
+    if op == "fgets" || op == "stream_get_line" || (h.streams[index].buffered && h.streams[index].chunk_size > 1) {
+        stream_read_ahead(mut h.streams[index], start, start+count+skip, op == "stream_get_line")
     }
     h.streams[index].position += count+skip
     h.streams[index].cursor += count+skip
@@ -646,7 +691,7 @@ priv fn stream_result(mut h: Heap, op: str, args: Vec<Value>, bytes: Vec<u8>, li
         }
         let sink = if binary_text(args[0]).starts_with("/") { StreamSink.Input } else { StreamSink.Memory }
         let access = if sink is .Input || data_url { binary_text(args[1]) } else { "" }
-        h.streams.push(DataStream { id, sink, uri: uri.clone(), mode: move access, buffered_end: 0, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
+        h.streams.push(DataStream { id, sink, uri: uri.clone(), mode: move access, buffered_end: 0, chunk_size: 8192, buffered: sink is .Input, read_capacity: 0, wrapped: resources == 2, data_url, writable, append, bytes: bytes.clone(), position: 0, cursor: 0, eof: false, closed: false })
         return .Stream(id)
     }
     let offset = if args.len() > 3 && args[3] is .Int(n) { n } else { 0 }
