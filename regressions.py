@@ -47,6 +47,12 @@ def fixture_controls():
         if parse_fixture(path.read_bytes().replace(b'php_tag_only.inc', name), path) is not None:
             raise SystemExit('Accepted an unreviewed external file')
     title = b'--TEST--\r\nmetadata\r\n'
+    reason = b'--XFAIL--\nKnown difference\n'
+    sample = b'--FILE--\n<?php echo 7;\n--EXPECTF--\n'
+    for data, verdict in [(sample + b'8', 'disputed'), (reason + sample + b'8', 'xfail'),
+                          (reason + sample + b'%d', 'xpass'), (reason + sample + b'%r(%r', 'disputed')]:
+        if check_fixture(Path('known.phpt'), parse_fixture(title + data)) != verdict:
+            raise SystemExit(f'Expected {verdict} for {data!r}')
     gc = title + b'''--INI--
 zend.enable_gc=off
 --FILE--

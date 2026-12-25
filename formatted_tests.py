@@ -99,7 +99,12 @@ COMPANIONS = {
 def matches_format(expected, output, kind=b'EXPECTF'):
     # Use the oracle's PCRE dialect. Neither pattern nor output is PHP code.
     data = str(len(expected)).encode() + b'\n' + expected + output
-    return run([PHP, *FLAGS, 'tests/phpt_match.php', kind], data) == (0, b'', b'')
+    result = run([PHP, *FLAGS, 'tests/phpt_match.php', kind], data)
+    if result == (1, b'', b''):
+        return False
+    if result == (0, b'', b''):
+        return True
+    return None  # Invalid patterns cannot establish an expected failure.
 
 
 def check(path):
@@ -181,6 +186,7 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
     # The explicit inline setting is already applied for EXPECT validation.
     # Keep the additional stderr comparison, without passing duplicate -d flags.
     options.pop(b'display_errors', None)
+    xfail = options.pop(b'XFAIL', False)
     arguments = options.pop(b'ARGS', [])
     environment = options.pop(b'ENV', {})
     prepend = options.pop(b'auto_prepend_file', None)
@@ -210,8 +216,13 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
         return 'excluded'
     defaults = [] if b'fatal_error_backtraces' in options else ['-d', 'fatal_error_backtraces=Off']
     status, output, errors = oracle('-d', 'display_errors=1', *defaults)
-    if status not in (0, 255) or errors or not matches_format(expected, output, kind):
+    if status not in (0, 255) or errors:
         return 'disputed'
+    matches = matches_format(expected, output, kind)
+    if matches is None or (not matches and not xfail):
+        return 'disputed'
+    if matches and xfail:
+        return 'xpass'
     # Check both modes before attributing a failure to Kin. A random value
     # can repeat in the first pair even when the second pair differs.
     references = []
@@ -292,10 +303,26 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
             return 'unsupported'
         if actual != reference:
             return 'mismatch'
-    return 'pass'
+    return 'xfail' if xfail else 'pass'
 
 
 def controls():
+    source = b'<?php class C { function __construct(public callable $x = 8 / 2) {} }'
+    expected = b'Fatal error: Cannot use int as default value for parameter $x of type callable in %s on line %d'
+    if check_output(b'EXPECTF', source, expected) != 'pass':
+        raise SystemExit('A folded parameter error must precede the promoted property error')
+    source = b'<?php function unused(string $x = 8 / 0) {} echo "declared";'
+    if check_output(b'EXPECT', source, b'declared') != 'pass':
+        raise SystemExit('A throwing default must wait until the call')
+    source = b'''<?php
+        interface Narrow { function __construct(int $x); }
+        interface Wide { function __construct(int|float $x); }
+        interface Extra extends Narrow {}
+        class ParentClass implements Narrow, Wide { function __construct(int|float $x) {} }
+        class ChildClass extends ParentClass implements Extra { function __construct(float $x) {} }'''
+    expected = b'Fatal error: Declaration of ChildClass::__construct(float $x) must be compatible with Wide::__construct(int|float $x) in %s on line %d'
+    if check_output(b'EXPECTF', source, expected) != 'pass':
+        raise SystemExit('The inherited constructor prototype must fail before a new interface')
     startup = b'<?php $v=7; var_dump(ini_get("auto_prepend_file")===__FILE__, function_exists("later"), debug_backtrace()); return;'
     program = b'<?php declare(strict_types=1); later($v); function later(int $x){echo $x;}'
     parts = (b'EXPECT', program, b'bool(true)\nbool(false)\narray(0) {\n}\n7', {b'auto_prepend_file': ('start.inc', startup)})
@@ -580,6 +607,13 @@ if __name__ == '__main__':
     if not paths or len(set(paths)) != len(paths) or counts['pass'] != len(paths):
         raise SystemExit(1)
     if not directory:
+        # The upstream expectation describes the desired behavior. Require
+        # Kin to reproduce the pinned PHP bug, without counting it as a pass.
+        known = ROOT / 'inheritance/interface_constructor_prototype_002.phpt'
+        result = check(known)
+        print(result, known.relative_to(ROOT))
+        if result != 'xfail':
+            raise SystemExit('Expected the constructor prototype XFAIL to reproduce')
         extensions = {
             'pcre': ['preg_match_error1', 'bug74183', 'errors03', 'pcre_extra',
                      'match_flags3', 'preg_match_all_error1', 'preg_match_all_error3', 'preg_split_error1', 'split',
