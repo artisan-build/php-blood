@@ -101,11 +101,11 @@ priv fn object_initializer(mut p: Parser) -> str fails { std.Malformed } {
                 expect(mut p, ":")?
             }
             if peek(p) == "new" { let _ = object_initializer(mut p)? }
-            else { let _ = class_initializer(mut p)? }
+            else { let _ = class_initializer(mut p, line)? }
             if !accept(mut p, ",") { expect(mut p, ")")?; break }
         }
     }
-    if accept(mut p, ".") || accept(mut p, "<") || accept(mut p, ">") { let _ = class_initializer(mut p)?; name = "" }
+    if accept(mut p, ".") || accept(mut p, "<") || accept(mut p, ">") { let _ = class_initializer(mut p, line)?; name = "" }
     // The callee replays all expressions. Reflection can describe a bare constructor directly.
     "#object:$name"
 }
@@ -151,7 +151,7 @@ priv fn incompatible_default(code: Vec<Instruction>, hint: str, text: str) -> st
     kind
 }
 
-priv fn declared_initializer(mut p: Parser, shared: bool) -> str fails { std.Malformed } {
+priv fn declared_initializer(mut p: Parser, shared: bool, site: u64) -> str fails { std.Malformed } {
     if shared && p.cursor+2 < p.tokens.len() && peek(p) == "(" && std.text.eq_ignore_ascii_case(p.tokens[p.cursor+1].text, "object") && p.tokens[p.cursor+2].text == ")" {
         let at = row(p)
         emit(mut p, at, ["declaration_error", "Object casts are not supported in this context"])
@@ -186,7 +186,7 @@ priv fn declared_initializer(mut p: Parser, shared: bool) -> str fails { std.Mal
             else { qualified(p.scope, local) }
         return "#$kind:$start:$name:$member:$line:$display"
     }
-    if !closure_start(p) { return class_initializer(mut p)? }
+    if !closure_start(p) { return class_initializer(mut p, site)? }
     let target = constant_closure(mut p)?
     if shared { "#shared:$target" } else { "#fresh:$target" }
 }
@@ -210,7 +210,52 @@ priv fn lexical_magic(p: Parser, token: str) -> str {
     full
 }
 
-priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
+priv fn initializer_member(mut p: Parser, site: u64) -> str fails { std.Malformed } {
+    if !accept(mut p, "{") { return identifier(mut p)? }
+    let key = class_initializer(mut p, site)?
+    expect(mut p, "}")?
+    // Keep nested separators out of the outer initializer.
+    if key.len() > 65536 { fail std.Malformed { at: row(p) } }
+    "@${std.enc.hex_str(key)}"
+}
+
+// A missing key, a coercion or a negative string index leaves the read for
+// runtime. In particular, [null][0] can make a parameter implicitly nullable
+// while [null][false] cannot, even though both reads return null.
+priv fn folded_offset(path: str) -> str {
+    let h = fresh()
+    let probe = output(false)
+    let active: Vec<str> = []
+    let value = default_dimensions(mut h, [], "", path, false, true, mut active, mut probe)
+    if probe.unsupported || probe.last is .Some(_) || !probe.fatal.is_empty() { return "" }
+    folded_literal(h, value)
+}
+
+priv fn folded_literal(h: Heap, value: Value) -> str {
+    match value {
+        .Null => "n", .Bool(b) => if b { "t" } else { "f" }, .Int(n) => "i$n",
+        .Binary(bytes) => "s${std.enc.hex_str(bytes)}",
+        .Double(bits) => if std.f64.from_bits(bits).is_finite() { "d${float_text(std.f64.from_bits(bits), true)}" } else { "" },
+        .Array(id) => {
+            let text = "["
+            for entry in h.tables[id].entries {
+                if entry.cell == 0 { continue }
+                let element = folded_literal(h, h.cells[entry.cell].value)
+                if element.is_empty() { return "" }
+                text.push(",${folded_literal(h, entry.key)},$element")
+            }
+            text.push(",]")
+            text
+        },
+        _ => "",
+    }
+}
+
+priv fn class_initializer(mut p: Parser, site: u64) -> str fails { std.Malformed } {
+    conditional_initializer(mut p, site, 0)?
+}
+
+priv fn conditional_initializer(mut p: Parser, site: u64, minimum: u64) -> str fails { std.Malformed } {
     let first_line = row(p)
     let text = ""
     let term = ""
@@ -235,13 +280,13 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
             p.cursor += p.tokens[p.cursor].interpolation
             "n"
         } else if accept(mut p, "(") {
-            let inner = class_initializer(mut p)?
+            let inner = class_initializer(mut p, site)?
             expect(mut p, ")")?
-            if peek(p) != "->" && peek(p) != "?->" { fail std.Malformed { at } }
+            if precedence(peek(p)) >= 3 && !comparison_level(precedence(peek(p))) { fail std.Malformed { at } }
             move inner
         } else if is_variable(p) && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "::" {
             let error = constant_scope_error(peek(p), p.tokens[p.cursor+2].text)
-            emit(mut p, at, ["declaration_error", move error])
+            emit(mut p, site, ["declaration_error", move error])
             p.cursor += 3
             "n"
         } else if is_variable(p) {
@@ -261,45 +306,48 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
             let token = std.text.ascii_upper_str(take_token(mut p)?)
             "s${std.enc.hex_str(lexical_magic(p, token))}"
         }
-        else if (p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "::") ||
+        else if (p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "::" && identifier_start(peek(p).byte(0))) ||
             (peek(p) == "\\" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "::") {
             let owner = class_reference(mut p)?
             expect(mut p, "::")?
-            let name = if accept(mut p, "{") {
-                let key = class_initializer(mut p)?
-                expect(mut p, "}")?
-                // Keep nested separators out of the outer initializer.
-                if key.len() > 65536 { fail std.Malformed { at: row(p) } }
-                "@${std.enc.hex_str(key)}"
-            } else { identifier(mut p)? }
+            let name = initializer_member(mut p, site)?
             if std.text.eq_ignore_ascii_case(name, "class") { name = "class" }
             let error = if name == "class" { relative_scope_error(p, owner) } else { "" }
             if error.is_empty() { error = constant_scope_error(owner, name) }
             if !error.is_empty() { emit(mut p, at, ["declaration_error", move error]) }
             "$owner::$name"
-        } else { initializer(mut p)? }
+        } else { initializer(mut p, site)? }
         if peek(p) == "(" {
             emit(mut p, at, ["declaration_error", "Constant expression contains invalid operations"])
             p.cursor += 1
             while !accept(mut p, ")") {
-                let _ = class_initializer(mut p)?
+                let _ = class_initializer(mut p, site)?
                 if !accept(mut p, ",") { expect(mut p, ")")?; break }
             }
         }
-        if peek(p) == "::" && p.cursor+1 < p.tokens.len() && std.text.eq_ignore_ascii_case(p.tokens[p.cursor+1].text, "class") {
-            emit(mut p, at, ["declaration_error", "(expression)::class cannot be used in constant expressions"])
-            p.cursor += 2
-        }
+        let deferred_literal = false
         if peek(p) == "[" {
+            let literal = item.starts_with("[") || (item.starts_with("s") && !item.contains("::"))
+            let fold = literal && !item.contains("#") && !item.contains("::") && !item.contains("...")
             let path = "#dim:${std.enc.hex_str(item)}"
             while accept(mut p, "[") {
-                if accept(mut p, "]") { emit(mut p, at, ["declaration_error", "Cannot use [] for reading"]); break }
-                let key = class_initializer(mut p)?
+                if accept(mut p, "]") { fold = false; emit(mut p, at, ["declaration_error", "Cannot use [] for reading"]); break }
+                let key = class_initializer(mut p, site)?
                 expect(mut p, "]")?
                 if key.len() > 65536 { fail std.Malformed { at } }
+                if key.contains("::") || key.contains("[") || (key.contains("#") && !(key.starts_with("#;") && !key[1..].contains("#"))) { fold = false }
                 path.push(":${std.enc.hex_str(key)}")
+                // A later deferred key still sees the folded prefix in reflection.
+                if fold && peek(p) == "[" {
+                    let prefix = folded_offset(path)
+                    if prefix.is_empty() { fold = false }
+                    else { path = "#dim:${std.enc.hex_str(prefix)}" }
+                }
             }
-            item = move path
+            let class_name = peek(p) == "::" && p.cursor+1 < p.tokens.len() && std.text.eq_ignore_ascii_case(p.tokens[p.cursor+1].text, "class")
+            deferred_literal = literal && !fold
+            let folded = if fold && !class_name { folded_offset(path) } else { "" }
+            item = if folded.is_empty() { move path } else { move folded }
         }
         if peek(p) == "->" || peek(p) == "?->" {
             if item.len() > 65536 { fail std.Malformed { at } }
@@ -310,6 +358,29 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
                 path.push(":$op:$field")
             }
             item = move path
+        }
+        // Dynamic scope errors belong to the declaration, even when the
+        // property or offset supplying the class spans several lines.
+        if accept(mut p, "::") {
+            let member = initializer_member(mut p, site)?
+            let class_name = std.text.eq_ignore_ascii_case(member, "class")
+            if item.ends_with("::class") && !class_name {
+                item = "${item[..item.len()-7]}::$member"
+            } else if !item.contains("::") && !item.contains("#") && !item.contains("[") && !item.contains(" ") && item.starts_with("s") {
+                let scope = binary_text(literal(item))
+                if scope.starts_with("\\") { scope = scope[1..].clone() }
+                if scope.is_empty() || relative_name(std.text.ascii_lower_str(scope)) { fail std.Malformed { at: site } }
+                for i in 0..scope.len() {
+                    if !identifier_byte(scope.byte(i)) && scope.byte(i) != '\\' { fail std.Malformed { at: site } }
+                }
+                item = if class_name { "s${std.enc.hex_str(scope)}" } else { "$scope::$member" }
+            } else {
+                // PHP can fold a literal offset to a valid class name.
+                if !class_name && (deferred_literal || item.starts_with("#;") || (!item.contains("::") && !item.starts_with("#"))) { fail std.Malformed { at: site } }
+                let error = if class_name { "(expression)::class cannot be used in constant expressions" }
+                    else { "Dynamic class names are not allowed in compile-time class constant references" }
+                emit(mut p, site, ["declaration_error", move error])
+            }
         }
         if !signs.is_empty() {
             if item.len() > 65536 { fail std.Malformed { at } }
@@ -331,12 +402,58 @@ priv fn class_initializer(mut p: Parser) -> str fails { std.Malformed } {
         term = ""
         text.push(" ")
     }
+    let previous: u64 = 0
+    loop {
+        let rank = precedence(peek(p))
+        if rank < minimum || (rank != 1 && rank != 2 && !comparison_level(rank)) { break }
+        if rank == previous && comparison_level(rank) { fail std.Malformed { at: row(p) } }
+        previous = rank
+        let op = take_token(mut p)?
+        let rhs = conditional_initializer(mut p, site, rank+1)?
+        text = conditional_default(op, text, rhs, "", site)?
+    }
+    if minimum > 1 { return text }
     if accept(mut p, "??") {
-        let other = class_initializer(mut p)?
-        if other.starts_with("#coalesce:") { return "#coalesce:${std.enc.hex_str(text)}:${other[10..]}" }
-        return "#coalesce:${std.enc.hex_str(text)}:${std.enc.hex_str(other)}"
+        let other = conditional_initializer(mut p, site, 1)?
+        if text == "n" { text = move other }
+        else if text.contains("::") || text.starts_with("[") || folded_default_type(p.code, text).is_empty() {
+            if other.starts_with("#coalesce:") { text = "#coalesce:${std.enc.hex_str(text)}:${other[10..]}" }
+            else { text = "#coalesce:${std.enc.hex_str(text)}:${std.enc.hex_str(other)}" }
+        }
+    }
+    if minimum != 0 { return text }
+    while accept(mut p, "?") {
+        let yes = if peek(p) == ":" { "" } else { class_initializer(mut p, site)? }
+        expect(mut p, ":")?
+        let no = conditional_initializer(mut p, site, 1)?
+        text = conditional_default("?", text, yes, no, site)?
+        if !yes.is_empty() && peek(p) == "?" { fail std.Malformed { at: row(p) } }
     }
     text
+}
+
+// A literal condition discards the unused arm even when it names an
+// undefined constant. Otherwise preserve the expression until first use.
+priv fn conditional_default(op: str, left: str, right: str, other: str, site: u64) -> str fails { std.Malformed } {
+    if left.len()+right.len()+other.len() > 65536 { fail std.Malformed { at: site } }
+    let text = "#branch:$op:${std.enc.hex_str(left)}:${std.enc.hex_str(right)}:${std.enc.hex_str(other)}"
+    if left.contains("::") || folded_default_type([], left).is_empty() { return text }
+    let h = fresh()
+    let active: Vec<str> = []
+    let probe = output(false)
+    let value = class_default(mut h, [], "", left, mut active, mut probe)
+    let truth = boolean(h, value, mut probe)
+    if probe.unsupported || !probe.fatal.is_empty() || probe.last is .Some(_) { return text }
+    if op == "?" {
+        if !truth { return other.clone() }
+        return if right.is_empty() { left.clone() } else { right.clone() }
+    }
+    if op == "&&" && !truth { return "f" }
+    if op == "||" && truth { return "t" }
+    if right.contains("::") || folded_default_type([], right).is_empty() { return text }
+    let result = class_default(mut h, [], "", text, mut active, mut probe)
+    if probe.unsupported || !probe.fatal.is_empty() || probe.last is .Some(_) { return text }
+    folded_literal(h, result)
 }
 
 priv fn constant_property(h: Heap, value: Value, name: str, mut out: Output) -> Value {
@@ -369,7 +486,7 @@ priv fn default_properties(mut h: Heap, code: Vec<Instruction>, owner: str, text
 
 // Keep the root alive until the final offset has been read. A selected
 // subarray must survive even when its only owner is a temporary literal.
-priv fn default_dimensions(mut h: Heap, code: Vec<Instruction>, owner: str, text: str, quiet: bool, mut active: Vec<str>, mut out: Output) -> Value {
+priv fn default_dimensions(mut h: Heap, code: Vec<Instruction>, owner: str, text: str, quiet: bool, folding: bool, mut active: Vec<str>, mut out: Output) -> Value {
     let parts = text.split(":")
     let value = class_default(mut h, code, owner, binary_text(literal("s${parts[1]}")), mut active, mut out)
     let root = create(mut h, value.clone())
@@ -377,10 +494,12 @@ priv fn default_dimensions(mut h: Heap, code: Vec<Instruction>, owner: str, text
         if !out.fatal.is_empty() || out.unsupported { break }
         let key = class_default(mut h, code, owner, binary_text(literal("s${parts[i]}")), mut active, mut out)
         if !out.fatal.is_empty() || out.unsupported { break }
+        if folding && !(key is .Int(_)) && !(key is .Binary(_)) { out.unsupported = true; break }
         let index = create(mut h, key.clone())
         if value is .Binary(bytes) {
             let pos = string_key_index(h, key, quiet, mut out)
             value = if pos is .Some(n) {
+                if folding && n < 0 { out.unsupported = true }
                 let offset = if n < 0 { bytes.len().to_i64()+n } else { n }
                 if offset >= 0 && offset.to_u64() < bytes.len() { Value.Binary([bytes[offset.to_u64()]]) }
                 else if quiet { Value.Null }
@@ -479,12 +598,35 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
         if value is .Object(id) { constructed(mut h, code, id) }
         return value
     }
+    if text.starts_with("#branch:") {
+        let parts = text.split(":")
+        let op = parts[1]
+        let left = class_default(mut h, code, owner, binary_text(literal("s${parts[2]}")), mut active, mut out)
+        if out.unsupported || !out.fatal.is_empty() { return left }
+        let truth = boolean(h, left, mut out)
+        if op == "?" && truth && parts[3].is_empty() { return left }
+        let root = create(mut h, left.clone())
+        if op == "?" || (op == "&&" && !truth) || (op == "||" && truth) {
+            release(mut h, root)
+            if op != "?" { return .Bool(truth) }
+            let branch = if truth { parts[3] } else { parts[4] }
+            return class_default(mut h, code, owner, binary_text(literal("s$branch")), mut active, mut out)
+        }
+        let right = class_default(mut h, code, owner, binary_text(literal("s${parts[3]}")), mut active, mut out)
+        let index = create(mut h, right.clone())
+        let value = if out.unsupported || !out.fatal.is_empty() { Value.Null }
+            else if op == "&&" || op == "||" { Value.Bool(boolean(h, right, mut out)) }
+            else { compare_values(h, op, left, right, mut out) }
+        release(mut h, index)
+        release(mut h, root)
+        return value
+    }
     if text.starts_with("#coalesce:") {
         let parts = text.split(":")
         for i in 1..parts.len() {
             let term = binary_text(literal("s${parts[i]}"))
             let value = if term.starts_with("#dim:") && !term.contains(" ") {
-                default_dimensions(mut h, code, owner, term, i+1 < parts.len(), mut active, mut out)
+                default_dimensions(mut h, code, owner, term, i+1 < parts.len(), false, mut active, mut out)
             } else { class_default(mut h, code, owner, term, mut active, mut out) }
             if value != Value.Null || !out.fatal.is_empty() || out.unsupported { return value }
         }
@@ -576,7 +718,7 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
         } else if item.starts_with("#prop:") {
             default_properties(mut h, code, owner, item, mut active, mut out)
         } else if item.starts_with("#dim:") {
-            default_dimensions(mut h, code, owner, item, false, mut active, mut out)
+            default_dimensions(mut h, code, owner, item, false, false, mut active, mut out)
         } else if item.starts_with("#;") {
             // Resolve names at use time. Addition and subtraction bind more
             // tightly than concatenation and associate to the left.
@@ -654,13 +796,21 @@ priv fn spread_scalar(code: Vec<Instruction>, text: str) -> str {
 // An array can span several lines. Keep the location with each deferred
 // operand so earlier successful lookups cannot mask the failing element.
 priv fn array_operand(move item: str, line: u64) -> str {
+    if item.starts_with("#;") && !item.contains(" ") && !folded_default_type([], item).is_empty() {
+        let h = fresh()
+        let active: Vec<str> = []
+        let probe = output(false)
+        let value = class_default(mut h, [], "", item, mut active, mut probe)
+        let folded = folded_literal(h, value)
+        if !folded.is_empty() { return folded }
+    }
     if item.starts_with("[") || (!item.contains("#") && !item.contains("::") && !item.contains(";")) { return item }
     "~$line~$item"
 }
 
 // Declaration headers hold one string per default. Scalar tokens use hex for
 // binary data, so commas and brackets can delimit nested arrays unambiguously.
-priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
+priv fn initializer(mut p: Parser, site: u64) -> str fails { std.Malformed } {
     if accept(mut p, "\\") { return "#${identifier(mut p)?}" }
     if std.text.eq_ignore_ascii_case(peek(p), "null") { p.cursor += 1; return "n" }
     if !peek(p).is_empty() && identifier_start(peek(p).byte(0)) &&
@@ -676,7 +826,7 @@ priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
         let line = row(p)
         check_array_item(mut p, close)
         let spread = accept(mut p, "...")
-        let first = declared_initializer(mut p, false)?
+        let first = declared_initializer(mut p, false, site)?
         if spread {
             let kind = spread_scalar(p.code, first)
             if !kind.is_empty() { emit(mut p, line, ["declaration_error", "Only arrays and Traversables can be unpacked, $kind given"]) }
@@ -684,7 +834,7 @@ priv fn initializer(mut p: Parser) -> str fails { std.Malformed } {
         } else if accept(mut p, "=>") {
             if first.starts_with("[") { fail std.Malformed { at: row(p) } }
             let at = row(p)
-            let value = declared_initializer(mut p, false)?
+            let value = declared_initializer(mut p, false, site)?
             text.push(",${array_operand(move first, line)},${array_operand(move value, at)}")
         } else { text.push(",+,${array_operand(move first, line)}") }
         if !accept(mut p, ",") { expect(mut p, close)?; break }

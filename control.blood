@@ -685,7 +685,17 @@ priv fn declaration(mut p: Parser, class_index: u64, access: str, prototype: boo
             if !accept(mut p, "->") && !accept(mut p, "?->") { fail std.Malformed { at: param_line } }
             let _ = identifier(mut p)?
             "#object:"
-        } else { declared_initializer(mut p, false)? }
+        } else { declared_initializer(mut p, false, param_line)? }
+        // Reflection sees the widened value only when PHP knew the integer
+        // at declaration time. A named constant still reflects as an int.
+        if !fallback.is_empty() && hint.contains("float") && type_members(hint).contains("float") &&
+            !type_members(hint).contains("int") && fallback != "..." && folded_default_type(p.code, fallback) == "int" {
+            let h = fresh()
+            let active: Vec<str> = []
+            let probe = output(false)
+            let value = class_default(mut h, [], "", fallback, mut active, mut probe)
+            if value is .Int(n) { fallback = folded_literal(h, .Double(n.to_f64().to_bits())) }
+        }
         if fallback.starts_with("#object:") || class_argument(fallback) {
             initializers.push(initial)
             slots.push(slot.clone())

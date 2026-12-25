@@ -169,6 +169,7 @@ priv fn construct_parameter(mut h: Heap, code: Vec<Instruction>, id: u64, mut ar
 // Reflection reports the lexical name before namespace fallback or lookup.
 // An undefined constant can still have a perfectly valid name here.
 priv fn parameter_constant(text: str, mut out: Output) -> str {
+    if text.starts_with("#branch:") { return "" }
     if text.starts_with("[") || text.contains(" ") || text.starts_with("#;") || text.starts_with("#dim:") || text.starts_with("#prop:") || text.starts_with("#unary:") || text.starts_with("#coalesce:") || text.starts_with("#fresh:") || text.starts_with("#object:") { return "" }
     if text.starts_with("#") { return text[1..].clone().split("|")[0].clone() }
     if !text.contains("::") { return "" }
@@ -210,9 +211,9 @@ priv fn parameter_class(mut h: Heap, code: Vec<Instruction>, owner: str, hint: s
     declaring_reflector(mut h, code, resolved)
 }
 
-priv fn reflected_literal(h: Heap, value: Value, mut out: Output) -> str {
+priv fn reflected_literal(h: Heap, value: Value, expression: bool, mut out: Output) -> str {
     match value {
-        .Null => "NULL",
+        .Null => if expression { "null" } else { "NULL" },
         .Bool(b) => if b { "true" } else { "false" },
         .Int(n) => "$n",
         .Double(bits) => {
@@ -222,12 +223,12 @@ priv fn reflected_literal(h: Heap, value: Value, mut out: Output) -> str {
         },
         .Binary(bytes) => trace_string(bytes, bytes.len()),
         .Array(id) => {
-            let list = array_read(h, "array_is_list", value, mut out) == Value.Bool(true)
+            let list = !expression && array_read(h, "array_is_list", value, mut out) == Value.Bool(true)
             let text = "["
             for entry in h.tables[id].entries {
                 if text.len() > 1 { text.push(", ") }
-                if !list { text.push(reflected_literal(h, entry.key, mut out)); text.push(" => ") }
-                text.push(reflected_literal(h, h.cells[entry.cell].value, mut out))
+                if !list { text.push(reflected_literal(h, entry.key, expression, mut out)); text.push(" => ") }
+                text.push(reflected_literal(h, h.cells[entry.cell].value, expression, mut out))
             }
             text.push("]")
             text
@@ -236,9 +237,67 @@ priv fn reflected_literal(h: Heap, value: Value, mut out: Output) -> str {
     }
 }
 
+// A deferred array still has implicit keys, unlike an already folded array.
+priv fn reflected_operand(mut h: Heap, code: Vec<Instruction>, owner: str, mut tokens: DefaultTokens, expression: bool, mut out: Output) -> str {
+    let item = tokens.items[tokens.cursor]
+    tokens.cursor += 1
+    if item == "n" { return "null" }
+    if item != "[" { return initializer_text(mut h, code, owner, item, mut out) }
+    let depth: u64 = 1
+    for i in tokens.cursor..tokens.items.len() {
+        if tokens.items[i].starts_with("~") { break }
+        if tokens.items[i] == "[" { depth += 1 }
+        if tokens.items[i] == "]" { depth -= 1 }
+        if depth != 0 { continue }
+        // Coercing a key can itself warn. Keep that diagnostic out of reflection.
+        let start = tokens.cursor
+        tokens.cursor -= 1
+        let scratch = fresh()
+        let probe = output(false)
+        let active: Vec<str> = []
+        let value = default_item(mut scratch, [], "", mut tokens, mut active, mut probe)
+        if !probe.unsupported && probe.fatal.is_empty() && !(probe.last is .Some(_)) {
+            return reflected_literal(scratch, value, expression, mut out)
+        }
+        tokens.cursor = start
+        break
+    }
+    let text = "["
+    while tokens.items[tokens.cursor] != "]" {
+        if text.len() > 1 { text.push(", ") }
+        let key = tokens.items[tokens.cursor]
+        tokens.cursor += 1
+        if key == "..." { text.push("...") }
+        else if key != "+" {
+            text.push(if key == "n" { "null" } else { initializer_text(mut h, code, owner, key, mut out) })
+            text.push(" => ")
+        }
+        text.push(reflected_operand(mut h, code, owner, mut tokens, true, mut out))
+    }
+    tokens.cursor += 1
+    text.push("]")
+    text
+}
+
 // Reflection describes unresolved arguments without looking them up or constructing objects.
 priv fn initializer_text(mut h: Heap, code: Vec<Instruction>, owner: str, fallback: str, mut out: Output) -> str {
     if fallback.starts_with("~") { return initializer_text(mut h, code, owner, fallback.split("~")[2], mut out) }
+    if fallback.starts_with("[") && fallback.ends_with("]") {
+        let tokens = DefaultTokens { items: fallback.split(","), cursor: 0 }
+        return reflected_operand(mut h, code, owner, mut tokens, false, mut out)
+    }
+    if fallback.starts_with("#;") && !fallback.contains(" ") && folded_default_type(code, fallback).is_empty() {
+        let parts = fallback.split(";")
+        let text = ""
+        for i in 1..parts.len() {
+            if i%2 == 0 { text.push(" ${parts[i]} "); continue }
+            let part = parts[i].clone()
+            if part.starts_with("@") { part = part[part.split(":")[0].len()+1..].clone() }
+            if part == "n" { text.push("null") }
+            else { text.push(initializer_text(mut h, code, owner, part, mut out)) }
+        }
+        return text
+    }
     if fallback.starts_with("#unary:") && !fallback.contains(" ") {
         let parts = fallback.split(":")
         let signs = binary_text(literal("s${parts[1]}"))
@@ -252,8 +311,53 @@ priv fn initializer_text(mut h: Heap, code: Vec<Instruction>, owner: str, fallba
         }
         if folded == Value.Undefined { text.push(initializer_text(mut h, code, owner, inner, mut out)) }
         else if folded == Value.Null { text.push("null") }
-        else { text.push(reflected_literal(h, folded, mut out)) }
+        else { text.push(reflected_literal(h, folded, false, mut out)) }
         for i in 1..remaining { text.push(")") }
+        return text
+    }
+    if fallback.starts_with("#branch:") || fallback.starts_with("#coalesce:") {
+        let parts = fallback.split(":")
+        let coalesce = parts[0] == "#coalesce"
+        let op = if coalesce { "??" } else { parts[1] }
+        let text = ""
+        let start: u64 = if coalesce { 1 } else { 2 }
+        for i in start..parts.len() {
+            if i > start {
+                if op == "?" && i == 4 { text.push(if parts[3].is_empty() { " ?: " } else { " : " }) }
+                else if op == "?" && parts[3].is_empty() { continue }
+                else if op == "<>" { text.push(" != ") }
+                else { text.push(" $op ") }
+            }
+            let part = binary_text(literal("s${parts[i]}"))
+            let wrap = part.starts_with("#coalesce:") && !coalesce && op != "?"
+            if part.starts_with("#branch:") {
+                let inner = part.split(":")[1].clone()
+                if inner == "?" { wrap = op != "?" || i != start }
+                else if !coalesce && op != "?" {
+                    wrap = precedence(inner) < precedence(op) ||
+                        (precedence(inner) == precedence(op) && (i != start || comparison_level(precedence(op))))
+                }
+            }
+            let tokens = DefaultTokens { items: part.split(","), cursor: 0 }
+            if wrap { text.push("(") }
+            text.push(reflected_operand(mut h, code, owner, mut tokens, true, mut out))
+            if wrap { text.push(")") }
+            if !coalesce && op != "?" && i == 3 { break }
+        }
+        return text
+    }
+    if fallback.starts_with("#dim:") && !fallback.contains(" ") {
+        // The expression printer spells out even sequential array keys.
+        // Never perform the deferred read just to render its spelling.
+        let parts = fallback.split(":")
+        let text = ""
+        for i in 1..parts.len() {
+            let part = binary_text(literal("s${parts[i]}"))
+            if i > 1 { text.push("[") }
+            let tokens = DefaultTokens { items: part.split(","), cursor: 0 }
+            text.push(reflected_operand(mut h, code, owner, mut tokens, true, mut out))
+            if i > 1 { text.push("]") }
+        }
         return text
     }
     if fallback.starts_with("#prop:") && !fallback.contains(" ") {
@@ -287,7 +391,7 @@ priv fn initializer_text(mut h: Heap, code: Vec<Instruction>, owner: str, fallba
     let active: Vec<str> = []
     let value = class_default(mut h, code, owner, fallback, mut active, mut out)
     let root = create(mut h, move value)
-    let text = reflected_literal(h, h.cells[root].value, mut out)
+    let text = reflected_literal(h, h.cells[root].value, false, mut out)
     release(mut h, root)
     text
 }
