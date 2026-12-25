@@ -310,7 +310,7 @@ enum/no-write-properties-through-foreach-reference enum/namespaces enum/reflecti
 enum/no-new-through-reflection enum/json_encode asymmetric_visibility/readonly
 enum/enum-reserved-non-modifiers enum/keyword-no-bc-break
 enum/spl-object-storage
-serialize/bug70187 serialize/bug70187_2
+serialize/bug70187 serialize/bug70187_2 serialize/bug71841 serialize/bug76502
 ctor_promotion/bug79897 ctor_promotion/ctor_promotion_attributes
 attributes/004_name_resolution attributes/006_filter attributes/017_closure_scope
 attributes/007_self_reflect_attribute
@@ -1251,6 +1251,13 @@ if __name__ == '__main__':
         $a=[1]; function &live(){global $a;return $a;} function snapshot(){global $a;return $a;}
         function indexOf(){echo 'key';return 0;} function take(&$x){$x++;}
         take(x:snapshot()[indexOf()]); echo $a[0]; take(x:live()[indexOf()]); echo $a[0];''', b'key1key2')
+    compare_source('incomplete object probes warn but nested writes fail before any read', b'''<?php
+        $o=unserialize('O:1:"A":0:{}');
+        set_error_handler(function(){ echo "read;"; });
+        $i=0; $o->x ?? ++$i; $i ?? ++$i;
+        try { ++$o->x[1]; } catch (Error $e) { echo "offset;"; }
+        try { $o->x->y=1; } catch (Error $e) { echo "child;"; }
+        echo $i;''', b'read;offset;child;1')
     for case in ZEND_CASES:
         name = case + '.phpt'
         parts = fixture_parts(root / name)

@@ -183,6 +183,10 @@ def parse_fixture(data, path=None):
                 return None
         if kind == b'SKIPIF':
             guard = data[header.end():sections[index+1].start()].strip()
+            # GH-13177 marks Windows before 8.4 as XFAIL. Reject additional conditions.
+            digest = hashlib.sha256(guard).hexdigest()
+            if digest == '76e536812458355300f56363436aacef48feb67409ce5c6a8edd072521d5723e' and pinned_cli():
+                continue
             if guard == b"<?php\n    require_once('skipif_imagetype.inc');\n?>":
                 if not external_section(path, kind, b'skipif_imagetype.inc') or not pinned_cli():
                     return None
@@ -191,7 +195,7 @@ def parse_fixture(data, path=None):
                 if run([PHP, *FLAGS, '-r', probe], b'') != (0, b'', b''):
                     return None
                 continue
-            if hashlib.sha256(guard).hexdigest() in NETWORK_GUARDS:
+            if digest in NETWORK_GUARDS:
                 probe = 'echo PHP_OS, ":", inet_ntop(str_repeat(chr(0), 15) . chr(1));'
                 if not pinned_cli() or run([PHP, *FLAGS, '-r', probe], b'') != (0, b'Linux:::1', b''):
                     return None
