@@ -288,18 +288,95 @@ priv fn warn_trait_property(h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
     }
 }
 
-priv fn property_value_default(mut h: Heap, code: Vec<Instruction>, owner: str, name: str, text: str, mut out: Output) -> Value {
-    let line = out.line
-    if compound_default(text) {
-        let at = class_at(code, owner)
-        if at < code.len() {
-            for i in class_members(code, at, code[at].target) {
-                if code[i].words[0] == "property_expression" && code[i].words[1] == name { line = code[i].line; break }
-            }
+priv fn property_site(code: Vec<Instruction>, at: u64, name: str) -> u64 {
+    if at < code.len() {
+        for i in class_members(code, at, code[at].target) {
+            if code[i].words[0] == "property_expression" && code[i].words[1] == name { return i }
         }
     }
+    code.len()
+}
+
+// Both sides of the first dot are fetched before the first conversion.
+// Later fetches wait for the previous concatenation to finish. Only named
+// constants can supply objects here, so the constant table retains them.
+priv struct PropertyConcat {
+    site: u64, owner: str, pieces: Vec<str>, cursor: u64, second: Value, text: std.bytes.Bytes
+}
+
+priv fn continue_property_cast(mut h: Heap, code: Vec<Instruction>, pc: u64, move state: PropertyConcat, mut out: Output) -> u64 {
     let active: Vec<str> = []
-    member_default(mut h, code, owner, text, line, "", mut active, mut out)
+    while state.cursor < state.pieces.len() {
+        let i = state.cursor
+        state.cursor += 1
+        let value = if i == 1 { state.second.clone() } else {
+            member_default(mut h, code, state.owner, state.pieces[i], code[state.site].line, "", mut active, mut out)
+        }
+        if !out.fatal.is_empty() || h.raised != 0 || out.unsupported { return pc+1 }
+        if i == 0 {
+            state.second = member_default(mut h, code, state.owner, state.pieces[1], code[state.site].line, "", mut active, mut out)
+            if !out.fatal.is_empty() || h.raised != 0 || out.unsupported { return pc+1 }
+        }
+        if value is .Object(obj) {
+            let class = h.tables[obj].lineage[0].clone()
+            let method = implementation(code, class, "__toString")
+            if method < code.len() {
+                return hook_frame(mut h, code, pc, method, value, class, .DefaultCast(move state), [], mut out)
+            }
+        }
+        let .Binary(bytes) = convert(mut h, value, "string", mut out) else { out.unsupported = true; return pc }
+        if !out.fatal.is_empty() { return pc+1 }
+        state.text.push_bytes(bytes)
+    }
+    let cached = named_static(h, state.site, state.site)
+    if cached == 0 {
+        let cell = create(mut h, .Binary(state.text.into_vec()))
+        h.statics.push(StaticLocal { target: state.site, pc: state.site, cell })
+    } else { assign(mut h, cached, .Binary(state.text.into_vec())) }
+    pc
+}
+
+// Resolve a stringable constant before allocating the object. The loader
+// may have completed a nested construction while this expression was paused.
+priv fn prepare_property_cast(mut h: Heap, code: Vec<Instruction>, pc: u64, owner: str, resumed: bool, mut out: Output) -> u64 {
+    if h.constants.is_empty() { return pc }
+    let at = class_at(code, owner)
+    if at == code.len() { return pc }
+    let header = code[at].words
+    if header[3] != "class" && header[3] != "final" { return pc }
+    for i in field_slots(header) {
+        let text = header[i+3]
+        if !text.contains(" ") || !text.contains("#") || text.contains("[") { continue }
+        let site = property_site(code, at, "$$${header[i]}")
+        if site == code.len() || (!resumed && named_static(h, site, site) != 0) { continue }
+        let pieces = text.split(" ")
+        let found = false
+        for part in pieces {
+            if !part.starts_with("#") { continue }
+            if part.contains(":") || part.contains(";") { return pc }
+            for name in part[1..].clone().split("|") {
+                let value = named_constant(h, name)
+                if value == Value.Undefined { continue }
+                if value is .Array(_) { return pc }
+                if value is .Object(id) && implementation(code, h.tables[id].lineage[0], "__toString") < code.len() { found = true }
+                break
+            }
+        }
+        if !found { continue }
+        let state = PropertyConcat { site, owner: owner.clone(), pieces: move pieces, cursor: 0, second: .Undefined, text: std.bytes.Bytes.new() }
+        return continue_property_cast(mut h, code, pc, move state, mut out)
+    }
+    pc
+}
+
+priv fn property_value_default(mut h: Heap, code: Vec<Instruction>, owner: str, name: str, text: str, mut out: Output) -> Value {
+    let active: Vec<str> = []
+    if !compound_default(text) { return class_default(mut h, code, owner, text, mut active, mut out) }
+    let site = property_site(code, class_at(code, owner), name)
+    if site == code.len() { return class_default(mut h, code, owner, text, mut active, mut out) }
+    let cached = named_static(h, site, site)
+    if cached != 0 { return h.cells[cached].value.clone() }
+    member_default(mut h, code, owner, text, code[site].line, "", mut active, mut out)
 }
 
 // Reflection and direct access share the same type source and reference cell.

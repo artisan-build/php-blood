@@ -1211,6 +1211,14 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
         }
         return caller
     }
+    if frame.resume is .DefaultCast(_) {
+        let .DefaultCast(state) = move frame.resume else { assert false; return caller }
+        let .Binary(bytes) = h.cells[result].value else { release(mut h, result); out.unsupported = true; return caller }
+        state.text.push_bytes(bytes)
+        release(mut h, result)
+        out.line = frame.line
+        return continue_property_cast(mut h, code, caller, move state, mut out)
+    }
     if frame.resume is .StringReturn(_) {
         let text = h.cells[result].value.clone()
         release(mut h, result)
@@ -2819,7 +2827,11 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if name.is_empty() && out.fatal.is_empty() { out.unsupported = true; break }
             let v = if !out.fatal.is_empty() { Value.Null } else if op == "new" {
                 if ins.target != 0 { validate_class(mut h, code, ins.target, mut out) }
-                if out.fatal.is_empty() { instantiate(mut h, code, name, mut out) } else { Value.Null }
+                if out.fatal.is_empty() {
+                    let target = prepare_property_cast(mut h, code, pc, name, false, mut out)
+                    if target != pc && h.raised == 0 && out.fatal.is_empty() { pc = target; continue }
+                }
+                if out.fatal.is_empty() && h.raised == 0 && !out.unsupported { instantiate(mut h, code, name, mut out) } else { Value.Null }
             }
                 else if op == "class_const" {
                     let scope = scope_of(h)

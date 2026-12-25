@@ -30,6 +30,17 @@ priv fn call_with_args(code: Vec<Instruction>, move args: Vec<str>, expected: st
     audit(h)
 }
 
+test "completed string defaults release the cached value and conversion frames" {
+    let code = compile_php("<?php class S {function __toString():string {static $$i=0;return 'x'.++$$i;}}const ITEM=new S;class Box {public $$text=ITEM.':'.ITEM;}echo (new Box)->text,(new Box)->text;")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "x1:x2x1:x2")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "rejected filter retries release their receivers and shared parameters" {
     let code = compile_php("<?php class F extends php_user_filter{function onCreate():bool{echo $$this->params[0];return false;}} stream_filter_register('a.*','F'); stream_filter_register('a.b.*','F'); $$s=fopen('php://memory','w+'); @stream_filter_append($$s,'a.b.c',1,[7]); fclose($$s);")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
