@@ -386,6 +386,7 @@ if __name__ == '__main__':
                            'ReflectionEnum_toString', 'ReflectionEnum_toString_unbacked',
                            'ReflectionEnum_toString_backed_int', 'ReflectionEnum_toString_backed_string',
                            'ReflectionReference_errors',
+                           'ReflectionFiber_basic', 'ReflectionFiber_backtrace', 'ReflectionFiber_errors',
                            'ReflectionGenerator_after_termination', 'ReflectionGenerator_getFunction',
                            'ReflectionGenerator_getTrace',
                            'ReflectionExtension_bug66218', 'ReflectionExtension_getClasses_basic', 'ReflectionExtension_getVersion_basic',

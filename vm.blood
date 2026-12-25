@@ -275,8 +275,11 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
     let opaque_magic = false
     let weak = w[3] == "invoke" && std.text.eq_ignore_ascii_case(w[4], "WeakReference::create")
     let reference = w[3] == "invoke" && std.text.eq_ignore_ascii_case(w[4], "ReflectionReference::fromArrayElement")
-    let date = if w[3] == "invoke" || w[3] == "construct" { instant_header(h, code, w[4], w[6]) } else { [] }
-    let builtin = w[3] == "dump" || w[3] == "map" || w[3] == "parent_hook" || weak || reference || !date.is_empty()
+    let native = if w[3] == "invoke" || w[3] == "construct" {
+        if fiber_call(h, w[4], w[6]) { internal_signature("Fiber", fiber_method(w[4])) }
+        else { instant_header(h, code, w[4], w[6]) }
+    } else { [] }
+    let builtin = w[3] == "dump" || w[3] == "map" || w[3] == "parent_hook" || weak || reference || !native.is_empty()
     let target = if builtin { code.len() } else if w[3] == "call" { callback_at(h, code, w[4]) } else {
         let receiver = h.cells[h.vars[variable(w[6])]].value.clone()
         if w[3] == "callable" {
@@ -322,7 +325,7 @@ priv fn spread_args(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         else if magic || internal == "forwarded_args" { trampoline_signature(opaque_magic) }
         else if weak { ["function", "WeakReference::create", "copy", "WeakReference", "$$object", "", ""] }
         else if reference { reference_header() }
-        else if !date.is_empty() { move date }
+        else if !native.is_empty() { move native }
         else if internal.contains("::") && (internal.starts_with("Generator::") || linked_type(internal.split("::")[0])) {
             let pair = internal.split("::")
             internal_signature(pair[0], pair[1])
@@ -594,6 +597,12 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
                 if i < argc {
                     let name = header[pos].replace("&", "")
                     out.fatal = "ArgumentCountError: ${header[1]}(): Argument #${i+1} ($name) not passed"
+                    // Later named values already occupy the call frame in PHP.
+                    // Show them in the trace without running their type checks.
+                    for j in i+1..argc {
+                        let supplied_cell = h.tables[spread].entries[j-fixed].cell
+                        if supplied_cell != 0 { h.vars[j] = trace_argument(mut h, supplied_cell, false) }
+                    }
                     break
                 }
                 let required = i+1
@@ -1815,7 +1824,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         else if op == "trait_property" { warn_trait_property(h, code, ins.words, mut out) }
         else if op == "static_access" { static_property(mut h, code, pc, mut next, "", mut out) }
-        else if (op == "invoke" || op == "construct") && fiber_call(h, ins.words) { next = drive_fiber(mut h, code, pc, mut out) }
+        else if (op == "invoke" || op == "construct") && fiber_call(h, ins.words[1], ins.words[3]) { next = drive_fiber(mut h, code, pc, mut out) }
         else if (op == "invoke" || op == "construct") && instant_call(mut h, code, pc, mut out) { next = pc+1 }
         else if (op == "invoke" || op == "construct") && weak_call(mut h, code, ins.words, mut out) { next = pc+1 }
         else if op == "invoke" && reference_call(mut h, code, ins.words, mut out) { next = pc+1 }

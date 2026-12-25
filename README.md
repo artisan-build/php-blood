@@ -361,7 +361,11 @@ Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while
 
 `foreach` calls [user-defined iterators](iterators.blood) through `Iterator` and `IteratorAggregate`. It skips `key()` in value-only loops and rejects by-reference iteration over a user-defined `Iterator`. Direct `iterator_count`, `iterator_to_array`, `var_dump(...$it)` and array literals such as `[...$it]` accept traversables. Passing an iterator item to a reference parameter via `...` warns and passes a copy. Full interface validation remains unsupported.
 
-[Fibers](fibers.blood) save nested PHP calls, exception handlers and `@` suppression at `Fiber::suspend()`. A different caller can resume the stack or throw into it. Traces name the latest caller, while `func_get_args()` still sees the start arguments. A parent fiber reports itself running while its child runs. Destroying a suspended fiber skips `catch` and runs pending `finally` blocks. A new exception from `finally` can still reach a catch. Suspension inside most engine callbacks, collector-managed destructor fibers and named start arguments remain gaps.
+[Fibers](fibers.blood) save nested PHP calls, exception handlers and `@` suppression at `Fiber::suspend()`. A different caller can resume the stack or throw into it. Traces name the latest caller, while `func_get_args()` still sees the start arguments. A parent fiber reports itself running while its child runs. Destroying a suspended fiber skips `catch` and runs pending `finally` blocks. A new exception from `finally` can still reach a catch. Suspension inside most engine callbacks and collector-managed destructor fibers remain gaps.
+
+`Fiber::start()` forwards named and unpacked arguments to the callback. Its trace keeps the original names, while the callback sees values in parameter order. If the callback rejects an unknown name, the fiber already counts as started and terminated even though its body never ran.
+
+Reflection exposes all eleven `Fiber` signatures. `Fiber::suspend(value: 8)` sends 8 to the caller, while `$fiber->resume(value: 4)` makes that same `suspend()` expression return 4 inside the fiber. Invoking these methods through reflection remains unsupported.
 
 Tick callbacks can inspect a fiber but cannot switch to it, even through a helper. PHP accepts zero for `fiber.stack_size` despite warning that the size must be positive when given a negative number. Kin validates and remembers the setting but saves VM frames instead of allocating a native stack.
 
@@ -403,7 +407,7 @@ Classes, traits, interfaces and enums inside a branch or function become visible
 
 At the top level, `class_exists('A')` can see a later `class A {}`. Give A a `__toString()` method and the same call returns false: PHP must link the implicit Stringable interface first. Kin also delays enums, trait users, explicit interface implementations and subclasses whose parents have not bound yet.
 
-Kin checks 247 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
+Kin checks 250 additional [reflection extension programs](https://github.com/php/php-src/tree/php-8.5.7/ext/reflection/tests) across the literal and formatted suites.
 
 `getDocComment()` returns the original bytes or `false`. PHP recognizes `/** text */` but ignores `/**text */`. In `/** first */ public $a, $b, /** third */ $c;` only `$a` and `$c` have documentation. Kin keeps doc comments separate from attributes, including comments on closures inside an attribute argument.
 
@@ -538,6 +542,8 @@ Three [date extension tests](https://github.com/php/php-src/tree/php-8.5.7/ext/d
 PHP refuses to extend any enum, yet `ReflectionEnum::isFinal()` returns false for its built-in enums and true for user enums. Kin checks case identity through reflection and serialization for `RoundingMode`, `Random\IntervalBoundary`, `PropertyHookType`, `Uri\UriComparisonMode` and `Uri\WhatWg\UrlValidationErrorType`.
 
 `ReflectionMethod` exposes the nine `Generator` methods and their declared return types. The five iteration methods have `Iterator` prototypes. A reflected `send` appears between the generator function and `ReflectionMethod::invokeArgs` in `debug_backtrace()`. The generator sees the value even when the caller passes it by name.
+
+[`ReflectionFiber`](reflection_fiber.blood) can inspect the current fiber or a suspended one. The trace starts with `getTrace()` inside the running fiber and `Fiber::suspend()` outside it. Neither trace includes the caller of `start()`. After termination `getFiber()` still works, but `getCallable()` throws. Inspecting a running parent from its child remains unsupported.
 
 [`ReflectionGenerator`](reflection_generator.blood) follows `yield from` to the executing child for `getExecutingGenerator()` and the innermost trace frame. `getFunction()` and `getExecutingLine()` describe the original generator. After it closes, PHP still accepts a new reflector and reports the function, but asking for the line throws. All seven upstream generator reflection programs match the pinned CLI directly. Four disagree with their file or whitespace expectations on stdin, so only three count above.
 

@@ -56,9 +56,17 @@ priv fn finish_fiber(mut h: Heap, root: u64, result: u64, mut out: Output) {
     release(mut h, root)
 }
 
-priv fn fiber_call(h: Heap, w: Vec<str>) -> bool {
-    if std.text.eq_ignore_ascii_case(w[1], "Fiber::getCurrent") || std.text.eq_ignore_ascii_case(w[1], "Fiber::suspend") { return true }
-    h.cells[h.vars[variable(w[3])]].value is .Object(id) && h.tables[id].lineage[0] == "Fiber"
+priv fn fiber_call(h: Heap, name: str, slot: str) -> bool {
+    if name.contains("::") { return std.text.eq_ignore_ascii_case(name, "Fiber::getCurrent") || std.text.eq_ignore_ascii_case(name, "Fiber::suspend") }
+    h.cells[h.vars[variable(slot)]].value is .Object(id) && h.tables[id].lineage[0] == "Fiber"
+}
+
+priv fn fiber_method(name: str) -> str {
+    let parts = name.split("::")
+    for candidate in internal_methods("Fiber") {
+        if std.text.eq_ignore_ascii_case(candidate, parts[parts.len()-1]) { return candidate.clone() }
+    }
+    ""
 }
 
 priv fn pause_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, base: u64, root: u64, move value: Value, mut out: Output) -> u64 {
@@ -149,6 +157,16 @@ priv fn resume_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, thro
     suspended+1
 }
 
+priv fn fiber_start_error(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) {
+    let w = code[pc].words
+    let values: Vec<Value> = []
+    let forwarded = forwarded_inputs(h, w, h.vars, mut values)
+    let args = trace_inputs(mut h, values)
+    if forwarded != 0 { trace_spread(mut h, args, forwarded, 0) }
+    let receiver = h.vars[variable(w[3])]
+    internal_exception(mut h, code, "start", "Fiber", receiver, args, mut out)
+}
+
 priv fn start_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut out: Output) -> u64 {
     let i = h.tables[id].fiber-1
     let source = closure_source(h, h.cells[h.fibers[i].callback].value)
@@ -157,17 +175,36 @@ priv fn start_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut o
     if b.target == code.len() || b.magic is .Some(_) || depth >= 256 { out.unsupported = true; return pc }
     let call = code[pc].clone()
     call.words[0] = "fiber_start"
+    let header = code[b.target].words
+    let last = call.words.len()-1
+    if call.words[last].starts_with("...") {
+        let .Array(src) = h.cells[h.vars[variable(call.words[last][3..])]].value else { assert false; return pc }
+        // Keep the original keys for Fiber::start's trace while the callback
+        // orders its own parameters and fills holes with default values.
+        let dst = allocate(mut h)
+        write_slot(mut h, call.words[2], .Array(dst), mut out)
+        spread_entries(mut h, src, dst, header, last-4, true, false, false, "", mut out)
+        if !out.fatal.is_empty() {
+            h.fibers[i].started = true
+            h.fibers[i].finished = true
+            let callback = h.fibers[i].callback
+            h.fibers[i].callback = 0
+            fiber_start_error(mut h, code, pc, mut out)
+            release(mut h, callback)
+            return pc
+        }
+        call.words[last] = "...${call.words[2]}"
+    }
     out.line = code[b.target].line
     enter_frame(mut h, code, pc, call, b.target, b.scope, b.called, b.receiver, mut out)
     if h.frames.len() == depth { return pc }
     install_binding(mut h, b, source, code[b.target].words, mut out)
     // The next resume replaces the caller, so preserve extra positional arguments now.
-    let header = code[b.target].words
     let fixed = (header.len()-4)/3 - (if variadic(header) { 1 } else { 0 })
     if h.frames[depth].argc > fixed {
         let extra = allocate(mut h)
         for j in fixed..h.frames[depth].argc {
-            let c = h.frames[depth].vars[variable(call.words[j+4])]
+            let c = caller_argument(h, call.words, h.frames[depth], j)
             h.cells[c].owners += 1
             append_dense(mut h, extra, c)
         }
@@ -184,20 +221,15 @@ priv fn start_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, mut o
 
 priv fn drive_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
-    let parts = w[1].split("::")
-    let method = std.text.ascii_lower_str(parts[parts.len()-1])
-    let name = ""
-    for candidate in internal_methods("Fiber") { if std.text.eq_ignore_ascii_case(candidate, method) { name = candidate.clone(); break } }
+    let name = fiber_method(w[1])
+    let method = std.text.ascii_lower_str(name)
     if name.is_empty() { out.fatal = "Error: Call to undefined method Fiber::${w[1]}()"; return pc }
-    let argc = w.len()-4
-    for j in 4..w.len() {
-        if w[j].starts_with("...") { out.unsupported = true; return pc }
-    }
-    let value = if argc == 0 { Value.Null } else { read_value(h, w[4], mut out) }
+    let inputs = if method == "start" { [] } else { callback_inputs(h, w, h.vars, 4) }
+    let argc = inputs.len()
+    let value = if argc == 0 { Value.Null } else { inputs[0].clone() }
     let result = Value.Null
     let shared = method == "getcurrent" || method == "suspend"
     let tick = for frame in h.frames { if frame.resume is .Tick(_) { break true } } else { false }
-    let label = if shared { "Fiber::$name" } else { "Fiber->$name" }
     let bound = match method {
         "start" => "",
         "resume" | "suspend" => if argc > 1 { "at most 1 argument" } else { "" },
@@ -258,7 +290,15 @@ priv fn drive_fiber(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outpu
         else if method == "isterminated" { result = .Bool(finished) }
         else { out.unsupported = true; return pc }
     }
-    if !out.fatal.is_empty() { builtin_error(mut h, code, pc, label, 4, mut out); return pc }
+    if !out.fatal.is_empty() {
+        if method == "start" { fiber_start_error(mut h, code, pc, mut out) }
+        else {
+            let receiver = if shared { 0 } else { h.vars[variable(w[3])] }
+            let args = trace_inputs(mut h, inputs)
+            internal_exception(mut h, code, name, "Fiber", receiver, args, mut out)
+        }
+        return pc
+    }
     write_slot(mut h, w[2], move result, mut out)
     pc+1
 }

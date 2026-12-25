@@ -89,6 +89,22 @@ if __name__ == '__main__':
             var_dump($child->start(),$child->isSuspended(),$child->resume());
         });
         var_dump($f->start(),$f->isTerminated());''')
+    compare_source('Fiber signatures agree with named suspension and resumption', b'''<?php
+        $class=new ReflectionClass(Fiber::class);
+        foreach($class->getMethods() as $m) { echo $m; var_dump($m->isStatic()); }
+        $f=new Fiber(callback:fn()=>Fiber::suspend(value:8));
+        var_dump($f->start(),$f->resume(...['value'=>4]),$f->getReturn());
+        try{$f->resume(value:5);}catch(FiberError $e){var_dump($e->getTrace());}''')
+    compare_source('fiber start preserves named keys while callback arguments use declaration order', b'''<?php
+        $f=new Fiber(function($a=1,$b=2,...$rest){
+            var_dump(debug_backtrace(0)); Fiber::suspend(); return [func_get_args(),$rest];
+        });
+        $f->start(...['b'=>8,'z'=>3]); $f->resume(); var_dump($f->getReturn());
+        foreach([['b'=>3],['unknown'=>1]] as $args){
+            $f=new Fiber(function($a,$b){});
+            try{$f->start(...$args);}catch(Throwable $e){echo $e->getTraceAsString();}
+            var_dump($f->isStarted(),$f->isTerminated());
+        }''')
     compare_source('resuming at another depth restores handlers and extra arguments', b'''<?php
         function pauseHere(){try{Fiber::suspend();}catch(Exception $e){echo $e->getMessage();}}
         function inject($f){$f->throw(new Exception('injected'));}

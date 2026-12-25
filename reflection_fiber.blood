@@ -1,0 +1,64 @@
+namespace php_blood
+
+priv fn fiber_metadata(mut h: Heap, code: Vec<Instruction>, root: u64, receiver: u64, label: str, args: Vec<Value>, options: i64, mut out: Output) -> Value {
+    let .Object(obj) = h.cells[root].value else { assert false; return .Null }
+    let i = h.tables[obj].fiber-1
+    if label == "getFiber" { return .Object(obj) }
+    if label == "getCallable" {
+        if h.fibers[i].finished { out.fatal = "Error: Cannot fetch the callable from a fiber that has terminated"; return .Null }
+        return h.cells[h.fibers[i].callback].value.clone()
+    }
+    if !h.fibers[i].started || h.fibers[i].finished {
+        out.fatal = "Error: Cannot fetch information from a fiber that has not been started or is terminated"
+        return .Null
+    }
+    let paused = !h.fibers[i].frames.is_empty()
+    if !paused {
+        let depth = h.frames.len()
+        while depth > 0 && !(h.frames[depth-1].resume is .Fiber(_)) { depth -= 1 }
+        if depth == 0 || !(h.frames[depth-1].resume is .Fiber(active)) || h.cells[active].value != .Object(obj) {
+            out.unsupported = true
+            return .Null
+        }
+    }
+    let pc = h.fibers[i].pc
+    let file = if paused { source_file(h, code, pc) } else { out.file.clone() }
+    let line = if paused { code[pc].line } else { out.line }
+    if label == "getExecutingFile" { return .Binary(std.bytes.of_str(file)) }
+    if label == "getExecutingLine" { return .Int(line.to_i64()) }
+    let dst = allocate(mut h)
+    let row = if paused { trace_row(mut h, dst, line, "suspend", "Fiber", 0, options) }
+        else { trace_row(mut h, dst, line, "getTrace", "ReflectionFiber", receiver, options) }
+    if file != h.filename { set_detail(mut h, row, 0, .Binary(std.bytes.of_str(file))) }
+    if (options & 2) == 0 {
+        let inputs = if paused { callback_inputs(h, code[pc].words, h.fibers[i].vars, 4) } else { args.clone() }
+        let list = trace_inputs(mut h, inputs)
+        debug_item(mut h, row, "args", .Array(list))
+    }
+    if !paused { return .Array(collect_trace(mut h, code, options, 0, dst, true)) }
+
+    // Read the saved stack in execution order without resuming its handlers
+    // or borrowing the caller that originally started the fiber.
+    let vars = std.mem.take(mut h.vars)
+    let frames = std.mem.take(mut h.frames)
+    let unit = h.active_unit
+    h.active_unit = if pc < h.unit_at.len() { h.unit_at[pc] } else { 0 }
+    h.vars = std.mem.take(mut h.fibers[i].vars)
+    while !h.fibers[i].frames.is_empty() {
+        let frame = h.fibers[i].frames.pop() catch { std.NotFound => { assert false; return .Null } }
+        h.frames.push(move frame)
+    }
+    let caller = h.frames[0].caller
+    h.frames[0].caller = code.len()
+    collect_trace(mut h, code, options, 0, dst, true)
+    h.frames[0].caller = caller
+    while !h.frames.is_empty() {
+        let frame = h.frames.pop() catch { std.NotFound => { assert false; return .Null } }
+        h.fibers[i].frames.push(move frame)
+    }
+    h.fibers[i].vars = std.mem.take(mut h.vars)
+    h.active_unit = unit
+    h.frames = move frames
+    h.vars = move vars
+    .Array(dst)
+}
