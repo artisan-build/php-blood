@@ -50,7 +50,7 @@ priv fn window_builtin(op: str) -> bool {
     if op == "define" || op == "constant" || op == "defined" { return true }
     if op == "vprintf" || op == "vsprintf" { return true }
     if op == "serialize" || op == "unserialize" || op == "unpack" { return true }
-    if op == "assert" || op == "fdiv" || op == "intdiv" || op == "var_export" || op == "print_r" || value_conversion(op) || replacement_call(op) || math_builtin(op) { return true }
+    if op == "assert" || op == "assert_options" || op == "fdiv" || op == "intdiv" || op == "var_export" || op == "print_r" || value_conversion(op) || replacement_call(op) || math_builtin(op) { return true }
     variadic_window(op) || rekeys_array(op) || string_window(op) || op == "array_fill" || op == "array_pad" || op == "array_change_key_case" || op == "array_slice" || op == "array_chunk" || op == "array_keys" || op == "array_values" || op == "array_reverse"
 }
 
@@ -103,7 +103,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "serialize" || op == "unserialize" || op == "http_build_query" || op == "parse_url" { return 1 }
     if math_builtin(op) { return if op == "log" { 1 } else { window_labels(op).len() } }
     if replacement_call(op) || op == "substr_replace" || op == "substr_compare" { return 3 }
-    if op == "assert" || op == "var_export" || op == "print_r" || value_conversion(op) { return 1 }
+    if op == "assert" || op == "assert_options" || op == "var_export" || op == "print_r" || value_conversion(op) { return 1 }
     if op == "array_merge" || op == "array_merge_recursive" { return 0 }
     if op == "array_fill" || op == "array_pad" || op == "strncmp" || op == "strncasecmp" { return 3 }
     if op == "array_flip" || op == "array_count_values" || op == "array_change_key_case" || op == "array_unique" { return 1 }
@@ -221,6 +221,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "defined" => ["constant_name"], "constant" => ["name"],
         "version_compare" => ["version1", "version2", "operator"],
         "assert" => ["assertion", "description"],
+        "assert_options" => ["option", "value"],
         "ini_parse_quantity" => ["shorthand"],
         "parse_ini_string" => ["ini_string", "process_sections", "scanner_mode"],
         "parse_ini_file" => ["filename", "process_sections", "scanner_mode"],
@@ -414,7 +415,8 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
         return pc+1
     }
     if op == "str_shuffle" && h.mt.words.is_empty() { seed_twister(mut h.mt, 0, true, false, mut out) }
-    window_deprecation(op, mut out)
+    // A named call with a missing required slot fails before function entry.
+    if op != "assert_options" || inputs.is_empty() || inputs[0] != Value.Undefined { window_deprecation(op, mut out) }
     let call = WindowCall { op: op.clone(), dst: dst.clone(), inputs: move inputs, pending: 0, trace: [], join: empty_join(), replace: empty_replacement() }
     continue_window(mut h, code, pc, move call, mut out)
 }
@@ -422,6 +424,7 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
 // Emit once on entry, before validation or a resumable __toString call.
 priv fn window_deprecation(op: str, mut out: Output) {
     let info = function_deprecation(op)
+    if info.len() == 1 { diagnose(mut out, "Deprecated: Function $op() is deprecated since ${info[0]}") }
     if info.len() == 2 { diagnose(mut out, "Deprecated: Function $op() is deprecated since ${info[0]}, ${info[1]}") }
 }
 
@@ -527,6 +530,9 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
     }
     let element = call.join.item is .Object(_) && out.fatal.is_empty()
     if !element && pending == call.inputs.len() && out.fatal.is_empty() {
+        if call.op == "assert" && result == Value.Bool(false) && h.raised == 0 {
+            return failed_assertion(mut h, code, pc, move call.dst, move call.inputs, mut out)
+        }
         if scan_builtin(call.op) { result = scan_fields(mut h, call.inputs, w, mut out) }
         if call.op == "spl_autoload_call" || (class_probe(call.op) && !h.loaders.is_empty() && result == Value.Bool(false) && (call.inputs.len() == 1 || call.inputs[1] == Value.Bool(true))) {
             return start_autoload(mut h, code, pc, move call, mut out)
@@ -598,6 +604,9 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
             }
         }
         write_slot(mut h, call.dst, move result, mut out)
+        if call.op == "assert_options" && call.inputs.len() == 2 && call.inputs[0] == Value.Int(2) {
+            set_assert_callback(mut h, call.inputs[1].clone())
+        }
         if replacement_call(call.op) && call.inputs.len() == 4 && !out.unsupported {
             if w[0] == "callable" && array_forwarder(w[1]) {
                 let .Array(id) = h.cells[h.vars[variable(w[4][3..])]].value else { assert false; return pc }
@@ -640,14 +649,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         return pc
     }
     if w[0] == "strlen" { return pc+1 }
-    let assertion = out.fatal.starts_with("AssertionError:")
     callback_error(mut h, code, pc, call.op, call.trace, mut out)
-    // PHP's exception message stops at NUL, but its trace holds every byte.
-    if assertion && call.inputs.len() == 2 && call.inputs[1] is .Binary(bytes) && h.cells[h.raised].value is .Object(error) {
-        let end = for i in 0..bytes.len() { if bytes[i] == 0 { break i } } else { bytes.len() }
-        let message = byte_window(bytes, 0, end)
-        set_detail(mut h, error, 0, move message)
-    }
     pc+1
 }
 
@@ -678,7 +680,7 @@ priv fn window_arity(op: str, labels: Vec<str>, argc: u64, mut out: Output) -> b
 }
 
 priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Value>, direct: bool, mut pending: u64, mut join: JoinState, mut hooks: Vec<u64>, mut out: Output) -> Value needs { LibMath, WallClock, Regex, Digest } {
-    if op == "assert" && h.assertions <= 0 { return .Bool(true) }
+    if op == "assert" && (h.assertions <= 0 || !ini_enabled(h.assert_flags[0].current)) { return .Bool(true) }
     if array_set(op) { return array_set_result(mut h, op, args, mut out) }
     if op == "min" || op == "max" { return extremum(h, op, args, direct, mut out) }
     if formatting(op) || op == "pack" { return format_call(mut h, op, mut args, mut pending, mut join, mut out) }
@@ -712,6 +714,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "json_last_error_msg" { return .Binary(std.bytes.of_str(json_message(h.json_error))) }
     if op == "serialize" { return serialize_value(h, code, args[0], mut out) }
     if op == "assert" { return assertion_result(mut h, mut args, mut pending, mut out) }
+    if op == "assert_options" { return assertion_option(mut h, mut args, mut pending, mut out) }
     if op == "implode" || op == "join" {
         if !h.strict && !(direct && argc == 1) && args[0] is .Object(id) && inherits(h.tables[id], "Stringable") {
             pending = 0

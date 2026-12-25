@@ -2048,6 +2048,17 @@ test "conversion filters own their line breaks after the options change" {
     }
 }
 
+test "assertion callbacks survive replacement until the returned closure is released" {
+    let code = compile_php("<?php $$n=5; @assert_options(2,function() use ($$n){echo $$n;}); unset($$n); $$old=@assert_options(2,null); $$old();")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "5")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "cycles return to the original allocation count" {
     let text = "stderr\n"
     for _ in 0..12 {

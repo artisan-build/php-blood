@@ -255,6 +255,12 @@ def parse_fixture(data, path=None):
                 directives.add(name)
                 if name == b'zend.assertions' and value in (b'0', b'-1'):
                     options[name] = int(value)
+                elif name == b'assert.exception' and value == fixture_defaults()[name]:
+                    continue
+                elif name in (b'assert.active', b'assert.warning', b'assert.exception', b'assert.bail') and value in (b'0', b'1'):
+                    options[name] = int(value)
+                elif name == b'assert.callback' and (not value or re.fullmatch(rb'[a-zA-Z_]\w{0,63}', value)):
+                    options[name] = value.decode('ascii')
                 elif name == b'error_log' and not value:
                     # Only the CLI's empty destination. Never accept a log file.
                     options[name] = ''

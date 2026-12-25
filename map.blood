@@ -268,6 +268,12 @@ priv fn callback_builtin(mut h: Heap, code: Vec<Instruction>, row: u64, name: st
         result = if math_builtin(name) { math_call(mut h, name, inputs, mut out) }
             else if random_builtin(name) { random_call(mut h, name, inputs, mut out) }
             else { window_result(mut h, code, name, mut inputs, false, mut pending, mut join, mut hooks, mut out) }
+        if name == "assert" && result == Value.Bool(false) && h.raised == 0 {
+            if assert_callback_value(h) != Value.Null || ini_enabled(h.assert_flags[2].current) { out.unsupported = true }
+            else if ini_enabled(h.assert_flags[4].current) { out.fatal = "AssertionError: " }
+            else if ini_enabled(h.assert_flags[3].current) { out.unsupported = true }
+        }
+        if name == "assert_options" && count == 2 && inputs[0] == Value.Int(2) { out.unsupported = true }
         if filter_attach(name) && result == Value.Undefined { out.unsupported = true }
         if preg_call(name) && pending == count && out.fatal.is_empty() && !out.unsupported {
             result = preg_match(mut h, name, inputs, "", mut out)

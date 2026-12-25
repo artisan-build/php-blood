@@ -242,7 +242,10 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
                            (b'ignore_repeated_source', '--ignore-repeated-source'),
                            (b'short_open_tag', '--short-open-tag'),
                            (b'zend.enable_gc', '--enable-gc'),
-                           (b'zend.multibyte', '--multibyte')]:
+                           (b'zend.multibyte', '--multibyte'),
+                           (b'assert.active', '--assert-active'), (b'assert.bail', '--assert-bail'),
+                           (b'assert.warning', '--assert-warning'), (b'assert.callback', '--assert-callback'),
+                           (b'assert.exception', '--assert-exception')]:
             if name in options:
                 args.extend([flag, str(options[name])])
         if b'arg_separator.input' in options:
@@ -636,6 +639,11 @@ if __name__ == '__main__':
                            'ReflectionClass_getConstant_error', 'ReflectionClass_getConstants_filter',
                            'ReflectionClass_getReflectionConstants_filter', 'ReflectionClassConstant_isDeprecated_userland'],
             'standard': ['array/array_count_values2', 'array/array_flip', 'array/array_flip_variation2',
+                         'assert/assert', 'assert/assert03', 'assert/assert04', 'assert/assert_basic',
+                         *(f'assert/assert_basic{i}' for i in range(1, 7)), 'assert/assert_variation',
+                         'assert/assert_closures', 'assert/assert_closures_multiple',
+                         'assert/assert_custom_exception', 'assert/assert_options_error',
+                         'assert/assert_return_value', 'assert/assert_warnings',
                          'array/array_udiff_assoc_basic', 'array/array_uintersect_assoc_basic',
                          'array/array_udiff_basic', 'array/array_uintersect_basic',
                          'array/array_udiff_uassoc_basic', 'array/array_uintersect_uassoc_basic',

@@ -150,6 +150,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         // The direct strlen opcode invokes __toString without a native frame.
         let inline_length = caller < code.len() && code[caller].words[0] == "strlen"
         let line = if collecting || dumping || flushing || exiting || consuming || wrapped || native_notice || h.frames[index].resume is .Aggregate(_) || h.frames[index].resume is .ExitCast { name: _, offset: _ } { 0 }
+            else if h.frames[index].resume is .Assertion { dst: _, inputs: _ } { 0 }
             else if chunk { at }
             else if inline_length { at }
             else if h.frames[index].resume is .Warning(warning) && warning.origin.before_call { warning.origin.notice.line }
@@ -441,6 +442,9 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
             values = call.inputs.clone()
             let op = call.op.clone()
             trace_row(mut h, dst, at, op, "", 0, options)
+        } else if h.frames[index].resume is .Assertion { dst: _, inputs } {
+            values = inputs.clone()
+            trace_row(mut h, dst, at, "assert", "", 0, options)
         } else if h.frames[index].resume is .BuiltinArgument(call) {
             if inline_length { continue }
             values = call.trace.clone()

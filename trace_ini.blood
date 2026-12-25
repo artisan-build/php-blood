@@ -84,6 +84,33 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
     }
     let name = binary_text(key)
     if op == "get_cfg_var" { return startup_value(mut h, name, out) }
+    if name.starts_with("assert.") {
+        let index: u64 = match name {
+            "assert.active" => 0, "assert.callback" => 1, "assert.bail" => 2,
+            "assert.warning" => 3, "assert.exception" => 4,
+            _ => { out.unsupported = true; return .Null },
+        }
+        let old = h.assert_flags[index].current.clone()
+        if op == "ini_restore" {
+            if index == 1 && h.assert_callback_modified {
+                set_assert_callback(mut h, .Null)
+                h.assert_callback_modified = false
+                if !h.assert_flags[index].initial.is_empty() { diagnose(mut out, "Deprecated: $op(): $name INI setting is deprecated") }
+            }
+            h.assert_flags[index].current = h.assert_flags[index].initial.clone()
+            return .Null
+        }
+        if write {
+            let .Binary(bytes) = convert(mut h, args[1], "string", mut out) else { return .Null }
+            if index == 1 {
+                set_assert_callback(mut h, if bytes.is_empty() { .Null } else { .Binary(bytes.clone()) })
+                h.assert_callback_modified = true
+            }
+            if (if index == 1 { !bytes.is_empty() } else { ini_enabled(bytes) == (index == 2) }) { diagnose(mut out, "Deprecated: $op(): $name INI setting is deprecated") }
+            h.assert_flags[index].current = bytes.clone()
+        }
+        return .Binary(move old)
+    }
     if name == "opcache.jit_hot_func" || name == "opcache.optimization_level" || name == "opcache.enable_cli" || name == "opcache.save_comments" {
         if write { return .Bool(false) }
         if op == "ini_restore" { return .Null }

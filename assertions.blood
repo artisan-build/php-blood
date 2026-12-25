@@ -297,7 +297,8 @@ priv fn assertion_expression(tokens: Vec<AssertionToken>, mut text: std.bytes.By
         }
         let member = s == "::" || s == "->" || s == "?->"
         let operand = prev.is_empty() || precedence(prev) != 0 || prev == "(" || prev == "[" || prev == "," || prev == ":" || prev == "=>" || prev == "!"
-        let attach = member || s == "(set)" || s == ")" || s == "]" || s == "," || s == ":" || s == ";" || (s == "&" && prev == "fn") ||
+        let step = s == "++" || s == "--"
+        let attach = member || (step && !operand) || s == "(set)" || s == ")" || s == "]" || s == "," || s == ":" || s == ";" || (s == "&" && prev == "fn") ||
             ((s == "(" || s == "[") && !operand && prev != "match" && prev != "function" && prev != "return")
         if !tight && !attach { text.push_str(" ") }
         if precedence(prev) != 0 && s.starts_with("$$") && i+1 < end && tokens[i+1].text == "=" {
@@ -327,12 +328,51 @@ priv fn assertion_expression(tokens: Vec<AssertionToken>, mut text: std.bytes.By
             text.push_str("()")
         }
         let cast = s == ")" && i >= start+2 && tokens[i-2].text == "(" && (cast_type(canonical_cast(prev)) || prev == "void")
-        tight = cast || member || s == "\\" || s == "(" || s == "[" || s == "#[" || s == "!" || s == "~" || s == "..." || (operand && (s == "-" || s == "+"))
+        tight = cast || member || s == "\\" || s == "(" || s == "[" || s == "#[" || s == "!" || s == "~" || s == "..." || (operand && (step || s == "-" || s == "+"))
         if (s == "&" && prev == "fn") || (s == "?" && (prev == ":" || prev == "(" || prev == "," || prev == "public" || prev == "protected" || prev == "private")) { tight = true }
         prev = s.clone()
     }
     for _ in clones { text.push_str(")") }
     for _ in assignments { text.push_str(")") }
+}
+
+priv fn set_assert_callback(mut h: Heap, move value: Value) {
+    let old = h.assert_callback
+    let cell = if value == Value.Null { 0 } else { create(mut h, move value) }
+    if old != 0 {
+        release(mut h, h.callbacks[old-1])
+        h.callbacks[old-1] = cell
+        if cell == 0 { h.assert_callback = 0 }
+    } else if cell != 0 {
+        h.callbacks.push(cell)
+        h.assert_callback = h.callbacks.len()
+    }
+}
+
+priv fn assert_callback_value(h: Heap) -> Value {
+    if h.assert_callback != 0 { return h.cells[h.callbacks[h.assert_callback-1]].value.clone() }
+    if h.assert_flags[1].initial.is_empty() { .Null } else { .Binary(h.assert_flags[1].initial.clone()) }
+}
+
+// ASSERT_* numbers are one-based. The callback slot is not a boolean.
+priv fn assertion_option(mut h: Heap, mut args: Vec<Value>, mut pending: u64, mut out: Output) -> Value {
+    if args[0] == Value.Undefined { out.fatal = "ArgumentCountError: assert_options(): Argument #1 ($$option) not passed"; return .Null }
+    let n = spl_integer(mut h, args[0], "assert_options", 1, "option", mut out)
+    if !out.fatal.is_empty() { return .Null }
+    if n < 1 || n > 5 { out.fatal = "ValueError: assert_options(): Argument #1 ($$option) must be an ASSERT_* constant"; return .Null }
+    if n == 2 {
+        // Install the replacement after the destination owns the old callback.
+        args[0] = .Int(2)
+        return assert_callback_value(h)
+    }
+    let index = n.to_u64()-1
+    let old = ini_enabled(h.assert_flags[index].current)
+    if args.len() == 2 {
+        if args[1] is .Object(id) && inherits(h.tables[id], "Stringable") { pending = 1; return .Null }
+        let .Binary(bytes) = convert(mut h, args[1], "string", mut out) else { return .Null }
+        h.assert_flags[index].current = bytes.clone()
+    }
+    .Int(if old { 1 } else { 0 })
 }
 
 priv fn assertion_result(mut h: Heap, mut args: Vec<Value>, mut pending: u64, mut out: Output) -> Value {
@@ -354,6 +394,74 @@ priv fn assertion_result(mut h: Heap, mut args: Vec<Value>, mut pending: u64, mu
         }
         args[1] = move checked
     }
-    if !passed { out.fatal = "AssertionError: " }
     .Bool(passed)
+}
+
+priv fn failed_assertion(mut h: Heap, code: Vec<Instruction>, pc: u64, move dst: str, move inputs: Vec<Value>, mut out: Output) -> u64 {
+    let callback = assert_callback_value(h)
+    if callback != Value.Null {
+        let binding = resolve_callable(h, code, callback, mut out)
+        if !out.fatal.is_empty() {
+            if !(callback is .Binary(_)) { out.unsupported = true; return pc }
+            out.fatal = "Error: Invalid callback ${binary_text(callback)}, ${loader_reason(h, code, callback)}"
+            window_error(mut h, code, "assert", inputs, mut out)
+        } else {
+            if binding.target == code.len() { out.unsupported = true; return pc }
+            if h.assert_callback == 0 { set_assert_callback(mut h, move callback) }
+            let cell = h.callbacks[h.assert_callback-1]
+            let args: Vec<Value> = [.Binary(std.bytes.of_str(out.file)), .Int(out.line.to_i64()), .Null]
+            if inputs.len() == 2 && inputs[1] != Value.Null { args.push(inputs[1].clone()) }
+            return callback_frame(mut h, code, pc, cell, .Assertion { dst: move dst, inputs: move inputs }, move args, mut out)
+        }
+    }
+    finish_assertion(mut h, code, pc, dst, inputs, mut out)
+}
+
+// The callback may change the flags, or throw before PHP consults them.
+priv fn finish_assertion(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: str, inputs: Vec<Value>, mut out: Output) -> u64 {
+    let bail = ini_enabled(h.assert_flags[2].current)
+    let description = if inputs.len() == 2 && inputs[1] is .Binary(bytes) {
+        let end = for i in 0..bytes.len() { if bytes[i] == 0 { break i } } else { bytes.len() }
+        byte_window(bytes, 0, end)
+    } else { Value.Null }
+    if ini_enabled(h.assert_flags[4].current) {
+        let prior = h.raised
+        h.raised = 0
+        out.fatal = "AssertionError: "
+        callback_error(mut h, code, pc, "assert", inputs, mut out)
+        if h.cells[h.raised].value is .Object(error) {
+            if description != Value.Null { set_detail(mut h, error, 0, move description) }
+            if prior != 0 { chain_previous(mut h, error, h.cells[prior].value.clone()) }
+        }
+        release(mut h, prior)
+        if bail { h.regions = [] }
+        return pc+1
+    }
+    let first = out.notices.len()
+    if ini_enabled(h.assert_flags[3].current) {
+        let text = if description == Value.Null { "Assertion" } else { binary_text(description) }
+        diagnose(mut out, "Warning: assert(): $text failed")
+        notice_origin(mut out, first, "assert", inputs)
+    }
+    if bail {
+        if h.raised != 0 && h.cells[h.raised].value is .Object(error) {
+            let message = exception_text(mut h, error, mut out)
+            let .Int(line) = detail(h, error, 4) else { out.unsupported = true; return pc }
+            out.file = binary_text(detail(h, error, 3))
+            let text = std.bytes.Bytes.new()
+            text.push_str("Uncaught ")
+            text.push_bytes(message)
+            text.push_str("\n  thrown")
+            report(mut out, Notice { level: 2, text: text.into_vec(), line: line.to_u64() })
+            release(mut h, h.raised)
+            h.raised = 0
+        }
+        if first < out.notices.len() {
+            out.notices[out.notices.len()-1].exit_status = .Some(.Int(0))
+            return pc+1
+        }
+        return finish_exit(mut h, code, pc+1, .Int(0), mut out)
+    }
+    if h.raised == 0 { write_slot(mut h, dst, .Bool(false), mut out) }
+    pc+1
 }
