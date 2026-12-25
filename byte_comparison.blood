@@ -2,7 +2,7 @@ namespace php_blood
 
 priv fn byte_comparison(op: str) -> bool {
     match op {
-        "levenshtein" | "similar_text" | "substr_compare" => true,
+        "levenshtein" | "similar_text" | "substr_compare" | "strcoll" => true,
         "strcmp" | "strcasecmp" | "strncmp" | "strncasecmp" | "strnatcmp" | "strnatcasecmp" => true,
         _ => false,
     }
@@ -79,6 +79,12 @@ priv fn similar_bytes(a: Vec<u8>, b: Vec<u8>, mut out: Output) -> Value {
 priv fn compare_bytes(op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(a) = args[0] else { assert false; return .Null }
     let .Binary(b) = args[1] else { assert false; return .Null }
+    if op == "strcoll" {
+        // Both supported locales use C strings, including the terminating byte.
+        let i: u64 = 0
+        while i < a.len() && i < b.len() && a[i] != 0 && a[i] == b[i] { i += 1 }
+        return .Int(natural_byte(a, i, false).to_i64()-natural_byte(b, i, false).to_i64())
+    }
     if op == "similar_text" { return similar_bytes(a, b, mut out) }
     if op == "levenshtein" {
         if a.len()*b.len() > 1000000 { out.unsupported = true; return .Null }

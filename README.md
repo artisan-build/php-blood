@@ -59,12 +59,12 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,528 selected programs in three groups, including all 21 `traits/constant_*` programs.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,531 selected programs in three groups, including all 21 `traits/constant_*` programs.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,995 Zend programs against literal `--EXPECT--` bytes.
-  They also check 448 standard extension tests (193 array, 170 string, thirteen HTTP, six path, six file, five stream, four object, 27 general functions, five math, three versioning, twelve serialization, three URL tests and one top-level INI test), 109 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
+* [Literal tests](source_tests.py) compare 1,998 Zend programs against literal `--EXPECT--` bytes.
+  They also check 449 standard extension tests (193 array, 171 string, thirteen HTTP, six path, six file, five stream, four object, 27 general functions, five math, three versioning, twelve serialization, three URL tests and one top-level INI test), 109 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 301 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
 * [Formatted tests](formatted_tests.py) run 2,232 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
@@ -334,6 +334,8 @@ The CLI sets `$argv[0]` to `Standard input code` or the supplied absolute source
 CLI superglobals share storage across functions and methods. `$_SERVER['argv']` keeps its own snapshot. A direct mention of `$_ENV` or `$_REQUEST` in the main source activates it during compilation, even inside an uncalled function. Kin exposes only `LC_ALL` and `TZ` from the host. It does not process HTTP requests. Lazy activation in included code and insertion order after unsetting a variable can differ.
 
 Use `--env NAME VALUE` to add an entry to the interpreted request. [`putenv()`](environment.blood) changes what `getenv()` sees without touching the host or rewriting the initial `$_ENV` and `$_SERVER` arrays. PHP accepts a name like `a.b` for a single lookup but omits it from the array returned by `getenv()`. The PHPT runner accepts up to 16 plain `ENV` assignments under `FOO`, `BAR`, `TEST_*` and `ENSURE_*`, and supports UTF-8 `internal_encoding` settings.
+
+[`setlocale()`](locale.blood) models the pinned Linux CLI’s C, POSIX and C.UTF-8 locales inside one request. `0` queries the current setting, while `null` and an empty string consult the request environment. `localeconv()` returns C conventions. `strcoll()` stops at the first NUL, unlike `strcmp()`. Kin does not load other locales or change the host locale.
 
 [`getopt()`](getopt.blood) reads the original arguments even if the script replaces `$argv`. Repeated short and long options with the same key share a list. A required argument can consume the next word, even `--`, but an optional value must be attached. The PHPT reader accepts plain `ARGS` words without shell expansion, `register_argc_argv` (`On`, `1`, `0`) and one to five `variables_order` letters from `EGPCS` in either case.
 
