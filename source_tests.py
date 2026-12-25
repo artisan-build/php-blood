@@ -130,6 +130,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
+bug76965
 bug52614 bug72038 bug73960 bug79947
 gh12102_1 gh12102_3
 bug70804 bug72918 bug71724 bug74810 bug72335 bug76869 bug69957 bug75079 bug81159
@@ -1120,6 +1121,20 @@ if __name__ == '__main__':
         namespace Mixed { const Key=1; use const other\Key; echo Key; }''', b'2')
     compare_source('short ternary chains and nested middle arms stay legal', b'''<?php
         var_dump(0 ?: false ?: 3, true ? false ? 1 : 2 : 3, (1 ? 0 : 1) ?: 4, 0 ?: (1 ? 5 : 6));''')
+    compare_source('typed INI scanner keeps quoted and expanded values as strings', br'''<?php
+        putenv('KIN_SETTING=123');
+        $ini = <<<'INI'
+        [0]
+        n[] = 01
+        n[] = -1.5
+        n[] = 1.5
+        n[] = 1e2
+        n[] = "true"
+        n[] = ${KIN_SETTING}
+        n[] = ${KIN_MISSING:-yes}
+        INI;
+        var_dump(parse_ini_string($ini, true, INI_SCANNER_TYPED));
+        var_dump(@parse_ini_string('a=='), parse_ini_string('key=yes', scanner_mode: INI_SCANNER_RAW));''')
     compare_source('a computed key can replace the array even during a value read', b'''<?php
         $a=[1]; function &live(){global $a;return $a;} function replaceKey(){global $a;$a=[3];return 0;}
         function show($x){echo $x;} class C{function take(&$x){$x++;}}
@@ -1994,6 +2009,7 @@ for ($i = 0; $i < 2; ++$i) {
         serialize/unserialize_allowed_classes_option_invalid_value
         serialize/overwrite_untyped_ref serialize/typed_property_ref_overwrite serialize/typed_property_refs
         serialize/serialization_objects_incomplete serialize/unserialize_allowed_classes_option_invalid_class_names
+        general_functions/parse_ini_string_001 general_functions/parse_ini_string_003
         general_functions/print_r_array_circular general_functions/print_r_object_circular
         general_functions/print_r_bools general_functions/print_r_null
         general_functions/register_shutdown_function_with_trampoline
