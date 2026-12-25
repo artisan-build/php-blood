@@ -3638,6 +3638,14 @@ for ($i = 0; $i < 2; ++$i) {
         set_error_handler(function($n, $m) { throw new Exception($m); });
         try { fwrite($s, 'x'); } catch (Throwable $e) { echo $e; }
         fclose($s); var_dump(get_resources('stream filter'));''')
+    compare_source('failed record reads stay at EOF until an actual seek', b'''<?php
+        class F extends php_user_filter {}
+        stream_filter_register('demo', F::class);
+        $s = fopen('php://memory', 'w+'); $t = fopen('php://memory', 'w+');
+        fwrite($s, 'a,b'); rewind($s); stream_filter_append($s, 'demo');
+        var_dump(fgetcsv($s, escape:''), stream_get_contents($s, 1, 0), feof($s));
+        var_dump(stream_copy_to_stream($s, $t, 2, 1), stream_copy_to_stream($s, $t));
+        rewind($s); var_dump(stream_get_line($s, 2, ','), ftell($s), ftell($t));''')
     compare_source('user filter defaults and tentative resource arguments', b'''<?php
         class F extends php_user_filter { function onCreate():bool { return false; } }
         $f = new F;

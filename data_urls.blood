@@ -1125,6 +1125,20 @@ priv fn read_chunks(mut stream: DataStream, op: str, count: u64, mut out: Output
     .Some(move result)
 }
 
+priv fn inherited_read_failure(mut h: Heap, index: u64, op: str, mut out: Output) -> bool {
+    if h.streams[index].eof { return false }
+    let start = h.streams[index].cursor
+    let size = h.streams[index].bytes.len()
+    let available = if start < size { size-start } else { 0 }
+    h.next_resource += 2
+    let count = if available < h.streams[index].chunk_size { available } else { h.streams[index].chunk_size }
+    h.streams[index].cursor += count
+    // PSFS_ERR_FATAL marks EOF even if the backing store has more bytes.
+    h.streams[index].eof = true
+    if count != 0 { diagnose(mut out, "Warning: $op(): Unprocessed filter buckets remaining on input brigade") }
+    true
+}
+
 priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
     if op == "stream_is_local" && !(args[0] is .Stream(_)) { return local_path(mut h, args[0], mut out) }
     let .Stream(id) = args[0] else { assert false; return .Null }
@@ -1297,8 +1311,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     let unread = h.streams[index].consumed < h.streams[index].decoded.len()
     if unread && (op == "fseek" || op == "ftruncate") { out.unsupported = true; return .Null }
     let inherited = for filter in h.streams[index].chain { if filter.receiver != 0 && filter.mode == 1 { break true } } else { false }
-    if inherited && (op == "fgetcsv" || op == "stream_get_line" || op == "stream_copy_to_stream") { out.unsupported = true; return .Null }
-    if op == "fgetcsv" { return csv_read(mut h, index, args, mut out) }
+    if op == "fgetcsv" { return csv_read(mut h, index, args, inherited, mut out) }
     if op == "fflush" || op == "rewind" || op == "fseek" {
         let _ = write_bytes(mut h, index, op, [], 0, mut out)
         if op == "fflush" { return .Bool(true) }
@@ -1390,31 +1403,27 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         return .Null
     }
     let at: u64 = if copy { 3 } else { 2 }
-    if args.len() > at && args[at] is .Int(offset) && (offset > 0 || (!copy && offset == 0)) {
+    // Copy always seeks for a positive offset. get_contents only seeks
+    // when the requested position differs, preserving EOF otherwise.
+    if args.len() > at && args[at] is .Int(offset) && ((copy && offset > 0) || (!copy && offset >= 0 && offset.to_u64() != h.streams[index].position)) {
         if unread { out.unsupported = true; return .Null }
+        let buffered = h.streams[index].buffered && offset.to_u64() > h.streams[index].position && offset.to_u64() <= h.streams[index].buffered_end
+        if !buffered { let _ = write_bytes(mut h, index, "fseek", [], 0, mut out) }
         h.streams[index].position = offset.to_u64()
         h.streams[index].cursor = offset.to_u64()
         h.streams[index].eof = false
     }
+    if inherited && limit != 0 {
+        let failed = inherited_read_failure(mut h, index, op, mut out)
+        if op == "fpassthru" { return .Int(if failed { -1 } else { 0 }) }
+        if copy && !failed { return .Int(0) }
+        if op == "fread" && !failed { return .Binary([]) }
+        if op == "stream_get_contents" { return .Binary([]) }
+        return .Bool(false)
+    }
     let start = h.streams[index].cursor
     let size = h.streams[index].bytes.len()
     let available = if start < size { size-start } else { 0 }
-    if inherited && limit != 0 {
-        if h.streams[index].eof {
-            if op == "fpassthru" { return .Int(0) }
-            if op == "fgets" || op == "fgetc" { return .Bool(false) }
-            return .Binary([])
-        }
-        h.next_resource += 2
-        let count = if available < h.streams[index].chunk_size { available } else { h.streams[index].chunk_size }
-        h.streams[index].cursor += count
-        // PSFS_ERR_FATAL marks EOF even if the backing store has more bytes.
-        h.streams[index].eof = true
-        if count != 0 { diagnose(mut out, "Warning: $op(): Unprocessed filter buckets remaining on input brigade") }
-        if op == "stream_get_contents" { return .Binary([]) }
-        if op == "fpassthru" { return .Int(-1) }
-        return .Bool(false)
-    }
     if unread || chunked(h.streams[index].chain, 1) {
         if op == "stream_get_line" {
             let ending = if args.len() == 3 && args[2] is .Binary(text) { text.clone() } else { [] }
