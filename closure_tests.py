@@ -231,6 +231,12 @@ if __name__ == '__main__':
         $a=$r->getStaticVariables();$a['s']=11;var_dump($r->getStaticVariables());''')
     compare_source('a reference into a returned array reaches the original cell', b'''<?php
         function wrap(&$x){return [&$x];}$x=5;$a=&wrap($x)[0];$a=7;var_dump($x);''')
+    compare_source('nested reference arguments distinguish a live result from a copy', br'''<?php
+        function &live(){global $data;return $data;}
+        function change(&$n){$n++;}
+        $data=[['n'=>1]];$f=change(...);
+        change(live()[0]['n']);$f(n:live()[0]['n']);$f(array_values($data)[0]['n']);
+        echo $data[0]['n'];''', b'3')
     compare_source('reflection exposes the sole surviving reference and copies value captures', b'''<?php
         $x=2;$y=3;$f=function()use(&$x,$y){return [$x,$y];};unset($x,$y);var_dump($f);
         $r=new ReflectionFunction($f);$vars=$r->getClosureUsedVariables();$vars['x']=9;$vars['y']=8;
