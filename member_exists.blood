@@ -90,13 +90,14 @@ priv fn declared_member(h: Heap, code: Vec<Instruction>, owner: str, name: str, 
     if method {
         if std.text.eq_ignore_ascii_case(base, "Closure") && (lower == "__invoke" || lower == "__construct") { return true }
         for candidate in internal_methods(base) {
-            if candidate == "__clone" && !include_private_methods && !std.text.eq_ignore_ascii_case(owner, "ReflectionClass") { continue }
+            if candidate == "__clone" && !include_private_methods && !std.text.eq_ignore_ascii_case(owner, reflector_base(owner)) { continue }
             if std.text.eq_ignore_ascii_case(candidate, name) { return true }
         }
         return false
     }
     if std.text.eq_ignore_ascii_case(base, "SensitiveParameterValue") { return name == "value" }
-    if class_reflector_type(base) { return name == "name" }
+    let declaring = reflector_base(base)
+    if !declaring.is_empty() { return name == "name" || (name == "class" && reflector_has_class(declaring)) }
     if std.text.eq_ignore_ascii_case(base, "Random\\Randomizer") { return name == "engine" }
     if !native_enum(base).is_empty() { return name == "name" || (name == "value" && !enum_backing(code, base).is_empty()) }
     let builtin = exception_type(base)
@@ -236,8 +237,8 @@ priv fn internal_methods(owner: str) -> Vec<str> {
             } else { "__construct __toString isAnonymous isDisabled invoke invokeArgs getClosure" }
             "$own inNamespace isClosure isDeprecated isInternal isUserDefined isGenerator isVariadic isStatic getClosureThis getClosureScopeClass getClosureCalledClass getClosureUsedVariables getDocComment getEndLine getExtension getExtensionName getFileName getName getNamespaceName getNumberOfParameters getNumberOfRequiredParameters getParameters getShortName getStartLine getStaticVariables returnsReference hasReturnType getReturnType hasTentativeReturnType getTentativeReturnType getAttributes".split(" ")
         },
-        "reflectionclassconstant" => "__construct __toString getName getValue isPublic isPrivate isProtected isFinal getModifiers getDeclaringClass getDocComment getAttributes isEnumCase isDeprecated hasType getType".split(" "),
-        "reflectionproperty" => "__construct __toString getName getMangledName getValue setValue getRawValue setRawValue setRawValueWithoutLazyInitialization skipLazyInitialization isLazy isInitialized isPublic isPrivate isProtected isPrivateSet isProtectedSet isStatic isReadOnly isDefault isDynamic isAbstract isVirtual isPromoted getModifiers getDeclaringClass getDocComment setAccessible getType getSettableType hasType hasDefaultValue getDefaultValue getAttributes hasHooks getHooks hasHook getHook isFinal".split(" "),
+        "reflectionclassconstant" => "__clone __construct __toString getName getValue isPublic isPrivate isProtected isFinal getModifiers getDeclaringClass getDocComment getAttributes isEnumCase isDeprecated hasType getType".split(" "),
+        "reflectionproperty" => "__clone __construct __toString getName getMangledName getValue setValue getRawValue setRawValue setRawValueWithoutLazyInitialization skipLazyInitialization isLazy isInitialized isPublic isPrivate isProtected isPrivateSet isProtectedSet isStatic isReadOnly isDefault isDynamic isAbstract isVirtual isPromoted getModifiers getDeclaringClass getDocComment setAccessible getType getSettableType hasType hasDefaultValue getDefaultValue getAttributes hasHooks getHooks hasHook getHook isFinal".split(" "),
         "reflectionclass" | "reflectionobject" => "__clone __construct __toString getName isInternal isUserDefined isAnonymous isInstantiable isCloneable getFileName getStartLine getEndLine getDocComment getConstructor hasMethod getMethod getMethods hasProperty getProperty getProperties hasConstant getConstants getReflectionConstants getConstant getReflectionConstant getInterfaces getInterfaceNames isInterface getTraits getTraitNames getTraitAliases isTrait isEnum isAbstract isFinal isReadOnly getModifiers isInstance newInstance newInstanceWithoutConstructor newInstanceArgs newLazyGhost newLazyProxy resetAsLazyGhost resetAsLazyProxy initializeLazyObject isUninitializedLazyObject markLazyObjectAsInitialized getLazyInitializer getParentClass isSubclassOf getStaticProperties getStaticPropertyValue setStaticPropertyValue getDefaultProperties isIterable isIterateable implementsInterface getExtension getExtensionName inNamespace getNamespaceName getShortName getAttributes".split(" "),
         "sensitiveparametervalue" => ["__construct", "getValue", "__debugInfo"],
         "weakreference" => ["__construct", "create", "get"],

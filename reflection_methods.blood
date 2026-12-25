@@ -10,7 +10,7 @@ priv fn reflector_constructor(owner: str, name: str) -> bool {
 }
 
 priv fn internal_method_flags(owner: str, name: str) -> i64 {
-    if owner == "ReflectionClass" && name == "__clone" { return 4 }
+    if reflector_kind(owner) && name == "__clone" { return 4 }
     if reflected_collection_interface(owner) || engine_interface(owner) { return 65 }
     if date_reflector(owner) { return date_method_flags(owner, name) }
     if owner == "Closure" { return match name { "__construct" => 4, "bind" | "fromCallable" | "getCurrent" => 17, _ => 1 } }
@@ -26,12 +26,18 @@ priv fn reflected_collection_interface(owner: str) -> bool {
     collection_interface(owner) || owner == "SeekableIterator" || owner == "RecursiveIterator" || owner == "OuterIterator"
 }
 
-priv fn class_reflector_type(owner: str) -> bool {
-    std.text.eq_ignore_ascii_case(owner, "ReflectionClass") || std.text.eq_ignore_ascii_case(owner, "ReflectionObject") || std.text.eq_ignore_ascii_case(owner, "ReflectionEnum")
+priv fn reflector_base(owner: str) -> str {
+    match std.text.ascii_lower_str(owner) {
+        "reflectionclass" | "reflectionobject" | "reflectionenum" => "ReflectionClass",
+        "reflectionclassconstant" | "reflectionenumunitcase" | "reflectionenumbackedcase" => "ReflectionClassConstant",
+        "reflectionconstant" => "ReflectionConstant",
+        "reflectionproperty" => "ReflectionProperty",
+        _ => "",
+    }
 }
 
 priv fn native_method_table(owner: str) -> bool {
-    if class_reflector_type(owner) { return true }
+    if !reflector_base(owner).is_empty() { return true }
     random_class(owner) || owner == "Random\\Engine" || owner == "Random\\CryptoSafeEngine" || owner == "Generator" || owner == "Fiber" || date_reflector(owner) || linked_type(owner) || owner == "SplObjectStorage" || owner == "php_user_filter" || reflected_collection_interface(owner)
 }
 
@@ -48,6 +54,36 @@ priv fn internal_signature(owner: str, name: str) -> Vec<str> {
             "getBackingType" => ["internal_method", label, "public", "?ReflectionNamedType"],
             _ => [],
         }
+    }
+    if (owner == "ReflectionProperty" || owner == "ReflectionConstant" || reflector_base(owner) == "ReflectionClassConstant") && name != "__construct" {
+        let base = synthetic_owner(owner, name)
+        let label = "$base::$name"
+        if owner == "ReflectionProperty" {
+            match name {
+                "getValue" | "isInitialized" => return ["internal_method", label, "public", if name == "getValue" { "mixed" } else { "bool" }, "$$object", "n", "?object"],
+                "setValue" => return ["internal_method", label, "public", "void", "$$objectOrValue", "", "mixed", "$$value", "<default>", "mixed"],
+                "setRawValue" | "setRawValueWithoutLazyInitialization" => return ["internal_method", label, "public", "void", "$$object", "", "object", "$$value", "", "mixed"],
+                "getRawValue" | "skipLazyInitialization" | "isLazy" => {
+                    let result = if name == "getRawValue" { "mixed" } else if name == "isLazy" { "bool" } else { "void" }
+                    return ["internal_method", label, "public", move result, "$$object", "", "object"]
+                },
+                "setAccessible" => return ["internal_method", label, "public", "void", "$$accessible", "", "bool"],
+                "hasHook" | "getHook" => return ["internal_method", label, "public", if name == "hasHook" { "bool" } else { "?ReflectionMethod" }, "$$type", "", "PropertyHookType"],
+                _ => {},
+            }
+        }
+        let result = match name {
+            "getHooks" => "array", "getSettableType" => "?ReflectionType", "getDefaultValue" => "mixed", "getMangledName" => "string",
+            "__clone" => "void", "__toString" | "getName" | "getNamespaceName" | "getShortName" => "string",
+            "getValue" => if case_reflector(base) { "UnitEnum" } else { "mixed" },
+            "getEnum" => "ReflectionEnum", "getBackingValue" => "string|int",
+            "getModifiers" => "int", "getDeclaringClass" => "ReflectionClass",
+            "getDocComment" | "getFileName" | "getExtensionName" => "string|false", "getType" => "?ReflectionType",
+            "getExtension" => "?ReflectionExtension",
+            "getAttributes" => return ["internal_method", label, "public", "array", "$$name", "n", "?string", "$$flags", "i0", "int"],
+            _ => if internal_methods(owner).contains(name) { "bool" } else { return [] },
+        }
+        return ["internal_method", label, if name == "__clone" { "private" } else { "public" }, move result]
     }
     if owner == "ReflectionClass" && name != "__construct" {
         let result = match name {
@@ -236,7 +272,8 @@ priv fn enum_methods(code: Vec<Instruction>, owner: str) -> Vec<str> {
 }
 
 priv fn internal_prototype(owner: str, name: str) -> str {
-    if owner == "ReflectionClass" && name == "__toString" { return "Stringable" }
+    if name == "__toString" && !reflector_base(owner).is_empty() { return "Stringable" }
+    if owner == "ReflectionEnumUnitCase" && name == "getValue" { return "ReflectionClassConstant" }
     if engine_class(owner) && name == "generate" { return "Random\\Engine" }
     if date_prototype(owner, name) { return "DateTimeInterface" }
     if owner == "Generator" && collection_methods("Iterator").contains(name) { return "Iterator" }
@@ -250,6 +287,10 @@ priv fn internal_prototype(owner: str, name: str) -> str {
 }
 
 priv fn synthetic_owner(owner: str, name: str) -> str {
+    if case_reflector(owner) && name != "__construct" && name != "getBackingValue" {
+        if name == "getEnum" || name == "getValue" { return "ReflectionEnumUnitCase" }
+        return "ReflectionClassConstant"
+    }
     if (owner == "ReflectionEnum" || owner == "ReflectionObject") && name != "__construct" && internal_methods("ReflectionClass").contains(name) { return "ReflectionClass" }
     if owner == "Random\\CryptoSafeEngine" && name == "generate" { return "Random\\Engine" }
     if (owner == "SeekableIterator" || owner == "RecursiveIterator" || owner == "OuterIterator") && collection_methods("Iterator").contains(name) { return "Iterator" }
@@ -294,7 +335,7 @@ priv fn reflected_methods(mut h: Heap, code: Vec<Instruction>, owner: str, label
     }
     for name in synthetic {
         if !many && !std.text.eq_ignore_ascii_case(name, key) { continue }
-        if many && name == "__clone" && owner != "ReflectionClass" { continue }
+        if many && name == "__clone" && synthetic_owner(owner, name) != owner { continue }
         let flags: i64 = if owner == "Closure" || native_method_table(owner) { internal_method_flags(owner, name) } else if owner == "BackedEnum" || owner == "UnitEnum" { 81 } else { 17 }
         if many && (mask & flags) == 0 { continue }
         // ReflectionClass borrows a temporary empty Closure for __invoke.

@@ -2112,9 +2112,21 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
             $r->getMethods(ReflectionMethod::IS_PRIVATE));
         echo $r->getMethod('__clone'), $r->getMethod('getCase'), $r->getMethod('getMethods');
         var_dump($r->getProperty('name')->class);''')
+    compare_source('Backed case reflectors inherit an overridden getValue', br'''<?php
+        $r = new ReflectionClass(ReflectionEnumBackedCase::class);
+        $m = $r->getMethod('getValue');
+        var_dump($m->class, $m->getPrototype()->class, $r->getProperty('class')->class);
+        echo $m, $m->getPrototype(), $r->getMethod('getBackingValue');''')
+    compare_source('Property reflection exposes the setAccessible deprecation', br'''<?php
+        $r = new ReflectionClass(ReflectionProperty::class);
+        $m = $r->getMethod('setAccessible');
+        $a = $m->getAttributes()[0];
+        var_dump($m->isDeprecated(), $a->getTarget(), $a->getArguments(), $a->newInstance());
+        echo $r->getMethod('setValue'), $r->getMethod('getHook');''')
     for case in ['bug36308', 'ReflectionAttribute_toString', 'ReflectionClass_toString_001',
                  'ReflectionClass_toString_004', 'ReflectionClass_toString_007',
                  'ReflectionClassConstant_getValue_typed',
+                 'ReflectionProperty_basic1', 'ReflectionProperty_constructor_variation1', 'ReflectionProperty_error',
                  'ReflectionProperty_toString_001', 'ReflectionClassConstant_toString_error']:
         path = reflection / (case+'.phpt')
         parts = read_fixture(path)
@@ -2140,7 +2152,7 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
             var_dump(array_keys($functions));
             foreach ($functions as $function) var_dump($function->name,$function->getExtensionName(),$function->isDeprecated());
         }''')
-    for case in ['getAttributes_empty', 'inexistent', 'isDeprecated_userland', 'ns', 'getExtensionName']:
+    for case in ['double_construct', 'getAttributes_empty', 'inexistent', 'isDeprecated_userland', 'ns', 'getExtensionName']:
         compare_source('ReflectionConstant '+case, *fixture_parts(reflection / ('ReflectionConstant_'+case+'.phpt')))
     for case in ['static_properties_002', 'static_properties_with_typed_class_constants1',
                  'bug32981', 'bug63614', 'ReflectionMethod_getStaticVariables_basic_extra_bleed']:
