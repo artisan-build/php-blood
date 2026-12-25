@@ -549,6 +549,7 @@ priv fn argument_target(h: Heap, code: Vec<Instruction>, ins: Instruction) -> u6
         let b = resolve_callable(h, code, v, mut probe)
         if b.builtin == "array_multisort" { return if w[2].starts_with("@") { code.len() } else { std.u64.MAX } }
         if b.builtin == "parse_str" && ins.target == 1 { return std.u64.MAX }
+        if b.builtin == "sscanf" && ins.target >= 2 { return std.u64.MAX }
         if (b.builtin == "getopt" || b.builtin == "similar_text" || preg_builtin(b.builtin)) && ins.target == 2 { return std.u64.MAX }
         if preg_replace_op(b.builtin) && ins.target == 4 { return std.u64.MAX }
         if (array_mutator(b.builtin) && ins.target == 0) || (replacement_call(b.builtin) && ins.target == 3) { return std.u64.MAX }
@@ -571,6 +572,14 @@ priv fn dynamic_argument(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         !((w[0] == "dynamic_list" || (pc > 0 && code[pc-1].words[0] == "ref_result" && code[pc-1].words[1] == w[2])) && h.cells[h.vars[variable(w[2])]].reference) {
         let target = argument_target(h, code, code[pc])
         if target < code.len() { out.fatal = reference_error(code[target].words, code[pc].target); return }
+        if w.len() == 4 && w[0] != "send_result" {
+            let probe = output(false)
+            let b = resolve_callable(h, code, h.cells[h.vars[variable(w[3])]].value, mut probe)
+            if b.builtin == "sscanf" {
+                out.fatal = "Error: sscanf(): Argument #${code[pc].target+1} could not be passed by reference"
+                return
+            }
+        }
         out.unsupported = true
         return
     }

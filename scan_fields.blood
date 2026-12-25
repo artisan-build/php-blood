@@ -1,0 +1,183 @@
+namespace php_blood
+
+priv fn scan_number(text: Vec<u8>, mut i: u64, end: u64, kind: u8) -> Value {
+    let first = i
+    let negative = text[i] == '-'
+    if negative || text[i] == '+' { i += 1 }
+    let digits = i
+    if kind == 'f' || kind == 'e' || kind == 'E' || kind == 'g' {
+        while i < end && std.text.is_ascii_digit(text[i]) { i += 1 }
+        let any = i > digits
+        if i < end && text[i] == '.' {
+            i += 1
+            let point = i
+            while i < end && std.text.is_ascii_digit(text[i]) { i += 1 }
+            any = any || i > point
+        }
+        if !any { return .Undefined }
+        if i < end && (text[i] == 'e' || text[i] == 'E') {
+            let mark = i
+            i += 1
+            if i < end && (text[i] == '+' || text[i] == '-') { i += 1 }
+            let start = i
+            while i < end && std.text.is_ascii_digit(text[i]) { i += 1 }
+            if i == start { i = mark }
+        }
+        let start = if text[first] == '+' { first+1 } else { first }
+        let number = std.num.parse_f64_bytes(text[start..i]) ?? 0.0
+        return .Double(number.to_bits())
+    }
+    let base: u64 = if kind == 'x' || kind == 'X' { 16 } else if kind == 'o' { 8 } else { 10 }
+    if i < end && text[i] == '0' && kind == 'i' { base = 8 }
+    if (kind == 'i' || base == 16) && first == i && i+2 < end && text[i] == '0' && (text[i+1] == 'x' || text[i+1] == 'X') && hex_value(text[i+2]) < 16 {
+        base = 16
+        i += 2
+    }
+    let n: u64 = 0
+    let overflow = false
+    while i < end {
+        let digit = hex_value(text[i])
+        if digit >= base { break }
+        if n > (std.u64.MAX-digit)/base { overflow = true; n = std.u64.MAX }
+        else { n = n*base+digit }
+        i += 1
+    }
+    if i == digits { return .Undefined }
+    if kind == 'u' {
+        if negative && !overflow && n > 0 { n = std.u64.MAX-(n-1) }
+        if n > std.i64.MAX.to_u64() { return .Binary(std.bytes.of_str("$n")) }
+        return .Int(n.to_i64())
+    }
+    if n > std.i64.MAX.to_u64() { return .Int(if negative { std.i64.MIN } else { std.i64.MAX }) }
+    .Int(if negative { -n.to_i64() } else { n.to_i64() })
+}
+
+priv fn scan_set(format: Vec<u8>, mut at: u64, mut out: Output) -> Vec<bool> {
+    let inverse = at < format.len() && format[at] == '^'
+    if inverse { at += 1 }
+    let set: Vec<bool> = []
+    for _ in 0..256 { set.push(inverse) }
+    let first = at
+    while at < format.len() && (at == first || format[at] != ']') {
+        let lo = format[at].to_u64()
+        at += 1
+        set[lo] = !inverse
+        if at+1 < format.len() && format[at] == '-' && format[at+1] != ']' {
+            let hi = format[at+1].to_u64()
+            if hi >= lo { for j in lo..hi+1 { set[j] = !inverse } }
+            at += 2
+        }
+    }
+    if at == format.len() { out.fatal = "ValueError: Unmatched [ in format string" }
+    else { at += 1 }
+    move set
+}
+
+// Keep parsing after the first mismatch: PHP validates the entire format
+// before it writes to any of the caller's references.
+priv fn scan_fields(mut h: Heap, args: Vec<Value>, w: Vec<str>, mut out: Output) -> Value {
+    let .Binary(text) = args[0] else { assert false; return .Null }
+    let .Binary(format) = args[1] else { assert false; return .Null }
+    let refs = args.len()-2
+    let size = for j in 0..text.len() { if text[j] == 0 { break j } } else { text.len() }
+    let at: u64 = 0
+    let i: u64 = 0
+    let values: Vec<Value> = []
+    let slots: Vec<u64> = []
+    let positional = false
+    let stopped = false
+    let eof = false
+    let matched: i64 = 0
+    while at < format.len() && format[at] != 0 {
+        let byte = format[at]
+        at += 1
+        if numeric_space(byte) {
+            while !stopped && i < size && numeric_space(text[i]) { i += 1 }
+            continue
+        }
+        if byte != '%' || (at < format.len() && format[at] == '%') {
+            if byte == '%' { at += 1 }
+            if stopped { continue }
+            if i == size { stopped = true; eof = true }
+            else if text[i] != byte { stopped = true } else { i += 1 }
+            continue
+        }
+        let skip = at < format.len() && format[at] == '*'
+        if skip { at += 1 }
+        let width = format_number(format, mut at)
+        let indexed = at < format.len() && format[at] == '$'
+        let slot = if indexed { width } else { slots.len()+1 }
+        if indexed {
+            at += 1
+            width = format_number(format, mut at)
+            if slot == 0 || (refs > 0 && slot > refs) { out.fatal = "ValueError: \"%n$$\" argument index out of range"; return .Null }
+        }
+        if at < format.len() && (format[at] == 'h' || format[at] == 'l' || format[at] == 'L') { at += 1 }
+        let kind: u8 = if at < format.len() { format[at] } else { 0 }
+        at += 1
+        let set = if kind == '[' { scan_set(format, mut at, mut out) } else { [] }
+        if !out.fatal.is_empty() { return .Null }
+        if kind != '[' && !std.bytes.of_str("scndDioxXufegE").contains(kind) {
+            let desc = if kind == 0 { "" } else { "${std.text.from_utf8_slice([kind]) ?? ""}\"" }
+            out.fatal = "ValueError: Bad scan conversion character \"$desc"
+            return .Null
+        }
+        if !skip {
+            if !slots.is_empty() && positional != indexed { out.fatal = "ValueError: cannot mix \"%\" and \"%n$$\" conversion specifiers"; return .Null }
+            if slot > 4096 { out.unsupported = true; return .Null }
+            if indexed && slots.contains(slot) { out.fatal = "ValueError: Variable is assigned by multiple \"%n$$\" conversion specifiers"; return .Null }
+            positional = indexed
+            slots.push(slot)
+            if slot > values.len() {
+                values.reserve(slot-values.len())
+                while values.len() < slot { values.push(.Undefined) }
+            }
+        }
+        if stopped { continue }
+        if kind != 'c' && kind != '[' && kind != 'n' { while i < size && numeric_space(text[i]) { i += 1 } }
+        if i == size && kind != 'n' { stopped = true; eof = true; continue }
+        if width == 0 { width = if kind == 'c' { 1 } else { size } }
+        let end = if width < size-i { i+width } else { size }
+        let start = i
+        let value = if kind == 'n' { Value.Int(i.to_i64()) }
+            else if kind == 'c' || kind == 's' {
+                while i < end && !numeric_space(text[i]) { i += 1 }
+                byte_window(text, start, i)
+            } else if kind == '[' {
+                while i < end && set[text[i].to_u64()] { i += 1 }
+                if i == start { Value.Undefined } else { byte_window(text, start, i) }
+            } else { scan_number(text, mut i, end, kind) }
+        if value == Value.Undefined { stopped = true; eof = i == size; continue }
+        matched += 1
+        if !skip { values[slot-1] = move value }
+    }
+    if refs > 0 {
+        if slots.len() > refs { out.fatal = "ValueError: Different numbers of variable names and field specifiers"; return .Null }
+        if slots.len() < refs { out.fatal = "ValueError: Variable is not assigned by any conversion specifiers"; return .Null }
+        let last = w.len()-1
+        let spread = w[last].starts_with("...")
+        let array = if spread && h.cells[h.vars[variable(w[last][3..])]].value is .Array(id) { id } else { 0 }
+        let packed = if spread { h.tables[array].entries.len() } else { 0 }
+        for slot in slots {
+            if values[slot-1] == Value.Undefined { continue }
+            let from_end = refs-slot
+            if from_end < packed {
+                let cell = h.tables[array].entries[packed-1-from_end].cell
+                if cell == 0 { out.unsupported = true; return .Null }
+                store_cell(mut h, cell, values[slot-1].clone(), mut out)
+            } else {
+                let index = if spread { last-1-(from_end-packed) } else { last-from_end }
+                write_slot(mut h, w[index], values[slot-1].clone(), mut out)
+            }
+            if !out.fatal.is_empty() { return .Null }
+        }
+        return .Int(if eof && matched == 0 { -1 } else { matched })
+    }
+    if eof && matched == 0 { return .Null }
+    let result = allocate(mut h)
+    for value in values {
+        let c = create(mut h, if value == Value.Undefined { Value.Null } else { value.clone() })
+        append_dense(mut h, result, c)
+    }
+    .Array(result)
+}

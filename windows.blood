@@ -11,7 +11,7 @@ priv fn value_conversion(op: str) -> bool {
     op == "get_debug_type" || op == "boolval" || op == "floatval" || op == "doubleval" || op == "strval" || op == "intval"
 }
 
-priv fn variadic_window(op: str) -> bool { op == "pack" || op == "min" || op == "max" || op == "printf" || op == "sprintf" || array_set(op) }
+priv fn variadic_window(op: str) -> bool { op == "pack" || op == "min" || op == "max" || op == "printf" || op == "sprintf" || op == "sscanf" || array_set(op) }
 
 priv fn class_probe(op: str) -> bool {
     op == "class_exists" || op == "trait_exists" || op == "enum_exists" || op == "interface_exists" || class_listing(op)
@@ -40,7 +40,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
-    if preg_builtin(op) || op == "preg_split" || op == "preg_grep" { return 2 }
+    if preg_builtin(op) || op == "preg_split" || op == "preg_grep" || op == "sscanf" { return 2 }
     if preg_replace_op(op) { return 3 }
     if op == "preg_last_error" || op == "preg_last_error_msg" { return 0 }
     if op == "getenv" { return 0 }
@@ -90,6 +90,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "getenv" { return ["name", "local_only"] }
     if op == "putenv" { return ["assignment"] }
     if op == "str_getcsv" { return ["string", "separator", "enclosure", "escape"] }
+    if op == "sscanf" { return ["string", "format", "vars"] }
     if op == "fgetcsv" { return ["stream", "length", "separator", "enclosure", "escape"] }
     if op == "fputcsv" { return ["stream", "fields", "separator", "enclosure", "escape", "eol"] }
     if op == "get_defined_constants" { return ["categorize"] }
@@ -243,8 +244,8 @@ priv struct WindowCall { op: str, dst: str, inputs: Vec<Value>, pending: u64, tr
 priv fn window_header(op: str) -> Vec<str> {
     let header: Vec<str> = ["function", op.clone(), "copy", ""]
     for label in window_labels(op) {
-        header.push(if op == "headers_sent" || label == "rest_index" || label == "matches" || label == "percent" || (op == "parse_str" && label == "result") || ((replacement_call(op) || preg_replace_op(op)) && label == "count") { "&$$$label" } else { "$$$label" })
-        header.push(if label == "values" && variadic_window(op) { "..." } else { "" })
+        header.push(if op == "headers_sent" || label == "vars" || label == "rest_index" || label == "matches" || label == "percent" || (op == "parse_str" && label == "result") || ((replacement_call(op) || preg_replace_op(op)) && label == "count") { "&$$$label" } else { "$$$label" })
+        header.push(if (label == "values" || label == "vars") && variadic_window(op) { "..." } else { "" })
         header.push("")
     }
     header
@@ -382,6 +383,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
     }
     let element = call.join.item is .Object(_) && out.fatal.is_empty()
     if !element && pending == call.inputs.len() && out.fatal.is_empty() {
+        if call.op == "sscanf" { result = scan_fields(mut h, call.inputs, w, mut out) }
         if call.op == "spl_autoload_call" || (class_probe(call.op) && !h.loaders.is_empty() && result == Value.Bool(false) && (call.inputs.len() == 1 || call.inputs[1] == Value.Bool(true))) {
             return start_autoload(mut h, code, pc, move call, mut out)
         }
@@ -531,7 +533,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     let slice = op == "array_slice" || op == "substr"
     let chunk = op == "array_chunk"
     let argc = args.len()
-    if !window_arity(op, labels, argc, mut out) { return .Null }
+    if !(op == "sscanf" && argc >= 2) && !window_arity(op, labels, argc, mut out) { return .Null }
     if op == "headers_list" { return .Array(allocate(mut h)) }
     if op == "flush" { return .Null }
     if op == "php_sapi_name" { return named_constant(h, "PHP_SAPI") }
@@ -565,6 +567,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     }
     let dividend: i64 = 0
     for i in 0..argc {
+        if op == "sscanf" && i >= 2 { break }
         let label = labels[i]
         let parameter = "#${i+1} ($$$label)"
         if label == "callback" && autoload_builtin(op) { continue }
@@ -760,6 +763,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         }
         return .Null
     }
+    if op == "sscanf" { return .Null }
     if inventory_builtin(op) { return inventory_result(mut h, code, op, args, mut out) }
     if op == "spl_object_hash" && args[0] is .Object(id) { return object_hash(h, id) }
     if unary_string(op) { return internal_call(mut h, op, args[0], mut out) }
