@@ -358,6 +358,23 @@ priv fn inherited_filter_read(mut h: Heap, code: Vec<Instruction>, op: str, url:
     if including && (path != h.filename || !path.starts_with("/")) { return .None }
     let input = terminal_stream(mut h, "file_get_contents", [.Binary(std.bytes.of_str(path))], "", mut out)
     let .Binary(bytes) = input else { out.unsupported = true; return .None }
+    // PHP initializes the filter's properties at attachment, even for a
+    // previously included file. A pending exception blocks user handlers.
+    let instance = instantiate(mut h, code, owner, mut out)
+    let cell = create(mut h, move instance)
+    release(mut h, cell)
+    if !out.fatal.is_empty() || h.raised != 0 {
+        if !handles_notice(out, 2) {
+            let label = if !including { op.clone() } else if h.frames.is_empty() { "main" }
+                else { code[h.frames[h.frames.len()-1].target].words[1].clone() }
+            let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
+            let text = std.text.from_utf8_slice(name[..end]) ?? ""
+            if text.is_empty() { out.unsupported = true; return .None }
+            diagnose(mut out, "Warning: $label(): Unable to create or locate filter \"$text\"")
+            diagnose(mut out, "Warning: $label(): Unable to create filter ($text)")
+        }
+        return .Some(.Null)
+    }
     if including && op.ends_with("_once") { return .Some(.Bool(true)) }
     // Each filter invocation creates an input and an output brigade.
     h.next_resource += 2
