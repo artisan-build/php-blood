@@ -141,7 +141,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 '''.split()
 
 ZEND_CASES = '''
-gh19280 gh19305-003 bug66218
+gh12826 gh19280 gh19305-003 bug66218
 bug69388_2 bug78810 incompat_ctx_user jmpznz_relative_offsets
 instanceof catch
 bug67111 bug71470
@@ -1019,6 +1019,14 @@ if __name__ == '__main__':
         if directory == 'array_map':
             raise SystemExit(survey(root.parents[1] / 'ext/standard/tests/array', 'array_map*.phpt'))
         raise SystemExit(survey(root / directory))
+    compare_source('folded and deferred unary signs differ on negative zero and array errors', b'''<?php
+        const ZERO = -0.0;
+        function signs($a=+ -0.0, $b=+ZERO, $c=!!ZERO, $d=~3, $e=- +ZERO) {var_dump($a,$b,$c,$d,$e);}
+        signs();
+        foreach ((new ReflectionFunction('signs'))->getParameters() as $p) echo $p;
+        function invalid($a=+[]) {}
+        try {invalid();} catch (TypeError $e) {echo $e->getMessage();}
+        try {var_dump(+[]);} catch (TypeError $e) {echo $e->getMessage();}''')
     compare_source('trace arguments keep a released initializer receiver alive', b'''<?php
         class C { public $x; }
         $r=new ReflectionClass(C::class);
@@ -2894,6 +2902,13 @@ for ($i = 0; $i < 2; ++$i) {
     compare_source('foreach property keeps a reference to the last item', b'''<?php
         $a=[1,2];$o=new stdClass;foreach($a as &$o->x){++$o->x;}
         $o->x=9;var_dump($a);''')
+    compare_source('only copies taken after foreach reset see later reference writes', b'''<?php
+        $a=[1,2,3];$before=$a;
+        foreach($a as $k=>&$v){if($k===0)$during=$a;$v+=10;}
+        unset($v);var_dump($before,$during,$a);''')
+    compare_source('a suspended foreach follows an insertion through an alias', b'''<?php
+        function rows(&$a){foreach($a as &$v){yield $v;}}
+        $a=[2,3,4];foreach(rows($a) as $i=>$v){echo $v;if(!$i)array_unshift($a,1);}''', b'234')
     compare_source('foreach preserves the nested source and both destination bindings', b'''<?php
         class C {public static $last;}
         function &rows(){global $rows;return $rows;}

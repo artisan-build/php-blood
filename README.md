@@ -61,15 +61,15 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,667 selected programs in three groups, including all 58 `foreach` programs, all 21 `traits/constant_*` programs and all 18 `use_function` programs.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,669 selected programs in three groups, including all 58 `foreach` programs, all 21 `traits/constant_*` programs and all 18 `use_function` programs.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 2,041 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 2,042 Zend programs against literal `--EXPECT--` bytes.
   They also check 496 standard extension tests (219 array, 178 string, thirteen HTTP, six path, six file, fourteen stream, four object, 27 general functions, five math, five network, three versioning, twelve serialization, three URL tests and one top-level INI test), 155 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 345 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
-* [Formatted tests](formatted_tests.py) run 2,281 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
+* [Formatted tests](formatted_tests.py) run 2,282 [selected Zend programs](formatted_cases.txt) with `--EXPECTF--` or `--EXPECTREGEX--`.
   They also check 209 standard extension tests, 58 SPL tests and 18 core output tests. Another 25 SPL programs, 219 standard extension programs and six core output programs use the literal PHPT rules above. The runner accepts `opcache.optimization_level=0` and passes it to PHP with CLI caching disabled. Kin has no OPcache.
   Only PHP gets to use the patterns. First the runner checks PHP's inline output with fatal backtraces disabled by default, following the [upstream settings](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L275). Then it runs the unchanged source twice in PHP in each diagnostic mode with ordinary backtraces. An explicit `fatal_error_backtraces` directive overrides both defaults. Kin must match the stable exit status, stdout and stderr byte for byte in both modes. A different line number fails even if `%d` would accept it.
 
@@ -417,6 +417,10 @@ Use `if`/`elseif`/`else`, short-circuit `&&` and `||`, `!`, `while`, `do…while
 
 `foreach` assigns the value before evaluating the key destination. With `foreach ([3 => 4] as $o->k => $o->v)`, a magic setter sees `v` first. Array offsets and properties can also receive references that remain live after the loop.
 
+[GH-12826](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/gh12826.phpt) starts with four keys and deletes the first two. An outer loop visits the remaining keys by reference while an inner loop copies the array by value. Writing to the original can close the gaps left by the deletions. The outer loop still has to visit both keys.
+
+A copy of `[1, 2, 3]` made **before** `foreach ($a as &$v)` stays unchanged when the loop adds ten to each value. Make that copy inside the first iteration instead and it ends up with `[11, 12, 13]` too. PHP separates shared arrays [when the loop starts](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_vm_def.h#L6972-L6990), then fetches later references from the same storage.
+
 `foreach ($a[0] as &$v)` writes through to the nested array. If the key is missing, PHP creates a null entry before warning that it cannot iterate over null. On the destination side, `foreach ($a as &rows()[])` can append aliases if `rows()` returns by reference. If it returns a plain array by value, PHP complains about an array dimension **of an object**, even when no object is involved.
 
 `foreach` calls [user-defined iterators](iterators.blood) through `Iterator` and `IteratorAggregate`. It skips `key()` in value-only loops and rejects by-reference iteration over a user-defined `Iterator`. Direct `iterator_count`, `iterator_to_array`, `var_dump(...$it)` and array literals such as `[...$it]` accept traversables. Passing an iterator item to a reference parameter via `...` warns and passes a copy. Full interface validation remains unsupported.
@@ -696,6 +700,8 @@ An omitted parameter such as `public Item $item = new Item(3)` constructs a fres
 Constructor parentheses change the meaning of `new Factory::$kind`. Without `()`, PHP uses the field as a class name. In `new Factory()::$kind`, PHP constructs a `Factory` and reads the field. The suite covers all 12 Zend tests in `new_without_parentheses`, including immediate offset probes on anonymous objects.
 
 Constant expressions can unpack arrays but reject traversable objects. In `const X = [...self::I]`, an earlier `const I = 1` stops compilation. Move `I` below `X` and reading `X` throws a catchable error instead. General constant expressions, forward dependencies and validation remain incomplete.
+
+In a parameter default, `+ -0.0` keeps the minus sign. Define `const ZERO = -0.0` and `+ZERO` loses it. PHP [multiplies a literal by one](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_compile.c#L10068-L10074) but [adds zero when it resolves a deferred plus](https://github.com/php/php-src/blob/php-8.5.7/Zend/zend_ast.c#L801-L817). The same distinction makes `+[]` fail with `array * int` in ordinary code and `int + array` in a default. Kin also evaluates `-`, `!` and `~` in these initializers.
 
 [Typed class constants](class_constants.blood) check literal types before execution and named values on resolution. Subclasses can narrow a constant's type unless the declaration is `final`. Kin also checks visibility and selected conflicts between trait constants. Trait comparisons still use initializer spelling, so equivalent expressions can disagree.
 

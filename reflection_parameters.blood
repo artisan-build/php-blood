@@ -169,7 +169,7 @@ priv fn construct_parameter(mut h: Heap, code: Vec<Instruction>, id: u64, mut ar
 // Reflection reports the lexical name before namespace fallback or lookup.
 // An undefined constant can still have a perfectly valid name here.
 priv fn parameter_constant(text: str, mut out: Output) -> str {
-    if text.starts_with("[") || text.contains(" ") || text.starts_with("#;") || text.starts_with("#dim:") || text.starts_with("#prop:") || text.starts_with("#coalesce:") || text.starts_with("#fresh:") || text.starts_with("#object:") { return "" }
+    if text.starts_with("[") || text.contains(" ") || text.starts_with("#;") || text.starts_with("#dim:") || text.starts_with("#prop:") || text.starts_with("#unary:") || text.starts_with("#coalesce:") || text.starts_with("#fresh:") || text.starts_with("#object:") { return "" }
     if text.starts_with("#") { return text[1..].clone().split("|")[0].clone() }
     if !text.contains("::") { return "" }
     let parts = text.split("::")
@@ -238,6 +238,24 @@ priv fn reflected_literal(h: Heap, value: Value, mut out: Output) -> str {
 
 // Reflection describes unresolved arguments without looking them up or constructing objects.
 priv fn initializer_text(mut h: Heap, code: Vec<Instruction>, owner: str, fallback: str, mut out: Output) -> str {
+    if fallback.starts_with("~") { return initializer_text(mut h, code, owner, fallback.split("~")[2], mut out) }
+    if fallback.starts_with("#unary:") && !fallback.contains(" ") {
+        let parts = fallback.split(":")
+        let signs = binary_text(literal("s${parts[1]}"))
+        let inner = binary_text(literal("s${parts[2]}"))
+        let remaining = signs.len()
+        let folded = folded_prefix(h, signs, inner, mut remaining)
+        let text = ""
+        for i in 0..remaining {
+            if i > 0 { text.push("(") }
+            text.push(signs[i..i+1])
+        }
+        if folded == Value.Undefined { text.push(initializer_text(mut h, code, owner, inner, mut out)) }
+        else if folded == Value.Null { text.push("null") }
+        else { text.push(reflected_literal(h, folded, mut out)) }
+        for i in 1..remaining { text.push(")") }
+        return text
+    }
     if fallback.starts_with("#prop:") && !fallback.contains(" ") {
         let parts = fallback.split(":")
         let text = initializer_text(mut h, code, owner, binary_text(literal("s${parts[1]}")), mut out)

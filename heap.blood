@@ -9,6 +9,8 @@ priv enum Value {
 priv struct SourceProperty { table: u64, index: u64 }
 priv struct Cell { owners: u64, revision: u64, value: Value, reference: bool, was_unset: bool, pending_unset: bool, constructing: bool, sources: Vec<SourceProperty>, iterator_handle: u64 }
 priv struct Entry { key: Value, cell: u64 }
+@derive(Copy)
+priv struct LoopCursor { root: u64, slot: u64 }
 priv struct Table {
     shared_properties: bool, property_copy: Vec<u64>,
     literal_array: bool,
@@ -122,6 +124,7 @@ priv struct Heap {
     date_issues: Vec<DateIssue>,
     loaders: Vec<u64>,
     reference_ids: Vec<ReferenceId>,
+    array_loops: Vec<LoopCursor>,
     generators: Vec<Generator>,
     fibers: Vec<Fiber>,
     aliases: Vec<ClassAlias>,
@@ -162,6 +165,7 @@ priv fn fresh() -> Heap {
         highlight: [std.bytes.of_str("#000000"), std.bytes.of_str("#0000BB"), std.bytes.of_str("#007700"), std.bytes.of_str("#DD0000"), std.bytes.of_str("#FF8000")],
         script_args: [], register_args: false, variables_order: "EGPCS", token_text: [], token_cursor: .None,
         cli_names: [], environment: [], startup: [], locales: [],
+        array_loops: [],
         mt: Twister { words: [], cursor: 0, legacy: false },
         disable_functions: "", disabled: [], prepend_file: "", preg_error: 0,
         backtrack_limit: 1000000, recursion_limit: 100000,
@@ -274,6 +278,20 @@ priv fn writable(mut h: Heap, cell: u64) -> u64 {
     let id: u64 = src
     if h.tables[id].owners == 1 { h.tables[id].literal_array = false; return id }
     let dst = duplicate(mut h, id)
+    // A nested snapshot can force a copy mid-loop. Move each live cursor
+    // past the same number of surviving entries after compaction.
+    if h.tables[dst].entries.len() != h.tables[id].entries.len() {
+        for slot in reference_cursors(h, cell) {
+            if h.cells[slot].value is .Int(n) {
+                let position: i64 = 0
+                for i in 0..h.tables[id].entries.len() {
+                    if i.to_i64() >= n { break }
+                    if h.tables[id].entries[i].cell != 0 { position += 1 }
+                }
+                assign(mut h, slot, .Int(position))
+            }
+        }
+    }
     assign(mut h, cell, .Array(dst))
     dst
 }
