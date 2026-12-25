@@ -1516,6 +1516,33 @@ priv fn eval_literal(mut p: Parser) -> str fails { std.Malformed } {
     p.cursor += 1
     expect(mut p, "(")?
     let line = row(p)
+    if peek(p) == "sprintf" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" && p.tokens[p.cursor+2].text.starts_with("'") {
+        // Compile one property declaration, never arbitrary formatted source.
+        let format = std.text.from_utf8_slice(quoted_bytes(mut p.code, p.tokens[p.cursor+2].text, line)?)?
+        let parts = format.split("%")
+        if parts.len() != 2 || (!parts[1].starts_with("s") && !parts[1].starts_with("d")) { fail std.Malformed { at: line } }
+        let field = parts[0].split("$$")
+        if field.len() != 2 || !field[0].starts_with("return new class") { fail std.Malformed { at: line } }
+        let suffix = parts[1][1..].clone()
+        let closing = ""
+        for i in 0..suffix.len() {
+            if numeric_space(suffix.byte(i)) { continue }
+            if suffix.byte(i) != ';' && suffix.byte(i) != '}' { fail std.Malformed { at: line } }
+            closing.push(suffix[i..i+1])
+        }
+        if closing != ";};" { fail std.Malformed { at: line } }
+        let body = expression(mut p)?
+        expect(mut p, ")")?
+        let start = p.code.len()
+        let result = eval_text(mut p, line, "${parts[0]}KinField$suffix")?
+        if start+2 >= p.code.len() || p.code[start+2].words[0] != "eval_anonymous" { fail std.Malformed { at: line } }
+        let at = p.code[start+2].target
+        if p.code[at].words[5] != "${field[1]}KinField" { fail std.Malformed { at: line } }
+        p.code[start+2].words.push(move body)
+        p.code[start+2].words.push("${field[0]}$$")
+        p.code[start+2].words.push(move suffix)
+        return result
+    }
     if p.tokens[p.cursor].interpolation != 0 {
         if eval_parameter(mut p, line)? is .Some(result) { return result.clone() }
         // Reserve the declaration before linking jumps and calls. Never grow

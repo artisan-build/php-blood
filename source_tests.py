@@ -148,6 +148,7 @@ traits/language001 traits/static_001 traits/static_004 type_coercion/type_casts/
 ZEND_CASES = '''
 assert/bug71922 autoload/bug33116 dynamic_call/dynamic_fully_qualified_call exceptions/bug32252
 constants/bug69832
+bug73816
 exception_stream_wrapper
 gh12826 gh19280 gh19305-003 bug66218
 bug69388_2 bug78810 incompat_ctx_user jmpznz_relative_offsets
@@ -4060,6 +4061,14 @@ for ($i = 0; $i < 2; ++$i) {
     extra = b'<?php $name="A(); echo 1; new B";eval("new $name();");'
     if run(['./php_blood', '--php'], extra) != (2, b'', b'Unsupported PHP operands on line 1\n'):
         raise SystemExit('An interpolated class operand must not introduce statements')
+    extra = b'''<?php eval(sprintf('return new class { public $%s; };', 'a; public $b'));'''
+    if run(['./php_blood', '--php'], extra) != (2, b'', b'Unsupported PHP operands on line 1\n'):
+        raise SystemExit('A formatted property name must not introduce another field')
+    compare_source('Repeated eval keeps separate anonymous classes even with identical properties', b'''<?php
+        function make($name) { return eval(sprintf('return new class { private $%s; };', $name)); }
+        $a = make('first'); $b = make('first'); $c = make('last');
+        var_dump(get_class($a), get_class($b), get_class($c), $a == $b,
+            (new ReflectionClass($a))->hasProperty('first'), (new ReflectionClass($a))->hasProperty('last'));''')
     compare_source('evaluated construction resolves each name and retains the eval frame', b'''<?php
         class A {} class B {}
         spl_autoload_register(function($name) {});
