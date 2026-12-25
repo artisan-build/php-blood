@@ -241,7 +241,9 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             trace_row(mut h, dst, at, "var_dump", "", 0, options)
         } else if driver != 0 && reflector == 0 {
             let words = code[caller].words
-            values = callback_inputs(h, words, h.frames[index].vars, 4)
+            if driver_name == "start" {
+                forwarded = forwarded_inputs(h, words, h.frames[index].vars, mut values)
+            } else { values = callback_inputs(h, words, h.frames[index].vars, 4) }
             trace_row(mut h, dst, at, driver_name, if explicit { "Generator" } else { "Fiber" }, driver, options)
         } else if fallback {
             values = callback_inputs(h, code[caller].words, h.frames[index].vars, 3)
@@ -264,12 +266,7 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
             row
         } else if reflector != 0 && h.cells[reflector].value is .Object(id) {
             let words = code[caller].words
-            for j in 4..words.len() {
-                if words[j].starts_with("...") {
-                    let .Array(list) = h.cells[h.frames[index].vars[variable(words[j][3..])]].value else { assert false; return dst }
-                    forwarded = list
-                } else { values.push(h.cells[h.frames[index].vars[variable(words[j])]].value.clone()) }
-            }
+            forwarded = forwarded_inputs(h, words, h.frames[index].vars, mut values)
             let kind = h.tables[id].lineage[0].clone()
             let label = match std.text.ascii_lower_str(words[1]) {
                 "newinstanceargs" => "newInstanceArgs", "newinstance" => "newInstance",
@@ -343,6 +340,17 @@ priv fn trace_array(mut h: Heap, code: Vec<Instruction>, options: i64, limit: i6
         trace_unit(mut h, dst, code[unit-1], depth != 0)
     }
     dst
+}
+
+priv fn forwarded_inputs(h: Heap, words: Vec<str>, vars: Vec<u64>, mut values: Vec<Value>) -> u64 {
+    for j in 4..words.len() {
+        if words[j].starts_with("...") {
+            let .Array(list) = h.cells[vars[variable(words[j][3..])]].value else { assert false; return 0 }
+            return list
+        }
+        values.push(h.cells[vars[variable(words[j])]].value.clone())
+    }
+    0
 }
 
 priv fn callback_inputs(h: Heap, words: Vec<str>, vars: Vec<u64>, start: u64) -> Vec<Value> {

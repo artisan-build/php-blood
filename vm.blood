@@ -594,6 +594,12 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
                 if i < argc {
                     let name = header[pos].replace("&", "")
                     out.fatal = "ArgumentCountError: ${header[1]}(): Argument #${i+1} ($name) not passed"
+                    // Later named values already occupy the call frame in PHP.
+                    // Show them in the trace without running their type checks.
+                    for j in i+1..argc {
+                        let supplied_cell = h.tables[spread].entries[j-fixed].cell
+                        if supplied_cell != 0 { h.vars[j] = trace_argument(mut h, supplied_cell, false) }
+                    }
                     break
                 }
                 let required = i+1
