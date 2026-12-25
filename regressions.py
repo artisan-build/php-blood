@@ -37,6 +37,20 @@ def fixture_controls():
         if parse_fixture(path.read_bytes().replace(b'php_tag_only.inc', name), path) is not None:
             raise SystemExit('Accepted an unreviewed external file')
     title = b'--TEST--\r\nmetadata\r\n'
+    gc = title + b'''--INI--
+zend.enable_gc=off
+--FILE--
+<?php
+$a=[]; $a[]=&$a; unset($a);
+$b=[]; $b[]=&$b; gc_enable(); gc_disable(); unset($b);
+var_dump(gc_enabled(), gc_collect_cycles(), gc_collect_cycles());
+--EXPECT--
+bool(false)
+int(1)
+int(0)
+'''
+    if check_fixture(Path('gc.phpt'), parse_fixture(gc)) != 'pass':
+        raise SystemExit('GC must track only cycles still reachable at first enable')
     body = b'--FILE--\r\n<?php echo "x";\r\n--EXPECT--\r\nx\x00\r\n'
     for invalid in [b'LD_PRELOAD=x', b'PHPRC=x', b'SKIP_PRELOAD=1', b'TZ=x', b'FOO=a\nFOO=b', b'FOO=a\0b', b'FOO']:
         if parse_fixture(title + b'--ENV--\n' + invalid + b'\n' + body):

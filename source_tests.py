@@ -11,6 +11,10 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+foreach/foreach_002 gc/gc_004 gc/gc_007
+constant_arrays gc/bug79900 gc/gc_001 gc/gc_002 gc/gc_003 gc/gc_015 gc/gc_018 gc/gc_019
+gc/gc_020 gc/gc_021 gc/gc_024 gc/gc_025 gc/gc_026 gc/gc_027 gc/gc_031
+gc/gc_035 gc/gc_036 gc/gc_041
 backtrace/bug79108
 call_with_refs
 bug67368
@@ -268,7 +272,7 @@ errmsg/errmsg_024 errmsg/errmsg_040 errmsg/bug43344_1
 this-reserved/bug34358
 traits/bug55372 traits/bugs/overridding-static-property-with-doc-block traits/gh12468_1 traits/gh12468_2 traits/trait_exists_002
 exceptions/exception_during_by_reference_magic_get exceptions/exception_handler/exit_exception_handler closures/bug50146
-foreach/bug67633 foreach/foreach_002 foreach/foreach_013 foreach/foreach_shadowed_property foreach/goto_in_foreach
+foreach/bug67633 foreach/foreach_013 foreach/foreach_shadowed_property foreach/goto_in_foreach
 traits/bug60809 traits/bug61998 get_class_methods/bug64239_1
 fibers/exit-in-fiber
 fibers/unfinished-fiber-with-finally fibers/unfinished-fiber-with-nested-try-catch
@@ -322,7 +326,7 @@ constexpr/new_self_parent function_arguments/function_default_argument_cache pro
 gh418106144 oss_fuzz_434346548
 foreach/bug34310 foreach/bug34467 foreach/bug34873 foreach/bug68215 foreach/foreach_by_ref_to_property
 foreach/foreach_016 foreach/foreach_018
-add_005 div_001 bug73998 gh20714 gc/gc_004 gc/gc_007
+add_005 div_001 bug73998 gh20714
 try/try_catch_finally_004 try/try_catch_finally_005 try/try_catch_finally_006 try/try_catch_finally_007
 gh19839
 named_params/assert first_class_callable/first_class_callable_assert pipe_operator/prec_005

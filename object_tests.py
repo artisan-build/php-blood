@@ -423,6 +423,11 @@ def dispatch():
         $a=new stdClass; $b=[]; $c=new stdClass;
         $a->self=&$a; $a->child=&$b; $b[]=&$a; $a->other=&$c;
         var_dump($a,$b);''')
+    compare_source('disabling automatic GC leaves explicit collection available', b'''<?php
+        $k='zend.enable_gc'; gc_disable(); $a=[]; $a[]=&$a; unset($a);
+        var_dump(ini_get($k),gc_enabled(),gc_collect_cycles(),gc_enabled());
+        ini_set($k,'yes'); var_dump(gc_enabled(),ini_get($k));
+        ini_restore($k); var_dump(gc_enabled(),ini_get($k));''')
     compare_source('a resurrected cycle counts only on its second collection', b'''<?php
         class A {public $x; function __destruct(){global $saved; $saved=$this;}}
         $o=new A; $o->x=$o; unset($o); var_dump(gc_collect_cycles(),$saved);

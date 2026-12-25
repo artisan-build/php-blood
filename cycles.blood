@@ -63,13 +63,22 @@ priv fn reachable_tables(h: Heap) -> Vec<bool> {
     live
 }
 
+// PHP allocates its root buffer on first enable and keeps it on disable.
+// Table IDs only grow. Cycles already lost at first enable stay untracked.
+priv fn configure_gc(mut h: Heap, move bytes: Vec<u8>) {
+    if h.gc_tracked is .None && ini_enabled(bytes) { h.gc_tracked = .Some(reachable_tables(h)) }
+    h.gc_setting.current = move bytes
+}
+
 priv fn collect_cycles(mut h: Heap, deferred: u64) -> Option<i64> {
+    let .Some(tracked) = h.gc_tracked else { return .Some(0) }
     let live = reachable_tables(h)
     let dead: Vec<u64> = []
     let pending = h.pending.len()
     let count: i64 = 0
     for id in 0..live.len() {
         if live[id] || h.tables[id].owners == 0 { continue }
+        if id < tracked.len() && !tracked[id] { continue }
         dead.push(id)
         if !h.tables[id].internal_storage { count += 1 }
         if needs_cleanup(h, id) && !h.tables[id].finalized {

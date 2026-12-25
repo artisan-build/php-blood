@@ -36,6 +36,7 @@ priv fn error_constant(name: str) -> i64 {
 priv fn error_builtin(name: str) -> bool {
     match name {
         "ini_get" | "ini_set" | "ini_restore" | "ini_alter" | "get_cfg_var" | "header_register_callback" |
+        "gc_enable" | "gc_disable" | "gc_enabled" |
         "trigger_error" | "user_error" | "error_reporting" | "error_get_last" | "error_clear_last" | "register_shutdown_function" |
         "register_tick_function" | "unregister_tick_function" | "set_exception_handler" | "restore_exception_handler" | "get_exception_handler" |
         "set_error_handler" | "restore_error_handler" | "get_error_handler" => true,
@@ -260,6 +261,11 @@ priv fn error_api(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Vec<Va
             }
         }
         return .Int(old)
+    }
+    if op == "gc_enabled" { return .Bool(ini_enabled(h.gc_setting.current)) }
+    if op == "gc_enable" || op == "gc_disable" {
+        configure_gc(mut h, std.bytes.of_str(if op == "gc_enable" { "1" } else { "0" }))
+        return .Null
     }
     if op == "error_clear_last" {
         out.last = .None

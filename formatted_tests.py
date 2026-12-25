@@ -192,7 +192,8 @@ def check_output(kind, source, expected, options=None, *, script=None, units=())
         for name, flag in [(b'fatal_error_backtraces', '--fatal-backtraces'),
                            (b'ignore_repeated_errors', '--ignore-repeated-errors'),
                            (b'ignore_repeated_source', '--ignore-repeated-source'),
-                           (b'short_open_tag', '--short-open-tag')]:
+                           (b'short_open_tag', '--short-open-tag'),
+                           (b'zend.enable_gc', '--enable-gc')]:
             if name in options:
                 args.extend([flag, str(options[name])])
         if b'arg_separator.input' in options:
