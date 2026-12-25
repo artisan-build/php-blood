@@ -64,6 +64,17 @@ test "scanned fields write back through unpacked references" {
     }
 }
 
+test "multiple iterator releases generator children after an interrupted loop" {
+    let code = compile_php("<?php function g(){yield (object)['v'=>5];yield 6;}$$m=new MultipleIterator;$$m->attachIterator(g());$$m->attachIterator(g());foreach($$m as $$row){break;}unset($$m);echo $$row[1]->v;")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_request(code)
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "multiple iterator rows keep objects alive after detachment" {
     let code = compile_php("<?php $$m=new MultipleIterator;$$a=new ArrayIterator([(object)['v'=>5]]);$$m->attachIterator($$a);foreach($$m as $$k=>$$row){}$$m->detachIterator($$a);unset($$m,$$a);echo $$row[0]->v;")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex } {

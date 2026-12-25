@@ -1096,11 +1096,36 @@ priv fn eval_variable(mut p: Parser, line: u64) -> Vec<u8> fails { std.Malformed
     move bytes
 }
 
+// Only use an earlier literal declaration as a candidate. An existing
+// definition or a namespace fallback can still win the runtime lookup.
+priv fn eval_constant(mut p: Parser, line: u64) -> Vec<u8> fails { std.Malformed } {
+    let absolute = peek(p) == "\\"
+    let name = identifier(mut p)?
+    if !absolute { name = resolve_name(p.scope, name, "const") }
+    for candidate in name.split("|") {
+        for i in 1..p.code.len() {
+            let decl = p.code[i].words
+            if decl[0] != "declare_const" || decl[2] != candidate { continue }
+            let init = p.code[i-1].words
+            if init[0] != "set" || init[1] != decl[3] || !init[2].starts_with("s") { continue }
+            let expected = init[2].clone()
+            let .Binary(bytes) = literal(expected) else { fail std.Malformed { at: line } }
+            let slot = temporary(mut p)
+            emit(mut p, line, ["lookup_const", slot.clone(), name.clone()])
+            emit(mut p, line, ["guard_eval", move slot, move expected])
+            return bytes.clone()
+        }
+    }
+    fail std.Malformed { at: line }
+}
+
 priv fn eval_literal(mut p: Parser) -> str fails { std.Malformed } {
     p.cursor += 1
     expect(mut p, "(")?
     let line = row(p)
-    let bytes = if is_variable(p) { eval_variable(mut p, line)? } else { eval_strings(mut p, mut line)? }
+    let bytes = if is_variable(p) { eval_variable(mut p, line)? }
+        else if !peek(p).is_empty() && (peek(p) == "\\" || identifier_start(peek(p).byte(0))) { eval_constant(mut p, line)? }
+        else { eval_strings(mut p, mut line)? }
     let text = std.text.from_utf8_slice(bytes)?
     expect(mut p, ")")?
     if text.is_empty() {

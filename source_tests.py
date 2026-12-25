@@ -210,6 +210,8 @@ array_self_add_globals generators/finally/run_on_dtor
 bug55247 dynamic_call/bug69124 dynamic_call/dynamic_call_to_ref_returning_function
 magic_methods/call_static_002 magic_methods/call_static_007 exceptions/exception_before_fatal
 generators/generator_with_nonscalar_keys
+generators/generator_in_multipleiterator
+generators/generator_symtable_leak
 generators/send_returns_current
 generators/yield_ref_function_call_by_reference
 type_declarations/typed_properties_034 type_declarations/typed_properties_064 type_declarations/typed_properties_065
@@ -246,6 +248,8 @@ type_declarations/mixed/validation/mixed_return_strict_success
 type_declarations/mixed/validation/mixed_return_weak_error
 type_declarations/mixed/validation/mixed_return_weak_success
 type_declarations/relative_types/relative_type_in_closures
+type_declarations/relative_types/relative_type_in_evaled_class_using_trait
+type_declarations/relative_types/relative_type_in_evaled_trait
 type_declarations/relative_types/traits/trait_parent_type_in_class_no_parent1
 type_declarations/relative_types/traits/trait_parent_type_in_class_no_parent2
 type_declarations/relative_types/traits/trait_parent_type_in_class_no_parent3
@@ -1878,6 +1882,41 @@ for ($i = 0; $i < 2; ++$i) {
         unset($o); var_dump(spl_object_hash(object:new stdClass));''')
     compare_source('storage failures include the native method frame', b'''<?php
         try { (new SplObjectStorage)->getHash(1); } catch (TypeError $e) { echo $e->getTraceAsString(); }''')
+    compare_source('reflected generator calls keep the driver and reflection wrapper in the trace', b'''<?php
+        function rows() { var_dump(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS)); $v=yield 1; yield $v; }
+        $g=rows(); $class=new ReflectionClass(Generator::class);
+        foreach ($class->getMethods() as $r) {
+            var_dump($r->name, (string)$r->getReturnType(), $r->hasPrototype());
+        }
+        $send=$class->getMethod('send'); echo $send;
+        var_dump($send->invokeArgs($g,['value'=>42]),$class->getMethod('key')->invoke($g));
+        $read=$class->getMethod('current')->getClosure($g); var_dump($read());''')
+    compare_source('generator argument binding happens before the first yield', b'''<?php
+        function rows() { echo "started"; $x=yield 1; yield $x; }
+        $g=rows(); $send=$g->send(...);
+        try { $send(...[1,2]); } catch (Throwable $e) { echo $e->getTraceAsString(); }
+        $r=new ReflectionMethod($g,'throw');
+        try { $r->invokeArgs($g,['exception'=>42]); } catch (Throwable $e) { echo $e->getTraceAsString(); }
+        var_dump($send(...['value'=>7]),$g->current(...[]));''')
+    compare_source('generator callbacks preserve the driver and prime before accepting an exception', b'''<?php
+        function sequence($active) {
+            var_dump(array_column(debug_backtrace(), 'function'));
+            if ($active) { $x=yield 1; yield $x; }
+            return 7;
+        }
+        $g=sequence(true); $send=$g->send(...); $method='current';
+        var_dump($g->__debugInfo(),$send(5),$g->$method());
+        call_user_func([$g,'next']); var_dump($g->getReturn());
+        $empty=sequence(false); $throw=$empty->throw(...); $ex=new Exception;
+        try { $throw($ex); } catch (Throwable $e) { var_dump($e===$ex,$empty->getReturn()); }''')
+    compare_source('MultipleIterator advances each child once and can rewind an empty generator', b'''<?php
+        function items($n) { for ($i=0;$i<$n;++$i) yield $i+10=>$i; }
+        $m=new MultipleIterator(2); $empty=items(0);
+        $m->attachIterator(new ArrayIterator([7,8]),'a'); $m->attachIterator(items(3),'b');
+        $m->attachIterator($empty,'c');
+        foreach ($m as $k=>$v) var_dump($k,$v);
+        $empty->rewind(); var_dump($empty->valid());
+        try { $m->rewind(); } catch (Exception $e) { echo $e->getMessage(); }''')
     compare_source('MultipleIterator clones reset flags but share their child cursors', b'''<?php
         $m=new MultipleIterator(3);$a=new ArrayIterator([1,2]);$m->attachIterator($a,'left');
         $copy=clone $m;$copy->next();var_dump($copy->getFlags(),$copy->current(),$m->current());
@@ -2803,6 +2842,12 @@ for ($i = 0; $i < 2; ++$i) {
         source = f'<?php var_dump({call}("{path}"));'.encode()
         if run(['./php_blood', '--php'], source) != (2, b'', b'Unsupported PHP operands on line 1\n'):
             raise SystemExit(f'Expected {call} to reject external stream: {path}')
+    compare_source('eval resolves the namespaced const before the global fallback', br'''<?php
+        namespace { const CODE='return 1;'; }
+        namespace N { const CODE='return $x+1;'; $x=41; var_dump(eval(CODE),eval(\CODE)); }''')
+    shadowed = b'<?php define("CODE","echo 1;");const CODE="echo 2;";eval(CODE);'
+    if run(['./php_blood', '--php'], shadowed) != (2, b'', b'Unsupported PHP operands on line 1\n'):
+        raise SystemExit('A shadowed constant must not supply the executed eval body')
     skipped = b'<?php $code="echo 1;";if(false)$code="echo 2;";eval($code);'
     if run(['./php_blood', '--php'], skipped) != (2, b'', b'Unsupported PHP operands on line 1\n'):
         raise SystemExit('An untaken assignment must not supply the executed eval body')
