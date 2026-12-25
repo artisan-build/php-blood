@@ -219,6 +219,38 @@ priv fn initializer_member(mut p: Parser, site: u64) -> str fails { std.Malforme
     "@${std.enc.hex_str(key)}"
 }
 
+// A missing key, a coercion or a negative string index leaves the read for
+// runtime. In particular, [null][0] can make a parameter implicitly nullable
+// while [null][false] cannot, even though both reads return null.
+priv fn folded_offset(path: str) -> str {
+    let h = fresh()
+    let probe = output(false)
+    let active: Vec<str> = []
+    let value = default_dimensions(mut h, [], "", path, false, true, mut active, mut probe)
+    if probe.unsupported || probe.last is .Some(_) || !probe.fatal.is_empty() { return "" }
+    folded_literal(h, value)
+}
+
+priv fn folded_literal(h: Heap, value: Value) -> str {
+    match value {
+        .Null => "n", .Bool(b) => if b { "t" } else { "f" }, .Int(n) => "i$n",
+        .Binary(bytes) => "s${std.enc.hex_str(bytes)}",
+        .Double(bits) => if std.f64.from_bits(bits).is_finite() { "d${float_text(std.f64.from_bits(bits), true)}" } else { "" },
+        .Array(id) => {
+            let text = "["
+            for entry in h.tables[id].entries {
+                if entry.cell == 0 { continue }
+                let element = folded_literal(h, h.cells[entry.cell].value)
+                if element.is_empty() { return "" }
+                text.push(",${folded_literal(h, entry.key)},$element")
+            }
+            text.push(",]")
+            text
+        },
+        _ => "",
+    }
+}
+
 priv fn class_initializer(mut p: Parser, site: u64) -> str fails { std.Malformed } {
     let first_line = row(p)
     let text = ""
@@ -289,17 +321,29 @@ priv fn class_initializer(mut p: Parser, site: u64) -> str fails { std.Malformed
                 if !accept(mut p, ",") { expect(mut p, ")")?; break }
             }
         }
-        let literal_offset = peek(p) == "[" && (item.starts_with("[") || item.starts_with("s") && !item.contains("::"))
+        let deferred_literal = false
         if peek(p) == "[" {
+            let literal = item.starts_with("[") || (item.starts_with("s") && !item.contains("::"))
+            let fold = literal && !item.contains("#") && !item.contains("::") && !item.contains("...")
             let path = "#dim:${std.enc.hex_str(item)}"
             while accept(mut p, "[") {
-                if accept(mut p, "]") { emit(mut p, at, ["declaration_error", "Cannot use [] for reading"]); break }
+                if accept(mut p, "]") { fold = false; emit(mut p, at, ["declaration_error", "Cannot use [] for reading"]); break }
                 let key = class_initializer(mut p, site)?
                 expect(mut p, "]")?
                 if key.len() > 65536 { fail std.Malformed { at } }
+                if key.contains("::") || key.contains("[") || (key.contains("#") && !(key.starts_with("#;") && !key[1..].contains("#"))) { fold = false }
                 path.push(":${std.enc.hex_str(key)}")
+                // A later deferred key still sees the folded prefix in reflection.
+                if fold && peek(p) == "[" {
+                    let prefix = folded_offset(path)
+                    if prefix.is_empty() { fold = false }
+                    else { path = "#dim:${std.enc.hex_str(prefix)}" }
+                }
             }
-            item = move path
+            let class_name = peek(p) == "::" && p.cursor+1 < p.tokens.len() && std.text.eq_ignore_ascii_case(p.tokens[p.cursor+1].text, "class")
+            deferred_literal = literal && !fold
+            let folded = if fold && !class_name { folded_offset(path) } else { "" }
+            item = if folded.is_empty() { move path } else { move folded }
         }
         if peek(p) == "->" || peek(p) == "?->" {
             if item.len() > 65536 { fail std.Malformed { at } }
@@ -328,7 +372,7 @@ priv fn class_initializer(mut p: Parser, site: u64) -> str fails { std.Malformed
                 item = if class_name { "s${std.enc.hex_str(scope)}" } else { "$scope::$member" }
             } else {
                 // PHP can fold a literal offset to a valid class name.
-                if !class_name && (literal_offset || item.starts_with("#;") || (!item.contains("::") && !item.starts_with("#"))) { fail std.Malformed { at: site } }
+                if !class_name && (deferred_literal || item.starts_with("#;") || (!item.contains("::") && !item.starts_with("#"))) { fail std.Malformed { at: site } }
                 let error = if class_name { "(expression)::class cannot be used in constant expressions" }
                     else { "Dynamic class names are not allowed in compile-time class constant references" }
                 emit(mut p, site, ["declaration_error", move error])
@@ -392,7 +436,7 @@ priv fn default_properties(mut h: Heap, code: Vec<Instruction>, owner: str, text
 
 // Keep the root alive until the final offset has been read. A selected
 // subarray must survive even when its only owner is a temporary literal.
-priv fn default_dimensions(mut h: Heap, code: Vec<Instruction>, owner: str, text: str, quiet: bool, mut active: Vec<str>, mut out: Output) -> Value {
+priv fn default_dimensions(mut h: Heap, code: Vec<Instruction>, owner: str, text: str, quiet: bool, folding: bool, mut active: Vec<str>, mut out: Output) -> Value {
     let parts = text.split(":")
     let value = class_default(mut h, code, owner, binary_text(literal("s${parts[1]}")), mut active, mut out)
     let root = create(mut h, value.clone())
@@ -400,10 +444,12 @@ priv fn default_dimensions(mut h: Heap, code: Vec<Instruction>, owner: str, text
         if !out.fatal.is_empty() || out.unsupported { break }
         let key = class_default(mut h, code, owner, binary_text(literal("s${parts[i]}")), mut active, mut out)
         if !out.fatal.is_empty() || out.unsupported { break }
+        if folding && !(key is .Int(_)) && !(key is .Binary(_)) { out.unsupported = true; break }
         let index = create(mut h, key.clone())
         if value is .Binary(bytes) {
             let pos = string_key_index(h, key, quiet, mut out)
             value = if pos is .Some(n) {
+                if folding && n < 0 { out.unsupported = true }
                 let offset = if n < 0 { bytes.len().to_i64()+n } else { n }
                 if offset >= 0 && offset.to_u64() < bytes.len() { Value.Binary([bytes[offset.to_u64()]]) }
                 else if quiet { Value.Null }
@@ -507,7 +553,7 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
         for i in 1..parts.len() {
             let term = binary_text(literal("s${parts[i]}"))
             let value = if term.starts_with("#dim:") && !term.contains(" ") {
-                default_dimensions(mut h, code, owner, term, i+1 < parts.len(), mut active, mut out)
+                default_dimensions(mut h, code, owner, term, i+1 < parts.len(), false, mut active, mut out)
             } else { class_default(mut h, code, owner, term, mut active, mut out) }
             if value != Value.Null || !out.fatal.is_empty() || out.unsupported { return value }
         }
@@ -599,7 +645,7 @@ priv fn class_default(mut h: Heap, code: Vec<Instruction>, owner: str, text: str
         } else if item.starts_with("#prop:") {
             default_properties(mut h, code, owner, item, mut active, mut out)
         } else if item.starts_with("#dim:") {
-            default_dimensions(mut h, code, owner, item, false, mut active, mut out)
+            default_dimensions(mut h, code, owner, item, false, false, mut active, mut out)
         } else if item.starts_with("#;") {
             // Resolve names at use time. Addition and subtraction bind more
             // tightly than concatenation and associate to the left.
@@ -677,6 +723,14 @@ priv fn spread_scalar(code: Vec<Instruction>, text: str) -> str {
 // An array can span several lines. Keep the location with each deferred
 // operand so earlier successful lookups cannot mask the failing element.
 priv fn array_operand(move item: str, line: u64) -> str {
+    if item.starts_with("#;") && !item.contains(" ") && !folded_default_type([], item).is_empty() {
+        let h = fresh()
+        let active: Vec<str> = []
+        let probe = output(false)
+        let value = class_default(mut h, [], "", item, mut active, mut probe)
+        let folded = folded_literal(h, value)
+        if !folded.is_empty() { return folded }
+    }
     if item.starts_with("[") || (!item.contains("#") && !item.contains("::") && !item.contains(";")) { return item }
     "~$line~$item"
 }

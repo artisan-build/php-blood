@@ -1219,6 +1219,18 @@ if __name__ == '__main__':
         #[Example('Item'::VALUE)] class Box { const V = Item::class::VALUE; }
         function readValue($v = ('Item')::VALUE) { echo $v; }
         readValue(); echo Box::V, (new ReflectionClass(Box::class))->getAttributes()[0]->getArguments()[0];''', b'171717')
+    compare_source('Only a folded null offset makes the parameter nullable', b'''<?php
+        function folded(int $x = [null][0]) { var_dump($x); }
+        function deferred(int $x = [null][false]) { var_dump($x); }
+        folded();
+        try { deferred(); } catch (TypeError $e) { echo $e->getMessage(); }''')
+    compare_source('Reflection prints the folded prefix without evaluating the remaining offset', b'''<?php
+        const N = 17;
+        function inspect(float $a = [17][0], float $b = N, $c = [[17]][0][false],
+                         $d = [MISSING][0], $e = [1][1/0]) {}
+        foreach ((new ReflectionFunction('inspect'))->getParameters() as $p) { echo $p, "\\n"; }
+        var_dump((new ReflectionParameter('inspect', 0))->getDefaultValue(),
+                 (new ReflectionParameter('inspect', 1))->getDefaultValue());''')
     compare_source('Folding a branch removes its constant lookup from the warning location', b'''<?php
         const FLAG = false, LABEL = 'text';
         const A =
