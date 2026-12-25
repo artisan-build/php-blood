@@ -59,11 +59,11 @@ Expect `i3:123i3:123` with no trailing newline. Each record has a type tag, a de
 
 `make verify` runs two comparisons for each frozen case. The first isolates value semantics with the instruction format. The second sends **identical PHP source bytes** to both executables and uses `var_dump` for observation. Count these as two checks of one case.
 
-The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,534 selected programs in three groups, including all 21 `traits/constant_*` programs.
+The PHP 8.5.7 archive contains 5,305 Zend tests. Kin checks 4,537 selected programs in three groups, including all 21 `traits/constant_*` programs.
 The selection includes all 58 in `Zend/tests/list`, all 33 in `Zend/tests/objects`, all 25 in `Zend/tests/lsb` (late static binding), all 18 in `Zend/tests/ctor_promotion`, all 17 in `Zend/tests/jump`, all 13 in `Zend/tests/access_modifiers`, all 11 each in `Zend/tests/nullable_types`, `Zend/tests/object_types` and `Zend/tests/use_const` and all 10 in `Zend/tests/line_numbers`.
 These include all 47 programs in `Zend/tests/nullsafe_operator`, all 40 in `Zend/tests/readonly_props`, all 35 in `Zend/tests/match`, all 33 in `Zend/tests/named_params`, all 21 in `Zend/tests/variadic`, all 20 each in `Zend/tests/varSyntax` and `Zend/tests/prop_const_expr` and all 14 each in `Zend/tests/indirect_function_call`, `Zend/tests/isset`, `Zend/tests/debug_info` and `Zend/tests/dereference`. This measures verified examples, not application compatibility.
 
-* [Literal tests](source_tests.py) compare 1,999 Zend programs against literal `--EXPECT--` bytes.
+* [Literal tests](source_tests.py) compare 2,002 Zend programs against literal `--EXPECT--` bytes.
   They also check 449 standard extension tests (193 array, 171 string, thirteen HTTP, six path, six file, five stream, four object, 27 general functions, five math, three versioning, twelve serialization, three URL tests and one top-level INI test), 109 SPL tests, four random extension tests and 26 core output tests. They generate 768 loop programs, 192 switch programs, 80 argument inspections, 48 variadic comparisons and 40 named calls.
 * Another 303 Zend programs use [PHP’s literal PHPT rules](https://github.com/php/php-src/blob/php-8.5.7/run-tests.php#L2602).
   PHP trims the edges and converts CRLF to LF when checking its own output against `EXPECT`. For example, the `enum/serialize` fixture ends with a newline that `echo` never prints. Kin must omit that newline too. We compare both raw streams and the exit status in both diagnostic modes.
@@ -566,6 +566,10 @@ PHP refuses to extend any enum, yet `ReflectionEnum::isFinal()` returns false fo
 [`random_bytes`](entropy.blood) uses the same OS source in chunks of at most 256 bytes. Kin refuses requests above 1 MiB or a failed OS read. The suite includes four `settype` tests where an error handler writes random data that the conversion then replaces. It excludes two others where PHP prints that random data.
 
 `random_int` samples the inclusive interval, even from `PHP_INT_MIN` to `PHP_INT_MAX`. Kin masks OS randomness to the required number of bits and retries values beyond the last offset. Tests compare bounds, types and diagnostics. They cannot expect two independent draws to match.
+
+[`rand` and `mt_rand`](twister.blood) share a separate, non-cryptographic sequence. Seeding either alias resets both. `rand(20, 10)` swaps the endpoints while `mt_rand(20, 10)` throws. Six more random extension programs cover ranges, seeded output and the deprecated PHP variant. Kin uses OS entropy for unseeded calls and compares the actual sequence only when the test supplies a seed.
+
+`[7]` and `[rand(7, 7)]` can give different answers to `isset($a[0.5])`. If a handler clears `$a` during the conversion warning, the literal survives in the compiled program. The runtime array needs another owner to survive the probe. Kin models this distinction for float offsets in `isset`, `empty`, `??` and direct `array_key_exists` calls.
 
 [`ReflectionType`](reflection_types.blood) describes property, setter, class constant and method return types. `?iterable` stays a named type, while `iterable|string` expands to `Traversable|array|string`. Two named type objects for `int` and `string` compare equal with `==`. Use `getName()` to tell them apart.
 

@@ -973,6 +973,13 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
             write_slot(mut h, code[caller-1].words[1], .Null, mut out)
         }
         if context.origin.offset is .Missing { return resume_offset(mut h, code, caller, mut out) }
+        if context.origin.offset is .Probe { table, cell, dst, kind } {
+            // The probe's own pin cannot keep the lookup alive. A literal
+            // array also has an implicit owner in the compiled program.
+            let alive = h.tables[table].literal_array || h.tables[table].owners > 1
+            let value = probe_value(h, if alive { cell } else { 0 }, kind)
+            write_slot(mut h, dst, move value, mut out)
+        }
         // A normal read keeps null. An update uses the property slot after
         // the handler returns, including a replacement installed by reference.
         if context.origin.offset is .Property { table, index } && index < h.tables[table].entries.len() {

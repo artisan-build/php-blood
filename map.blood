@@ -179,14 +179,14 @@ priv fn start_map(mut h: Heap, code: Vec<Instruction>, pc: u64, autoload: bool, 
     pc+1
 }
 
-priv fn map_builtin(mut h: Heap, code: Vec<Instruction>, pc: u64, name: str, mut out: Output) -> Value needs { LibMath, WallClock, Regex } {
+priv fn map_builtin(mut h: Heap, code: Vec<Instruction>, pc: u64, name: str, mut out: Output) -> Value needs { LibMath, Entropy, WallClock, Regex } {
     let .Array(row) = h.cells[h.vars[variable(code[pc-1].words[4])]].value else { assert false; return .Null }
     let result = callback_builtin(mut h, code, row, name, mut out)
     if !out.fatal.is_empty() { map_error(mut h, code, pc, name, row, mut out) }
     result
 }
 
-priv fn callback_builtin(mut h: Heap, code: Vec<Instruction>, row: u64, name: str, mut out: Output) -> Value needs { LibMath, WallClock, Regex } {
+priv fn callback_builtin(mut h: Heap, code: Vec<Instruction>, row: u64, name: str, mut out: Output) -> Value needs { LibMath, Entropy, WallClock, Regex } {
     let count = h.tables[row].entries.len()
     let result = Value.Null
     if scope_builtin(name) {
@@ -210,6 +210,7 @@ priv fn callback_builtin(mut h: Heap, code: Vec<Instruction>, row: u64, name: st
         let join = empty_join()
         let hooks: Vec<u64> = []
         result = if math_builtin(name) { math_call(mut h, name, inputs, mut out) }
+            else if random_builtin(name) { random_call(mut h, name, inputs, mut out) }
             else { window_result(mut h, code, name, mut inputs, false, mut pending, mut join, mut hooks, mut out) }
         if preg_call(name) && pending == count && out.fatal.is_empty() && !out.unsupported {
             result = preg_match(mut h, name, inputs, "", mut out)

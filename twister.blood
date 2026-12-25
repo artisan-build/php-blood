@@ -1,0 +1,65 @@
+namespace php_blood
+
+// rand() and mt_rand() share one non-cryptographic stream per request.
+// random_bytes() and random_int() never draw from it.
+priv struct Twister { words: Vec<u64>, cursor: u64, legacy: bool }
+
+priv fn seed_twister(mut mt: Twister, seed: i64, auto: bool, legacy: bool, mut out: Output) needs { Entropy } {
+    let first = unsigned_bits(seed) & 4294967295
+    if auto {
+        let bytes: Vec<u8> = [0,0,0,0]
+        if Entropy.fill(mut bytes[..]) != 0 { out.unsupported = true; return }
+        first = 0
+        for b in bytes { first = (first << 8) | b.to_u64() }
+    }
+    mt.legacy = legacy
+    mt.words = [first]
+    for i in 1..624 {
+        let prior = mt.words[i-1]
+        mt.words.push((1812433253*(prior ^ (prior >> 30))+i) & 4294967295)
+    }
+    mt.cursor = 624
+}
+
+priv fn next_word(mut mt: Twister) -> u64 {
+    if mt.cursor == 624 {
+        for i in 0..624 {
+            let current = mt.words[i]
+            let following = mt.words[(i+1)%624]
+            let pair = (current & 2147483648) | (following & 2147483647)
+            // The deprecated PHP variant tests the preceding word's low bit.
+            let odd = (if mt.legacy { current } else { following }) & 1
+            mt.words[i] = mt.words[(i+397)%624] ^ (pair >> 1) ^ (odd*2567483615)
+        }
+        mt.cursor = 0
+    }
+    let x = mt.words[mt.cursor]
+    mt.cursor += 1
+    x = x ^ (x >> 11)
+    x = x ^ ((x << 7) & 2636928640)
+    x = x ^ ((x << 15) & 4022730752)
+    x ^ (x >> 18)
+}
+
+priv fn twister_range(mut mt: Twister, low: i64, high: i64) -> i64 {
+    let sign: u64 = 1 << 63
+    let base = unsigned_bits(low) ^ sign
+    let span = (unsigned_bits(high) ^ sign)-base
+    let maximum: u64 = if span > 4294967295 { std.u64.MAX } else { 4294967295 }
+    loop {
+        let bits = next_word(mut mt)
+        if mt.legacy {
+            bits = ((high.to_f64()-low.to_f64()+1.0)*((bits >> 1).to_f64()/2147483648.0)).to_u64()
+        } else {
+            if span > 4294967295 { bits = bits | (next_word(mut mt) << 32) }
+            if span != maximum {
+                let size = span+1
+                let discarded = (maximum%size+1)%size
+                if bits > maximum-discarded { continue }
+                bits %= size
+            }
+        }
+        let rank = base+bits
+        return if rank < sign { std.i64.MIN+rank.to_i64() } else { (rank-sign).to_i64() }
+    }
+}

@@ -182,11 +182,20 @@ priv fn search_array(h: Heap, op: str, words: Vec<str>, start: u64, direct: bool
                 else { "TypeError: $op(): Argument #1 ($$key) must be a valid array offset type" }
             return .Null
         }
+        let first = out.notices.len()
+        let float_probe = direct && op == "array_key_exists" && needle is .Double(_)
         let key = if needle == Value.Null {
             diagnose(mut out, "Deprecated: Using null as the key parameter for array_key_exists() is deprecated, use an empty string instead")
             Value.Binary([])
         } else { offset_key(move needle, mut out) }
-        return .Bool(position(h.tables[id], key) < h.tables[id].entries.len())
+        let pos = position(h.tables[id], key)
+        let found = pos < h.tables[id].entries.len()
+        if float_probe && out.notices.len() > first {
+            let cell = if found { h.tables[id].entries[pos].cell } else { 0 }
+            out.notices[first].offset = .Probe { table: id, cell, dst: words[1].clone(), kind: "exists" }
+            return .Array(id)
+        }
+        return .Bool(found)
     }
     let strict = false
     if words.len() == start+3 {
