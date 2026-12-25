@@ -515,6 +515,7 @@ if __name__ == '__main__':
                     'SplDoublyLinkedList_serialization', 'heap_012', 'SplPriorityQueue_setExtractFlags_zero',
                     'iterator_count', 'iterator_count_exception', 'iterator_to_array', 'iterator_to_array_nonscalar_keys',
                     'iterator_069', 'RecursiveIteratorIterator_dtor_order', 'gh18421',
+                    'iterator_042', 'AppendIterator_invalid_ctor',
                     'SplFixedArray_indirect_modification', 'SplFixedArray_serialize', 'fixedarray_016', 'fixedarray_021',
                     'ArrayObject/array_001', 'ArrayObject/array_002', 'ArrayObject/array_010', 'ArrayObject/array_019',
                     'spl_autoload_013', 'spl_autoload_unregister_without_registrations',

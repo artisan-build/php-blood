@@ -1,0 +1,52 @@
+namespace php_blood
+
+// The exposed ArrayIterator owns the list. A separate cursor holds the active
+// child, so moving the list doesn't immediately replace the current value.
+priv fn append_step(mut h: Heap, state: u64, method: str, mut budget: IteratorBudget, mut out: Output) -> Value {
+    let .Object(list) = detail(h, state, 3) else { assert false; return .Null }
+    if method == "getArrayIterator" { return .Object(list) }
+    if method == "getIteratorIndex" { return native_step(mut h, list, "key", mut out) }
+    if method == "getInnerIterator" { return detail(h, state, 0) }
+    if method == "valid" { return .Bool(detail(h, state, 1) != Value.Undefined) }
+    if method == "key" {
+        let key = detail(h, state, 2)
+        return if key == Value.Undefined { Value.Null } else { move key }
+    }
+    set_detail(mut h, state, 5, .Null)
+    let select = method == "rewind" || method == "append"
+    if method == "rewind" { let _ = native_step(mut h, list, "rewind", mut out) }
+    else if detail(h, state, 0) is .Object(obj) {
+        if dual_advance(mut h, obj, "valid", 0, mut budget, mut out) == Value.Bool(true) {
+            if method == "append" { return .Null }
+            if method == "next" { let _ = dual_advance(mut h, obj, "next", 0, mut budget, mut out) }
+        } else if method == "append" { let _ = native_step(mut h, list, "next", mut out) }
+    } else if method != "append" { return .Null }
+    set_detail(mut h, state, 1, .Undefined)
+    set_detail(mut h, state, 2, .Undefined)
+    while !out.unsupported && out.fatal.is_empty() {
+        if select {
+            let previous = h.tables[state].entries[0].cell
+            let value = native_step(mut h, list, "current", mut out)
+            let cell = create(mut h, value.clone())
+            h.tables[state].entries[0].cell = cell
+            release(mut h, previous)
+            let .Object(child) = value else { return .Null }
+            let token = handle(mut h)
+            h.cells[cell].iterator_handle = token
+            let _ = dual_advance(mut h, child, "rewind", 0, mut budget, mut out)
+            if !out.fatal.is_empty() { set_detail(mut h, state, 5, .Binary(std.bytes.of_str("rewind"))); return .Null }
+        }
+        let .Object(inner) = detail(h, state, 0) else { return .Null }
+        if dual_advance(mut h, inner, "valid", 0, mut budget, mut out) == Value.Bool(true) {
+            let data = dual_advance(mut h, inner, "current", 0, mut budget, mut out)
+            let key = dual_advance(mut h, inner, "key", 0, mut budget, mut out)
+            set_detail(mut h, state, 1, data.clone())
+            set_detail(mut h, state, 2, move key)
+            return if method == "current" { move data } else { Value.Null }
+        }
+        if method == "current" { return .Null }
+        let _ = native_step(mut h, list, "next", mut out)
+        select = true
+    }
+    .Null
+}
