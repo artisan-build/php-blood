@@ -4,21 +4,55 @@ priv extern service Entropy {
     fn fill(mut bytes: [u8]) -> i32 = "getentropy"
 }
 
+priv fn random_builtin(op: str) -> bool {
+    match op {
+        "random_bytes" | "random_int" | "mt_rand" | "rand" | "mt_srand" | "srand" | "mt_getrandmax" | "getrandmax" => true,
+        _ => false,
+    }
+}
+
 priv fn random_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value needs { Entropy } {
     let labels = window_labels(op)
-    if !window_arity(op, labels, args.len(), mut out) { return .Null }
+    let draw = op == "rand" || op == "mt_rand"
+    let seed = op == "srand" || op == "mt_srand"
+    if !(draw && args.is_empty()) && !window_arity(op, labels, args.len(), mut out) { return .Null }
+    if labels.is_empty() { return .Int(2147483647) }
     let strict = h.strict
     let numbers: Vec<i64> = []
     for i in 0..args.len() {
+        if seed && i == 0 && (args[i] == Value.Null || args[i] == Value.Undefined) { numbers.push(0); continue }
+        if draw && i == 0 && args[i] == Value.Undefined {
+            out.fatal = "ArgumentCountError: $op(): Argument #1 ($$min) must be passed explicitly, because the default value is not known"
+            return .Null
+        }
         let value = if args[i] == Value.Null && !strict {
             diagnose(mut out, "Deprecated: $op(): Passing null to parameter #${i+1} ($$${labels[i]}) of type int is deprecated")
             Value.Int(0)
         } else { declared_value(mut h, args[i], "int", strict, mut out) }
         let .Int(n) = value else {
-            out.fatal = "TypeError: $op(): Argument #${i+1} ($$${labels[i]}) must be of type int, ${given_type(h, args[i])} given"
+            let hint = if seed && i == 0 { "?int" } else { "int" }
+            out.fatal = "TypeError: $op(): Argument #${i+1} ($$${labels[i]}) must be of type $hint, ${given_type(h, args[i])} given"
             return .Null
         }
         numbers.push(n)
+    }
+    if seed {
+        let auto = args.is_empty() || args[0] == Value.Null || args[0] == Value.Undefined
+        let legacy = numbers.len() == 2 && numbers[1] == 1
+        if legacy { diagnose(mut out, "Deprecated: The MT_RAND_PHP variant of Mt19937 is deprecated") }
+        seed_twister(mut h.mt, if auto { 0 } else { numbers[0] }, auto, legacy, mut out)
+        return .Null
+    }
+    if draw {
+        if op == "mt_rand" && !numbers.is_empty() && numbers[1] < numbers[0] {
+            out.fatal = "ValueError: mt_rand(): Argument #2 ($$max) must be greater than or equal to argument #1 ($$min)"
+            return .Null
+        }
+        if h.mt.words.is_empty() { seed_twister(mut h.mt, 0, true, false, mut out) }
+        if out.unsupported { return .Null }
+        if numbers.is_empty() { return .Int((next_word(mut h.mt) >> 1).to_i64()) }
+        if numbers[1] < numbers[0] { return .Int(twister_range(mut h.mt, numbers[1], numbers[0])) }
+        return .Int(twister_range(mut h.mt, numbers[0], numbers[1]))
     }
     if op == "random_int" { return random_integer(numbers[0], numbers[1], mut out) }
     let n = numbers[0]

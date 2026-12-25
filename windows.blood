@@ -25,7 +25,7 @@ priv fn window_builtin(op: str) -> bool {
     if inventory_builtin(op) || op == "spl_object_hash" { return true }
     if op == "getopt" || op == "parse_str" || op == "http_build_query" || op == "parse_url" { return true }
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return true }
-    if op == "random_bytes" || op == "random_int" { return true }
+    if random_builtin(op) { return true }
     if op == "header" || op == "header_remove" || op == "http_response_code" { return true }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return true }
     if op == "php_sapi_name" || op == "ini_parse_quantity" || op == "parse_ini_string" { return true }
@@ -42,6 +42,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if op == "srand" || op == "mt_srand" || op == "getrandmax" || op == "mt_getrandmax" { return 0 }
     if op == "bindec" || op == "octdec" || op == "hexdec" { return 1 }
     if op == "base_convert" { return 3 }
     if op == "number_format" || op == "round" { return 1 }
@@ -119,7 +120,9 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "dirname" { return ["path", "levels"] }
     if op == "pathinfo" { return ["path", "flags"] }
     if op == "random_bytes" { return ["length"] }
-    if op == "random_int" { return ["min", "max"] }
+    if op == "random_int" || op == "rand" || op == "mt_rand" { return ["min", "max"] }
+    if op == "srand" || op == "mt_srand" { return ["seed", "mode"] }
+    if op == "getrandmax" || op == "mt_getrandmax" { return [] }
     if op == "header" { return ["header", "replace", "response_code"] }
     if op == "header_remove" { return ["name"] }
     if op == "http_response_code" { return ["response_code"] }
@@ -318,7 +321,7 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
         let state = start_serialization(h, code, inputs[0], mut out)
         return serialize_call(mut h, code, pc, dst, inputs[0], move state, 0, mut out)
     }
-    if op == "random_bytes" || op == "random_int" || math_builtin(op) {
+    if random_builtin(op) || math_builtin(op) {
         let value = if math_builtin(op) { math_call(mut h, op, inputs, mut out) } else { random_call(mut h, op, inputs, mut out) }
         if out.fatal.is_empty() { write_slot(mut h, dst, move value, mut out) }
         else { callback_error(mut h, code, pc, op, inputs, mut out) }

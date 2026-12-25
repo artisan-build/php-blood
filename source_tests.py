@@ -512,6 +512,7 @@ array_append_by_reference assign_dim_op_same_var bug30407 bug38469 bug44913 bug8
 foreach/bug35106 foreach/foreach gh11171 gh13178_1 gh13178_2 gh13178_5
 bug69891 bug80404 numeric_strings/explicit_cast_leading_numeric_must_work
 type_coercion/float_to_int/negative_zero_check
+type_coercion/float_to_int/non-rep-float-as-int-extra2
 type_coercion/settype/settype_array_nan_with_error_handler type_coercion/settype/settype_array_nan_with_error_handler2
 type_coercion/settype/settype_bool_nan_with_error_handler type_coercion/settype/settype_bool_nan_with_error_handler2
 type_coercion/settype/settype_int_nan_with_error_handler type_coercion/settype/settype_int_nan_with_error_handler2
@@ -1240,6 +1241,16 @@ if __name__ == '__main__':
         }''')
     output = root.parents[1] / 'tests/output'
     random_tests = root.parents[1] / 'ext/random/tests/01_functions'
+    for case in ['mt_getrandmax_basic', 'mt_rand_basic', 'mt_rand_value', 'mt_srand_unknown_mode', 'rand_basic', 'rand_inverted_order']:
+        path = random_tests / (case+'.phpt')
+        if check_fixture(path, read_fixture(path)) != 'pass':
+            raise SystemExit(f'Failed random extension PHPT: {case}')
+        print('PASS', case)
+    compare_source('seeded aliases share both narrow and wide interval draws', b'''<?php
+        srand(-1);
+        $draw = mt_rand(...);
+        var_dump(rand(2, 2), $draw(PHP_INT_MIN, PHP_INT_MAX), rand(17, -10),
+            array_map('mt_rand', [0, 0], [2147483648, 4294967296]), mt_rand());''')
     for case in ['random_bytes', 'random_bytes_error', 'random_int', 'random_int_error']:
         compare_source('random '+case, *fixture_parts(random_tests / (case+'.phpt')))
     compare_source('random integer intervals at signed boundaries', b'''<?php
