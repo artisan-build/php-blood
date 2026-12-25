@@ -1454,6 +1454,11 @@ if __name__ == '__main__':
         $b = $c->getMethod('getFloat')->getParameters()[2];
         echo $b;
         var_dump($b->getDefaultValueConstantName(), $b->getDefaultValue() === Random\IntervalBoundary::ClosedOpen);''')
+    compare_source('Reflection distinguishes inherited engine declarations from concrete prototypes', br'''<?php
+        $contract = new ReflectionClass(Random\CryptoSafeEngine::class);
+        echo $contract, new ReflectionObject(new Random\Engine\Secure);
+        var_dump($contract->getProperties(), $contract->getMethod('generate')->class,
+            (new ReflectionMethod(Random\Engine\Secure::class, 'generate'))->getPrototype()->class);''')
     compare_source('Randomizer consumes a wide draw even for a single possible float', br'''<?php
         $e = new Random\Engine\Mt19937(421);
         $r = new Random\Randomizer($e);
