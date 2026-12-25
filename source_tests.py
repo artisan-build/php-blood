@@ -2094,6 +2094,17 @@ for ($i = 0; $i < 2; ++$i) {
         $it->next();var_dump($it->current());$it->next();var_dump($it->current());
         try{$it->callGetChildren();}catch(TypeError $e){echo $e->getTraceAsString();}
         $it->setMaxDepth(PHP_INT_MAX);var_dump($it->getMaxDepth());''')
+    compare_source('IteratorIterator can select the parent factory while retaining the child receiver', b'''<?php
+        class Items implements IteratorAggregate {
+            function getIterator(): Traversable { return new ArrayIterator([get_called_class()]); }
+        }
+        class MoreItems extends Items {
+            function getIterator(): Traversable { return new ArrayIterator([42]); }
+        }
+        $a=new MoreItems;
+        var_dump(iterator_to_array(new IteratorIterator($a)),iterator_to_array(new IteratorIterator($a,Items::class)));
+        var_dump(iterator_to_array(new IteratorIterator(new ArrayIterator([5]),'Missing')));
+        try { new IteratorIterator($a,'Missing'); } catch (LogicException $e) { echo $e; }''')
     compare_source('iterator wrappers cache values except when reading through NoRewindIterator', b'''<?php
         $a=new ArrayIterator(['first'=>null,'second'=>5]);
         $direct=new NoRewindIterator($a);$cached=new LimitIterator($a,0,1);

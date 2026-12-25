@@ -154,7 +154,8 @@ priv fn wrapped_step(mut h: Heap, code: Vec<Instruction>, id: u64, state: u64, m
     if method == "seek" { Value.Int(pos) } else { Value.Null }
 }
 
-priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, w: Vec<str>, mut out: Output) -> Value {
+priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, pc: u64, mut next: u64, mut out: Output) -> Value {
+    let w = code[pc].words
     let owner = h.tables[id].lineage[0].clone()
     let label = "${dual_owner(owner, name)}::$name"
     let ctor = name == "__construct"
@@ -218,6 +219,8 @@ priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, w: Ve
         return .Null
     }
     let .Object(obj) = arg else { assert false; return .Null }
+    let aggregate = owner == "IteratorIterator" && inherits(h.tables[obj], "IteratorAggregate")
+    let factory = h.tables[obj].lineage[0].clone()
     let offset: i64 = 0
     let limit: i64 = -1
     if caching_iterator(owner) {
@@ -234,21 +237,44 @@ priv fn dual_call(mut h: Heap, code: Vec<Instruction>, id: u64, name: str, w: Ve
         if raw != Value.Null {
             let cast = declared_value(mut h, raw, "string", h.strict, mut out)
             if cast == Value.Undefined { out.fatal = "TypeError: $label(): Argument #2 ($$class) must be of type ?string, ${given_type(h, raw)} given"; return .Null }
-            if h.tables[obj].lineage[0] == "ArrayObject" && !std.text.eq_ignore_ascii_case(binary_text(cast), "ArrayObject") {
-                out.fatal = "LogicException: Class to downcast to not found or not base class or does not implement Traversable"
-                return .Null
+            // Direct iterators validate the argument type but skip class lookup.
+            if aggregate {
+                let text = binary_text(cast)
+                let base = unalias(h, if text.starts_with("\\") { text[1..].clone() } else { text.clone() })
+                factory = ""
+                for ancestor in h.tables[obj].lineage {
+                    if std.text.eq_ignore_ascii_case(ancestor, base) && related_names(h, code, ancestor, "IteratorAggregate", false) {
+                        factory = ancestor.clone()
+                        break
+                    }
+                }
+                if factory.is_empty() {
+                    out.fatal = "LogicException: Class to downcast to not found or not base class or does not implement Traversable"
+                    return .Null
+                }
             }
         }
     }
-    let source = if h.tables[obj].lineage[0] == "ArrayObject" { iterator_view(mut h, code, obj, mut out) } else { move arg }
-    let .Object(root) = source else { return .Null }
+    if aggregate && factory != "ArrayObject" {
+        let target = implementation(code, factory, "getIterator")
+        if target == code.len() || w[0] != "construct" { out.unsupported = true; return .Null }
+        let called = h.tables[obj].lineage[0].clone()
+        next = hook_frame(mut h, code, pc, target, .Object(obj), called, .Aggregate(.Wrapper(move factory)), [], mut out)
+        return .Null
+    }
+    let source = if factory == "ArrayObject" { iterator_view(mut h, code, obj, mut out) } else { move arg }
+    wrap_cursor(mut h, id, move source, offset, limit, mut out)
+    .Null
+}
+
+priv fn wrap_cursor(mut h: Heap, id: u64, move source: Value, offset: i64, limit: i64, mut out: Output) {
+    let .Object(root) = source else { return }
     let kind = h.tables[root].lineage[0].clone()
     if dual_iterator(kind) {
-        if h.tables[root].spl_flags >= 64 { out.unsupported = true; return .Null }
+        if root == id || h.tables[root].spl_flags >= 64 { out.unsupported = true; return }
         h.tables[id].spl_flags = h.tables[root].spl_flags+1
-    } else if kind != "ArrayIterator" && kind != "RecursiveArrayIterator" && !recursive_wrapper(kind) && kind != "EmptyIterator" { out.unsupported = true; return .Null }
+    } else if kind != "ArrayIterator" && kind != "RecursiveArrayIterator" && !recursive_wrapper(kind) && kind != "EmptyIterator" { out.unsupported = true; return }
     initialize_wrapper(mut h, id, move source, offset, limit)
-    .Null
 }
 
 priv fn initialize_wrapper(mut h: Heap, id: u64, move source: Value, offset: i64, limit: i64) {

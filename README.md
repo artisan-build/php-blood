@@ -421,6 +421,8 @@ Both recursive constructors accept a user `IteratorAggregate` that returns a sup
 
 [`IteratorIterator`, `LimitIterator` and `InfiniteIterator`](dual_iterator.blood) cache the current key and value. Move the source separately and `NoRewindIterator` sees the change immediately. A limit of zero is legal at construction, but `rewind()` throws because even the first position lies outside the window. Kin supports stacking these wrappers over native array and empty iterators, not user-defined cursors.
 
+For an `IteratorAggregate`, `new IteratorIterator($child, ParentItems::class)` can select the parent's `getIterator()` while `$this` and `get_called_class()` still refer to the child. Pass an `Iterator` directly and PHP checks the second argument's type but ignores even a nonexistent class name.
+
 [`AppendIterator`](append_iterator.blood) preserves each child's keys. If another reference advances the active child, `key()` still reports the old key until `current()` refreshes both the value and the key. The iterator list returned by `getArrayIterator()` is live.
 
 On an empty `ArrayObject`, `$o[][1] = 2` raises a notice and leaves storage empty. `$o[null][1] = 2` raises a deprecation and writes under the empty string. The Zend offset helpers also exercise `__DIR__ . DIRECTORY_SEPARATOR` paths to supplied files and `preg_quote`, which escapes NUL as `\000` and uses only the first byte of a delimiter.
