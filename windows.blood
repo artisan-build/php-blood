@@ -1104,7 +1104,15 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         if out.unsupported { return .Null }
     }
     if op == "file_get_contents" || op == "fopen" || op == "file" || op == "realpath" || op == "readfile" || op == "stream_resolve_include_path" { return inline_data(mut h, code, op, args, mut out) }
-    if stream_builtin(op) { return stream_operation(mut h, code, op, args, mut out) }
+    if stream_builtin(op) {
+        let first = out.notices.len()
+        let result = stream_operation(mut h, code, op, args, mut out)
+        if first < out.notices.len() && !filter_attach(op) && handles_notice(out, 2) {
+            for arg in args { if arg is .Array(_) || arg is .Object(_) { out.unsupported = true; return .Null } }
+            notice_origin(mut out, first, op, args)
+        }
+        return result
+    }
     if op == "define" { return register_constant(mut h, binary_text(args[0]), args[1], false, [], mut out) }
     if op == "constant" || op == "defined" { return .Null }
     if op == "parse_ini_string" || op == "parse_ini_file" {

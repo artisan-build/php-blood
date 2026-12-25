@@ -121,7 +121,7 @@ priv struct ChunkState { phase: ChunkPhase, remaining: u64 }
 priv enum QuotePhase { Text, Escape, High(u8), Whitespace, Carriage, Separator(u64) }
 
 priv struct ByteFilter {
-    id: i64, mode: i64, kind: str, prepend: bool, removed: bool,
+    id: i64, mode: i64, kind: str, prepend: bool, removed: bool, receiver: u64,
     width: u64, separator: Vec<u8>, binary: bool, force: bool,
     base64: Base64State, pending: Vec<u8>, column: u64,
     quote: QuotePhase, explicit_break: bool, emitted: u64, consumed_end: Option<u64>,
@@ -130,7 +130,7 @@ priv struct ByteFilter {
 
 priv fn new_filter(id: i64, mode: i64, move kind: str, prepend: bool) -> ByteFilter {
     let state = ChunkState { phase: .Start, remaining: 0 }
-    ByteFilter { id, mode, kind: move kind, prepend, removed: false, read: state, write: state,
+    ByteFilter { id, mode, kind: move kind, prepend, removed: false, receiver: 0, read: state, write: state,
         base64: Base64State { bits: 0, buffer: 0, padding: 0 }, pending: [], column: 0,
         quote: .Text, explicit_break: false, emitted: 0, consumed_end: .None,
         width: 0, separator: [13,10], binary: false, force: false }
@@ -356,7 +356,7 @@ priv struct ByteMap { rotate: bool, upper: bool, lower: bool, active: bool }
 priv fn plain_bytes() -> ByteMap { ByteMap { rotate: false, upper: false, lower: false, active: false } }
 
 priv fn compose_filter(mut map: ByteMap, kind: str, prepend: bool) {
-    if kind == "dechunk" || kind == "consumed" || kind.starts_with("convert.") { return }
+    if kind == "user" || kind == "dechunk" || kind == "consumed" || kind.starts_with("convert.") { return }
     map.active = true
     if kind == "string.rot13" { map.rotate = !map.rotate }
     else if !prepend || (!map.upper && !map.lower) {
@@ -691,6 +691,31 @@ priv fn inherited_filter_read(mut h: Heap, code: Vec<Instruction>, op: str, url:
     .Some(.Binary([]))
 }
 
+// Each direction owns a distinct object. Only the last gets a public handle.
+priv fn attach_inherited(mut h: Heap, code: Vec<Instruction>, call: WindowCall, obj: u64, mut out: Output) -> i64 {
+    let .Stream(stream) = call.inputs[0] else { assert false; return 0 }
+    let index = stream_index(mut h, stream)
+    let owner = h.tables[obj].lineage[0]
+    for method in ["filter", "onClose", "__destruct"] {
+        if implementation(code, owner, method) < code.len() { out.unsupported = true; return 0 }
+    }
+    if index == h.streams.len() || h.streams[index].closed || !(h.streams[index].sink is .Memory) ||
+        h.streams[index].buffered_end > h.streams[index].cursor { out.unsupported = true; return 0 }
+    let mode = if call.inputs.len() > 2 && call.inputs[2] is .Int(n) { n & 3 } else { 0 }
+    if mode == 0 { mode = if h.streams[index].writable { 3 } else { 1 } }
+    if !h.streams[index].chain.is_empty() {
+        let first = h.streams[index].chain[0]
+        if mode != 3 || first.receiver == 0 || first.id != 0 || h.streams[index].chain.len() != 1 { out.unsupported = true; return 0 }
+        mode = 2
+    }
+    let handle = if mode == 3 { 0 } else { h.next_resource }
+    if handle != 0 { h.next_resource += 1 }
+    let filter = new_filter(handle, if mode == 3 { 1 } else { mode }, "user", call.op == "stream_filter_prepend")
+    filter.receiver = create(mut h, .Object(obj))
+    h.streams[index].chain.push(move filter)
+    handle
+}
+
 priv fn create_user_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: WindowCall, mut out: Output) -> u64 {
     let .Binary(name) = call.inputs[1] else { assert false; return pc }
     let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
@@ -710,11 +735,18 @@ priv fn create_user_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move ca
     let raw = std.text.from_utf8_slice(h.filters[lookup.index].owner) ?? ""
     let owner = unalias(h, if raw.starts_with("\\") { raw[1..].clone() } else { raw.clone() })
     let target = implementation(code, owner, "onCreate")
-    if !derives(code, owner, "php_user_filter") || target == code.len() { out.unsupported = true; return pc }
+    if !derives(code, owner, "php_user_filter") { out.unsupported = true; return pc }
     let .Object(id) = instantiate(mut h, code, owner, mut out) else { out.unsupported = true; return pc }
     // PHP skips __construct and supplies the stream only during filtering.
     set_detail(mut h, id, 0, .Binary(name[..end].to_vec()))
     set_detail(mut h, id, 1, if call.inputs.len() > 3 { call.inputs[3].clone() } else { .Null })
+    if target == code.len() || h.raised != 0 {
+        let handle = attach_inherited(mut h, code, call, id, mut out)
+        if out.unsupported { return pc }
+        if handle == 0 { return create_user_filter(mut h, code, pc, move call, mut out) }
+        if h.raised == 0 { write_slot(mut h, call.dst, .Stream(handle), mut out) }
+        return pc+1
+    }
     call.filter_attempt += 1
     return hook_frame(mut h, code, pc, target, .Object(id), owner, .BuiltinArgument(move call), [], mut out)
 }
@@ -793,6 +825,13 @@ priv fn resize_stream(mut h: Heap, index: u64, size: u64, mut out: Output) {
 
 priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64, mut out: Output) -> Value {
     let flush = op == "fflush" || op == "rewind" || op == "fseek" || op == "stream_filter_remove"
+    for filter in h.streams[index].chain {
+        if filter.receiver == 0 || filter.mode != 2 { continue }
+        if !flush && count == 0 { return .Int(0) }
+        h.next_resource += 2
+        if !flush { diagnose(mut out, "Warning: $op(): Unprocessed filter buckets remaining on input brigade") }
+        return .Bool(false)
+    }
     if flush {
         let offset = h.streams[index].position
         for filter in mut h.streams[index].chain {
@@ -1114,6 +1153,11 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         for i in 0..h.streams.len() {
             for j in 0..h.streams[i].chain.len() {
                 if h.streams[i].chain[j].id != id { continue }
+                if h.streams[i].chain[j].receiver != 0 {
+                    h.next_resource += 2
+                    diagnose(mut out, "Warning: stream_filter_remove(): Unable to flush filter, not removing")
+                    return .Bool(false)
+                }
                 h.streams[i].chain[j].removed = true
                 if h.streams[i].chain[j].kind == "consumed" {
                     // Closing the filter seeks past whole buckets, including
@@ -1170,6 +1214,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     if index == h.streams.len() { out.unsupported = true; return .Null }
     if filter_attach(op) {
         if h.streams[index].closed { out.unsupported = true; return .Null }
+        for filter in h.streams[index].chain { if filter.receiver != 0 { out.unsupported = true; return .Null } }
         let sink = h.streams[index].sink
         if !(sink is .Memory) && !(sink is .Input) && !(sink is .Temporary) { out.unsupported = true; return .Null }
         let .Binary(name) = args[1] else { assert false; return .Null }
@@ -1251,6 +1296,8 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         op != "ftell" && op != "feof" && !(op == "fclose" && id > 3) { out.unsupported = true; return .Null }
     let unread = h.streams[index].consumed < h.streams[index].decoded.len()
     if unread && (op == "fseek" || op == "ftruncate") { out.unsupported = true; return .Null }
+    let inherited = for filter in h.streams[index].chain { if filter.receiver != 0 && filter.mode == 1 { break true } } else { false }
+    if inherited && (op == "fgetcsv" || op == "stream_get_line" || op == "stream_copy_to_stream") { out.unsupported = true; return .Null }
     if op == "fgetcsv" { return csv_read(mut h, index, args, mut out) }
     if op == "fflush" || op == "rewind" || op == "fseek" {
         let _ = write_bytes(mut h, index, op, [], 0, mut out)
@@ -1271,6 +1318,13 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     }
     if op == "fclose" {
         h.streams[index].closed = true
+        for j in 0..h.streams[index].chain.len() {
+            let root = h.streams[index].chain[j].receiver
+            if root == 0 { continue }
+            if h.streams[index].chain[j].mode == 2 { h.next_resource += 2 }
+            h.streams[index].chain[j].receiver = 0
+            release(mut h, root)
+        }
         h.streams[index].bytes = []
         h.streams[index].decoded = []
         h.streams[index].consumed = 0
@@ -1345,6 +1399,22 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     let start = h.streams[index].cursor
     let size = h.streams[index].bytes.len()
     let available = if start < size { size-start } else { 0 }
+    if inherited && limit != 0 {
+        if h.streams[index].eof {
+            if op == "fpassthru" { return .Int(0) }
+            if op == "fgets" || op == "fgetc" { return .Bool(false) }
+            return .Binary([])
+        }
+        h.next_resource += 2
+        let count = if available < h.streams[index].chunk_size { available } else { h.streams[index].chunk_size }
+        h.streams[index].cursor += count
+        // PSFS_ERR_FATAL marks EOF even if the backing store has more bytes.
+        h.streams[index].eof = true
+        if count != 0 { diagnose(mut out, "Warning: $op(): Unprocessed filter buckets remaining on input brigade") }
+        if op == "stream_get_contents" { return .Binary([]) }
+        if op == "fpassthru" { return .Int(-1) }
+        return .Bool(false)
+    }
     if unread || chunked(h.streams[index].chain, 1) {
         if op == "stream_get_line" {
             let ending = if args.len() == 3 && args[2] is .Binary(text) { text.clone() } else { [] }
