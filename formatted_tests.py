@@ -596,6 +596,7 @@ if __name__ == '__main__':
                      'pass001.1', 'pass001.1_64bit', 'unsupported_type_error', 'json_validate_002',
                      'json_decode_basic', 'json_decode_exceptions', 'json_validate_003', 'json_validate_005'],
             'reflection': ['007', 'ReflectionClass_getParentClass', 'ReflectionClass_getConstant_basic',
+                           'ReflectionClassConstant_getValue',
                            '009', '025', 'constructor_promotion', 'ReflectionClassConstant_basic1', 'ReflectionProperty_basic2',
                            'ReflectionClass_getDocComment_001', 'ReflectionMethod_getDocComment_basic',
                            'ReflectionProperty_getDocComment_basic', 'ReflectionFunction_getDocComment.001',

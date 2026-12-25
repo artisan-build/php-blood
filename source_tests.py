@@ -2083,7 +2083,16 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
                  'isDefaultValueConstant', 'toString']:
         path = reflection / 'internal_parameter_default_value' / ('ReflectionParameter_'+case+'_Internal.phpt')
         compare_source(path.stem, *fixture_parts(path))
+    compare_source('Internal constants retain the declaring class when inherited', br'''<?php
+        foreach ([ReflectionEnum::class, RecursiveTreeIterator::class, SplStack::class] as $name) {
+            foreach ((new ReflectionClass($name))->getReflectionConstants() as $constant) {
+                echo $constant->class, ': ', $constant;
+            }
+        }
+        echo new ReflectionEnumBackedCase(PropertyHookType::class, 'Get');
+        var_dump(ReflectionEnum::IS_FINAL, ReflectionEnumBackedCase::IS_PUBLIC);''')
     for case in ['bug36308', 'ReflectionAttribute_toString', 'ReflectionClass_toString_004', 'ReflectionClass_toString_007',
+                 'ReflectionClassConstant_getValue_typed',
                  'ReflectionProperty_toString_001', 'ReflectionClassConstant_toString_error']:
         path = reflection / (case+'.phpt')
         parts = read_fixture(path)
