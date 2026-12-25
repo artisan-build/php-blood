@@ -1,0 +1,66 @@
+namespace php_blood
+
+// Goualard's gamma-section method (doi:10.1145/3503512). Walk from the
+// endpoint with coarser spacing, reflecting the grid for negative ranges.
+priv fn interval_draw(mut h: Heap, engine: u64, args: Vec<Value>, mut out: Output) -> Value needs { Entropy } {
+    let label = "Random\\Randomizer::getFloat()"
+    let bounds: Vec<f64> = []
+    let names: Vec<str> = ["#1 ($$min)", "#2 ($$max)"]
+    for i in 0..2 {
+        if args[i] == Value.Null && !h.strict {
+            diagnose(mut out, "Deprecated: $label: Passing null to parameter ${names[i]} of type float is deprecated")
+            bounds.push(0.0)
+            continue
+        }
+        let value = declared_value(mut h, args[i], "float", h.strict, mut out)
+        if value == Value.Undefined {
+            out.fatal = "TypeError: $label: Argument ${names[i]} must be of type float, ${given_type(h, args[i])} given"
+            return .Null
+        }
+        bounds.push(as_float(value))
+    }
+    let mode = "ClosedOpen"
+    if args.len() == 3 {
+        if args[2] is .Object(obj) && h.tables[obj].lineage[0] == "Random\\IntervalBoundary" {
+            mode = binary_text(detail(h, obj, 0))
+        } else {
+            out.fatal = "TypeError: $label: Argument #3 ($$boundary) must be of type Random\\IntervalBoundary, ${given_type(h, args[2])} given"
+            return .Null
+        }
+    }
+    for i in 0..2 {
+        if !bounds[i].is_finite() { out.fatal = "ValueError: $label: Argument ${names[i]} must be finite"; return .Null }
+    }
+    let low = bounds[0]
+    let high = bounds[1]
+    if high < low || (high == low && mode != "ClosedClosed") {
+        let relation = if mode == "ClosedClosed" { "greater than or equal to" } else { "greater than" }
+        out.fatal = "ValueError: $label: Argument #2 ($$max) must be $relation argument #1 ($$min)"
+        return .Null
+    }
+    let upward = low.abs() > high.abs()
+    let start = if upward { low } else { high }
+    let end = if upward { high } else { low }
+    let magnitude = start.abs()
+    let step = if magnitude == 0.0 { std.f64.from_bits(1) } else { magnitude-std.f64.from_bits(magnitude.to_bits()-1) }
+    // Scale before subtracting to avoid overflow. Recover the lost low
+    // part when the rounded distance looks like an exact integer.
+    let near = if upward { end/step } else { -end/step }
+    let far = magnitude/step
+    let distance = far+near
+    let steps = distance.to_u64()
+    if distance != distance.trunc() || near > distance-far { steps += 1 }
+    let first: u64 = if (if upward { mode.starts_with("Open") } else { mode.ends_with("Open") }) { 1 } else { 0 }
+    let skip: u64 = if (if upward { mode.ends_with("Open") } else { mode.starts_with("Open") }) { 1 } else { 0 }
+    if steps < first+skip {
+        out.fatal = "ValueError: The given interval is empty, there are no floats between argument #1 ($$min) and argument #2 ($$max)"
+        return .Null
+    }
+    let index = first+draw_offset(mut h, engine, steps-first-skip, std.u64.MAX, mut out)
+    if index == steps { return .Double(end.to_bits()) }
+    // A grid can have more than 2^53 points. Keep the low two bits
+    // separate, and work in quarters until cancellation has taken place.
+    let delta = if upward { step } else { -step }
+    let bulk = start*0.25+(index >> 2).to_f64()*delta
+    .Double((bulk*4.0+(index & 3).to_f64()*delta).to_bits())
+}

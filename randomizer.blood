@@ -43,10 +43,15 @@ priv fn draw_range(mut h: Heap, engine: u64, low: i64, high: i64, mut out: Outpu
     let base = unsigned_bits(low) ^ sign
     let span = (unsigned_bits(high) ^ sign)-base
     let mask: u64 = if span > 0xffffffff { std.u64.MAX } else { 0xffffffff }
+    let rank = base+draw_offset(mut h, engine, span, mask, mut out)
+    if rank < sign { std.i64.MIN+rank.to_i64() } else { (rank-sign).to_i64() }
+}
+
+priv fn draw_offset(mut h: Heap, engine: u64, span: u64, mask: u64, mut out: Output) -> u64 needs { Entropy } {
     let failures: u64 = 0
     loop {
         let bits = engine_word(mut h, engine, mut out) & mask
-        if span > 0xffffffff && h.tables[engine].lineage[0] == "Random\\Engine\\Mt19937" {
+        if mask == std.u64.MAX && h.tables[engine].lineage[0] == "Random\\Engine\\Mt19937" {
             bits = bits | (engine_word(mut h, engine, mut out) << 32)
         }
         if out.unsupported { return 0 }
@@ -58,8 +63,7 @@ priv fn draw_range(mut h: Heap, engine: u64, low: i64, high: i64, mut out: Outpu
             }
             bits %= size
         }
-        let rank = base+bits
-        return if rank < sign { std.i64.MIN+rank.to_i64() } else { (rank-sign).to_i64() }
+        return bits
     }
 }
 
@@ -79,8 +83,12 @@ priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
         return .Null
     }
     let count = (internal_signature("Random\\Randomizer", method).len()-4)/3
-    if method == "getFloat" { out.unsupported = true; return .Null }
-    if args.len() != count {
+    if method == "getFloat" && (args.len() < 2 || args.len() > 3) {
+        let expected = if args.len() < 2 { "at least 2" } else { "at most 3" }
+        out.fatal = "ArgumentCountError: $label() expects $expected arguments, ${args.len()} given"
+        return .Null
+    }
+    if method != "getFloat" && args.len() != count {
         let noun = if count == 1 { "argument" } else { "arguments" }
         out.fatal = "ArgumentCountError: $label() expects exactly $count $noun, ${args.len()} given"
         return .Null
@@ -94,6 +102,7 @@ priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
     let .Object(engine) = h.cells[cell].value else { out.unsupported = true; return .Null }
     if !engine_class(h.tables[engine].lineage[0]) { out.unsupported = true; return .Null }
     let mt = h.tables[engine].lineage[0] == "Random\\Engine\\Mt19937"
+    if method == "getFloat" { return interval_draw(mut h, engine, args, mut out) }
     if method == "nextInt" { return .Int((engine_word(mut h, engine, mut out) >> 1).to_i64()) }
     if method == "nextFloat" {
         let bits = engine_word(mut h, engine, mut out)
@@ -185,6 +194,10 @@ priv fn randomizer_call(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
         let high = spl_integer(mut h, args[1], label, 2, "max", mut out)
         if !out.fatal.is_empty() { return .Null }
         if high < low { out.fatal = "ValueError: $label(): Argument #2 ($$max) must be greater than or equal to argument #1 ($$min)"; return .Null }
+        // Legacy scaling affects getInt, but not shuffles or key selection.
+        if mt && h.tables[engine].engine_words.len() == 626 && h.tables[engine].engine_words[625] == 1 {
+            return .Int(legacy_range(engine_word(mut h, engine, mut out), low, high))
+        }
         return .Int(draw_range(mut h, engine, low, high, mut out))
     }
     if method == "getBytes" {

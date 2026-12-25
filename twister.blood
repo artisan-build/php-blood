@@ -76,15 +76,16 @@ priv fn temper(word: u64) -> u64 {
     x ^ (x >> 18)
 }
 
+priv fn legacy_range(word: u64, low: i64, high: i64) -> i64 {
+    let fraction = (word >> 1).to_f64()/2147483648.0
+    let offset = ((high.to_f64()-low.to_f64()+1.0)*fraction).to_u64()
+    let sign: u64 = 1 << 63
+    let rank = (unsigned_bits(low) ^ sign)+offset
+    if rank < sign { std.i64.MIN+rank.to_i64() } else { (rank-sign).to_i64() }
+}
+
 priv fn twister_range(mut mt: Twister, low: i64, high: i64) -> i64 {
-    // The old floating-point scaling is specific to rand and mt_rand.
-    if mt.legacy {
-        let fraction = (next_word(mut mt) >> 1).to_f64()/2147483648.0
-        let offset = ((high.to_f64()-low.to_f64()+1.0)*fraction).to_u64()
-        let sign: u64 = 1 << 63
-        let rank = (unsigned_bits(low) ^ sign)+offset
-        return if rank < sign { std.i64.MIN+rank.to_i64() } else { (rank-sign).to_i64() }
-    }
+    if mt.legacy { return legacy_range(next_word(mut mt), low, high) }
     engine_range(mut mt, low, high)
 }
 

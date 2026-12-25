@@ -1399,6 +1399,17 @@ if __name__ == '__main__':
         if check_fixture(path, read_fixture(path)) != 'pass':
             raise SystemExit(f'Failed Randomizer PHPT: {case}')
         print('PASS', case)
+    compare_source('Randomizer consumes a wide draw even for a single possible float', br'''<?php
+        $e = new Random\Engine\Mt19937(421);
+        $r = new Random\Randomizer($e);
+        foreach (Random\IntervalBoundary::cases() as $b) {
+            var_dump($r->getFloat(-1.6e308, 1.6e308, $b), $r->getFloat(-10, -3, $b));
+            try { var_dump($r->getFloat(1, 1 + PHP_FLOAT_EPSILON, $b)); }
+            catch (ValueError $x) { echo $x->getMessage(); }
+            var_dump($e->__serialize()[1][624]);
+        }
+        $r = new Random\Randomizer(@new Random\Engine\Mt19937(1, 1));
+        var_dump($r->getInt(-100, 5), $r->shuffleBytes("abcde"), $r->getInt(1, 4294967296));''')
     compare_source('Randomizer changes draw width above a 256 byte alphabet', br'''<?php
         $r = new Random\Randomizer(new Random\Engine\Xoshiro256StarStar(5));
         $s = str_repeat("ab\0Z",64);
