@@ -103,24 +103,28 @@ priv fn read_filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, move call
         else if status != 1 { out.unsupported = true; return pc }
         h.brigades.outgoing = []
     }
-    let first = h.streams[index].consumed
+    let first = h.streams[index].consumed-h.brigades.scanned
     let available = h.streams[index].decoded.len()-first
     let take = if available < h.brigades.limit { available } else { h.brigades.limit }
     let ready = h.streams[index].eof || take == h.brigades.limit
     // fgets checks an existing buffer immediately. During a refill it waits
     // for a whole chunk of output (or EOF) before searching for a newline.
-    if call.op == "fgets" && (ready || h.brigades.input == 0 || take-h.brigades.scanned >= h.streams[index].chunk_size) {
-        for i in h.brigades.scanned..take {
-            if h.streams[index].decoded[first+i] == 10 { take = i+1; ready = true; break }
+    if ready || h.brigades.input == 0 || take-h.brigades.scanned >= h.streams[index].chunk_size {
+        if call.op == "fgets" {
+            for i in h.brigades.scanned..take {
+                if h.streams[index].decoded[first+i] == 10 { take = i+1; ready = true; break }
+            }
+            h.streams[index].position += take-h.brigades.scanned
         }
-        h.streams[index].position += take-h.brigades.scanned
+        // A later callback sees prior fills drained, even though a binary
+        // read only advances the public position when it returns.
+        h.streams[index].consumed = first+take
         h.brigades.scanned = take
     }
     if ready {
         let bytes = h.streams[index].decoded[first..first+take].to_vec()
-        h.streams[index].consumed += take
         if take == available { h.streams[index].decoded = []; h.streams[index].consumed = 0 }
-        h.streams[index].position += take-h.brigades.scanned
+        if call.op != "fgets" { h.streams[index].position += take }
         h.brigades = empty_brigades()
         let failed = take == 0 && (call.op == "fgets" || call.op == "fgetc" || (call.op == "fread" && status == 0))
         write_slot(mut h, call.dst, if failed { .Bool(false) } else { .Binary(move bytes) }, mut out)

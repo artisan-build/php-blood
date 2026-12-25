@@ -700,10 +700,11 @@ priv fn attach_inherited(mut h: Heap, code: Vec<Instruction>, call: WindowCall, 
     for method in ["onClose", "__destruct"] {
         if implementation(code, owner, method) < code.len() { out.unsupported = true; return 0 }
     }
-    if index == h.streams.len() || h.streams[index].closed || !(h.streams[index].sink is .Memory) ||
-        h.streams[index].buffered_end > h.streams[index].cursor { out.unsupported = true; return 0 }
+    if index == h.streams.len() || h.streams[index].closed || h.streams[index].buffered_end > h.streams[index].cursor { out.unsupported = true; return 0 }
     let mode = if call.inputs.len() > 2 && call.inputs[2] is .Int(n) { n & 3 } else { 0 }
     if mode == 0 { mode = if h.streams[index].writable { 3 } else { 1 } }
+    let supplied = h.streams[index].sink is .Input && !h.streams[index].writable && mode == 1
+    if !supplied && !(h.streams[index].sink is .Memory) { out.unsupported = true; return 0 }
     let custom = implementation(code, owner, "filter") < code.len()
     if custom && mode != 1 { out.unsupported = true; return 0 }
     if !h.streams[index].chain.is_empty() {
