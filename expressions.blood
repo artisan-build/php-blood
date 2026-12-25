@@ -1029,7 +1029,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
     let count: u64 = 0
     let unpacked = false
     let named = named_lookup(p, mut count, mut unpacked)
-    if (op == "clone" || op == "parse_str" || op == "getopt" || op == "similar_text" || op == "sscanf") && unpacked {
+    if (op == "clone" || op == "parse_str" || op == "getopt" || op == "similar_text" || scan_builtin(op)) && unpacked {
         p.cursor -= 1
         let callback = temporary(mut p)
         emit(mut p, line, ["set", callback.clone(), "s${std.enc.hex_str(op)}"])
@@ -1069,7 +1069,7 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             expect(mut p, ":")?
             index = base
             while index-base < labels.len() && labels[index-base] != label { index += 1 }
-            if (variadic_window(op) || op == "array_push" || op == "array_unshift") && (labels[0] == "arrays" || label != labels[0]) && !(op == "sscanf" && label == "format") {
+            if (variadic_window(op) || op == "array_push" || op == "array_unshift") && (labels[0] == "arrays" || label != labels[0]) && !(scan_builtin(op) && label == "format") {
                 let arg = expression(mut p)?
                 let saved = temporary(mut p)
                 emit(mut p, line, ["copy", saved.clone(), move arg])
@@ -1091,13 +1091,13 @@ priv fn lookup_arguments(mut p: Parser, line: u64, dst: str) fails { std.Malform
             if !accept(mut p, ",") { expect(mut p, ")")?; break }
             continue
         }
-        let output = (op == "sscanf" && index >= base+2) || ((array_edit(op) && op != "array_multisort" || op == "settype") && index == base) || (replacement_call(op) && index == base+3) ||
+        let output = (scan_builtin(op) && index >= base+2) || ((array_edit(op) && op != "array_multisort" || op == "settype") && index == base) || (replacement_call(op) && index == base+3) ||
             (op == "headers_sent" && index < base+2) || (op == "parse_str" && index == base+1) || ((op == "getopt" || op == "similar_text" || preg_builtin(op)) && index == base+2) || (preg_replace_op(op) && index == base+4)
         let spread = (variadic_window(op) || op == "array_multisort" || (array_edit(op) && index > base)) && accept(mut p, "...")
         let reference = op == "array_multisort" && !bare_globals(p) && (peek(p).starts_with("$$") || static_access(p))
         let arg = if output {
             let saved = temporary(mut p)
-            output_argument(mut p, op, saved, index-base+1, if op == "sscanf" { "" } else { labels[index-base] })?
+            output_argument(mut p, op, saved, index-base+1, if scan_builtin(op) { "" } else { labels[index-base] })?
             move saved
         } else if reference { reference_path(mut p, line)? } else { expression(mut p)? }
         if !error.is_empty() { emit(mut p, line, ["argument_error", move error]) }

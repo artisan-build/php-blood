@@ -775,6 +775,8 @@ The first argument also depends on how the caller produced it. `array_walk([1, 2
 
 [`sscanf`](scan_fields.blood) scans bytes into an array or into caller variables. In `sscanf('12 abc', '%*d %s', $word)` the `*` discards `12`, but the return value still counts both matches. A failed conversion leaves its output variable alone. Kin limits positional fields to 4,096 slots.
 
+`fscanf` uses the same scanner for in-memory streams. It reads a line before validating the format. `%z` consumes the whole line and throws a `ValueError`, but the same invalid format at end of stream returns `false`.
+
 `substr_compare('', 'x', PHP_INT_MAX, 0)` returns `0`. With no bytes to compare, PHP skips the offset check. Change the length to `1` and the same call throws a `ValueError`. A negative offset past the start clamps to byte zero.
 
 [String comparisons](byte_comparison.blood) cover `strcmp`, `strncmp`, `strnatcmp` and their case-insensitive counterparts. Natural order treats `02` and `2` as equal but puts `v02` before `v2`. The [base conversions](bitwise.blood) `decbin`, `decoct` and `dechex` render negative integers as unsigned 64-bit patterns.
