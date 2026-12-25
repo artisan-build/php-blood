@@ -1392,6 +1392,19 @@ if __name__ == '__main__':
         if check_fixture(path, read_fixture(path)) != 'pass':
             raise SystemExit(f'Failed random engine PHPT: {case}')
         print('PASS', case)
+    for case in ['serialize_disallowed', 'methods/__serialize_indirects', 'gh_19765_unserialize',
+                 'gh_9186_unserialize', 'methods/getInt_gh9415']:
+        path = random_tests.parent / '03_randomizer' / (case+'.phpt')
+        if check_fixture(path, read_fixture(path)) != 'pass':
+            raise SystemExit(f'Failed Randomizer PHPT: {case}')
+        print('PASS', case)
+    compare_source('Randomizer shares draws and chains the cause of a failed restore', br'''<?php
+        $e = new Random\Engine\Mt19937(87);
+        $r = new Random\Randomizer(engine: $e);
+        var_dump($r->nextInt(), $r->nextFloat(), bin2hex($r->getBytes(5)), bin2hex($e->generate()));
+        $copy = unserialize(serialize($r));
+        try { $r->__unserialize($r->__serialize()); } catch (Exception $x) { echo $x; }
+        var_dump($r->getInt(max: PHP_INT_MAX, min: PHP_INT_MIN), $copy->getInt(PHP_INT_MIN, PHP_INT_MAX));''')
     compare_source('PCG jumps compose and rejected distances leave the state alone', br'''<?php
         $a = new Random\Engine\PcgOneseq128XslRr64("12345678abcdefgh");
         $b = clone $a;

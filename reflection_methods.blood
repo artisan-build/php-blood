@@ -26,11 +26,29 @@ priv fn reflected_collection_interface(owner: str) -> bool {
 }
 
 priv fn native_method_table(owner: str) -> bool {
-    engine_class(owner) || owner == "Random\\Engine" || owner == "Random\\CryptoSafeEngine" || owner == "Generator" || owner == "Fiber" || date_reflector(owner) || linked_type(owner) || owner == "SplObjectStorage" || owner == "php_user_filter" || reflected_collection_interface(owner)
+    random_class(owner) || owner == "Random\\Engine" || owner == "Random\\CryptoSafeEngine" || owner == "Generator" || owner == "Fiber" || date_reflector(owner) || linked_type(owner) || owner == "SplObjectStorage" || owner == "php_user_filter" || reflected_collection_interface(owner)
 }
 
 priv fn internal_signature(owner: str, name: str) -> Vec<str> {
     if reflected_collection_interface(owner) { return collection_header(synthetic_owner(owner, name), name) }
+    if owner == "Random\\Randomizer" {
+        let label = "$owner::$name"
+        return match name {
+            "__construct" => ["internal_method", label, "public", "", "$$engine", "n", "?Random\\Engine"],
+            "nextInt" => ["internal_method", label, "public", "int"],
+            "nextFloat" => ["internal_method", label, "public", "float"],
+            "getInt" => ["internal_method", label, "public", "int", "$$min", "", "int", "$$max", "", "int"],
+            "getFloat" => ["internal_method", label, "public", "float", "$$min", "", "float", "$$max", "", "float", "$$boundary", "#Random\\IntervalBoundary::ClosedOpen", "Random\\IntervalBoundary"],
+            "getBytes" => ["internal_method", label, "public", "string", "$$length", "", "int"],
+            "getBytesFromString" => ["internal_method", label, "public", "string", "$$string", "", "string", "$$length", "", "int"],
+            "shuffleArray" => ["internal_method", label, "public", "array", "$$array", "", "array"],
+            "shuffleBytes" => ["internal_method", label, "public", "string", "$$bytes", "", "string"],
+            "pickArrayKeys" => ["internal_method", label, "public", "array", "$$array", "", "array", "$$num", "", "int"],
+            "__serialize" => ["internal_method", label, "public", "array"],
+            "__unserialize" => ["internal_method", label, "public", "void", "$$data", "", "array"],
+            _ => [],
+        }
+    }
     if engine_class(owner) || owner == "Random\\Engine" || owner == "Random\\CryptoSafeEngine" {
         if !internal_methods(owner).contains(name) { return [] }
         let label = "$owner::$name"

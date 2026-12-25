@@ -65,7 +65,7 @@ priv fn serialize_container(h: Heap, code: Vec<Instruction>, wrapper: u64, objec
             return
         }
         let fallback = if inherits(t, "Serializable") { "serialize" } else { "__sleep" }
-        if !t.engine_words.is_empty() || inherits(t, "SplObjectStorage") || array_backed(t) || linked_backed(t) || heap_backed(t) || implementation(code, name, "__serialize") < code.len() || implementation(code, name, fallback) < code.len() || (dormant(t) && !t.skip_serialization_init) {
+        if name == "Random\\Randomizer" || !t.engine_words.is_empty() || inherits(t, "SplObjectStorage") || array_backed(t) || linked_backed(t) || heap_backed(t) || implementation(code, name, "__serialize") < code.len() || implementation(code, name, fallback) < code.len() || (dormant(t) && !t.skip_serialization_init) {
             state.hook = .Some(wrapper)
             return
         }
@@ -255,8 +255,9 @@ priv fn serialize_continue(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: st
         let name = h.tables[id].lineage[0].clone()
         let target = implementation(code, name, "__serialize")
         let storage = inherits(h.tables[id], "SplObjectStorage")
-        if target == code.len() && (storage || !h.tables[id].engine_words.is_empty() || array_backed(h.tables[id]) || linked_backed(h.tables[id]) || heap_backed(h.tables[id])) {
+        if target == code.len() && (storage || name == "Random\\Randomizer" || !h.tables[id].engine_words.is_empty() || array_backed(h.tables[id]) || linked_backed(h.tables[id]) || heap_backed(h.tables[id])) {
             let fields = if storage { storage_payload(mut h, id) }
+                else if name == "Random\\Randomizer" { randomizer_payload(mut h, id) }
                 else if !h.tables[id].engine_words.is_empty() { engine_payload(mut h, id, false) }
                 else if heap_backed(h.tables[id]) { heap_payload(mut h, id, false) }
                 else if linked_backed(h.tables[id]) { linked_payload(mut h, id) } else { array_payload(mut h, id) }
