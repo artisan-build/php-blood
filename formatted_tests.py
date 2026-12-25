@@ -54,6 +54,7 @@ COMPANIONS = {
     ROOT.parents[1] / 'tests/lang/016.inc': 'a2b3040a39092dedb2fa3d9325718a2ced4f0c491b244a3551eebd64d5f8d002',
     ROOT.parents[1] / 'tests/lang/inc.inc': '6f3df4b440a8cbe108df6d5ca79283f23d7a1fb44440da153566ee3fbe1a4787',
     ROOT.parents[1] / 'tests/lang/include_files/function.inc': '3c3c69b088c559b2bc01aac51e228da81a4d67a7e24521c0a68fa309cf273e42',
+    ROOT.parents[1] / 'tests/lang/include_files/eval.inc': 'd1d70d7856c13bbf1e5d41a4151fe305e14de8a81c0f548e9ebf74c5b1ea8e0d',
     ROOT.parents[1] / 'tests/lang/include_files/echo.inc': '6f3df4b440a8cbe108df6d5ca79283f23d7a1fb44440da153566ee3fbe1a4787',
     ROOT.parents[1] / 'tests/lang/inc_throw.inc': 'a53bd2cc9bb57347f0d0d4966da13baf43b69bbc23cb6a7bdde725c4aa5b8781',
     ROOT / 'namespaces/ns_022.inc': '836295ae507426bf23e158f551b58992288d3a909b85692fd139bbd2428807b8',
