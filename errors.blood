@@ -76,13 +76,16 @@ priv fn fallback(mut out: Output, notice: Notice) {
     display_error(mut out, "$label: ", notice.text, notice.line)
 }
 
+priv fn handles_notice(out: Output, level: i64) -> bool {
+    if out.handlers.is_empty() { return false }
+    let handler = out.handlers[out.handlers.len()-1]
+    handler.root != 0 && (handler.mask & level) != 0
+}
+
 priv fn report(mut out: Output, move notice: Notice) {
-    if !out.handlers.is_empty() {
-        let handler = out.handlers[out.handlers.len()-1]
-        if handler.root != 0 && (handler.mask & notice.level) != 0 {
-            out.notices.push(PendingNotice { notice: move notice, file: out.file.clone(), builtin: "", inputs: [], before_call: false, linking: false, offset: .None, exit_status: .None })
-            return
-        }
+    if handles_notice(out, notice.level) {
+        out.notices.push(PendingNotice { notice: move notice, file: out.file.clone(), builtin: "", inputs: [], before_call: false, linking: false, offset: .None, exit_status: .None })
+        return
     }
     fallback(mut out, notice)
 }

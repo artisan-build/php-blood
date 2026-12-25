@@ -267,6 +267,8 @@ priv fn window_labels(op: str) -> Vec<str> {
         "strip_tags" => ["string", "allowed_tags"],
         "nl2br" => ["string", "use_xhtml"],
         "highlight_string" => ["string", "return"],
+        "highlight_file" | "show_source" => ["filename", "return"],
+        "php_strip_whitespace" => ["filename"],
         "ucwords" => ["string", "separators"],
         "trim" | "ltrim" | "rtrim" | "chop" | "addcslashes" => ["string", "characters"],
         "str_repeat" => ["string", "times"],
@@ -442,7 +444,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
     let pending = call.inputs.len()
     let hooks: Vec<u64> = []
     if call.op == "setlocale" && call.trace.is_empty() && !call.inputs.is_empty() { call.trace.push(call.inputs[0].clone()) }
-    if (call.op == "number_format" || call.op == "round" || call.op == "base_convert" || file_digest(call.op)) && call.trace.is_empty() && call.inputs.len() > 1 { call.trace = call.inputs.clone() }
+    if (call.op == "number_format" || call.op == "round" || call.op == "base_convert" || file_digest(call.op) || file_highlight(call.op)) && call.trace.is_empty() && call.inputs.len() > 1 { call.trace = call.inputs.clone() }
     if !h.loaders.is_empty() && (class_probe(call.op) || call.op == "spl_autoload_call") {
         call.trace = call.inputs.clone()
     }
@@ -573,7 +575,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
         // Only the category is converted in a local. Strings change in place.
         call.trace.truncate(1)
         for i in 1..call.inputs.len() { call.trace.push(call.inputs[i].clone()) }
-    } else if (call.op == "round" || call.op == "base_convert" || file_digest(call.op)) && !call.trace.is_empty() {
+    } else if (call.op == "round" || call.op == "base_convert" || file_digest(call.op) || file_highlight(call.op)) && !call.trace.is_empty() {
         call.trace[0] = call.inputs[0].clone()
     } else if call.op == "number_format" && !call.trace.is_empty() {
         // PHP converts the precision in a local, unlike the number and separators.
@@ -887,7 +889,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             out.fatal = "TypeError: $op(): Argument $parameter must be of type $expected, ${given_type(h, raw)} given"
             return .Null
         }
-        if (op == "fnmatch" || file_digest(op)) && value is .Binary(bytes) && bytes.contains(0) {
+        if (op == "fnmatch" || file_digest(op) || file_highlight(op)) && value is .Binary(bytes) && bytes.contains(0) {
             out.fatal = "ValueError: $op(): Argument $parameter must not contain any null bytes"
             return .Null
         }

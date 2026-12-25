@@ -2508,6 +2508,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'streams/stream_context_create_error', 'streams/stream_context_set_options_basic',
                  'streams/stream_context_get_params_001', 'streams/stream_context_set_params_notification_error',
                  'streams/stream_context_set_params_notification_valid_then_invalid',
+                 'strings/show_source_basic', 'strings/show_source_variation1', 'strings/show_source_variation2', 'strings/bug71806',
                  'strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',
                  'array/sort/uasort_variation8', 'array/sort/uasort_variation10', 'array/sort/uasort_variation11']:
@@ -3397,7 +3398,12 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(stream_context_create(),stream_context_get_default());
         try { md5_file('',0); } catch (ValueError $e) { echo $e; }
         try { sha1_file("bad\0path",[]); } catch (ValueError $e) { echo $e; }''')
-    for call, path in product(['file_get_contents', 'file', 'md5_file', 'sha1_file'], ['README.md', 'file:///example', 'https://example.invalid', 'php://stdin']):
+    compare_source('highlighting uses include policy and skips handlers during path errors', b'''<?php
+        set_error_handler(function($level,$text){echo $text,";";});
+        var_dump(highlight_file('data:,x',true),show_source(...['php://memory',true]));
+        try { show_source(''); } catch (ValueError $e) { echo $e->getMessage(); }
+        var_dump(error_get_last(),stream_context_create());''')
+    for call, path in product(['file_get_contents', 'file', 'md5_file', 'sha1_file', 'highlight_file', 'show_source', 'php_strip_whitespace'], ['README.md', 'file:///example', 'https://example.invalid', 'php://stdin']):
         source = f'<?php var_dump({call}("{path}"));'.encode()
         if run(['./php_blood', '--php'], source) != (2, b'', b'Unsupported PHP operands on line 1\n'):
             raise SystemExit(f'Expected {call} to reject external stream: {path}')

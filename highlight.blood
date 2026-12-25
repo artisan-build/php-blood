@@ -2,7 +2,10 @@ namespace php_blood
 
 // The compiler drops comments, whitespace and delimiters. Highlighting needs
 // their original spelling, including the whitespace after each token.
-priv struct Highlight { html: std.bytes.Bytes, palette: Vec<Vec<u8>>, aliases: Vec<u64>, color: u64 }
+priv struct Highlight {
+    html: std.bytes.Bytes, palette: Vec<Vec<u8>>, aliases: Vec<u64>, color: u64,
+    strip: bool, space: bool, after_document: bool
+}
 
 priv fn highlight_index(name: str) -> u64 {
     match name {
@@ -13,6 +16,26 @@ priv fn highlight_index(name: str) -> u64 {
 
 priv fn paint(mut view: Highlight, s: str, begin: u64, end: u64, token: str) {
     if begin == end || view.html.len() > 1048576 { return }
+    if view.strip {
+        // PHP consumes one more token after a heredoc label before writing LF.
+        if view.after_document {
+            if !token.is_empty() { view.html.push_str(s[begin..end]) }
+            view.html.push_byte('\n')
+            view.space = true
+            view.after_document = false
+            return
+        }
+        // A comment neither inserts a separator nor ends a whitespace run.
+        if token == "highlight.comment" { return }
+        if token.is_empty() {
+            if !view.space { view.html.push_byte(' ') }
+            view.space = true
+        } else {
+            view.space = false
+            view.html.push_str(s[begin..end])
+        }
+        return
+    }
     let index = highlight_index(token)
     let color = if index == std.u64.MAX { view.color } else { view.aliases[index] }
     if view.color != color {
@@ -96,6 +119,7 @@ priv fn paint_document(mut view: Highlight, s: str, start: u64) -> u64 {
         if s[i..].starts_with(name) && (stop == s.len() || !identifier_byte(s.byte(stop))) {
             paint_string(mut view, s, body, row, quote != 39)
             paint(mut view, s, row, stop, "highlight.keyword")
+            view.after_document = view.strip
             return stop
         }
         while i < s.len() && s.byte(i) != '\n' && s.byte(i) != '\r' { i += 1 }
@@ -105,10 +129,11 @@ priv fn paint_document(mut view: Highlight, s: str, start: u64) -> u64 {
     i
 }
 
-priv fn highlight_source(h: Heap, s: str, capture: bool, mut out: Output) -> Value {
+priv fn highlight_source(h: Heap, s: str, capture: bool, strip: bool, mut out: Output) -> Value {
     let short_tags = ini_enabled(h.short_tag_setting.current)
-    let view = Highlight { html: std.bytes.Bytes.new(), palette: [], aliases: [], color: 0 }
+    let view = Highlight { html: std.bytes.Bytes.new(), palette: [], aliases: [], color: 0, strip, space: false, after_document: false }
     for i in 0..h.highlight.len() {
+        if strip { break }
         // Equal interned colors share a span even across different token kinds.
         let alias = i
         for j in 0..i { if h.highlight[j] == h.highlight[i] { alias = j; break } }
@@ -118,9 +143,11 @@ priv fn highlight_source(h: Heap, s: str, capture: bool, mut out: Output) -> Val
         for b in h.highlight[i] { if b == 0 { break }; bytes.push(b) }
         view.palette.push(move bytes)
     }
-    view.html.push_str("<pre><code style=\"color: ")
-    view.html.push_bytes(view.palette[0])
-    view.html.push_str("\">")
+    if !strip {
+        view.html.push_str("<pre><code style=\"color: ")
+        view.html.push_bytes(view.palette[0])
+        view.html.push_str("\">")
+    }
     let php = false
     let member = false
     let i: u64 = 0
@@ -134,13 +161,15 @@ priv fn highlight_source(h: Heap, s: str, capture: bool, mut out: Output) -> Val
             paint(mut view, s, start, i, "highlight.html")
             if i == s.len() { break }
             let stop = i + (if php_tag(s, i) { 5 } else if s[i..].starts_with("<?=") { 3 } else { 2 })
+            // The long opening tag owns its first whitespace character.
+            if strip && stop == i+5 && stop < s.len() { stop = after_newline(s, stop) }
             paint(mut view, s, i, stop, "highlight.default")
             i = stop
             php = true
             continue
         }
         i += 1
-        if numeric_space(c) { color = "" }
+        if horizontal(c) || c == '\n' || c == '\r' || (!strip && numeric_space(c)) { color = "" }
         else if c == '?' && s[start..].starts_with("?>") {
             i += 1
             if i < s.len() && (s.byte(i) == '\n' || s.byte(i) == '\r') { i = after_newline(s, i) }
@@ -165,7 +194,7 @@ priv fn highlight_source(h: Heap, s: str, capture: bool, mut out: Output) -> Val
         } else if c == '<' && s[start..].starts_with("<<<") {
             let stop = paint_document(mut view, s, start)
             if stop > start { i = stop; continue }
-        } else if c == 39 || c == 34 {
+        } else if c == 39 || c == 34 || (strip && c == '`') {
             while i < s.len() {
                 let b = s.byte(i)
                 i += 1
@@ -202,6 +231,7 @@ priv fn highlight_source(h: Heap, s: str, capture: bool, mut out: Output) -> Val
         } else { member = c == '>' && start > 0 && s.byte(start-1) == '-' }
         paint(mut view, s, start, i, color)
     }
+    if strip { return .Binary(view.html.into_vec()) }
     if view.color != 0 { view.html.push_str("</span>") }
     view.html.push_str("</code></pre>")
     if view.html.len() > 1048576 { out.unsupported = true; return .Null }

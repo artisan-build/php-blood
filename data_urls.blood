@@ -610,6 +610,12 @@ priv fn supplied_index(h: Heap, path: str) -> u64 {
 priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
     let .Binary(input) = args[0] else { assert false; return .Null }
     if input.is_empty() && (op == "readfile" || file_digest(op)) { out.fatal = "ValueError: Path must not be empty"; return .Null }
+    if input.is_empty() && file_highlight(op) {
+        // The pending ValueError prevents entry into a matching user handler.
+        if op != "php_strip_whitespace" && !handles_notice(out, 2) { diagnose(mut out, "Warning: $op(): Failed opening '' for highlighting") }
+        out.fatal = "ValueError: Path must not be empty"
+        return .Null
+    }
     if input.contains(0) {
         let label = if op == "realpath" { "path" } else { "filename" }
         out.fatal = "ValueError: $op(): Argument #1 ($$$label) must not contain any null bytes"
@@ -633,13 +639,23 @@ priv fn inline_data(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     if !source && !memory && !sink && !prefix.starts_with("data:") { out.unsupported = true; return .Null }
     let wrapper = wrapper_index(h, if source { "file" } else if memory || sink { "php" } else { "data" })
     if wrapper == h.wrappers.len() || !h.wrappers[wrapper].native { out.unsupported = true; return .Null }
+    if file_highlight(op) && prefix.starts_with("data:") {
+        // The compiler opens highlighted files under include policy.
+        let url = binary_text(args[0])
+        if url.is_empty() { out.unsupported = true; return .Null }
+        diagnose(mut out, "Warning: $op(): data:// wrapper is disabled in the server configuration by allow_url_include=0")
+        diagnose(mut out, "Warning: $op($url): Failed to open stream: no suitable wrapper could be found")
+        if op == "php_strip_whitespace" { return .Binary([]) }
+        diagnose(mut out, "Warning: $op(): Failed opening '$url' for highlighting")
+        return .Bool(false)
+    }
     let context: u64 = if op == "fopen" { 3 } else { 2 }
     if args.len() > context && args[context] is .Stream(handle) {
         if !context_resource(h, handle) {
             out.fatal = "TypeError: $op(): supplied resource is not a valid Stream-Context resource"
             return .Null
         }
-    } else if !file_digest(op) { let _ = default_context(mut h) }
+    } else if !file_digest(op) && !file_highlight(op) { let _ = default_context(mut h) }
     if sink {
         let modes: Vec<str> = ["w", "wb", "wt", "a", "ab", "at"]
         if !modes.contains(binary_text(args[1])) { out.unsupported = true; return .Null }
