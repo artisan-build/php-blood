@@ -236,7 +236,8 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
             } else { write_slot(mut h, w[2], .Null, mut out) }
             return site+1
         }
-        if (spl_backed(h.tables[id]) && !heap_backed(h.tables[id]) && target == code.len()) || owner == "WeakMap" || owner == "SplObjectStorage" {
+        let storage = inherits(h.tables[id], "SplObjectStorage")
+        if (((spl_backed(h.tables[id]) && !heap_backed(h.tables[id])) || storage) && target == code.len()) || owner == "WeakMap" {
             if owner == "WeakMap" && parts[1] == "+" { out.fatal = "Error: Cannot append to WeakMap"; return pc }
             let fixed = fixed_backed(h.tables[id])
             if fixed && parts[1] == "+" { out.fatal = "Error: [] operator not supported for SplFixedArray"; return pc }
@@ -246,7 +247,7 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
             let value = if op == "copy" { read_value(h, w[2], mut out) } else { Value.Null }
             let nested = op == "dimension" && w.len() == 4 && w[3] == "nested"
             let linked = linked_backed(h.tables[id])
-            let live = nested && !fixed && !linked && owner != "SplObjectStorage"
+            let live = nested && !fixed && !linked && !storage
             let cell = storage_offset(mut h, id, if live { "nested" } else { op.clone() }, move key, move value, mut out)
             if fixed && op == "dimension" && w.len() == 4 {
                 fixed_update(mut h, code, owner, w[3], mut out)
@@ -260,7 +261,7 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
                 bind(mut h, dst, cell)
             } else if op == "ref" {
                 let dst = code[if argument { pc+1 } else { pc }].words[1]
-                if owner == "SplObjectStorage" || fixed || linked {
+                if storage || fixed || linked {
                     diagnose(mut out, "Notice: Indirect modification of overloaded element of $owner has no effect")
                     let copy = h.cells[cell].value.clone()
                     if argument { write_slot(mut h, dst, move copy, mut out) }
@@ -276,7 +277,7 @@ priv fn dimension_at(mut h: Heap, code: Vec<Instruction>, pc: u64, root: u64, pa
                 }
             } else if op == "isset" {
                 let indirect = array_backed(h.tables[id]) && h.tables[iterator_storage(h, id)].handle != 0
-                let yes = cell != 0 && (owner == "SplObjectStorage" || linked || indirect || h.cells[cell].value != Value.Null)
+                let yes = cell != 0 && (storage || linked || indirect || h.cells[cell].value != Value.Null)
                 write_slot(mut h, w[2], .Bool(yes), mut out)
             } else if op == "dimension" {
                 let result = if cell == 0 { Value.Null } else { h.cells[cell].value.clone() }

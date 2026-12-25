@@ -246,6 +246,7 @@ priv fn seek_array(mut h: Heap, id: u64, n: i64, mut out: Output) {
 }
 
 priv fn native_step(mut h: Heap, id: u64, method: str, mut out: Output) -> Value {
+    if inherits(h.tables[id], "SplObjectStorage") { return object_storage_call(mut h, id, ["invoke", method.clone(), "", ""], mut out) }
     if inherits(h.tables[id], "EmptyIterator") {
         if method == "valid" { return .Bool(false) }
         if method == "key" || method == "current" {
@@ -431,12 +432,18 @@ priv fn array_iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut ne
         else if w[0] != "construct" && !out.unsupported { write_slot(mut h, w[2], move result, mut out) }
         return true
     }
-    if h.tables[id].lineage[0] == "SplObjectStorage" {
-        let result = object_storage_call(mut h, id, w, mut out)
+    if native == "SplObjectStorage" {
+        let parts = w[1].split("::")
+        let owner = if parts.len() == 2 { class_name(h, code, parts[0]) } else { h.tables[id].lineage[0].clone() }
+        let method_name = parts[parts.len()-1]
+        if implementation(code, owner, method_name) < code.len() { return false }
+        let args = w.clone()
+        args[1] = method_name.clone()
+        let result = object_storage_call(mut h, id, args, mut out)
         if !out.fatal.is_empty() {
-            let method = match std.text.ascii_lower_str(w[1]) {
+            let method = match std.text.ascii_lower_str(method_name) {
                 "gethash" => "getHash", "offsetget" => "offsetGet", "offsetset" => "offsetSet",
-                "offsetexists" => "offsetExists", "offsetunset" => "offsetUnset", _ => std.text.ascii_lower_str(w[1]),
+                "offsetexists" => "offsetExists", "offsetunset" => "offsetUnset", _ => std.text.ascii_lower_str(method_name),
             }
             builtin_error(mut h, code, pc, "SplObjectStorage->$method", 4, mut out)
         } else if !out.unsupported { write_slot(mut h, w[2], move result, mut out) }
