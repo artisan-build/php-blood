@@ -178,6 +178,9 @@ def check_fixture(path, parts):
 def check_output(kind, source, expected, options=None, *, script=None, units=(), missing=None):
     # run-tests.php sets E_ALL. Unlike -1, this is observable as 30719 on 8.5.
     options = {b'error_reporting': 30719, **(options or {})}
+    # The explicit inline setting is already applied for EXPECT validation.
+    # Keep the additional stderr comparison, without passing duplicate -d flags.
+    options.pop(b'display_errors', None)
     arguments = options.pop(b'ARGS', [])
     environment = options.pop(b'ENV', {})
     prepend = options.pop(b'auto_prepend_file', None)
@@ -642,7 +645,7 @@ if __name__ == '__main__':
                          'assert/assert', 'assert/assert03', 'assert/assert04', 'assert/assert_basic',
                          *(f'assert/assert_basic{i}' for i in range(1, 7)), 'assert/assert_variation',
                          'assert/assert_closures', 'assert/assert_closures_multiple',
-                         'assert/assert_custom_exception', 'assert/assert_options_error',
+                         'assert/assert_custom_exception', 'assert/assert_options_error', 'assert/assert_error2',
                          'assert/assert_return_value', 'assert/assert_warnings',
                          'array/array_udiff_assoc_basic', 'array/array_uintersect_assoc_basic',
                          'array/array_udiff_basic', 'array/array_uintersect_basic',

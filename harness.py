@@ -255,6 +255,8 @@ def parse_fixture(data, path=None):
                 directives.add(name)
                 if name == b'zend.assertions' and value in (b'0', b'-1'):
                     options[name] = int(value)
+                elif name == b'display_errors' and value == b'1':
+                    options[name] = 1
                 elif name == b'assert.exception' and value == fixture_defaults()[name]:
                     continue
                 elif name in (b'assert.active', b'assert.warning', b'assert.exception', b'assert.bail') and value in (b'0', b'1'):

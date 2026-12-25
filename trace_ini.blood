@@ -91,23 +91,19 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
             _ => { out.unsupported = true; return .Null },
         }
         let old = h.assert_flags[index].current.clone()
-        if op == "ini_restore" {
-            if index == 1 && h.assert_callback_modified {
-                set_assert_callback(mut h, .Null)
-                h.assert_callback_modified = false
-                if !h.assert_flags[index].initial.is_empty() { diagnose(mut out, "Deprecated: $op(): $name INI setting is deprecated") }
-            }
-            h.assert_flags[index].current = h.assert_flags[index].initial.clone()
-            return .Null
-        }
-        if write {
-            let .Binary(bytes) = convert(mut h, args[1], "string", mut out) else { return .Null }
+        let restore = op == "ini_restore"
+        // Even a write of the startup value makes the next restore run the INI hook.
+        if restore && !h.assert_modified[index] { return .Null }
+        if write || restore {
+            let value = if restore { Value.Binary(h.assert_flags[index].initial.clone()) } else { convert(mut h, args[1], "string", mut out) }
+            let .Binary(bytes) = value else { return .Null }
             if index == 1 {
-                set_assert_callback(mut h, if bytes.is_empty() { .Null } else { .Binary(bytes.clone()) })
-                h.assert_callback_modified = true
+                set_assert_callback(mut h, if restore || bytes.is_empty() { .Null } else { .Binary(bytes.clone()) })
             }
+            h.assert_modified[index] = write
             if (if index == 1 { !bytes.is_empty() } else { ini_enabled(bytes) == (index == 2) }) { diagnose(mut out, "Deprecated: $op(): $name INI setting is deprecated") }
             h.assert_flags[index].current = bytes.clone()
+            if restore { return .Null }
         }
         return .Binary(move old)
     }

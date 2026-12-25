@@ -56,6 +56,20 @@ int(0)
 '''
     if check_fixture(Path('gc.phpt'), parse_fixture(gc)) != 'pass':
         raise SystemExit('GC must track only cycles still reachable at first enable')
+    restore = title + b'''--INI--
+assert.warning=0
+error_reporting=0
+--FILE--
+<?php
+@assert_options(4, 0);
+set_error_handler(function($level, $message) { echo $message; });
+ini_restore('assert.warning');
+ini_restore('assert.warning');
+--EXPECT--
+ini_restore(): assert.warning INI setting is deprecated
+'''
+    if check_fixture(Path('restore.phpt'), parse_fixture(restore)) != 'pass':
+        raise SystemExit('Only the first restore after an assertion flag write runs the INI hook')
     body = b'--FILE--\r\n<?php echo "x";\r\n--EXPECT--\r\nx\x00\r\n'
     for invalid in [b'LD_PRELOAD=x', b'PHPRC=x', b'SKIP_PRELOAD=1', b'TZ=x', b'FOO=a\nFOO=b', b'FOO=a\0b', b'FOO']:
         if parse_fixture(title + b'--ENV--\n' + invalid + b'\n' + body):
