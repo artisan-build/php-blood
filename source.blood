@@ -1029,7 +1029,15 @@ priv fn include_unit(mut p: Parser, units: Vec<SourceUnit>, move directive: str)
     p.cursor += 1
     let wrapped = accept(mut p, "(")
     let relative = std.text.eq_ignore_ascii_case(peek(p), "__DIR__")
-    if relative { p.cursor += 1; expect(mut p, ".")? }
+    if relative { p.cursor += 1 }
+    else if is_variable(p) && !p.directory.is_empty() {
+        // A variable prefix is safe only while it equals this unit's directory.
+        let slot = name_of(mut p)?
+        let directory = p.directory.clone()
+        emit(mut p, line, ["guard_literal", move slot, move directory])
+        relative = true
+    }
+    if relative { expect(mut p, ".")? }
     let separator = relative && accept(mut p, "DIRECTORY_SEPARATOR")
     if separator { expect(mut p, ".")? }
     let prefix = if relative && !separator { "/" } else { "" }
@@ -1092,7 +1100,7 @@ priv fn eval_variable(mut p: Parser, line: u64) -> Vec<u8> fails { std.Malformed
     let bytes = quoted_bytes(mut errors, token, p.tokens[end-2].line)?
     if !errors.is_empty() { fail std.Malformed { at: line } }
     let slot = name_of(mut p)?
-    emit(mut p, line, ["guard_eval", move slot, "s${std.enc.hex_str(bytes)}"])
+    emit(mut p, line, ["guard_literal", move slot, "s${std.enc.hex_str(bytes)}"])
     move bytes
 }
 
@@ -1112,7 +1120,7 @@ priv fn eval_constant(mut p: Parser, line: u64) -> Vec<u8> fails { std.Malformed
             let .Binary(bytes) = literal(expected) else { fail std.Malformed { at: line } }
             let slot = temporary(mut p)
             emit(mut p, line, ["lookup_const", slot.clone(), name.clone()])
-            emit(mut p, line, ["guard_eval", move slot, move expected])
+            emit(mut p, line, ["guard_literal", move slot, move expected])
             return bytes.clone()
         }
     }

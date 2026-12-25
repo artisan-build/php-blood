@@ -6,11 +6,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from formatted_tests import check_fixture
-from harness import ARCHIVE, check, parse_fixture, read_fixture
+from harness import ARCHIVE, check, parse_fixture, read_fixture, run
 from source_tests import survey
 
 
 def fixture_controls():
+    source = b'<?php $dir=__DIR__; $alias=&$dir; $alias.="/elsewhere"; require($dir."/helper.inc");'
+    status, output, _ = run(['./php_blood', '--php', '--source-unit', 'helper.inc', '<?php echo 1;',
+                             '--source-name', '/example/main.php'], source)
+    if status != 2 or output:
+        raise SystemExit('A changed directory prefix reached a supplied helper')
     path = ARCHIVE / 'Zend/tests/exit/bug79948.phpt'
     for name in [b'../bug79948.inc', b'/tmp/bug79948.inc', b'php://stdin', b'other.inc']:
         if parse_fixture(path.read_bytes().replace(b'{PWD}/bug79948.inc', name), path) is not None:
