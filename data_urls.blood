@@ -315,6 +315,78 @@ priv fn stream_setting(op: str) -> bool {
 
 priv fn filter_attach(op: str) -> bool { op == "stream_filter_append" || op == "stream_filter_prepend" }
 
+priv struct FilterFactory { name: Vec<u8>, owner: Vec<u8> }
+
+// Lookup stops at NUL, unlike registration. An exact match wins over the
+// most specific dotted wildcard, regardless of registration order.
+priv fn filter_factory(h: Heap, name: Vec<u8>) -> u64 {
+    let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
+    let best = h.filters.len()
+    for i in 0..h.filters.len() {
+        let pattern = h.filters[i].name
+        let n = pattern.len()
+        if n == end && pattern == name[..end] { return i }
+        if n >= 2 && n-1 <= end && pattern[n-1] == '*' && pattern[n-2] == '.' && pattern[..n-1] == name[..n-1] {
+            if best == h.filters.len() || n > h.filters[best].name.len() { best = i }
+        }
+    }
+    best
+}
+
+// The inherited filter leaves the input brigade untouched. PHP rejects the
+// first nonempty bucket, before an include can compile any of its bytes.
+priv fn inherited_filter_read(mut h: Heap, code: Vec<Instruction>, op: str, url: str, mut out: Output) -> Option<Value> {
+    if url.len() < 23 || url.len() >= 4096 || url.contains("\0") || !std.text.ascii_lower_str(url).starts_with("php://filter/") { return .None }
+    let split = url.find("/resource=") ?? url.len()
+    if split < 14 || split == url.len() { return .None }
+    let group = url[13..split].clone()
+    if group.contains("/") || group.contains("|") || std.text.ascii_lower_str(group).starts_with("write=") { return .None }
+    let token = if std.text.ascii_lower_str(group).starts_with("read=") { group[5..].clone() } else { group.clone() }
+    let .Binary(name) = decode_url(std.bytes.of_str(token), false) else { return .None }
+    let index = filter_factory(h, name)
+    if index == h.filters.len() { return .None }
+    let owner = std.text.from_utf8_slice(h.filters[index].owner) ?? ""
+    if owner.is_empty() || class_at(code, owner) == code.len() || !derives(code, owner, "php_user_filter") { return .None }
+    for method in ["filter", "onCreate", "onClose", "__destruct"] {
+        if implementation(code, owner, method) < code.len() { return .None }
+    }
+    let wrapper = wrapper_index(h, "php")
+    if wrapper == h.wrappers.len() || !h.wrappers[wrapper].owner.is_empty() { return .None }
+    let path = url[split+10..].clone()
+    if !path.starts_with("/") && !path.starts_with("data:") { return .None }
+    let including = op.starts_with("include") || op.starts_with("require")
+    if including && (path != h.filename || !path.starts_with("/")) { return .None }
+    let input = terminal_stream(mut h, "file_get_contents", [.Binary(std.bytes.of_str(path))], "", mut out)
+    let .Binary(bytes) = input else { out.unsupported = true; return .None }
+    // PHP initializes the filter's properties at attachment, even for a
+    // previously included file. A pending exception blocks user handlers.
+    let instance = instantiate(mut h, code, owner, mut out)
+    let cell = create(mut h, move instance)
+    release(mut h, cell)
+    if !out.fatal.is_empty() || h.raised != 0 {
+        if !handles_notice(out, 2) {
+            let label = if !including { op.clone() } else if h.frames.is_empty() { "main" }
+                else { code[h.frames[h.frames.len()-1].target].words[1].clone() }
+            let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
+            let text = std.text.from_utf8_slice(name[..end]) ?? ""
+            if text.is_empty() { out.unsupported = true; return .None }
+            diagnose(mut out, "Warning: $label(): Unable to create or locate filter \"$text\"")
+            diagnose(mut out, "Warning: $label(): Unable to create filter ($text)")
+        }
+        return .Some(.Null)
+    }
+    if including && op.ends_with("_once") { return .Some(.Bool(true)) }
+    // Each filter invocation creates an input and an output brigade.
+    h.next_resource += 2
+    if !bytes.is_empty() {
+        diagnose(mut out, "Warning: $op(): Unprocessed filter buckets remaining on input brigade")
+    }
+    if including { return .Some(.Bool(false)) }
+    if op == "file" { return .Some(.Array(allocate(mut h))) }
+    if op == "readfile" { return .Some(.Int(-1)) }
+    .Some(.Binary([]))
+}
+
 priv fn byte_filter(h: Heap, name: Vec<u8>, op: str, mut out: Output) -> str {
     // Registration is binary-safe, but PHP looks up a C string here.
     let end = for i in 0..name.len() { if name[i] == 0 { break i } } else { name.len() }
@@ -322,11 +394,7 @@ priv fn byte_filter(h: Heap, name: Vec<u8>, op: str, mut out: Output) -> str {
     if kind == "string.rot13" || kind == "string.toupper" || kind == "string.tolower" { return kind }
     // Never report a missing filter for a known factory we cannot run.
     if kind == "consumed" || kind == "dechunk" || kind.starts_with("convert.") { out.unsupported = true; return "" }
-    for pattern in h.filters {
-        let n = pattern.len()
-        if n == end && pattern == name[..end] { out.unsupported = true; return "" }
-        if n >= 2 && n-1 <= end && pattern[n-1] == '*' && pattern[n-2] == '.' && pattern[..n-1] == name[..n-1] { out.unsupported = true; return "" }
-    }
+    if filter_factory(h, name) < h.filters.len() { out.unsupported = true; return "" }
     let message = std.bytes.Bytes.new()
     message.push_str("$op(): Unable to locate filter \"")
     message.push_bytes(name[..end])

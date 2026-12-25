@@ -53,7 +53,7 @@ priv fn inventory_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     if op == "stream_get_filters" || op == "stream_filter_register" {
         if h.filters.is_empty() {
             for name in ["string.rot13", "string.toupper", "string.tolower", "convert.*", "consumed", "dechunk"] {
-                h.filters.push(std.bytes.of_str(name))
+                h.filters.push(FilterFactory { name: std.bytes.of_str(name), owner: [] })
             }
         }
         if op == "stream_filter_register" {
@@ -66,15 +66,15 @@ priv fn inventory_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
                 out.fatal = "ValueError: $op(): Argument $parameter must be a non-empty string"
                 return .Null
             }
-            if h.filters.contains(name) { return .Bool(false) }
-            h.stream_bytes += name.len()
+            for factory in h.filters { if factory.name == name { return .Bool(false) } }
+            h.stream_bytes += name.len()+owner.len()
             if h.stream_bytes > 1048576 { out.unsupported = true; return .Null }
-            h.filters.push(name.clone())
+            h.filters.push(FilterFactory { name: name.clone(), owner: owner.clone() })
             return .Bool(true)
         }
         let id = allocate(mut h)
         for i in 0..h.filters.len() {
-            let name = h.filters[i].clone()
+            let name = h.filters[i].name.clone()
             let cell = create(mut h, .Binary(move name))
             append_dense(mut h, id, cell)
         }

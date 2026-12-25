@@ -1070,6 +1070,14 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     }
     if context_builtin(op) { return context_call(mut h, code, op, args, mut out) }
     if wrapper_builtin(op) { return wrapper_call(mut h, op, args, wrapper_class, mut out) }
+    if (op == "file_get_contents" || op == "file" || op == "readfile") && args.len() == 1 && !h.filters.is_empty() {
+        let first = out.notices.len()
+        if inherited_filter_read(mut h, code, op, binary_text(args[0]), mut out) is .Some(value) {
+            notice_origin(mut out, first, op, args)
+            return value.clone()
+        }
+        if out.unsupported { return .Null }
+    }
     if op == "file_get_contents" || op == "fopen" || op == "file" || op == "realpath" || op == "readfile" || op == "stream_resolve_include_path" { return inline_data(mut h, op, args, mut out) }
     if stream_builtin(op) { return stream_operation(mut h, op, args, mut out) }
     if op == "define" { return register_constant(mut h, binary_text(args[0]), args[1], false, [], mut out) }

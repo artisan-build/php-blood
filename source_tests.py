@@ -3054,6 +3054,15 @@ for ($i = 0; $i < 2; ++$i) {
         foreach (['demo', 'Demo', "demo\0tail", 'demo', 'convert.*'] as $name)
             var_dump(stream_filter_register($name, 'NotLoaded'));
         var_dump($before, stream_get_filters());''')
+    compare_source('inherited stream filters leave nonempty input unprocessed', b'''<?php
+        class EmptyFilter extends php_user_filter {}
+        stream_filter_register('example.*', 'Missing');
+        stream_filter_register('example.read.*', EmptyFilter::class);
+        $url='php://filter/read=example.read.text/resource=data:,';
+        var_dump(readfile($url), file($url.'abc'));
+        set_error_handler(function($n,$s){throw new Exception($s);});
+        try {file_get_contents($url.'abc');} catch(Throwable $e){echo $e;}
+        var_dump(get_resource_id(fopen('php://memory','r')));''')
     compare_source('dual filter removal leaves the read chain intact', br'''<?php
         $s=fopen('php://memory','w+');
         $f=stream_filter_append($s,'string.rot13',params:[]);
