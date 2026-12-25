@@ -115,7 +115,7 @@ def check_fixture(path, parts):
     lists_files = b'get_included_files(' in source or b'get_required_files(' in source
     needs_filename = lists_files or name.encode() in expected or (kind == b'EXPECTF' and (b'%s.php' in expected or b'%d.php' in expected))
     needs_directory = b'__DIR__' in source and path.is_relative_to(ROOT.parents[1])
-    readers = ('realpath', 'fopen', 'file_get_contents', 'file', 'parse_ini_file', 'readfile',
+    readers = ('realpath', 'stream_resolve_include_path', 'fopen', 'file_get_contents', 'file', 'parse_ini_file', 'readfile',
                'filesize', 'filetype', 'file_exists', 'is_file', 'is_dir', 'is_link', 'is_readable',
                'show_source', 'highlight_file', 'php_strip_whitespace')
     needs_filename |= b'basename(__FILE__)' in source
@@ -503,7 +503,14 @@ def controls():
     if check_fixture(Path('strip.phpt'), (b'EXPECT', source, expected, {})) != 'pass':
         raise SystemExit('Stripping lost heredoc boundaries or inserted a space for a comment')
     companion = ['./php_blood', '--php', '--source-unit', 'sub/input.txt', 'abc', '--source-name', '/app/script.php']
+    source = b'''<?php chdir('/app/sub'); set_include_path('/app');
+        var_dump(stream_resolve_include_path('input.txt'));
+        echo file_get_contents('input.txt', true), ':', stream_get_meta_data(fopen('input.txt','r',true))['uri'];
+        set_include_path('.'); echo ':', stream_resolve_include_path('input.txt'), ':', stream_get_meta_data(fopen('input.txt','r',true))['uri'];'''
+    if run(companion, source) != (0, b'bool(false)\nabc:input.txt:/app/sub/input.txt:/app/sub/input.txt', b''):
+        raise SystemExit('The working directory fallback must not count as an include path hit')
     for expr in [b'realpath("/app/other")', b'parse_ini_file("/app/other")', b'file_get_contents("/app/../app/sub/input.txt")',
+                 b'stream_resolve_include_path("../input.txt")', b'fopen("../input.txt","r",true)',
                  b'fwrite(fopen("/app/sub/input.txt","r+"),"x")', b'ftruncate(fopen("/app/sub/input.txt","r+"),0)']:
         status, output, _ = run(companion, b'<?php echo '+expr+b';')
         if status != 2 or output:
