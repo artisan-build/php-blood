@@ -4118,6 +4118,9 @@ for ($i = 0; $i < 2; ++$i) {
         var_dump(highlight_file('data:,x',true),show_source(...['php://memory',true]));
         try { show_source(''); } catch (ValueError $e) { echo $e->getMessage(); }
         var_dump(error_get_last(),stream_context_create());''')
+    refused = b'<?php class F extends php_user_filter {} stream_filter_register("f","F"); $s=tmpfile(); stream_filter_append($s,"f");'
+    if run(['./php_blood', '--php'], refused) != (2, b'', b'Unsupported PHP operands on line 1\n'):
+        raise SystemExit('Refused filter attachment must release its new receiver')
     for call, path in product(['file_get_contents', 'file', 'md5_file', 'sha1_file', 'highlight_file', 'show_source', 'php_strip_whitespace'], ['README.md', 'file:///example', 'https://example.invalid', 'php://stdin']):
         source = f'<?php var_dump({call}("{path}"));'.encode()
         if run(['./php_blood', '--php'], source) != (2, b'', b'Unsupported PHP operands on line 1\n'):

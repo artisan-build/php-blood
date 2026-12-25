@@ -740,15 +740,21 @@ priv fn create_user_filter(mut h: Heap, code: Vec<Instruction>, pc: u64, move ca
     // PHP skips __construct and supplies the stream only during filtering.
     set_detail(mut h, id, 0, .Binary(name[..end].to_vec()))
     set_detail(mut h, id, 1, if call.inputs.len() > 3 { call.inputs[3].clone() } else { .Null })
+    // Keep the receiver alive until the stream or callback takes ownership.
+    // Either can refuse the operation before acquiring its own reference.
+    let root = create(mut h, .Object(id))
     if target == code.len() || h.raised != 0 {
         let handle = attach_inherited(mut h, code, call, id, mut out)
+        release(mut h, root)
         if out.unsupported { return pc }
         if handle == 0 { return create_user_filter(mut h, code, pc, move call, mut out) }
         if h.raised == 0 { write_slot(mut h, call.dst, .Stream(handle), mut out) }
         return pc+1
     }
     call.filter_attempt += 1
-    return hook_frame(mut h, code, pc, target, .Object(id), owner, .BuiltinArgument(move call), [], mut out)
+    let next = hook_frame(mut h, code, pc, target, .Object(id), owner, .BuiltinArgument(move call), [], mut out)
+    release(mut h, root)
+    next
 }
 
 priv fn byte_filter(h: Heap, code: Vec<Instruction>, name: Vec<u8>, op: str, mut out: Output) -> str {
