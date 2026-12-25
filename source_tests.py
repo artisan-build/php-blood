@@ -554,7 +554,7 @@ bug21888 prototype_range bug79155 object-null object_property_ref_incdec
 inheritance/bug72496 inheritance/bug22725 inheritance/bug33277 objects/objects_010
 inheritance/bug48215 inheritance/bug70997 inheritance/grandparent_prototype
 clone/ast clone/bug27268 clone/bug42817 clone/bug42818 clone/bug68262 clone/bug69996
-clone/clone_001 clone/clone_002 clone/clone_with_005 clone/clone_with_006 clone/clone_with_011
+clone/clone_001 clone/clone_002 clone/clone_with_005 clone/clone_with_006 clone/clone_with_010 clone/clone_with_011
 debug_info/recursive_debug_info
 type_declarations/typed_properties_011 type_declarations/typed_properties_016
 type_declarations/typed_properties_027 type_declarations/typed_properties_028
@@ -1385,6 +1385,24 @@ if __name__ == '__main__':
         if check_fixture(path, read_fixture(path)) != 'pass':
             raise SystemExit(f'Failed random extension PHPT: {case}')
         print('PASS', case)
+    for case in ['xoshiro256starstar_seed', 'xoshiro256starstar_serialize', 'xoshiro256starstar_unserialize_zero_state']:
+        path = random_tests.parent / '02_engine' / (case+'.phpt')
+        if check_fixture(path, read_fixture(path)) != 'pass':
+            raise SystemExit(f'Failed random engine PHPT: {case}')
+        print('PASS', case)
+    compare_source('engine equality ignores the sequence but clones and snapshots preserve it', br'''<?php
+        use Random\Engine\Xoshiro256StarStar;
+        $a = new Xoshiro256StarStar(PHP_INT_MIN);
+        $b = new Xoshiro256StarStar(1234);
+        var_dump($a == $b, (array)$a, $a instanceof Random\Engine);
+        $a->jumpLong();
+        $c = clone $a;
+        $d = unserialize(serialize($a));
+        $a->jump();
+        var_dump(bin2hex($a->generate()), bin2hex($c->generate()), bin2hex($d->generate()));
+        $s = new Random\Engine\Secure();
+        var_dump(strlen($s->generate()), $s instanceof Random\CryptoSafeEngine);
+        try { serialize($s); } catch (Exception $e) { echo $e->getMessage(); }''')
     compare_source('random keys and shuffle consume the same stream as rand', b'''<?php
         srand(7);
         $a = [1, 3=>2, 5=>3];

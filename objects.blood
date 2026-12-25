@@ -173,6 +173,13 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     if std.text.eq_ignore_ascii_case(name, "__PHP_Incomplete_Class") { return incomplete_object(mut h, "") }
     if std.text.eq_ignore_ascii_case(name, "WeakReference") { return weak_wrapper(mut h, .None) }
     let marker = internal_type(name)
+    if engine_class(marker) {
+        let id = marker_object(mut h, marker)
+        let cache: Vec<InterfaceList> = []
+        let contracts = interface_order(h, code, marker, mut cache)
+        h.tables[id].interfaces = move contracts
+        return .Object(id)
+    }
     if marker == "ReflectionReference" || marker == "ReflectionAttribute" || marker == "InternalIterator" {
         let scope = if h.frames.is_empty() { "" } else { h.frames[h.frames.len()-1].scope.clone() }
         let from = if scope.is_empty() { "global scope" } else { "scope $scope" }
@@ -314,6 +321,10 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
 
 priv fn clone_object(mut h: Heap, src: u64) -> Value {
     let id = duplicate(mut h, src)
+    if !h.tables[src].engine_words.is_empty() {
+        let words = h.tables[src].engine_words.clone()
+        h.tables[id].engine_words = move words
+    }
     for i in 0..h.tables[src].property_copy.len() {
         let c = h.tables[src].property_copy[i]
         let copy = if c == 0 { 0 } else { copy_element(mut h, c) }
@@ -474,7 +485,7 @@ priv fn property_write(mut h: Heap, id: u64, name: str, mode: WriteMode, mut out
     if i == h.tables[id].fields.len() {
         if removing { return .None }
         let owner = h.tables[id].lineage[0].clone()
-        if owner == "WeakMap" || owner == "WeakReference" || owner == "SensitiveParameterValue" || h.tables[id].closure is .Some(_) || h.tables[id].readonly_class || h.tables[id].generator != 0 {
+        if owner == "WeakMap" || owner == "WeakReference" || owner == "SensitiveParameterValue" || engine_class(owner) || h.tables[id].closure is .Some(_) || h.tables[id].readonly_class || h.tables[id].generator != 0 {
             out.fatal = "Error: Cannot create dynamic property ${display_class(owner)}::$$$name"
             return .None
         }
