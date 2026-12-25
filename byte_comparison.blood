@@ -2,7 +2,7 @@ namespace php_blood
 
 priv fn byte_comparison(op: str) -> bool {
     match op {
-        "levenshtein" | "similar_text" => true,
+        "levenshtein" | "similar_text" | "substr_compare" => true,
         "strcmp" | "strcasecmp" | "strncmp" | "strncasecmp" | "strnatcmp" | "strnatcasecmp" => true,
         _ => false,
     }
@@ -90,7 +90,25 @@ priv fn compare_bytes(op: str, args: Vec<Value>, mut out: Output) -> Value {
     let fold = op.contains("case")
     if op.starts_with("strnat") { return .Int(natural_order(a, b, fold)) }
     let limit = std.u64.MAX
-    if args.len() == 3 && args[2] is .Int(n) {
+    let start: u64 = 0
+    if op == "substr_compare" {
+        if args.len() > 3 && args[3] is .Int(n) {
+            if n < 0 {
+                out.fatal = "ValueError: substr_compare(): Argument #4 ($$length) must be greater than or equal to 0"
+                return .Null
+            }
+            if n == 0 { return .Int(0) }
+            limit = n.to_u64()
+        }
+        let .Int(offset) = args[2] else { assert false; return .Null }
+        let size = a.len().to_i64()
+        if offset > size {
+            out.fatal = "ValueError: substr_compare(): Argument #3 ($$offset) must be contained in argument #1 ($$haystack)"
+            return .Null
+        }
+        start = if offset < -size { 0 } else if offset < 0 { (size+offset).to_u64() } else { offset.to_u64() }
+        fold = args.len() > 4 && args[4] == Value.Bool(true)
+    } else if args.len() == 3 && args[2] is .Int(n) {
         if n < 0 {
             out.fatal = "ValueError: $op(): Argument #3 ($$length) must be greater than or equal to 0"
             return .Null
@@ -98,13 +116,14 @@ priv fn compare_bytes(op: str, args: Vec<Value>, mut out: Output) -> Value {
         limit = n.to_u64()
     }
     let i: u64 = 0
-    while i < limit && i < a.len() && i < b.len() {
-        let x = search_byte(a[i], fold)
+    let remaining = a.len()-start
+    while i < limit && i < remaining && i < b.len() {
+        let x = search_byte(a[start+i], fold)
         let y = search_byte(b[i], fold)
         if x != y { return .Int(x.to_i64()-y.to_i64()) }
         i += 1
     }
-    .Int(if i == limit || a.len() == b.len() { 0 } else if a.len() < b.len() { -1 } else { 1 })
+    .Int(if i == limit || remaining == b.len() { 0 } else if remaining < b.len() { -1 } else { 1 })
 }
 
 priv fn initial_digit(bytes: Vec<u8>) -> u64 {
