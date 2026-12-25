@@ -63,6 +63,17 @@ test "write filter callbacks release the receiver after the closing flush" {
     }
 }
 
+test "the CLI owns stdout until shutdown even without a local stream variable" {
+    let code = compile_php("<?php class F extends php_user_filter{function filter($$in,$$out,&$$n,$$end):int{while($$b=stream_bucket_make_writeable($$in)){$$n+=$$b->datalen;$$b->data.='!';stream_bucket_append($$out,$$b);}if($$end)echo 'C';return PSFS_PASS_ON;}function onClose():void{echo 'X';}} stream_filter_register('demo','F'); stream_filter_append(STDOUT,'demo'); echo 'A'; echo fwrite(STDOUT,'abc'),ftell(STDOUT); echo 'B';")?
+    provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {
+        let baseline = Allocator.live()
+        for _ in 0..100 {
+            call_with_args(code, [], "Aabc!33BCX")
+            assert Allocator.live() == baseline
+        }
+    }
+}
+
 test "throwing from a URL writer factory releases the accepted reader" {
     let code = compile_php("<?php class F extends php_user_filter{function onCreate():bool{global $$i; if(++$$i==2)throw new Exception('stop');return true;}function onClose():void{echo 'X';}} stream_filter_register('demo','F'); $$i=0; try{fopen('php://filter/demo/resource=php://memory','w+');}catch(Exception $$e){echo $$e->getMessage();}")?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest } {

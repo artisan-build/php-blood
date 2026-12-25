@@ -3006,7 +3006,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'streams/bug46147', 'streams/bug76859', 'filters/chunked_001', 'filters/bug73586',
                  'streams/bug64166', 'streams/bug64166_2', 'streams/bug64166_3', 'streams/bug65483',
                  'streams/bug62922', 'streams/bug78506', 'streams/bug71323', 'streams/bug77069',
-                 'streams/bug79984', 'filters/bug50363', 'filters/bug81475',
+                 'streams/bug79984', 'filters/bug50363', 'filters/bug81475', 'streams/user_streams_consumed_bug',
                  'strings/show_source_basic', 'strings/show_source_variation1', 'strings/show_source_variation2', 'strings/bug71806',
                  'strings/chunk_split', 'strings/chunk_split_basic',
                  *(f'strings/chunk_split_variation{i}' for i in (4,6,8,11,12,13)),
