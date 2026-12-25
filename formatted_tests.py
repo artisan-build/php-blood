@@ -356,6 +356,15 @@ def controls():
         if run(['./php_blood', '--php', '--source-name', script], source)[0] != 2:
             raise SystemExit('A filename outside the manifest must remain unsupported')
         source = b'''<?php
+            $a = opendir(__DIR__); $b = opendir(__DIR__);
+            echo stream_get_meta_data($a)['stream_type'], ':';
+            unset($b); rewinddir($a); echo count(get_resources('stream')), ':';
+            @closedir(); echo count(get_resources('stream')), ':';
+            closedir($a); echo get_resource_type($a);'''
+        script.write_bytes(source)
+        if check_output(b'EXPECT', source, b'dir:5:4:Unknown', script=script) != 'pass':
+            raise SystemExit('The last directory must survive unset until closed')
+        source = b'''<?php
             $url = 'FiLe://localhost'.__FILE__;
             $f = fopen($url, 'rb');
             var_dump(stream_get_meta_data($f)['uri'] === $url, realpath($url),
@@ -546,7 +555,8 @@ def controls():
         set_include_path('.'); echo ':', stream_resolve_include_path('input.txt'), ':', stream_get_meta_data(fopen('input.txt','r',true))['uri'];'''
     if run(companion, source) != (0, b'bool(false)\nabc:input.txt:/app/sub/input.txt:/app/sub/input.txt', b''):
         raise SystemExit('The working directory fallback must not count as an include path hit')
-    for expr in [b'realpath("/app/other")', b'parse_ini_file("/app/other")', b'file_get_contents("/app/../app/sub/input.txt")',
+    for expr in [b'opendir("/app/s")', b'opendir("/app/other")',
+                 b'realpath("/app/other")', b'parse_ini_file("/app/other")', b'file_get_contents("/app/../app/sub/input.txt")',
                  b'stream_resolve_include_path("../input.txt")', b'fopen("../input.txt","r",true)',
                  b'fwrite(fopen("/app/sub/input.txt","r+"),"x")', b'ftruncate(fopen("/app/sub/input.txt","r+"),0)']:
         status, output, _ = run(companion, b'<?php echo '+expr+b';')
@@ -697,6 +707,7 @@ if __name__ == '__main__':
                          'array/array_unique_variation3', 'array/array_unique_variation4',
                          'file/basename', 'file/pathinfo_basic', 'file/fnmatch_maxpathlen',
                          'file/stream_001', 'file/stream_supports_lock',
+                         'dir/closedir_without_arg', 'dir/closedir_variation3', 'dir/rewinddir_variation3',
                          'filters/basic', 'filters/php_user_filter_01', 'filters/php_user_filter_02', 'filters/php_user_filter_03',
                          'filters/php_user_filter_onCreate_failure', 'filters/read',
                          'filters/gh20370', 'filters/gh20370_dynamic_stream_property',
