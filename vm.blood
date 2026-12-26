@@ -1785,12 +1785,31 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
         }
     }
     h.unit_warnings = move warnings
-    for guard in guards { hide_declaration(mut code, guard) }
+    // Cached files get one more binding pass in declaration order. A later
+    // parent can now be visible, but a conditional declaration never qualifies.
+    let cached = false
+    for setting in h.startup {
+        if setting.name == "opcache.enable_cli" && setting.value == "1" { cached = true }
+    }
+    for guard in guards {
+        // The parked opcodes must start at word 1 for reveal_declaration.
+        let delayed = code[guard].words.len() == 2 && code[guard].words[1] == "delayed"
+        if delayed { code[guard].words.truncate(1) }
+        if cached && delayed &&
+            (h.unit_at.is_empty() || h.unit_at[guard] == 0) && early_class(code, guard+1, true) {
+            let base = class_at(code, code[guard+1].words[2])
+            if base < code.len() && (h.unit_at.is_empty() || h.unit_at[base] == 0) {
+                code[guard].words[0] = "early_class"
+                continue
+            }
+        }
+        hide_declaration(mut code, guard)
+    }
     // A type declared inside a loader cannot satisfy an early variance check.
     // Only consider definitions still visible after parking conditional bodies.
     for at in 0..code.len() {
         if code[at].words[0] != "class" { continue }
-        if at > 0 && code[at-1].words[0] == "early_class" && !code[at].words[2].is_empty() && !early_class(code, at) {
+        if at > 0 && code[at-1].words[0] == "early_class" && !code[at].words[2].is_empty() && !early_class(code, at, cached) {
             code[at-1].words[0] = "conditional_class"
             hide_declaration(mut code, at-1)
             continue

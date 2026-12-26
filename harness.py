@@ -99,8 +99,9 @@ def fixture_extensions():
     status, values, errors = run([PHP, *FLAGS, '-r', query], b'')
     if status or errors or not values:
         raise SystemExit('Cannot verify PHP extensions')
-    # run-tests.php excludes Core. Also exclude OPcache, disabled by FLAGS.
-    return set(values.lower().splitlines()) - {b'core', b'zend opcache'}
+    # run-tests.php maps the module name independently of CLI cache activation.
+    return {b'opcache' if name == b'zend opcache' else name
+            for name in values.lower().splitlines() if name != b'core'}
 
 
 ARCHIVE = Path('.tools/php-8.5.7')
@@ -310,12 +311,12 @@ def parse_fixture(data, path=None):
                     options[name] = 1
                 elif name == b'opcache.jit' and value == b'disable':
                     options[name] = 'disable'
-                elif name == b'opcache.enable_cli' and value == b'1':
+                elif name in (b'opcache.enable_cli', b'opcache.enable') and value == b'1':
                     # PHP runs with the requested setting. Kin exposes it as startup data only.
                     options[name] = 1
-                elif name == b'opcache.optimization_level' and value == b'0':
-                    # Pass the explicit disable to PHP. Kin has no OPcache.
-                    options[name] = 0
+                elif name == b'opcache.optimization_level' and value in (b'0', b'-1', b'0x7FFEBFFF & ~0x400'):
+                    # Keep the literal mask for PHP's INI parser. Do not evaluate fixture expressions.
+                    options[name] = value.decode('ascii')
                 elif re.fullmatch(rb'INI(?::[A-Z]{1,24}){1,4}', name) and re.fullmatch(rb'[a-z_]{1,64}', value) and b'_' in value:
                     # Unregistered colon-separated keys, literal data only.
                     options[name] = value.decode('ascii')
