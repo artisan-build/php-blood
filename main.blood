@@ -1048,11 +1048,18 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         let units: Vec<SourceUnit> = []
         let supplied = input.len()
         let cursor: u64 = 0
-        while args.len() > offset && (args[offset] == "--source-unit" || args[offset] == "--prepend-unit" || args[offset] == "--missing-unit") {
+        while args.len() > offset && (args[offset] == "--source-unit" || args[offset] == "--prepend-unit" || args[offset] == "--missing-unit" || args[offset] == "--loader-unit") {
             let missing = args[offset] == "--missing-unit"
+            let prepend = args[offset] == "--prepend-unit"
+            let loader = ""
+            if args[offset] == "--loader-unit" {
+                offset += 1
+                if offset >= args.len() { return 2 }
+                for old in units { if !old.missing && old.name == args[offset] { loader = old.name.clone() } }
+                if loader.is_empty() { return 2 }
+            }
             let width: u64 = if missing { 2 } else { 3 }
             if args.len() < offset+width { return 2 }
-            let prepend = args[offset] == "--prepend-unit"
             if prepend && !units.is_empty() { return 2 }
             let name = args[offset+1]
             let source = if missing { "" } else if bundled {
@@ -1070,7 +1077,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             for b in std.bytes.of_str(name) {
                 if !identifier_byte(b) && b != '.' && b != '-' && b != '/' { return 2 }
             }
-            units.push(SourceUnit { name: name.clone(), source: move source, short_tags, prepend, missing })
+            units.push(SourceUnit { name: name.clone(), source: move source, short_tags, prepend, missing, loader: move loader })
             offset += width
         }
         if cursor != helpers.len() { return 2 }
