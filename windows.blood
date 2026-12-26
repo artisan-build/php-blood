@@ -8,7 +8,7 @@ priv fn file_digest(op: str) -> bool { op == "md5_file" || op == "sha1_file" }
 
 priv fn string_window(op: str) -> bool {
     if op == "md5" || op == "sha1" || file_digest(op) { return true }
-    if path_builtin(op) || stat_builtin(op) || op == "fnmatch" || op == "strtr" || op == "substr_replace" { return true }
+    if path_builtin(op) || stat_builtin(op) || op == "fnmatch" || op == "glob" || op == "strtr" || op == "substr_replace" { return true }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" || op == "realpath" || op == "readfile" { return true }
     byte_search(op) || byte_transform(op) || byte_comparison(op) || base_string(op) || op == "implode" || op == "join" || op == "explode" || op == "substr" || op == "version_compare"
 }
@@ -76,7 +76,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "stream_bucket_new" || op == "stream_bucket_append" || op == "stream_bucket_prepend" { return 2 }
     if op == "stream_filter_register" || filter_attach(op) { return 2 }
     if inventory_builtin(op) { return if op == "get_extension_funcs" || op == "extension_loaded" { 1 } else { 0 } }
-    if op == "getopt" || op == "str_getcsv" || path_builtin(op) || stat_builtin(op) { return 1 }
+    if op == "getopt" || op == "str_getcsv" || op == "glob" || path_builtin(op) || stat_builtin(op) { return 1 }
     if op == "header" || op == "random_bytes" { return 1 }
     if op == "closedir" || op == "rewinddir" || op == "readdir" { return 0 }
     if op == "tmpfile" || op == "stream_context_get_default" || op == "stream_context_create" { return 0 }
@@ -176,6 +176,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "basename" { return ["path", "suffix"] }
     if op == "dirname" { return ["path", "levels"] }
     if op == "pathinfo" { return ["path", "flags"] }
+    if op == "glob" { return ["pattern", "flags"] }
     if op == "fnmatch" { return ["pattern", "filename", "flags"] }
     if op == "random_bytes" { return ["length"] }
     if op == "array_rand" { return ["array", "num"] }
@@ -1016,7 +1017,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             out.fatal = "TypeError: $op(): Argument $parameter must be of type $expected, ${given_type(h, raw)} given"
             return .Null
         }
-        if (label == "destination" || label == "directory" || op == "fnmatch" || file_digest(op) || file_highlight(op)) && value is .Binary(bytes) && bytes.contains(0) {
+        if (label == "destination" || label == "directory" || op == "fnmatch" || op == "glob" || file_digest(op) || file_highlight(op)) && value is .Binary(bytes) && bytes.contains(0) {
             out.fatal = "ValueError: $op(): Argument $parameter must not contain any null bytes"
             return .Null
         }
@@ -1208,6 +1209,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "fdiv" { return .Double((as_float(args[0])/as_float(args[1])).to_bits()) }
     if op == "var_export" || op == "print_r" { return .Bool(args.len() == 2 && args[1] == Value.Bool(true)) }
     if value_conversion(op) { return converted_value(mut h, op, args, mut out) }
+    if op == "glob" { return literal_glob(mut h, args, mut out) }
     if op == "fnmatch" { return filename_match(h, args, mut out) }
     if stat_builtin(op) { return file_status(h, op, args[0], mut out) }
     if path_builtin(op) { return path_result(mut h, op, args) }
