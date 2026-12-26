@@ -32,6 +32,34 @@ def fixture_controls():
             '--source-unit', 'target.php', '<?php class Target {}',
             '--source-name', '/app/main.php'], source) != (0, b'bool(false)\nbool(true)\n', b''):
         raise SystemExit('Loading a class exposed declarations inside its methods too early')
+    loader = '<?php return static function ($file) { return require_once $file; };'
+    command = ['./php_blood', '--php', '--source-unit', 'lib/load.php', loader,
+               '--loader-unit', 'lib/load.php', 'unused.php', '<?php echo "wrong";',
+               '--loader-unit', 'lib/load.php', 'target.php', '<?php echo __FILE__; return 42;',
+               '--source-unit', 'private.php', '<?php echo "private";',
+               '--source-name', '/app/main.php']
+    start = b'<?php $load=require __DIR__."/lib/load.php";'
+    source = start + b'var_dump($load("/app/lib/../target.php"), $load("/app/target.php"));'
+    if run(command, source) != (0, b'/app/target.phpint(42)\nbool(true)\n', b''):
+        raise SystemExit('Loader lost the selected file, return value or canonical once identity')
+    for path in ['private.php', '../app/target.php', 'unknown/../target.php', 'target.php/.']:
+        status, output, _ = run(command, start + f'$load("/app/{path}");'.encode())
+        if status != 2 or output:
+            raise SystemExit(f'Unexpected loader access: {path}')
+    library = '''<?php if (true) { class Example {} }
+        function attempt($n) {
+            again: $n instanceof Example ? print("ok") : print("retry");
+            if (!$n) { $n = new Example; goto again; }
+        }
+        function optional() { missing_extension(); }'''
+    command = ['./php_blood', '--php', '--source-unit', 'load.php',
+               '<?php class Loader { static function load($file) { require $file; } }',
+               '--loader-unit', 'load.php', 'library.php', library, '--source-name', '/app/main.php']
+    start = b'<?php require __DIR__."/load.php"; Loader::load(__DIR__."/library.php");'
+    if run(command, start + b'attempt(null);') != (0, b'retryok', b''):
+        raise SystemExit('A loader method leaked its class scope or broke a function-local jump')
+    if run(command, start + b'optional();')[0] != 2:
+        raise SystemExit('Executed a library call without a supplied implementation')
     # The CLI without mbstring calls both little-endian encodings UTF-32LE.
     script = '\ufeff<?php echo 42;'.encode('utf-16-le')
     diagnostic = b'\nFatal error: Could not convert the script from the detected encoding "UTF-32LE" to a compatible encoding in Unknown on line 0\n'

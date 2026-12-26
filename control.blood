@@ -977,8 +977,10 @@ priv fn temporary_argument_error(fetch: Instruction, late: bool) -> Vec<str> {
 
 // Resolve forward calls before any output, including calls in untaken branches.
 priv fn link_calls(mut p: Parser) fails { std.Malformed } {
+    let loader_end: u64 = 0
     for i in 0..p.code.len() {
         let op = p.code[i].words[0].clone()
+        if i >= loader_end && op == "link_unit" && p.code[i].words.len() == 2 { loader_end = p.code[i-1].target }
         if op == "skipped_command" && !omitted_operand(p.code, i) { fail std.Malformed { at: p.code[i].line } }
         let named = op == "spread_args" && p.code[i].words[3] == "call" && !p.code[i].words[5].is_empty()
         if i > 0 && (op == "dynamic_arg" || (op == "spread_args" && !named && !p.code[i].words[5].is_empty())) {
@@ -1005,6 +1007,9 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
             target = j
         }
         if target == std.u64.MAX {
+            // A dynamically selected library can refer to optional extensions
+            // or later dependencies. Refuse at use, never jump to slot zero.
+            if i < loader_end { p.code[i].words = ["unlinked_call"]; continue }
             if omitted_operand(p.code, i) { continue }
             fail std.Malformed { at }
         }

@@ -620,10 +620,11 @@ priv fn statement_operand(mut p: Parser) -> str fails { std.Malformed } {
         }
         return root
     }
-    if precedence(peek(p)) != 0 || logical_level(peek(p)) != 0 || peek(p) == "??" || peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" {
+    if precedence(peek(p)) != 0 || logical_level(peek(p)) != 0 || peek(p) == "?" || peek(p) == "??" || peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" {
         let value = path_operand(mut p, line, move dst, move name)?
         let lhs = binary_tail(mut p, move value, 1, line)?
-        return coalesce_tail(mut p, line, move lhs)?
+        let condition = coalesce_tail(mut p, line, move lhs)?
+        return ternary_tail(mut p, line, move condition)?
     }
     if accept(mut p, "??=") {
         return coalesce_assign(mut p, line, move dst)?
@@ -745,8 +746,13 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         if accept(mut p, "function") {
             declaration(mut p, std.u64.MAX, "conditional", false, attrs)?
         } else {
-            for ins in p.code {
-                if ins.words[0] == "class" && ins.target == 0 {
+            // An include inside a method starts a new compilation scope.
+            let index = p.code.len()
+            while index > 0 {
+                index -= 1
+                if p.code[index].target != 0 { continue }
+                if p.code[index].words[0] == "include_unit" { break }
+                if p.code[index].words[0] == "class" {
                     emit(mut p, line, ["declaration_error", "Class declarations may not be nested"])
                     break
                 }
@@ -1071,7 +1077,7 @@ priv fn declare_statement(mut p: Parser, header: u64, encoding_allowed: bool) fa
     tick_point(mut p, line)
 }
 
-priv struct SourceUnit { name: str, source: str, short_tags: bool, prepend: bool, missing: bool }
+priv struct SourceUnit { name: str, source: str, short_tags: bool, prepend: bool, missing: bool, loader: str }
 
 priv fn wrapper_instance(mut p: Parser, line: u64, owner: str, obj: str, status: str) {
     emit(mut p, line, ["new", obj.clone(), ":$owner"])
@@ -1189,11 +1195,21 @@ priv fn include_unit(mut p: Parser, move directive: str) -> str fails { std.Malf
     }
     let concat = p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "."
     let suffix = concat && is_variable(p) && (p.tokens[p.cursor+2].text == "'.inc'" || p.tokens[p.cursor+2].text == "\".inc\"" || p.tokens[p.cursor+2].text == "'.php'" || p.tokens[p.cursor+2].text == "\".php\"")
-    if suffix || (concat && std.text.eq_ignore_ascii_case(peek(p), "__DIR__") && p.tokens[p.cursor+2].interpolation != 0) {
+    let loader = ""
+    if !concat && is_variable(p) && !p.including.is_empty() {
+        let caller = p.units[p.including[p.including.len()-1]].name
+        for unit in p.units { if unit.loader == caller { loader = caller.clone(); break } }
+    }
+    if !loader.is_empty() || suffix || (concat && std.text.eq_ignore_ascii_case(peek(p), "__DIR__") && p.tokens[p.cursor+2].interpolation != 0) {
         // Link only supplied scripts. Evaluate the computed path once,
         // before any candidate's declarations or compile warnings take effect.
-        if !p.including.is_empty() || p.directory.is_empty() { fail std.Malformed { at: line } }
-        let slot = expression(mut p)?
+        if (loader.is_empty() && !p.including.is_empty()) || p.including.len() >= 8 || p.directory.is_empty() { fail std.Malformed { at: line } }
+        let slot = if loader.is_empty() { expression(mut p)? } else { name_of(mut p)? }
+        if !loader.is_empty() {
+            let text = stringify(mut p, line, move slot)
+            slot = temporary(mut p)
+            emit(mut p, line, ["loader_path", move text, slot.clone(), p.root_directory.clone()])
+        }
         if suffix {
             let resolved = temporary(mut p)
             emit(mut p, line, ["resolve_include_path", move slot, resolved.clone(), p.directory.clone()])
@@ -1205,6 +1221,7 @@ priv fn include_unit(mut p: Parser, move directive: str) -> str fails { std.Malf
         let ends: Vec<u64> = []
         let guard: u64 = 0
         for i in 0..p.units.len() {
+            if p.units[i].loader != loader || p.including.contains(i) { continue }
             let unit = p.units[i].clone()
             if unit.missing || unit.prepend || (!unit.name.ends_with(".inc") && !unit.name.ends_with(".php")) { continue }
             if !ends.is_empty() { patch_here(mut p, guard) }
@@ -1213,7 +1230,7 @@ priv fn include_unit(mut p: Parser, move directive: str) -> str fails { std.Malf
             emit(mut p, line, ["guard_literal", slot.clone(), "s${std.enc.hex_str(std.bytes.of_str(file))}"])
             p.including.push(i)
             let value = compile_unit(mut p, unit, line, move file, directive.clone())?
-            p.including.truncate(0)
+            p.including.truncate(p.including.len()-1)
             emit(mut p, line, ["copy", result.clone(), move value])
             ends.push(p.code.len())
             jump(mut p, 0)
@@ -1247,7 +1264,7 @@ priv fn include_unit(mut p: Parser, move directive: str) -> str fails { std.Malf
             else { emit(mut p, line, ["include_depth"]) }
             return move result
         }
-        let unit = SourceUnit { name: "", source: std.mem.take(mut p.main_unit.source), short_tags: p.main_unit.short_tags, prepend: false, missing: false }
+        let unit = SourceUnit { name: "", source: std.mem.take(mut p.main_unit.source), short_tags: p.main_unit.short_tags, prepend: false, missing: false, loader: "" }
         let file = p.filename.clone()
         let result = compile_unit(mut p, unit, line, move file, move directive)?
         p.main_unit.source = move unit.source
@@ -1678,7 +1695,7 @@ priv fn eval_text(mut p: Parser, line: u64, text: str) -> str fails { std.Malfor
         return result
     }
     let file = "${p.filename}($line) : eval()'d code"
-    let unit = SourceUnit { name: "", source: "<?php $text", short_tags: false, prepend: false, missing: false }
+    let unit = SourceUnit { name: "", source: "<?php $text", short_tags: false, prepend: false, missing: false, loader: "" }
     compile_unit(mut p, unit, line, move file, "eval")?
 }
 
@@ -1693,7 +1710,7 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
     if !errors.is_empty() && (directive != "eval" || (errors[0].words[0] != "parse_error" && errors[0].words[0] != "modifier_error")) { fail std.Malformed { at: line } }
     if directive == "eval" && !prelude.is_empty() { fail std.Malformed { at: line } }
     for token in body {
-        if std.text.eq_ignore_ascii_case(token.text, "goto") || (directive == "eval" && std.text.eq_ignore_ascii_case(token.text, "eval")) { fail std.Malformed { at: token.line } }
+        if directive == "eval" && (std.text.eq_ignore_ascii_case(token.text, "goto") || std.text.eq_ignore_ascii_case(token.text, "eval")) { fail std.Malformed { at: token.line } }
     }
     let directory = p.directory.clone()
     if !unit.name.is_empty() { p.directory = p.root_directory.clone() }
@@ -1735,6 +1752,7 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
     let first = p.code.len()
     // Let a compile warning handler run before names in the new file exist.
     emit(mut p, line, ["link_unit"])
+    if !unit.loader.is_empty() { p.code[first].words.push("loader") }
     let loops = std.mem.take(mut p.loops)
     if !errors.is_empty() { p.code.push(errors[0].clone()) }
     else {
@@ -1755,6 +1773,9 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
         if i < nested { continue }
         let op = p.code[i].words[0].clone()
         if op == "include_unit" { nested = p.code[i].target; continue }
+        // Function bodies have resolved their own labels. Never let a
+        // remaining jump bind to a label in the including script.
+        if op == "goto" { fail std.Malformed { at: p.code[i].line } }
         // A failed eval never enters its body or registers its declarations.
         // An untaken branch must not report the failure at all.
         if eval && (op == "parse_error" || op == "declaration_error" || op == "modifier_error") {
@@ -1826,7 +1847,7 @@ priv fn compile_program(source: str, move directory: str, filename: str, units: 
             if std.text.eq_ignore_ascii_case(token.text, "goto") { fail std.Malformed { at: token.line } }
         }
     }
-    let main_unit = SourceUnit { name: filename.clone(), source: if filename.starts_with("/") { source.clone() } else { "" }, short_tags, prepend: false, missing: false }
+    let main_unit = SourceUnit { name: filename.clone(), source: if filename.starts_with("/") { source.clone() } else { "" }, short_tags, prepend: false, missing: false, loader: "" }
     let p = Parser { sjis_literals, main_unit: move main_unit, disabled: disabled.clone(), docs: move docs, units: units.clone(), including: [], root_directory: directory.clone(), included_bytes: 0, ticks: 0, probe_end: 0, foreach_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
     p.tokens = move tokens
     // The main script is a second compilation unit. Its declarations become

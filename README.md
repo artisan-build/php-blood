@@ -106,6 +106,14 @@ Repeat `--source-unit NAME SOURCE` for up to 64 helpers within the 1 MiB budget.
 
 Generated Composer maps can exceed Linux’s limit for a single argument. With `--php --bundle MAIN_BYTES`, pass decimal byte counts instead of source text to `--source-unit` and `--prepend-unit`. Write the main program followed by each helper in argument order to stdin, with no separators. Missing units contribute no bytes. The same name, count and total size limits apply. Kin rejects truncated or trailing data and never opens the supplied paths.
 
+`--loader-unit LOADER NAME SIZE` adds a candidate for `require $file` or `include $file` inside a previously supplied loader. Use source text instead of `SIZE` outside bundle mode. Paths must be absolute at runtime. Kin resolves `..` only through known directories within the supplied tree, then checks the result against that loader’s candidates. This limits dynamic dispatch, not visibility to other PHP operations.
+
+To compare an installed Laravel application, run `python3 laravel_tests.py /path/to/app --php /path/to/php-8.5.7`. Use a trusted fixture: the reference CLI executes its code. Each probe requires the original `vendor/autoload.php`. The runner compares Composer’s startup helper keys in order, Laravel’s `retry()` after two exceptions, container resolution, a nested array lookup and a string operation. The generated class map selects the dependencies from files supplied for each probe.
+
+Tested with Laravel 13.11.0, Framework 13.49.0 and an optimized Composer install without dev packages. Other dependency sets can exceed the bundle limits. These probes do not boot the application, run Artisan or exercise HTTP serving.
+
+Dynamic libraries can contain calls to unavailable extensions. Kin stops with status 2 if execution reaches an unresolved call in a loader candidate or its dependencies. The main program still rejects unknown global calls before execution.
+
 In a named main script, `require_once __DIR__ . "/{$classname}.inc"` can select among supplied `.inc` and `.php` files. Kin compiles the candidates in advance but links only the exact match. All candidates must parse. An unknown path stops execution without searching the host.
 
 With `--source-name`, `realpath`, `file`, `file_get_contents` and `fopen` recognize the exact absolute names of supplied files. Kin never asks the host filesystem to resolve a path. [Zend’s string-key test](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/dim_assign_001.phpt) opens its two-line helper with `r+` but only reads it. Kin permits those reads and rejects writes and truncation.
