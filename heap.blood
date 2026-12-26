@@ -281,19 +281,22 @@ priv fn drop_value(mut h: Heap, v: Value) {
     }
 }
 
-// Only detached scalar slots can return to the temporary pool. References,
-// iterators and objects can leave identity or cleanup work behind.
-priv fn pool_value(v: Value) -> bool {
+// A shared table survives this slot's release. Leave final owners out of
+// the pool because their cleanup can queue destructors or unwind iterators.
+priv fn pool_value(h: Heap, v: Value) -> bool {
+    if v is .Array(id) { return h.tables[id].owners > 1 }
+    if v is .Object(id) { return h.tables[id].owners > 1 }
     v is .Int(_) || v is .Double(_) || v is .Bool(_) || v is .Binary(_) || v == Value.Null
 }
 
-priv fn reusable_scalar(cell: Cell) -> bool {
+priv fn reusable_slot(h: Heap, cell: Cell) -> bool {
     cell.owners == 1 && !cell.reference && !cell.constructing && !cell.was_unset && !cell.pending_unset &&
-        cell.iterator_handle == 0 && cell.sources.is_empty() && pool_value(cell.value)
+        cell.iterator_handle == 0 && cell.sources.is_empty() && pool_value(h, cell.value)
 }
 
 priv fn frame_value(mut h: Heap, move v: Value) -> u64 {
-    if h.spare_temps.is_empty() || !pool_value(v) { return create(mut h, move v) }
+    if h.spare_temps.is_empty() { return create(mut h, move v) }
+    retain(mut h, v)
     let id = h.spare_temps.pop() ?? 0
     assert id != 0 && h.cells[id].owners == 0 && h.cells[id].value is .Undefined
     h.cells[id].owners = 1
