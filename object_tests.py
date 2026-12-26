@@ -7,6 +7,16 @@ from source_tests import compare_source, mismatch
 
 
 def dispatch():
+    compare_source('exception return types narrow through Throwable and Stringable', b'''<?php
+        interface Base { function problem(): Stringable; }
+        interface More extends Base { function problem(): Throwable; }
+        class Child implements More { function problem(): TypeError { return new TypeError; } }
+        echo get_class((new Child)->problem());''')
+    diagnostics('implicit string conversion warns before entering a deprecated method', b'''<?php
+        class Text { #[Deprecated] function __toString(): string { echo "entered"; return "text"; } }
+        echo (string)new Text;
+        set_error_handler(function($level,$message){throw new Exception($message);});
+        try { echo (string)new Text; } catch (Exception $e) { echo $e->getMessage(); }''')
     compare_source('only intermediate isset steps can use a lone magic getter', b'''<?php
         class A {function __get($n){echo $n;return $this;}}
         $x=new A;

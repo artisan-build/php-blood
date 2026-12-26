@@ -1,34 +1,59 @@
 namespace php_blood
 
-// Supply the optional module's declarations in the VM's class format. This
-// keeps source offsets intact and reuses ordinary enum lookup and identity.
-priv fn zend_test_declarations(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) {
-    let _ = register_constant(mut h, "ZEND_TEST_DEPRECATED", .Int(42), false, ["deprecated", "n", "n"], mut out)
-    for owner in ["_ZendTestInterface", "ZendTestUnitEnum", "ZendTestStringEnum", "ZendTestIntEnum", "ZendTestEnumWithInterface"] {
-        let marker = code.len()
-        let kind = if owner == "_ZendTestInterface" { "interface" } else { "enum" }
-        code.push(Instruction { words: ["early_class"], line: 0, target: 0 })
-        code.push(Instruction { words: ["class", owner.clone(), "", kind.clone(), ""], line: 0, target: 0 })
-        if kind == "interface" {
-            code.push(Instruction { words: ["constant", owner.clone(), "DUMMY", "i0", "public", "", "", owner.clone(), "", "", "0"], line: 0, target: 0 })
-        } else {
-            let backing = if owner == "ZendTestIntEnum" { "int" } else if owner == "ZendTestStringEnum" { "string" } else { "" }
-            code.push(Instruction { words: ["enum_type", owner.clone(), backing.clone()], line: 0, target: 0 })
-            if owner == "ZendTestEnumWithInterface" {
-                code.push(Instruction { words: ["implements", owner.clone(), "_ZendTestInterface"], line: 0, target: 0 })
-            }
-            let keys = ["Foo", "Bar", "Baz", "FortyTwo"]
-            let values: Vec<str> = if backing == "string" { ["Test1", "Test2", "Test2\\a", "42"] } else if backing == "int" { ["i1", "i3", "i-1"] } else { ["", ""] }
-            for i in 0..values.len() {
-                let value = if backing == "string" { folded_literal(h, .Binary(std.bytes.of_str(values[i]))) } else { values[i].clone() }
-                code.push(Instruction { words: ["constant", owner.clone(), keys[i].clone(), move value, "public", "", "case", owner.clone(), "", ""], line: 0, target: 0 })
-            }
-        }
-        code.push(Instruction { words: ["class_end"], line: 0, target: 0 })
-        let end = code.len()
-        code[marker].target = end
-        code[marker+1].target = end
+// Kin compiles these fixed declarations separately from the input so traits
+// are available at composition time without shifting user lines or names.
+priv fn zend_test_classes(mut p: Parser) fails { std.Malformed } {
+    let stubs = "<?php interface _ZendTestInterface { const DUMMY=0; }"
+    stubs.push("enum ZendTestUnitEnum {case Foo;case Bar;} enum ZendTestEnumWithInterface implements _ZendTestInterface {case Foo;case Bar;}")
+    stubs.push("enum ZendTestStringEnum:string {case Foo='Test1';case Bar='Test2';case Baz='Test2\\\\a';case FortyTwo='42';}")
+    stubs.push("enum ZendTestIntEnum:int {case Foo=1;case Bar=3;case Baz=-1;}")
+    stubs.push("#[Attribute(127)] final class ZendTestRepeatableAttribute {} #[Attribute(63)] final class ZendTestAttribute {}")
+    stubs.push("trait _ZendTestTrait {public $$testProp; public Traversable|Countable $$classUnionProp; function testMethod():bool{return true;}}")
+    stubs.push("class _ZendTestClass implements _ZendTestInterface {")
+    stubs.push("#[Deprecated] const int ZEND_TEST_DEPRECATED=42; public static $$_StaticProp; public static int $$staticIntProp=123;")
+    stubs.push("public int $$intProp=123; public ?stdClass $$classProp=null; public stdClass|Iterator|null $$classUnionProp=null;")
+    stubs.push("public Traversable&Countable $$classIntersectionProp; public readonly int $$readonlyProp; final public int $$finalProp; public Iterator|(Traversable&Countable) $$dnfProperty;")
+    stubs.push("#[Deprecated] function __toString():string{return '';} function returnsThrowable():Throwable{throw new Error('Dummy');}")
+    stubs.push("public static function is_object():int{return 42;} function returnsStatic():static{return new static;} }")
+    stubs.push("class _ZendTestChildClass extends _ZendTestClass {function returnsThrowable():Exception{throw new Error('Dummy');}}")
+    let pos = StringEnd { pos: 0, line: 1 }
+    let errors: Vec<Instruction> = []
+    let cursor = p.cursor
+    let tokens = std.mem.take(mut p.tokens)
+    let docs = std.mem.take(mut p.docs)
+    let scope = std.mem.replace(mut p.scope, name_scope(""))
+    p.cursor = 0
+    p.tokens = lex(stubs, mut pos, 0, false, mut errors, mut p.code, mut p.docs)?
+    if !errors.is_empty() { fail std.Malformed { at: 0 } }
+    while !peek(p).is_empty() {
+        let attrs = declaration_attributes(mut p)?
+        let marker = p.code.len()
+        class_decl(mut p, attrs, false)?
+        if p.code[marker].words[0] == "conditional_class" { p.code[marker].words[0] = "early_class" }
     }
+    p.cursor = cursor
+    p.tokens = move tokens
+    p.docs = move docs
+    p.scope = move scope
+}
+
+// The module's method handler creates a trampoline only for test(). It
+// compares without regard to case but returns the spelling at the call site.
+priv fn zend_trampoline(code: Vec<Instruction>, owner: str, method: str, instance: bool) -> bool {
+    if !std.text.eq_ignore_ascii_case(method, "test") { return false }
+    // Subclasses inherit the object handler but not the static resolver.
+    if instance { derives(code, owner, "_ZendTestClass") } else { std.text.eq_ignore_ascii_case(owner, "_ZendTestClass") }
+}
+
+priv fn zend_method(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
+    if w[0] != "invoke" { return false }
+    let parts = w[1].split("::")
+    let name = parts[parts.len()-1]
+    let owner = if parts.len() == 2 { class_name(h, code, parts[0]) }
+        else if h.cells[h.vars[variable(w[3])]].value is .Object(id) { h.tables[id].lineage[0].clone() } else { return false }
+    if !zend_trampoline(code, owner, name, parts.len() == 1) { return false }
+    write_slot(mut h, w[2], .Binary(std.bytes.of_str(name)), mut out)
+    true
 }
 
 priv fn zend_test_builtin(op: str) -> bool {

@@ -1668,7 +1668,9 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
         seed_arguments(mut h, code[code.len()-1])
         code.truncate(code.len()-1)
     }
-    if h.zend_test { zend_test_declarations(mut h, mut code, mut out) }
+    if h.zend_test {
+        let _ = register_constant(mut h, "ZEND_TEST_DEPRECATED", .Int(42), false, ["internal_deprecated", "n", "n"], mut out)
+    }
     // PHP emits compile-time diagnostics even in branches that never run.
     let guards: Vec<u64> = []
     // Escape diagnostics precede compilation, even inside a deprecated interpolation.
@@ -1705,6 +1707,19 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
         }
         if ins.words[0] == "conditional_class" || (ins.words[0] == "early_class" && unit != 0) { guards.push(index) }
         if ins.words[0] == "compile_warning" && !omitted_operand(code, index) { compile_warning(mut warnings, unit, ins.line, true, ins.words[1].clone(), mut out) }
+        if h.zend_test && ins.words[0] == "attribute" && ins.words[2] != "1" && std.text.eq_ignore_ascii_case(ins.words[1], "ZendTestAttribute") {
+            out.line = ins.line
+            if ins.words[2] == "2" || ins.words[2] == "4" {
+                let site = index
+                while site > 0 {
+                    site -= 1
+                    let kind = code[site].words[0]
+                    if kind == "function" || kind == "conditional" || kind == "lambda" || concrete(kind) { out.line = code[site].line; break }
+                }
+            }
+            out.fatal = "Fatal error: Only classes can be marked with #[ZendTestAttribute]"
+            return true
+        }
         if ins.words[0] == "parse_error" {
             out.parser_error = true
             out.line = ins.line
@@ -2974,7 +2989,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         } else if op == "invoke" && h.cells[h.vars[variable(ins.words[3])]].value is .Object(id) && h.tables[id].lineage[0] == "InternalIterator" && !h.tables[id].interfaces.is_empty() {
             internal_step(mut h, code, pc, id, mut out)
             if ins.words[3].starts_with("@") { bind(mut h, .Var(variable(ins.words[3])), 0) }
-        } else if (op == "invoke" || op == "construct") && (array_iterator_call(mut h, code, pc, mut next, mut out) || engine_call(mut h, code, pc, mut next, mut out) || sensitive_call(mut h, ins.words, mut out) || directory_call(mut h, code, ins.words, mut out) || filter_call(mut h, code, ins.words, mut out) || marker_call(mut h, code, ins.words, mut out) || reflection_call(mut h, code, ins.words, mut out)) {
+        } else if (op == "invoke" || op == "construct") && ((h.zend_test && zend_method(mut h, code, ins.words, mut out)) || array_iterator_call(mut h, code, pc, mut next, mut out) || engine_call(mut h, code, pc, mut next, mut out) || sensitive_call(mut h, ins.words, mut out) || directory_call(mut h, code, ins.words, mut out) || filter_call(mut h, code, ins.words, mut out) || marker_call(mut h, code, ins.words, mut out) || reflection_call(mut h, code, ins.words, mut out)) {
             if next == pc+1 && op == "invoke" && pc+1 < code.len() && code[pc+1].words[0] == "discard" {
                 // A throwing method may not have allocated a result slot.
                 let result = variable(ins.words[2])

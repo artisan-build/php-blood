@@ -159,7 +159,10 @@ priv fn member_subtype(code: Vec<Instruction>, child: str, parent: str) -> bool 
     if iterator_interface(child) && (parent == "iterable" || parent == "Traversable" || parent == "object") { return true }
     if parent == "object" && (collection_interface(child) || child == "Stringable" || child == "stdClass" || child == "Closure" || !exception_type(child).is_empty()) { return true }
     if std.text.eq_ignore_ascii_case(child, parent) { return true }
-    if date_class(parent) && derives(code, child, parent) { return true }
+    if (date_class(parent) || !exception_type(parent).is_empty()) && derives(code, child, parent) { return true }
+    if std.text.eq_ignore_ascii_case(parent, "Throwable") || std.text.eq_ignore_ascii_case(parent, "Stringable") {
+        if derives(code, child, "Exception") || derives(code, child, "Error") || std.text.eq_ignore_ascii_case(child, "Throwable") { return true }
+    }
     for base in bases(code, child, []) {
         if code[base].words[3] == "trait" { continue }
         if parent == "object" || std.text.eq_ignore_ascii_case(code[base].words[1], parent) { return true }

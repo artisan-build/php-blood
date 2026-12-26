@@ -152,6 +152,14 @@ priv fn resolve_method(h: Heap, code: Vec<Instruction>, subject: Value, method: 
     let parts = method.split("::")
     let owner = if parts.len() == 2 { class_name(h, code, parts[0]) }
         else if receiver is .Object(id) { h.tables[id].lineage[0].clone() } else { return binding(code.len()) }
+    if h.zend_test && zend_trampoline(code, owner, parts[parts.len()-1], parts.len() == 1) {
+        let b = binding(code.len())
+        b.scope = "_ZendTestClass"
+        b.called = owner.clone()
+        b.receiver = receiver.clone()
+        b.builtin = parts[parts.len()-1].clone()
+        return b
+    }
     if class_kind(code, owner) == "enum" {
         let canonical = reflected_name(h, code, owner)
         for name in enum_methods(code, canonical) {
@@ -797,6 +805,10 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         call.words[0] = "bound_call"
     } else { call.words[0] = "callable" }
     let offset = argument_offset(call.words)
+    if h.zend_test && b.scope == "_ZendTestClass" && std.text.eq_ignore_ascii_case(b.builtin, "test") {
+        write_slot(mut h, w[2], .Binary(std.bytes.of_str(b.builtin)), mut out)
+        return pc+1
+    }
     if !b.builtin.is_empty() && b.scope == "Generator" && b.receiver is .Object(id) {
         if offset != 4 || h.tables[id].generator == 0 { out.unsupported = true; return pc }
         return drive_generator(mut h, code, pc, id, b.builtin[b.scope.len()+2..].clone(), .None, mut out)

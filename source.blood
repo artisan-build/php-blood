@@ -1736,7 +1736,7 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
     let loops = std.mem.take(mut p.loops)
     if !errors.is_empty() { p.code.push(errors[0].clone()) }
     else {
-        top_level(mut p) catch {
+        top_level(mut p, false) catch {
             std.Malformed { at } => {
                 if eval && delimiter_error(p) is .Some(error) { p.code.push(error.clone()) }
                 else { fail std.Malformed { at } }
@@ -1800,19 +1800,19 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
     move result
 }
 
-priv fn compile_in(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool, disabled: Vec<str>) -> Vec<Instruction> fails { std.Malformed } {
-    let code = compile_program(source, directory.clone(), filename, units, short_tags, disabled, [])?
+priv fn compile_in(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool, disabled: Vec<str>, zend_test: bool) -> Vec<Instruction> fails { std.Malformed } {
+    let code = compile_program(source, directory.clone(), filename, units, short_tags, disabled, zend_test, [])?
     for i in 0..code.len() {
         if code[i].words[0] != "use" { continue }
         let src = class_at(code, code[i].words[2])
         if src > i && src < code.len() && code[src].words[3] == "trait" && code[src-1].words[0] == "early_class" {
-            return compile_program(source, move directory, filename, units, short_tags, disabled, move code)?
+            return compile_program(source, move directory, filename, units, short_tags, disabled, zend_test, move code)?
         }
     }
     move code
 }
 
-priv fn compile_program(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool, disabled: Vec<str>, move forward: Vec<Instruction>) -> Vec<Instruction> fails { std.Malformed } {
+priv fn compile_program(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool, disabled: Vec<str>, zend_test: bool, move forward: Vec<Instruction>) -> Vec<Instruction> fails { std.Malformed } {
     let errors: Vec<Instruction> = []
     let prelude: Vec<Instruction> = []
     let cursor = StringEnd { pos: 0, line: 1 }
@@ -1840,7 +1840,7 @@ priv fn compile_program(source: str, move directory: str, filename: str, units: 
         emit(mut p, 1, ["link_unit"])
     }
     let first = p.code.len()
-    top_level(mut p) catch {
+    top_level(mut p, zend_test) catch {
         std.Malformed { at } => {
             if p.filename == filename && delimiter_error(p) is .Some(error) { return [error.clone()] }
             fail std.Malformed { at }
@@ -1858,7 +1858,7 @@ priv fn compile_program(source: str, move directory: str, filename: str, units: 
     finish_program(move p)?
 }
 
-priv fn top_level(mut p: Parser) fails { std.Malformed } {
+priv fn top_level(mut p: Parser, zend_test: bool) fails { std.Malformed } {
     let bracketed = false
     let inside = false
     let plain = false
@@ -1875,6 +1875,7 @@ priv fn top_level(mut p: Parser) fails { std.Malformed } {
             for ins in prelude { p.code.push(ins.clone()) }
         }
     }
+    if zend_test { zend_test_classes(mut p)? }
     while peek(p) == "declare" && p.tokens[p.cursor+1].text != ":" {
         declare_statement(mut p, header, encoding_allowed)?
         while accept(mut p, ";") { encoding_allowed = false }
