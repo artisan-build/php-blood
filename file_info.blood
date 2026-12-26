@@ -5,10 +5,19 @@ priv fn file_info_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out
     let .Object(id) = h.cells[receiver].value else { return false }
     if !inherits(h.tables[id], "SplFileInfo") { return false }
     let parent = w[1].starts_with("parent::")
-    if parent && !std.text.eq_ignore_ascii_case(class_name(h, code, "parent"), "SplFileInfo") { return false }
+    if parent {
+        let scope = class_name(h, code, "parent")
+        if !std.text.eq_ignore_ascii_case(scope, "SplFileInfo") && !directory_iterator(scope) { return false }
+    }
     let name = if parent { w[1][8..].clone() } else { w[1].clone() }
     if !parent && implementation(code, h.tables[id].lineage[0], name) < code.len() { return false }
-    let method = for candidate in internal_methods("SplFileInfo") {
+    let owner = "SplFileInfo"
+    for base in h.tables[id].lineage {
+        if !directory_iterator(base) { continue }
+        let found = for candidate in internal_methods(base) { if std.text.eq_ignore_ascii_case(candidate, name) { break true } } else { false }
+        if found { owner = base.clone(); break }
+    }
+    let method = for candidate in internal_methods(owner) {
         if std.text.eq_ignore_ascii_case(candidate, name) { break candidate.clone() }
     } else { return false }
     let args: Vec<Value> = []
@@ -16,10 +25,11 @@ priv fn file_info_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out
         if w[i].starts_with("...") { out.unsupported = true; return true }
         args.push(read_value(h, w[i], mut out))
     }
-    let result = file_info_value(mut h, code, id, method, args, mut out)
+    let result = if owner == "SplFileInfo" { file_info_value(mut h, code, id, method, args, mut out) }
+        else { directory_step(mut h, id, method, args, mut out) }
     if !out.fatal.is_empty() {
         let list = trace_inputs(mut h, args)
-        internal_exception(mut h, code, method, "SplFileInfo", receiver, list, mut out)
+        internal_exception(mut h, code, method, owner, receiver, list, mut out)
     } else if !out.unsupported { write_slot(mut h, w[2], move result, mut out) }
     true
 }
@@ -57,6 +67,13 @@ priv fn file_info_value(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
         if method == "getRealPath" { return .Bool(false) }
         out.fatal = "Error: Object not initialized"
         return .Null
+    }
+    if inherits(h.tables[id], "DirectoryIterator") {
+        if method == "getPath" { return .Binary(move path) }
+        let leaf = directory_leaf(h, id)
+        if leaf.is_empty() && method == "getPathname" { return .Binary([]) }
+        path.push('/')
+        for b in std.bytes.of_str(leaf) { path.push(b) }
     }
     if method == "getPathname" || method == "__toString" { return .Binary(move path) }
     if method == "getPath" || method == "getFilename" {
