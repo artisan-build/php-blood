@@ -268,7 +268,19 @@ priv fn test_variable(mut p: Parser, line: u64, dst: str, empty: bool) fails { s
     let action = if empty { "empty" } else { "isset" }
     let next = if p.cursor+1 < p.tokens.len() { p.tokens[p.cursor+1].text.clone() } else { "" }
     let assignment = next == "=" || next == "??=" || compound_operator(next)
-    if !static_access(p) && (!is_variable(p) || assignment || next == "(" || precedence(next) != 0 || next == "??" || next == "?") {
+    // A top-level coalesce tests the resulting value. A fallback inside
+    // an offset still leaves the outer access as a quiet property probe.
+    let coalesced = false
+    if empty {
+        let depth: u64 = 0
+        for i in p.cursor..p.probe_end {
+            let token = p.tokens[i].text
+            if depth == 0 && token == "??" { coalesced = true; break }
+            if token == "[" || token == "(" || token == "{" { depth += 1 }
+            if depth != 0 && (token == "]" || token == ")" || token == "}") { depth -= 1 }
+        }
+    }
+    if coalesced || (!static_access(p) && (!is_variable(p) || assignment || next == "(" || precedence(next) != 0 || next == "??" || next == "?")) {
         let value = expression(mut p)?
         test_expression(mut p, move value, line, dst, empty)?
         return

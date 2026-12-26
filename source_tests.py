@@ -1480,6 +1480,12 @@ if __name__ == '__main__':
         var_dump(empty($prefix = trim('/0/', '/')), $prefix);
         var_dump(empty($prefix .= 'x'), $prefix);
         var_dump(empty($prefix ??= 'unused'), $prefix);''')
+    compare_source('empty tests the coalesced value without forcing the fallback', b'''<?php
+        class Job { public $owner = '0'; }
+        $job = new Job; $calls = 0;
+        var_dump(empty($job->owner ?? ++$calls), empty($job->missing ?? ++$calls), $calls);
+        $items = [null];
+        var_dump(empty($items[0] ?? 'ok'), empty($items[$index ?? 2]));''')
     compare_source('quiet float offsets need an owner beyond the interrupted probe', b'''<?php
         set_error_handler(function () use (&$a) { $a = null; });
         $a = [7]; var_dump(isset($a[0.5]));
