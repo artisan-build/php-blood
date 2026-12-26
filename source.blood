@@ -10,6 +10,7 @@ priv fn token_at(move text: str, line: u64) -> Token {
 priv struct DocComment { before: u64, text: str }
 priv struct Instruction { words: Vec<str>, line: u64, target: u64 }
 priv struct Parser {
+    sjis_literals: Vec<u64>,
     disabled: Vec<str>,
     docs: Vec<DocComment>,
     units: Vec<SourceUnit>, included_bytes: u64,
@@ -294,6 +295,7 @@ priv fn scalar(mut p: Parser) -> str fails { std.Malformed } {
     if token == "null" { return "n" }
     if token.byte(0) == 39 || token.byte(0) == 34 {
         let text = quoted_bytes(mut p.code, token, line)?
+        if !p.sjis_literals.is_empty() { text = sjis_string(text, p.sjis_literals) }
         return "s${std.enc.hex_str(text)}"
     }
     number_literal(token, line)?
@@ -1800,19 +1802,19 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
     move result
 }
 
-priv fn compile_in(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool, disabled: Vec<str>, zend_test: bool) -> Vec<Instruction> fails { std.Malformed } {
-    let code = compile_program(source, directory.clone(), filename, units, short_tags, disabled, zend_test, [])?
+priv fn compile_in(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool, disabled: Vec<str>, zend_test: bool, sjis_literals: Vec<u64>) -> Vec<Instruction> fails { std.Malformed } {
+    let code = compile_program(source, directory.clone(), filename, units, short_tags, disabled, zend_test, sjis_literals.clone(), [])?
     for i in 0..code.len() {
         if code[i].words[0] != "use" { continue }
         let src = class_at(code, code[i].words[2])
         if src > i && src < code.len() && code[src].words[3] == "trait" && code[src-1].words[0] == "early_class" {
-            return compile_program(source, move directory, filename, units, short_tags, disabled, zend_test, move code)?
+            return compile_program(source, move directory, filename, units, short_tags, disabled, zend_test, sjis_literals.clone(), move code)?
         }
     }
     move code
 }
 
-priv fn compile_program(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool, disabled: Vec<str>, zend_test: bool, move forward: Vec<Instruction>) -> Vec<Instruction> fails { std.Malformed } {
+priv fn compile_program(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool, disabled: Vec<str>, zend_test: bool, move sjis_literals: Vec<u64>, move forward: Vec<Instruction>) -> Vec<Instruction> fails { std.Malformed } {
     let errors: Vec<Instruction> = []
     let prelude: Vec<Instruction> = []
     let cursor = StringEnd { pos: 0, line: 1 }
@@ -1825,7 +1827,7 @@ priv fn compile_program(source: str, move directory: str, filename: str, units: 
         }
     }
     let main_unit = SourceUnit { name: filename.clone(), source: if filename.starts_with("/") { source.clone() } else { "" }, short_tags, prepend: false, missing: false }
-    let p = Parser { main_unit: move main_unit, disabled: disabled.clone(), docs: move docs, units: units.clone(), including: [], root_directory: directory.clone(), included_bytes: 0, ticks: 0, probe_end: 0, foreach_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
+    let p = Parser { sjis_literals, main_unit: move main_unit, disabled: disabled.clone(), docs: move docs, units: units.clone(), including: [], root_directory: directory.clone(), included_bytes: 0, ticks: 0, probe_end: 0, foreach_end: 0, scope: name_scope(""), filename: filename.clone(), directory: move directory, yielding: false, returns_ref: false, uses_this: false, uses_backing: false, tokens: [], cursor: 0, names: [], code: move prelude, forward: move forward, temps: 0, loops: [], context: filename.clone(), anonymous: 0, static_names: [] }
     p.tokens = move tokens
     // The main script is a second compilation unit. Its declarations become
     // visible only after the startup file returns, even for forward calls.

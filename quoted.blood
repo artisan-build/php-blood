@@ -314,6 +314,62 @@ priv fn hex_value(b: u8) -> u64 {
     16
 }
 
+priv extern service ShiftJis {
+    fn mappings(mut table: [u64]) -> i32 = "kin_sjis"
+}
+
+priv fn sjis_source(input: Vec<u8>, preserve: bool, mut reverse: Vec<u64>) -> Option<str> needs { ShiftJis } {
+    let table: Vec<u64> = []
+    while table.len() < 65536 { table.push(63) }
+    if ShiftJis.mappings(mut table) != 1 { return .None }
+    for i in 0..128 { table[i] = i }
+    for i in 161..224 { table[i] = 65377+(i-161) }
+    if preserve {
+        while reverse.len() < 65536 { reverse.push(63) }
+        for i in 0..table.len() { if table[i] != 63 { reverse[table[i]] = i } }
+    }
+    let output: Vec<u8> = []
+    let i: u64 = 0
+    while i < input.len() {
+        let n = input[i].to_u64()
+        i += 1
+        if i < input.len() && ((n >= 129 && n <= 159) || (n >= 224 && n <= 239)) {
+            n = n*256 + input[i].to_u64()
+            i += 1
+        }
+        codepoint_bytes(mut output, table[n])
+        if output.len() > 1048576 { return .None }
+    }
+    .Some(std.text.from_utf8_slice(output) ?? return .None)
+}
+
+priv fn sjis_string(input: Vec<u8>, reverse: Vec<u64>) -> Vec<u8> {
+    let output: Vec<u8> = []
+    let i: u64 = 0
+    while i < input.len() {
+        let scalar = html_scalar(input, mut i)
+        let n = if scalar < reverse.len() { reverse[scalar] } else { 63 }
+        if n >= 256 { output.push((n/256).to_u8()) }
+        output.push((n%256).to_u8())
+    }
+    move output
+}
+
+// Read just the leading pragma. A later literal or comment mentioning the
+// encoding must not cause us to reinterpret the bytes of the entire file.
+priv fn declares_sjis(text: str) -> bool {
+    let end = for i in 0..text.len() { if text.byte(i) == ';' { break i+1 } } else { return false }
+    let cursor = StringEnd { pos: 0, line: 1 }
+    let errors: Vec<Instruction> = []
+    let prelude: Vec<Instruction> = []
+    let docs: Vec<DocComment> = []
+    let t = lex(text[..end], mut cursor, 0, false, mut errors, mut prelude, mut docs) catch { std.Malformed { at } => { return false } }
+    if t.len() != 8 || !std.text.eq_ignore_ascii_case(t[0].text, "declare") || t[1].text != "(" ||
+        !std.text.eq_ignore_ascii_case(t[2].text, "encoding") || t[3].text != "=" || t[5].text != ")" { return false }
+    let name = std.text.ascii_lower_str(t[4].text)
+    name == "'shift_jis'" || name == "\"shift_jis\"" || name == "'sjis'" || name == "\"sjis\""
+}
+
 priv fn script_charset(name: str) -> bool {
     name == "utf-8" || name == "utf8" || name == "iso-8859-1" || name == "big5" ||
         name == "sjis" || name == "shift_jis" || name == "euc-jp" || name == "ascii"
