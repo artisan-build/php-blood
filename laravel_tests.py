@@ -204,6 +204,7 @@ def main():
                      $app->basePath(), $app->bound('events'), $app->bound('router'),
                      $app->isBooted());''')
     if args.kernel:
+        mask = subprocess.check_output(php + ['-r', 'echo umask();'], cwd=app, env={}, timeout=30).decode()
         probes['Cookie prefixes'] = (['Cookie/CookieValuePrefix.php'], r'''
             use Illuminate\Cookie\CookieValuePrefix;
             $key = "fixture\0key";
@@ -643,8 +644,12 @@ def main():
                   'artisan route:list --json': ([], ['route:list', '--json']),
                   'artisan env': ([], ['env'])}
     elif args.defaults:
-        probes = {f'{method} {uri}': (front_paths, front_code % (method, uri, 'application/json')) for method, uri in [
-            ('GET', '/up'), ('HEAD', '/up'), ('POST', '/up'), ('GET', '/missing')]}
+        probes = {'Package discovery': ([*package_providers, *COLLECTION, 'Collections/Arr.php'], r'''
+            $packages = new Illuminate\Foundation\PackageManifest(new Illuminate\Filesystem\Filesystem, __DIR__, $path);
+            $packages->build();
+            echo file_get_contents($path);''')}
+        for method, uri in [('GET', '/up'), ('HEAD', '/up'), ('POST', '/up'), ('GET', '/missing')]:
+            probes[f'{method} {uri}'] = (front_paths, front_code % (method, uri, 'application/json'))
         probes['Uncached GET /up'] = ([*front_paths, 'vendor/symfony/polyfill-ctype/Ctype.php'], front_code % ('GET', '/up', 'application/json'))
         cold_dispatch = r'''
             $_SERVER['APP_SERVICES_CACHE'] = $services;
@@ -693,7 +698,9 @@ def main():
     failures = 0
     compiled_view = None
     compiled_welcome = None
+    discovered = None
     for name, (paths, probe) in probes.items():
+        discovery = name == 'Package discovery'
         cold_services = name in ('Cold services GET /up', 'Uncached HTML GET /')
         stale_request = name == 'Stale HTML GET /up'
         home = name in ('HTML GET /', 'Uncached HTML GET /')
@@ -702,7 +709,7 @@ def main():
         template = WELCOME if welcome or name in ('Blade welcome source', 'Blade cold welcome') else HEALTH
         cold = name in ('Blade cold cache', 'Blade cold welcome')
         tokenize = cold or stale_request or name in ('Blade compiler', 'Blade health source', 'Blade welcome source', 'Blade stale cache')
-        front = (args.defaults and not cold) or name == 'Front controller'
+        front = (args.defaults and not cold and not discovery) or name == 'Front controller'
         manifest = units.copy()
         ordering = []
         uncached = name in ('Uncached configuration', 'Uncached GET /up', 'Uncached HTML GET /')
@@ -748,12 +755,16 @@ def main():
                 if cold_services:
                     services = Path(stack.enter_context(TemporaryDirectory(dir=app))) / 'services.php'
                     code += f'$services = __DIR__."/{services.relative_to(app)}";'
-                    mask = subprocess.check_output(php + ['-r', 'echo umask();'], cwd=app, env={}, timeout=30).decode()
                     ordering.extend(['--scratch-directory', services.parent.name, mask])
                 cache = root / 'cache'
                 cache.mkdir()
                 config = f'{root.name}/cache/config.php'
-                (cache / 'packages.php').write_bytes((app / packages).read_bytes())
+                package_bytes = (app / packages).read_bytes()
+                if args.defaults:
+                    if not discovered or discovered != package_bytes:
+                        raise SystemExit('Cannot load an unverified package manifest')
+                    package_bytes = discovered
+                (cache / 'packages.php').write_bytes(package_bytes)
                 if html_request:
                     views_dir = root / 'views'
                     views_dir.mkdir()
@@ -855,6 +866,11 @@ def main():
                         for kind in ('Strong', 'Weak'):
                             manifest[lazy + stem + kind + 'Type.php'] = carbon + stem + '.php'
                     manifest[carbon + 'Lang/en.php'] = carbon + 'AbstractTranslator.php'
+        elif discovery:
+            with TemporaryDirectory(dir=app) as directory:
+                code += f'$path = __DIR__."/{Path(directory).name}/packages.php";' + probe
+                ordering.extend(['--scratch-directory', Path(directory).name, mask])
+                reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         elif cold or name in ('Blade health render', 'Blade stale cache'):
             if not cold and compiled_view is None:
                 raise SystemExit('Cannot render an unverified Blade compilation')
@@ -869,7 +885,6 @@ def main():
                 path = f'{Path(directory).name}/{key}'
                 expired = name == 'Blade stale cache'
                 if cold:
-                    mask = subprocess.check_output(php + ['-r', 'echo umask();'], cwd=app, env={}, timeout=30).decode()
                     ordering.extend(['--scratch-directory', Path(directory).name, mask])
                 else:
                     if expired:
@@ -899,11 +914,11 @@ def main():
             code += probe
             reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         source = (app / 'artisan').read_bytes() if args.artisan else ('<?php ' + code).encode()
-        mode = '--application-bundle' if generated or uncached or tokenize or name == 'Application dispatch' else '--bundle'
+        mode = '--application-bundle' if generated or uncached or tokenize or discovery or name == 'Application dispatch' else '--bundle'
         command = [str(Path('php_blood').resolve()), '--php', mode, str(len(source))]
         if args.filter:
             command.append('--filter')
-        if default_providers and not cold:
+        if default_providers and not cold and not discovery:
             command.append('--iconv')
             if home:
                 command.append('--openssl')
@@ -984,10 +999,15 @@ def main():
         if html_request or name in ('Blade health render', 'Blade stale cache'):
             for file, seconds in modified.items():
                 ordering[:0] = ['--mtime', file, str(seconds)]
+        assets = ['composer.json', 'vendor/composer/installed.json'] if discovery else []
         if cold or html_request or name in ('Blade health source', 'Blade welcome source', 'Blade health render', 'Blade stale cache'):
-            body = (app / template).read_bytes()
-            ordering[:0] = ['--asset', template, str(len(body))]
+            assets.append(template)
+        metadata = []
+        for file in assets:
+            body = (app / file).read_bytes()
+            metadata.extend(['--asset', file, str(len(body))])
             source += body
+        ordering[:0] = metadata
         if args.artisan:
             folder = 'vendor/symfony/console/Resources'
             for file in sorted((app / folder).rglob('*')):
@@ -1014,6 +1034,8 @@ def main():
                 compiled_view = actual.stdout
             if name == 'Blade cold welcome':
                 compiled_welcome = actual.stdout
+            if discovery:
+                discovered = actual.stdout
             print(f'PASS {name}')
     return failures != 0
 
