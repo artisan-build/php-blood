@@ -104,6 +104,15 @@ priv fn trait_use(mut p: Parser, owner: str, in_interface: bool) fails { std.Mal
 }
 
 priv fn class_at(code: Vec<Instruction>, name: str) -> u64 {
+    // Autoload can hide a declaration and eval can rename one. Only the
+    // positions are stable; read the live headers in declaration order.
+    if !code.is_empty() && code[0].words.len() > 1 && (code[0].words[0] == "weak" || code[0].words[0] == "strict") {
+        for j in 1..code[0].words.len() {
+            let i = std.num.parse_u64(code[0].words[j]) ?? code.len()
+            if i < code.len() && code[i].words[0] == "class" && std.text.eq_ignore_ascii_case(code[i].words[1], name) { return i }
+        }
+        return code.len()
+    }
     for i in 0..code.len() {
         if code[i].words[0] == "class" && std.text.eq_ignore_ascii_case(code[i].words[1], name) { return i }
     }

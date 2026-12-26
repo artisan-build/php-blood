@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 import re
 import subprocess
+from tempfile import TemporaryDirectory
 
 
 ILLUMINATE = 'vendor/laravel/framework/src/Illuminate/'
@@ -204,6 +205,23 @@ def main():
             var_dump(Illuminate\Support\Facades\Config::get('app.env'));
             Illuminate\Support\Facades\Config::set('app.env', 'local');
             var_dump(config('app.env'), $app->environment());''')
+        package_providers = list(dict.fromkeys([
+            *provider_boot, *configuration, 'Foundation/Bootstrap/RegisterFacades.php', 'Support/Facades/Facade.php',
+            'Foundation/AliasLoader.php', 'Foundation/PackageManifest.php', 'Filesystem/Filesystem.php',
+            'Foundation/ProviderRepository.php', 'Foundation/Events/LocaleUpdated.php',
+            'vendor/nesbot/carbon/src/Carbon/Laravel/ServiceProvider.php',
+            'vendor/nunomaduro/termwind/src/Laravel/TermwindServiceProvider.php',
+        ]))
+        cached_app = r'''
+            $app = new Illuminate\Foundation\Application(__DIR__);
+            $app->useBootstrapPath($bootstrap);'''
+        probes['Package providers'] = (package_providers, cached_app + r'''
+            $app->bootstrapWith([Illuminate\Foundation\Bootstrap\LoadConfiguration::class,
+                                 Illuminate\Foundation\Bootstrap\RegisterFacades::class,
+                                 Illuminate\Foundation\Bootstrap\RegisterProviders::class]);
+            var_dump($app->isBooted(), array_keys($app->getLoadedProviders()), $app->getDeferredServices());
+            $app->bootstrapWith([Illuminate\Foundation\Bootstrap\BootProviders::class]);
+            var_dump($app->isBooted());''')
         probes['Console kernel'] = (CONSOLE_KERNEL, r'''
             spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
             $app = require __DIR__.'/bootstrap/app.php';
@@ -300,11 +318,12 @@ def main():
             ]
             application = list(dict.fromkeys(provider_boot + standalone))
             route_setup = r'''
-                $app = new Illuminate\Foundation\Application(__DIR__);
-                $app->bootstrapWith([Illuminate\Foundation\Bootstrap\BootProviders::class]);
                 $router = $app['router'];
                 $router->get('/hi/{name}', fn($name) => 'hello '.$name);'''
-            probes['Application dispatch'] = (application, route_setup + r'''
+            probes['Application dispatch'] = (application, r'''
+                $app = new Illuminate\Foundation\Application(__DIR__);
+                $app->bootstrapWith([Illuminate\Foundation\Bootstrap\BootProviders::class]);
+            ''' + route_setup + r'''
                 var_dump($app->isBooted(), $router === $app['router']);
                 foreach (['Jo%20Li', 'Ada'] as $name) {
                     $request = Illuminate\Http\Request::create('/hi/'.$name);
@@ -324,15 +343,14 @@ def main():
                 'CarbonInterface', 'Carbon', 'CarbonTimeZone', 'CarbonConverterInterface', 'CarbonInterval',
                 'Factory', 'FactoryImmutable', 'CarbonImmutable',
             ]
-            probes['Kernel handle'] = ([
-                *application, 'Foundation/Http/Kernel.php', 'Contracts/Http/Kernel.php', 'Support/Carbon.php',
+            probes['Kernel handle'] = (list(dict.fromkeys([
+                *application, *package_providers, 'Foundation/Http/Kernel.php', 'Contracts/Http/Kernel.php', 'Support/Carbon.php',
                 *(f'vendor/nesbot/carbon/src/Carbon/{name}.php' for name in carbon),
                 'vendor/symfony/clock/ClockInterface.php', 'vendor/psr/clock/src/ClockInterface.php',
-                'Support/Facades/Request.php', 'Support/Facades/Facade.php', 'Foundation/Http/Events/RequestHandled.php',
-                'Config/Repository.php', 'Contracts/Config/Repository.php', 'Foundation/Events/Terminating.php',
-                'Support/Str.php', 'vendor/symfony/polyfill-mbstring/Mbstring.php',
-            ], route_setup + r'''
-                $app->instance('config', new Illuminate\Config\Repository(['app' => ['timezone' => 'UTC']]));
+                'Support/Facades/Request.php', 'Foundation/Http/Events/RequestHandled.php', 'Foundation/Events/Terminating.php',
+                'Support/Str.php', 'Foundation/Bootstrap/LoadEnvironmentVariables.php', 'Foundation/Bootstrap/HandleExceptions.php',
+            ])), cached_app + route_setup + r'''
+                $before = $app->isBooted();
                 $app->terminating(function() { echo "app terminated\n"; });
                 class StampRequest {
                     function handle($request, $next) {
@@ -352,6 +370,7 @@ def main():
                 $_SERVER = ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/hi/Jo%20Li', 'HTTP_HOST' => 'kin.example'];
                 $request = Illuminate\Http\Request::capture();
                 $app->handleRequest($request);
+                var_dump($before, $app->isBooted());
                 var_dump($app['request'] === $request, headers_sent(), http_response_code(), $kernel->requestStartedAt());''')
             probes['Router dispatch'] = (list(dict.fromkeys(standalone)), r'''
                 $app = new Illuminate\Container\Container;
@@ -391,10 +410,31 @@ def main():
                 code += f'require __DIR__."/{file}";\n'
             else:
                 manifest[file] = LOADER
-        code += probe
-        reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
+        generated = {}
+        if name in ('Package providers', 'Kernel handle'):
+            # Laravel rewrites services.php when the configured provider list
+            # changes. Warm a private cache, then compare two warm starts.
+            with TemporaryDirectory(dir=app) as directory:
+                root = Path(directory)
+                cache = root / 'cache'
+                cache.mkdir()
+                config = f'{root.name}/cache/config.php'
+                generated[config] = b"<?php return ['app'=>['env'=>'testing','timezone'=>'UTC','providers'=>[]]];"
+                (app / config).write_bytes(generated[config])
+                manifest[config] = ILLUMINATE + 'Foundation/Bootstrap/LoadConfiguration.php'
+                (cache / 'packages.php').write_bytes((app / packages).read_bytes())
+                code += f'$bootstrap = __DIR__."/{root.name}";\n' + probe
+                subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
+                for file in ('packages.php', 'services.php'):
+                    path = f'{root.name}/cache/{file}'
+                    generated[path] = (cache / file).read_bytes()
+                    manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
+                reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
+        else:
+            code += probe
+            reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         source = ('<?php ' + code).encode()
-        mode = '--application-bundle' if name in ('Application dispatch', 'Kernel handle') else '--bundle'
+        mode = '--application-bundle' if name in ('Package providers', 'Application dispatch', 'Kernel handle') else '--bundle'
         command = ['./php_blood', '--php', mode, str(len(source))]
         if args.filter:
             command.append('--filter')
@@ -406,7 +446,7 @@ def main():
             prefix = 'vendor/symfony/polyfill-mbstring/'
             manifest[prefix + 'Resources/unidata/lowerCase.php'] = prefix + 'Mbstring.php'
         for path, loader in manifest.items():
-            body = (app / path).read_bytes()
+            body = generated[path] if path in generated else (app / path).read_bytes()
             command.extend(['--loader-unit', loader] if loader else ['--source-unit'])
             command.extend([path, str(len(body))])
             source += body
