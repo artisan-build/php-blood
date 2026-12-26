@@ -1682,6 +1682,14 @@ if __name__ == '__main__':
     if not parts or parts[0] != b'EXPECT' or check_fixture(path, parts) != 'pass':
         raise SystemExit(f'Failed {path}')
     print('PASS date', path.stem)
+    compare_source('request start uses fractional Unix seconds', b'''<?php
+        $before = time();
+        define('START', microtime(as_float: true));
+        $text = microtime();
+        $after = time();
+        var_dump(is_float(START), $before <= START, START < $after + 1,
+                 substr($text, 0, 2), substr($text, 8, 3),
+                 (int)substr($text, 11) >= $before, (int)substr($text, 11) <= $after);''')
     compare_source('current dates preserve zones and explicit epoch overrides', b'''<?php
         $before = time();
         $d = new DateTimeImmutable(timezone: new DateTimeZone('+05:45'));
