@@ -15,6 +15,7 @@ priv fn iconv_window(op: str) -> bool { op == "iconv" || op == "iconv_substr" ||
 priv fn openssl_window(op: str) -> bool { op == "openssl_cipher_iv_length" || op == "openssl_encrypt" || op == "openssl_decrypt" }
 
 priv fn string_window(op: str) -> bool {
+    if scratch_builtin(op) { return true }
     if iconv_window(op) || openssl_window(op) { return true }
     if op == "hash_equals" || op == "hash_hmac" || op == "hash" || op == "md5" || op == "sha1" || file_digest(op) { return true }
     if path_builtin(op) || stat_builtin(op) || op == "fnmatch" || op == "glob" || op == "strtr" || op == "substr_replace" { return true }
@@ -67,6 +68,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if scratch_builtin(op) { return if op == "umask" || op == "clearstatcache" { 0 } else { 2 } }
     if openssl_window(op) { return if op == "openssl_cipher_iv_length" { 1 } else { 3 } }
     if op == "token_get_all" || op == "token_name" { return 1 }
     if op == "iconv" { return 3 }
@@ -144,6 +146,12 @@ priv fn window_labels(op: str) -> Vec<str> {
         return []
     }
     if op == "error_log" { return ["message", "message_type", "destination", "additional_headers"] }
+    if op == "clearstatcache" { return ["clear_realpath_cache", "filename"] }
+    if op == "umask" { return ["mask"] }
+    if op == "tempnam" { return ["directory", "prefix"] }
+    if op == "chmod" { return ["filename", "permissions"] }
+    if op == "file_put_contents" { return ["filename", "data", "flags", "context"] }
+    if op == "rename" { return ["from", "to", "context"] }
     if op == "touch" { return ["filename", "mtime", "atime"] }
     if stat_builtin(op) || op == "stream_resolve_include_path" { return ["filename"] }
     if ip_builtin(op) { return ["ip"] }
@@ -855,6 +863,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             if label == "mode" && args[i] == Value.Undefined { args[i] = .Int(0); continue }
         }
         if args[i] == Value.Undefined {
+            if op == "clearstatcache" && i == 0 { args[i] = .Bool(false); continue }
             if openssl_window(op) && i >= 3 { args[i] = if i == 3 { .Int(0) } else if i == 5 { .Null } else { .Binary([]) }; continue }
             if (op == "hash" || op == "hash_file") && label == "binary" { args[i] = .Bool(false); continue }
             if op == "error_log" { args[i] = if i == 1 { .Int(0) } else { .Null }; continue }
@@ -908,6 +917,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             return .Null
         }
         let raw = args[i]
+        if op == "file_put_contents" && i == 1 { continue }
         if op == "hash_equals" {
             // The hash extension checks the original types even in weak mode.
             if raw is .Binary(_) { continue }
@@ -1011,7 +1021,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "allowed_tags" => "array|string|null",
             "category" | "id" => "int", "code" | "algo" | "key" => "string",
             "short_options" => "string", "long_options" => "array",
-            "from" | "to" => if stream { "resource" } else if label == "from" && argc == 2 { "array" } else { "string" },
+            "prefix" => "string", "mask" => "?int", "permissions" => "int",
+            "from" | "to" => if stream { "resource" } else if op == "strtr" && label == "from" && argc == 2 { "array" } else { "string" },
             "numeric_prefix" => "string", "arg_separator" => "?string", "encoding_type" => "int",
             "url" => "string", "component" => "int",
             "path" | "suffix" => "string", "levels" => "int",
@@ -1071,7 +1082,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             out.fatal = "TypeError: $op(): Argument $parameter must be of type $expected, ${given_type(h, raw)} given"
             return .Null
         }
-        if (label == "destination" || label == "directory" || op == "touch" || op == "fnmatch" || op == "glob" || (file_digest(op) && op != "hash_file") || file_highlight(op)) && value is .Binary(bytes) && bytes.contains(0) {
+        if (label == "destination" || label == "directory" || label == "prefix" || op == "touch" || op == "fnmatch" || op == "glob" || (file_digest(op) && op != "hash_file") || file_highlight(op)) && value is .Binary(bytes) && bytes.contains(0) {
             out.fatal = "ValueError: $op(): Argument $parameter must not contain any null bytes"
             return .Null
         }
@@ -1331,6 +1342,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if value_conversion(op) { return converted_value(mut h, op, args, mut out) }
     if op == "glob" { return literal_glob(mut h, args, mut out) }
     if op == "fnmatch" { return filename_match(h, args, mut out) }
+    if scratch_builtin(op) { return scratch_operation(mut h, op, args, mut out) }
     if stat_builtin(op) { return file_status(mut h, op, args, mut out) }
     if path_builtin(op) { return path_result(mut h, op, args) }
     if byte_search(op) { return search_bytes(op, args, mut out) }

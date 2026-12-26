@@ -1301,6 +1301,7 @@ priv fn inherited_read_failure(mut h: Heap, index: u64, op: str, mut out: Output
 // A supplied file proves its ancestors exist, but does not give us a listing.
 priv fn supplied_directory(h: Heap, key: str) -> bool {
     if key.is_empty() { return false }
+    if key == h.scratch.path { return true }
     let prefix = if key.ends_with("/") { key.clone() } else { "$key/" }
     for file in h.source_files { if file.path.starts_with(prefix) { return true } }
     false
@@ -1950,14 +1951,14 @@ priv fn terminal_stream(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<
         let directory = !source && supplied_directory(h, key)
         if source && trailing { return .Bool(false) }
         if (source || directory) && path.contains("://") { return .Bool(false) }
-        if h.missing_files.contains(key) { return .Bool(false) }
+        if h.missing_files.contains(key) || (!source && scratch_child(h, key)) { return .Bool(false) }
         if (!source && !directory) || key.contains("//") || key.contains("/./") || key.contains("/../") { out.unsupported = true; return .Null }
         return .Binary(std.bytes.of_str(key))
     }
     let body = !source && comma == input.len() && std.text.eq_ignore_ascii_case(prefix, "php://input")
     let memory = !source && comma == input.len() && (prefix == "php://memory" || prefix == "php://temp" || body)
     let sink = op == "fopen" && comma == input.len() && output_uri(prefix)
-    let missing = !source && filters.is_empty() && h.missing_files.contains(key) &&
+    let missing = !source && filters.is_empty() && (h.missing_files.contains(key) || scratch_child(h, key)) &&
         (op == "file_get_contents" || op == "file" || op == "readfile" || op == "fopen")
     if !source && !missing && !memory && !sink && !prefix.starts_with("data:") { out.unsupported = true; return .Null }
     let wrapper = wrapper_index(h, if source || missing { "file" } else if memory || sink { "php" } else { "data" })

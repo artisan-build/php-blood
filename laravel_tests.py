@@ -362,6 +362,12 @@ def main():
             var_dump($compiler->isExpired($view));
             $compiler->compile($view);
             var_dump($compiler->isExpired($view), filemtime($path) - filemtime($view), hash_file('xxh128', $path));''')
+        probes['Blade cold cache'] = ([*blade_paths, *COLLECTION], r'''
+            $path = $compiler->getCompiledPath($view);
+            var_dump(file_exists($path));
+            $compiler->compile($view);
+            var_dump(file_exists($path), fileperms($path));
+            echo file_get_contents($path);''')
         probes['Console kernel'] = (CONSOLE_KERNEL, r'''
             spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
             $app = require __DIR__.'/bootstrap/app.php';
@@ -677,7 +683,8 @@ def main():
         welcome = home or name == 'Welcome view'
         html_request = stale_request or name == 'HTML GET /up' or welcome
         template = WELCOME if welcome or name == 'Blade welcome source' else HEALTH
-        tokenize = stale_request or name in ('Blade compiler', 'Blade health source', 'Blade welcome source', 'Blade stale cache')
+        cold = name == 'Blade cold cache'
+        tokenize = cold or stale_request or name in ('Blade compiler', 'Blade health source', 'Blade welcome source', 'Blade stale cache')
         front = args.defaults or name == 'Front controller'
         manifest = units.copy()
         ordering = []
@@ -815,8 +822,8 @@ def main():
                         for kind in ('Strong', 'Weak'):
                             manifest[lazy + stem + kind + 'Type.php'] = carbon + stem + '.php'
                     manifest[carbon + 'Lang/en.php'] = carbon + 'AbstractTranslator.php'
-        elif name in ('Blade health render', 'Blade stale cache'):
-            if compiled_view is None:
+        elif cold or name in ('Blade health render', 'Blade stale cache'):
+            if not cold and compiled_view is None:
                 raise SystemExit('Cannot render an unverified Blade compilation')
             with TemporaryDirectory(dir=app) as directory:
                 code += f'$view = __DIR__."/{HEALTH}"; $cache = __DIR__."/{Path(directory).name}";'
@@ -828,15 +835,19 @@ def main():
                     raise SystemExit('Unexpected Blade cache filename')
                 path = f'{Path(directory).name}/{key}'
                 expired = name == 'Blade stale cache'
-                if expired:
-                    # compile() adds a path comment that compileString() omits.
-                    subprocess.run(php + ['-r', code + '$compiler->compile($view);'], cwd=app, env={},
-                                   capture_output=True, timeout=30, check=True)
+                if cold:
+                    mask = subprocess.check_output(php + ['-r', 'echo umask();'], cwd=app, env={}, timeout=30).decode()
+                    ordering.extend(['--scratch-directory', Path(directory).name, mask])
                 else:
-                    (app / path).write_bytes(compiled_view)
-                modified = view_times(app, HEALTH, path, expired=expired)
-                generated[path] = (app / path).read_bytes()
-                manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
+                    if expired:
+                        # compile() adds a path comment that compileString() omits.
+                        subprocess.run(php + ['-r', code + '$compiler->compile($view);'], cwd=app, env={},
+                                       capture_output=True, timeout=30, check=True)
+                    else:
+                        (app / path).write_bytes(compiled_view)
+                    modified = view_times(app, HEALTH, path, expired=expired)
+                    generated[path] = (app / path).read_bytes()
+                    manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
                 code += probe
                 reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
                 if expired and not reference.stdout.startswith(b'bool(true)\nbool(false)\nint(1)\n'):
@@ -937,9 +948,9 @@ def main():
         for path in missing:
             if not (app / path).exists():
                 command.extend(['--missing-unit', path])
-        if html_request or name in ('Blade health source', 'Blade welcome source', 'Blade health render', 'Blade stale cache'):
+        if cold or html_request or name in ('Blade health source', 'Blade welcome source', 'Blade health render', 'Blade stale cache'):
             body = (app / template).read_bytes()
-            ordering.extend(['--asset', template, str(len(body))])
+            ordering[:0] = ['--asset', template, str(len(body))]
             source += body
         if html_request or name in ('Blade health render', 'Blade stale cache'):
             for file, seconds in modified.items():
