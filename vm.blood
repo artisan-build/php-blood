@@ -1118,6 +1118,11 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
             }
             return continue_window(mut h, code, caller-1, move call, mut out)
         }
+        if context.origin.offset is .Rejected(message) {
+            out.line = notice.line
+            out.fatal = message.clone()
+            return caller
+        }
         if context.origin.offset is .Converted(_) || context.origin.offset is .Promoted(_) {
             out.line = notice.line
             let store = code[caller-1].words
@@ -3081,6 +3086,11 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         }
         if !out.fatal.is_empty() && out.uncaught.is_empty() && !out.fatal.starts_with("Fatal error:") {
             failed_compound(mut h, code, pc, mut out)
+            // A throwing offset warning handler supersedes the subsequent Error.
+            // Keep the failure visible during the instruction to prevent writes.
+            if !out.notices.is_empty() && out.notices[out.notices.len()-1].offset is .Rejected(message) && message == out.fatal {
+                out.fatal = ""
+            }
             if !out.fatal.is_empty() { engine_error(mut h, code, mut out) }
         }
         if !out.buffers.is_empty() { drain_chunks(mut out, false) }

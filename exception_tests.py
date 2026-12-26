@@ -100,6 +100,16 @@ def transfers():
         try {$$name+=3;} catch(Exception $e) {var_dump(array_key_exists('z',$GLOBALS));}
         try {$a/=0;} catch(Throwable $e) {var_dump($a,get_class($e),$e->getPrevious()->getMessage());}
         try {$b+='1a';} catch(Exception $e) {var_dump($b,error_get_last());}''')
+    compare_source('string offset rejection waits for the warning handler', b'''<?php
+        $x = 'abc';
+        foreach ([true, false] as $throws) {
+            set_error_handler(function($n, $m) use ($throws) {
+                echo $m;
+                if ($throws) throw new Exception;
+            });
+            try { $x['1x']++; } catch (Throwable $e) { var_dump(get_class($e), $x); }
+            restore_error_handler();
+        }''')
     compare_source('a throwing step handler can replace a string but not null or false', b'''<?php
         set_error_handler(function(){$GLOBALS['x']=10;throw new Exception;});
         foreach ([null,false,'a'] as $x) {
