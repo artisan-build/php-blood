@@ -59,6 +59,15 @@ def fixture_controls():
             '--source-unit', 'target.php', '<?php class Target {}',
             '--source-name', '/app/main.php'], source) != (0, b'bool(false)\nbool(true)\n', b''):
         raise SystemExit('Loading a class exposed declarations inside its methods too early')
+    entry = '<?php require_once __DIR__."/../../lib/init.php";'
+    front = ['./php_blood', '--php', '--source-unit', 'web/sub/index.php', entry,
+             '--source-unit', 'lib/init.php', '<?php echo __FILE__;', '--source-name', '/app/start.php']
+    source = b'<?php require __DIR__."/web/sub/index.php"; require_once __DIR__."/lib/init.php";'
+    if run(front, source) != (0, b'/app/lib/init.php', b''):
+        raise SystemExit('Parent-relative requires did not share the canonical file identity')
+    front[4] = entry.replace('../../', '../../../')
+    if run(front, source)[0] != 2:
+        raise SystemExit('Accepted a parent step above the supplied root')
     loader = '<?php return static function ($file) { return require_once $file; };'
     command = ['./php_blood', '--php', '--source-unit', 'lib/load.php', loader,
                '--loader-unit', 'lib/load.php', 'unused.php', '<?php echo "wrong";',
