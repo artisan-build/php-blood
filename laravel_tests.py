@@ -203,6 +203,12 @@ def main():
                      $app->basePath(), $app->bound('events'), $app->bound('router'),
                      $app->isBooted());''')
     if args.kernel:
+        probes['Cookie prefixes'] = (['Cookie/CookieValuePrefix.php'], r'''
+            use Illuminate\Cookie\CookieValuePrefix;
+            $key = "fixture\0key";
+            $cookie = CookieValuePrefix::create('session', $key).'payload';
+            var_dump($cookie, CookieValuePrefix::validate('session', $cookie, ['old', $key]),
+                     CookieValuePrefix::validate('other', $cookie, [$key]));''')
         carbon = 'vendor/nesbot/carbon/src/Carbon/'
         probes['Carbon intervals'] = ([carbon + part + '.php' for part in (
             'CarbonInterval', 'CarbonConverterInterface', 'CarbonInterface', 'Constants/UnitValue',

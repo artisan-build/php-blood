@@ -25,6 +25,12 @@ def fixture_controls():
     diagnostic = b'hash_file(): Argument #1 ($algo) must not contain any null bytes'
     if run(['./php_blood', '--php'], file_hash) != (0, key[32:] + diagnostic, b''):
         raise SystemExit('File hash bytes or PHP’s filename error attribution differ')
+    hmac = br'''<?php echo hash_hmac('SHA256', "a\0b", "k\0y", binary:true);
+        try { hash_hmac('xxh128', '', 'fixture'); }
+        catch (ValueError $e) { echo get_class($e->getTrace()[0]['args'][2]); }'''
+    mac = bytes.fromhex('20b3a393e9f0e606ae91954f1f871ebd5cd9c3a8f26e7b22beaed26ab4891891')
+    if run(['./php_blood', '--php'], hmac) != (0, mac + b'SensitiveParameterValue', b''):
+        raise SystemExit('Binary HMAC or sensitive key trace differs')
     tokenizer = ['./php_blood', '--php', '--tokenizer']
     tokens = br'''<?php
         echo token_name(T_PAAMAYIM_NEKUDOTAYIM), ':', token_name(259), "\n";
