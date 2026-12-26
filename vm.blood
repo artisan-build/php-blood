@@ -1685,11 +1685,12 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
         if ins.words[0] == "lex_warning" {
             let unit = if h.unit_at.is_empty() { 0 } else { h.unit_at[index] }
             let message = ins.words[1].clone()
-            // The pinned CLI has no mbstring provider, even for UTF-8.
+            // Only fixtures requesting mbstring have an encoding provider.
             if ins.words.len() == 3 && multibyte_setting(h) == "1" {
                 let value = literal(ins.words[2])
                 let bytes = if value is .Binary(text) { text.clone() } else { number_bytes(value, h.precision) }
                 let name = std.text.from_utf8_slice(bytes) ?? return false
+                if h.mbstring && script_charset(std.text.ascii_lower_str(name)) { continue }
                 message = "Warning: Unsupported encoding [${display_class(name)}]"
             }
             compile_warning(mut warnings, unit, ins.line, false, move message, mut out)

@@ -755,6 +755,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             h.zend_test = true
             offset += 1
         }
+        if args.len() > offset && args[offset] == "--mbstring" {
+            h.mbstring = true
+            offset += 1
+        }
         let reporting: i64 = -1
         if args.len() > offset && args[offset] == "--error-reporting" {
             let mask = if args.len() > offset+1 { std.num.parse_i64(args[offset+1]) ?? -1 } else { -1 }
@@ -877,17 +881,25 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         // Without mbstring its UTF-16LE fallback is named UTF-32LE.
         let bom = if input.len() >= 4 && multibyte_setting(h) == "1" {
             let b = input.view_of()[0..4].to_vec()
-            if b[0] == 255 && b[1] == 254 { "UTF-32LE" }
+            if b[0] == 255 && b[1] == 254 {
+                if h.mbstring && (b[2] != 0 || b[3] != 0) { "UTF-16LE" } else { "UTF-32LE" }
+            }
             else if b[0] == 254 && b[1] == 255 { "UTF-16BE" }
             else if b[0] == 0 && b[1] == 0 && b[2] == 254 && b[3] == 255 { "UTF-32BE" }
             else if b[0] == 239 && b[1] == 187 && b[2] == 191 { "UTF-8" }
             else { "" }
         } else { "" }
-        if bom.is_empty() && text.is_empty() && !input.is_empty() {
+        let trailer = text.len() != input.len()
+        let utf8_mark = h.mbstring && bom == "UTF-8"
+        if utf8_mark { bom = "" }
+        else if h.mbstring && !bom.is_empty() {
+            text = decode_script(input.view_of().to_vec(), bom) ?? return 2
+            bom = ""
+            trailer = false
+        } else if bom.is_empty() && text.is_empty() && !input.is_empty() {
             std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line 1\n")?
             return 2
         }
-        let trailer = text.len() != input.len()
         if trailer && bom.is_empty() {
             let quoted = binary_quotes(input.view_of().to_vec(), short_tags) catch {
                 std.Malformed { at } => {
@@ -918,7 +930,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             offset += 2
         }
         if args.len() > offset && args[offset] == "--internal-encoding" {
-            if offset+1 >= args.len() || !std.text.eq_ignore_ascii_case(args[offset+1], "utf-8") { return 2 }
+            if offset+1 >= args.len() { return 2 }
+            let name = std.text.ascii_lower_str(args[offset+1])
+            if name != "utf-8" && (!h.mbstring || !script_charset(name)) { return 2 }
+            // With no conversion PHP passes a UTF-8 signature through as inline HTML.
+            if utf8_mark && (name == "iso-8859-1" || name == "euc-jp") { text = text[3..].clone() }
             result.internal_encoding = ini_setting(args[offset+1])
             h.startup.push(StartupSetting { name: "internal_encoding", value: args[offset+1].clone() })
             offset += 2
@@ -986,6 +1002,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 result.file = "Standard input code"
             }
             let value = args[offset+2].clone()
+            if h.mbstring && name == "zend.script_encoding" && value == "pass" && (reporting & 2) != 0 {
+                result.file = "Unknown"
+                display_error(mut result, "Warning: PHP Startup: ", std.bytes.of_str("INI setting contains invalid encoding \"$value\""), 0)
+                result.file = "Standard input code"
+            }
             if name == "opcache.optimization_level" && value.contains("&") {
                 let i: u64 = 0
                 let line = IniLine { file: "Unknown", number: 1 }

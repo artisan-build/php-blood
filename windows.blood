@@ -36,7 +36,7 @@ priv fn window_builtin(op: str) -> bool {
     if preg_call(op) || op == "preg_last_error" || op == "preg_last_error_msg" { return true }
     if op == "getenv" || op == "putenv" || op == "localeconv" { return true }
     if inventory_builtin(op) || op == "spl_object_hash" { return true }
-    if op == "getopt" || op == "parse_str" || op == "http_build_query" || op == "parse_url" { return true }
+    if op == "getopt" || query_parser(op) || op == "http_build_query" || op == "parse_url" { return true }
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return true }
     if random_builtin(op) { return true }
     if op == "header" || op == "header_remove" || op == "http_response_code" { return true }
@@ -164,7 +164,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if inventory_builtin(op) { return [] }
     if op == "ord" { return ["character"] }
     if unary_string(op) { return ["string"] }
-    if op == "parse_str" { return ["string", "result"] }
+    if query_parser(op) { return ["string", "result"] }
     if op == "getopt" { return ["short_options", "long_options", "rest_index"] }
     if op == "parse_url" { return ["url", "component"] }
     if op == "http_build_query" { return ["data", "numeric_prefix", "arg_separator", "encoding_type"] }
@@ -340,7 +340,7 @@ priv fn keeps_forwarded_args(op: str) -> bool { byte_transform(op) || math_built
 priv fn window_header(op: str) -> Vec<str> {
     let header: Vec<str> = ["function", op.clone(), "copy", ""]
     for label in window_labels(op) {
-        header.push(if op == "headers_sent" || label == "vars" || label == "rest_index" || label == "matches" || label == "percent" || (op == "parse_str" && label == "result") || ((replacement_call(op) || preg_replace_op(op)) && label == "count") { "&$$$label" } else { "$$$label" })
+        header.push(if op == "headers_sent" || label == "vars" || label == "rest_index" || label == "matches" || label == "percent" || (query_parser(op) && label == "result") || ((replacement_call(op) || preg_replace_op(op)) && label == "count") { "&$$$label" } else { "$$$label" })
         header.push(if (label == "values" || label == "vars" || label == "rest") && variadic_window(op) { "..." } else { "" })
         header.push("")
     }
@@ -349,6 +349,7 @@ priv fn window_header(op: str) -> Vec<str> {
 
 priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 needs { LibMath, Entropy, WallClock, Regex, Digest } {
     if !h.zend_test && zend_test_builtin(op) { out.unsupported = true; return pc+1 }
+    if !h.mbstring && op == "mb_parse_str" { out.unsupported = true; return pc+1 }
     let w = code[pc].words
     if w[0] == "named_lookup" && variadic_window(op) && code[pc].target != 0 {
         out.fatal = if (op == "array_diff" || op == "array_replace" || op == "array_replace_recursive" || op == "min" || op == "max") && code[pc].target == base { "ArgumentCountError: $op() expects at least 1 argument, 0 given" }
@@ -607,8 +608,10 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
             result = preg_match(mut h, call.op, call.inputs, dest, mut out)
             notice_origin(mut out, first, call.op, call.inputs)
         }
-        if call.op == "parse_str" && !out.unsupported {
+        if query_parser(call.op) && !out.unsupported {
             let last = w[w.len()-1]
+            let detected = result is .Array(_)
+            if !detected { result = .Array(allocate(mut h)) }
             // A typed destination can reject the new array. Keep a root until
             // the write succeeds or all of its nested cells can be released.
             let root = create(mut h, result.clone())
@@ -622,7 +625,7 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
                 }
             } else { write_slot(mut h, last, move result, mut out) }
             release(mut h, root)
-            result = .Null
+            result = if call.op == "mb_parse_str" { .Bool(detected) } else { .Null }
         }
         let cell: u64 = 0
         if (call.op == "getopt" || call.op == "similar_text") && call.inputs.len() == 3 {
@@ -868,7 +871,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             }
             continue
         }
-        if (op == "parse_str" && i == 1) || label == "rest_index" || label == "matches" || label == "percent" { continue }
+        if (query_parser(op) && i == 1) || label == "rest_index" || label == "matches" || label == "percent" { continue }
         if op == "http_build_query" && i == 0 {
             if !(raw is .Object(_)) && !(raw is .Array(_)) {
                 out.fatal = "TypeError: $op(): Argument $parameter must be of type array, ${given_type(h, raw)} given"
@@ -1113,7 +1116,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "json_encode" || op == "getopt" { return .Null }
     if op == "json_decode" || op == "json_validate" { return read_json(mut h, code, op, args, mut out) }
     if html_codec(op) { return html_bytes(mut h, op, args, mut out) }
-    if op == "parse_str" { return parse_query(mut h, args[0], mut out) }
+    if query_parser(op) { return parse_query(mut h, op, args[0], mut out) }
     if op == "http_build_query" { return build_query(h, args, mut out) }
     if op == "parse_url" { return parse_url(mut h, args, mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }
