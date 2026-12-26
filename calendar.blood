@@ -2,7 +2,7 @@ namespace php_blood
 
 priv fn calendar_builtin(op: str) -> bool {
     if op == "date_diff" || op == "date_interval_format" || op == "date_add" || op == "date_sub" || op == "date_modify" { return true }
-    if op == "time" { return true }
+    if op == "time" || op == "microtime" { return true }
     if op == "date_create_from_format" || op == "date_create_immutable_from_format" { return true }
     if op == "date_date_set" || op == "date_isodate_set" || op == "date_time_set" { return true }
     if op == "date_timezone_get" || op == "date_timezone_set" || op == "timezone_open" || op == "timezone_name_get" ||
@@ -47,9 +47,13 @@ priv fn calendar_call(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -
     if op == "date_diff" && args[0] is .Object(base) && args[1] is .Object(target) {
         return interval_between(mut h, base, target, args.len() == 3 && args[2] == Value.Bool(true), mut out)
     }
-    if op == "time" {
+    if op == "time" || op == "microtime" {
         let .Some(now) = current_instant(.Utc) else { out.unsupported = true; return .Null }
-        return .Int(now.seconds)
+        if op == "time" { return .Int(now.seconds) }
+        if !args.is_empty() && args[0] == Value.Bool(true) {
+            return .Double((now.seconds.to_f64()+now.micros.to_f64()/1000000.0).to_bits())
+        }
+        return .Binary(std.bytes.of_str("0.${date_digits(now.micros, 6)}00 ${now.seconds}"))
     }
     if op == "date_create_from_format" || op == "date_create_immutable_from_format" {
         let owner = if op == "date_create_from_format" { "DateTime" } else { "DateTimeImmutable" }

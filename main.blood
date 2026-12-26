@@ -729,6 +729,16 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         return 0
     }
     let input = std.sys.Stdio.read_all_bytes(1048576)?
+    // Large generated PHP files can exceed the OS limit for one argv entry.
+    // Split stdin before decoding so __FILE__ and halt offsets see only main.
+    let bundled = args.len() >= 3 && args[0] == "--php" && args[1] == "--bundle"
+    let helpers: Vec<u8> = []
+    if bundled {
+        let size = std.num.parse_u64(args[2]) ?? return 2
+        if size > input.len() { return 2 }
+        helpers = input.view_of()[size..].to_vec()
+        input = std.bytes.Bytes.from_vec(input.view_of()[..size].to_vec())
+    }
     let text = input.to_str() catch {
         std.Malformed { at } => {
             // A binary trailer is legal only after a real halt directive.
@@ -749,8 +759,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             let value = std.os.env(key) catch { std.NotFound { .. } => continue }
             h.environment.push(EnvEntry { key: std.bytes.of_str(key), value: std.bytes.of_str(value), original: true })
         }
-        let inline_errors = args.len() >= 2 && args[1] == "--inline"
-        let offset: u64 = if inline_errors { 2 } else { 1 }
+        let offset: u64 = if bundled { 3 } else { 1 }
+        let inline_errors = args.len() > offset && args[offset] == "--inline"
+        if inline_errors { offset += 1 }
         if args.len() > offset && args[offset] == "--zend-test" {
             h.zend_test = true
             offset += 1
@@ -1036,6 +1047,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         }
         let units: Vec<SourceUnit> = []
         let supplied = input.len()
+        let cursor: u64 = 0
         while args.len() > offset && (args[offset] == "--source-unit" || args[offset] == "--prepend-unit" || args[offset] == "--missing-unit") {
             let missing = args[offset] == "--missing-unit"
             let width: u64 = if missing { 2 } else { 3 }
@@ -1043,7 +1055,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             let prepend = args[offset] == "--prepend-unit"
             if prepend && !units.is_empty() { return 2 }
             let name = args[offset+1]
-            let source = if missing { "" } else { args[offset+2].clone() }
+            let source = if missing { "" } else if bundled {
+                let size = std.num.parse_u64(args[offset+2]) ?? return 2
+                if size > helpers.len()-cursor { return 2 }
+                cursor += size
+                std.text.from_utf8_slice(helpers[cursor-size..cursor]) ?? return 2
+            } else { args[offset+2].clone() }
             supplied += name.len()+source.len()
             if supplied > 1048576 || units.len() >= 64 { return 2 }
             for old in units { if old.name == name { return 2 } }
@@ -1056,6 +1073,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             units.push(SourceUnit { name: name.clone(), source: move source, short_tags, prepend, missing })
             offset += width
         }
+        if cursor != helpers.len() { return 2 }
         // Source identity only. Kin never opens the supplied path.
         let cwd = provide { Directory } { directory_literal() }
         if !cwd.is_empty() && literal(cwd) is .Binary(bytes) {
