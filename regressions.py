@@ -15,6 +15,11 @@ def fixture_controls():
                                   class_exists('DOMDocument'), defined('LIBXML_NOERROR'), function_exists('token_get_all'));'''
     if run(['./php_blood', '--php'], optional) != (0, b'bool(false)\n' * 5, b''):
         raise SystemExit('Optional application extensions leaked into the default CLI')
+    hashes = br'''<?php echo hash('xxh128', 'v2/views/home.blade.php'),
+        hash('XXH128', "a\x00b", true, ['seed'=>-1]);'''
+    key = b'155e95feca91f035de5b074dd0b45007' + bytes.fromhex('166fb51e8b43cca4657ae23ae06768e6')
+    if run(['./php_blood', '--php'], hashes) != (0, key, b''):
+        raise SystemExit('Blade cache key or seeded binary xxh128 byte order differs')
     tokenizer = ['./php_blood', '--php', '--tokenizer']
     tokens = br'''<?php
         echo token_name(T_PAAMAYIM_NEKUDOTAYIM), ':', token_name(259), "\n";

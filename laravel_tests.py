@@ -318,15 +318,16 @@ def main():
                       '@foreach ($rows as $row){{ $row }}@endforeach', '{{-- hide --}} @verbatim {{ raw }} @endverbatim',
                       'before <?php echo "hello"; ?> after'] as $template) var_dump($compiler->compileString($template));''')
         probes['Blade health source'] = (blade_paths, compiler + f'echo $compiler->compileString(file_get_contents(__DIR__."/{health_view}"));')
-        probes['Blade health render'] = ([
+        probes['Blade health render'] = (list(dict.fromkeys([
+            *blade_paths, 'View/Engines/CompilerEngine.php',
             *CONTAINER, 'Config/Repository.php', 'Macroable/Traits/Macroable.php', 'Contracts/Config/Repository.php',
             'View/Engines/PhpEngine.php', 'Contracts/View/Engine.php', 'Filesystem/Filesystem.php',
             'Conditionable/Traits/Conditionable.php', 'Collections/Arr.php', 'Support/EncodedHtmlString.php',
             'Support/HtmlString.php', 'Contracts/Support/Htmlable.php',
-        ], r'''
+        ])), r'''
             Illuminate\Container\Container::getInstance()->instance('config',
                 new Illuminate\Config\Repository(['app'=>['name'=>'Kin & <friends>']]));
-            $engine = new Illuminate\View\Engines\PhpEngine(new Illuminate\Filesystem\Filesystem);
+            $engine = new Illuminate\View\Engines\CompilerEngine($compiler, $files);
             foreach ([null, 'bad'] as $error) echo $engine->get($view, ['exception'=>$error]);''')
         probes['Console kernel'] = (CONSOLE_KERNEL, r'''
             spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
@@ -725,11 +726,20 @@ def main():
             if compiled_view is None:
                 raise SystemExit('Cannot render an unverified Blade compilation')
             with TemporaryDirectory(dir=app) as directory:
-                path = f'{Path(directory).name}/health.php'
+                # Use Laravel's own cache name. Neither runtime receives a
+                # timestamp for bundled files, so use immutable cached views.
+                code += f'$view = __DIR__."/{health_view}"; $cache = __DIR__."/{Path(directory).name}";'
+                code += r'''$files = new Illuminate\Filesystem\Filesystem;
+                    $compiler = new Illuminate\View\Compilers\BladeCompiler($files, $cache, __DIR__, true, 'php', false);'''
+                key = subprocess.check_output(php + ['-r', code + 'echo basename($compiler->getCompiledPath($view));'],
+                                              cwd=app, env={}, timeout=30).decode()
+                if not re.fullmatch(r'[0-9a-f]{32}\.php', key):
+                    raise SystemExit('Unexpected Blade cache filename')
+                path = f'{Path(directory).name}/{key}'
                 (app / path).write_bytes(compiled_view)
                 generated[path] = compiled_view
                 manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
-                code += f'$view = __DIR__."/{path}";' + probe
+                code += probe
                 reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         elif name == 'Environment file':
             # Keep synthetic settings separate from the application's own .env.
@@ -822,7 +832,7 @@ def main():
         for path in missing:
             if not (app / path).exists():
                 command.extend(['--missing-unit', path])
-        if name == 'Blade health source':
+        if name in ('Blade health source', 'Blade health render'):
             body = (app / health_view).read_bytes()
             ordering.extend(['--asset', health_view, str(len(body))])
             source += body
