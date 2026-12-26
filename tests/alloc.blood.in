@@ -33,7 +33,9 @@ priv fn call_with_args(code: Vec<Instruction>, move args: Vec<str>, expected: st
 test "SQLite statements and in-memory databases release storage after each request" {
     let stubs = "<?php class PDO {"
     stubs.push(sqlite_classes())
-    let source = "<?php $$d=new PDO('sqlite::memory:');$$d->prepare('create table t (v)')->execute();$$s=$$d->prepare('insert into t values (?)');$$s->bindValue(1,7,1);$$s->execute();$$q=$$d->prepare('select v from t');$$q->execute();echo $$q->fetchAll(5)[0]->v;"
+    let source = "<?php $$d=new PDO('sqlite::memory:');$$d->prepare('create table t (v)')->execute();$$s=$$d->prepare('insert into t values (?)');$$s->bindValue(1,7,1);$$s->execute();"
+    source.push("$$d->beginTransaction();$$d->exec('SAVEPOINT s');$$d->prepare('delete from t')->execute();$$d->exec('ROLLBACK TO SAVEPOINT s');$$d->commit();")
+    source.push("$$q=$$d->prepare('select v from t');$$q->execute();echo $$q->fetchAll(5)[0]->v;")
     let code = compile_in(source, "", "Standard input code", [], true, [], stubs, [], 1048576)?
     provide { Allocator, LibMath, Entropy, WallClock, Regex, Digest, HtmlReader, Sqlite } {
         let baseline = Allocator.live()

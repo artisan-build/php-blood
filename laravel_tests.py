@@ -525,6 +525,27 @@ def main():
                     var_dump($new->save(), $new->wasChanged('active'), Order::find($new->id)->toJson());
                     var_dump($new->delete(), $new->exists, Order::find($new->id));
                 ''')
+                probes['Eloquent transactions'] = (polyfills.copy(), database + r'''
+                    $sqlite->transaction(function ($db) {
+                        $db->afterCommit(fn() => print "outer committed\n");
+                        $db->table('orders')->insert(['buyer_id'=>5]);
+                        try {
+                            $db->transaction(function ($nested) {
+                                $nested->afterCommit(fn() => print "inner committed\n");
+                                $nested->table('orders')->insert(['buyer_id'=>5]);
+                                throw new RuntimeException('cancel nested insert');
+                            });
+                        } catch (RuntimeException $e) {
+                            var_dump($e->getMessage(), $db->transactionLevel(), $db->getPdo()->lastInsertId());
+                        }
+                        var_dump($db->getPdo()->inTransaction(), Order::where('buyer_id',5)->get()->toJson());
+                    });
+                    $sqlite->beginTransaction();
+                    $sqlite->table('orders')->delete();
+                    var_dump(Order::count());
+                    $sqlite->rollBack();
+                    var_dump($sqlite->getPdo()->inTransaction(), Order::count());
+                ''')
                 probes['Eloquent routes'] = (polyfills.copy(), database + r'''
                     $router = $app['router'];
                     $kernel = new Illuminate\Foundation\Http\Kernel($app, $router);

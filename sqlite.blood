@@ -4,7 +4,53 @@ priv extern service Sqlite {
     fn run(sql: [u8], args: [u8], mut image: [u8], mut state: [i64], mut rows: [u8]) -> i64 = "kin_sqlite"
 }
 
-priv struct MemoryDatabase { owner: u64, image: Vec<u8>, state: Vec<i64> }
+priv struct DatabaseSnapshot { name: str, image: Vec<u8>, used: i64 }
+priv struct MemoryDatabase { owner: u64, image: Vec<u8>, state: Vec<i64>, snapshots: Vec<DatabaseSnapshot> }
+
+// One private connection owns the whole image. Reverting its pages must not
+// rewind SQLite's last insert ID or change count. The unnamed outer snapshot
+// represents BEGIN, and named savepoints shadow older ones with the same name.
+priv fn sqlite_transaction(mut db: MemoryDatabase, command: str) -> bool {
+    let sql = std.text.ascii_lower_str(command.trim())
+    let depth = db.snapshots.len()
+    let begin = sql == "begin" || sql == "begin transaction" || sql == "begin deferred transaction" ||
+        sql == "begin immediate transaction" || sql == "begin exclusive transaction"
+    if begin && depth != 0 { return false }
+    if sql == "commit" || sql == "rollback" {
+        if depth == 0 { return false }
+        if sql == "rollback" {
+            db.image = std.mem.take(mut db.snapshots[0].image)
+            db.state[0] = db.snapshots[0].used
+        }
+        db.snapshots.truncate(0)
+        return true
+    }
+    let save = sql.starts_with("savepoint ")
+    let restore = sql.starts_with("rollback to savepoint ")
+    let release = sql.starts_with("release savepoint ")
+    if !begin && !save && !restore && !release { return false }
+    let name = if begin { "" } else if save { sql[10..].clone() } else if restore { sql[22..].clone() } else { sql[18..].clone() }
+    if !begin {
+        if name.is_empty() || !identifier_start(name.byte(0)) { return false }
+        for i in 0..name.len() { if !identifier_byte(name.byte(i)) { return false } }
+    }
+    if begin || save {
+        if depth >= 8 { return false }
+        db.snapshots.push(DatabaseSnapshot { name: move name, image: db.image.clone(), used: db.state[0] })
+        return true
+    }
+    for offset in 0..depth {
+        let i = depth-1-offset
+        if db.snapshots[i].name != name { continue }
+        if restore {
+            db.image = db.snapshots[i].image.clone()
+            db.state[0] = db.snapshots[i].used
+            db.snapshots.truncate(i+1)
+        } else { db.snapshots.truncate(i) }
+        return true
+    }
+    false
+}
 
 priv fn sqlite_classes() -> str {
     let s = "const PARAM_NULL=0,PARAM_INT=1,PARAM_STR=2,PARAM_LOB=3,PARAM_BOOL=5;"
@@ -46,23 +92,28 @@ priv fn sqlite_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool needs { S
                 if h.cells[entry.cell].value != expected { out.unsupported = true; return true }
             }
         }
-        h.databases.push(MemoryDatabase { owner: id, image: std.bytes.of_str(std.text.repeat("\0", 262144)), state: [0,0,0] })
+        h.databases.push(MemoryDatabase { owner: id, image: std.bytes.of_str(std.text.repeat("\0", 262144)), state: [0,0,0], snapshots: [] })
         write_slot(mut h, w[2], .Null, mut out)
         return true
     }
-    if connection && std.text.eq_ignore_ascii_case(w[1], "lastInsertId") {
+    if connection {
+        let method = std.text.ascii_lower_str(w[1])
+        if method != "lastinsertid" && method != "exec" && method != "begintransaction" &&
+            method != "commit" && method != "rollback" && method != "intransaction" { return false }
+        let index = for i in 0..h.databases.len() { if h.databases[i].owner == id { break i } } else { out.unsupported = true; return true }
+        if w.len() > 5 || (w.len() == 5 && method != "exec" && method != "lastinsertid") { out.unsupported = true; return true }
         // The SQLite driver ignores the optional sequence name, even when
         // Eloquent passes the primary key column rather than a sequence.
         let name = if w.len() == 5 { read_value(h, w[4], mut out) } else { Value.Null }
-        if w.len() <= 5 && (name == .Null || name is .Binary(_)) {
-            for db in h.databases {
-                if db.owner != id { continue }
-                let value = std.bytes.of_str("${db.state[1]}")
-                write_slot(mut h, w[2], .Binary(move value), mut out)
-                return true
-            }
+        let result: Value = if method == "lastinsertid" && (name == .Null || name is .Binary(_)) {
+            .Binary(std.bytes.of_str("${h.databases[index].state[1]}"))
+        } else if method == "intransaction" { .Bool(!h.databases[index].snapshots.is_empty()) }
+        else {
+            let sql = if method == "exec" { binary_text(name) } else if method == "begintransaction" { "begin" } else { method.clone() }
+            if !sqlite_transaction(mut h.databases[index], sql) { out.unsupported = true; return true }
+            if method == "exec" { .Int(h.databases[index].state[2]) } else { .Bool(true) }
         }
-        out.unsupported = true
+        write_slot(mut h, w[2], move result, mut out)
         return true
     }
     if owner != "PDOStatement" || !std.text.eq_ignore_ascii_case(w[1], "execute") { return false }

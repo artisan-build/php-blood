@@ -121,6 +121,19 @@ def fixture_controls():
         raise SystemExit('Creating an index must populate it with existing rows')
     if run(sqlite, indexed + b'$db->prepare("reindex idx")->execute();')[0] != 2:
         raise SystemExit('Index creation permission must end with the statement')
+    rollback = br'''<?php $db = new PDO('sqlite::memory:');
+        $db->prepare('create table t(id integer primary key)')->execute();
+        $db->beginTransaction();
+        $db->prepare('insert into t values(7)')->execute();
+        $db->exec('SAVEPOINT a');
+        $db->prepare('insert into t values(9),(12)')->execute();
+        $n = $db->exec('ROLLBACK TO SAVEPOINT A');
+        $s = $db->prepare('select id from t'); $s->execute();
+        echo json_encode([$n,$db->lastInsertId(),$db->inTransaction(),$s->fetchAll(3)]);
+        $db->rollBack(); $s->execute();
+        echo json_encode([$s->rowCount(),$db->lastInsertId(),$db->inTransaction(),$s->fetchAll(3)]);'''
+    if run(sqlite, rollback) != (0, b'[2,"12",true,[[7]]][2,"12",false,[]]', b''):
+        raise SystemExit('SQLite rollback must restore rows without rewinding connection counters')
     for sql in [b"attach ':memory:' as other", b'pragma database_list', b'select 1;select 2',
                 b"select load_extension('unused')", b'begin', b'create virtual table idx using fts5(t)']:
         if run(sqlite, b'<?php $db=new PDO("sqlite::memory:"); $db->prepare("' + sql + b'")->execute();')[0] != 2:
