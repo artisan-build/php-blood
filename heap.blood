@@ -277,6 +277,27 @@ priv fn drop_value(mut h: Heap, v: Value) {
     }
 }
 
+// Only detached scalar slots can return to the temporary pool. References,
+// iterators and objects can leave identity or cleanup work behind.
+priv fn pool_value(v: Value) -> bool {
+    v is .Int(_) || v is .Double(_) || v is .Bool(_) || v is .Binary(_) || v == Value.Null
+}
+
+priv fn reusable_scalar(cell: Cell) -> bool {
+    cell.owners == 1 && !cell.reference && !cell.constructing && !cell.was_unset && !cell.pending_unset &&
+        cell.iterator_handle == 0 && cell.sources.is_empty() && pool_value(cell.value)
+}
+
+priv fn frame_value(mut h: Heap, move v: Value) -> u64 {
+    if h.spare_temps.is_empty() || !pool_value(v) { return create(mut h, move v) }
+    let id = h.spare_temps.pop() ?? 0
+    assert id != 0 && h.cells[id].owners == 0 && h.cells[id].value is .Undefined
+    h.cells[id].owners = 1
+    h.cells[id].revision += 1
+    h.cells[id].value = move v
+    id
+}
+
 priv fn release(mut h: Heap, cell: u64) {
     if cell == 0 { return }
     h.cells[cell].owners -= 1
