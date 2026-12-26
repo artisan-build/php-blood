@@ -29,11 +29,12 @@ PROVIDERS = [
        'PutenvAdapter', 'MultiReader', 'MultiWriter', 'ImmutableWriter')),
 ]
 DISPATCHER = [
-    'Container/Util.php', 'Contracts/Container/ContextualAttribute.php',
+    'Container/Util.php',
     'Events/Dispatcher.php', 'Support/Traits/ReadsClassAttributes.php',
     'Support/Queue/Concerns/ResolvesQueueRoutes.php', 'Contracts/Events/Dispatcher.php',
 ]
-KERNEL_BASE = [*PROVIDERS, 'Support/InteractsWithTime.php', *DISPATCHER, 'Foundation/Configuration/Middleware.php']
+KERNEL_BASE = [*PROVIDERS, 'Support/InteractsWithTime.php', 'Contracts/Container/ContextualAttribute.php',
+               *DISPATCHER, 'Foundation/Configuration/Middleware.php']
 COLLECTION = [
     'Collections/Collection.php', 'Collections/Traits/EnumeratesValues.php',
     'Conditionable/Traits/Conditionable.php', 'Collections/Traits/TransformsToResourceCollection.php',
@@ -130,6 +131,7 @@ def main():
             for helper in sorted((app / path).parent.glob('bootstrap[0-9]*.php')):
                 units[str(helper.relative_to(app))] = None
     probes = COMPONENTS.copy()
+    preloads = {'Router dispatch': PRELOAD}
     if args.bootstrap or args.kernel:
         probes['Bootstrap'] = (PROVIDERS, r'''
             spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
@@ -142,17 +144,47 @@ def main():
         for path in absent:
             if (app / path).exists() or (app / path).is_symlink():
                 parser.error(f'--kernel needs a clean fixture without {path}')
+        configuration = [
+            *PROVIDERS, *DISPATCHER, 'Foundation/Bootstrap/LoadConfiguration.php', 'Container/BoundMethod.php',
+            'Config/Repository.php', 'Contracts/Config/Repository.php', 'Foundation/EnvironmentDetector.php',
+            'vendor/symfony/polyfill-mbstring/Mbstring.php',
+        ]
+        setup = r'''
+            $app = require __DIR__.'/bootstrap/app.php';
+            Illuminate\Foundation\Bootstrap\LoadConfiguration::alwaysUse(fn() => [
+                'app' => ['env' => 'testing', 'timezone' => 'UTC', 'url' => 'https://example.test/shop']
+            ]);'''
+        preloads['Environment bootstrap'] = [*PRELOAD, 'Contracts/Config/Repository.php']
         probes['Environment bootstrap'] = ([
-            *PROVIDERS, *DISPATCHER, 'Foundation/Bootstrap/LoadEnvironmentVariables.php', *CONSOLE_INPUT,
+            *configuration, 'Foundation/Bootstrap/HandleExceptions.php', 'Support/Str.php',
+            'Foundation/Bootstrap/LoadEnvironmentVariables.php', *CONSOLE_INPUT,
             *(f'vendor/vlucas/phpdotenv/src/{name}.php' for name in
               ('Dotenv', 'Store/StoreBuilder', 'Store/FileStore', 'Store/StoreInterface', 'Store/File/Paths',
                'Parser/Parser', 'Parser/ParserInterface', 'Loader/Loader', 'Loader/LoaderInterface',
                'Store/File/Reader', 'Exception/InvalidPathException', 'Exception/ExceptionInterface')),
-        ], r'''
-            $app = require __DIR__.'/bootstrap/app.php';
-            $app->bootstrapWith([Illuminate\Foundation\Bootstrap\LoadEnvironmentVariables::class]);
+        ], setup + r'''
+            $app->beforeBootstrapping(Illuminate\Foundation\Bootstrap\LoadConfiguration::class,
+                fn() => var_dump($app->configurationIsCached()));
+            $app->bootstrapWith([Illuminate\Foundation\Bootstrap\LoadEnvironmentVariables::class,
+                                 Illuminate\Foundation\Bootstrap\LoadConfiguration::class,
+                                 Illuminate\Foundation\Bootstrap\HandleExceptions::class]);
             var_dump($app->hasBeenBootstrapped(), $app->configurationIsCached(),
-                     $app->environmentFile(), $app->isBooted());''')
+                     $app->environmentFile(), $app->isBooted(), $app->environment(), date_default_timezone_get());
+            try { trigger_error('bootstrap warning', E_USER_WARNING); }
+            catch (ErrorException $e) { var_dump($e->getMessage(), $e->getSeverity()); }''')
+        packages = 'bootstrap/cache/packages.php'
+        if not (app / packages).is_file():
+            parser.error(f'--kernel needs a generated {packages} to avoid rebuilding the manifest')
+        probes['Facade bootstrap'] = ([
+            *configuration, 'Foundation/Bootstrap/RegisterFacades.php', 'Support/Facades/Facade.php',
+            'Foundation/AliasLoader.php', 'Foundation/PackageManifest.php', 'Filesystem/Filesystem.php',
+            *COLLECTION, 'Support/Facades/Config.php',
+        ], setup + r'''
+            $app->bootstrapWith([Illuminate\Foundation\Bootstrap\LoadConfiguration::class,
+                                 Illuminate\Foundation\Bootstrap\RegisterFacades::class]);
+            var_dump(Illuminate\Support\Facades\Config::get('app.env'));
+            Illuminate\Support\Facades\Config::set('app.env', 'local');
+            var_dump(config('app.env'), $app->environment());''')
         probes['Console kernel'] = (CONSOLE_KERNEL, r'''
             spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
             $app = require __DIR__.'/bootstrap/app.php';
@@ -192,6 +224,13 @@ def main():
             var_dump($request->getMethod(), $request->server->get('REQUEST_URI'),
                      $request->query('foo'), $request->query('n'));''')
         if args.filter:
+            preloads['Console request'] = PRELOAD
+            probes['Console request'] = ([
+                *configuration, 'Foundation/Bootstrap/SetRequestForConsole.php', *request,
+            ], setup + r'''
+                $app->bootstrapWith([Illuminate\Foundation\Bootstrap\LoadConfiguration::class,
+                                     Illuminate\Foundation\Bootstrap\SetRequestForConsole::class]);
+                var_dump($app['request']->getUri(), $app['request']->getMethod(), $app['request']->path());''')
             probes['Validated input'] = ([
                 *PROVIDERS, *request, 'vendor/symfony/http-foundation/Exception/BadRequestException.php',
                 'vendor/symfony/http-foundation/Exception/UnexpectedValueException.php',
@@ -213,7 +252,8 @@ def main():
             var_dump($response->getContent(), $response->getStatusCode(), $response->headers->get('x-kin'));''')
         if args.filter:
             standalone = [
-                *CONTAINER, 'Collections/Arr.php', 'Macroable/Traits/Macroable.php', *DISPATCHER,
+                *CONTAINER, 'Collections/Arr.php', 'Macroable/Traits/Macroable.php',
+                'Contracts/Container/ContextualAttribute.php', *DISPATCHER,
                 *routes, *request, *response, *COLLECTION,
                 'Routing/CallableDispatcher.php', 'Routing/Contracts/CallableDispatcher.php',
                 'Routing/Events/Routing.php', 'Routing/Events/RouteMatched.php', 'Routing/RouteParameterBinder.php',
@@ -261,7 +301,7 @@ def main():
         code = '$loader=require __DIR__."/vendor/autoload.php";\n'
         for path in paths:
             file = path if path.startswith('vendor/') else ILLUMINATE + path
-            if name == 'Router dispatch' and path in PRELOAD:
+            if path in preloads.get(name, ()):
                 manifest[file] = None
                 code += f'require __DIR__."/{file}";\n'
             else:
@@ -274,6 +314,8 @@ def main():
             command.append('--filter')
         if paths[:len(PROVIDERS)] == PROVIDERS:
             manifest.update(dict.fromkeys(['bootstrap/app.php', 'routes/console.php']))
+        if name == 'Facade bootstrap':
+            manifest[packages] = ILLUMINATE + 'Filesystem/Filesystem.php'
         for path, loader in manifest.items():
             body = (app / path).read_bytes()
             command.extend(['--loader-unit', loader] if loader else ['--source-unit'])
