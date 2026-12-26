@@ -58,15 +58,24 @@ priv fn sqlite_classes() -> str {
     s.push("public static function connect(string $$dsn,?string $$username=null,?string $$password=null,?array $$options=null){return new Pdo\\Sqlite($$dsn,$$username,$$password,$$options);}")
     s.push("function prepare(string $$query){return new PDOStatement($$this,$$query);}}")
     s.push("class PDOException extends RuntimeException {public ?array $$errorInfo=null;}")
-    s.push("class PDOStatement {private $$db;public $$queryString;private $$params=[],$$mode=4,$$rows=[],$$count=0,$$error=null;")
+    s.push("class PDOStatement {private $$db;public $$queryString;private $$params=[],$$mode=4,$$rows=[],$$count=0,$$error=null,$$cursor=0,$$columns=0,$$column=0;")
     s.push("function errorCode(){return $$this->error[0]??null;}function errorInfo(){return $$this->error??['',null,null];}")
     s.push("function rowCount(){return $$this->count;}")
     s.push("function __construct(PDO $$db,string $$query){$$this->db=$$db;$$this->queryString=$$query;}")
     s.push("function bindValue($$param,$$value,$$type=2){$$this->params[$$param]=[$$value,$$type];return true;}")
-    s.push("function setFetchMode($$mode){$$this->mode=$$mode;return true;}")
-    s.push("function fetchAll($$mode=0){$$mode=$$mode?:$$this->mode;$$rows=$$this->rows;$$this->rows=[];$$result=[];")
-    s.push("foreach($$rows as $$row){if($$mode===5)$$result[]=(object)$$row;elseif($$mode===2)$$result[]=$$row;")
-    s.push("elseif($$mode===3)$$result[]=array_values($$row);else{$$both=[];foreach($$row as $$k=>$$v){$$both[$$k]=$$v;$$both[]=$$v;}$$result[]=$$both;}}return $$result;}}")
+    s.push("function setFetchMode($$mode,$$column=0){$$this->mode=$$mode;$$this->column=$$column;return true;}")
+    s.push("function columnCount(){return $$this->columns;}function closeCursor(){$$this->rows=[];$$this->cursor=0;return true;}")
+    s.push("function fetch($$mode=0){$$mode=$$mode?:$$this->mode;if($$mode===7)return $$this->fetchColumn($$this->column);")
+    s.push("if(!isset($$this->rows[$$this->cursor]))return false;$$row=$$this->rows[$$this->cursor];$$this->cursor++;")
+    s.push("if($$mode===5)return (object)$$row;if($$mode===2)return $$row;if($$mode===3)return array_values($$row);")
+    s.push("$$both=[];foreach($$row as $$k=>$$v){$$both[$$k]=$$v;$$both[]=$$v;}return $$both;}")
+    // PDO consumes a row before it checks the column index. At EOF even an
+    // invalid index returns false. A null column is distinct from EOF.
+    s.push("function fetchColumn($$column=0){$$row=$$this->fetch(3);if($$row===false)return false;")
+    s.push("if($$column<0)throw new ValueError('Column index must be greater than or equal to 0');")
+    s.push("if($$column>=count($$row))throw new ValueError('Invalid column index');return $$row[$$column];}")
+    s.push("function fetchAll($$mode=0,$$column=0){$$result=[];while($$this->cursor<count($$this->rows)){")
+    s.push("$$result[]=$$mode===7?$$this->fetchColumn($$column):$$this->fetch($$mode);}return $$result;}}")
     move s
 }
 
@@ -119,7 +128,7 @@ priv fn sqlite_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
         return true
     }
     if owner != "PDOStatement" || !std.text.eq_ignore_ascii_case(w[1], "execute") { return false }
-    if w.len() != 4 || h.tables[id].entries.len() < 7 { out.unsupported = true; return true }
+    if w.len() != 4 || h.tables[id].entries.len() < 9 { out.unsupported = true; return true }
     let .Object(db) = detail(h, id, 0) else { out.unsupported = true; return true }
     let .Binary(sql) = detail(h, id, 1) else { out.unsupported = true; return true }
     let .Array(params) = detail(h, id, 2) else { out.unsupported = true; return true }
@@ -200,6 +209,8 @@ priv fn sqlite_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
         append_dense(mut h, rows, entry)
     }
     set_detail(mut h, id, 4, .Array(rows))
+    set_detail(mut h, id, 7, .Int(0))
+    set_detail(mut h, id, 8, .Int(cols.to_i64()))
     write_slot(mut h, w[2], .Bool(true), mut out)
     true
 }

@@ -148,6 +148,15 @@ def fixture_controls():
                 b'["23000",1,"7"]["00000",1,"9"]')
     if run(sqlite, retry) != (0, expected, b''):
         raise SystemExit('A failed execution keeps the prior row count, and a successful retry clears SQLSTATE')
+    cursor = br'''<?php $db=new PDO('sqlite::memory:');
+        $s=$db->prepare('select 2 as id,null as v union all select 4,0 union all select 9,8');
+        $s->setFetchMode(PDO::FETCH_COLUMN,1); $s->execute();
+        try { $s->fetchColumn(2); } catch (ValueError $e) { echo $e->getMessage(); }
+        echo json_encode([$s->fetch(),$s->fetchAll(),$s->fetchColumn(2)]);
+        $s->execute(); echo json_encode([$s->fetchColumn(1),$s->fetchAll(PDO::FETCH_COLUMN)]);
+        $s->execute(); $s->closeCursor(); echo json_encode([$s->columnCount(),$s->fetch()]);'''
+    if run(sqlite, cursor) != (0, b'Invalid column index[0,[8],false][null,[4,9]][2,false]', b''):
+        raise SystemExit('PDO fetch methods must share one position even when column selection fails')
     for sql in [b"attach ':memory:' as other", b'pragma database_list', b'select 1;select 2',
                 b"select load_extension('unused')", b'begin', b'create virtual table idx using fts5(t)']:
         if run(sqlite, b'<?php $db=new PDO("sqlite::memory:"); $db->prepare("' + sql + b'")->execute();')[0] != 2:

@@ -569,6 +569,18 @@ def main():
                     });
                     var_dump(Buyer::count());
                 ''')
+                probes['Eloquent cursor'] = (polyfills.copy(), database + r'''
+                    $orders = Order::orderBy('id')->cursor();
+                    $sqlite->table('orders')->insert(['buyer_id'=>5]);
+                    foreach ($orders as $key => $order) {
+                        var_dump($key, $order->getKey(), $order->active, $order->items);
+                        if ($key === 1) break;
+                    }
+                    var_dump($orders->pluck('id')->all());
+                    foreach ($sqlite->table('buyers')->orderByDesc('id')->cursor() as $buyer) {
+                        var_dump($buyer->id, $buyer->name);
+                    }
+                ''')
                 probes['Eloquent routes'] = (polyfills.copy(), database + r'''
                     $router = $app['router'];
                     $kernel = new Illuminate\Foundation\Http\Kernel($app, $router);
