@@ -585,6 +585,20 @@ def main():
                         var_dump($buyer->id, $buyer->name);
                     }
                 ''')
+                probes['Eloquent pagination'] = (polyfills.copy(), database + r'''
+                    $sqlite->table('orders')->insert([['buyer_id'=>5],['buyer_id'=>3],['buyer_id'=>5]]);
+                    $query = fn() => Order::orderBy('buyer_id')->orderByDesc('id');
+                    $page = $query()->paginate(2, ['*'], 'p', 2);
+                    var_dump($page->total(), $page->lastPage(), $page->pluck('id')->all(), $page->nextPageUrl());
+                    $first = $query()->cursorPaginate(2);
+                    $next = $first->nextCursor()->encode();
+                    $sqlite->table('orders')->where('id',9)->delete();
+                    $second = $query()->cursorPaginate(2, ['*'], 'cursor', $next);
+                    $back = $query()->cursorPaginate(2, ['*'], 'cursor', $second->previousCursor()->encode());
+                    foreach ([$first,$second,$back] as $batch) {
+                        var_dump($batch->pluck('id')->all(), $batch->previousPageUrl(), $batch->nextPageUrl());
+                    }
+                ''')
                 probes['Eloquent routes'] = (polyfills.copy(), database + r'''
                     $router = $app['router'];
                     $kernel = new Illuminate\Foundation\Http\Kernel($app, $router);
