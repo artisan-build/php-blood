@@ -1896,8 +1896,10 @@ priv fn terminal_stream(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<
     }
     let memory = !source && comma == input.len() && (prefix == "php://memory" || prefix == "php://temp")
     let sink = op == "fopen" && comma == input.len() && output_uri(prefix)
-    if !source && !memory && !sink && !prefix.starts_with("data:") { out.unsupported = true; return .Null }
-    let wrapper = wrapper_index(h, if source { "file" } else if memory || sink { "php" } else { "data" })
+    let missing = !source && filters.is_empty() && h.missing_files.contains(key) &&
+        (op == "file_get_contents" || op == "file" || op == "readfile" || op == "fopen")
+    if !source && !missing && !memory && !sink && !prefix.starts_with("data:") { out.unsupported = true; return .Null }
+    let wrapper = wrapper_index(h, if source || missing { "file" } else if memory || sink { "php" } else { "data" })
     if source && wrapper == h.wrappers.len() && (op == "fopen" || op == "file_get_contents" || op == "file" || op == "readfile") {
         if args.len() > (if op == "fopen" { 3 } else { 2 }) { out.unsupported = true; return .Null }
         let _ = default_context(mut h)
@@ -1942,6 +1944,12 @@ priv fn terminal_stream(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<
     if limit < 0 {
         out.fatal = "ValueError: file_get_contents(): Argument #5 ($$length) must be greater than or equal to 0"
         return .Null
+    }
+    if missing {
+        let first = out.notices.len()
+        diagnose(mut out, "Warning: $op($path): Failed to open stream: No such file or directory")
+        notice_origin(mut out, first, op, args)
+        return .Bool(false)
     }
     if memory { return stream_result(mut h, code, op, args, [], limit, if prefix == "php://temp" { 2 } else { 1 }, filters, mut out) }
     if source {

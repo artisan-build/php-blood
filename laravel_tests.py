@@ -64,6 +64,9 @@ PRELOAD = [
     'Routing/RouteCollectionInterface.php', 'Routing/FiltersControllerMiddleware.php',
     'vendor/symfony/http-kernel/Exception/HttpExceptionInterface.php', 'vendor/symfony/routing/RouteCompilerInterface.php',
 ]
+CONSOLE_INPUT = [f'vendor/symfony/console/Input/{name}.php' for name in
+                 ('ArgvInput', 'Input', 'RawInputInterface', 'InputInterface',
+                  'StreamableInputInterface', 'InputDefinition')]
 COMPONENTS = {
     'Composer': ([], r'var_dump(get_class($loader), array_keys($GLOBALS["__composer_autoload_files"]));'),
     'retry': ([], r'var_dump(retry(3, function($n) { echo $n; if ($n < 3) throw new Exception; return "ok"; }));'),
@@ -74,9 +77,7 @@ COMPONENTS = {
         $param = new ReflectionParameter('dependency', 0);
         var_dump(Illuminate\Container\Util::getContextualAttributeFromDependency($param),
                  interface_exists(Illuminate\Contracts\Container\ContextualAttribute::class, false));'''),
-    'Console input': ([f'vendor/symfony/console/Input/{name}.php' for name in
-                       ('ArgvInput', 'Input', 'RawInputInterface', 'InputInterface',
-                        'StreamableInputInterface', 'InputDefinition')], r'''
+    'Console input': (CONSOLE_INPUT, r'''
         $input = new Symfony\Component\Console\Input\ArgvInput(['artisan', '--version']);
         var_dump($input->hasParameterOption('--version'), $input->hasParameterOption('--help'));'''),
     'Console output': ([
@@ -137,6 +138,21 @@ def main():
                      $app->basePath(), $app->bound('events'), $app->bound('router'),
                      $app->isBooted());''')
     if args.kernel:
+        absent = ['.env', 'bootstrap/cache/config.php']
+        for path in absent:
+            if (app / path).exists() or (app / path).is_symlink():
+                parser.error(f'--kernel needs a clean fixture without {path}')
+        probes['Environment bootstrap'] = ([
+            *PROVIDERS, *DISPATCHER, 'Foundation/Bootstrap/LoadEnvironmentVariables.php', *CONSOLE_INPUT,
+            *(f'vendor/vlucas/phpdotenv/src/{name}.php' for name in
+              ('Dotenv', 'Store/StoreBuilder', 'Store/FileStore', 'Store/StoreInterface', 'Store/File/Paths',
+               'Parser/Parser', 'Parser/ParserInterface', 'Loader/Loader', 'Loader/LoaderInterface',
+               'Store/File/Reader', 'Exception/InvalidPathException', 'Exception/ExceptionInterface')),
+        ], r'''
+            $app = require __DIR__.'/bootstrap/app.php';
+            $app->bootstrapWith([Illuminate\Foundation\Bootstrap\LoadEnvironmentVariables::class]);
+            var_dump($app->hasBeenBootstrapped(), $app->configurationIsCached(),
+                     $app->environmentFile(), $app->isBooted());''')
         probes['Console kernel'] = (CONSOLE_KERNEL, r'''
             spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
             $app = require __DIR__.'/bootstrap/app.php';
@@ -251,7 +267,7 @@ def main():
             else:
                 manifest[file] = LOADER
         code += probe
-        reference = subprocess.run(php + ['-r', code], cwd=app, capture_output=True, timeout=30, check=True)
+        reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         source = ('<?php ' + code).encode()
         command = ['./php_blood', '--php', '--bundle', str(len(source))]
         if args.filter:
@@ -266,6 +282,8 @@ def main():
         # Composer tries multiple directories for Illuminate\Support. Only
         # declare a failed lookup when the fixture proves the file is absent.
         missing = ['.laravel', 'resources/lang'] if 'Foundation/Application.php' in paths else []
+        if name == 'Environment bootstrap':
+            missing.extend(absent)
         if paths == CONSOLE_KERNEL:
             missing.append('app/Console/Commands')
         for path in paths:

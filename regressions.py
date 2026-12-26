@@ -52,6 +52,13 @@ def fixture_controls():
         raise SystemExit('PSR-4 file probes did not follow supplied directory parents')
     if run(command, checks.replace(b'absent.php', b'unknown.php'))[0] != 2:
         raise SystemExit('Unknown PSR-4 candidates must not count as absent')
+    read = b'''<?php set_error_handler(function ($level, $message) { echo $message, "\\n"; });
+        var_dump(@file_get_contents(__DIR__."/absent.php"));'''
+    warning = b'file_get_contents(/app/absent.php): Failed to open stream: No such file or directory\n'
+    if run(command, read) != (0, warning + b'bool(false)\n', b''):
+        raise SystemExit('A suppressed missing read still reaches the PHP error handler')
+    if run(command, read.replace(b'absent.php', b'unknown.php'))[0] != 2:
+        raise SystemExit('Suppression must not permit an unlisted read')
     paths = checks.replace(b'file_exists', b'realpath').replace(b'is_file', b'realpath')
     if run(command, paths) != (0, b'bool(false)\nstring(15) "/app/target.php"\n', b''):
         raise SystemExit('The route path must resolve only through known directories')
