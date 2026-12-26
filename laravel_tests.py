@@ -648,7 +648,19 @@ def main():
                      $app->getCachedServicesPath() === $_SERVER['APP_SERVICES_CACHE'], $app['request']->query());'''
         probes['HTML GET /up'] = (front_paths, html % ('GET', '/up', 'text/html'))
         probes['Stale HTML GET /up'] = probes['HTML GET /up']
-        probes['HTML GET /'] = (front_paths, html % ('GET', '/', 'text/html'))
+        # Have the reference framework issue one cookie. Both requests receive
+        # the same bytes, including the random IV. A second name must not work.
+        cookie = subprocess.check_output(php + ['-r', r'''
+            require __DIR__.'/vendor/autoload.php';
+            $key = str_repeat('x', 32);
+            $prefix = Illuminate\Cookie\CookieValuePrefix::create('cart', $key);
+            echo (new Illuminate\Encryption\Encrypter($key, 'aes-256-cbc'))->encryptString($prefix.'basket');
+        '''], cwd=app, env={}).decode('ascii')
+        if not re.fullmatch(r'[A-Za-z0-9+/]+=*', cookie):
+            raise SystemExit('Expected a Base64 Laravel cookie')
+        incoming = f"$_COOKIE = ['cart'=>'{cookie}', 'other'=>'{cookie}', 'invalid'=>'invalid'];\n"
+        probes['HTML GET /'] = (front_paths, incoming + front_code % ('GET', '/', 'text/html') + r'''
+            var_dump($app['request']->cookie('cart'), $app['request']->cookie('other'), $app['request']->cookie('invalid'));''')
         probes['Welcome view'] = (front_paths, request_setup % ('GET', '/', 'text/html') + r'''
             require __DIR__.'/vendor/autoload.php';
             $app = require __DIR__.'/bootstrap/app.php';
@@ -778,6 +790,8 @@ def main():
                     raise SystemExit('Expected the request to refresh the stale view')
                 if welcome and not reference.stdout.startswith(b'<!DOCTYPE html>'):
                     raise SystemExit('Expected the Laravel welcome page')
+                if home and b'string(6) "basket"\nNULL\nNULL\n' not in reference.stdout:
+                    raise SystemExit('Expected only the correctly named cookie to survive middleware')
                 if html_request and not welcome and (b'Application up' not in reference.stdout or b'Response rendered in' in reference.stdout):
                     raise SystemExit('Expected the untimed Laravel HTML health view')
                 if args.defaults:
