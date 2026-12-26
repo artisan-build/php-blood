@@ -60,7 +60,9 @@ PRELOAD = [
     'Contracts/Events/Dispatcher.php', 'Support/Traits/Tappable.php', 'Conditionable/Traits/Conditionable.php',
     'Contracts/Support/Arrayable.php', 'Routing/Contracts/CallableDispatcher.php',
     'Routing/Matching/ValidatorInterface.php', 'Contracts/Support/CanBeEscapedWhenCastToString.php',
-    'Contracts/Support/Jsonable.php',
+    'Contracts/Support/Jsonable.php', 'Contracts/Support/Responsable.php', 'Contracts/Pipeline/Pipeline.php',
+    'Routing/RouteCollectionInterface.php', 'Routing/FiltersControllerMiddleware.php',
+    'vendor/symfony/http-kernel/Exception/HttpExceptionInterface.php', 'vendor/symfony/routing/RouteCompilerInterface.php',
 ]
 COMPONENTS = {
     'Composer': ([], r'var_dump(get_class($loader), array_keys($GLOBALS["__composer_autoload_files"]));'),
@@ -205,6 +207,10 @@ def main():
                   ('UriValidator', 'ValidatorInterface', 'MethodValidator', 'SchemeValidator', 'HostValidator')),
                 'Routing/SortedMiddleware.php', 'Routing/Pipeline.php', 'Pipeline/Pipeline.php',
                 'Contracts/Pipeline/Pipeline.php', 'Routing/Events/PreparingResponse.php', 'Routing/Events/ResponsePrepared.php',
+                'Routing/MiddlewareNameResolver.php', 'Contracts/Support/Responsable.php',
+                'Http/JsonResponse.php', 'vendor/symfony/http-foundation/JsonResponse.php',
+                *(f'vendor/symfony/http-kernel/Exception/{name}.php' for name in
+                  ('HttpException', 'HttpExceptionInterface', 'NotFoundHttpException', 'MethodNotAllowedHttpException')),
             ]
             probes['Router dispatch'] = (list(dict.fromkeys(standalone)), r'''
                 $app = new Illuminate\Container\Container;
@@ -212,10 +218,24 @@ def main():
                 $router = new Illuminate\Routing\Router($events, $app);
                 $app->instance(Illuminate\Routing\Contracts\CallableDispatcher::class,
                                new Illuminate\Routing\CallableDispatcher($app));
-                $router->get('/hi/{name}', fn($name) => 'hello '.$name);
-                foreach (['/hi/Kin', '/hi/Jo%20Li?x=7'] as $uri) {
-                    $response = $router->dispatch(Illuminate\Http\Request::create($uri));
-                    var_dump($response->getStatusCode(), $response->getContent(), $response->headers->get('Content-Type'));
+                class Stamp {
+                    function handle($request, $next) {
+                        $response = $next($request);
+                        $response->headers->set('X-Kin', $request->getMethod());
+                        return $response;
+                    }
+                }
+                $router->get('/hi/{name}', fn($name) => 'hello '.$name)->middleware(Stamp::class);
+                $router->get('/json/{name}', fn($name) => ['hello' => $name]);
+                foreach ([['GET','/hi/Kin'], ['HEAD','/hi/Kin'], ['GET','/json/Ada'],
+                          ['GET','/missing'], ['POST','/hi/Kin'], ['GET','/hi/Jo%20Li?x=7']] as [$method,$uri]) {
+                    try {
+                        $response = $router->dispatch(Illuminate\Http\Request::create($uri, $method));
+                        var_dump($response->getStatusCode(), $response->getContent(),
+                                 $response->headers->get('Content-Type'), $response->headers->get('X-Kin'));
+                    } catch (Symfony\Component\HttpKernel\Exception\HttpException $e) {
+                        var_dump(get_class($e), $e->getStatusCode(), $e->getMessage(), $e->getHeaders());
+                    }
                 }''')
     classmap = (app / 'vendor/composer/autoload_classmap.php').read_text()
     mapped = {'vendor' + suffix for suffix in re.findall(r"\$vendorDir \. '(/[^']+)'", classmap)}
