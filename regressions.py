@@ -46,7 +46,7 @@ def fixture_controls():
     for mode, ordinary, candidates, expected in [
         ('--bundle', 64, 64, 0), ('--bundle', 65, 0, 2), ('--bundle', 1, 65, 2),
         ('--application-bundle', 64, 448, 0), ('--application-bundle', 65, 0, 2),
-        ('--application-bundle', 1, 449, 2),
+        ('--application-bundle', 1, 512, 0), ('--application-bundle', 1, 513, 2),
     ]:
         command = ['./php_blood', '--php', mode, '13']
         for i in range(ordinary):
@@ -201,6 +201,13 @@ def fixture_controls():
         eval(Factory::source());'''
     if run(['./php_blood', '--php'], dynamic)[:2] != (2, b''):
         raise SystemExit('Executed unlinked code returned by a static method')
+    guarded = b'''<?php class Paths { const ROOT = '/app/'; }
+        function source() { echo 'called:'; return ''; }
+        var_dump(include_once Paths::ROOT.'main.php', eval(source()));'''
+    if run(['./php_blood', '--php', '--source-name', '/app/main.php'], guarded) != (0, b'called:bool(true)\nbool(false)\n', b''):
+        raise SystemExit('Computed include_once and empty eval must evaluate their operands once')
+    if run(['./php_blood', '--php'], b"<?php eval(var_export(27, true).';');")[:2] != (2, b''):
+        raise SystemExit('Executed an unlinked expression returned by a function')
     command = ['./php_blood', '--php', '--source-unit', 'load.php',
                '<?php spl_autoload_register(function($c){echo $c; $file=__DIR__."/".$c.".php";require $file;});',
                '--loader-unit', 'load.php', 'C.php', '<?php class C {use T;}',
