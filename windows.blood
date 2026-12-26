@@ -35,6 +35,7 @@ priv fn window_builtin(op: str) -> bool {
     if op == "number_format" || op == "round" { return true }
     if preg_call(op) || op == "preg_last_error" || op == "preg_last_error_msg" { return true }
     if op == "getenv" || op == "putenv" || op == "localeconv" { return true }
+    if op == "filter_var" { return true }
     if inventory_builtin(op) || op == "spl_object_hash" { return true }
     if op == "getopt" || query_parser(op) || op == "http_build_query" || op == "parse_url" { return true }
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return true }
@@ -96,6 +97,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "time" || op == "microtime" || op == "date_create" || op == "date_create_immutable" { return 0 }
     if op == "date_default_timezone_get" || op == "date_get_last_errors" || op == "localtime" || op == "getdate" { return 0 }
     if calendar_builtin(op) { return 1 }
+    if op == "filter_var" { return 1 }
     if op == "json_encode" || op == "json_decode" || op == "json_validate" { return 1 }
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return 0 }
     if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" || op == "php_uname" { return 0 }
@@ -220,6 +222,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return [] }
     if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" { return [] }
     if op == "php_uname" { return ["mode"] }
+    if op == "filter_var" { return ["value", "filter", "options"] }
     if class_listing(op) { return ["object_or_class", "autoload"] }
     if class_probe(op) { return [op[0..op.len()-7].clone(), "autoload"] }
     if formatting(op) || op == "pack" { return ["format", "values"] }
@@ -355,6 +358,7 @@ priv fn window_header(op: str) -> Vec<str> {
 priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 needs { LibMath, Entropy, WallClock, Regex, Digest } {
     if !h.zend_test && zend_test_builtin(op) { out.unsupported = true; return pc+1 }
     if !h.mbstring && op == "mb_parse_str" { out.unsupported = true; return pc+1 }
+    if !h.filter_enabled && op == "filter_var" { out.unsupported = true; return pc+1 }
     let w = code[pc].words
     if w[0] == "named_lookup" && variadic_window(op) && code[pc].target != 0 {
         out.fatal = if (op == "array_diff" || op == "array_replace" || op == "array_replace_recursive" || op == "min" || op == "max") && code[pc].target == base { "ArgumentCountError: $op() expects at least 1 argument, 0 given" }
@@ -903,7 +907,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             return .Null
         }
         if preg_replace_op(op) && i == 4 { continue }
-        if op == "substr_replace" && i >= 2 {
+        if (op == "substr_replace" && i >= 2) || (op == "filter_var" && i == 2) {
             let hint = if i == 2 { "array|int" } else { "array|int|null" }
             if i == 2 && raw == Value.Null && !h.strict {
                 diagnose(mut out, "Deprecated: $op(): Passing null to parameter $parameter of type $hint is deprecated")
@@ -941,6 +945,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             continue
         }
         let hint = match label {
+            "filter" => "int",
             "message" => "string", "message_type" => "int", "destination" | "additional_headers" => "?string",
             "ip" => if op == "long2ip" { "int" } else { "string" },
             "num" => match op {
@@ -1169,6 +1174,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     }
     if op == "define" { return register_constant(mut h, binary_text(args[0]), args[1], false, [], mut out) }
     if op == "constant" || op == "defined" { return .Null }
+    if op == "filter_var" { return scalar_filter(mut h, args, mut out) }
     if op == "php_uname" {
         // Only the OS and architecture belong to the pinned CLI profile.
         // Never substitute the host's node name or kernel information.

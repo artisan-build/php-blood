@@ -4,7 +4,7 @@ PHP ?= $(TOOLS)/php-8.5.7/sapi/cli/php
 export BLOOD_CC ?= clang-19
 export PHP BLOOD
 
-.PHONY: build check setup test verify allocations zend-test mbstring
+.PHONY: build check setup test verify allocations zend-test mbstring filter
 build:
 	echo '64eca06fd298496edcc7b99600f6f7dbee20939b64cfa46b2c255155e76c573d  $(BLOOD)' | sha256sum -c -
 	$(BLOOD) build
@@ -18,6 +18,9 @@ setup:
 	cd $(TOOLS) && curl -fLsS https://www.php.net/distributions/php-8.5.7.tar.xz -o php.tar.xz && echo '01ba2ed1c2658dacf91bebc8be6a4885f69b811c7993831fc48e26107ab29985  php.tar.xz' | sha256sum -c - && tar xJf php.tar.xz
 	cd $(TOOLS)/php-8.5.7 && ./configure --disable-all --enable-cli --disable-cgi --disable-phpdbg CFLAGS=-O0 && $(MAKE) -j2 sapi/cli/php
 	$(MAKE) zend-test mbstring
+filter: $(TOOLS)/php-8.5.7/modules/filter.so
+$(TOOLS)/php-8.5.7/modules/filter.so: $(TOOLS)/php-8.5.7/sapi/cli/php
+	cd $(TOOLS)/php-8.5.7 && $(CC) -O1 -fPIC -shared -DCOMPILE_DL_FILTER=1 -DZEND_ENABLE_STATIC_TSRMLS_CACHE=1 -D_GNU_SOURCE -I. -Imain -IZend -ITSRM -Iext -o $@ $(addprefix ext/filter/,filter.c sanitizing_filters.c logical_filters.c callback_filter.c)
 mbstring: $(TOOLS)/php-8.5.7/modules/mbstring.so
 $(TOOLS)/php-8.5.7/modules/mbstring.so: $(TOOLS)/php-8.5.7/sapi/cli/php
 	cd $(TOOLS)/php-8.5.7 && mkdir -p modules/libmbfl && ln -sf ../../main/php_config.h modules/libmbfl/config.h

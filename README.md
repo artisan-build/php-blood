@@ -120,6 +120,8 @@ Add `--bootstrap` on a PSR-4 installation (`optimize-autoloader` off) to run the
 
 The same `--kernel` run separately constructs the HTTP kernel and router, registers a prefixed GET route, creates a request with duplicate query keys and builds a response with a custom header. PHP keeps the last scalar query value while preserving the original URI. Laravel’s prefix code assigns inside `empty()`: even when the trimmed value is `"0"` and tests empty, the assignment still happens. These comparisons do not dispatch the request or send a response.
 
+For Symfony’s typed input and request path checks, run `make filter` and add `--filter .tools/php-8.5.7/modules/filter.so` to the `--kernel` comparison. Only the reference CLI loads the shared object. Kin’s opt-in `--filter` implements scalar raw, decimal integer and boolean `filter_var` operations with scalar and null-on-failure flags. Other filter modes, callbacks, nested options and array transformations remain unsupported. `FILTER_VALIDATE_INT` rejects `"02"` even though PHP casts it to 2. The comparison includes Symfony’s exception for that input.
+
 PHP activates `$_ENV` when it compiles a file mentioning the variable, even inside a function that never runs. Supplying the file is not enough: Kin waits until the loader selects it. This matters when dotenv loads its environment adapter.
 
 Dynamic libraries can contain calls to unavailable extensions. Kin stops with status 2 if execution reaches an unresolved call in a loader candidate or its dependencies. The main program still rejects unknown global calls before execution.

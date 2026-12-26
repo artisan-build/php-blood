@@ -97,9 +97,14 @@ def main():
     parser.add_argument('--php', required=True, type=Path)
     parser.add_argument('--bootstrap', action='store_true', help='also require bootstrap/app.php (PSR-4 install)')
     parser.add_argument('--kernel', action='store_true', help='also resolve the console and HTTP kernels (partial class map)')
+    parser.add_argument('--filter', type=Path, help='PHP 8.5.7 filter.so for path and typed input comparisons')
     args = parser.parse_args()
     app = args.app.resolve()
     php = [args.php.resolve(), '-n']
+    if args.filter:
+        if not args.kernel:
+            parser.error('--filter requires --kernel')
+        php.extend(['-d', f'extension={args.filter.resolve(strict=True)}'])
     if subprocess.check_output(php + ['-r', 'echo PHP_VERSION;']) != b'8.5.7':
         parser.error('use a PHP 8.5.7 CLI')
     units = dict.fromkeys(['vendor/autoload.php', BOOT, LOADER, 'vendor/composer/platform_check.php',
@@ -156,6 +161,17 @@ def main():
             $request = Illuminate\Http\Request::create('/up?foo=bar&n=1&n=2');
             var_dump($request->getMethod(), $request->server->get('REQUEST_URI'),
                      $request->query('foo'), $request->query('n'));''')
+        if args.filter:
+            probes['Validated input'] = ([
+                *probes['HTTP request'][0], 'vendor/symfony/http-foundation/Exception/BadRequestException.php',
+                'vendor/symfony/http-foundation/Exception/UnexpectedValueException.php',
+                'vendor/symfony/http-foundation/Exception/RequestExceptionInterface.php',
+            ], r'''
+                $app = require __DIR__.'/bootstrap/app.php';
+                $request = Illuminate\Http\Request::create('/users/42?n=2&flag=yes&bad=02');
+                var_dump($request->path(), $request->query->getInt('n'), $request->query->getBoolean('flag'));
+                try { $request->query->getInt('bad'); }
+                catch (Throwable $e) { var_dump(get_class($e), $e->getMessage()); }''')
         probes['HTTP response'] = ([
             *PROVIDERS, 'Http/Response.php', 'Http/ResponseTrait.php',
             *(f'vendor/symfony/http-foundation/{name}.php' for name in
@@ -173,6 +189,8 @@ def main():
         reference = subprocess.run(php + ['-r', code], cwd=app, capture_output=True, timeout=30, check=True)
         source = ('<?php ' + code).encode()
         command = ['./php_blood', '--php', '--bundle', str(len(source))]
+        if args.filter:
+            command.append('--filter')
         manifest = units | dict.fromkeys(files, LOADER)
         if paths[:len(PROVIDERS)] == PROVIDERS:
             manifest.update(dict.fromkeys(['bootstrap/app.php', 'routes/console.php']))
