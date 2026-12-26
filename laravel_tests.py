@@ -203,6 +203,17 @@ def main():
                      $app->basePath(), $app->bound('events'), $app->bound('router'),
                      $app->isBooted());''')
     if args.kernel:
+        carbon = 'vendor/nesbot/carbon/src/Carbon/'
+        probes['Carbon intervals'] = ([carbon + part + '.php' for part in (
+            'CarbonInterval', 'CarbonConverterInterface', 'CarbonInterface', 'Constants/UnitValue',
+            'Constants/DiffOptions', 'Constants/Format', 'Constants/TranslationOptions',
+            'Traits/LocalFactory', 'Traits/IntervalRounding', 'Traits/IntervalStep', 'Traits/MagicParameter',
+            'Traits/Mixin', 'Traits/Options', 'Traits/StaticOptions', 'Traits/Localization',
+            'Traits/StaticLocalization', 'Traits/ToStringFormat')], r'''
+            foreach (['P2DT3M', '-PT5S', 'PT2.125S'] as $duration) {
+                $interval = new Carbon\CarbonInterval($duration);
+                var_dump($interval->format('%R%d:%i:%s:%F'));
+            }''')
         absent = ['.env', 'bootstrap/cache/config.php']
         for path in absent:
             if (app / path).exists() or (app / path).is_symlink():
@@ -525,7 +536,7 @@ def main():
                 }''')
             # Supply dependencies before their importing traits to reduce compiler
             # passes. Composer still decides when each declaration becomes visible.
-            carbon = [
+            carbon_classes = [
                 *(f'Traits/{trait}' for trait in (
                     'Boundaries', 'Comparison', 'ToStringFormat', 'Converter', 'ObjectInitialisation',
                     'LocalFactory', 'Creator', 'Difference', 'Eras', 'Mixin', 'Macro', 'MagicParameter',
@@ -538,7 +549,7 @@ def main():
             ]
             kernel = list(dict.fromkeys([
                 *application, *package_providers, 'Foundation/Http/Kernel.php', 'Contracts/Http/Kernel.php', 'Support/Carbon.php',
-                *(f'vendor/nesbot/carbon/src/Carbon/{name}.php' for name in carbon),
+                *(f'{carbon}{name}.php' for name in carbon_classes),
                 'vendor/symfony/clock/ClockInterface.php', 'vendor/psr/clock/src/ClockInterface.php',
                 'Support/Facades/Request.php', 'Foundation/Http/Events/RequestHandled.php', 'Foundation/Events/Terminating.php',
                 'Support/Str.php', 'Foundation/Bootstrap/LoadEnvironmentVariables.php', 'Foundation/Bootstrap/HandleExceptions.php',
@@ -772,7 +783,6 @@ def main():
                     for child in views.values():
                         manifest[ILLUMINATE + child] = None
                 if default_providers:
-                    carbon = 'vendor/nesbot/carbon/src/Carbon/'
                     lazy = 'vendor/nesbot/carbon/lazy/Carbon/'
                     for kind in ('Protected', 'Unprotected'):
                         manifest[lazy + kind + 'DatePeriod.php'] = None

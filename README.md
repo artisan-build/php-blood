@@ -786,6 +786,8 @@ Three [date extension tests](https://github.com/php/php-src/tree/php-8.5.7/ext/d
 
 `new DateInterval('P1W2D')` has `d = 9`, but `days` is false and `%a` prints `(unknown)`. PHP only computes that total when comparing two dates. Kin accepts ordered duration units, including repeated `P` groups. In `P1M1W/P2M2D`, the second month count replaces the first while the days add up. Calendar endpoints and recurrence rules remain outside this parser.
 
+The Laravel `--kernel` probes also construct `CarbonInterval` with a negative duration and fractional seconds. Native `DateInterval` rejects `PT2.125S`. Carbon catches that exception, calls `parent::__construct('PT0S')` on the same object and fills its fields itself. Loading Carbon also requires resolving `CarbonInterface::ONE_DAY_WORDS` inside a nested constant array. Kin can autoload the first deferred array operand, without looking past a prior expression that could throw.
+
 `add` and `sub` normalize the day after moving to the target month. Add a month to January 31, 2023 and PHP lands on March 3. Subtract that month and you get February 3. `DateTimeImmutable` returns a copy; `DateTime`, `date_add` and `date_sub` update the original.
 
 The [relative date parser](relative_dates.blood) supports signed units, `ago`, named weekdays, week and month boundaries, noon and midnight in `modify`, `date_modify`, `strtotime` and date construction. On a Saturday afternoon, `next weekday` lands on Monday at midnight while `1 weekday` preserves the afternoon time. This subset does not cover arbitrary combinations of relative and absolute dates.
