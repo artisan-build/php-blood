@@ -115,7 +115,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
         let closing = h.frames[index].resume is .Generator(g) && h.generators[generator_index(h, g)].closing
         let wrapper_method = if h.frames[index].resume is .WrappedStep(method) { method.clone() }
             else if h.frames[index].resume is .CacheCast { method, id: _ } { method.clone() }
-            else if h.frames[index].resume is .FilterStep { method, level: _, advancing: _ } { method.clone() }
+            else if h.frames[index].resume is .FilterStep { method, level: _, advancing: _, source: _ } { method.clone() }
             else if !closing && caller < code.len() && h.frames[index].resume is .Generator(root) &&
                 generator_wrapper(h, code[caller].words, h.frames[index].vars, generator_index(h, root)) is .Some(_) {
                 h.generators[generator_index(h, root)].driver.clone()
@@ -200,7 +200,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
             let w = code[caller].words
             let wrapper = h.frames[index].vars[variable(w[if w[0] == "invoke" { 3 } else { 1 }])]
             let owner = if h.frames[index].resume is .CacheCast { method: _, id: _ } { "CachingIterator" } else { "IteratorIterator" }
-            if h.frames[index].resume is .FilterStep { method, level, advancing } {
+            if h.frames[index].resume is .FilterStep { method, level, advancing, source } {
                 owner = if method == "accept" { "CallbackFilterIterator" } else { "FilterIterator" }
                 if method != "accept" {
                     let cursor = wrapper
@@ -216,7 +216,7 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
                     }
                     for i in 0..receivers.len() {
                         // A PHP override already contributed its own accept frame.
-                        if i == 0 && h.cells[receivers[level]].value is .Object(obj) && !callback_filter(h.tables[obj].lineage[0]) { continue }
+                        if i == 0 && (!source.is_empty() || (h.cells[receivers[level]].value is .Object(obj) && !callback_filter(h.tables[obj].lineage[0]))) { continue }
                         let layer = if i == 0 { level } else { level+1-i }
                         let step = if i == 0 { "accept" } else if layer >= advancing || method == "next" { "next" } else { "rewind" }
                         let class = if i == 0 { "CallbackFilterIterator" } else { "FilterIterator" }

@@ -80,6 +80,7 @@ COMPONENTS = {
         var_dump(readdir($dir->handle), ftell($dir->handle), scandir($path));
         $dir->close();'''),
     'Finder iterator': (['vendor/symfony/finder/Iterator/RecursiveDirectoryIterator.php',
+                         'vendor/symfony/finder/Iterator/ExcludeDirectoryFilterIterator.php',
                          'vendor/symfony/finder/SplFileInfo.php'], r'''
         $it = new Symfony\Component\Finder\Iterator\RecursiveDirectoryIterator(
             __DIR__.'/config', RecursiveDirectoryIterator::SKIP_DOTS);
@@ -88,7 +89,11 @@ COMPONENTS = {
                      $file->getRealPath(), $it->hasChildren());
         }
         $it->rewind();
-        var_dump($it->current()->getFilename());'''),
+        var_dump($it->current()->getFilename());
+        $filtered = new Symfony\Component\Finder\Iterator\ExcludeDirectoryFilterIterator($it, ['app.php']);
+        foreach ($filtered as $key => $file) {
+            var_dump($key, $file->getRelativePathname(), $filtered->hasChildren());
+        }'''),
     'Finder file': (['vendor/symfony/finder/SplFileInfo.php'], r'''
         $file = new Symfony\Component\Finder\SplFileInfo(__DIR__.'/config/app.php', 'config', 'config/app.php');
         var_dump($file->getPath(), $file->getFilename(), $file->getFilenameWithoutExtension(),
