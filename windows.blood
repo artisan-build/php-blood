@@ -51,6 +51,7 @@ priv fn window_builtin(op: str) -> bool {
     if op == "getopt" || query_parser(op) || op == "http_build_query" || op == "parse_url" { return true }
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return true }
     if random_builtin(op) { return true }
+    if cookie_call(op) { return true }
     if op == "header" || op == "header_remove" || op == "http_response_code" { return true }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return true }
     if op == "php_sapi_name" || op == "php_uname" || op == "ini_parse_quantity" || op == "parse_ini_string" || op == "parse_ini_file" { return true }
@@ -93,7 +94,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "stream_filter_register" || filter_attach(op) { return 2 }
     if inventory_builtin(op) { return if op == "get_extension_funcs" || op == "extension_loaded" { 1 } else { 0 } }
     if op == "getopt" || op == "str_getcsv" || op == "glob" || path_builtin(op) || stat_builtin(op) { return 1 }
-    if op == "header" || op == "random_bytes" { return 1 }
+    if op == "header" || cookie_call(op) || op == "random_bytes" { return 1 }
     if op == "closedir" || op == "rewinddir" || op == "readdir" { return 0 }
     if op == "tmpfile" || op == "stream_context_get_default" || op == "stream_context_create" { return 0 }
     if wrapper_builtin(op) { return if op == "stream_wrapper_register" || op == "stream_register_wrapper" { 2 } else { 1 } }
@@ -211,6 +212,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "srand" || op == "mt_srand" { return ["seed", "mode"] }
     if op == "getrandmax" || op == "mt_getrandmax" { return [] }
     if op == "header" { return ["header", "replace", "response_code"] }
+    if cookie_call(op) { return ["name", "value", "expires_or_options", "path", "domain", "secure", "httponly"] }
     if op == "header_remove" { return ["name"] }
     if op == "http_response_code" { return ["response_code"] }
     if op == "headers_sent" { return ["filename", "line"] }
@@ -884,6 +886,10 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             if op == "localtime" && i == 0 { args[i] = .Null; continue }
             if (op == "date_create" || op == "date_create_immutable") && i == 0 { args[i] = .Binary([]); continue }
             if op == "header" && i == 1 { args[i] = .Bool(true); continue }
+            if cookie_call(op) && i > 0 {
+                args[i] = if i == 2 { Value.Int(0) } else if i >= 5 { Value.Bool(false) } else { Value.Binary([]) }
+                continue
+            }
             if op == "fopen" && i == 2 { args[i] = .Bool(false); continue }
             if op == "file" && i == 1 { args[i] = .Int(0); continue }
             if op == "stream_get_contents" && i == 1 { args[i] = .Null; continue }
@@ -969,7 +975,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             return .Null
         }
         if preg_replace_op(op) && i == 4 { continue }
-        if (op == "substr_replace" && i >= 2) || (op == "filter_var" && i == 2) {
+        if (op == "substr_replace" && i >= 2) || (op == "filter_var" && i == 2) || label == "expires_or_options" {
             let hint = if i == 2 { "array|int" } else { "array|int|null" }
             if i == 2 && raw == Value.Null && !h.strict {
                 diagnose(mut out, "Deprecated: $op(): Passing null to parameter $parameter of type $hint is deprecated")
@@ -1025,7 +1031,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "from" | "to" => if stream { "resource" } else if op == "strtr" && label == "from" && argc == 2 { "array" } else { "string" },
             "numeric_prefix" => "string", "arg_separator" => "?string", "encoding_type" => "int",
             "url" => "string", "component" => "int",
-            "path" | "suffix" => "string", "levels" => "int",
+            "path" | "suffix" | "domain" => "string", "levels" => "int",
             "datetime" => if op == "timezone_offset_get" { "DateTimeInterface" } else { "string" },
             "baseObject" | "targetObject" => "DateTimeInterface",
             "timezone" => if op == "timezone_open" { "string" } else if op == "date_timezone_set" { "DateTimeZone" } else { "?DateTimeZone" },
@@ -1061,7 +1067,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "cipher_algo" | "passphrase" | "iv" | "aad" => "string", "tag_length" => "int", "tag" => "?string",
             "data" | "enclosure" | "escape" => "string", "options" | "fields" | "params" => if openssl_window(op) { "int" } else if op == "stream_context_get_default" || op == "stream_context_create" { "?array" } else { "array" }, "size" => "int", "eol" => "?string",
             "num1" | "num2" => if op == "intdiv" { "int" } else { "float" }, "base" => "int",
-            "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" => "string", "filter_value" | "value" => "mixed", "offset" | "limit" => "int",
+            "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" => "string", "filter_value" | "value" => if cookie_call(op) { "string" } else { "mixed" }, "offset" | "limit" => "int",
             "string1" | "string2" | "pad_string" | "separators" => "string", "pad_type" | "flags" | "depth" => "int",
             "times" | "start_index" | "case" | "count" | "max_phonemes" => "int", "length" => if chunk || op == "fread" || op == "stream_get_line" || op == "array_pad" || byte_transform(op) || op == "strncmp" || op == "strncasecmp" { "int" } else { "?int" }, _ => "bool",
         }
@@ -1189,6 +1195,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "unpack" { return unpack_bytes(mut h, args, mut out) }
     if op == "getenv" || op == "putenv" { return environment_call(mut h, op, args, mut out) }
     // Dispatch after binding so a nested jsonSerialize() can suspend the call.
+    if cookie_call(op) { return cli_cookie(mut h, op, args, mut out) }
     if op == "header" || op == "header_remove" || op == "http_response_code" { return cli_header(op, args, mut out) }
     if op == "json_encode" || op == "getopt" { return .Null }
     if op == "json_decode" || op == "json_validate" { return read_json(mut h, code, op, args, mut out) }

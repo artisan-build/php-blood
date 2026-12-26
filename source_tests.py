@@ -2861,6 +2861,19 @@ for ($i = 0; $i < 2; ++$i) {
                  'SplObjectStorage/SplObjectStorage_seek']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
+    for case in ['setrawcookie_basic_001', 'setrawcookie_basic_002']:
+        compare_source(case, *fixture_parts(standard / (case+'.phpt')))
+    compare_source('CLI cookie validation precedes header delivery', br'''<?php
+        ob_start();
+        var_dump(setcookie('cart', 'a b', ['Secure'=>true, 'partitioned'=>true]), headers_list());
+        foreach (['setcookie', 'setrawcookie'] as $fn) {
+            foreach ([['cart','a b'], ['cart','x',['partitioned'=>true]], ['cart','x',253402300800],
+                      ['cart','x',[], '/'], ['cart','x',['path'=>'a;b']], ['cart','x',[0=>true]]] as $args) {
+                try { var_dump($fn(...$args)); } catch (Throwable $e) { echo $e->getMessage(), "\n"; }
+            }
+        }
+        ob_end_flush();
+        var_dump(setcookie('cart', 'sent'));''')
     for case in ['extension', 'mime_type_basic', 'mime_type_variation2', 'mime_type_variation3']:
         compare_source('image '+case, *fixture_parts(standard / 'image' / ('image_type_to_'+case+'.phpt')))
     compare_source('only image MIME types narrow to a C integer', b'''<?php

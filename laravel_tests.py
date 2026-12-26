@@ -683,6 +683,52 @@ def main():
         home_setup = incoming + request_setup % ('GET', '/', 'text/html')
         cookies = r'''var_dump($app['request']->cookie('cart'), $app['request']->cookie('other'), $app['request']->cookie('invalid'));'''
         probes['HTML GET /'] = (front_paths, home_setup + dispatch + cookies)
+        # CLI headers_list() is empty. Inspect Symfony’s response object and
+        # compare each random cookie with the session that produced it.
+        probes['Response cookies'] = ([*front_paths, 'vendor/symfony/polyfill-ctype/Ctype.php'], home_setup + r'''
+            require __DIR__.'/vendor/autoload.php';
+            $app = require __DIR__.'/bootstrap/app.php';
+            $kernel = $app->make(Illuminate\Contracts\Http\Kernel::class);
+            $request = Illuminate\Http\Request::capture();
+            $response = $kernel->handle($request);
+            $session = $request->session();
+            $expected = ['XSRF-TOKEN'=>$session->token(), $session->getName()=>$session->getId()];
+            $cipher = $app['encrypter'];
+            $jar = [];
+            $response->send();
+            foreach ($response->headers->getCookies() as $cookie) {
+                $name = $cookie->getName();
+                $jar[$name] = $cookie->getValue();
+                $plain = $cipher->decryptString($cookie->getValue());
+                $value = Illuminate\Cookie\CookieValuePrefix::validate($name, $plain, [$cipher->getKey()]);
+                if (!isset($expected[$name]) || $value !== $expected[$name] || strlen($value) !== 40) {
+                    throw new Exception('Unexpected response cookie');
+                }
+                unset($expected[$name]);
+                var_dump($name, $cookie->getPath(), $cookie->getDomain(), $cookie->isSecure(),
+                         $cookie->isHttpOnly(), $cookie->getSameSite(), $cookie->isPartitioned());
+            }
+            if ($expected || $response->getStatusCode() !== 200) throw new Exception('Incomplete response');
+            $kernel->terminate($request, $response);
+            ''' + cookies + r'''
+            $id = $session->getId();
+            $token = $session->token();
+            foreach ([true, false] as $valid) {
+                $session->flush();
+                $session->setId(null);
+                if ($session->getId() === $id || $session->token() !== null) throw new Exception('Session still populated');
+                $_COOKIE = $jar;
+                if (!$valid) $_COOKIE[$session->getName()] = substr($jar[$session->getName()], 8);
+                $_GET = ['page'=>$valid ? '  second ' : '  third '];
+                $next = Illuminate\Http\Request::capture();
+                $reply = $kernel->handle($next);
+                if (($next->session()->getId() === $id) !== $valid || ($next->session()->token() === $token) !== $valid) {
+                    throw new Exception('Unexpected session recovery');
+                }
+                var_dump($reply->getStatusCode(), $next->query(), $next->cookie('cart'),
+                         $next->cookie('XSRF-TOKEN') === $token, $reply->getContent() === $response->getContent());
+                $kernel->terminate($next, $reply);
+            }''')
         probes['Uncached HTML GET /'] = (probes['Uncached GET /up'][0], r'''
             $_ENV = ['SESSION_DRIVER'=>'array', 'CACHE_STORE'=>'array', 'LOG_CHANNEL'=>'stderr',
                      'APP_KEY'=>str_repeat('x', 32), 'VIEW_COMPILED_PATH'=>$bootstrap.'/views'];
@@ -703,7 +749,7 @@ def main():
         discovery = name == 'Package discovery'
         cold_services = name in ('Cold services GET /up', 'Uncached HTML GET /')
         stale_request = name == 'Stale HTML GET /up'
-        home = name in ('HTML GET /', 'Uncached HTML GET /')
+        home = name in ('HTML GET /', 'Uncached HTML GET /', 'Response cookies')
         welcome = home or name == 'Welcome view'
         html_request = stale_request or name == 'HTML GET /up' or welcome
         template = WELCOME if welcome or name in ('Blade welcome source', 'Blade cold welcome') else HEALTH
