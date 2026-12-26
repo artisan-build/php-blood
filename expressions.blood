@@ -1283,15 +1283,15 @@ priv fn evaluated_operand(mut p: Parser, line: u64, move expr: str) -> str {
     tmp
 }
 
-// Zend swaps equality operands after evaluation: locals precede call results,
-// then temporaries and constants. Only the first table gets a recursion guard.
-priv fn equality_rank(code: Vec<Instruction>, slot: str) -> u64 {
+// Zend swaps commutative operands after evaluation: locals precede call
+// results, then temporaries and constants. This affects error messages too.
+priv fn operand_rank(code: Vec<Instruction>, slot: str) -> u64 {
     if slot.contains("/") { return 1 }
     if !slot.starts_with("@") { return 3 }
     if code.is_empty() { return 1 }
     let last = code[code.len()-1].words
     if scalar_literal(last) { return 0 }
-    if last[0] == "call" || last[0] == "invoke" || last[0] == "callable" { return 2 }
+    if last[0] == "call" || last[0] == "invoke" || last[0] == "callable" || last[0] == "constructed" { return 2 }
     if last[0] == "array" || last[0] == "element" {
         let i = code.len()
         while i > 0 {
@@ -1340,16 +1340,20 @@ priv fn binary_tail(mut p: Parser, move lhs: str, minimum: u64, start: u64) -> s
         } else {
             lhs = evaluated_operand(mut p, line, move lhs)
             let equality = op == "===" || op == "!==" || op == "==" || op == "!=" || op == "<>"
-            let rank = if equality { equality_rank(p.code, lhs) } else { 0 }
+            let commutative = op == "*" || op == "&" || op == "|" || op == "^"
+            let rank = if equality || commutative { operand_rank(p.code, lhs) } else { 0 }
             let rhs = binary_expr(mut p, if op == "**" { level } else { level+1 })?
             if op == "." {
                 lhs = stringify(mut p, line, move lhs)
                 rhs = stringify(mut p, line, move rhs)
             }
-            if !comparison_level(level) && op != "." {
+            if commutative && rank < operand_rank(p.code, rhs) {
+                emit(mut p, line, ["copy", dst.clone(), move rhs])
+                emit(mut p, line, [move op, dst.clone(), move lhs])
+            } else if !comparison_level(level) && op != "." {
                 emit(mut p, line, ["copy", dst.clone(), move lhs])
                 emit(mut p, line, [arithmetic_name(op), dst.clone(), move rhs])
-            } else if equality && rank < equality_rank(p.code, rhs) {
+            } else if equality && rank < operand_rank(p.code, rhs) {
                 emit(mut p, line, [move op, dst.clone(), move rhs, move lhs])
             } else { emit(mut p, line, [move op, dst.clone(), move lhs, move rhs]) }
         }

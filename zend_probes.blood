@@ -16,6 +16,10 @@ priv fn zend_test_classes(mut p: Parser) fails { std.Malformed } {
     stubs.push("#[Deprecated] function __toString():string{return '';} function returnsThrowable():Throwable{throw new Error('Dummy');}")
     stubs.push("public static function is_object():int{return 42;} function returnsStatic():static{return new static;} }")
     stubs.push("class _ZendTestChildClass extends _ZendTestClass {function returnsThrowable():Exception{throw new Error('Dummy');}}")
+    for kind in ["Long", "Float", "Numeric"] {
+        let hint = if kind == "Long" { "int" } else if kind == "Float" { "float" } else { "int|float" }
+        stubs.push("final class ${kind}CastableNoOperations {public function __construct(private $hint $$val){}}")
+    }
     let pos = StringEnd { pos: 0, line: 1 }
     let errors: Vec<Instruction> = []
     let cursor = p.cursor
@@ -35,6 +39,18 @@ priv fn zend_test_classes(mut p: Parser) fails { std.Malformed } {
     p.tokens = move tokens
     p.docs = move docs
     p.scope = move scope
+}
+
+// Zend asks for a specific cast, not a succession of fallback conversions.
+priv fn zend_number(h: Heap, id: u64, kind: str) -> Value {
+    let owner = h.tables[id].lineage[0]
+    let expected = match kind {
+        "int" => "LongCastableNoOperations", "float" => "FloatCastableNoOperations",
+        "number" => "NumericCastableNoOperations", _ => return .Undefined,
+    }
+    if owner != expected || h.tables[id].entries.is_empty() { return .Undefined }
+    let value = h.cells[h.tables[id].entries[0].cell].value
+    if value is .Int(_) || value is .Double(_) { value.clone() } else { .Undefined }
 }
 
 // The module's method handler creates a trampoline only for test(). It

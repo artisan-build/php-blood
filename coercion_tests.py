@@ -67,6 +67,12 @@ def union_declarations():
 
 
 def bitwise():
+    compare_source('operand order in type errors', b'''<?php
+        $o = new stdClass;
+        try { 2 * $o; } catch (TypeError $e) { echo $e->getMessage(), PHP_EOL; }
+        try { 2 + $o; } catch (TypeError $e) { echo $e->getMessage(), PHP_EOL; }
+        try { 2 | $o; } catch (TypeError $e) { echo $e->getMessage(), PHP_EOL; }
+    ''')
     values = ['PHP_INT_MIN', 'PHP_INT_MAX', '-1', '0', '1', '2', '63', '64', '65',
               'false', 'true', 'null', '1.75', "'125'", "'10.2'", "'2x'", "'ABC'",
               "hex2bin('ff0061')", '[]', 'new stdClass', 'INF', 'NAN']

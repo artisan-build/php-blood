@@ -261,9 +261,14 @@ priv fn integer_power(base: i64, exponent: i64) -> Value needs { LibMath } {
     .Int(result)
 }
 
+priv fn numeric_operand(h: Heap, v: Value, integral: bool, mut out: Output) -> Value {
+    if h.zend_test && v is .Object(id) { return zend_number(h, id, if integral { "int" } else { "number" }) }
+    operand(v, integral, mut out)
+}
+
 priv fn power(h: Heap, left: Value, right: Value, mut out: Output) -> Value needs { LibMath } {
-    let a = operand(left, false, mut out)
-    let b = if a == Value.Undefined { Value.Undefined } else { operand(right, false, mut out) }
+    let a = numeric_operand(h, left, false, mut out)
+    let b = if a == Value.Undefined { Value.Undefined } else { numeric_operand(h, right, false, mut out) }
     if b == Value.Undefined { return unsupported_operands(h, "**", left, right, mut out) }
     if a is .Int(x) && b is .Int(y) && y >= 0 { return integer_power(x, y) }
     let x = as_float(a)
@@ -273,8 +278,8 @@ priv fn power(h: Heap, left: Value, right: Value, mut out: Output) -> Value need
 }
 
 priv fn arithmetic(h: Heap, op: str, left: Value, right: Value, mut out: Output) -> Value {
-    let a = operand(left, op == "%", mut out)
-    let b = if a == Value.Undefined { Value.Undefined } else { operand(right, op == "%", mut out) }
+    let a = numeric_operand(h, left, op == "%", mut out)
+    let b = if a == Value.Undefined { Value.Undefined } else { numeric_operand(h, right, op == "%", mut out) }
     if b == Value.Undefined { return unsupported_operands(h, op, left, right, mut out) }
     if a is .Int(x) && b is .Int(y) {
         if op != "/" { return integer_op(op, x, y, mut out) }
@@ -364,6 +369,10 @@ priv fn convert(mut h: Heap, v: Value, kind: str, mut out: Output) -> Value {
     if kind == "bool" { return .Bool(boolean(h, v, mut out)) }
     if kind == "object" { return object_cast(mut h, v, mut out) }
     if v is .Object(id) {
+        if h.zend_test {
+            let number = zend_number(h, id, kind)
+            if number != Value.Undefined { return number }
+        }
         let owner = h.tables[id].lineage[0].clone()
         if kind == "string" {
             if !h.tables[id].type_text.is_empty() { return .Binary(std.bytes.of_str(h.tables[id].type_text)) }
