@@ -134,6 +134,20 @@ def fixture_controls():
         echo json_encode([$s->rowCount(),$db->lastInsertId(),$db->inTransaction(),$s->fetchAll(3)]);'''
     if run(sqlite, rollback) != (0, b'[2,"12",true,[[7]]][2,"12",false,[]]', b''):
         raise SystemExit('SQLite rollback must restore rows without rewinding connection counters')
+    retry = br'''<?php $db=new PDO('sqlite::memory:');
+        $db->prepare('create table t(id integer primary key)')->execute();
+        $s=$db->prepare('insert into t values(?)');
+        foreach ([7,7,9] as $id) {
+            $s->bindValue(1,$id,1);
+            try { $s->execute(); } catch (PDOException $e) {
+                echo json_encode([$e->getCode(),$e->errorInfo,$e->getTrace()[0]['function']]);
+            }
+            echo json_encode([$s->errorCode(),$s->rowCount(),$db->lastInsertId()]);
+        }'''
+    expected = (b'["00000",1,"7"]["23000",["23000",19,"UNIQUE constraint failed: t.id"],"execute"]'
+                b'["23000",1,"7"]["00000",1,"9"]')
+    if run(sqlite, retry) != (0, expected, b''):
+        raise SystemExit('A failed execution keeps the prior row count, and a successful retry clears SQLSTATE')
     for sql in [b"attach ':memory:' as other", b'pragma database_list', b'select 1;select 2',
                 b"select load_extension('unused')", b'begin', b'create virtual table idx using fts5(t)']:
         if run(sqlite, b'<?php $db=new PDO("sqlite::memory:"); $db->prepare("' + sql + b'")->execute();')[0] != 2:

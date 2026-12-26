@@ -442,6 +442,8 @@ def main():
                 }
                 class Buyer extends Illuminate\Database\Eloquent\Model {
                     protected $table = 'buyers';
+                    protected $fillable = ['name'];
+                    public $timestamps = false;
                     public function orders() { return $this->hasMany(Order::class, 'buyer_id'); }
                 }
             '''
@@ -545,6 +547,27 @@ def main():
                     var_dump(Order::count());
                     $sqlite->rollBack();
                     var_dump($sqlite->getPdo()->inTransaction(), Order::count());
+                ''')
+                probes['Eloquent constraints'] = (polyfills.copy(), database + r'''
+                    foreach (['Bo', null] as $name) {
+                        try {
+                            $sqlite->transaction(function ($db) use ($name) {
+                                $db->table('buyers')->insert(['name'=>'Temporary']);
+                                $db->table('buyers')->insert(['name'=>$name]);
+                            });
+                        } catch (Illuminate\Database\QueryException $e) {
+                            var_dump(get_class($e), $e->getCode(), $e->getMessage(), $e->errorInfo,
+                                $e->getBindings(), $e->columns ?? null, get_class($e->getPrevious()),
+                                $e->getPrevious()->getCode(), $sqlite->transactionLevel(), Buyer::count());
+                        }
+                    }
+                    $sqlite->transaction(function () {
+                        foreach (['Temporary', 'Bo', 'Temporary'] as $name) {
+                            $buyer = Buyer::createOrFirst(['name'=>$name]);
+                            var_dump($buyer->getKey(), $buyer->wasRecentlyCreated);
+                        }
+                    });
+                    var_dump(Buyer::count());
                 ''')
                 probes['Eloquent routes'] = (polyfills.copy(), database + r'''
                     $router = $app['router'];
