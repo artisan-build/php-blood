@@ -287,6 +287,8 @@ bool(true)
             raise SystemExit('Unsafe mbstring prerequisite')
     for section, code, expected in [
         (mb + b'--INI--\nzend.multibyte=1\n', script + '?>'.encode('utf-16-le'), b'42?'),
+        (mb + b'--INI--\nzend.multibyte=1\ninternal_encoding=UTF-8\n',
+         '<?php declare(encoding="SJIS"); echo "ﾊ表";'.encode('shift_jis'), 'ﾊ表'.encode()),
         (mb, b'<?php var_dump(mb_parse_str("",$a),mb_parse_str("x=%FF%E2%82",$a)); echo $a["x"];', b'bool(false)\nbool(true)\n??'),
         (b'', b'<?php var_dump(extension_loaded("mbstring"),function_exists("mb_parse_str"));', b'bool(false)\nbool(false)'),
     ]:

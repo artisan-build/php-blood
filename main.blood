@@ -889,6 +889,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             else if b[0] == 239 && b[1] == 187 && b[2] == 191 { "UTF-8" }
             else { "" }
         } else { "" }
+        let sjis = h.mbstring && multibyte_setting(h) == "1" && bom.is_empty() && declares_sjis(text)
         let trailer = text.len() != input.len()
         let utf8_mark = h.mbstring && bom == "UTF-8"
         if utf8_mark { bom = "" }
@@ -899,15 +900,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         } else if bom.is_empty() && text.is_empty() && !input.is_empty() {
             std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line 1\n")?
             return 2
-        }
-        if trailer && bom.is_empty() {
-            let quoted = binary_quotes(input.view_of().to_vec(), short_tags) catch {
-                std.Malformed { at } => {
-                    std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line $at\n")?
-                    return 2
-                }
-            }
-            if !quoted.is_empty() { text = move quoted; trailer = false }
         }
         if args.len() > offset && args[offset] == "--input-separators" {
             if args.len() <= offset+1 || args[offset+1].is_empty() || args[offset+1].len() > 16 { return 2 }
@@ -1002,6 +994,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 result.file = "Standard input code"
             }
             let value = args[offset+2].clone()
+            if h.mbstring && multibyte_setting(h) == "1" && name == "zend.script_encoding" && value == "Shift_JIS" { sjis = true }
             if h.mbstring && name == "zend.script_encoding" && value == "pass" && (reporting & 2) != 0 {
                 result.file = "Unknown"
                 display_error(mut result, "Warning: PHP Startup: ", std.bytes.of_str("INI setting contains invalid encoding \"$value\""), 0)
@@ -1016,6 +1009,22 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             }
             h.startup.push(StartupSetting { name: name.clone(), value: move value })
             offset += 3
+        }
+        let sjis_literals: Vec<u64> = []
+        if sjis {
+            let target = std.text.ascii_lower_str(std.text.from_utf8_slice(result.internal_encoding.current) ?? "")
+            let preserve = target == "sjis" || target == "shift_jis"
+            let decoded = provide { ShiftJis } { sjis_source(input.view_of().to_vec(), preserve, mut sjis_literals) }
+            text = decoded ?? return 2
+            trailer = false
+        } else if trailer && bom.is_empty() {
+            let quoted = binary_quotes(input.view_of().to_vec(), short_tags) catch {
+                std.Malformed { at } => {
+                    std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line $at\n")?
+                    return 2
+                }
+            }
+            if !quoted.is_empty() { text = move quoted; trailer = false }
         }
         while args.len() > offset && args[offset] == "--env" {
             if offset+2 >= args.len() || args[offset+1].is_empty() || args[offset+1].contains("=") { return 2 }
@@ -1097,7 +1106,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             std.sys.Stdio.write_err_bytes(result.errors)?
             return 255
         }
-        let code = compile_in(text, move directory, h.filename, units, short_tags, h.disabled, h.zend_test) catch {
+        let code = compile_in(text, move directory, h.filename, units, short_tags, h.disabled, h.zend_test, sjis_literals) catch {
             std.Malformed { at } => {
                 std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line $at\n")?
                 return 2
