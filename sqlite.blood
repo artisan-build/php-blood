@@ -1,0 +1,88 @@
+namespace php_blood
+
+priv extern service Sqlite {
+    fn run(sql: [u8], args: [u8], mut image: [u8], used: i64, mut rows: [u8]) -> i64 = "kin_sqlite"
+}
+
+priv struct MemoryDatabase { owner: u64, image: Vec<u8>, used: i64 }
+
+priv fn sqlite_classes() -> str {
+    let s = "const PARAM_NULL=0,PARAM_INT=1,PARAM_STR=2,PARAM_LOB=3,PARAM_BOOL=5;"
+    s.push("function prepare(string $$query){return new PDOStatement($$this,$$query);}}")
+    s.push("class PDOStatement {private $$db;public $$queryString;private $$params=[],$$mode=4,$$rows=[];")
+    s.push("function __construct(PDO $$db,string $$query){$$this->db=$$db;$$this->queryString=$$query;}")
+    s.push("function bindValue($$param,$$value,$$type=2){$$this->params[$$param]=[$$value,$$type];return true;}")
+    s.push("function setFetchMode($$mode){$$this->mode=$$mode;return true;}")
+    s.push("function fetchAll($$mode=0){$$mode=$$mode?:$$this->mode;$$rows=$$this->rows;$$this->rows=[];$$result=[];")
+    s.push("foreach($$rows as $$row){if($$mode===5)$$result[]=(object)$$row;elseif($$mode===2)$$result[]=$$row;")
+    s.push("elseif($$mode===3)$$result[]=array_values($$row);else{$$both=[];foreach($$row as $$k=>$$v){$$both[$$k]=$$v;$$both[]=$$v;}$$result[]=$$both;}}return $$result;}}")
+    move s
+}
+
+priv fn sqlite_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool needs { Sqlite } {
+    let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
+    let owner = h.tables[id].lineage[0]
+    if owner == "PDO" && w[0] == "construct" {
+        if w.len() != 5 || binary_text(read_value(h, w[4], mut out)) != "sqlite::memory:" || h.databases.len() >= 4 {
+            out.unsupported = true
+            return true
+        }
+        h.databases.push(MemoryDatabase { owner: id, image: std.bytes.of_str(std.text.repeat("\0", 262144)), used: 0 })
+        write_slot(mut h, w[2], .Null, mut out)
+        return true
+    }
+    if owner != "PDOStatement" || !std.text.eq_ignore_ascii_case(w[1], "execute") { return false }
+    if w.len() != 4 || h.tables[id].entries.len() < 5 { out.unsupported = true; return true }
+    let .Object(db) = detail(h, id, 0) else { out.unsupported = true; return true }
+    let .Binary(sql) = detail(h, id, 1) else { out.unsupported = true; return true }
+    let .Array(params) = detail(h, id, 2) else { out.unsupported = true; return true }
+    let index = for i in 0..h.databases.len() { if h.databases[i].owner == db { break i } } else { out.unsupported = true; return true }
+    let args = std.bytes.Bytes.new()
+    for i in 0..h.tables[params].entries.len() {
+        let pos = position(h.tables[params], .Int(i.to_i64()+1))
+        if pos >= h.tables[params].entries.len() { out.unsupported = true; return true }
+        let .Array(pair) = detail(h, params, pos) else { out.unsupported = true; return true }
+        if h.tables[pair].entries.len() != 2 { out.unsupported = true; return true }
+        let value = detail(h, pair, 0)
+        let kind = detail(h, pair, 1)
+        if value == .Null || kind == .Int(0) { args.push_str("n\0") }
+        else if kind == .Int(1) && value is .Int(n) { args.push_str("i$n\0") }
+        else if kind == .Int(2) && value is .Binary(bytes) && !bytes.contains(0) {
+            args.push_str("s"); args.push_bytes(bytes); args.push_str("\0")
+        } else if kind == .Int(2) && value is .Int(n) { args.push_str("s$n\0") }
+        else { out.unsupported = true; return true }
+        if args.len() > 65536 { out.unsupported = true; return true }
+    }
+    let bindings = args.into_vec()
+    let bytes = std.bytes.of_str(std.text.repeat("\0", 65536))
+    let used = h.databases[index].used
+    let size = Sqlite.run(sql[..], bindings[..], mut h.databases[index].image, used, mut bytes)
+    if size <= 0 { out.unsupported = true; return true }
+    h.databases[index].used = size >> 32
+    let cols = bytes[0].to_u64()
+    let text = std.text.from_utf8_slice(bytes[1..(size & 4294967295).to_u64()]) catch { std.Malformed { .. } => { out.unsupported = true; return true } }
+    let fields = text.split("\0")
+    let rows = allocate(mut h)
+    let i: u64 = 0
+    while i+1 < fields.len() {
+        let row = allocate(mut h)
+        for _ in 0..cols {
+            let key = string_key(std.bytes.of_str(fields[i]))
+            if position(h.tables[row], key) < h.tables[row].entries.len() { out.unsupported = true; return true }
+            let field = fields[i+1]
+            let value: Value = match field.byte(0) {
+                'i' => Value.Int(std.num.parse_i64(field[1..]) ?? 0),
+                's' => .Binary(std.bytes.of_str(field[1..])),
+                _ => .Null,
+            }
+            let cell = create(mut h, move value)
+            insert(mut h, row, move key, cell)
+            i += 2
+        }
+        let entry = create(mut h, .Array(row))
+        append_dense(mut h, rows, entry)
+    }
+    set_detail(mut h, id, 4, .Array(rows))
+    write_slot(mut h, w[2], .Bool(true), mut out)
+    true
+}

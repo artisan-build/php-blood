@@ -1,0 +1,93 @@
+#include <sqlite3.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+// Only accept the operations needed by the in-memory query builder. In
+// particular, ATTACH (including VACUUM INTO), PRAGMAs and temp schemas fail.
+static int authorize(void *ctx, int op, const char *a, const char *b,
+                     const char *schema, const char *trigger) {
+    (void)ctx; (void)a;
+    if (trigger || (schema && strcmp(schema, "main"))) return SQLITE_DENY;
+    switch (op) {
+        case SQLITE_CREATE_TABLE: case SQLITE_CREATE_INDEX: case SQLITE_SELECT:
+        case SQLITE_READ: case SQLITE_INSERT: case SQLITE_UPDATE: case SQLITE_DELETE:
+            return SQLITE_OK;
+        case SQLITE_FUNCTION:
+            if (b && (!sqlite3_stricmp(b, "count") || !sqlite3_stricmp(b, "typeof") ||
+                      !sqlite3_stricmp(b, "sum") || !sqlite3_stricmp(b, "max") ||
+                      !sqlite3_stricmp(b, "min"))) return SQLITE_OK;
+    }
+    return SQLITE_DENY;
+}
+
+static int stop(void *budget) { return --*(int *)budget <= 0; }
+
+// One prepared statement per call. The VM owns the database image, never a
+// native handle. Return the new image length and used result bytes packed
+// into the high and low words; zero rejects the entire operation.
+int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
+                   uint8_t *image, size_t cap, int64_t used, uint8_t *out, size_t limit) {
+    sqlite3 *db = NULL;
+    sqlite3_stmt *stmt = NULL;
+    int64_t result = 0;
+    int budget = 1000;
+    if (!len || len > 16384 || memchr(sql, 0, len) || size > 65536 ||
+        used < 0 || (size_t)used > cap || !limit) return 0;
+    if (sqlite3_open(":memory:", &db) != SQLITE_OK) goto done;
+    if (sqlite3_exec(db, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL)) goto done;
+    if (sqlite3_deserialize(db, "main", image, used, cap, 0)) goto done;
+    sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 65536);
+    sqlite3_limit(db, SQLITE_LIMIT_COLUMN, 64);
+    sqlite3_limit(db, SQLITE_LIMIT_VARIABLE_NUMBER, 256);
+    sqlite3_limit(db, SQLITE_LIMIT_ATTACHED, 0);
+    sqlite3_limit(db, SQLITE_LIMIT_EXPR_DEPTH, 64);
+    sqlite3_limit(db, SQLITE_LIMIT_VDBE_OP, 10000);
+    sqlite3_progress_handler(db, 100, stop, &budget);
+    if (sqlite3_set_authorizer(db, authorize, NULL)) goto done;
+    const char *tail;
+    if (sqlite3_prepare_v3(db, sql, (int)len, SQLITE_PREPARE_NO_VTAB, &stmt, &tail) ||
+        !stmt || tail != sql + len) goto done;
+    for (int i = 1; i <= sqlite3_bind_parameter_count(stmt); i++) {
+        if (!size || sqlite3_bind_parameter_name(stmt, i)) goto done;
+        const char *end = memchr(args, 0, size);
+        if (!end || end == args) goto done;
+        int rc;
+        switch (*args) {
+            case 'i': rc = sqlite3_bind_int64(stmt, i, strtoll(args + 1, NULL, 10)); break;
+            case 's': rc = sqlite3_bind_text(stmt, i, args + 1, (int)(end-args-1), SQLITE_STATIC); break;
+            case 'n': rc = sqlite3_bind_null(stmt, i); break;
+            default: goto done;
+        }
+        if (rc) goto done;
+        size -= end + 1 - args;
+        args = end + 1;
+    }
+    if (size) goto done;
+    int cols = sqlite3_column_count(stmt), rows = 0, rc;
+    size_t pos = 1;
+    out[0] = (uint8_t)cols;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (++rows > 256 || !cols || !sqlite3_stmt_readonly(stmt)) goto done;
+        for (int i = 0; i < cols; i++) {
+            const char *key = sqlite3_column_name(stmt, i);
+            int type = sqlite3_column_type(stmt, i);
+            if (!key || (type != SQLITE_INTEGER && type != SQLITE_NULL && type != SQLITE_TEXT)) goto done;
+            const unsigned char *v = type == SQLITE_NULL ? (const unsigned char *)"" : sqlite3_column_text(stmt, i);
+            size_t n = sqlite3_column_bytes(stmt, i), k = strlen(key);
+            if (!v || memchr(v, 0, n) || k + n + 3 > limit - pos) goto done;
+            memcpy(out+pos, key, k+1); pos += k+1;
+            out[pos++] = type == SQLITE_INTEGER ? 'i' : type == SQLITE_NULL ? 'n' : 's';
+            memcpy(out+pos, v, n+1); pos += n+1;
+        }
+    }
+    if (rc != SQLITE_DONE) goto done;
+    sqlite3_int64 length = 0;
+    sqlite3_serialize(db, "main", &length, SQLITE_SERIALIZE_NOCOPY);
+    if (length < 0 || (size_t)length > cap) goto done;
+    result = (length << 32) | pos;
+done:
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+    return result;
+}
