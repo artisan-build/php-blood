@@ -445,14 +445,11 @@ def main():
                     public function orders() { return $this->hasMany(Order::class, 'buyer_id'); }
                 }
             '''
-            resolve = r'''
+            probes['Eloquent'] = (polyfills.copy(), models + r'''
+                $sqlite = new Illuminate\Database\SQLiteConnection(null);
                 $resolver = new Illuminate\Database\ConnectionResolver(['local'=>$sqlite]);
                 $resolver->setDefaultConnection('local');
                 Order::setConnectionResolver($resolver);
-            '''
-            probes['Eloquent'] = (polyfills.copy(), models + r'''
-                $sqlite = new Illuminate\Database\SQLiteConnection(null);
-            ''' + resolve + r'''
                 $order = new Order(['title'=>'Desk', 'active'=>1, 'items'=>['book','lamp'], 'ignored'=>3]);
                 var_dump($order->getAttributes(), $order->items, $order->active);
                 $order->syncOriginal();
@@ -488,11 +485,14 @@ def main():
                 }''')
             if args.pdo_sqlite:
                 database = models + r'''
-                    $app = new Illuminate\Container\Container;
-                    $factory = new Illuminate\Database\Connectors\ConnectionFactory($app);
-                    $sqlite = $factory->make(['driver'=>'sqlite','database'=>':memory:'], 'local');
-                    var_dump($sqlite->getRawPdo() instanceof Closure);
-                ''' + resolve + r'''
+                    $app = new Illuminate\Foundation\Application(__DIR__);
+                    $app->instance('config', new Illuminate\Config\Repository(['database'=>[
+                        'default'=>'local', 'connections'=>['local'=>['driver'=>'sqlite','database'=>':memory:']]
+                    ]]));
+                    $app->register(Illuminate\Database\DatabaseServiceProvider::class);
+                    $app->bootstrapWith([Illuminate\Foundation\Bootstrap\BootProviders::class]);
+                    $sqlite = $app['db']->connection();
+                    var_dump(Order::getConnectionResolver() === $app['db'], $sqlite->getRawPdo() instanceof Closure);
                     $sqlite->statement('create table buyers (id integer primary key, name text)');
                     var_dump(get_class($sqlite->getPdo()), $sqlite->getRawPdo() === $sqlite->getPdo());
                     $sqlite->statement('create table orders (id integer primary key, buyer_id integer, active integer, items text)');
@@ -515,15 +515,16 @@ def main():
                     var_dump($new->delete(), $new->exists, Order::find($new->id));
                 ''')
                 probes['Eloquent routes'] = (polyfills.copy(), database + r'''
-                    $router = new Illuminate\Routing\Router(new Illuminate\Events\Dispatcher($app), $app);
-                    $app->instance(Illuminate\Routing\Contracts\CallableDispatcher::class,
-                                   new Illuminate\Routing\CallableDispatcher($app));
-                    $app->instance(Illuminate\Contracts\Routing\Registrar::class, $router);
+                    $router = $app['router'];
+                    $kernel = new Illuminate\Foundation\Http\Kernel($app, $router);
                     $router->get('/orders/{order}', fn(Order $order) => $order->load('buyer'))
                         ->middleware(Illuminate\Routing\Middleware\SubstituteBindings::class)
                         ->missing(fn() => new Illuminate\Http\JsonResponse(['error'=>'missing'],404));
                     foreach ([7,42,2] as $id) {
-                        $response = $router->dispatch(Illuminate\Http\Request::create('/orders/'.$id));
+                        $request = Illuminate\Http\Request::create('/orders/'.$id);
+                        $response = $kernel->handle($request);
+                        $kernel->terminate($request, $response);
+                        var_dump($app['request'] === $request, $kernel->requestStartedAt());
                         var_dump($response->getStatusCode(), $response->headers->get('Content-Type'), $response->getContent());
                     }
                 ''')
