@@ -1903,9 +1903,10 @@ priv fn top_level(mut p: Parser, zend_test: bool) fails { std.Malformed } {
     let plain = false
     let encoding_allowed = true
     while accept(mut p, ";") { encoding_allowed = false }
-    // Reserve the file's mode before any declare block emits jump targets.
+    // The main mode header also carries the bundle's class positions.
     let header: u64 = 0
-    if peek(p) == "declare" && p.tokens[p.cursor+1].text != ":" {
+    let bundle = p.including.is_empty() && !p.units.is_empty() && !p.units[0].prepend
+    if bundle || (peek(p) == "declare" && p.tokens[p.cursor+1].text != ":") {
         if p.code.len() >= 2 && p.code[p.code.len()-1].words[0] == "link_unit" { header = p.code.len()-2 }
         else {
             let prelude = std.mem.take(mut p.code)
@@ -2075,6 +2076,12 @@ priv fn finish_program(move p: Parser) -> Vec<Instruction> fails { std.Malformed
     }
     link_labels(mut p, 0)
     if !p.forward.is_empty() { link_trait_bodies(mut p)? }
+    // Record positions only after trait expansion has finished moving code.
+    if !p.code.is_empty() && (p.code[0].words[0] == "weak" || p.code[0].words[0] == "strict") {
+        for i in 1..p.code.len() {
+            if p.code[i].words[0] == "class" || p.code[i].words[0] == "pending_anonymous" { p.code[0].words.push("$i") }
+        }
+    }
     link_calls(mut p)?
     for i in 0..p.code.len() {
         if p.code[i].words[0] != "global_bind" { continue }
