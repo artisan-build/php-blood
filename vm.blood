@@ -1689,7 +1689,7 @@ priv fn compile_warning(mut warnings: Vec<UnitWarning>, unit: u64, line: u64, li
     else { warnings.push(UnitWarning { unit, line, message: move message, linking }) }
 }
 
-priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output, step_limit: u64) -> bool needs { LibMath, Entropy, WallClock, Regex, Digest, HtmlReader } {
+priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output, step_limit: u64) -> bool needs { LibMath, Entropy, WallClock, Regex, Digest, HtmlReader, Sqlite } {
     if !code.is_empty() && code[code.len()-1].words[0] == "cli_arguments" {
         seed_arguments(mut h, code[code.len()-1])
         code.truncate(code.len()-1)
@@ -1909,7 +1909,7 @@ priv fn interrupted_update(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, cel
     }
 }
 
-priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut out: Output, step_limit: u64) -> bool needs { LibMath, Entropy, WallClock, Regex, Digest, HtmlReader } {
+priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut out: Output, step_limit: u64) -> bool needs { LibMath, Entropy, WallClock, Regex, Digest, HtmlReader, Sqlite } {
     let main_strict = !code.is_empty() && code[0].words[0] == "strict"
     let pc = start
     let steps: u64 = 0
@@ -3071,6 +3071,8 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let base = h.pending.len()
             h.pending.push(root)
             next = enter_destructor(mut h, code, pc, base, false, mut out)
+        } else if h.sqlite_enabled && (op == "construct" || op == "invoke") && sqlite_call(mut h, ins.words, mut out) {
+            if op == "invoke" && ins.words[3].starts_with("@") { bind(mut h, .Var(variable(ins.words[3])), 0) }
         } else if h.dom_html && op == "invoke" && std.text.eq_ignore_ascii_case(ins.words[1], "loadHTML") &&
             h.cells[h.vars[variable(ins.words[3])]].value is .Object(doc) && h.tables[doc].lineage[0] == "DOMDocument" {
             load_html(mut h, code, doc, ins.words, mut out)

@@ -77,6 +77,27 @@ def fixture_controls():
         raise SystemExit('Incorrect PDO fetch modes')
     if run(pdo, b'<?php class Db extends PDO {} new Db("sqlite::memory:");')[0] != 2:
         raise SystemExit('PDO metadata must not supply a working connection')
+    sqlite = ['./php_blood', '--php', '--pdo-sqlite']
+    query = br'''<?php
+        $a = new PDO('sqlite::memory:'); $b = new PDO('sqlite::memory:');
+        foreach ([$a,$b] as $db) $db->prepare('create table t (id integer, name text)')->execute();
+        $insert = $a->prepare('insert into t values (?,?)');
+        $insert->bindValue(2,"O'Reilly"); $insert->bindValue(1,7,PDO::PARAM_INT); $insert->execute();
+        $insert->bindValue(1,-3,PDO::PARAM_INT); $insert->bindValue(2,null); $insert->execute();
+        foreach ([$a,$b] as $db) {
+            $s=$db->prepare('select *,typeof(?) as kind from t order by id');
+            $s->bindValue(1,7); $s->setFetchMode(PDO::FETCH_OBJ); $s->execute();
+            echo json_encode($s->fetchAll()), json_encode($s->fetchAll());
+        }'''
+    expected = b'''[{"id":-3,"name":null,"kind":"text"},{"id":7,"name":"O'Reilly","kind":"text"}][][][]'''
+    if run(sqlite, query) != (0, expected, b''):
+        raise SystemExit('SQLite database isolation, binding types or cursor exhaustion differs')
+    if run(sqlite, b'<?php new PDO("sqlite:other.db");')[0] != 2:
+        raise SystemExit('Only private in-memory SQLite databases are allowed')
+    for sql in [b"attach ':memory:' as other", b'pragma database_list', b'select 1;select 2',
+                b"select load_extension('unused')", b'begin', b'create virtual table idx using fts5(t)']:
+        if run(sqlite, b'<?php $db=new PDO("sqlite::memory:"); $db->prepare("' + sql + b'")->execute();')[0] != 2:
+            raise SystemExit(f'Out-of-scope SQLite operation accepted: {sql!r}')
     source = br'''<?php
         class Id implements SessionIdInterface { public function create_sid(): string { return 'id'; } }
         $s = "a\xc3\xa9\xf0\x9f\x8c\x8aZ";

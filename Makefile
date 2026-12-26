@@ -40,7 +40,7 @@ test: check build zend-test mbstring
 	python3 regressions.py
 allocations:
 	mkdir -p $(TOOLS)/alloc-test
-	cp $(filter-out package.blood,$(wildcard *.blood)) html.c pcre.c digest.c fnmatch.c shift_jis.c $(TOOLS)/alloc-test/
+	cp $(filter-out package.blood,$(wildcard *.blood)) sqlite.c html.c pcre.c digest.c fnmatch.c shift_jis.c $(TOOLS)/alloc-test/
 	cp tests/package.blood.in $(TOOLS)/alloc-test/package.blood
 	cp tests/alloc.blood.in $(TOOLS)/alloc-test/alloc_tests.blood
 	cd $(TOOLS)/alloc-test && BLOOD_NO_VERDICT_CACHE=1 $(abspath $(BLOOD)) test --asan --timeout 90

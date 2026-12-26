@@ -165,6 +165,7 @@ def main():
     parser.add_argument('--bootstrap', action='store_true', help='also require bootstrap/app.php (PSR-4 install)')
     parser.add_argument('--kernel', action='store_true', help='also resolve the console and HTTP kernels (partial class map)')
     parser.add_argument('--filter', type=Path, help='PHP 8.5.7 filter.so for path and typed input comparisons')
+    parser.add_argument('--pdo-sqlite', type=Path, help='PHP 8.5.7 pdo_sqlite.so for in-memory Eloquent queries')
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument('--defaults', action='store_true', help='compare front controller requests with cached and uncached defaults')
     mode_group.add_argument('--artisan', action='store_true', help='compare the unchanged console entry point with private caches')
@@ -174,6 +175,8 @@ def main():
         parser.error('--defaults and --artisan require --kernel and --filter')
     app = args.app.resolve()
     php = [args.php.resolve(), '-n']
+    if args.pdo_sqlite and (not args.filter or default_providers):
+        parser.error('--pdo-sqlite requires the --kernel --filter probes')
     if args.filter:
         if not args.kernel:
             parser.error('--filter requires --kernel')
@@ -477,6 +480,21 @@ def main():
                     var_dump($query->toSql(), $query->getBindings(), $db->prepareBindings($query->getBindings()));
                     var_dump($db->table('orders')->whereIn('id', [])->toSql());
                 }''')
+            if args.pdo_sqlite:
+                paths, model = probes['Eloquent']
+                probes['Eloquent'] = (paths, model + r'''
+                    $sqlite->setPdo(new PDO('sqlite::memory:'));
+                    $sqlite->statement('create table buyers (id integer primary key, name text)');
+                    $sqlite->statement('create table orders (id integer primary key, buyer_id integer, active integer, items text)');
+                    $sqlite->table('buyers')->insert([['id'=>3,'name'=>"O'Reilly"], ['id'=>5,'name'=>'Bo']]);
+                    $sqlite->table('orders')->insert([
+                        ['id'=>7,'buyer_id'=>3,'active'=>true,'items'=>'["lamp"]'],
+                        ['id'=>2,'buyer_id'=>3,'active'=>false,'items'=>null],
+                    ]);
+                    var_dump(Order::where('active',true)->get()->toJson());
+                    var_dump(Buyer::with('orders')->orderBy('id')->get()->toJson());
+                    var_dump(Order::where('buyer_id',5)->count());
+                ''')
             probes['Request capture'] = ([*request, 'Macroable/Traits/Macroable.php', 'Support/Str.php',
                                           'vendor/symfony/polyfill-mbstring/Mbstring.php'], r'''
                 $_SERVER = ['REQUEST_METHOD' => 'POST', 'REQUEST_URI' => '/orders/42?item=book',
@@ -1048,14 +1066,17 @@ def main():
                 reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         else:
             code += probe
+            cli = php
             if name == 'Eloquent':
-                trace = subprocess.check_output(php + ['-r', code + 'echo json_encode(get_included_files());'], cwd=app, env={}, timeout=30)
+                if args.pdo_sqlite:
+                    cli = php + ['-d', f'extension={args.pdo_sqlite.resolve(strict=True)}']
+                trace = subprocess.check_output(cli + ['-r', code + 'echo json_encode(get_included_files());'], cwd=app, env={}, timeout=30)
                 for filename in json.loads(trace.splitlines()[-1]):
                     file = str(Path(filename).relative_to(app))
                     if file.startswith('vendor/') and file not in manifest:
                         manifest[file] = LOADER
                         paths.append(file.removeprefix(ILLUMINATE))
-            reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
+            reference = subprocess.run(cli + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         source = (app / 'artisan').read_bytes() if args.artisan else ('<?php ' + code).encode()
         mode = '--application-bundle' if generated or uncached or tokenize or discovery or name in ('Application dispatch', 'Eloquent') else '--bundle'
         command = [str(Path('php_blood').resolve()), '--php', mode, str(len(source))]
@@ -1067,7 +1088,7 @@ def main():
                 command.append('--openssl')
             command.extend(['--session-interfaces', '--pdo-constants'])
         elif name == 'Eloquent':
-            command.extend(['--iconv', '--pdo-constants'])
+            command.extend(['--iconv', '--pdo-sqlite' if args.pdo_sqlite else '--pdo-constants'])
         elif name == 'Environment file':
             command.append('--iconv')
         if tokenize:
