@@ -22,6 +22,7 @@ priv fn function_extension(key: str) -> str {
 }
 
 priv fn registered_function(h: Heap, name: str) -> bool {
+    if h.openssl && openssl_window(name) { return !h.disabled.contains(name) }
     if h.tokenizer && (name == "token_get_all" || name == "token_name") { return !h.disabled.contains(name) }
     !h.disabled.contains(name) && ((h.iconv && iconv_window(name)) || (h.filter_enabled && name == "filter_var") || (h.mbstring && name == "mb_parse_str") || (h.zend_test && zend_test_builtin(name)) || !function_extension(name).is_empty())
 }
@@ -106,6 +107,7 @@ priv fn inventory_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         if !args.is_empty() && args[0] == Value.Bool(true) { return inventory_array(mut h, ["Zend OPcache"]) }
         let names = extension_names()
         if h.iconv { names.push("iconv") }
+        if h.openssl { names.push("openssl") }
         if h.tokenizer { names.push("tokenizer") }
         if h.zend_test { names.push("zend_test") }
         if h.mbstring { names.push("mbstring") }
@@ -137,7 +139,7 @@ priv fn inventory_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         if op == "phpversion" { return named_constant(h, "PHP_VERSION") }
         return inventory_array(mut h, ["token_get_all", "token_name"])
     }
-    if (h.iconv && std.text.eq_ignore_ascii_case(name, "iconv")) || (h.mbstring && std.text.eq_ignore_ascii_case(name, "mbstring")) || (h.filter_enabled && std.text.eq_ignore_ascii_case(name, "filter")) {
+    if (h.openssl && std.text.eq_ignore_ascii_case(name, "openssl")) || (h.iconv && std.text.eq_ignore_ascii_case(name, "iconv")) || (h.mbstring && std.text.eq_ignore_ascii_case(name, "mbstring")) || (h.filter_enabled && std.text.eq_ignore_ascii_case(name, "filter")) {
         if op == "extension_loaded" { return .Bool(true) }
         if op == "phpversion" { return named_constant(h, "PHP_VERSION") }
         out.unsupported = true

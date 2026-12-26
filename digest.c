@@ -3,6 +3,21 @@
 #include <string.h>
 #include <xxhash.h>
 
+int32_t kin_cbc_encrypt(const uint8_t *data, size_t length, const uint8_t *key, size_t key_length,
+                        const uint8_t *iv, size_t iv_length, uint8_t *output, size_t capacity) {
+    if (length > 1048560 || capacity < length + 16 || iv_length != 16) return 0;
+    if (key_length != 16 && key_length != 32) return 0;
+    const EVP_CIPHER *cipher = key_length == 16 ? EVP_aes_128_cbc() : EVP_aes_256_cbc();
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    if (!ctx) return 0;
+    int written = 0, tail = 0;
+    int ok = EVP_EncryptInit_ex(ctx, cipher, NULL, key, iv) &&
+             EVP_EncryptUpdate(ctx, output, &written, data, (int)length) &&
+             EVP_EncryptFinal_ex(ctx, output + written, &tail);
+    EVP_CIPHER_CTX_free(ctx);
+    return ok ? written + tail : 0;
+}
+
 int32_t kin_hmac(const uint8_t *data, size_t length, const uint8_t *key, size_t key_length,
                  uint8_t *output, size_t capacity) {
     const char *name;

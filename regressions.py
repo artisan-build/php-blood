@@ -12,8 +12,9 @@ from source_tests import survey
 
 def fixture_controls():
     optional = b'''<?php var_dump(function_exists('iconv_substr'), interface_exists('SessionHandlerInterface'),
-                                  class_exists('DOMDocument'), defined('LIBXML_NOERROR'), function_exists('token_get_all'));'''
-    if run(['./php_blood', '--php'], optional) != (0, b'bool(false)\n' * 5, b''):
+                                  class_exists('DOMDocument'), defined('LIBXML_NOERROR'), function_exists('token_get_all'),
+                                  function_exists('openssl_encrypt'), extension_loaded('openssl'));'''
+    if run(['./php_blood', '--php'], optional) != (0, b'bool(false)\n' * 7, b''):
         raise SystemExit('Optional application extensions leaked into the default CLI')
     hashes = br'''<?php echo hash('xxh128', 'v2/views/home.blade.php'),
         hash('XXH128', "a\x00b", true, ['seed'=>-1]);'''
@@ -31,6 +32,12 @@ def fixture_controls():
     mac = bytes.fromhex('20b3a393e9f0e606ae91954f1f871ebd5cd9c3a8f26e7b22beaed26ab4891891')
     if run(['./php_blood', '--php'], hmac) != (0, mac + b'SensitiveParameterValue', b''):
         raise SystemExit('Binary HMAC or sensitive key trace differs')
+    cbc = br'''<?php $tag = 'old'; $cipher = 'aes-256-cbc';
+        $iv = str_repeat('i', openssl_cipher_iv_length($cipher));
+        echo openssl_encrypt('1234567890abcdef', $cipher, str_repeat('ab', 16), 0, $iv, $tag);
+        var_dump($tag);'''
+    if run(['./php_blood', '--php', '--openssl'], cbc) != (0, b'4GgmUNr+qBrr6+p8vMENh4Xm2rlAokbJsLcn3b98pcM=NULL\n', b''):
+        raise SystemExit('CBC padding or output tag differs')
     tokenizer = ['./php_blood', '--php', '--tokenizer']
     tokens = br'''<?php
         echo token_name(T_PAAMAYIM_NEKUDOTAYIM), ':', token_name(259), "\n";

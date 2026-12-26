@@ -640,14 +640,15 @@ def main():
         probes['Uncached GET /up'] = ([*front_paths, 'vendor/symfony/polyfill-ctype/Ctype.php'], front_code % ('GET', '/up', 'application/json'))
         # index.php defines LARAVEL_START, which adds elapsed time to the HTML.
         # Enter the application directly so neither side needs output rewriting.
-        html = request_setup % ('GET', '/up', 'text/html') + r'''
+        html = request_setup + r'''
             require __DIR__.'/vendor/autoload.php';
             $app = require __DIR__.'/bootstrap/app.php';
             $app->handleRequest(Illuminate\Http\Request::capture());
             var_dump(http_response_code(), $app->isBooted(), defined('LARAVEL_START'),
                      $app->getCachedServicesPath() === $_SERVER['APP_SERVICES_CACHE'], $app['request']->query());'''
-        probes['HTML GET /up'] = (front_paths, html)
-        probes['Stale HTML GET /up'] = (front_paths, html)
+        probes['HTML GET /up'] = (front_paths, html % ('GET', '/up', 'text/html'))
+        probes['Stale HTML GET /up'] = probes['HTML GET /up']
+        probes['HTML GET /'] = (front_paths, html % ('GET', '/', 'text/html'))
         probes['Welcome view'] = (front_paths, request_setup % ('GET', '/', 'text/html') + r'''
             require __DIR__.'/vendor/autoload.php';
             $app = require __DIR__.'/bootstrap/app.php';
@@ -660,7 +661,8 @@ def main():
     compiled_view = None
     for name, (paths, probe) in probes.items():
         stale_request = name == 'Stale HTML GET /up'
-        welcome = name == 'Welcome view'
+        home = name == 'HTML GET /'
+        welcome = home or name == 'Welcome view'
         html_request = stale_request or name == 'HTML GET /up' or welcome
         template = WELCOME if welcome or name == 'Blade welcome source' else HEALTH
         tokenize = stale_request or name in ('Blade compiler', 'Blade health source', 'Blade welcome source', 'Blade stale cache')
@@ -719,6 +721,9 @@ def main():
                         views_dir = root / 'views'
                         views_dir.mkdir()
                         env['VIEW_COMPILED_PATH'] = str(views_dir)
+                    if home:
+                        # Only the isolated cache sees this disposable application key.
+                        env.update(SESSION_DRIVER='array', CACHE_STORE='array', LOG_CHANNEL='stderr', APP_KEY='x' * 32)
                     subprocess.run(php + ['artisan', 'config:cache'], cwd=app, env=env,
                                    capture_output=True, timeout=30, check=True)
                     generated[config] = (app / config).read_bytes()
@@ -841,7 +846,10 @@ def main():
         if args.filter:
             command.append('--filter')
         if default_providers:
-            command.extend(['--iconv', '--session-interfaces', '--pdo-constants'])
+            command.append('--iconv')
+            if home:
+                command.append('--openssl')
+            command.extend(['--session-interfaces', '--pdo-constants'])
         elif name == 'Environment file':
             command.append('--iconv')
         if tokenize:
