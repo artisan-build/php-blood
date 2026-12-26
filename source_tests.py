@@ -2564,6 +2564,7 @@ for ($i = 0; $i < 2; ++$i) {
         $copy=clone $m;$copy->next();var_dump($copy->getFlags(),$copy->current(),$m->current());
         $copy->detachIterator($a);var_dump($copy->countIterators(),$m);''')
     for case in ['CallbackFilterIteratorTest', 'RecursiveCallbackFilterIteratorTest',
+                 'SplFileinfo_getBasename_basic', 'SplFileinfo_getFilename_basic',
                  'spl_iterator_apply_error_001', 'multiple_iterator_001', 'heap_top_variation_003', 'SplDoublyLinkedList_bottom_empty', 'SplDoublyLinkedList_lifoMode',
                  'SplDoublyLinkedList_offsetUnset_greater_than_elements', 'SplDoublyLinkedList_top_empty',
                  'SplQueue_setIteratorMode', 'SplQueue_setIteratorMode_param_lifo', 'SplStack_setIteratorMode',

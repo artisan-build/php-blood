@@ -72,6 +72,12 @@ CONSOLE_INPUT = [f'vendor/symfony/console/Input/{name}.php' for name in
                   'StreamableInputInterface', 'InputDefinition')]
 COMPONENTS = {
     'Composer': ([], r'var_dump(get_class($loader), array_keys($GLOBALS["__composer_autoload_files"]));'),
+    'Finder file': (['vendor/symfony/finder/SplFileInfo.php'], r'''
+        $file = new Symfony\Component\Finder\SplFileInfo(__DIR__.'/config/app.php', 'config', 'config/app.php');
+        var_dump($file->getPath(), $file->getFilename(), $file->getFilenameWithoutExtension(),
+                 $file->getRelativePath(), $file->getRelativePathname(), $file->getRealPath(),
+                 $file->isFile(), $file->isDir(), $file->getType(), $file->getSize(),
+                 $file->getContents() === file_get_contents((string) $file));'''),
     'retry': ([], r'var_dump(retry(3, function($n) { echo $n; if ($n < 3) throw new Exception; return "ok"; }));'),
     'Container': (CONTAINER,
                   r'$app=new Illuminate\Container\Container; $app->instance("key",42); var_dump($app->make("key"));'),
@@ -467,6 +473,8 @@ def main():
     for name, (paths, probe) in probes.items():
         front = args.defaults or name == 'Front controller'
         manifest = units.copy()
+        if name == 'Finder file':
+            manifest['config/app.php'] = None
         if front:
             if any((app / 'storage/framework' / file).exists() for file in ('maintenance.php', 'down')):
                 parser.error('use a fixture outside maintenance mode')
