@@ -18,6 +18,11 @@ priv fn reflector(mut h: Heap, kind: str, move name: Value, owner: str) -> Value
     let number = handle(mut h)
     h.tables[id].handle = number
     h.tables[id].lineage.push(kind.clone())
+    reflector_fields(mut h, id, kind, move name, owner)
+    .Object(id)
+}
+
+priv fn reflector_fields(mut h: Heap, id: u64, kind: str, move name: Value, owner: str) {
     if kind == "ReflectionObject" || kind == "ReflectionEnum" { h.tables[id].lineage.push("ReflectionClass") }
     if kind == "ReflectionEnumBackedCase" { h.tables[id].lineage.push("ReflectionEnumUnitCase") }
     if case_reflector(kind) { h.tables[id].lineage.push("ReflectionClassConstant") }
@@ -25,12 +30,12 @@ priv fn reflector(mut h: Heap, kind: str, move name: Value, owner: str) -> Value
     h.tables[id].interfaces.push("Reflector")
     h.tables[id].interfaces.push("Stringable")
     let field = Field { name: "name", owner: kind.clone(), access: "public", hint: "string", setter: "", locked: false, hooks: no_hooks() }
+    if kind == "ReflectionFunction" { field.owner = "ReflectionFunctionAbstract" }
     add_field(mut h, id, field.clone(), move name)
     if reflector_has_class(kind) {
         field.name = "class"
         add_field(mut h, id, move field, if owner.is_empty() { .Undefined } else { .Binary(std.bytes.of_str(owner)) })
     }
-    .Object(id)
 }
 
 priv fn reflected_name(h: Heap, code: Vec<Instruction>, raw: str) -> str {
@@ -280,6 +285,14 @@ priv fn reflection_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut ou
     handled
 }
 
+// A user constructor can skip parent::__construct(). The ordinary typed
+// property is still present, but PHP has no function metadata to read.
+priv fn missing_function_metadata(h: Heap, id: u64, mut out: Output) -> bool {
+    if detail(h, id, 0) != Value.Undefined { return false }
+    out.fatal = "Error: Internal error: Failed to retrieve the reflection object"
+    true
+}
+
 priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, receiver: u64, factory: bool, mut out: Output) -> bool {
     let id = if factory { 0 } else if h.cells[receiver].value is .Object(obj) { obj } else { return false }
     let kind = if factory { "ReflectionMethod" } else { h.tables[id].lineage[0].clone() }
@@ -288,6 +301,14 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
         let value = type_metadata(mut h, code, id, std.text.ascii_lower_str(w[1]), mut out)
         write_slot(mut h, w[2], move value, mut out)
         return true
+    }
+    if !factory && kind != "ReflectionFunction" && inherits(h.tables[id], "ReflectionFunction") {
+        let parent = w[1].starts_with("parent::")
+        let owner = if parent { class_name(h, code, "parent") } else { kind.clone() }
+        let method = if parent { w[1][8..].clone() } else { w[1].clone() }
+        if implementation(code, owner, method) < code.len() { return false }
+        if !std.text.eq_ignore_ascii_case(method, "__construct") && missing_function_metadata(h, id, mut out) { return true }
+        kind = "ReflectionFunction"
     }
     if !reflector_kind(kind) { return false }
     let actual: Vec<Value> = []
@@ -299,6 +320,7 @@ priv fn reflection_dispatch(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, re
 priv fn reflection_values(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, receiver: u64, factory: bool, move kind: str, move actual: Vec<Value>, mut out: Output) -> bool {
     let id = if factory { 0 } else if h.cells[receiver].value is .Object(obj) { obj } else { return false }
     let method = std.text.ascii_lower_str(w[1])
+    if kind == "ReflectionFunction" && method.starts_with("parent::") { method = method[8..].clone() }
     let inspected = Value.Null
     if kind == "ReflectionObject" && method != "__construct" {
         kind = "ReflectionClass"

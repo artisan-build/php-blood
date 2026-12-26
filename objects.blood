@@ -290,6 +290,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
             break
         }
         if std.text.eq_ignore_ascii_case(next, "SplFileInfo") { lineage.push("SplFileInfo"); break }
+        if std.text.eq_ignore_ascii_case(next, "ReflectionFunction") { lineage.push("ReflectionFunction"); break }
         if std.text.eq_ignore_ascii_case(next, "php_user_filter") { lineage.push("php_user_filter"); break }
         if std.text.eq_ignore_ascii_case(next, "EmptyIterator") { lineage.push("EmptyIterator"); break }
         if std.text.eq_ignore_ascii_case(next, "RecursiveFilterIterator") {
@@ -335,6 +336,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
     }
     let id = allocate(mut h)
     h.tables[id].lineage = move lineage
+    if std.text.eq_ignore_ascii_case(next, "ReflectionFunction") { reflector_fields(mut h, id, "ReflectionFunction", .Undefined, "") }
     if std.text.eq_ignore_ascii_case(next, "php_user_filter") {
         for key in ["filtername", "params", "stream"] {
             let field = dynamic_field(key.clone())
@@ -536,7 +538,7 @@ priv fn property_write(mut h: Heap, id: u64, name: str, mode: WriteMode, mut out
     if real != id { return property_write(mut h, real, name, mode, mut out) }
     let reflector_type = h.tables[id].lineage[0]
     if mode == WriteMode.Remove && inherits(h.tables[id], "DateInterval") && (interval_component(name) || name == "days") { return .None }
-    if reflector_kind(reflector_type) && (name == "name" || (reflector_has_class(reflector_type) && name == "class")) {
+    if (reflector_kind(reflector_type) || inherits(h.tables[id], "ReflectionFunction")) && (name == "name" || (reflector_has_class(reflector_type) && name == "class")) {
         if mode == WriteMode.Remove { out.unsupported = true }
         else { out.fatal = "ReflectionException: Cannot set read-only property $reflector_type::$$$name" }
         return .None

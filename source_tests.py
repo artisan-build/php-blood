@@ -2169,6 +2169,18 @@ foreach ([A::class, B::class, C::class] as $name) var_dump((new ReflectionClass(
                  'new_in_constexpr', 'ReflectionMethod_getStaticVariables_basic',
                  'default_value_internal_userland_arginfo', 'parameters_001', 'ReflectionReference', 'ReflectionReference_bug78263']:
         compare_source('reflection '+case, *fixture_parts(reflection / (case+'.phpt')))
+    compare_source('inherited function reflection survives a wrapper constructor and override', b'''<?php
+        class Inspector extends ReflectionFunction {
+            function __construct($fn) { if ($fn) parent::__construct($fn); }
+            function getName(): string { return 'wrapped:'.parent::getName(); }
+        }
+        $n = 12;
+        $r = new Inspector(fn() => $n);
+        $n++;
+        var_dump($r->getName(), $r->getClosureUsedVariables(), $r instanceof Reflector);
+        $empty = new Inspector(null);
+        try { $empty->getName(); } catch (Error $e) { echo $e->getMessage(); }
+        try { echo $empty->name; } catch (Error $e) { echo $e->getMessage(); }''')
     compare_source('nested functions own their static variables', b'''<?php
         function outer() {
             static $a = 1;

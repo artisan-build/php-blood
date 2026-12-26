@@ -442,7 +442,7 @@ def main():
                 var_dump($order->getAttributes(), $order->items, $order->active);
                 $order->syncOriginal();
                 $order->active = false;
-                var_dump($order->getDirty());
+                var_dump($order->getDirty(), $order->toArray(), $order->toJson());
                 $orders = Order::query()->where('active', true)->whereIn('id', [2,5])->orderByDesc('created_at')->limit(3);
                 var_dump($orders->toSql(), $orders->getBindings());
                 $emulated = ['options'=>[PDO::ATTR_EMULATE_PREPARES=>true]];
