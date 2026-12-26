@@ -234,13 +234,24 @@ priv fn filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, method: str, l
         root = cursor
     }
     let states: Vec<u64> = []
+    let filters: Vec<u64> = []
+    let boundary = std.u64.MAX
+    if driver != root && user_recursive_filter(h.tables[root]) { boundary = 0 }
     let leaf = root
     while h.tables[leaf].lineage[0] != "ParentIterator" && inherits(h.tables[leaf], "FilterIterator") {
         if states.len() >= 64 { out.unsupported = true; return pc }
         let .Array(state) = h.cells[h.tables[leaf].reflected_object].value else { out.unsupported = true; return pc }
         let .Object(inner) = detail(h, state, 0) else { out.unsupported = true; return pc }
+        filters.push(leaf)
         states.push(state)
         leaf = inner
+        // A flat recursive traversal checks children after the inner filter
+        // accepts, before the outer filters can see the candidate.
+        if h.tables[leaf].lineage[0] == "RecursiveIteratorIterator" && iterator_receiver(h, leaf) is .Some(cursor) && user_recursive_filter(h.tables[cursor]) {
+            if boundary != std.u64.MAX { out.unsupported = true; return pc }
+            boundary = states.len()
+            leaf = cursor
+        }
     }
     if level >= states.len() { out.unsupported = true; return pc }
     let at = level
@@ -248,7 +259,9 @@ priv fn filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, method: str, l
     let returned = Value.Null
     if method == "accept" && result != 0 { returned = h.cells[result].value.clone() }
     else {
-        if !source.is_empty() || (method != "accept" && (result == 0 || !boolean(h, h.cells[result].value, mut out))) {
+        if source == "hasChildren" {
+            if boolean(h, h.cells[result].value, mut out) { out.unsupported = true; return pc }
+        } else if !source.is_empty() || (method != "accept" && (result == 0 || !boolean(h, h.cells[result].value, mut out))) {
             let action = if result == 0 { method.clone() } else { "next" }
             if source.is_empty() {
                 if result != 0 && level+1 < first_next { first_next = level+1 }
@@ -281,6 +294,13 @@ priv fn filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, method: str, l
                 if !out.fatal.is_empty() || out.unsupported { return pc }
                 step = move next
             }
+        } else if at == boundary && method != "accept" {
+            let cursor = filters[at]
+            let owner = h.tables[cursor].lineage[0].clone()
+            let target = implementation(code, owner, "hasChildren")
+            if target == code.len() { out.unsupported = true; return pc }
+            let resume = Resume.FilterStep { method: method.clone(), level: at, advancing: first_next, source: "hasChildren" }
+            return hook_frame(mut h, code, pc, target, .Object(cursor), owner, move resume, [], mut out)
         }
         if method == "accept" || at > 0 {
             if at > 0 { at -= 1 }
@@ -297,13 +317,12 @@ priv fn filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, method: str, l
             let value = detail(h, state, 1)
             if value != Value.Undefined {
                 let resume = Resume.FilterStep { method: method.clone(), level: at, advancing: first_next, source: "" }
-                let receiver = if at == 0 { Value.Object(root) } else { detail(h, states[at-1], 0) }
-                let .Object(obj) = receiver else { out.unsupported = true; return pc }
+                let obj = filters[at]
                 let owner = h.tables[obj].lineage[0].clone()
                 if !callback_filter(owner) {
                     let target = implementation(code, owner, "accept")
                     if target == code.len() { out.unsupported = true; return pc }
-                    return hook_frame(mut h, code, pc, target, receiver, owner, move resume, [], mut out)
+                    return hook_frame(mut h, code, pc, target, .Object(obj), owner, move resume, [], mut out)
                 }
                 let callback = h.tables[state].entries[6].cell
                 let args: Vec<Value> = [move value, detail(h, state, 2), move inner]
@@ -312,7 +331,7 @@ priv fn filter_step(mut h: Heap, code: Vec<Instruction>, pc: u64, method: str, l
             returned = .Bool(false)
         }
     }
-    if driver != root {
+    if driver != root && boundary != 0 {
         if result == 0 { return pc+1 }
         let entry = pc+1
         let _ = recursive_step(mut h, code, driver, "next", pc, mut entry, mut out)
