@@ -77,6 +77,15 @@ def fixture_controls():
         raise SystemExit('A loader method leaked its class scope or broke a function-local jump')
     if run(command, start + b'optional();')[0] != 2:
         raise SystemExit('Executed a library call without a supplied implementation')
+    command = ['./php_blood', '--php', '--source-unit', 'load.php',
+               '<?php spl_autoload_register(function($c){echo $c; $file=__DIR__."/".$c.".php";require $file;});',
+               '--loader-unit', 'load.php', 'C.php', '<?php class C {use T;}',
+               '--loader-unit', 'load.php', 'T.php', '<?php trait T {use U; function go(){return $this->leaf();}}',
+               '--loader-unit', 'load.php', 'U.php', '<?php trait U {public $x=5; function leaf(){return $this->x;}}',
+               '--source-name', '/app/main.php']
+    source = b'<?php require __DIR__."/load.php";var_dump(trait_exists("T",false));echo (new C)->go();'
+    if run(command, source) != (0, b'bool(false)\nCTU5', b''):
+        raise SystemExit('Nested traits must load in order and supply both fields and methods')
     command = ['./php_blood', '--php', '--variables-order', 'EGPCS', '--env', 'KIN', 'yes',
                '--source-unit', 'load.php', '<?php class Load { static $file="/app/env.php"; static function run(){require static::$file;} }',
                '--loader-unit', 'load.php', 'env.php', '<?php function neverCalled() { return $_ENV; }',

@@ -116,6 +116,8 @@ Tested with Laravel 13.11.0 and Framework 13.49.0 without dev packages, using bo
 
 Add `--bootstrap` on a PSR-4 installation (`optimize-autoloader` off) to run the skeleton’s unchanged `bootstrap/app.php`. This compares the class loading sequence, application version and path, container identity, event and router bindings, and `isBooted()`. Both runtimes return `false` for that last check. Laravel has constructed and configured the application, but the kernel has not booted its providers. The optimized map plus bootstrap sources exceed the 1 MiB budget.
 
+`--kernel` includes the bootstrap check and resolves Laravel’s console kernel twice, comparing the autoload sequence and singleton identity. Use a separate fixture with optimization off and four directories under `vendor/laravel/framework/src/Illuminate/` in Composer’s `autoload.classmap`: `Support/`, `Collections/`, `Reflection/` and `Conditionable/`. Regenerate the loader without dev packages, plugins or scripts. This keeps PSR-4 misses within the manifest budget. `Collection` loads `EnumeratesValues`, which itself uses `Conditionable`. Kin can now compose these two forward trait imports without making the traits visible before their files load. The kernel is constructed but no command has run.
+
 PHP activates `$_ENV` when it compiles a file mentioning the variable, even inside a function that never runs. Supplying the file is not enough: Kin waits until the loader selects it. This matters when dotenv loads its environment adapter.
 
 Dynamic libraries can contain calls to unavailable extensions. Kin stops with status 2 if execution reaches an unresolved call in a loader candidate or its dependencies. The main program still rejects unknown global calls before execution.

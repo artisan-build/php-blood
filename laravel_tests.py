@@ -28,6 +28,17 @@ PROVIDERS = [
       ('ServerConstAdapter', 'AdapterInterface', 'ReaderInterface', 'WriterInterface', 'EnvConstAdapter',
        'PutenvAdapter', 'MultiReader', 'MultiWriter', 'ImmutableWriter')),
 ]
+KERNEL = [
+    *PROVIDERS, 'Foundation/Console/Kernel.php', 'Support/InteractsWithTime.php',
+    'Contracts/Console/Kernel.php', 'Container/Util.php', 'Contracts/Container/ContextualAttribute.php',
+    'Events/Dispatcher.php', 'Support/Traits/ReadsClassAttributes.php',
+    'Support/Queue/Concerns/ResolvesQueueRoutes.php', 'Contracts/Events/Dispatcher.php',
+    'Collections/Collection.php', 'Collections/Traits/EnumeratesValues.php',
+    'Conditionable/Traits/Conditionable.php', 'Collections/Traits/TransformsToResourceCollection.php',
+    'Contracts/Support/CanBeEscapedWhenCastToString.php', 'Collections/Enumerable.php',
+    'Contracts/Support/Arrayable.php', 'Contracts/Support/Jsonable.php',
+    'Foundation/Configuration/Middleware.php',
+]
 COMPONENTS = {
     'Composer': ([], r'var_dump(get_class($loader), array_keys($GLOBALS["__composer_autoload_files"]));'),
     'retry': ([], r'var_dump(retry(3, function($n) { echo $n; if ($n < 3) throw new Exception; return "ok"; }));'),
@@ -60,6 +71,7 @@ def main():
     parser.add_argument('app', type=Path)
     parser.add_argument('--php', required=True, type=Path)
     parser.add_argument('--bootstrap', action='store_true', help='also require bootstrap/app.php (PSR-4 install)')
+    parser.add_argument('--kernel', action='store_true', help='also resolve the console kernel (partial class map)')
     args = parser.parse_args()
     app = args.app.resolve()
     php = [args.php.resolve(), '-n']
@@ -75,13 +87,22 @@ def main():
             for helper in sorted((app / path).parent.glob('bootstrap[0-9]*.php')):
                 units[str(helper.relative_to(app))] = None
     probes = COMPONENTS.copy()
-    if args.bootstrap:
+    if args.bootstrap or args.kernel:
         probes['Bootstrap'] = (PROVIDERS, r'''
             spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
             $app = require __DIR__.'/bootstrap/app.php';
             var_dump(get_class($app), $app->version(), $app->make('app') === $app,
                      $app->basePath(), $app->bound('events'), $app->bound('router'),
                      $app->isBooted());''')
+    if args.kernel:
+        probes['Console kernel'] = (KERNEL, r'''
+            spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
+            $app = require __DIR__.'/bootstrap/app.php';
+            $kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
+            var_dump(get_class($kernel), $app->make(Illuminate\Contracts\Console\Kernel::class) === $kernel,
+                     $app->isBooted());''')
+    classmap = (app / 'vendor/composer/autoload_classmap.php').read_text()
+    mapped = {'vendor' + suffix for suffix in re.findall(r"\$vendorDir \. '(/[^']+)'", classmap)}
     failures = 0
     for name, (paths, probe) in probes.items():
         files = [p if p.startswith('vendor/') else ILLUMINATE + p for p in paths]
@@ -90,7 +111,7 @@ def main():
         source = ('<?php ' + code).encode()
         command = ['./php_blood', '--php', '--bundle', str(len(source))]
         manifest = units | dict.fromkeys(files, LOADER)
-        if paths == PROVIDERS:
+        if paths in (PROVIDERS, KERNEL):
             manifest.update(dict.fromkeys(['bootstrap/app.php', 'routes/console.php']))
         for path, loader in manifest.items():
             body = (app / path).read_bytes()
@@ -100,8 +121,10 @@ def main():
         # Composer tries multiple directories for Illuminate\Support. Only
         # declare a failed lookup when the fixture proves the file is absent.
         missing = ['.laravel', 'resources/lang'] if 'Foundation/Application.php' in paths else []
+        if paths == KERNEL:
+            missing.append('app/Console/Commands')
         for path in paths:
-            if not path.startswith(('Collections/', 'Support/', 'Reflection/')):
+            if ILLUMINATE + path in mapped or not path.startswith(('Collections/', 'Support/', 'Reflection/', 'Conditionable/')):
                 continue
             directory, suffix = path.split('/', 1)
             for prefix in ('Macroable', 'Collections', 'Conditionable', 'Reflection'):
