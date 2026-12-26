@@ -769,6 +769,21 @@ priv fn literal_receiver(code: Vec<Instruction>, path: str) -> bool {
     (w[0] == "array" || w[0] == "set" || w[0] == "lookup_const" || w[0] == "class_const") && w[1] == path
 }
 
+priv fn reject_empty_read(mut p: Parser, path: str, line: u64) {
+    let at = if p.code.is_empty() { line } else { p.code[p.code.len()-1].line }
+    // Zend locates a nonempty array literal at its first item.
+    if literal_receiver(p.code, path) {
+        let i = p.code.len()
+        while i > 0 {
+            i -= 1
+            let w = p.code[i].words
+            if (w[0] == "element" || w[0] == "ref") && w[1].starts_with("$path/") { at = p.code[i].line }
+            else if w.len() > 1 && w[1] == path { break }
+        }
+    }
+    emit(mut p, at, ["declaration_error", "Cannot use [] for reading"])
+}
+
 priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
     let first = row(p)
     let inherited = peek(p) == "->" && nullsafe_result(p.code, p.code.len(), path)
@@ -790,7 +805,7 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
         let end = if peek(p) == "[" { offsets_end(p) } else { p.cursor }
         if peek(p) == "[" && (p.tokens[end].text == "??" || end == p.probe_end) {
             while accept(mut p, "[") {
-                if accept(mut p, "]") { emit(mut p, line, ["declaration_error", "Cannot use [] for reading"]); continue }
+                if accept(mut p, "]") { reject_empty_read(mut p, path, line); continue }
                 let key = computed_key(mut p)?
                 expect(mut p, "]")?
                 // isset and empty need the last address, not its value.
@@ -832,6 +847,7 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
                 return path_operand(mut p, line, move path, "")?
             }
             p.cursor += 1
+            if accept(mut p, "]") { reject_empty_read(mut p, path, line); continue }
             let key = computed_key(mut p)?
             expect(mut p, "]")?
             let dst = temporary(mut p)

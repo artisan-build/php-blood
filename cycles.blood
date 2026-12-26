@@ -38,6 +38,11 @@ priv fn reachable_tables(h: Heap) -> Vec<bool> {
         }
     }
     for i in 1..roots.len() { if roots[i] != 0 { mark_cell(h, i, mut live, mut queue) } }
+    // zend_test keeps its values outside the collector's object graph.
+    // A value pointing back to its key therefore keeps that key alive.
+    if h.cells[h.test_weakmap].value is .Array(table) {
+        for e in h.tables[table].entries { mark_cell(h, e.cell, mut live, mut queue) }
+    }
     // A weak entry is strong only once both the map and key are reachable.
     // Follow whichever edge arrives second, even across chains of maps.
     while !queue.is_empty() {

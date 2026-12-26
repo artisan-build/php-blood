@@ -23,6 +23,7 @@ COMPANIONS = {
     ROOT / 'name_collision/delayed_early_binding_redeclaration-1.inc': '08d0f08a1ce2b90059c4b639fd54ae5d71dd0427acd0de610aed86d8c34ad853',
     ROOT / 'name_collision/delayed_early_binding_redeclaration-2.inc': '08d0f08a1ce2b90059c4b639fd54ae5d71dd0427acd0de610aed86d8c34ad853',
     ROOT / 'bug39542/bug39542.inc': '52f2585deb170949d48ee4f66e3867bfc36a1ac7a24d2d8af91b7d963dd1db79',
+    ROOT / 'bug74603.ini': '409a45f20bceeb5cc12f9d32462071d1e78afe46d560196022065338d796709a',
     ROOT / 'dim_assign_001.txt': '5b2d1e3e93b7342c999aaa368454f623e7d7f43ff218a89b825dd33b26f3d2ea',
     ROOT.parents[1] / 'ext/json/tests/json_validate_requires.inc': '192a9f16af196bff96c8e196665d227562fc29e0b16d15b63f37cac069df4114',
     ROOT / 'globals.inc': 'bf6c6b4708b0cebad0c35dcbb9faacd6d0ae18a1b2e625bfbdbbe30dabe4769f',
@@ -296,7 +297,7 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
             if name.startswith(b'highlight.'):
                 args.extend(['--highlight', name.decode(), value])
         for name, value in options.items():
-            if (name in (b'disable_classes', b'error_log', b'pcre.jit', b'zend.script_encoding', b'mbstring.encoding_translation')
+            if (name in (b'disable_classes', b'error_log', b'memory_limit', b'pcre.jit', b'zend.script_encoding', b'mbstring.encoding_translation')
                     or name.startswith((b'session.', b'INI:', b'zend_test.', b'opcache.')) or b'[' in name
                     or (name in (b'register_argc_argv', b'zend.exception_ignore_args') and not value)):
                 args.extend(['--config-only', name.decode(), str(value)])

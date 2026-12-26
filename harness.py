@@ -285,6 +285,9 @@ def parse_fixture(data, path=None):
                 directives.add(name)
                 if name == b'zend.assertions' and value in (b'0', b'-1'):
                     options[name] = int(value)
+                elif name == b'memory_limit' and re.fullmatch(rb'[1-9][0-9]{0,2}M', value) and 8 <= int(value[:-1]) <= 128:
+                    # Never raise the pinned CLI's 128M ceiling or disable it.
+                    options[name] = value.decode('ascii')
                 elif name == b'zend_test.quantity_value' and re.fullmatch(rb'[+-]?[0-9][a-zA-Z0-9]{0,63}', value):
                     options[name] = value.decode('ascii')
                 elif name == b'display_errors' and value == b'1':
