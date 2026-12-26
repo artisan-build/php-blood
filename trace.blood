@@ -142,6 +142,7 @@ priv fn inspect_arguments(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut 
 priv fn trace_arguments(h: Heap, id: u64) -> str {
     let text = std.bytes.Bytes.new()
     for entry in h.tables[id].entries {
+        if entry.cell == 0 { continue }
         if text.len() != 0 { text.push_str(", ") }
         if entry.key is .Binary(_) { text.push_str("${binary_text(entry.key)}: ") }
         text.push_str(trace_value(h, h.cells[entry.cell].value))
@@ -157,7 +158,8 @@ priv fn exception_frames(mut h: Heap, code: Vec<Instruction>) -> u64 {
 priv fn numbered_trace(mut h: Heap, code: Vec<Instruction>, first: u64) -> str {
     let frames = exception_frames(mut h, code)
     let root = create(mut h, .Array(frames))
-    let text = "${render_trace(h, frames, first)}#${first+h.tables[frames].entries.len()} {main}"
+    let out = output(false)
+    let text = render_trace(h, frames, first, true, mut out)
     release(mut h, root)
     text
 }

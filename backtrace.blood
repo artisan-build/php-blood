@@ -580,29 +580,55 @@ priv fn prepend_trace_call(mut h: Heap, frames: u64, line: u64, op: str, scope: 
     h.tables[frames].entries[0].cell = cell
 }
 
-priv fn render_trace(h: Heap, dst: u64, first: u64) -> str {
+priv fn render_trace(h: Heap, dst: u64, first: u64, main_frame: bool, mut out: Output) -> str {
     let text = std.bytes.Bytes.new()
-    for i in 0..h.tables[dst].entries.len() {
-        let .Array(row) = detail(h, dst, i) else { assert false; return "" }
+    let number = first
+    for frame in h.tables[dst].entries {
+        if frame.cell == 0 { continue }
+        // Reflection can replace a Throwable's trace with an arbitrary array.
+        // Warnings use its original key, printed frames use dense numbering.
+        let .Array(row) = h.cells[frame.cell].value else {
+            let key = if frame.key is .Int(index) { unsigned_bits(index) } else {
+                // Zend's numeric-key iteration exposes the string key's hash.
+                let hash: u64 = 5381
+                if frame.key is .Binary(bytes) {
+                    for b in bytes { hash = (engine_product(hash, 33) & 0x7fffffffffffffff)+b.to_u64() }
+                }
+                hash | 0x8000000000000000
+            }
+            diagnose(mut out, "Warning: Expected array for frame $key")
+            continue
+        }
         let site = "[internal function]"
-        let file = ""
-        let name = ""
-        let owner = ""
-        let args = ""
-        for entry in h.tables[row].entries {
-            let value = h.cells[entry.cell].value
-            match binary_text(entry.key) {
-                "file" => { file = binary_text(value) },
-                "line" => if value is .Int(n) { site = "$file($n)" },
-                "function" => { name = binary_text(value) },
-                "class" => { owner.push(display_class(binary_text(value))) },
-                "type" => { owner.push(binary_text(value)) },
-                "args" => if value is .Array(id) { args = trace_arguments(h, id) },
-                _ => {},
+        let file = heap_part(h, row, .Binary(std.bytes.of_str("file")))
+        if file is .Binary(_) {
+            let line = heap_part(h, row, .Binary(std.bytes.of_str("line")))
+            if line != Value.Undefined && !(line is .Int(_)) { diagnose(mut out, "Warning: Line is not an int") }
+            let n = if line is .Int(value) { value } else { 0 }
+            site = "${binary_text(file)}($n)"
+        } else if file != Value.Undefined {
+            diagnose(mut out, "Warning: File name is not a string")
+            site = "[unknown file]"
+        }
+        text.push_str("#$number $site: ")
+        for field in ["class", "type", "function"] {
+            let value = heap_part(h, row, .Binary(std.bytes.of_str(field)))
+            if value == Value.Undefined { continue }
+            if value is .Binary(_) {
+                text.push_str(if field == "class" { display_class(binary_text(value)) } else { binary_text(value) })
+            } else {
+                diagnose(mut out, "Warning: Value for $field is not a string")
+                text.push_str("[unknown]")
             }
         }
-        text.push_str("#${first+i} $site: $owner$name($args)\n")
+        text.push_str("(")
+        let args = heap_part(h, row, .Binary(std.bytes.of_str("args")))
+        if args is .Array(id) { text.push_str(trace_arguments(h, id)) }
+        else if args != Value.Undefined { diagnose(mut out, "Warning: args element is not an array") }
+        text.push_str(")\n")
+        number += 1
     }
+    if main_frame { text.push_str("#$number {main}") }
     text.to_str() ?? ""
 }
 
@@ -634,7 +660,8 @@ priv fn debug_trace(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
     collect_trace(mut h, code, options, limit, frames, false)
     if !print { return .Array(frames) }
     let root = create(mut h, .Array(frames))
-    out.data.push_str(render_trace(h, frames, 0))
+    let rendered = render_trace(h, frames, 0, false, mut out)
+    out.data.push_str(rendered)
     release(mut h, root)
     .Null
 }
