@@ -680,6 +680,14 @@ def final_properties():
         $r=new ReflectionClass('A');var_dump($r->getAttributes('missing'));
         var_dump($r->getAttributes('I',ReflectionAttribute::IS_INSTANCEOF));
         try{$r->getAttributes('Missing',2);}catch(Error $e){echo $e->getMessage();}''')
+    compare_source('subtype filters load the interface even without attributes', b'''<?php
+        function f($x){}
+        spl_autoload_register(function($name){
+            $frame=debug_backtrace()[1];var_dump($name,$frame['class'],$frame['function'],$frame['args']);
+            interface Tag{}
+        });
+        $r=new ReflectionFunction('f');var_dump($r->getAttributes('Tag'));
+        var_dump($r->getAttributes('Tag',ReflectionAttribute::IS_INSTANCEOF));''')
     compare_source('inherited constructor promotes its parameter even after a field redeclaration', b'''<?php
         class A {function __construct(public int $x=4){}}
         class B extends A {public int $x;}

@@ -1831,12 +1831,16 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
 
 priv fn compile_in(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool, disabled: Vec<str>, zend_test: bool, sjis_literals: Vec<u64>) -> Vec<Instruction> fails { std.Malformed } {
     let code = compile_program(source, directory.clone(), filename, units, short_tags, disabled, zend_test, sjis_literals.clone(), [])?
-    for i in 0..code.len() {
-        if code[i].words[0] != "use" { continue }
-        let src = class_at(code, code[i].words[2])
-        if src > i && src < code.len() && code[src].words[3] == "trait" && code[src-1].words[0] == "early_class" {
-            return compile_program(source, move directory, filename, units, short_tags, disabled, zend_test, sjis_literals.clone(), move code)?
-        }
+    // Resolve a leaf and then its importing trait without publishing either
+    // declaration before the loader runs. Never iterate on cyclic imports.
+    for _ in 0..2 {
+        let pending = for i in 0..code.len() {
+            if code[i].words[0] != "use" || code[i].words.len() != 3 { continue }
+            let src = class_at(code, code[i].words[2])
+            if src > i && forward_trait(code, src) { break true }
+        } else { false }
+        if !pending { break }
+        code = compile_program(source, directory.clone(), filename, units, short_tags, disabled, zend_test, sjis_literals.clone(), move code)?
     }
     move code
 }

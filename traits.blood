@@ -271,13 +271,30 @@ priv fn conflicting_property(target: Instruction, first: str, origin: str, field
     "$first and $origin define the same property ($field) in the composition of $owner. However, the definition differs and is considered incompatible. Class was composed"
 }
 
+// A trait using another trait is not early-bound. Borrow its headers only
+// once the previous pass has composed each of its simple dependencies.
+priv fn forward_trait(code: Vec<Instruction>, src: u64) -> bool {
+    if src == 0 || src >= code.len() || code[src].words[3] != "trait" { return false }
+    if code[src-1].words[0] == "early_class" { return true }
+    let nested = false
+    for i in class_members(code, src, code[src].target) {
+        let w = code[i].words
+        if w[0] != "use" { continue }
+        let base = class_at(code, w[2])
+        if base == 0 || base >= code.len() || code[base-1].words[0] != "early_class" || code[base].words[3] != "trait" { return false }
+        if base >= src && w.len() == 3 { return false }
+        nested = true
+    }
+    nested
+}
+
 priv fn compose(mut p: Parser, start: u64, mut member_attrs: Vec<Instruction>) {
     let later = false
     if !p.forward.is_empty() {
         for i in class_members(p.code, start, p.code.len()) {
             if p.code[i].words[0] != "use" || class_at(p.code, p.code[i].words[2]) < p.code.len() { continue }
             let src = class_at(p.forward, p.code[i].words[2])
-            if src == 0 || src == p.forward.len() || p.forward[src-1].words[0] != "early_class" || p.forward[src].words[3] != "trait" { continue }
+            if !forward_trait(p.forward, src) { continue }
             p.code[i].words.push("forward")
             later = true
         }
