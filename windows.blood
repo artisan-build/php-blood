@@ -52,7 +52,7 @@ priv fn window_builtin(op: str) -> bool {
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return true }
     if random_builtin(op) { return true }
     if cookie_call(op) { return true }
-    if op == "header" || op == "header_remove" || op == "http_response_code" { return true }
+    if op == "header" || op == "header_remove" || op == "http_response_code" || op == "request_parse_body" { return true }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return true }
     if op == "php_sapi_name" || op == "php_uname" || op == "ini_parse_quantity" || op == "parse_ini_string" || op == "parse_ini_file" { return true }
     if op == "tmpfile" || context_builtin(op) || wrapper_builtin(op) { return true }
@@ -99,7 +99,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "tmpfile" || op == "stream_context_get_default" || op == "stream_context_create" { return 0 }
     if wrapper_builtin(op) { return if op == "stream_wrapper_register" || op == "stream_register_wrapper" { 2 } else { 1 } }
     if context_builtin(op) { return if op == "stream_context_set_option" || op == "stream_context_set_options" || op == "stream_context_set_params" { 2 } else { 1 } }
-    if op == "get_resources" || op == "header_remove" || op == "http_response_code" { return 0 }
+    if op == "get_resources" || op == "header_remove" || op == "http_response_code" || op == "request_parse_body" { return 0 }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return 0 }
     if op == "stream_get_line" || op == "stream_copy_to_stream" || stream_setting(op) { return 2 }
     if stream_builtin(op) { return if op == "fread" || op == "fseek" || op == "fwrite" || op == "fputs" || op == "ftruncate" || op == "fputcsv" { 2 } else { 1 } }
@@ -215,6 +215,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if cookie_call(op) { return ["name", "value", "expires_or_options", "path", "domain", "secure", "httponly"] }
     if op == "header_remove" { return ["name"] }
     if op == "http_response_code" { return ["response_code"] }
+    if op == "request_parse_body" { return ["options"] }
     if op == "headers_sent" { return ["filename", "line"] }
     if op == "headers_list" || op == "flush" { return [] }
     if op == "spl_autoload_register" { return ["callback", "throw", "prepend"] }
@@ -1065,7 +1066,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "name" => if op == "header_remove" || op == "getenv" { "?string" } else { "string" },
             "version1" | "version2" => "string", "operator" => "?string",
             "cipher_algo" | "passphrase" | "iv" | "aad" => "string", "tag_length" => "int", "tag" => "?string",
-            "data" | "enclosure" | "escape" => "string", "options" | "fields" | "params" => if openssl_window(op) { "int" } else if op == "stream_context_get_default" || op == "stream_context_create" { "?array" } else { "array" }, "size" => "int", "eol" => "?string",
+            "data" | "enclosure" | "escape" => "string", "options" | "fields" | "params" => if openssl_window(op) { "int" } else if op == "stream_context_get_default" || op == "stream_context_create" || op == "request_parse_body" { "?array" } else { "array" }, "size" => "int", "eol" => "?string",
             "num1" | "num2" => if op == "intdiv" { "int" } else { "float" }, "base" => "int",
             "array" | "keys" | "values" => "array", "string" | "separator" | "haystack" | "needle" => "string", "filter_value" | "value" => if cookie_call(op) { "string" } else { "mixed" }, "offset" | "limit" => "int",
             "string1" | "string2" | "pad_string" | "separators" => "string", "pad_type" | "flags" | "depth" => "int",
@@ -1196,6 +1197,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "getenv" || op == "putenv" { return environment_call(mut h, op, args, mut out) }
     // Dispatch after binding so a nested jsonSerialize() can suspend the call.
     if cookie_call(op) { return cli_cookie(mut h, op, args, mut out) }
+    if op == "request_parse_body" { return cli_request_body(h, args, mut out) }
     if op == "header" || op == "header_remove" || op == "http_response_code" { return cli_header(op, args, mut out) }
     if op == "json_encode" || op == "getopt" { return .Null }
     if op == "json_decode" || op == "json_validate" { return read_json(mut h, code, op, args, mut out) }
