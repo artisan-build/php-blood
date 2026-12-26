@@ -23,6 +23,14 @@ def fixture_controls():
     for payload in [main + one + two[:-1], main + one + two + b'x', main[:-1]]:
         if run(bundle, payload)[0] != 2:
             raise SystemExit('Accepted an incomplete or overlong source bundle')
+    for ordinary, candidates, expected in [(64, 64, 0), (65, 0, 2), (1, 65, 2)]:
+        command = ['./php_blood', '--php', '--bundle', '13']
+        for i in range(ordinary):
+            command.extend(['--source-unit', f'{i}.php', '0'])
+        for i in range(candidates):
+            command.extend(['--loader-unit', '0.php', f'c{i}.php', '0'])
+        if run(command, b'<?php echo 1;')[0] != expected:
+            raise SystemExit('Incorrect bundle group limit')
     loader = '<?php class Loader { static function load() { require __DIR__."/target.php"; } }'
     source = b'''<?php require __DIR__."/loader.php";
         var_dump(class_exists("Target", false));
@@ -44,6 +52,9 @@ def fixture_controls():
         raise SystemExit('PSR-4 file probes did not follow supplied directory parents')
     if run(command, checks.replace(b'absent.php', b'unknown.php'))[0] != 2:
         raise SystemExit('Unknown PSR-4 candidates must not count as absent')
+    paths = checks.replace(b'file_exists', b'realpath').replace(b'is_file', b'realpath')
+    if run(command, paths) != (0, b'bool(false)\nstring(15) "/app/target.php"\n', b''):
+        raise SystemExit('The route path must resolve only through known directories')
     start = b'<?php $load=require __DIR__."/lib/load.php";'
     source = start + b'var_dump($load("/app/lib/../target.php"), $load("/app/target.php"));'
     if run(command, source) != (0, b'/app/target.phpint(42)\nbool(true)\n', b''):
@@ -66,6 +77,14 @@ def fixture_controls():
         raise SystemExit('A loader method leaked its class scope or broke a function-local jump')
     if run(command, start + b'optional();')[0] != 2:
         raise SystemExit('Executed a library call without a supplied implementation')
+    command = ['./php_blood', '--php', '--variables-order', 'EGPCS', '--env', 'KIN', 'yes',
+               '--source-unit', 'load.php', '<?php class Load { static $file="/app/env.php"; static function run(){require static::$file;} }',
+               '--loader-unit', 'load.php', 'env.php', '<?php function neverCalled() { return $_ENV; }',
+               '--loader-unit', 'load.php', 'other.php', '<?php echo $_REQUEST;', '--source-name', '/app/main.php']
+    source = b'''<?php require __DIR__."/load.php"; var_dump(isset($GLOBALS['_ENV'])); Load::run();
+        var_dump($GLOBALS['_ENV']['KIN'], isset($GLOBALS['_REQUEST']));'''
+    if run(command, source) != (0, b'bool(false)\nstring(3) "yes"\nbool(false)\n', b''):
+        raise SystemExit('An included function must activate lazy globals only in the selected file')
     # The CLI without mbstring calls both little-endian encodings UTF-32LE.
     script = '\ufeff<?php echo 42;'.encode('utf-16-le')
     diagnostic = b'\nFatal error: Could not convert the script from the detected encoding "UTF-32LE" to a compatible encoding in Unknown on line 0\n'

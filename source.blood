@@ -1196,7 +1196,8 @@ priv fn include_unit(mut p: Parser, move directive: str) -> str fails { std.Malf
     let concat = p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "."
     let suffix = concat && is_variable(p) && (p.tokens[p.cursor+2].text == "'.inc'" || p.tokens[p.cursor+2].text == "\".inc\"" || p.tokens[p.cursor+2].text == "'.php'" || p.tokens[p.cursor+2].text == "\".php\"")
     let loader = ""
-    if !concat && is_variable(p) && !p.including.is_empty() {
+    let computed = !concat && (is_variable(p) || static_access(p))
+    if computed && !p.including.is_empty() {
         let caller = p.units[p.including[p.including.len()-1]].name
         for unit in p.units { if unit.loader == caller { loader = caller.clone(); break } }
     }
@@ -1204,7 +1205,7 @@ priv fn include_unit(mut p: Parser, move directive: str) -> str fails { std.Malf
         // Link only supplied scripts. Evaluate the computed path once,
         // before any candidate's declarations or compile warnings take effect.
         if (loader.is_empty() && !p.including.is_empty()) || p.including.len() >= 8 || p.directory.is_empty() { fail std.Malformed { at: line } }
-        let slot = if loader.is_empty() { expression(mut p)? } else { name_of(mut p)? }
+        let slot = expression(mut p)?
         if !loader.is_empty() {
             let text = stringify(mut p, line, move slot)
             slot = temporary(mut p)
@@ -1239,10 +1240,10 @@ priv fn include_unit(mut p: Parser, move directive: str) -> str fails { std.Malf
         for end in ends { patch_here(mut p, end) }
         return move result
     }
-    if is_variable(p) && p.tokens[p.cursor+1].text != "." {
+    if computed {
         // Conversion can throw before PHP tries to resolve a filename.
         // A completed path may only identify an already loaded unit.
-        let slot = name_of(mut p)?
+        let slot = expression(mut p)?
         if wrapped { expect(mut p, ")")? }
         if peek(p) != ";" && peek(p) != ")" && peek(p) != "," && peek(p) != "]" { fail std.Malformed { at: line } }
         let text = stringify(mut p, line, move slot)
@@ -1753,6 +1754,11 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
     // Let a compile warning handler run before names in the new file exist.
     emit(mut p, line, ["link_unit"])
     if !unit.loader.is_empty() { p.code[first].words.push("loader") }
+    for token in p.tokens {
+        if token.text != "$$_ENV" && token.text != "$$_REQUEST" { continue }
+        let key = token.text[1..].clone()
+        if !p.code[first].words.contains(key) { p.code[first].words.push(move key) }
+    }
     let loops = std.mem.take(mut p.loops)
     if !errors.is_empty() { p.code.push(errors[0].clone()) }
     else {
@@ -2071,6 +2077,12 @@ priv fn finish_program(move p: Parser) -> Vec<Instruction> fails { std.Malformed
     let arguments = p.names.contains("$$argv") || p.names.contains("$$argc")
     for i in 0..p.code.len() {
         let op = p.code[i].words[0]
+        if op == "link_unit" && (p.code[i].words.contains("_ENV") || p.code[i].words.contains("_REQUEST")) {
+            arguments = true
+            p.code[i].target = p.code[i].words.len()
+            for name in p.names { p.code[i].words.push(name.clone()) }
+            continue
+        }
         if op == "symbol" || op == "global_symbol" || op == "compact" || op == "extract" { arguments = true }
         if p.code[i].words[0] == "global_symbol" || (p.code[i].words[0] == "symbol" && p.code[i].words[1] == "global") {
             for name in p.names { p.code[i].words.push(name.clone()) }
