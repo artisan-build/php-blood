@@ -104,11 +104,25 @@ priv fn property_reference(mut h: Heap, code: Vec<Instruction>, pc: u64, dst: st
 
 priv fn parent_access(mut p: Parser, line: u64, dst: str) fails { std.Malformed } {
     let field = take_token(mut p)?
+    if field == "$$" {
+        expect(mut p, "{")?
+        let token = take_token(mut p)?
+        let name = if token.byte(0) == 39 || token.byte(0) == 34 {
+            std.text.from_utf8_slice(quoted_bytes(mut p.code, token, line)?)?
+        } else {
+            let value = literal(number_literal(token, line)?)
+            if value is .Double(bits) { float_text(std.f64.from_bits(bits), false) }
+            else if value is .Int(n) { "$n" } else { fail std.Malformed { at: line } }
+        }
+        field = "$$$name"
+        expect(mut p, "}")?
+    }
     expect(mut p, "::")?
-    let op = std.text.ascii_lower_str(identifier(mut p)?)
+    let spelling = identifier(mut p)?
+    let op = std.text.ascii_lower_str(spelling)
     if op != "get" && op != "set" { fail std.Malformed { at: line } }
     let parts = p.context.split("::")
-    let label = "parent::$field::$op()"
+    let label = "parent::$field::$spelling()"
     let error = if p.context == p.filename { "Cannot use \"parent\" when no class scope is active" }
         else if parts.len() != 3 || p.context.starts_with("{closure:") { "Must not use $label outside a property hook" }
         else if parts[1] != field { "Must not use $label in a different property (${parts[1]})" }

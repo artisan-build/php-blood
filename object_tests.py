@@ -612,6 +612,7 @@ def parent_hooks():
                  'class A{private $x;}class B extends A{public $x{#[Override] set=>1;}}',
                  'class A{public $foo{set {parent::$foo::get();}}}',
                  'class A{public $foo{get=>parent::$bar::get();}}',
+                 'class A{public $foo{get=>parent::${"bar"}::GeT();}}',
                  'class A{function f(){return parent::$foo::get();}}', 'var_dump(parent::$foo::get());']:
         diagnostics(body, ('<?php '+body).encode(), 255)
 
