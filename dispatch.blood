@@ -229,7 +229,14 @@ priv fn scoped_method(h: Heap, code: Vec<Instruction>, obj: Value, method: str, 
     for _ in code {
         if owner.is_empty() { break }
         let full = "$owner::$name"
-        for i in 0..code.len() {
+        // Eval can rename an anonymous declaration. Check the live header
+        // before using its registered location and fall back during linking.
+        let at = for entry in h.classes {
+            if std.text.eq_ignore_ascii_case(entry.name, owner) && code[entry.declaration].words[0] == "class" &&
+                code[entry.declaration].words[1] == entry.name { break entry.declaration }
+        } else { class_at(code, owner) }
+        if at == code.len() { owner = parent_name([], owner); continue }
+        for i in class_members(code, at, code[at].target) {
             let header = code[i].words
             if header[0] == "abstract_static" || header[0] == "abstract_method" {
                 if header[2] != "private" && std.text.eq_ignore_ascii_case(header[1], full) { prototype = owner.clone() }
@@ -248,7 +255,7 @@ priv fn scoped_method(h: Heap, code: Vec<Instruction>, obj: Value, method: str, 
             // replacement. An abstract constructor still enforces its scope.
             if header[2] != "private" && (target == i || !std.text.eq_ignore_ascii_case(name, "__construct")) { prototype = owner.clone() }
         }
-        owner = unalias(h, parent_name(code, owner))
+        owner = unalias(h, code[at].words[2])
     }
     if target == code.len() {
         let array_scope = std.text.eq_ignore_ascii_case(start, "ArrayIterator") || std.text.eq_ignore_ascii_case(start, "ArrayObject") || std.text.eq_ignore_ascii_case(start, "RecursiveArrayIterator")

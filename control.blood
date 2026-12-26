@@ -977,6 +977,13 @@ priv fn temporary_argument_error(fetch: Instruction, late: bool) -> Vec<str> {
 
 // Resolve forward calls before any output, including calls in untaken branches.
 priv fn link_calls(mut p: Parser) fails { std.Malformed } {
+    // Keep source order for duplicate signatures. Calls in a Composer bundle
+    // only need to search function headers, not every instruction in every file.
+    let declarations: Vec<u64> = []
+    for i in 0..p.code.len() {
+        let op = p.code[i].words[0]
+        if op == "function" || op == "conditional" { declarations.push(i) }
+    }
     let loader_end: u64 = 0
     for i in 0..p.code.len() {
         let op = p.code[i].words[0].clone()
@@ -993,9 +1000,8 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
         let name = p.code[i].words[if named { 4 } else if op == "send" { 3 } else { 1 }].clone()
         let at = p.code[i].line
         let target = std.u64.MAX
-        for j in 0..p.code.len() {
+        for j in declarations {
             let kind = p.code[j].words[0]
-            if kind != "function" && kind != "conditional" { continue }
             if !std.text.eq_ignore_ascii_case(p.code[j].words[1], name) { continue }
             if target != std.u64.MAX {
                 // Two unconditional definitions fail at registration before any call.

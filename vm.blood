@@ -1496,12 +1496,13 @@ priv fn omitted_operand(code: Vec<Instruction>, index: u64) -> bool {
     false
 }
 
-priv fn register_scope(mut h: Heap, ins: Instruction) {
+priv fn register_scope(mut h: Heap, code: Vec<Instruction>, at: u64) {
+    let ins = code[at]
     let properties: Vec<str> = []
     for i in field_slots(ins.words) {
         if ins.words[i+1] != "private" { properties.push(ins.words[i].clone()) }
     }
-    h.classes.push(ClassScope { name: ins.words[1].clone(), parent: ins.words[2].clone(), properties: move properties })
+    h.classes.push(ClassScope { name: ins.words[1].clone(), parent: ins.words[2].clone(), properties: move properties, declaration: at })
 }
 
 // Lookups scan instruction headers, including methods independently of classes.
@@ -1600,7 +1601,7 @@ priv fn declare_class(mut h: Heap, mut code: Vec<Instruction>, guard: u64, mut o
     }
     if parent < code.len() {
         validate_class(mut h, code, parent+1, mut out)
-        if out.fatal.is_empty() && !out.unsupported { register_scope(mut h, code[parent+1]) }
+        if out.fatal.is_empty() && !out.unsupported { register_scope(mut h, code, parent+1) }
         else { hide_declaration(mut code, parent) }
     }
     if out.fatal.is_empty() && !out.unsupported { validate_class(mut h, code, at, mut out) }
@@ -1609,7 +1610,7 @@ priv fn declare_class(mut h: Heap, mut code: Vec<Instruction>, guard: u64, mut o
     // Once a published signature relies on a pending type, PHP can no
     // longer roll that type back if a loader fails.
     for dependency in dependencies { code[dependency].words[0] = "bound_class" }
-    register_scope(mut h, code[at])
+    register_scope(mut h, code, at)
     end
 }
 
@@ -1674,7 +1675,7 @@ priv fn load_unit(mut h: Heap, mut code: Vec<Instruction>, pc: u64, mut out: Out
         reveal_declaration(mut code, i)
         validate_class(mut h, code, i+1, mut out)
         if !out.fatal.is_empty() || out.unsupported { out.file = code[pc].words[1].clone(); return }
-        register_scope(mut h, code[i+1])
+        register_scope(mut h, code, i+1)
     }
 }
 
@@ -1847,7 +1848,7 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
             if out.fatal.is_empty() { validate_class(mut h, code, at, mut out) }
             if !out.fatal.is_empty() || out.unsupported { return !out.unsupported }
         }
-        register_scope(mut h, code[at])
+        register_scope(mut h, code, at)
     }
     let strict = !code.is_empty() && code[0].words[0] == "strict"
     h.strict = strict
