@@ -120,8 +120,11 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
                 generator_wrapper(h, code[caller].words, h.frames[index].vars, generator_index(h, root)) is .Some(_) {
                 h.generators[generator_index(h, root)].driver.clone()
             } else { "" }
-        let wrapped = !wrapper_method.is_empty()
-        let consuming = !closing && iterator_consumer(code, caller) && (h.frames[index].resume is .Generator(_) || h.frames[index].resume is .Iteration(_) || wrapped)
+        // Implicit recursive iteration calls hasChildren directly. Only an
+        // explicit rewind/next contributes a RecursiveIteratorIterator frame.
+        let child_check = h.frames[index].resume is .FilterStep { method: _, level, advancing: _, source } && source == "hasChildren" && level == 0
+        let wrapped = !wrapper_method.is_empty() && (!child_check || code[caller].words[0] == "invoke")
+        let consuming = !closing && iterator_consumer(code, caller) && (h.frames[index].resume is .Generator(_) || h.frames[index].resume is .Iteration(_) || wrapped || child_check)
         let explicit = !closing && h.frames[index].resume is .Generator(_) && caller < code.len() && (code[caller].words[0] == "invoke" || code[caller].words[0] == "callable")
         let fallback = caller < code.len() && code[caller].words[0] == "callable" && code[caller].words[1] == "fallback_callback"
         let mapping = fallback || (caller < code.len() && code[caller].words[0] == "callable" && array_callback(code[caller].words[1]))
@@ -212,9 +215,15 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
                     for _ in 0..level {
                         let .Object(id) = h.cells[receivers[receivers.len()-1]].value else { return dst }
                         let .Array(state) = h.cells[h.tables[id].reflected_object].value else { return dst }
-                        receivers.push(h.tables[state].entries[0].cell)
+                        let inner = h.tables[state].entries[0].cell
+                        if h.cells[inner].value is .Object(obj) && recursive_wrapper(h.tables[obj].lineage[0]) {
+                            let .Array(stack) = h.cells[h.tables[obj].reflected_object].value else { return dst }
+                            inner = h.tables[stack].entries[h.tables[stack].entries.len()-1].cell
+                        }
+                        receivers.push(inner)
                     }
                     for i in 0..receivers.len() {
+                        if i == 1 && source == "hasChildren" { continue }
                         // A PHP override already contributed its own accept frame.
                         if i == 0 && (!source.is_empty() || (h.cells[receivers[level]].value is .Object(obj) && !callback_filter(h.tables[obj].lineage[0]))) { continue }
                         let layer = if i == 0 { level } else { level+1-i }
@@ -227,7 +236,8 @@ priv fn collect_trace(mut h: Heap, code: Vec<Instruction>, options: i64, limit: 
                         }
                         if limit != 0 && h.tables[dst].entries.len().to_i64() >= limit { return dst }
                     }
-                    if cursor != wrapper {
+                    if child_check { owner = "RecursiveIteratorIterator" }
+                    else if cursor != wrapper {
                         if w[0] == "invoke" {
                             let row = trace_row(mut h, dst, 0, method, owner, cursor, options)
                             if (options & 2) == 0 {

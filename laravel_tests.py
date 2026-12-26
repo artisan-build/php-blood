@@ -79,6 +79,17 @@ COMPONENTS = {
         $dir->rewind();
         var_dump(readdir($dir->handle), ftell($dir->handle), scandir($path));
         $dir->close();'''),
+    'Config discovery': ([
+        *APPLICATION, 'Foundation/Bootstrap/LoadConfiguration.php',
+        *(f'vendor/symfony/finder/{name}.php' for name in ('Finder', 'Glob', 'SplFileInfo')),
+        *(f'vendor/symfony/finder/Iterator/{name}.php' for name in (
+            'RecursiveDirectoryIterator', 'ExcludeDirectoryFilterIterator', 'FileTypeFilterIterator',
+            'FilenameFilterIterator', 'MultiplePcreFilterIterator', 'PathFilterIterator')),
+    ], r'''
+        $app = (new ReflectionClass(Illuminate\Foundation\Application::class))->newInstanceWithoutConstructor();
+        $app->setBasePath(__DIR__);
+        $loader = new Illuminate\Foundation\Bootstrap\LoadConfiguration;
+        var_dump((new ReflectionMethod($loader, 'getConfigurationFiles'))->invoke($loader, $app));'''),
     'Finder iterator': (['vendor/symfony/finder/Iterator/RecursiveDirectoryIterator.php',
                          'vendor/symfony/finder/Iterator/ExcludeDirectoryFilterIterator.php',
                          'vendor/symfony/finder/SplFileInfo.php'], r'''
@@ -496,7 +507,7 @@ def main():
         front = args.defaults or name == 'Front controller'
         manifest = units.copy()
         ordering = []
-        if name in ('Config directory', 'Finder iterator'):
+        if name in ('Config directory', 'Finder iterator', 'Config discovery'):
             entries = json.loads(subprocess.check_output(php + ['-r',
                 'echo json_encode(scandir("config", SCANDIR_SORT_NONE), JSON_THROW_ON_ERROR);'], cwd=app, env={}))
             for entry in entries:

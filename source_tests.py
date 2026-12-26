@@ -2713,6 +2713,17 @@ for ($i = 0; $i < 2; ++$i) {
         $i=new Keep(new Items);
         try { $i->rewind(); } catch (Exception $e) { echo $e; }
         var_dump($i->valid(),$i->current(),$i->key());''')
+    compare_source('recursive filters check children between inner and outer acceptance', b'''<?php
+        class Leaves extends FilterIterator implements RecursiveIterator {
+            function accept(): bool { echo 'accept', $this->current(); return $this->current() != 1; }
+            function hasChildren(): bool { debug_print_backtrace(2); return false; }
+            function getChildren(): ?RecursiveIterator { throw new Exception('not a leaf'); }
+        }
+        $it = new RecursiveIteratorIterator(new Leaves(new ArrayIterator([1,2,3])));
+        $it->rewind();
+        foreach ($it as $item) echo $item;
+        $outer = new CallbackFilterIterator($it, fn($item) => $item != 2);
+        var_dump(iterator_to_array($outer));''')
     compare_source('nested filter rejection advances the inner iterator during rewind', b'''<?php
         $a=new CallbackFilterIterator(new ArrayIterator([1,2]),function($v){
             if($v===2) throw new Exception('stop'); return true;
