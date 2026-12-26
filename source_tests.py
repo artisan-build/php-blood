@@ -1711,6 +1711,7 @@ if __name__ == '__main__':
         $draw = mt_rand(...);
         var_dump(rand(2, 2), $draw(PHP_INT_MIN, PHP_INT_MAX), rand(17, -10),
             array_map('mt_rand', [0, 0], [2147483648, 4294967296]), mt_rand());''')
+    compare_source('hash_equals', *fixture_parts(root.parents[1] / 'ext/hash/tests/hash_equals.phpt'))
     for case in ['random_bytes', 'random_bytes_error', 'random_int', 'random_int_error']:
         compare_source('random '+case, *fixture_parts(random_tests / (case+'.phpt')))
     compare_source('random integer intervals at signed boundaries', b'''<?php
