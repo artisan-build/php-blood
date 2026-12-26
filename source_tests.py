@@ -3101,7 +3101,7 @@ for ($i = 0; $i < 2; ++$i) {
                  *(f'array/array_{op}_{mode}_variation{i}' for op in ('diff','intersect')
                    for mode in ('ukey','uassoc') for i in (1,2)),
                  query+'bug77608', *(query+'http_build_query_variation'+str(i) for i in range(1,4)),
-                 'streams/bug46426', 'file/fnmatch_basic', 'general_functions/parse_ini_booleans', 'general_functions/parse_ini_basic',
+                 'streams/bug46426', 'file/fnmatch_basic', 'file/gh18212', 'general_functions/parse_ini_booleans', 'general_functions/parse_ini_basic',
                  'general_functions/include_path', 'general_functions/get_include_path_basic',
                  'streams/stream_get_transports', 'streams/stream_get_wrappers', 'streams/stream_is_local', 'streams/stream_get_meta_data_file_error',
                  'streams/stream_context_create_error', 'streams/stream_context_set_options_basic',
@@ -3698,6 +3698,10 @@ for ($i = 0; $i < 2; ++$i) {
         echo fgetc($s); stream_filter_append($s,'string.rot13',STREAM_FILTER_READ);
         var_dump(stream_get_line($s,10,'Q')); fpassthru($s);
         rewind($s); fpassthru($s); fclose($s); var_dump(get_resource_type($b));''')
+    compare_source('CLI input stays empty and read-only across independent opens', b'''<?php
+        $a=fopen('php://input','w+'); $b=fopen('php://input','r');
+        var_dump($a,$b,stream_get_meta_data($a),stream_set_write_buffer($a,1),fwrite($a,'abc'),
+                 fseek($a,4),ftell($b),feof($b),fread($b,1),feof($b),file_get_contents('php://input'));''')
     compare_source('URL filters keep the inner stream type but have no filter handles', b'''<?php
         $s=fopen('php://filter/READ=string%2Erot13|string.toupper/resource=data:,aB%00z','r');
         var_dump(stream_is_local($s),get_resources('stream filter'),fgetc($s),
