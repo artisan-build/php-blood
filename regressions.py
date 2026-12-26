@@ -97,6 +97,16 @@ def fixture_controls():
         raise SystemExit('SplFileInfo lost the root slash, subclass override or cloned pathname')
     if run(front, b'<?php echo (new SplFileInfo("/etc/passwd"))->isFile();')[0] != 2:
         raise SystemExit('SplFileInfo answered a filesystem query outside the supplied bundle')
+    listing = b'''<?php $d = dir('/app/web'); $h = $d->handle;
+        echo $d->read(), ':', readdir($h), ':', ftell($h), ':';
+        $d->rewind(); echo ftell($h), ':', $d->read(), ':', implode(',', scandir('/app/web'));
+        $d->close();'''
+    if run(front + ['--directory-order', 'web', 'sub,..,.'], listing) != (0, b'sub:..:8194:8194:sub:.,..,sub', b''):
+        raise SystemExit('Directory reads lost the supplied order, shared cursor or stream position')
+    for extra in [[], ['--directory-order', 'web', '.,..'], ['--directory-order', 'web', 'sub,sub,.'],
+                  ['--directory-order', 'web', '.,..,sub,unknown']]:
+        if run(front + extra, listing)[0] != 2:
+            raise SystemExit('Accepted an unverified directory listing')
     front[4] = entry.replace('../../', '../../../')
     if run(front, source)[0] != 2:
         raise SystemExit('Accepted a parent step above the supplied root')
