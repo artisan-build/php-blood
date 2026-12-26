@@ -27,7 +27,7 @@ priv fn class_probe(op: str) -> bool {
 priv fn image_label(op: str) -> bool { op == "image_type_to_extension" || op == "image_type_to_mime_type" }
 
 priv fn window_builtin(op: str) -> bool {
-    if quantity_probe(op) { return true }
+    if zend_test_builtin(op) { return true }
     if op == "error_log" || op == "stream_resolve_include_path" { return true }
     if image_label(op) { return true }
     if ip_builtin(op) { return true }
@@ -56,7 +56,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
-    if quantity_probe(op) { return 1 }
+    if zend_test_builtin(op) { return if quantity_probe(op) || op == "zend_iterable" || !zend_union(op).is_empty() { 1 } else { 0 } }
     if op == "error_log" || op == "stream_resolve_include_path" { return 1 }
     if image_label(op) { return 1 }
     if op == "fnmatch" { return 2 }
@@ -116,6 +116,12 @@ priv fn window_required(op: str) -> u64 {
 }
 
 priv fn window_labels(op: str) -> Vec<str> {
+    if zend_test_builtin(op) && !quantity_probe(op) {
+        if op == "zend_test_deprecated" { return ["arg"] }
+        if op == "zend_iterable" { return ["arg1", "arg2"] }
+        if !zend_union(op).is_empty() { return ["param"] }
+        return []
+    }
     if op == "error_log" { return ["message", "message_type", "destination", "additional_headers"] }
     if stat_builtin(op) || op == "stream_resolve_include_path" { return ["filename"] }
     if ip_builtin(op) { return ["ip"] }
@@ -342,7 +348,7 @@ priv fn window_header(op: str) -> Vec<str> {
 }
 
 priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 needs { LibMath, Entropy, WallClock, Regex, Digest } {
-    if !h.zend_test && quantity_probe(op) { out.unsupported = true; return pc+1 }
+    if !h.zend_test && zend_test_builtin(op) { out.unsupported = true; return pc+1 }
     let w = code[pc].words
     if w[0] == "named_lookup" && variadic_window(op) && code[pc].target != 0 {
         out.fatal = if (op == "array_diff" || op == "array_replace" || op == "array_replace_recursive" || op == "min" || op == "max") && code[pc].target == base { "ArgumentCountError: $op() expects at least 1 argument, 0 given" }
@@ -430,6 +436,10 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
     // A named call with a missing required slot fails before function entry.
     let before = out.notices.len()
     if op != "assert_options" || inputs.is_empty() || inputs[0] != Value.Undefined { window_deprecation(op, mut out) }
+    if (op == "zend_test_nodiscard" || op == "zend_test_deprecated_nodiscard") && pc+1 < code.len() && code[pc+1].words[0] == "discard" {
+        let detail = if op == "zend_test_nodiscard" { "custom message" } else { "custom message 2" }
+        warn_discard("function", op, detail, out.line, mut out)
+    }
     if op == "assert_options" && before < out.notices.len() {
         // The deprecation runs before entry, so the handler sees the old settings.
         out.notices[before].window = .Some(WindowResume { op: op.clone(), dst: dst.clone(), args: move inputs })
@@ -441,6 +451,8 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
 
 // Emit once on entry, before validation or a resumable __toString call.
 priv fn window_deprecation(op: str, mut out: Output) {
+    if op == "zend_test_deprecated" { diagnose(mut out, "Deprecated: Function $op() is deprecated") }
+    if op == "zend_test_deprecated_attr" || op == "zend_test_deprecated_nodiscard" { diagnose(mut out, "Deprecated: Function $op() is deprecated, custom message") }
     let info = function_deprecation(op)
     if info.len() == 1 { diagnose(mut out, "Deprecated: Function $op() is deprecated since ${info[0]}") }
     if info.len() == 2 { diagnose(mut out, "Deprecated: Function $op() is deprecated since ${info[0]}, ${info[1]}") }
@@ -735,6 +747,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     let chunk = op == "array_chunk"
     let argc = args.len()
     if !((scan_builtin(op) || op == "setlocale") && argc >= 2) && !window_arity(op, labels, argc, mut out) { return .Null }
+    if zend_test_builtin(op) && !quantity_probe(op) { return zend_probe_result(mut h, op, args, mut pending, mut out) }
     if op == "localeconv" { return locale_conventions(mut h) }
     if op == "headers_list" { return .Array(allocate(mut h)) }
     if op == "flush" { return .Null }
