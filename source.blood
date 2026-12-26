@@ -2064,6 +2064,13 @@ priv fn top_level(mut p: Parser, zend_test: bool) fails { std.Malformed } {
     if inside { fail std.Malformed { at: row(p) } }
 }
 
+priv fn index_classes(mut code: Vec<Instruction>) {
+    if code.is_empty() || (code[0].words[0] != "weak" && code[0].words[0] != "strict") { return }
+    for i in 1..code.len() {
+        if code[i].words[0] == "class" || code[i].words[0] == "pending_anonymous" { code[0].words.push("$i") }
+    }
+}
+
 priv fn finish_program(move p: Parser) -> Vec<Instruction> fails { std.Malformed } {
     for ins in p.code {
         if ins.words[0] == "parse_error" { return [ins.clone()] }
@@ -2077,11 +2084,7 @@ priv fn finish_program(move p: Parser) -> Vec<Instruction> fails { std.Malformed
     link_labels(mut p, 0)
     if !p.forward.is_empty() { link_trait_bodies(mut p)? }
     // Record positions only after trait expansion has finished moving code.
-    if !p.code.is_empty() && (p.code[0].words[0] == "weak" || p.code[0].words[0] == "strict") {
-        for i in 1..p.code.len() {
-            if p.code[i].words[0] == "class" || p.code[i].words[0] == "pending_anonymous" { p.code[0].words.push("$i") }
-        }
-    }
+    index_classes(mut p.code)
     link_calls(mut p)?
     for i in 0..p.code.len() {
         if p.code[i].words[0] != "global_bind" { continue }

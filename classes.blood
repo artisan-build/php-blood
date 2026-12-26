@@ -197,8 +197,14 @@ priv fn class_decl(mut p: Parser, attrs: CallAttributes, conditional: bool) fail
     class_body(mut p, line, kind, full, readonly, attrs)?
     patch_here(mut p, marker)
     if !conditional {
+        // Variance checks can ask for the same ancestors many times. The
+        // index is valid only until parsing resumes and can move declarations.
+        let inherited = !p.code[marker+1].words[2].is_empty()
+        let width = p.code[0].words.len()
+        if inherited { index_classes(mut p.code) }
         if early_class(p.code, marker+1, false) { p.code[marker].words[0] = "early_class" }
-        else if !p.code[marker+1].words[2].is_empty() { p.code[marker].words.push("delayed") }
+        else if inherited { p.code[marker].words.push("delayed") }
+        if inherited && marker != 0 { p.code[0].words.truncate(width) }
     }
 }
 
@@ -673,7 +679,11 @@ priv fn nullsafe_result(code: Vec<Instruction>, end: u64, path: str) -> bool {
     while i > 0 {
         i -= 1
         if code[i].words[0] == "skip_null" && code[i].target == end && code[i].words[2] == path { return true }
-        if code[i].words[0] == "function" || code[i].words[0] == "cleanup" { break }
+        let op = code[i].words[0]
+        // An open method owns its temporaries. A completed anonymous class
+        // or closure can still be an argument inside the surrounding chain.
+        if op == "function" || ((concrete(op) || op == "lambda" || op == "conditional") &&
+            (code[i].target == 0 || code[i].target > end)) { break }
     }
     false
 }
