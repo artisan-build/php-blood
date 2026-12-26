@@ -153,7 +153,7 @@ def main():
     parser.add_argument('--bootstrap', action='store_true', help='also require bootstrap/app.php (PSR-4 install)')
     parser.add_argument('--kernel', action='store_true', help='also resolve the console and HTTP kernels (partial class map)')
     parser.add_argument('--filter', type=Path, help='PHP 8.5.7 filter.so for path and typed input comparisons')
-    parser.add_argument('--defaults', action='store_true', help='compare front controller requests with Artisan-cached defaults')
+    parser.add_argument('--defaults', action='store_true', help='compare front controller requests with cached and uncached defaults')
     args = parser.parse_args()
     if args.defaults and not args.filter:
         parser.error('--defaults requires --kernel and --filter')
@@ -509,6 +509,7 @@ def main():
     if args.defaults:
         probes = {f'{method} {uri}': (front_paths, front_code % (method, uri)) for method, uri in [
             ('GET', '/up'), ('HEAD', '/up'), ('POST', '/up'), ('GET', '/missing')]}
+        probes['Uncached GET /up'] = ([*front_paths, 'vendor/symfony/polyfill-ctype/Ctype.php'], front_code % ('GET', '/up'))
     classmap = (app / 'vendor/composer/autoload_classmap.php').read_text()
     mapped = {'vendor' + suffix for suffix in re.findall(r"\$vendorDir \. '(/[^']+)'", classmap)}
     failures = 0
@@ -516,7 +517,7 @@ def main():
         front = args.defaults or name == 'Front controller'
         manifest = units.copy()
         ordering = []
-        uncached = name == 'Uncached configuration'
+        uncached = name in ('Uncached configuration', 'Uncached GET /up')
         directories = ['config', 'vendor/laravel/framework/config'] if uncached else []
         if name in ('Config directory', 'Finder iterator', 'Config discovery'):
             directories = ['config']
@@ -558,13 +559,14 @@ def main():
                 cache.mkdir()
                 config = f'{root.name}/cache/config.php'
                 (cache / 'packages.php').write_bytes((app / packages).read_bytes())
-                if args.defaults:
+                if args.defaults and not uncached:
                     env = {f'APP_{key}_CACHE': str(cache / file) for key, file in [
                         ('CONFIG', 'config.php'), ('PACKAGES', 'packages.php'), ('SERVICES', 'services.php'),
                         ('ROUTES', 'routes-v7.php'), ('EVENTS', 'events.php')]}
                     subprocess.run(php + ['artisan', 'config:cache'], cwd=app, env=env,
                                    capture_output=True, timeout=30, check=True)
                     generated[config] = (app / config).read_bytes()
+                if args.defaults:
                     probe += 'var_dump($app->configurationIsCached(), array_keys($app->getLoadedProviders()));'
                 else:
                     providers = r'Illuminate\Filesystem\FilesystemServiceProvider::class' if skeleton_probe else ''
@@ -574,7 +576,8 @@ def main():
                         view = "'view'=>['paths'=>[]],"
                     generated[config] = f"<?php return [{view}'app'=>['env'=>'testing','timezone'=>'UTC','providers'=>[{providers}]]];".encode()
                     (app / config).write_bytes(generated[config])
-                manifest[config] = ILLUMINATE + 'Foundation/Bootstrap/LoadConfiguration.php'
+                if not uncached:
+                    manifest[config] = ILLUMINATE + 'Foundation/Bootstrap/LoadConfiguration.php'
                 code += f'$bootstrap = __DIR__."/{root.name}";\n' + probe
                 # Trace only the warm-up. The compared request has no tracing code.
                 warmup = code + ('echo json_encode(get_included_files());' if args.defaults else '')
@@ -628,6 +631,8 @@ def main():
         manifest.update(configs)
         if uncached:
             manifest['storage/framework/views/.gitignore'] = None
+            if front:
+                manifest['bootstrap/providers.php'] = ILLUMINATE + 'Foundation/Bootstrap/RegisterProviders.php'
         if front or uncached or name in ('Request capture', 'Kernel handle'):
             prefix = 'vendor/symfony/polyfill-mbstring/'
             manifest[prefix + 'Resources/unidata/lowerCase.php'] = prefix + 'Mbstring.php'
@@ -644,6 +649,8 @@ def main():
         missing = ['.laravel', 'resources/lang'] if 'Foundation/Application.php' in paths else []
         if uncached or name == 'Environment bootstrap':
             missing.extend(absent)
+        if uncached and front:
+            missing.append(config)
         if front:
             missing.extend(['storage/framework/maintenance.php', 'storage/framework/down'])
         if args.defaults:
@@ -663,8 +670,9 @@ def main():
         for path in missing:
             if not (app / path).exists():
                 command.extend(['--missing-unit', path])
+        timeout = 600 if uncached and front else 240 if health_probe or uncached or name == 'Kernel handle' else 60
         actual = subprocess.run(command + ['--source-name', str(app / 'probe.php'), *ordering],
-                                input=source, capture_output=True, timeout=240 if health_probe or uncached or name == 'Kernel handle' else 60)
+                                input=source, capture_output=True, timeout=timeout)
         if (actual.returncode, actual.stdout, actual.stderr) != (0, reference.stdout, reference.stderr):
             if uncached:
                 # Never print configuration values, even on a mismatch.

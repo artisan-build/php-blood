@@ -1097,13 +1097,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             // Bound each computed include's fan-out independently. A bundled
             // class loader need not displace the startup loader's candidates.
             supplied += loader.len()
-            if supplied > budget || units.len() >= (if application { 448 } else if bundled { 128 } else { 64 }) { return 2 }
+            if supplied > budget || units.len() >= (if application { 576 } else if bundled { 128 } else { 64 }) { return 2 }
             let siblings: u64 = 0
             for old in units {
                 if old.name == name { return 2 }
                 if old.loader == loader { siblings += 1 }
             }
-            if siblings >= (if application && !loader.is_empty() { 384 } else { 64 }) { return 2 }
+            if siblings >= (if application && !loader.is_empty() { 448 } else { 64 }) { return 2 }
             for part in name.split("/") {
                 if part.is_empty() || part == "." || part == ".." { return 2 }
             }
@@ -1171,7 +1171,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             std.sys.Stdio.write_err_bytes(result.errors)?
             return 255
         }
-        let code = compile_in(text, move directory, h.filename, units, short_tags, h.disabled, stubs, sjis_literals, budget) catch {
+        // Multiple require sites can compile the same manifest candidates.
+        let include_budget = if application { 6291456 } else { budget }
+        let code = compile_in(text, move directory, h.filename, units, short_tags, h.disabled, stubs, sjis_literals, include_budget) catch {
             std.Malformed { at } => {
                 std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line $at\n")?
                 return 2
