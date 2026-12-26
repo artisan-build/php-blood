@@ -20,6 +20,11 @@ def fixture_controls():
     key = b'155e95feca91f035de5b074dd0b45007' + bytes.fromhex('166fb51e8b43cca4657ae23ae06768e6')
     if run(['./php_blood', '--php'], hashes) != (0, key, b''):
         raise SystemExit('Blade cache key or seeded binary xxh128 byte order differs')
+    file_hash = br'''<?php echo hash_file('XXH128', 'data:,a%00b', true, ['seed'=>-1]);
+        try { hash_file('md5', "a\0b"); } catch (ValueError $e) { echo $e->getMessage(); }'''
+    diagnostic = b'hash_file(): Argument #1 ($algo) must not contain any null bytes'
+    if run(['./php_blood', '--php'], file_hash) != (0, key[32:] + diagnostic, b''):
+        raise SystemExit('File hash bytes or PHP’s filename error attribution differ')
     tokenizer = ['./php_blood', '--php', '--tokenizer']
     tokens = br'''<?php
         echo token_name(T_PAAMAYIM_NEKUDOTAYIM), ':', token_name(259), "\n";
