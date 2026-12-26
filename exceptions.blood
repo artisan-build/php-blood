@@ -600,7 +600,26 @@ priv fn unwind(mut h: Heap, code: Vec<Instruction>, mut update_cell: u64, mut ou
         if frame.resume is .CacheCast { method, id: cache } && method != "__toString" {
             finish_cache_cast(mut h, code, cache, .Binary([]), mut out)
         }
-        if frame.resume is .FilterStep { method, level: _, advancing: _ } && code[frame.caller].words[0] == "invoke" {
+        // FilterIterator publishes current() during key(), but unlike
+        // IteratorIterator it retracts that candidate if key() throws.
+        if frame.resume is .FilterStep { method: _, level, advancing: _, source } && source == "key" {
+            let w = code[frame.caller].words
+            let slot: u64 = if w[0] == "invoke" { 3 } else { 1 }
+            if h.cells[frame.vars[variable(w[slot])]].value is .Object(driver) {
+                let cursor = driver
+                for i in 0..level+1 {
+                    if recursive_wrapper(h.tables[cursor].lineage[0]) {
+                        let .Some(inner) = iterator_receiver(h, cursor) else { break }
+                        cursor = inner
+                    }
+                    if !inherits(h.tables[cursor], "FilterIterator") { break }
+                    if i == level && h.cells[h.tables[cursor].reflected_object].value is .Array(state) { set_detail(mut h, state, 1, .Undefined); break }
+                    let .Some(inner) = iterator_receiver(h, cursor) else { break }
+                    cursor = inner
+                }
+            }
+        }
+        if frame.resume is .FilterStep { method, level: _, advancing: _, source: _ } && code[frame.caller].words[0] == "invoke" {
             let receiver = frame.vars[variable(code[frame.caller].words[3])]
             if h.cells[receiver].value is .Object(driver) && recursive_wrapper(h.tables[driver].lineage[0]) && h.cells[h.tables[driver].reflected_object].value is .Array(stack) {
                 // A failed child rewind returns to its parent. A failed next

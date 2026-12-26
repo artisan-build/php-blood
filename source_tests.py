@@ -2708,6 +2708,10 @@ for ($i = 0; $i < 2; ++$i) {
         $i=new IteratorIterator(new Items); $n=2;
         $i->bump($n); var_dump($n);
         try { iterator_count($i); } catch (Exception $e) { echo $e; }
+        var_dump($i->valid(),$i->current(),$i->key());
+        class Keep extends FilterIterator { function accept(): bool { return true; } }
+        $i=new Keep(new Items);
+        try { $i->rewind(); } catch (Exception $e) { echo $e; }
         var_dump($i->valid(),$i->current(),$i->key());''')
     compare_source('nested filter rejection advances the inner iterator during rewind', b'''<?php
         $a=new CallbackFilterIterator(new ArrayIterator([1,2]),function($v){

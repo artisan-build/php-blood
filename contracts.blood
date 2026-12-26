@@ -171,6 +171,7 @@ priv fn member_subtype(code: Vec<Instruction>, child: str, parent: str) -> bool 
                 if code[i].words[0] != "implements" { continue }
                 let name = code[i].words[2]
                 if std.text.eq_ignore_ascii_case(name, parent) { return true }
+                if std.text.eq_ignore_ascii_case(name, "RecursiveIterator") && std.text.eq_ignore_ascii_case(parent, "Iterator") { return true }
                 if engine_interface(name) && std.text.eq_ignore_ascii_case(parent, "Random\\Engine") { return true }
                 if std.text.eq_ignore_ascii_case(name, "Throwable") && std.text.eq_ignore_ascii_case(parent, "Stringable") { return true }
                 if (parent == "iterable" || parent == "Traversable") && (iterator_interface(name) || std.text.eq_ignore_ascii_case(name, "Traversable")) { return true }
@@ -1066,22 +1067,25 @@ priv fn validate_class(mut h: Heap, code: Vec<Instruction>, at: u64, mut out: Ou
             }
             if w[0] == "implements" && collection_interface(w[2]) {
                 if !native_iterator.is_empty() && std.text.eq_ignore_ascii_case(w[2], "Iterator") { continue }
-                iterator = iterator || std.text.eq_ignore_ascii_case(w[2], "Iterator")
+                let recursive = std.text.eq_ignore_ascii_case(w[2], "RecursiveIterator")
+                iterator = iterator || recursive || std.text.eq_ignore_ascii_case(w[2], "Iterator")
                 aggregate = aggregate || std.text.eq_ignore_ascii_case(w[2], "IteratorAggregate")
                 traversable = traversable || std.text.eq_ignore_ascii_case(w[2], "Traversable")
                 serializable = serializable || std.text.eq_ignore_ascii_case(w[2], "Serializable")
                 for method in collection_methods(w[2]) {
+                    let contract = if recursive { synthetic_owner("RecursiveIterator", method) } else { w[2].clone() }
+                    if !native_iterator.is_empty() && contract == "Iterator" { continue }
                     let key = std.text.ascii_lower_str(method)
                     let target = implementation(code, owner, method)
                     if target != code.len() {
                         if own.contains(target) {
-                            collection_signature(code, target, owner, w[2], method, mut out)
+                            collection_signature(code, target, owner, contract, method, mut out)
                             if !out.fatal.is_empty() { return }
                         }
                         continue
                     }
                     if missing.contains(key) { continue }
-                    missing_method(mut names, missing.len(), "${w[2]}::$method")
+                    missing_method(mut names, missing.len(), "$contract::$method")
                     missing.push(move key)
                 }
                 continue
