@@ -75,6 +75,36 @@ priv fn file_status(h: Heap, op: str, name: Value, mut out: Output) -> Value {
     .Bool(false)
 }
 
+// A manifest can prove a literal match or miss, never an exhaustive listing.
+priv fn literal_glob(mut h: Heap, args: Vec<Value>, mut out: Output) -> Value {
+    let .Binary(pattern) = args[0] else { assert false; return .Null }
+    let flags = if args.len() == 2 && args[1] is .Int(n) { n } else { 0 }
+    if pattern.len() >= 4096 {
+        diagnose(mut out, "Warning: glob(): Pattern exceeds the maximum allowed length of 4096 characters")
+        return .Bool(false)
+    }
+    if (flags & 1073746108) != flags {
+        diagnose(mut out, "Warning: glob(): At least one of the passed flags is invalid or not supported on this platform")
+        return .Bool(false)
+    }
+    let path = binary_text(args[0])
+    if !pattern.is_empty() && (!path.starts_with("/") || path.contains("*") || path.contains("?") || path.contains("[") || path.contains("{") || path.contains("\\")) {
+        out.unsupported = true
+        return .Null
+    }
+    let directory = supplied_directory(h, path)
+    let file = supplied_index(h, path) < h.source_files.len()
+    if !directory && !file && !path.is_empty() && !h.missing_files.contains(path) { out.unsupported = true; return .Null }
+    let result = allocate(mut h)
+    if directory || ((flags & 1073741824) == 0 && (file || (flags & 16) != 0)) {
+        let matched = pattern.clone()
+        if directory && (flags & 8) != 0 && !path.ends_with("/") { matched.push(47) }
+        let cell = create(mut h, .Binary(move matched))
+        append_dense(mut h, result, cell)
+    }
+    .Array(result)
+}
+
 priv fn filename_match(h: Heap, args: Vec<Value>, mut out: Output) -> Value needs { Regex } {
     let .Binary(pattern) = args[0] else { assert false; return .Null }
     let .Binary(filename) = args[1] else { assert false; return .Null }

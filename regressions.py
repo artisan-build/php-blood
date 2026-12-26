@@ -69,6 +69,15 @@ def fixture_controls():
         raise SystemExit('PSR-4 file probes did not follow supplied directory parents')
     if run(command, checks.replace(b'absent.php', b'unknown.php'))[0] != 2:
         raise SystemExit('Unknown PSR-4 candidates must not count as absent')
+    glob = b'''<?php echo json_encode([
+        glob('/app/lib', GLOB_ONLYDIR | GLOB_MARK), glob('/app/target.php', GLOB_ONLYDIR),
+        glob('/app/absent.php', GLOB_NOCHECK), glob('/app/absent.php', GLOB_NOCHECK | GLOB_ONLYDIR)
+    ], JSON_UNESCAPED_SLASHES);'''
+    if run(command, glob) != (0, b'[["/app/lib/"],[],["/app/absent.php"],[]]', b''):
+        raise SystemExit('Literal glob lost directory filtering or missing-path fallback')
+    for pattern in (b'unknown', b'lib/*'):
+        if run(command, glob.replace(b'absent.php', pattern))[0] != 2:
+            raise SystemExit('A partial manifest cannot answer unknown glob patterns')
     read = b'''<?php set_error_handler(function ($level, $message) { echo $message, "\\n"; });
         var_dump(@file_get_contents(__DIR__."/absent.php"));'''
     warning = b'file_get_contents(/app/absent.php): Failed to open stream: No such file or directory\n'
