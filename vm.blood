@@ -1686,7 +1686,7 @@ priv fn compile_warning(mut warnings: Vec<UnitWarning>, unit: u64, line: u64, li
     else { warnings.push(UnitWarning { unit, line, message: move message, linking }) }
 }
 
-priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> bool needs { LibMath, Entropy, WallClock, Regex, Digest } {
+priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output, step_limit: u64) -> bool needs { LibMath, Entropy, WallClock, Regex, Digest } {
     if !code.is_empty() && code[code.len()-1].words[0] == "cli_arguments" {
         seed_arguments(mut h, code[code.len()-1])
         code.truncate(code.len()-1)
@@ -1853,7 +1853,7 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
     let strict = !code.is_empty() && code[0].words[0] == "strict"
     h.strict = strict
     let header = strict || (!code.is_empty() && code[0].words[0] == "weak")
-    execute_code(mut h, mut code, if header { 1 } else { 0 }, mut out)
+    execute_code(mut h, mut code, if header { 1 } else { 0 }, mut out, step_limit)
 }
 
 // PHP finishes a compiled variable update even with an exception pending.
@@ -1894,7 +1894,7 @@ priv fn interrupted_update(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, cel
     }
 }
 
-priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut out: Output) -> bool needs { LibMath, Entropy, WallClock, Regex, Digest } {
+priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut out: Output, step_limit: u64) -> bool needs { LibMath, Entropy, WallClock, Regex, Digest } {
     let main_strict = !code.is_empty() && code[0].words[0] == "strict"
     let pc = start
     let steps: u64 = 0
@@ -2028,7 +2028,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         h.strict = strict
         out.line = ins.line
         steps += 1
-        if steps > 100000 || op == "skipped_command" || op == "unlinked_call" { return false }
+        if steps > step_limit || op == "skipped_command" || op == "unlinked_call" { return false }
         let next = pc+1
         if op == "yield" || op == "relay" { next = pause_generator(mut h, code, pc, mut out) }
         else if op == "tick" {

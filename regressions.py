@@ -35,6 +35,12 @@ def fixture_controls():
             command.extend(['--loader-unit', '0.php', f'c{i}.php', '0'])
         if run(command, b'<?php echo 1;')[0] != expected:
             raise SystemExit('Incorrect bundle group limit')
+    for mode, iterations, succeeds in [('--bundle', 10000, False), ('--application-bundle', 10000, True),
+                                       ('--application-bundle', 30000, False)]:
+        loop = f'<?php for ($i=0;$i<{iterations};$i++) {{}} echo $i;'.encode()
+        expected = (0, str(iterations).encode(), b'') if succeeds else (2, b'', b'Prototype execution limit on line 1\n')
+        if run(['./php_blood', '--php', mode, str(len(loop))], loop) != expected:
+            raise SystemExit('Incorrect bundle execution limit')
     application = ['./php_blood', '--php', '--application-bundle', '13', '--source-unit', 'pad.php']
     size = 4 * 1024 * 1024 - 13 - len('pad.php')
     payload = b'<?php echo 1;' + b' ' * size
