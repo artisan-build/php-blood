@@ -175,6 +175,7 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
         "error_reporting" => out.reporting_setting,
         "zend.assertions" => h.assertion_setting,
         "zend_test.quantity_value" => h.test_quantity,
+        "memory_limit" => h.memory_limit,
         "zend.enable_gc" => h.gc_setting,
         "zend.exception_string_param_max_len" => h.limit_setting,
         "zend.exception_ignore_args" => h.ignore_setting,
@@ -254,6 +255,12 @@ priv fn trace_ini(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Va
     } else if name == "zend_test.quantity_value" {
         let _ = ini_quantity(bytes, name, false, mut out)
         h.test_quantity.current = move bytes
+    } else if name == "memory_limit" {
+        // Only model the INI value. A low-limit failure depends on the
+        // live Zend allocator, which the Blood runtime does not share.
+        let value = ini_quantity(bytes, name, false, mut out)
+        if value >= 0 && value < 8388608 { out.unsupported = true; return .Null }
+        h.memory_limit.current = move bytes
     } else if assertions {
         let value = ini_quantity(bytes, name, false, mut out)
         let previous = h.assertions

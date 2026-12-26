@@ -153,6 +153,19 @@ string(1) "1"
 '''
     if check_fixture(Path('cli_cache.phpt'), parse_fixture(cli_cache)) != 'pass':
         raise SystemExit('Lost read-only CLI cache setting')
+    memory = title + b'''--INI--
+memory_limit=16M
+--FILE--
+<?php $k='memory_limit'; var_dump(ini_set($k, '32M'), ini_get($k), get_cfg_var($k), ini_restore($k), ini_get($k));
+--EXPECT--
+string(3) "16M"
+string(3) "32M"
+string(3) "16M"
+NULL
+string(3) "16M"
+'''
+    if check_fixture(Path('memory.phpt'), parse_fixture(memory)) != 'pass':
+        raise SystemExit('Lost the distinction between configured and live memory limits')
     for mask, result in [(b'-1', b'-1'), (b'0x7FFEBFFF & ~0x400', b'0')]:
         cached = title + b'''--EXTENSIONS--
 opcache
@@ -332,6 +345,7 @@ bool(true)
         if not fixture or fixture[3] != {b'precision': digits}:
             raise SystemExit(f'Lost PHPT precision: {digits}')
     for section in [b'--INI--\nopcache.optimization_level=-2', b'--INI--\nopcache.optimization_level=0;foo',
+                    b'--INI--\nmemory_limit=-1', b'--INI--\nmemory_limit=129M', b'--INI--\nmemory_limit=7M',
                     b'--INI--\nopcache.enable_cli=2', b'--INI--\nopcache.enable_cli=1;foo',
                     b'--INI--\narg_separator.output=;', b'--INI--\narg_separator.output=&amp;',
                     b'--INI--\npcre.jit=1', b'--INI--\npcre.recursion_limit=100001', b'--INI--\npcre.backtrack_limit=1000001',
