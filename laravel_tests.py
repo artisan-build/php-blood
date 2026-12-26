@@ -569,7 +569,8 @@ def main():
                 }''')
     if args.artisan:
         probes = {'artisan --version': ([], ['--version']),
-                  'artisan route:list --json': ([], ['route:list', '--json'])}
+                  'artisan route:list --json': ([], ['route:list', '--json']),
+                  'artisan env': ([], ['env'])}
     elif args.defaults:
         probes = {f'{method} {uri}': (front_paths, front_code % (method, uri)) for method, uri in [
             ('GET', '/up'), ('HEAD', '/up'), ('POST', '/up'), ('GET', '/missing')]}
@@ -713,6 +714,9 @@ def main():
             command.extend(['--iconv', '--session-interfaces', '--pdo-constants'])
         elif name == 'Environment file':
             command.append('--iconv')
+        if name == 'artisan env':
+            command.append('--dom-html')
+            manifest[ILLUMINATE + 'Console/resources/views/components/line.php'] = ILLUMINATE + component
         if args.artisan:
             command.append('--register-args')
             for key, value in env.items():
@@ -738,6 +742,8 @@ def main():
             manifest[prefix + 'Resources/unidata/lowerCase.php'] = prefix + 'Mbstring.php'
             if default_providers:
                 manifest[prefix + 'Resources/unidata/upperCase.php'] = prefix + 'Mbstring.php'
+            if name == 'artisan env':
+                manifest[prefix + 'Resources/unidata/eastAsianWidthRegexp.php'] = prefix + 'Mbstring.php'
             if args.defaults:
                 for table in ('titleCaseRegexp', 'titleCase'):
                     manifest[prefix + f'Resources/unidata/{table}.php'] = prefix + 'Mbstring.php'

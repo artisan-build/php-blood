@@ -11,9 +11,25 @@ from source_tests import survey
 
 
 def fixture_controls():
-    optional = b'''<?php var_dump(function_exists('iconv_substr'), interface_exists('SessionHandlerInterface'));'''
-    if run(['./php_blood', '--php'], optional) != (0, b'bool(false)\nbool(false)\n', b''):
+    optional = b'''<?php var_dump(function_exists('iconv_substr'), interface_exists('SessionHandlerInterface'),
+                                  class_exists('DOMDocument'), defined('LIBXML_NOERROR'));'''
+    if run(['./php_blood', '--php'], optional) != (0, b'bool(false)\n' * 4, b''):
         raise SystemExit('Optional application extensions leaked into the default CLI')
+    dom = ['./php_blood', '--php', '--dom-html']
+    markup = '''<?php
+        $d = new DOMDocument;
+        $d->loadHTML('<SPAN CLASS=blue>é&amp;&#233;<!--skip--><b>B</b></SPAN>');
+        $s = $d->getElementsByTagName('span')->item(0);
+        echo $d->getElementsByTagName('SPAN')->length, ':', $s->getAttribute('class'), ':', $s->nodeValue;
+        foreach ($s->childNodes as $n) echo ':', $n->nodeName;
+        echo $s->childNodes->item(0)->nextSibling->nextSibling === $d->getElementsByTagName('b')->item(0);
+        $d->loadHTML('<?xml encoding="UTF-8"><p>é</p>', LIBXML_HTML_NODEFDTD | LIBXML_NOBLANKS);
+        echo ':', $d->getElementsByTagName('body')->item(0)->nodeValue, ':', count($d->getElementsByTagName('span'));'''
+    if run(dom, markup.encode()) != (0, '0:blue:Ã©&éB:#text:#comment:b1:é:0'.encode(), b''):
+        raise SystemExit('Legacy HTML encoding, case, sibling identity or document replacement differs')
+    for value in [b'str_repeat("<br>",513)', b'str_repeat("<div>",34)', br'"a\0b"', b'"<p>x</p>", -1']:
+        if run(dom, b'<?php $d=new DOMDocument; $d->loadHTML(' + value + b');')[0] != 2:
+            raise SystemExit('Out-of-scope HTML must not yield a partial document')
     extensions = ['./php_blood', '--php', '--iconv', '--session-interfaces']
     conversion = br'''<?php var_dump(iconv('UTF-8', 'UTF-8//IGNORE', "a\xffb"),
                                   @iconv('UTF-8', 'UTF-8//IGNORE', "a\xc2"));'''

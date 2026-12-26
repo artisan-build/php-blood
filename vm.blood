@@ -1689,13 +1689,18 @@ priv fn compile_warning(mut warnings: Vec<UnitWarning>, unit: u64, line: u64, li
     else { warnings.push(UnitWarning { unit, line, message: move message, linking }) }
 }
 
-priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output, step_limit: u64) -> bool needs { LibMath, Entropy, WallClock, Regex, Digest } {
+priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output, step_limit: u64) -> bool needs { LibMath, Entropy, WallClock, Regex, Digest, HtmlReader } {
     if !code.is_empty() && code[code.len()-1].words[0] == "cli_arguments" {
         seed_arguments(mut h, code[code.len()-1])
         code.truncate(code.len()-1)
     }
     if h.zend_test {
         let _ = register_constant(mut h, "ZEND_TEST_DEPRECATED", .Int(42), false, ["internal_deprecated", "n", "n"], mut out)
+    }
+    if h.dom_html {
+        let names = ["LIBXML_NOERROR", "LIBXML_NOWARNING", "LIBXML_COMPACT", "LIBXML_HTML_NODEFDTD", "LIBXML_NOBLANKS", "LIBXML_NOXMLDECL", "LIBXML_NONET"]
+        let flags: Vec<i64> = [32, 64, 65536, 4, 256, 2, 2048]
+        for i in 0..names.len() { let _ = register_constant(mut h, names[i].clone(), .Int(flags[i]), false, [], mut out) }
     }
     // PHP emits compile-time diagnostics even in branches that never run.
     let guards: Vec<u64> = []
@@ -1897,7 +1902,7 @@ priv fn interrupted_update(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, cel
     }
 }
 
-priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut out: Output, step_limit: u64) -> bool needs { LibMath, Entropy, WallClock, Regex, Digest } {
+priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut out: Output, step_limit: u64) -> bool needs { LibMath, Entropy, WallClock, Regex, Digest, HtmlReader } {
     let main_strict = !code.is_empty() && code[0].words[0] == "strict"
     let pc = start
     let steps: u64 = 0
@@ -3059,6 +3064,10 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let base = h.pending.len()
             h.pending.push(root)
             next = enter_destructor(mut h, code, pc, base, false, mut out)
+        } else if h.dom_html && op == "invoke" && std.text.eq_ignore_ascii_case(ins.words[1], "loadHTML") &&
+            h.cells[h.vars[variable(ins.words[3])]].value is .Object(doc) && h.tables[doc].lineage[0] == "DOMDocument" {
+            load_html(mut h, code, doc, ins.words, mut out)
+            if ins.words[3].starts_with("@") { bind(mut h, .Var(variable(ins.words[3])), 0) }
         } else if op == "invoke" && reflection_invoker(h, ins.words, h.vars) != 0 {
             if h.frames.len() >= 256 { return false }
             next = invoke_reflector(mut h, code, pc, mut out)

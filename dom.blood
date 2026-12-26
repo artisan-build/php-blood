@@ -1,0 +1,87 @@
+namespace php_blood
+
+priv extern service HtmlReader {
+    fn parse(input: [u8], flags: i64, mut result: [u8]) -> i32 = "kin_html"
+}
+
+// Field order is shared with the snapshot builder below. The lists and the
+// document's tag index hold the same objects, never copies of a subtree.
+priv fn dom_classes() -> str {
+    let s = "class DOMNodeList implements IteratorAggregate,Countable {private $$nodes;public $$length;"
+    s.push("function __construct($$nodes=[]){$$this->nodes=$$nodes;$$this->length=count($$nodes);}")
+    s.push("function count():int{return $$this->length;} function item(int $$index){return $$this->nodes[$$index]??null;}")
+    s.push("function getIterator():Traversable{return new ArrayIterator($$this->nodes);}}")
+    s.push("class DOMNode {public $$nodeName,$$nodeType,$$nodeValue,$$childNodes,$$previousSibling,$$nextSibling;}")
+    s.push("class DOMCharacterData extends DOMNode{} class DOMText extends DOMCharacterData{} class DOMComment extends DOMCharacterData{}")
+    s.push("class DOMCdataSection extends DOMText{} class DOMDocumentType extends DOMNode{} class DOMProcessingInstruction extends DOMNode{}")
+    s.push("class DOMElement extends DOMNode {private $$attributes; function getAttribute(string $$name):string{return $$this->attributes[$$name]??'';}}")
+    s.push("class DOMDocument extends DOMNode {private $$elements=[];function getElementsByTagName(string $$qualifiedName){")
+    s.push("$$found=[];foreach($$this->elements as $$el){if($$qualifiedName==='*'||$$el->nodeName===$$qualifiedName)$$found[]=$$el;}return new DOMNodeList($$found);}}")
+    move s
+}
+
+priv fn dom_children(mut h: Heap, code: Vec<Instruction>, id: u64, mut out: Output) -> u64 {
+    let .Object(list) = instantiate(mut h, code, "DOMNodeList", mut out) else { out.unsupported = true; return 0 }
+    let entries = allocate(mut h)
+    set_detail(mut h, list, 0, .Array(entries))
+    set_detail(mut h, list, 1, .Int(0))
+    set_detail(mut h, id, 3, .Object(list))
+    list
+}
+
+priv fn load_html(mut h: Heap, code: Vec<Instruction>, doc: u64, w: Vec<str>, mut out: Output) needs { HtmlReader } {
+    if w.len() < 5 || w.len() > 6 { out.unsupported = true; return }
+    let .Binary(input) = read_value(h, w[4], mut out) else { out.unsupported = true; return }
+    let .Int(flags) = (if w.len() == 6 { read_value(h, w[5], mut out) } else { Value.Int(0) }) else { out.unsupported = true; return }
+    let bytes = std.bytes.of_str(std.text.repeat("\0", 262144))
+    let used = HtmlReader.parse(input[..], flags, mut bytes)
+    if used <= 0 { out.unsupported = true; return }
+    let text = std.text.from_utf8_slice(bytes[..used.to_u64()]) ?? ""
+    if text.is_empty() { out.unsupported = true; return }
+    let fields = text.split("\0")
+    set_detail(mut h, doc, 0, .Binary(std.bytes.of_str("#document")))
+    set_detail(mut h, doc, 1, .Int(13))
+    let elements = allocate(mut h)
+    set_detail(mut h, doc, 6, .Array(elements))
+    let lists: Vec<u64> = [dom_children(mut h, code, doc, mut out)]
+    let i: u64 = 0
+    while i+1 < fields.len() {
+        let depth = fields[i].byte(0).to_u64()
+        let kind = fields[i].byte(1)
+        let name = match kind {
+            1 => "DOMElement", 3 => "DOMText", 4 => "DOMCdataSection", 7 => "DOMProcessingInstruction",
+            8 => "DOMComment", 14 => "DOMDocumentType", _ => { out.unsupported = true; return },
+        }
+        lists.truncate(depth)
+        let parent = lists[depth-1]
+        let .Array(children) = detail(h, parent, 0) else { out.unsupported = true; return }
+        let .Object(id) = instantiate(mut h, code, name, mut out) else { out.unsupported = true; return }
+        let count = h.tables[children].entries.len()
+        if count != 0 {
+            let .Object(prev) = detail(h, children, count-1) else { out.unsupported = true; return }
+            set_detail(mut h, prev, 5, .Object(id))
+            set_detail(mut h, id, 4, .Object(prev))
+        }
+        let child = create(mut h, .Object(id))
+        append_dense(mut h, children, child)
+        set_detail(mut h, parent, 1, .Int(count.to_i64()+1))
+        set_detail(mut h, id, 0, .Binary(std.bytes.of_str(fields[i+1])))
+        set_detail(mut h, id, 1, .Int(if kind == 14 { 10 } else { kind.to_i64() }))
+        if kind != 14 { set_detail(mut h, id, 2, .Binary(std.bytes.of_str(fields[i+2]))) }
+        lists.push(dom_children(mut h, code, id, mut out))
+        i += 3
+        if kind == 1 {
+            let element = create(mut h, .Object(id))
+            append_dense(mut h, elements, element)
+            let attrs = allocate(mut h)
+            set_detail(mut h, id, 6, .Array(attrs))
+            while !fields[i].is_empty() {
+                let value = create(mut h, .Binary(std.bytes.of_str(fields[i+1])))
+                insert(mut h, attrs, .Binary(std.bytes.of_str(fields[i])), value)
+                i += 2
+            }
+        }
+        i += 1
+    }
+    write_slot(mut h, w[2], .Bool(true), mut out)
+}
