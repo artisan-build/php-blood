@@ -39,15 +39,24 @@ priv fn fixed_update(mut h: Heap, code: Vec<Instruction>, owner: str, kind: str,
     }
 }
 
+// The signature of a callable may only become known at runtime. Check the
+// last read before copying an intermediate array or warning about its root.
+priv fn reference_chain(h: Heap, code: Vec<Instruction>, pc: u64) -> u64 {
+    let end = pc
+    while end+1 < code.len() && code[end+1].words[0] == "dimension" && code[end+1].words[1].starts_with("${code[end].words[2]}/") { end += 1 }
+    if end > pc && end+1 < code.len() && (reference_dimension(h, code, end) || named_reference(h, code, code[end+1], code[end].words[2])) { return end }
+    pc
+}
+
 priv fn dimension_op(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> u64 {
     let w = code[pc].words
     let path = if w[0] == "ref" { w[2].clone() } else { w[1].clone() }
     let parts = path.split("/")
     let root = h.vars[variable(parts[0])]
-    if w[0] == "dimension" && code[pc].target == std.u64.MAX-2 && h.cells[root].value is .Array(_) {
-        let end = pc
-        while end+1 < code.len() && code[end+1].words[0] == "dimension" && code[end+1].words[1].starts_with("${code[end].words[2]}/") { end += 1 }
-        if end > pc && end+1 < code.len() && (reference_dimension(h, code, end) || named_reference(h, code, code[end+1], code[end].words[2])) {
+    if w[0] == "dimension" && (code[pc].target == std.u64.MAX-2 || !parts[0].starts_with("@")) &&
+        (root == 0 || h.cells[root].value is .Array(_) || h.cells[root].value == Value.Null) {
+        let end = reference_chain(h, code, pc)
+        if end > pc {
             let address = path.clone()
             for i in pc+1..end+1 { address.push(code[i].words[1][code[i-1].words[2].len()..]) }
             let named = code[end+1].words[0] == "spread_args"

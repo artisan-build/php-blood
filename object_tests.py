@@ -28,6 +28,16 @@ def dispatch():
         }
         function f(){echo 'call'; return 6;}
         $x=new A; $v=3; var_dump($x->a->b=$v); $x->a->b=f();''')
+    compare_source('each offset can supply the next ArrayAccess receiver', b'''<?php
+        class Bag implements ArrayAccess {
+            function offsetExists($key):bool { return true; }
+            function offsetGet($key):mixed { echo $key; return $key==='config' ? new Bag : ['ok']; }
+            function offsetSet($key,$value):void {}
+            function offsetUnset($key):void {}
+        }
+        $app=new Bag; $apps=[$app];
+        var_dump($app['config']['view.paths'], $apps[0]['config']['view.paths'][0]);
+        $set=function(&$v){$v=42;}; $a=[[1]]; $set($a[0][0]); $set($b[2][3]); var_dump($a,$b);''')
     diagnostics('quiet reads keep the original receiver and key through offsetExists', b'''<?php
         class A implements ArrayAccess {
             function offsetExists($n):bool { global $obj,$key; $obj=null; $key='new'; return $n==='old'; }
