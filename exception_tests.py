@@ -159,6 +159,13 @@ def transfers():
     compare_source('empty eval differs from whitespace and leaves no included file', b'''<?php
         var_dump(eval(''),eval(' '),eval('return 42;'),get_included_files());
         eval('function f(){return debug_backtrace();} var_dump(f());');''')
+    compare_source('a static call can return empty code or throw before eval', b'''<?php
+        class Factory {
+            static function source($fail) { if ($fail) throw new Exception('stopped'); return ''; }
+            static function run($fail) { return eval(self::source($fail)); }
+        }
+        var_dump(Factory::run(false));
+        try { Factory::run(true); } catch (Exception $e) { echo $e->getMessage(); }''')
     compare_source('eval binds declarations after a throwing compile warning but not a cast warning', b'''<?php
         set_error_handler(function($n,$m,$file,$line){
             var_dump($file,$line,class_exists('A',false));debug_print_backtrace();throw new Exception;

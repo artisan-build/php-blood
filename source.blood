@@ -1575,6 +1575,12 @@ priv fn eval_literal(mut p: Parser) -> str fails { std.Malformed } {
     p.cursor += 1
     expect(mut p, "(")?
     let line = row(p)
+    if p.cursor+3 < p.tokens.len() && p.tokens[p.cursor+1].text == "::" && p.tokens[p.cursor+3].text == "(" {
+        // A static method can throw before eval receives any source. Only
+        // the empty string needs no linked body; refuse other results.
+        let slot = expression(mut p)?
+        return eval_candidates(mut p, line, slot, [""])?
+    }
     if peek(p) == "sprintf" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" && p.tokens[p.cursor+2].text.starts_with("'") {
         // Compile one property declaration, never arbitrary formatted source.
         let format = std.text.from_utf8_slice(quoted_bytes(mut p.code, p.tokens[p.cursor+2].text, line)?)?

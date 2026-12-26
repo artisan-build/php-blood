@@ -95,6 +95,10 @@ def fixture_controls():
         raise SystemExit('A loader method leaked its class scope or broke a function-local jump')
     if run(command, start + b'optional();')[0] != 2:
         raise SystemExit('Executed a library call without a supplied implementation')
+    dynamic = b'''<?php class Factory { static function source() { return 'echo 42;'; } }
+        eval(Factory::source());'''
+    if run(['./php_blood', '--php'], dynamic)[:2] != (2, b''):
+        raise SystemExit('Executed unlinked code returned by a static method')
     command = ['./php_blood', '--php', '--source-unit', 'load.php',
                '<?php spl_autoload_register(function($c){echo $c; $file=__DIR__."/".$c.".php";require $file;});',
                '--loader-unit', 'load.php', 'C.php', '<?php class C {use T;}',
