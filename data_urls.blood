@@ -1857,8 +1857,10 @@ priv fn terminal_stream(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<
         (op == "file" && args.len() > 1 && args[1] is .Int(flags) && (flags & 1) != 0)
     let path = if prefix.starts_with("data:") { "" } else { binary_text(args[0]) }
     let key = local_file_key(path)
-    if op == "realpath" && path.starts_with("/") && (path.contains("/../") || path.contains("/./")) {
-        key = manifest_path(h, path)
+    let trailing = op == "realpath" && key.len() > 1 && key.ends_with("/")
+    if trailing { key = key[..key.len()-1].clone() }
+    if op == "realpath" && (key.contains("/../") || key.contains("/./")) {
+        key = manifest_path(h, key)
         if key.is_empty() { out.unsupported = true; return .Null }
     }
     let resolved = search && !key.is_empty()
@@ -1889,9 +1891,11 @@ priv fn terminal_stream(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<
         return .Null
     }
     if op == "realpath" {
-        if source && path.contains("://") { return .Bool(false) }
+        let directory = !source && supplied_directory(h, key)
+        if source && trailing { return .Bool(false) }
+        if (source || directory) && path.contains("://") { return .Bool(false) }
         if h.missing_files.contains(key) { return .Bool(false) }
-        if !source || key.contains("//") || key.contains("/./") || key.contains("/../") { out.unsupported = true; return .Null }
+        if (!source && !directory) || key.contains("//") || key.contains("/./") || key.contains("/../") { out.unsupported = true; return .Null }
         return .Binary(std.bytes.of_str(key))
     }
     let memory = !source && comma == input.len() && (prefix == "php://memory" || prefix == "php://temp")

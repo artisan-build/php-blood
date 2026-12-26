@@ -1,6 +1,7 @@
 """Opt-in comparisons against an installed, trusted Laravel application."""
 
 import argparse
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -113,7 +114,10 @@ def main():
     parser.add_argument('--bootstrap', action='store_true', help='also require bootstrap/app.php (PSR-4 install)')
     parser.add_argument('--kernel', action='store_true', help='also resolve the console and HTTP kernels (partial class map)')
     parser.add_argument('--filter', type=Path, help='PHP 8.5.7 filter.so for path and typed input comparisons')
+    parser.add_argument('--defaults', action='store_true', help='run only the front controller with Artisan-cached defaults')
     args = parser.parse_args()
+    if args.defaults and not args.filter:
+        parser.error('--defaults requires --kernel and --filter')
     app = args.app.resolve()
     php = [args.php.resolve(), '-n']
     if args.filter:
@@ -456,8 +460,10 @@ def main():
     mapped = {'vendor' + suffix for suffix in re.findall(r"\$vendorDir \. '(/[^']+)'", classmap)}
     failures = 0
     for name, (paths, probe) in probes.items():
-        manifest = units.copy()
         front = name == 'Front controller'
+        if args.defaults and not front:
+            continue
+        manifest = units.copy()
         if front:
             if (app / 'storage/framework/maintenance.php').exists():
                 parser.error('use a fixture without a maintenance script')
@@ -481,22 +487,58 @@ def main():
                 cache = root / 'cache'
                 cache.mkdir()
                 config = f'{root.name}/cache/config.php'
-                providers = r'Illuminate\Filesystem\FilesystemServiceProvider::class' if skeleton_probe else ''
-                view = ''
-                if health_probe:
-                    providers += r',Illuminate\View\ViewServiceProvider::class'
-                    view = "'view'=>['paths'=>[]],"
-                generated[config] = f"<?php return [{view}'app'=>['env'=>'testing','timezone'=>'UTC','providers'=>[{providers}]]];".encode()
-                (app / config).write_bytes(generated[config])
-                manifest[config] = ILLUMINATE + 'Foundation/Bootstrap/LoadConfiguration.php'
                 (cache / 'packages.php').write_bytes((app / packages).read_bytes())
+                if args.defaults:
+                    env = {f'APP_{key}_CACHE': str(cache / file) for key, file in [
+                        ('CONFIG', 'config.php'), ('PACKAGES', 'packages.php'), ('SERVICES', 'services.php'),
+                        ('ROUTES', 'routes-v7.php'), ('EVENTS', 'events.php')]}
+                    subprocess.run(php + ['artisan', 'config:cache'], cwd=app, env=env,
+                                   capture_output=True, timeout=30, check=True)
+                    generated[config] = (app / config).read_bytes()
+                    probe += 'var_dump($app->configurationIsCached(), array_keys($app->getLoadedProviders()));'
+                else:
+                    providers = r'Illuminate\Filesystem\FilesystemServiceProvider::class' if skeleton_probe else ''
+                    view = ''
+                    if health_probe:
+                        providers += r',Illuminate\View\ViewServiceProvider::class'
+                        view = "'view'=>['paths'=>[]],"
+                    generated[config] = f"<?php return [{view}'app'=>['env'=>'testing','timezone'=>'UTC','providers'=>[{providers}]]];".encode()
+                    (app / config).write_bytes(generated[config])
+                manifest[config] = ILLUMINATE + 'Foundation/Bootstrap/LoadConfiguration.php'
                 code += f'$bootstrap = __DIR__."/{root.name}";\n' + probe
-                subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
+                # Trace only the warm-up. The compared request has no tracing code.
+                warmup = code + ('echo json_encode(get_included_files());' if args.defaults else '')
+                warm = subprocess.run(php + ['-r', warmup], cwd=app, env={}, capture_output=True, timeout=30, check=True)
                 for file in ('packages.php', 'services.php'):
                     path = f'{root.name}/cache/{file}'
                     generated[path] = (cache / file).read_bytes()
                     manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
                 reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
+                if args.defaults:
+                    for filename in json.loads(warm.stdout.splitlines()[-1]):
+                        file = str(Path(filename).relative_to(app))
+                        if file.startswith(('vendor/', 'app/')):
+                            manifest.setdefault(file, LOADER)
+                    manifest['vendor/symfony/translation/Resources/data/parents.php'] = None
+                    # FileViewFinder resolves each directory even for JSON. Supply
+                    # a real child as evidence without rendering any Blade views.
+                    manifest['resources/views/welcome.blade.php'] = None
+                    views = {
+                        'laravel-exceptions': 'Foundation/Exceptions/views/404.blade.php',
+                        'laravel-exceptions-renderer': 'Foundation/resources/exceptions/renderer/components/section-container.blade.php',
+                        'notifications': 'Notifications/resources/views/email.blade.php',
+                        'pagination': 'Pagination/resources/views/simple-bootstrap-3.blade.php',
+                    }
+                    for child in views.values():
+                        manifest[ILLUMINATE + child] = None
+                    carbon = 'vendor/nesbot/carbon/src/Carbon/'
+                    lazy = 'vendor/nesbot/carbon/lazy/Carbon/'
+                    for kind in ('Protected', 'Unprotected'):
+                        manifest[lazy + kind + 'DatePeriod.php'] = None
+                    for stem in ('Translator', 'MessageFormatter/MessageFormatterMapper'):
+                        for kind in ('Strong', 'Weak'):
+                            manifest[lazy + stem + kind + 'Type.php'] = carbon + stem + '.php'
+                    manifest[carbon + 'Lang/en.php'] = carbon + 'AbstractTranslator.php'
         else:
             code += probe
             reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
@@ -505,6 +547,8 @@ def main():
         command = ['./php_blood', '--php', mode, str(len(source))]
         if args.filter:
             command.append('--filter')
+        if args.defaults:
+            command.extend(['--iconv', '--session-interfaces', '--pdo-constants'])
         if front or 'bootstrap/app.php' in probe:
             manifest.update(dict.fromkeys(['bootstrap/app.php', 'routes/console.php']))
         if skeleton_probe:
@@ -514,6 +558,9 @@ def main():
         if front or name in ('Request capture', 'Kernel handle'):
             prefix = 'vendor/symfony/polyfill-mbstring/'
             manifest[prefix + 'Resources/unidata/lowerCase.php'] = prefix + 'Mbstring.php'
+            if args.defaults:
+                for table in ('upperCase', 'titleCaseRegexp', 'titleCase'):
+                    manifest[prefix + f'Resources/unidata/{table}.php'] = prefix + 'Mbstring.php'
         for path, loader in manifest.items():
             body = generated[path] if path in generated else (app / path).read_bytes()
             command.extend(['--loader-unit', loader] if loader else ['--source-unit'])
@@ -526,6 +573,8 @@ def main():
             missing.extend(absent)
         if front:
             missing.append('storage/framework/maintenance.php')
+        if args.defaults:
+            missing.extend('resources/views/vendor/' + namespace for namespace in views)
         if skeleton_probe:
             missing.extend(['app/Listeners', f'{root.name}/cache/events.php', f'{root.name}/cache/routes-v7.php'])
         if paths == CONSOLE_KERNEL:
