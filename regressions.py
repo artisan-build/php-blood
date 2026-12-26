@@ -88,6 +88,15 @@ def fixture_controls():
     include = b'<?php require __DIR__."/data.php";'
     if run(assets[:3] + [str(len(include)), *assets[4:], '--asset', 'data.php', '13'], include + b'<?php echo 1;')[:2] != (2, b''):
         raise SystemExit('An asset became executable source')
+    render = '<?php function show($view,$data){extract($data);include __DIR__."/../views/$view.php";}'
+    views = ['./php_blood', '--php', '--source-unit', 'src/render.php', render,
+             '--loader-unit', 'src/render.php', 'views/line.php', '<b><?= $title ?></b>',
+             '--source-unit', 'views/other.php', 'outside', '--source-name', '/app/main.php']
+    page = b'''<?php require __DIR__."/src/render.php"; show('line',['title'=>'Hello']);'''
+    if run(views, page) != (0, b'<b>Hello</b>', b''):
+        raise SystemExit('A relative view include lost the calling scope')
+    if run(views, page.replace(b"'line'", b"'other'"))[:2] != (2, b''):
+        raise SystemExit('A computed view escaped its loader group')
     loader = '<?php class Loader { static function load() { require __DIR__."/target.php"; } }'
     source = b'''<?php require __DIR__."/loader.php";
         var_dump(class_exists("Target", false));
