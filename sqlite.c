@@ -31,7 +31,8 @@ static int stop(void *budget) { return --*(int *)budget <= 0; }
 
 // One prepared statement per call. The VM owns the database image, never a
 // native handle. Keep the image length, last row ID and change count across
-// calls. Return the used result bytes; zero rejects the entire operation.
+// calls. Return row bytes, or a negative constraint message length. Zero
+// rejects unsupported operations without exposing them as catchable errors.
 int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
                    uint8_t *image, size_t cap, int64_t *state, size_t count,
                    uint8_t *out, size_t limit) {
@@ -89,14 +90,20 @@ int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
             memcpy(out+pos, v, n+1); pos += n+1;
         }
     }
-    if (rc != SQLITE_DONE) goto done;
+    if (rc == SQLITE_CONSTRAINT) {
+        const char *message = sqlite3_errmsg(db);
+        size_t n = strlen(message);
+        if (!n || n > limit) goto done;
+        memcpy(out, message, n);
+        result = -(int64_t)n;
+    } else if (rc == SQLITE_DONE) result = pos;
+    else goto done;
     sqlite3_int64 length = 0;
     sqlite3_serialize(db, "main", &length, SQLITE_SERIALIZE_NOCOPY);
-    if (length < 0 || (size_t)length > cap) goto done;
+    if (length < 0 || (size_t)length > cap) { result = 0; goto done; }
     state[0] = length;
     state[1] = sqlite3_last_insert_rowid(db);
     if (!ddl && !sqlite3_stmt_readonly(stmt)) state[2] = sqlite3_changes(db);
-    result = pos;
 done:
     sqlite3_finalize(stmt);
     sqlite3_close(db);
