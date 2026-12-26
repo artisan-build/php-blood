@@ -1131,7 +1131,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             }
             h.filename = args[offset+1].clone()
             offset += 2
-            h.source_files.push(SuppliedFile { path: h.filename.clone(), bytes: input.view_of().to_vec() })
+            h.source_files.push(SuppliedFile { path: h.filename.clone(), bytes: input.view_of().to_vec(), modified: .None })
             let path = std.bytes.of_str(h.filename)
             let end = path.len()
             while end > 1 && path[end-1] != 47 { end -= 1 }
@@ -1140,7 +1140,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 let file = "$prefix${unit.name}"
                 if file == h.filename { return 2 }
                 if unit.missing { h.missing_files.push(move file); continue }
-                h.source_files.push(SuppliedFile { path: move file, bytes: std.bytes.of_str(unit.source) })
+                h.source_files.push(SuppliedFile { path: move file, bytes: std.bytes.of_str(unit.source), modified: .None })
             }
             // Data files participate in reads and listings, never in the compiler's units.
             while application && offset < args.len() && args[offset] == "--asset" {
@@ -1151,8 +1151,17 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 supplied += name.len()+size
                 let path = "$prefix$name"
                 if supplied > budget || h.missing_files.contains(path) || supplied_index(h, path) < h.source_files.len() { return 2 }
-                h.source_files.push(SuppliedFile { path: move path, bytes: helpers[cursor..cursor+size].to_vec() })
+                h.source_files.push(SuppliedFile { path: move path, bytes: helpers[cursor..cursor+size].to_vec(), modified: .None })
                 cursor += size
+                offset += 3
+            }
+            while application && offset < args.len() && args[offset] == "--mtime" {
+                if offset+2 >= args.len() || !unit_name(args[offset+1]) { return 2 }
+                supplied += args[offset+1].len()+args[offset+2].len()
+                let index = supplied_index(h, "$prefix${args[offset+1]}")
+                if supplied > budget || index == h.source_files.len() || h.source_files[index].modified is .Some(_) { return 2 }
+                let seconds = std.num.parse_i64(args[offset+2]) ?? return 2
+                h.source_files[index].modified = .Some(seconds)
                 offset += 3
             }
             while offset < args.len() && args[offset] == "--directory-order" {

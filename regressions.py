@@ -20,6 +20,11 @@ def fixture_controls():
     key = b'155e95feca91f035de5b074dd0b45007' + bytes.fromhex('166fb51e8b43cca4657ae23ae06768e6')
     if run(['./php_blood', '--php'], hashes) != (0, key, b''):
         raise SystemExit('Blade cache key or seeded binary xxh128 byte order differs')
+    file_hash = br'''<?php echo hash_file('XXH128', 'data:,a%00b', true, ['seed'=>-1]);
+        try { hash_file('md5', "a\0b"); } catch (ValueError $e) { echo $e->getMessage(); }'''
+    diagnostic = b'hash_file(): Argument #1 ($algo) must not contain any null bytes'
+    if run(['./php_blood', '--php'], file_hash) != (0, key[32:] + diagnostic, b''):
+        raise SystemExit('File hash bytes or PHP’s filename error attribution differ')
     tokenizer = ['./php_blood', '--php', '--tokenizer']
     tokens = br'''<?php
         echo token_name(T_PAAMAYIM_NEKUDOTAYIM), ':', token_name(259), "\n";
@@ -119,6 +124,13 @@ def fixture_controls():
     listing = ['--directory-order', 'res', 'bin,.,data,..']
     if run(assets + files + listing, read + b'\xff\0a\x80') != (0, b'data:\xff\0a', b''):
         raise SystemExit('Binary assets must preserve bytes and participate in directory listings')
+    times = b'''<?php var_dump(filemtime(__FILE__), filemtime(__DIR__.'/res/bin/../data'), filemtime(__DIR__.'/res//data'));'''
+    dated = assets[:3] + [str(len(times)), *assets[4:], *files, '--mtime', 'index.php', '0']
+    if run(dated + ['--mtime', 'res/data', '-3'], times + b'abcd') != (0, b'int(0)\nint(-3)\nint(-3)\n', b''):
+        raise SystemExit('Supplied modification times must preserve zero and pre-epoch seconds')
+    for extra in [[], ['--mtime', 'index.php', '2'], ['--mtime', 'missing', '0'], ['--mtime', 'res/data', '2.5']]:
+        if run(dated + extra, times + b'abcd')[0] != 2:
+            raise SystemExit('Missing, duplicate or malformed file metadata must not invent a timestamp')
     for name in ['../data', 'index.php', 'res/data', 'res//data']:
         if run(assets + files + ['--asset', name, '0'], read + b'abcd')[0] != 2:
             raise SystemExit('Accepted an invalid asset path or duplicate')

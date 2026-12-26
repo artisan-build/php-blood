@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -144,6 +145,13 @@ COMPONENTS = {
     'Str': (['Macroable/Traits/Macroable.php', 'Support/Str.php'],
             r'var_dump(Illuminate\Support\Str::after("hello world"," "));'),
 }
+
+
+def view_times(app, view, compiled):
+    # Laravel treats equal whole seconds as expired. Only touch the private copy.
+    original = (app / view).stat().st_mtime_ns // 1_000_000_000
+    os.utime(app / compiled, (original + 1, original + 1))
+    return {view: original, compiled: (app / compiled).stat().st_mtime_ns // 1_000_000_000}
 
 
 def main():
@@ -558,19 +566,20 @@ def main():
                 'Foundation/Http/Middleware/TransformsRequest.php', 'Foundation/Http/Middleware/ConvertEmptyStringsToNull.php',
                 'Support/Defer/DeferredCallbackCollection.php', 'View/Component.php',
             ]))
-            front_code = r'''
+            request_setup = r'''
                 $_SERVER = ['REQUEST_METHOD'=>'%s', 'REQUEST_URI'=>'%s', 'HTTP_HOST'=>'kin.example',
-                            'HTTP_ACCEPT'=>'application/json',
+                            'HTTP_ACCEPT'=>'%s',
                             'APP_CONFIG_CACHE'=>$bootstrap.'/cache/config.php',
                             'APP_SERVICES_CACHE'=>$bootstrap.'/cache/services.php',
                             'APP_PACKAGES_CACHE'=>$bootstrap.'/cache/packages.php',
                             'APP_EVENTS_CACHE'=>$bootstrap.'/cache/events.php',
                             'APP_ROUTES_CACHE'=>$bootstrap.'/cache/routes-v7.php'];
-                $_GET = ['name'=>'  Kin ', 'empty'=>'  ', 'password'=>'  keep  '];
+                $_GET = ['name'=>'  Kin ', 'empty'=>'  ', 'password'=>'  keep  '];'''
+            front_code = request_setup + r'''
                 require __DIR__.'/public/index.php';
                 var_dump(http_response_code(), $app->isBooted(), is_float(LARAVEL_START),
                          $app->getCachedServicesPath() === $_SERVER['APP_SERVICES_CACHE'], $app['request']->query());'''
-            probes['Front controller'] = (front_paths, front_code % ('GET', '/up'))
+            probes['Front controller'] = (front_paths, front_code % ('GET', '/up', 'application/json'))
             probes['Router dispatch'] = (list(dict.fromkeys(standalone)), r'''
                 $app = new Illuminate\Container\Container;
                 $events = new Illuminate\Events\Dispatcher($app);
@@ -601,14 +610,23 @@ def main():
                   'artisan route:list --json': ([], ['route:list', '--json']),
                   'artisan env': ([], ['env'])}
     elif args.defaults:
-        probes = {f'{method} {uri}': (front_paths, front_code % (method, uri)) for method, uri in [
+        probes = {f'{method} {uri}': (front_paths, front_code % (method, uri, 'application/json')) for method, uri in [
             ('GET', '/up'), ('HEAD', '/up'), ('POST', '/up'), ('GET', '/missing')]}
-        probes['Uncached GET /up'] = ([*front_paths, 'vendor/symfony/polyfill-ctype/Ctype.php'], front_code % ('GET', '/up'))
+        probes['Uncached GET /up'] = ([*front_paths, 'vendor/symfony/polyfill-ctype/Ctype.php'], front_code % ('GET', '/up', 'application/json'))
+        # index.php defines LARAVEL_START, which adds elapsed time to the HTML.
+        # Enter the application directly so neither side needs output rewriting.
+        probes['HTML GET /up'] = (front_paths, request_setup % ('GET', '/up', 'text/html') + r'''
+            require __DIR__.'/vendor/autoload.php';
+            $app = require __DIR__.'/bootstrap/app.php';
+            $app->handleRequest(Illuminate\Http\Request::capture());
+            var_dump(http_response_code(), $app->isBooted(), defined('LARAVEL_START'),
+                     $app->getCachedServicesPath() === $_SERVER['APP_SERVICES_CACHE'], $app['request']->query());''')
     classmap = (app / 'vendor/composer/autoload_classmap.php').read_text()
     mapped = {'vendor' + suffix for suffix in re.findall(r"\$vendorDir \. '(/[^']+)'", classmap)}
     failures = 0
     compiled_view = None
     for name, (paths, probe) in probes.items():
+        html_request = name == 'HTML GET /up'
         front = args.defaults or name == 'Front controller'
         manifest = units.copy()
         ordering = []
@@ -660,6 +678,10 @@ def main():
                     env = {f'APP_{key}_CACHE': str(cache / file) for key, file in [
                         ('CONFIG', 'config.php'), ('PACKAGES', 'packages.php'), ('SERVICES', 'services.php'),
                         ('ROUTES', 'routes-v7.php'), ('EVENTS', 'events.php')]}
+                    if html_request:
+                        views_dir = root / 'views'
+                        views_dir.mkdir()
+                        env['VIEW_COMPILED_PATH'] = str(views_dir)
                     subprocess.run(php + ['artisan', 'config:cache'], cwd=app, env=env,
                                    capture_output=True, timeout=30, check=True)
                     generated[config] = (app / config).read_bytes()
@@ -700,10 +722,18 @@ def main():
                     path = f'{root.name}/cache/{file}'
                     generated[path] = (cache / file).read_bytes()
                     manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
+                if html_request:
+                    view, = views_dir.glob('*.php')
+                    path = str(view.relative_to(app))
+                    generated[path] = view.read_bytes()
+                    manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
+                    modified = view_times(app, health_view, path)
                 reference = subprocess.run(php + invocation, cwd=app, env=env, capture_output=True, timeout=30, check=True)
+                if html_request and (b'Application up' not in reference.stdout or b'Response rendered in' in reference.stdout):
+                    raise SystemExit('Expected the untimed Laravel HTML health view')
                 if args.defaults:
-                    # FileViewFinder resolves each directory even for JSON. Supply
-                    # a real child as evidence without rendering any Blade views.
+                    # FileViewFinder resolves each directory even for JSON.
+                    # Supply a real child to establish each directory.
                     manifest['resources/views/welcome.blade.php'] = None
                     views = {
                         'laravel-exceptions': 'Foundation/Exceptions/views/404.blade.php',
@@ -726,17 +756,16 @@ def main():
             if compiled_view is None:
                 raise SystemExit('Cannot render an unverified Blade compilation')
             with TemporaryDirectory(dir=app) as directory:
-                # Use Laravel's own cache name. Neither runtime receives a
-                # timestamp for bundled files, so use immutable cached views.
                 code += f'$view = __DIR__."/{health_view}"; $cache = __DIR__."/{Path(directory).name}";'
                 code += r'''$files = new Illuminate\Filesystem\Filesystem;
-                    $compiler = new Illuminate\View\Compilers\BladeCompiler($files, $cache, __DIR__, true, 'php', false);'''
+                    $compiler = new Illuminate\View\Compilers\BladeCompiler($files, $cache, __DIR__);'''
                 key = subprocess.check_output(php + ['-r', code + 'echo basename($compiler->getCompiledPath($view));'],
                                               cwd=app, env={}, timeout=30).decode()
                 if not re.fullmatch(r'[0-9a-f]{32}\.php', key):
                     raise SystemExit('Unexpected Blade cache filename')
                 path = f'{Path(directory).name}/{key}'
                 (app / path).write_bytes(compiled_view)
+                modified = view_times(app, health_view, path)
                 generated[path] = compiled_view
                 manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
                 code += probe
@@ -832,10 +861,13 @@ def main():
         for path in missing:
             if not (app / path).exists():
                 command.extend(['--missing-unit', path])
-        if name in ('Blade health source', 'Blade health render'):
+        if html_request or name in ('Blade health source', 'Blade health render'):
             body = (app / health_view).read_bytes()
             ordering.extend(['--asset', health_view, str(len(body))])
             source += body
+        if html_request or name == 'Blade health render':
+            for file, seconds in modified.items():
+                ordering.extend(['--mtime', file, str(seconds)])
         if args.artisan:
             folder = 'vendor/symfony/console/Resources'
             for file in sorted((app / folder).rglob('*')):
@@ -846,7 +878,7 @@ def main():
                     ordering.extend(['--asset', str(file.relative_to(app)), str(len(body))])
                     source += body
             ordering.extend(['--directory-order', folder, ','.join(directory_entries(folder)), '--', *probe])
-        timeout = 600 if args.artisan or (uncached and front) else 240 if health_probe or uncached or name == 'Kernel handle' else 60
+        timeout = 600 if args.artisan or html_request or (uncached and front) else 240 if health_probe or uncached or name == 'Kernel handle' else 60
         filename = app / ('artisan' if args.artisan else 'probe.php')
         actual = subprocess.run(command + ['--source-name', str(filename), *ordering], cwd=app if args.artisan else None,
                                 input=source, capture_output=True, timeout=timeout)

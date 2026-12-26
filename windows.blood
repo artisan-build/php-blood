@@ -5,7 +5,7 @@ priv extern service Digest {
     fn xxh128(data: [u8], seed: i64, mut output: [u8]) -> i32 = "kin_xxh128"
 }
 
-priv fn file_digest(op: str) -> bool { op == "md5_file" || op == "sha1_file" }
+priv fn file_digest(op: str) -> bool { op == "md5_file" || op == "sha1_file" || op == "hash_file" }
 
 priv fn iconv_window(op: str) -> bool { op == "iconv" || op == "iconv_substr" || op == "iconv_strlen" }
 
@@ -111,7 +111,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" || op == "php_uname" { return 0 }
     if op == "get_html_translation_table" || op == "localeconv" { return 0 }
     if class_probe(op) { return 1 }
-    if op == "hash" { return 2 }
+    if op == "hash" || op == "hash_file" { return 2 }
     if op == "md5" || op == "sha1" || file_digest(op) { return 1 }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" || op == "realpath" || op == "readfile" { return 1 }
     if op == "constant" || op == "defined" || op == "ini_parse_quantity" || op == "parse_ini_string" || op == "parse_ini_file" { return 1 }
@@ -297,6 +297,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "stream_copy_to_stream" => ["from", "to", "length", "offset"],
         "base64_decode" => ["string", "strict"],
         "hash" => ["algo", "data", "binary", "options"],
+        "hash_file" => ["algo", "filename", "binary", "options"],
         "md5" | "sha1" => ["string", "binary"],
         "md5_file" | "sha1_file" => ["filename", "binary"],
         "image_type_to_extension" => ["image_type", "include_dot"],
@@ -830,7 +831,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             if label == "mode" && args[i] == Value.Undefined { args[i] = .Int(0); continue }
         }
         if args[i] == Value.Undefined {
-            if op == "hash" && label == "binary" { args[i] = .Bool(false); continue }
+            if (op == "hash" || op == "hash_file") && label == "binary" { args[i] = .Bool(false); continue }
             if op == "error_log" { args[i] = if i == 1 { .Int(0) } else { .Null }; continue }
             if op == "stream_context_create" || label == "option_name" { args[i] = .Null; continue }
             if (preg_builtin(op) || op == "preg_split") && i >= 2 { args[i] = .Int(0); continue }
@@ -1037,7 +1038,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             out.fatal = "TypeError: $op(): Argument $parameter must be of type $expected, ${given_type(h, raw)} given"
             return .Null
         }
-        if (label == "destination" || label == "directory" || op == "fnmatch" || op == "glob" || file_digest(op) || file_highlight(op)) && value is .Binary(bytes) && bytes.contains(0) {
+        if (label == "destination" || label == "directory" || op == "fnmatch" || op == "glob" || (file_digest(op) && op != "hash_file") || file_highlight(op)) && value is .Binary(bytes) && bytes.contains(0) {
             out.fatal = "ValueError: $op(): Argument $parameter must not contain any null bytes"
             return .Null
         }
@@ -1154,9 +1155,18 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if url_codec(op) { return url_bytes(op, args, mut out) }
     if op == "token_get_all" || op == "token_name" { return tokenizer_result(mut h, op, args, mut out) }
     if op == "hash" || op == "md5" || op == "sha1" || file_digest(op) {
-        let offset: u64 = if op == "hash" { 1 } else { 0 }
-        let algo = if op == "hash" { std.text.ascii_lower_str(binary_text(args[0])) } else { op.clone() }
-        if op == "hash" && algo != "xxh128" && algo != "md5" && algo != "sha1" { out.unsupported = true; return .Null }
+        let offset: u64 = if op == "hash" || op == "hash_file" { 1 } else { 0 }
+        let algo = if offset == 1 { std.text.ascii_lower_str(binary_text(args[0])) } else { op.clone() }
+        if offset == 1 && algo != "xxh128" && algo != "md5" && algo != "sha1" { out.unsupported = true; return .Null }
+        let input = if op == "hash_file" {
+            // PHP 8.5 checks the filename but reports parameter one (ext/hash/hash.c).
+            if args[1] is .Binary(path) && path.contains(0) {
+                out.fatal = "ValueError: hash_file(): Argument #1 ($$algo) must not contain any null bytes"
+                return .Null
+            }
+            inline_data(mut h, code, op, [args[1].clone()], mut out)
+        } else if file_digest(op) { inline_data(mut h, code, op, args, mut out) } else { args[offset].clone() }
+        let .Binary(bytes) = input else { return input }
         let seed: i64 = 0
         if algo == "xxh128" && args.len() == 4 && args[3] is .Array(options) {
             for entry in h.tables[options].entries {
@@ -1164,12 +1174,10 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
                 if binary_text(entry.key) == "secret" { out.unsupported = true; return .Null }
                 if binary_text(entry.key) == "seed" {
                     if h.cells[entry.cell].value is .Int(n) { seed = n }
-                    else { diagnose(mut out, "Deprecated: hash(): Passing a seed of a type other than int is deprecated because it is ignored") }
+                    else { diagnose(mut out, "Deprecated: $op(): Passing a seed of a type other than int is deprecated because it is ignored") }
                 }
             }
         }
-        let input = if file_digest(op) { inline_data(mut h, code, op, args, mut out) } else { args[offset].clone() }
-        let .Binary(bytes) = input else { return input }
         let digest = std.bytes.of_str(std.text.repeat("\x00", if algo.starts_with("sha1") { 20 } else { 16 }))
         let ok = if algo == "xxh128" { Digest.xxh128(bytes[..], seed, mut digest) } else { Digest.compute(bytes[..], mut digest) }
         if ok != 1 { out.unsupported = true; return .Null }
