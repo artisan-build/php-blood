@@ -2962,6 +2962,9 @@ for ($i = 0; $i < 2; ++$i) {
         foreach (['//h:1a','//h:0','//h:','//h:65536','//h:123456','//h?#'] as $u) {
             var_dump(parse_url($u),parse_url($u, PHP_URL_PORT));
         }''')
+    compare_source('the default POST size is visible but absent from startup configuration', b'''<?php
+        $key='post_max_size';
+        var_dump(ini_get($key),get_cfg_var($key),ini_set($key,'1M'),ini_restore($key),ini_get($key));''')
     compare_source('assertion flags preserve INI spelling and evaluate disabled arguments', b'''<?php
         $i = 0;
         var_dump(@assert_options(1, 'off'), ini_get('assert.active'), assert(++$i), $i);
