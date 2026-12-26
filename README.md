@@ -122,6 +122,8 @@ The same `--kernel` run separately constructs the HTTP kernel and router, regist
 
 For Symfony’s typed input and request path checks, run `make filter` and add `--filter .tools/php-8.5.7/modules/filter.so` to the `--kernel` comparison. Only the reference CLI loads the shared object. Kin’s opt-in `--filter` implements scalar raw, decimal integer and boolean `filter_var` operations with scalar and null-on-failure flags. Other filter modes, callbacks, nested options and array transformations remain unsupported. `FILTER_VALIDATE_INT` rejects `"02"` even though PHP casts it to 2. The comparison includes Symfony’s exception for that input.
 
+With `--kernel --filter`, the runner also dispatches two requests through the same standalone Laravel router. `/hi/Kin` and `/hi/Jo%20Li?x=7` exercise matching, decoded route parameters, the closure dispatcher and response preparation. Both runtimes explicitly require twelve contracts and traits before Composer loads the rest. The probe compares response status, content and content type. It uses a container and event dispatcher directly, without the application kernel, a network listener or an HTTP server.
+
 PHP activates `$_ENV` when it compiles a file mentioning the variable, even inside a function that never runs. Supplying the file is not enough: Kin waits until the loader selects it. This matters when dotenv loads its environment adapter.
 
 Dynamic libraries can contain calls to unavailable extensions. Kin stops with status 2 if execution reaches an unresolved call in a loader candidate or its dependencies. The main program still rejects unknown global calls before execution.
