@@ -1216,7 +1216,11 @@ priv fn include_unit(mut p: Parser, move directive: str) -> str fails { std.Malf
     let concat = p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "."
     let suffix = concat && is_variable(p) && (p.tokens[p.cursor+2].text == "'.inc'" || p.tokens[p.cursor+2].text == "\".inc\"" || p.tokens[p.cursor+2].text == "'.php'" || p.tokens[p.cursor+2].text == "\".php\"")
     let loader = ""
-    let computed = !concat && (is_variable(p) || static_access(p))
+    // A directory prefix followed by several concatenations is an expression,
+    // not a literal sibling. Keep its result inside the same loader manifest.
+    let joined = concat && p.cursor+3 < p.tokens.len() && p.tokens[p.cursor+3].text == "." &&
+        std.text.eq_ignore_ascii_case(peek(p), "__DIR__") && p.tokens[p.cursor+2].text != "DIRECTORY_SEPARATOR"
+    let computed = joined || (!concat && (is_variable(p) || static_access(p)))
     if computed && !p.including.is_empty() {
         let caller = p.units[p.including[p.including.len()-1]].name
         for unit in p.units { if unit.loader == caller { loader = caller.clone(); break } }

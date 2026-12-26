@@ -14,11 +14,18 @@ priv fn directory_constant(key: str) -> Value {
     }
 }
 
+// Resolve only the listing. PHP preserves the caller's dots in keys and
+// file names even when getRealPath() resolves the same path without them.
+priv fn iterator_listing(h: Heap, path: str) -> u64 {
+    if path.contains("/../") || path.contains("/./") { return listing_index(h, manifest_path(h, path)) }
+    listing_index(h, path)
+}
+
 // Iterators keep the directory path stable while their string value follows
 // the current leaf. A file info returned by current() owns the full path.
 priv fn directory_leaf(h: Heap, id: u64) -> str {
     let .Some(path) = h.tables[id].pathname else { return "" }
-    let list = listing_index(h, std.text.from_utf8_slice(path) ?? "")
+    let list = iterator_listing(h, std.text.from_utf8_slice(path) ?? "")
     let at = h.tables[id].cursor
     if list == h.listings.len() || at >= h.listings[list].names.len() { return "" }
     h.listings[list].names[at].clone()
@@ -35,7 +42,9 @@ priv fn directory_step(mut h: Heap, id: u64, method: str, args: Vec<Value>, mut 
         if args.is_empty() || args.len() > (if filesystem { 2 } else { 1 }) || !(args[0] is .Binary(_)) { out.unsupported = true; return .Null }
         let wrapper = wrapper_index(h, "file")
         if wrapper == h.wrappers.len() || !h.wrappers[wrapper].owner.is_empty() { out.unsupported = true; return .Null }
-        let list = listing_index(h, binary_text(args[0]))
+        let path = binary_text(args[0])
+        if path.ends_with("/") { path = path[..path.len()-1].clone() }
+        let list = iterator_listing(h, path)
         if list == h.listings.len() { out.unsupported = true; return .Null }
         let flags = if args.len() == 2 {
             let .Int(n) = args[1] else { out.unsupported = true; return .Null }
@@ -43,7 +52,7 @@ priv fn directory_step(mut h: Heap, id: u64, method: str, args: Vec<Value>, mut 
         } else if filesystem && !inherits(h.tables[id], "RecursiveDirectoryIterator") { 4096 } else { 0 }
         if (flags & (28672 | 256 | 32 | 16)) != flags || (flags & 240) == 48 { out.unsupported = true; return .Null }
         h.tables[id].spl_flags = flags
-        h.tables[id].pathname = .Some(std.bytes.of_str(h.listings[list].path))
+        h.tables[id].pathname = .Some(std.bytes.of_str(path))
     } else if !args.is_empty() && !(method == "hasChildren" && args.len() == 1 && args[0] is .Bool(_)) { out.unsupported = true; return .Null }
     let .Some(path) = h.tables[id].pathname.clone() else { out.unsupported = true; return .Null }
     let flags = h.tables[id].spl_flags
@@ -67,7 +76,7 @@ priv fn directory_step(mut h: Heap, id: u64, method: str, args: Vec<Value>, mut 
     if method == "getFilename" || method == "getSubPathname" || method == "__toString" { return .Binary(std.bytes.of_str(name)) }
     let dir = std.text.from_utf8_slice(path) ?? ""
     let full = "$dir/$name"
-    if method == "hasChildren" { return .Bool(!dot && !name.is_empty() && supplied_directory(h, full)) }
+    if method == "hasChildren" { return .Bool(!dot && !name.is_empty() && supplied_directory(h, manifest_path(h, full))) }
     if method == "key" {
         if !filesystem { return .Int(h.tables[id].cursor.to_i64()) }
         return .Binary(std.bytes.of_str(if (flags & 256) != 0 { name.clone() } else { full.clone() }))
