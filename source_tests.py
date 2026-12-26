@@ -1155,8 +1155,12 @@ if __name__ == '__main__':
         }
         var_dump(class_exists('Result',false));''')
     compare_source('tentative returns can be suppressed without weakening parameter checks', b'''<?php
-        class Clock extends DateTime {
+        trait Formatting {
             #[ReturnTypeWillChange] public function format($pattern) { return $pattern; }
+        }
+        trait Nested { use Formatting; }
+        class Clock extends DateTime {
+            use Nested;
             public function &getTimestamp() { static $n = 2; return $n; }
         }
         echo 'declared';''')
