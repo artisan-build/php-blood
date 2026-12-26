@@ -1006,8 +1006,15 @@ priv fn link_calls(mut p: Parser) fails { std.Malformed } {
             if target != std.u64.MAX {
                 // Two unconditional definitions fail at registration before any call.
                 if kind == "function" && p.code[target].words[0] == "function" { continue }
-                // Argument capture is linked statically. Reject ambiguous signatures.
-                if p.code[j].words[2..] != p.code[target].words[2..] { fail std.Malformed { at } }
+                // Conditional polyfills can differ in types and defaults. The
+                // active header checks those at entry, but argument capture
+                // still needs unambiguous names, references and variadics.
+                let first = p.code[target].words
+                let other = p.code[j].words
+                if first.len() != other.len() || first[2] != other[2] || variadic(first) != variadic(other) { fail std.Malformed { at } }
+                for n in 0..(first.len()-4)/3 {
+                    if first[4+3*n] != other[4+3*n] { fail std.Malformed { at } }
+                }
                 if kind == "conditional" { continue }
             }
             target = j
