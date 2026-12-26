@@ -15,6 +15,10 @@ def fixture_controls():
     if run(['./php_blood', '--php'], optional) != (0, b'bool(false)\nbool(false)\n', b''):
         raise SystemExit('Optional application extensions leaked into the default CLI')
     extensions = ['./php_blood', '--php', '--iconv', '--session-interfaces']
+    conversion = br'''<?php var_dump(iconv('UTF-8', 'UTF-8//IGNORE', "a\xffb"),
+                                  @iconv('UTF-8', 'UTF-8//IGNORE', "a\xc2"));'''
+    if run(extensions, conversion) != (0, b'string(2) "ab"\nbool(false)\n', b''):
+        raise SystemExit('iconv must distinguish illegal bytes from an incomplete final sequence')
     pdo = ['./php_blood', '--php', '--pdo-constants']
     if run(pdo, b'<?php echo PDO::FETCH_OBJ, ":", PDO::FETCH_GROUP | PDO::FETCH_ASSOC;') != (0, b'5:34', b''):
         raise SystemExit('Incorrect PDO fetch modes')

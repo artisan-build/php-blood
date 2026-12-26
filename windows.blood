@@ -6,7 +6,7 @@ priv extern service Digest {
 
 priv fn file_digest(op: str) -> bool { op == "md5_file" || op == "sha1_file" }
 
-priv fn iconv_window(op: str) -> bool { op == "iconv_substr" || op == "iconv_strlen" }
+priv fn iconv_window(op: str) -> bool { op == "iconv" || op == "iconv_substr" || op == "iconv_strlen" }
 
 priv fn string_window(op: str) -> bool {
     if iconv_window(op) { return true }
@@ -60,6 +60,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if op == "iconv" { return 3 }
     if op == "iconv_strlen" { return 1 }
     if op == "zend_weakmap_attach" { return 2 }
     if zend_test_builtin(op) { return if quantity_probe(op) || op == "zend_iterable" || op == "zend_weakmap_remove" || !zend_union(op).is_empty() { 1 } else { 0 } }
@@ -332,6 +333,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "strtr" => ["string", "from", "to"],
         "substr_replace" => ["string", "replace", "offset", "length"],
         "substr" => ["string", "offset", "length"],
+        "iconv" => ["from_encoding", "to_encoding", "string"],
         "iconv_substr" => ["string", "offset", "length", "encoding"],
         "iconv_strlen" => ["string", "encoding"],
         "array_slice" => ["array", "offset", "length", "preserve_keys"],
@@ -995,6 +997,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "dir_handle" => "?resource", "sorting_order" => "int",
             "context" | "stream_or_context" => if context_builtin(op) { "resource" } else { "?resource" },
             "option_name" => "?string",
+            "from_encoding" | "to_encoding" => "string",
             "table" => "int", "encoding" => if op == "get_html_translation_table" { "string" } else { "?string" },
             "resource" | "stream" | "stream_filter" | "brigade" => "resource", "type" => "?string", "ending" => "string",
             "bucket" => "StreamBucket", "buffer" => "string",
@@ -1235,17 +1238,27 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if rekeys_array(op) { return rekey_array(mut h, op, args, mut join, mut out) }
     if op == "array_fill" || op == "array_pad" { return fill_array(mut h, args, mut out) }
     if op == "array_change_key_case" { return change_key_case(mut h, args, mut out) }
-    let size = match args[0] {
+    let input: u64 = if op == "iconv" { 2 } else { 0 }
+    let size = match args[input] {
         .Array(id) => live_count(h.tables[id]),
         .Binary(bytes) => bytes.len().to_i64(),
         _ => { assert false; return .Null },
     }
-    if iconv_window(op) && args[0] is .Binary(text) {
-        let encoding = if argc == labels.len() && args[argc-1] != Value.Null { binary_text(args[argc-1]) } else { html_default(out) }
+    if iconv_window(op) && args[input] is .Binary(text) {
+        let encoding = if op == "iconv" { binary_text(args[0]) }
+            else if argc == labels.len() && args[argc-1] != Value.Null { binary_text(args[argc-1]) } else { html_default(out) }
         let name = std.text.ascii_lower_str(encoding)
         let ascii = name == "ascii" || name == "us-ascii"
         let utf = name == "utf-8" || name == "utf8"
         if !ascii && !utf && name != "iso-8859-1" && name != "latin1" { out.unsupported = true; return .Null }
+        let ignore = false
+        let kept: Vec<u8> = []
+        let start: u64 = 0
+        if op == "iconv" {
+            let to = std.text.ascii_lower_str(binary_text(args[1]))
+            ignore = to == "utf-8//ignore" || to == "utf8//ignore"
+            if !utf || (!ignore && to != "utf-8" && to != "utf8") { out.unsupported = true; return .Null }
+        }
         // The pinned glibc iconv accepts historical five- and six-byte
         // sequences. Validate the entire input even for an empty slice.
         let i: u64 = 0
@@ -1260,6 +1273,13 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
                 return .Bool(false)
             }
             if j != i+width || (b == 224 && text[i+1] < 160) || (b == 237 && text[i+1] >= 160) || (b == 240 && text[i+1] < 144) || (b == 248 && text[i+1] < 136) || (b == 252 && text[i+1] < 132) {
+                // IGNORE skips illegal bytes, but not an incomplete final sequence.
+                if ignore {
+                    for k in start..i { kept.push(text[k]) }
+                    i += 1
+                    start = i
+                    continue
+                }
                 diagnose(mut out, "Notice: $op(): Detected an illegal character in input string")
                 return .Bool(false)
             }
@@ -1267,6 +1287,11 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             i = j
         }
         if op == "iconv_strlen" { return .Int(size) }
+        if op == "iconv" {
+            if start == 0 { return args[2].clone() }
+            for k in start..text.len() { kept.push(text[k]) }
+            return .Binary(move kept)
+        }
     }
     let first: i64 = 0
     let stop = size

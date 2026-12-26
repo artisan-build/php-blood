@@ -4283,6 +4283,11 @@ foreach (['stdout', 'stderr', 'output'] as $name) {
         if (false) { function late($x) { return 0; } }
         else { function late($x) { return $x+1; } }
         var_dump(LATE(++$n), function_exists('Late'), is_callable('late'));''')
+    compare_source('conditional polyfills use the active defaults and types', b'''<?php
+        if (PHP_VERSION_ID < 80000) { function adapt($x='old') { return $x; } }
+        else { function adapt(int $x=7): string { return $x; } }
+        var_dump(adapt(), adapt(x: '12'));
+        try { adapt('bad'); } catch (TypeError $e) { echo $e->getMessage(); }''')
     compare_source('nested declaration escapes its frame and preserves references', b'''<?php
         function install() { function bump(&$n) { return ++$n; } }
         var_dump(function_exists('install'), function_exists('bump'));
