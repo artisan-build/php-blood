@@ -5,14 +5,94 @@ priv fn signed_int32(value: i64) -> i64 {
     if low >= 2147483648 { low-4294967296 } else { low }
 }
 
-priv fn cli_header(op: str, args: Vec<Value>, mut out: Output) -> Value {
+priv fn cookie_call(op: str) -> bool { op == "setcookie" || op == "setrawcookie" }
+
+priv fn cli_cookie(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    let expires: i64 = 0
+    let secure = false
+    let partitioned = false
+    let parts: Vec<Value> = [args[0].clone(), .Binary([]), .Binary([]), .Binary([]), .Binary([])]
+    if op == "setrawcookie" && args.len() > 1 { parts[1] = args[1].clone() }
+    if args.len() > 2 && args[2] is .Array(id) {
+        if args.len() > 3 {
+            out.fatal = "ArgumentCountError: $op(): Expects exactly 3 arguments when argument #3 ($$expires_or_options) is an array"
+            return .Null
+        }
+        for i in 0..h.tables[id].entries.len() {
+            let cell = h.tables[id].entries[i].cell
+            if cell == 0 { continue }
+            let key = h.tables[id].entries[i].key.clone()
+            if key is .Int(_) { out.fatal = "ValueError: $op(): option array cannot have numeric keys"; return .Null }
+            let name = binary_text(key)
+            let option = std.text.ascii_lower_str(name)
+            let value = h.cells[cell].value.clone()
+            if option == "secure" { secure = truth(h, value) }
+            else if option == "partitioned" { partitioned = truth(h, value) }
+            else if option == "expires" {
+                if convert(mut h, value, "int", mut out) is .Int(n) { expires = n }
+            } else if option == "path" || option == "domain" || option == "samesite" {
+                if value is .Object(obj) && inherits(h.tables[obj], "Stringable") { out.unsupported = true; return .Null }
+                let index: u64 = if option == "path" { 2 } else if option == "domain" { 3 } else { 4 }
+                parts[index] = convert(mut h, value, "string", mut out)
+                if !out.fatal.is_empty() { return .Null }
+            } else if option != "httponly" {
+                out.fatal = "ValueError: $op(): option \"$name\" is invalid"
+                return .Null
+            }
+        }
+    } else {
+        if args.len() > 2 && args[2] is .Int(n) { expires = n }
+        if args.len() > 3 { parts[2] = args[3].clone() }
+        if args.len() > 4 { parts[3] = args[4].clone() }
+    }
+    let illegal = "\",\", \";\", \" \", \"\\t\", \"\\r\", \"\\n\", \"\\013\", or \"\\014\""
+    let labels = ["Argument #1 ($$name)", "Argument #2 ($$value)", "\"path\" option", "\"domain\" option"]
+    let nul = false
+    let newline = false
+    for i in 0..parts.len() {
+        let .Binary(bytes) = parts[i] else { assert false; return .Null }
+        if i == 0 && bytes.is_empty() { out.fatal = "ValueError: $op(): Argument #1 ($$name) must not be empty"; return .Null }
+        let end = bytes.len()
+        if i == 4 && !partitioned { while end > 0 && numeric_space(bytes[end-1]) { end -= 1 } }
+        for j in 0..end {
+            let b = bytes[j]
+            // PHP's strpbrk stops at NUL; the later SAPI check sees the full header.
+            if b == 0 { nul = true; break }
+            if i == 4 { if b == 10 || b == 13 { newline = true }; continue }
+            if b == ',' || b == ';' || numeric_space(b) || (i == 0 && b == '=') {
+                let extra = if i == 0 { "\"=\", " } else { "" }
+                out.fatal = "ValueError: $op(): ${labels[i]} cannot contain $extra$illegal"
+                return .Null
+            }
+        }
+    }
+    if expires >= 253402300800 { out.fatal = "ValueError: $op(): \"expires\" option cannot have a year greater than 9999"; return .Null }
+    if partitioned && !secure { out.fatal = "ValueError: $op(): \"partitioned\" option cannot be used without \"secure\" option"; return .Null }
+    if headers_started(mut out) { return .Bool(false) }
+    if nul { diagnose(mut out, "Warning: Header may not contain NUL bytes"); return .Bool(false) }
+    if newline { diagnose(mut out, "Warning: Header may not contain more than a single header, new line detected"); return .Bool(false) }
+    .Bool(true)
+}
+
+priv fn mark_output(mut out: Output) {
     // Argument conversion itself may have printed an inline deprecation.
     if out.sent_line == 0 && out.buffers.is_empty() && out.data.len() != 0 && out.header_root == 0 {
         out.sent_line = out.line
         if out.sending is .None { out.sent_file = out.file.clone() }
     }
+}
+
+priv fn headers_started(mut out: Output) -> bool {
+    mark_output(mut out)
+    if out.sent_line == 0 { return false }
+    diagnose(mut out, "Warning: Cannot modify header information - headers already sent by (output started at ${out.sent_file}:${out.sent_line})")
+    true
+}
+
+priv fn cli_header(op: str, args: Vec<Value>, mut out: Output) -> Value {
     let old = out.response_code
     if op == "http_response_code" {
+        mark_output(mut out)
         if args.is_empty() || args[0] == Value.Int(0) { return if old == 0 { .Bool(false) } else { .Int(old) } }
         if out.sent_line != 0 {
             diagnose(mut out, "Warning: http_response_code(): Cannot set response code - headers already sent (output started at ${out.sent_file}:${out.sent_line})")
@@ -23,10 +103,7 @@ priv fn cli_header(op: str, args: Vec<Value>, mut out: Output) -> Value {
         out.response_code = signed_int32(value)
         return if old == 0 { .Bool(true) } else { .Int(old) }
     }
-    if out.sent_line != 0 {
-        diagnose(mut out, "Warning: Cannot modify header information - headers already sent by (output started at ${out.sent_file}:${out.sent_line})")
-        return .Null
-    }
+    if headers_started(mut out) { return .Null }
     if op == "header_remove" {
         if !args.is_empty() && binary_text(args[0]).contains(":") { diagnose(mut out, "Warning: Header to delete may not contain colon.") }
         return .Null
