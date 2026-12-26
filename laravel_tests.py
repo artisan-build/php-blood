@@ -300,6 +300,23 @@ def main():
             $data = ['marginTop'=>1, 'bgColor'=>'blue', 'fgColor'=>'white', 'title'=>'info', 'content'=>'a & <b>'];
             var_dump($compile->invoke($line, 'line', $data),
                      $compile->invoke($line, 'alert', ['content'=>'different']), ob_get_level());''')
+        health_view = ILLUMINATE + 'Foundation/resources/health-up.blade.php'
+        probes['Blade compiler'] = ([
+            'View/Compilers/BladeCompiler.php', 'View/Compilers/Compiler.php', 'View/Compilers/CompilerInterface.php',
+            'View/Compilers/ComponentTagCompiler.php', 'Reflection/Traits/ReflectsClosures.php',
+            'Filesystem/Filesystem.php', 'Conditionable/Traits/Conditionable.php', 'Macroable/Traits/Macroable.php',
+            'Support/Str.php', 'Collections/Arr.php', 'Support/Stringable.php', 'Support/Traits/Dumpable.php',
+            'Support/Traits/Tappable.php',
+            *(f'View/Compilers/Concerns/Compiles{trait}.php' for trait in (
+                'Authorizations', 'Classes', 'Comments', 'Components', 'Conditionals', 'Contexts', 'Echos', 'Errors',
+                'Fragments', 'Helpers', 'Includes', 'Injections', 'Json', 'Js', 'Layouts', 'Loops', 'RawPhp', 'Sessions',
+                'Stacks', 'Styles', 'Translations', 'UseStatements')),
+        ], r'''
+            $compiler = new Illuminate\View\Compilers\BladeCompiler(new Illuminate\Filesystem\Filesystem, __DIR__.'/cache');
+            foreach (['Hello, {{ $name }}!', '@if (str_contains($name, ")")) {!! $name !!} @endif',
+                      '@foreach ($rows as $row){{ $row }}@endforeach', '{{-- hide --}} @verbatim {{ raw }} @endverbatim',
+                      'before <?php echo "hello"; ?> after', file_get_contents(__DIR__.'/%s')
+            ] as $template) var_dump($compiler->compileString($template));''' % health_view)
         probes['Console kernel'] = (CONSOLE_KERNEL, r'''
             spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
             $app = require __DIR__.'/bootstrap/app.php';
@@ -706,7 +723,7 @@ def main():
             code += probe
             reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         source = (app / 'artisan').read_bytes() if args.artisan else ('<?php ' + code).encode()
-        mode = '--application-bundle' if generated or uncached or name == 'Application dispatch' else '--bundle'
+        mode = '--application-bundle' if generated or uncached or name in ('Application dispatch', 'Blade compiler') else '--bundle'
         command = [str(Path('php_blood').resolve()), '--php', mode, str(len(source))]
         if args.filter:
             command.append('--filter')
@@ -714,6 +731,8 @@ def main():
             command.extend(['--iconv', '--session-interfaces', '--pdo-constants'])
         elif name == 'Environment file':
             command.append('--iconv')
+        if name == 'Blade compiler':
+            command.append('--tokenizer')
         if name == 'artisan env':
             command.append('--dom-html')
             manifest[ILLUMINATE + 'Console/resources/views/components/line.php'] = ILLUMINATE + component
@@ -781,6 +800,10 @@ def main():
         for path in missing:
             if not (app / path).exists():
                 command.extend(['--missing-unit', path])
+        if name == 'Blade compiler':
+            body = (app / health_view).read_bytes()
+            ordering.extend(['--asset', health_view, str(len(body))])
+            source += body
         if args.artisan:
             folder = 'vendor/symfony/console/Resources'
             for file in sorted((app / folder).rglob('*')):

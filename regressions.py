@@ -12,9 +12,23 @@ from source_tests import survey
 
 def fixture_controls():
     optional = b'''<?php var_dump(function_exists('iconv_substr'), interface_exists('SessionHandlerInterface'),
-                                  class_exists('DOMDocument'), defined('LIBXML_NOERROR'));'''
-    if run(['./php_blood', '--php'], optional) != (0, b'bool(false)\n' * 4, b''):
+                                  class_exists('DOMDocument'), defined('LIBXML_NOERROR'), function_exists('token_get_all'));'''
+    if run(['./php_blood', '--php'], optional) != (0, b'bool(false)\n' * 5, b''):
         raise SystemExit('Optional application extensions leaked into the default CLI')
+    tokenizer = ['./php_blood', '--php', '--tokenizer']
+    tokens = br'''<?php
+        echo token_name(T_PAAMAYIM_NEKUDOTAYIM), ':', token_name(259), "\n";
+        foreach (["a<?php echo 1;?>\r\nb", "<?php @if(\")", "<?php @if(')"] as $s)
+            echo json_encode(token_get_all($s)), "\n";'''
+    expected = br'''T_DOUBLE_COLON:UNKNOWN
+[[267,"a",1],[394,"<?php ",1],[291,"echo",1],[397," ",1],[260,"1",1],";",[396,"?>\r\n",1],[267,"b",2]]
+[[394,"<?php ",1],"@",[287,"if",1],"(","\"",[268,")",1]]
+[[394,"<?php ",1],"@",[287,"if",1],"(",[268,"')",1]]
+'''
+    if run(tokenizer, tokens) != (0, expected, b''):
+        raise SystemExit('Template boundaries or incomplete directive tokens differ')
+    if run(tokenizer, b'<?php token_get_all(\'<?php echo `cmd`;\');')[0] != 2:
+        raise SystemExit('Refusing a partial token stream must release its intermediate values')
     dom = ['./php_blood', '--php', '--dom-html']
     markup = '''<?php
         $d = new DOMDocument;

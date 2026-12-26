@@ -30,6 +30,7 @@ priv fn class_probe(op: str) -> bool {
 priv fn image_label(op: str) -> bool { op == "image_type_to_extension" || op == "image_type_to_mime_type" }
 
 priv fn window_builtin(op: str) -> bool {
+    if op == "token_get_all" || op == "token_name" { return true }
     if zend_test_builtin(op) { return true }
     if op == "error_log" || op == "stream_resolve_include_path" { return true }
     if image_label(op) { return true }
@@ -60,6 +61,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if op == "token_get_all" || op == "token_name" { return 1 }
     if op == "iconv" { return 3 }
     if op == "iconv_strlen" { return 1 }
     if op == "zend_weakmap_attach" { return 2 }
@@ -161,6 +163,8 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "stream_context_set_options" { return ["context", "options"] }
     if op == "stream_context_set_option" { return ["context", "wrapper_or_options", "option_name", "value"] }
     if op == "setlocale" { return ["category", "locales", "rest"] }
+    if op == "token_get_all" { return ["code", "flags"] }
+    if op == "token_name" { return ["id"] }
     if op == "str_getcsv" { return ["string", "separator", "enclosure", "escape"] }
     if op == "sscanf" { return ["string", "format", "vars"] }
     if op == "fscanf" { return ["stream", "format", "vars"] }
@@ -369,6 +373,7 @@ priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base:
     if !h.mbstring && op == "mb_parse_str" { out.unsupported = true; return pc+1 }
     if !h.filter_enabled && op == "filter_var" { out.unsupported = true; return pc+1 }
     if !h.iconv && iconv_window(op) { out.unsupported = true; return pc+1 }
+    if !h.tokenizer && (op == "token_get_all" || op == "token_name") { out.unsupported = true; return pc+1 }
     let w = code[pc].words
     if w[0] == "named_lookup" && variadic_window(op) && code[pc].target != 0 {
         out.fatal = if (op == "array_diff" || op == "array_replace" || op == "array_replace_recursive" || op == "min" || op == "max") && code[pc].target == base { "ArgumentCountError: $op() expects at least 1 argument, 0 given" }
@@ -968,7 +973,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "decimals" | "precision" => "int", "decimal_separator" | "thousands_separator" => "?string",
             "ini_string" => "string", "scanner_mode" => "int",
             "allowed_tags" => "array|string|null",
-            "category" => "int",
+            "category" | "id" => "int", "code" => "string",
             "short_options" => "string", "long_options" => "array",
             "from" | "to" => if stream { "resource" } else if label == "from" && argc == 2 { "array" } else { "string" },
             "numeric_prefix" => "string", "arg_separator" => "?string", "encoding_type" => "int",
@@ -1143,6 +1148,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "http_build_query" { return build_query(h, args, mut out) }
     if op == "parse_url" { return parse_url(mut h, args, mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }
+    if op == "token_get_all" || op == "token_name" { return tokenizer_result(mut h, op, args, mut out) }
     if op == "md5" || op == "sha1" || file_digest(op) {
         let input = if file_digest(op) { inline_data(mut h, code, op, args, mut out) } else { args[0].clone() }
         let .Binary(bytes) = input else { return input }
