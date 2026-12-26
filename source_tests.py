@@ -11,6 +11,10 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+bug78644 serialize/bug73900 weakrefs/gh20073 generators/bug65035 magic_methods/bug72854 dynamic_call/bug47880
+property_hooks/gh16615_002 property_hooks/gh20479 property_hooks/gh16615_001 weakrefs/gh13612
+constants/bug65291 traits/bug63305 traits/bug62907 traits/bug53748
+lazy_objects/gh20504-001 lazy_objects/gh17941 generators/gh15275-001
 bug78335_2 traits/bug69579 bug77922 bug67874 bug43851 bug37144 bug60169
 bug55578 bug64578 bug31177-2 bug76752 bug79791
 in-de-crement/increment_with_castable_objects_no_addition in-de-crement/decrement_with_castable_objects_no_subtraction

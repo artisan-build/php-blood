@@ -41,7 +41,8 @@ def dispatch():
         $a=[0,1]; var_dump(empty($a[1.2]),$a[1.2]??12);''')
     diagnostics('a fixed array reference expression detaches from the prior alias', b'''<?php
         $a=new SplFixedArray(1); $a[0]=2; $old=8; $x=&$old;
-        var_dump($x=&$a[0]); $x=5; var_dump($a[0],$x,$old);''')
+        var_dump($x=&$a[0]); $x=5; var_dump($a[0],$x,$old);
+        $a[0]=new stdClass; $x=&$a[0]; $x->n=7; $x=null; var_dump($a[0]);''')
     diagnostics('destructors can change a reference result but not a value return', b'''<?php
         class A { function __destruct(){global $a; $a=null;} }
         function f(){return 1;}
@@ -1132,6 +1133,9 @@ def magic():
         class S{function __toString(){throw new Exception('stop');}}
         class T{public string $x='old';} $o=new T;try{$o->x=new S;}catch(Exception $e){echo $e->getMessage();}
         var_dump($o->x);''')
+    diagnostics('unset creates only missing intermediate dynamic properties', b'''<?php
+        class A { public ?array $typed; }
+        $a=new A; unset($a->direct, $a->nested[1], $a->typed[1]); var_dump($a);''')
     compare_source('property overloading and visibility', b'''<?php
         class Box {
             private $hidden=3; private array $items=[];

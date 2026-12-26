@@ -531,13 +531,14 @@ priv fn property_write(mut h: Heap, id: u64, name: str, mode: WriteMode, mut out
         out.fatal = "Error: $message"
         return .None
     }
-    let removing = mode == WriteMode.Remove || mode == WriteMode.NestedRemove
     let i = field_index(h, id, name, mut out)
     if !out.fatal.is_empty() { return .None }
     if mode == WriteMode.NestedRemove && i < h.tables[id].fields.len() && h.cells[h.tables[id].entries[i].cell].value == Value.Undefined { return .None }
     if !allow_write(h, id, i, mode, mut out) { return .None }
     if i == h.tables[id].fields.len() {
-        if removing { return .None }
+        // Only the final unset is silent. An intermediate property fetch
+        // creates a null slot even when there is nothing beneath it to remove.
+        if mode == WriteMode.Remove { return .None }
         let owner = h.tables[id].lineage[0].clone()
         if owner == "Directory" || owner == "WeakMap" || owner == "WeakReference" || owner == "SensitiveParameterValue" || random_class(owner) || h.tables[id].closure is .Some(_) || h.tables[id].readonly_class || h.tables[id].generator != 0 {
             out.fatal = "Error: Cannot create dynamic property ${display_class(owner)}::$$$name"
