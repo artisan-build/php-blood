@@ -41,10 +41,13 @@ CONSOLE_KERNEL = [
     'Contracts/Support/CanBeEscapedWhenCastToString.php', 'Collections/Enumerable.php',
     'Contracts/Support/Arrayable.php', 'Contracts/Support/Jsonable.php',
 ]
-HTTP_KERNEL = [
-    *KERNEL_BASE, 'Foundation/Http/Kernel.php', 'Contracts/Http/Kernel.php', 'Routing/Router.php',
+ROUTER = [
+    *KERNEL_BASE, 'Routing/Router.php',
     'Support/Traits/Tappable.php', 'Contracts/Routing/BindingRegistrar.php', 'Contracts/Routing/Registrar.php',
     'Routing/RouteCollection.php', 'Routing/AbstractRouteCollection.php', 'Routing/RouteCollectionInterface.php',
+]
+HTTP_KERNEL = [
+    *ROUTER, 'Foundation/Http/Kernel.php', 'Contracts/Http/Kernel.php',
     'Auth/Middleware/Authenticate.php', 'Contracts/Auth/Middleware/AuthenticatesRequests.php',
     'Session/Middleware/AuthenticateSession.php', 'Contracts/Session/Middleware/AuthenticatesSessions.php',
     'Auth/AuthenticationException.php',
@@ -129,6 +132,16 @@ def main():
             $kernel = $app->make(Illuminate\Contracts\Http\Kernel::class);
             var_dump(get_class($kernel), $app->make(Illuminate\Contracts\Http\Kernel::class) === $kernel,
                      get_class($app['router']), $app->isBooted());''')
+        probes['Route registration'] = ([
+            *ROUTER, 'Routing/Route.php', 'Conditionable/Traits/Conditionable.php',
+            'Routing/CreatesRegularExpressionRouteConstraints.php', 'Routing/FiltersControllerMiddleware.php',
+            'Routing/ResolvesRouteDependencies.php', 'Routing/RouteAction.php', 'Reflection/Reflector.php',
+            'Routing/RouteUri.php',
+        ], r'''
+            $app = require __DIR__.'/bootstrap/app.php';
+            $route = $app['router']->get('/hi/{name}', fn($name) => 'hi '.$name);
+            $route->prefix('/api/');
+            var_dump($route->uri(), $route->getPrefix(), $route->methods());''')
         probes['HTTP request'] = ([
             *PROVIDERS, 'Http/Request.php',
             *(f'vendor/symfony/http-foundation/{name}.php' for name in

@@ -1476,6 +1476,10 @@ if __name__ == '__main__':
         try { var_dump(Present::{"X\0tail"}); } catch (Error $e) { echo $e->getMessage(); }''')
     output = root.parents[1] / 'tests/output'
     random_tests = root.parents[1] / 'ext/random/tests/01_functions'
+    compare_source('empty evaluates assignments before testing their result', b'''<?php
+        var_dump(empty($prefix = trim('/0/', '/')), $prefix);
+        var_dump(empty($prefix .= 'x'), $prefix);
+        var_dump(empty($prefix ??= 'unused'), $prefix);''')
     compare_source('quiet float offsets need an owner beyond the interrupted probe', b'''<?php
         set_error_handler(function () use (&$a) { $a = null; });
         $a = [7]; var_dump(isset($a[0.5]));
