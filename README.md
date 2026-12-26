@@ -118,6 +118,8 @@ Add `--bootstrap` on a PSR-4 installation (`optimize-autoloader` off) to run the
 
 `--kernel` includes the bootstrap check and resolves Laravel’s console kernel twice, comparing the autoload sequence and singleton identity. Use a separate fixture with optimization off and four directories under `vendor/laravel/framework/src/Illuminate/` in Composer’s `autoload.classmap`: `Support/`, `Collections/`, `Reflection/` and `Conditionable/`. Regenerate the loader without dev packages, plugins or scripts. This keeps PSR-4 misses within the manifest budget. `Collection` loads `EnumeratesValues`, which itself uses `Conditionable`. Kin can now compose these two forward trait imports without making the traits visible before their files load. The kernel is constructed but no command has run.
 
+The same `--kernel` run separately constructs the HTTP kernel and router, a request with duplicate query keys, and a response with a custom header. PHP keeps the last scalar query value while preserving the original URI. These comparisons do not dispatch the request or send a response.
+
 PHP activates `$_ENV` when it compiles a file mentioning the variable, even inside a function that never runs. Supplying the file is not enough: Kin waits until the loader selects it. This matters when dotenv loads its environment adapter.
 
 Dynamic libraries can contain calls to unavailable extensions. Kin stops with status 2 if execution reaches an unresolved call in a loader candidate or its dependencies. The main program still rejects unknown global calls before execution.
