@@ -147,10 +147,11 @@ COMPONENTS = {
 }
 
 
-def view_times(app, view, compiled):
+def view_times(app, view, compiled, *, expired=False):
     # Laravel treats equal whole seconds as expired. Only touch the private copy.
     original = (app / view).stat().st_mtime_ns // 1_000_000_000
-    os.utime(app / compiled, (original + 1, original + 1))
+    stamp = original if expired else original + 1
+    os.utime(app / compiled, (stamp, stamp))
     return {view: original, compiled: (app / compiled).stat().st_mtime_ns // 1_000_000_000}
 
 
@@ -337,6 +338,11 @@ def main():
                 new Illuminate\Config\Repository(['app'=>['name'=>'Kin & <friends>']]));
             $engine = new Illuminate\View\Engines\CompilerEngine($compiler, $files);
             foreach ([null, 'bad'] as $error) echo $engine->get($view, ['exception'=>$error]);''')
+        probes['Blade stale cache'] = ([*blade_paths, *COLLECTION], r'''
+            $path = $compiler->getCompiledPath($view);
+            var_dump($compiler->isExpired($view));
+            $compiler->compile($view);
+            var_dump($compiler->isExpired($view), filemtime($path) - filemtime($view), hash_file('xxh128', $path));''')
         probes['Console kernel'] = (CONSOLE_KERNEL, r'''
             spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
             $app = require __DIR__.'/bootstrap/app.php';
@@ -752,7 +758,7 @@ def main():
                         for kind in ('Strong', 'Weak'):
                             manifest[lazy + stem + kind + 'Type.php'] = carbon + stem + '.php'
                     manifest[carbon + 'Lang/en.php'] = carbon + 'AbstractTranslator.php'
-        elif name == 'Blade health render':
+        elif name in ('Blade health render', 'Blade stale cache'):
             if compiled_view is None:
                 raise SystemExit('Cannot render an unverified Blade compilation')
             with TemporaryDirectory(dir=app) as directory:
@@ -764,12 +770,20 @@ def main():
                 if not re.fullmatch(r'[0-9a-f]{32}\.php', key):
                     raise SystemExit('Unexpected Blade cache filename')
                 path = f'{Path(directory).name}/{key}'
-                (app / path).write_bytes(compiled_view)
-                modified = view_times(app, health_view, path)
-                generated[path] = compiled_view
+                expired = name == 'Blade stale cache'
+                if expired:
+                    # compile() adds a path comment that compileString() omits.
+                    subprocess.run(php + ['-r', code + '$compiler->compile($view);'], cwd=app, env={},
+                                   capture_output=True, timeout=30, check=True)
+                else:
+                    (app / path).write_bytes(compiled_view)
+                modified = view_times(app, health_view, path, expired=expired)
+                generated[path] = (app / path).read_bytes()
                 manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
                 code += probe
                 reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
+                if expired and not reference.stdout.startswith(b'bool(true)\nbool(false)\nint(1)\n'):
+                    raise SystemExit('Expected Laravel to refresh the unchanged cache by one second')
         elif name == 'Environment file':
             # Keep synthetic settings separate from the application's own .env.
             with TemporaryDirectory(dir=app) as directory:
@@ -792,7 +806,7 @@ def main():
             command.extend(['--iconv', '--session-interfaces', '--pdo-constants'])
         elif name == 'Environment file':
             command.append('--iconv')
-        if name in ('Blade compiler', 'Blade health source'):
+        if name in ('Blade compiler', 'Blade health source', 'Blade stale cache'):
             command.append('--tokenizer')
         if name == 'artisan env':
             command.append('--dom-html')
@@ -861,11 +875,11 @@ def main():
         for path in missing:
             if not (app / path).exists():
                 command.extend(['--missing-unit', path])
-        if html_request or name in ('Blade health source', 'Blade health render'):
+        if html_request or name in ('Blade health source', 'Blade health render', 'Blade stale cache'):
             body = (app / health_view).read_bytes()
             ordering.extend(['--asset', health_view, str(len(body))])
             source += body
-        if html_request or name == 'Blade health render':
+        if html_request or name in ('Blade health render', 'Blade stale cache'):
             for file, seconds in modified.items():
                 ordering.extend(['--mtime', file, str(seconds)])
         if args.artisan:

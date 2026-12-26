@@ -128,6 +128,12 @@ def fixture_controls():
     dated = assets[:3] + [str(len(times)), *assets[4:], *files, '--mtime', 'index.php', '0']
     if run(dated + ['--mtime', 'res/data', '-3'], times + b'abcd') != (0, b'int(0)\nint(-3)\nint(-3)\n', b''):
         raise SystemExit('Supplied modification times must preserve zero and pre-epoch seconds')
+    update = b'''<?php $f=__DIR__.'/res/data'; var_dump(touch($f, 0, 12), filemtime($f)); echo file_get_contents($f);'''
+    touch = assets[:3] + [str(len(update)), *assets[4:], *files]
+    if run(touch + ['--mtime', 'res/data', '-3'], update + b'abcd') != (0, b'bool(true)\nint(0)\nabc', b''):
+        raise SystemExit('touch must update only the supplied modification time and preserve the contents')
+    if run(touch, update + b'abcd')[0] != 2:
+        raise SystemExit('touch must refuse files without explicit timestamp metadata')
     for extra in [[], ['--mtime', 'index.php', '2'], ['--mtime', 'missing', '0'], ['--mtime', 'res/data', '2.5']]:
         if run(dated + extra, times + b'abcd')[0] != 2:
             raise SystemExit('Missing, duplicate or malformed file metadata must not invent a timestamp')
