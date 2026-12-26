@@ -70,6 +70,12 @@ PRELOAD = [
 CONSOLE_INPUT = [f'vendor/symfony/console/Input/{name}.php' for name in
                  ('ArgvInput', 'Input', 'RawInputInterface', 'InputInterface',
                   'StreamableInputInterface', 'InputDefinition')]
+FINDER = [
+    *(f'vendor/symfony/finder/{name}.php' for name in ('Finder', 'Glob', 'SplFileInfo')),
+    *(f'vendor/symfony/finder/Iterator/{name}.php' for name in (
+        'RecursiveDirectoryIterator', 'ExcludeDirectoryFilterIterator', 'FileTypeFilterIterator',
+        'FilenameFilterIterator', 'MultiplePcreFilterIterator', 'PathFilterIterator')),
+]
 COMPONENTS = {
     'Composer': ([], r'var_dump(get_class($loader), array_keys($GLOBALS["__composer_autoload_files"]));'),
     'Config directory': ([], r'''
@@ -79,13 +85,7 @@ COMPONENTS = {
         $dir->rewind();
         var_dump(readdir($dir->handle), ftell($dir->handle), scandir($path));
         $dir->close();'''),
-    'Config discovery': ([
-        *APPLICATION, 'Foundation/Bootstrap/LoadConfiguration.php',
-        *(f'vendor/symfony/finder/{name}.php' for name in ('Finder', 'Glob', 'SplFileInfo')),
-        *(f'vendor/symfony/finder/Iterator/{name}.php' for name in (
-            'RecursiveDirectoryIterator', 'ExcludeDirectoryFilterIterator', 'FileTypeFilterIterator',
-            'FilenameFilterIterator', 'MultiplePcreFilterIterator', 'PathFilterIterator')),
-    ], r'''
+    'Config discovery': ([*APPLICATION, 'Foundation/Bootstrap/LoadConfiguration.php', *FINDER], r'''
         $app = (new ReflectionClass(Illuminate\Foundation\Application::class))->newInstanceWithoutConstructor();
         $app->setBasePath(__DIR__);
         $loader = new Illuminate\Foundation\Bootstrap\LoadConfiguration;
@@ -212,6 +212,15 @@ def main():
             'Config/Repository.php', 'Contracts/Config/Repository.php', 'Foundation/EnvironmentDetector.php',
             'vendor/symfony/polyfill-mbstring/Mbstring.php',
         ]
+        probes['Uncached configuration'] = ([
+            *configuration, *COLLECTION, *FINDER, 'Support/DefaultProviders.php', 'Support/Facades/Facade.php',
+            'Support/Str.php', 'vendor/voku/portable-ascii/src/voku/helper/ASCII.php',
+            'vendor/symfony/polyfill-ctype/Ctype.php',
+        ], r'''
+            $app = require __DIR__.'/bootstrap/app.php';
+            $app->bootstrapWith([Illuminate\Foundation\Bootstrap\LoadConfiguration::class]);
+            var_dump($app->configurationIsCached(), $app->environment());
+            echo serialize(config()->all());''')
         setup = r'''
             $app = require __DIR__.'/bootstrap/app.php';
             Illuminate\Foundation\Bootstrap\LoadConfiguration::alwaysUse(fn() => [
@@ -507,17 +516,22 @@ def main():
         front = args.defaults or name == 'Front controller'
         manifest = units.copy()
         ordering = []
+        uncached = name == 'Uncached configuration'
+        directories = ['config', 'vendor/laravel/framework/config'] if uncached else []
         if name in ('Config directory', 'Finder iterator', 'Config discovery'):
+            directories = ['config']
+        configs = {}
+        for folder in directories:
             entries = json.loads(subprocess.check_output(php + ['-r',
-                'echo json_encode(scandir("config", SCANDIR_SORT_NONE), JSON_THROW_ON_ERROR);'], cwd=app, env={}))
+                'echo json_encode(scandir($argv[1], SCANDIR_SORT_NONE), JSON_THROW_ON_ERROR);', folder], cwd=app, env={}))
             for entry in entries:
                 if entry in ('.', '..'):
                     continue
-                path = app / 'config' / entry
+                path = app / folder / entry
                 if path.is_symlink() or not path.is_file() or path.suffix != '.php':
                     parser.error('use a flat config directory containing only regular PHP files')
-                manifest[f'config/{entry}'] = None
-            ordering = ['--directory-order', 'config', ','.join(entries)]
+                configs[f'{folder}/{entry}'] = ILLUMINATE + 'Foundation/Bootstrap/LoadConfiguration.php' if uncached else None
+            ordering.extend(['--directory-order', folder, ','.join(entries)])
         if name == 'Finder file':
             manifest['config/app.php'] = None
         if front:
@@ -599,7 +613,7 @@ def main():
             code += probe
             reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         source = ('<?php ' + code).encode()
-        mode = '--application-bundle' if generated or name == 'Application dispatch' else '--bundle'
+        mode = '--application-bundle' if generated or uncached or name == 'Application dispatch' else '--bundle'
         command = ['./php_blood', '--php', mode, str(len(source))]
         if args.filter:
             command.append('--filter')
@@ -611,7 +625,10 @@ def main():
             manifest['routes/web.php'] = ILLUMINATE + 'Routing/RouteFileRegistrar.php'
         if name == 'Facade bootstrap':
             manifest[packages] = ILLUMINATE + 'Filesystem/Filesystem.php'
-        if front or name in ('Request capture', 'Kernel handle'):
+        manifest.update(configs)
+        if uncached:
+            manifest['storage/framework/views/.gitignore'] = None
+        if front or uncached or name in ('Request capture', 'Kernel handle'):
             prefix = 'vendor/symfony/polyfill-mbstring/'
             manifest[prefix + 'Resources/unidata/lowerCase.php'] = prefix + 'Mbstring.php'
             if args.defaults:
@@ -625,7 +642,7 @@ def main():
         # Composer tries multiple directories for Illuminate\Support. Only
         # declare a failed lookup when the fixture proves the file is absent.
         missing = ['.laravel', 'resources/lang'] if 'Foundation/Application.php' in paths else []
-        if name == 'Environment bootstrap':
+        if uncached or name == 'Environment bootstrap':
             missing.extend(absent)
         if front:
             missing.extend(['storage/framework/maintenance.php', 'storage/framework/down'])
@@ -647,9 +664,13 @@ def main():
             if not (app / path).exists():
                 command.extend(['--missing-unit', path])
         actual = subprocess.run(command + ['--source-name', str(app / 'probe.php'), *ordering],
-                                input=source, capture_output=True, timeout=240 if health_probe or name == 'Kernel handle' else 60)
+                                input=source, capture_output=True, timeout=240 if health_probe or uncached or name == 'Kernel handle' else 60)
         if (actual.returncode, actual.stdout, actual.stderr) != (0, reference.stdout, reference.stderr):
-            print(f'FAIL {name}: PHP {reference.stdout!r} {reference.stderr!r}; Kin {actual.returncode} {actual.stdout!r} {actual.stderr!r}')
+            if uncached:
+                # Never print configuration values, even on a mismatch.
+                print(f'FAIL {name}: PHP {len(reference.stdout)} bytes; Kin exit {actual.returncode}, {len(actual.stdout)} bytes')
+            else:
+                print(f'FAIL {name}: PHP {reference.stdout!r} {reference.stderr!r}; Kin {actual.returncode} {actual.stdout!r} {actual.stderr!r}')
             failures += 1
         else:
             print(f'PASS {name}')

@@ -108,6 +108,12 @@ def fixture_controls():
         echo ':', $file, ':', (int)$it->valid();'''
     if run(front + ['--directory-order', 'web', '.,sub,..'], cursor) != (0, b'/app/web/sub:sub:1:/app/web/sub:0', b''):
         raise SystemExit('Directory cursor did not preserve the file snapshot after exhaustion')
+    alias = cursor.replace(b'/app/web', b'/app/lib/../web') + b'echo ":", $file->getRealPath();'
+    if run(front + ['--directory-order', 'web', '.,sub,..'], alias) != (
+            0, b'/app/lib/../web/sub:sub:1:/app/lib/../web/sub:0:/app/web/sub', b''):
+        raise SystemExit('Directory iterator confused the supplied spelling with the resolved path')
+    if run(front + ['--directory-order', 'web', '.,sub,..'], alias.replace(b'/lib/', b'/unknown/'))[0] != 2:
+        raise SystemExit('Directory iterator traversed an unknown parent')
     for extra in [[], ['--directory-order', 'web', '.,..'], ['--directory-order', 'web', 'sub,sub,.'],
                   ['--directory-order', 'web', '.,..,sub,unknown']]:
         if run(front + extra, listing)[0] != 2:
@@ -158,6 +164,12 @@ def fixture_controls():
     source = start + b'var_dump($load("/app/lib/../target.php"), $load("/app/target.php"));'
     if run(command, source) != (0, b'/app/target.phpint(42)\nbool(true)\n', b''):
         raise SystemExit('Loader lost the selected file, return value or canonical once identity')
+    joined = command.copy()
+    joined[4] = loader.replace('require_once $file', 'include __DIR__."/../".$file.".php"')
+    if run(joined, start + b'var_dump($load("target"));') != (0, b'/app/target.phpint(42)\n', b''):
+        raise SystemExit('Concatenated loader did not resolve its own directory')
+    if run(joined, start + b'$load("private");')[0] != 2:
+        raise SystemExit('Concatenated loader accessed a file outside its candidates')
     for path in ['private.php', '../app/target.php', 'unknown/../target.php', 'target.php/.']:
         status, output, _ = run(command, start + f'$load("/app/{path}");'.encode())
         if status != 2 or output:
