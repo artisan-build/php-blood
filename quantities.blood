@@ -1,5 +1,9 @@
 namespace php_blood
 
+priv fn quantity_probe(op: str) -> bool {
+    op == "zend_test_zend_ini_parse_quantity" || op == "zend_test_zend_ini_parse_uquantity"
+}
+
 priv fn quantity_prefix(b: u8) -> u64 {
     if b == 'x' || b == 'X' { return 16 }
     if b == 'o' || b == 'O' { return 8 }
@@ -16,7 +20,7 @@ priv fn quantity_shift(b: u8) -> u64 {
 
 // Keep the original spelling for diagnostics. PHP applies the final unit
 // even when there is junk between the digits and the multiplier.
-priv fn ini_quantity(bytes: Vec<u8>, setting: str, mut out: Output) -> i64 {
+priv fn ini_quantity(bytes: Vec<u8>, setting: str, unsigned: bool, mut out: Output) -> i64 {
     let i: u64 = 0
     let end = bytes.len()
     while i < end && numeric_space(bytes[i]) { i += 1 }
@@ -24,6 +28,8 @@ priv fn ini_quantity(bytes: Vec<u8>, setting: str, mut out: Output) -> i64 {
     if i == end { return 0 }
     let negative = bytes[i] == '-'
     if negative || bytes[i] == '+' { i += 1 }
+    // Zend returns before checking unsigned overflow for a single zero.
+    if i+1 == end && bytes[i] == '0' { return 0 }
     let prefix = if setting.is_empty() { "Warning: " } else { "Warning: Invalid \"$setting\" setting. " }
     let base: u64 = 10
     if i+1 < end && bytes[i] == '0' {
@@ -53,29 +59,35 @@ priv fn ini_quantity(bytes: Vec<u8>, setting: str, mut out: Output) -> i64 {
     }
     let start = i
     let magnitude: u64 = 0
+    let overflow = false
     while i < end && hex_value(bytes[i]) < base {
         let digit = hex_value(bytes[i])
-        magnitude = if magnitude > (std.u64.MAX-digit)/base { std.u64.MAX } else { magnitude*base+digit }
+        if magnitude > (std.u64.MAX-digit)/base { overflow = true; magnitude = std.u64.MAX }
+        else { magnitude = magnitude*base+digit }
         i += 1
     }
     if i == start {
         diagnose(mut out, "${prefix}Invalid quantity \"${escaped_bytes(bytes, bytes.len())}\": no valid leading digits, interpreting as \"0\" for backwards compatibility")
         return 0
     }
+    // Unsigned settings accept bare -1 as an unlimited sentinel. Other
+    // negative values warn but keep their positive magnitude.
+    let unlimited = unsigned && negative && magnitude == 1 && i == end
+    if unsigned && negative && !unlimited { overflow = true }
     while i < end && numeric_space(bytes[i]) { i += 1 }
     let shift = if i == end { 0 } else { quantity_shift(bytes[end-1]) }
     let sign: u64 = 1 << 63
-    let maximum = if negative { sign } else { sign-1 }
+    let maximum = if unsigned { std.u64.MAX } else if negative { sign } else { sign-1 }
     if i < end && (shift == 0 || i+1 != end) {
         let unit = escaped_bytes([bytes[end-1]], 1)
         let digits = escaped_bytes(bytes[0..i].to_vec(), i)
         let reason = if shift == 0 { ": unknown multiplier \"$unit\", interpreting as \"$digits\"" } else { ", interpreting as \"$digits$unit\"" }
         diagnose(mut out, "${prefix}Invalid quantity \"${escaped_bytes(bytes, bytes.len())}\"$reason for backwards compatibility")
-    } else if magnitude > (maximum >> shift) {
+    } else if overflow || magnitude > (maximum >> shift) {
         diagnose(mut out, "${prefix}Invalid quantity \"${escaped_bytes(bytes, bytes.len())}\": value is out of range, using overflow result for backwards compatibility")
     }
     // The unsigned parser saturates before applying the sign or scaling.
-    let raw = if negative && magnitude > 0 && magnitude <= sign { std.u64.MAX-(magnitude-1) } else { magnitude }
+    let raw = if unlimited || (!unsigned && negative && magnitude > 0 && magnitude <= sign) { std.u64.MAX-(magnitude-1) } else { magnitude }
     let bits = raw << shift
     if bits >= sign { -1-(std.u64.MAX-bits).to_i64() } else { bits.to_i64() }
 }

@@ -27,6 +27,7 @@ priv fn class_probe(op: str) -> bool {
 priv fn image_label(op: str) -> bool { op == "image_type_to_extension" || op == "image_type_to_mime_type" }
 
 priv fn window_builtin(op: str) -> bool {
+    if quantity_probe(op) { return true }
     if op == "error_log" || op == "stream_resolve_include_path" { return true }
     if image_label(op) { return true }
     if ip_builtin(op) { return true }
@@ -55,6 +56,7 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if quantity_probe(op) { return 1 }
     if op == "error_log" || op == "stream_resolve_include_path" { return 1 }
     if image_label(op) { return 1 }
     if op == "fnmatch" { return 2 }
@@ -228,6 +230,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "assert" => ["assertion", "description"],
         "assert_options" => ["option", "value"],
         "ini_parse_quantity" => ["shorthand"],
+        "zend_test_zend_ini_parse_quantity" | "zend_test_zend_ini_parse_uquantity" => ["str"],
         "parse_ini_string" => ["ini_string", "process_sections", "scanner_mode"],
         "parse_ini_file" => ["filename", "process_sections", "scanner_mode"],
         "fdiv" | "intdiv" => ["num1", "num2"],
@@ -339,6 +342,7 @@ priv fn window_header(op: str) -> Vec<str> {
 }
 
 priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 needs { LibMath, Entropy, WallClock, Regex, Digest } {
+    if !h.zend_test && quantity_probe(op) { out.unsupported = true; return pc+1 }
     let w = code[pc].words
     if w[0] == "named_lookup" && variadic_window(op) && code[pc].target != 0 {
         out.fatal = if (op == "array_diff" || op == "array_replace" || op == "array_replace_recursive" || op == "min" || op == "max") && code[pc].target == base { "ArgumentCountError: $op() expects at least 1 argument, 0 given" }
@@ -1149,9 +1153,9 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         notice_origin(mut out, first, op, args)
         return result
     }
-    if op == "ini_parse_quantity" && args[0] is .Binary(bytes) {
+    if (op == "ini_parse_quantity" || quantity_probe(op)) && args[0] is .Binary(bytes) {
         let first = out.notices.len()
-        let result = ini_quantity(bytes, "", mut out)
+        let result = ini_quantity(bytes, "", op == "zend_test_zend_ini_parse_uquantity", mut out)
         notice_origin(mut out, first, op, args)
         return .Int(result)
     }

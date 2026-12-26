@@ -22,7 +22,7 @@ priv fn function_extension(key: str) -> str {
 }
 
 priv fn registered_function(h: Heap, name: str) -> bool {
-    !h.disabled.contains(name) && !function_extension(name).is_empty()
+    !h.disabled.contains(name) && ((h.zend_test && quantity_probe(name)) || !function_extension(name).is_empty())
 }
 
 priv fn registered_functions(h: Heap, extension: str) -> Vec<str> {
@@ -103,7 +103,9 @@ priv fn inventory_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     if op == "get_defined_constants" { return constant_list(mut h, "", !args.is_empty() && args[0] == Value.Bool(true)) }
     if op == "get_loaded_extensions" {
         if !args.is_empty() && args[0] == Value.Bool(true) { return inventory_array(mut h, ["Zend OPcache"]) }
-        return inventory_array(mut h, extension_names())
+        let names = extension_names()
+        if h.zend_test { names.push("zend_test") }
+        return inventory_array(mut h, names)
     }
     if op == "get_defined_functions" {
         if !args.is_empty() { diagnose(mut out, "Deprecated: get_defined_functions(): The $$exclude_disabled parameter has no effect since PHP 8.0") }
@@ -125,6 +127,12 @@ priv fn inventory_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     }
     // Only get_extension_funcs accepts the historical Zend alias for Core.
     if op == "get_extension_funcs" && std.text.eq_ignore_ascii_case(name, "zend") { name = "Core" }
+    if h.zend_test && std.text.eq_ignore_ascii_case(name, "zend_test") {
+        if op == "extension_loaded" { return .Bool(true) }
+        if op == "phpversion" { return .Binary(std.bytes.of_str("0.1.0")) }
+        out.unsupported = true
+        return .Null
+    }
     for extension in extension_names() {
         if !std.text.eq_ignore_ascii_case(name, extension) { continue }
         if op == "phpversion" { return named_constant(h, "PHP_VERSION") }
