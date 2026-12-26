@@ -85,6 +85,18 @@ def fixture_controls():
         raise SystemExit('Failed to resolve a directory proved by a bundled file')
     if run(front, b'<?php echo realpath(__DIR__."/we");')[0] != 2:
         raise SystemExit('Accepted a partial directory name as a supplied ancestor')
+    info = b'''<?php class ConfigPath extends SplFileInfo {
+        function __construct($name) { parent::__construct($name); }
+        function getFilename(): string { return '['.parent::getFilename().']'; }
+    }
+    $file = new ConfigPath('/app/lib/init.php///'); $copy = clone $file;
+    $file->__construct('/root.php');
+    echo $file->getPath(), $file->getFilename(), $file->getBasename('.php'), ':',
+         $copy, ':', $copy->getExtension(), ':', $copy->getRealPath();'''
+    if run(front, info) != (0, b'[/root.php]root:/app/lib/init.php:php:/app/lib/init.php', b''):
+        raise SystemExit('SplFileInfo lost the root slash, subclass override or cloned pathname')
+    if run(front, b'<?php echo (new SplFileInfo("/etc/passwd"))->isFile();')[0] != 2:
+        raise SystemExit('SplFileInfo answered a filesystem query outside the supplied bundle')
     front[4] = entry.replace('../../', '../../../')
     if run(front, source)[0] != 2:
         raise SystemExit('Accepted a parent step above the supplied root')

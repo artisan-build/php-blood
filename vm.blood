@@ -2852,6 +2852,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
                         let args = allocate(mut h)
                         internal_exception(mut h, code, "__toString", "CachingIterator", h.vars[variable(ins.words[1])], args, mut out)
                     } else if next == pc+1 { write_slot(mut h, ins.words[2], move text, mut out) }
+                } else if target == code.len() && inherits(h.tables[id], "SplFileInfo") {
+                    let path = h.tables[id].pathname.clone() ?? []
+                    write_slot(mut h, ins.words[2], .Binary(move path), mut out)
                 } else if target == code.len() && reflector_kind(owner) {
                     let text = reflector_text(mut h, code, id, mut out)
                     write_slot(mut h, ins.words[2], move text, mut out)
@@ -3045,7 +3048,7 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         } else if op == "invoke" && h.cells[h.vars[variable(ins.words[3])]].value is .Object(id) && h.tables[id].lineage[0] == "InternalIterator" && !h.tables[id].interfaces.is_empty() {
             internal_step(mut h, code, pc, id, mut out)
             if ins.words[3].starts_with("@") { bind(mut h, .Var(variable(ins.words[3])), 0) }
-        } else if (op == "invoke" || op == "construct") && ((h.zend_test && zend_method(mut h, code, ins.words, mut out)) || array_iterator_call(mut h, code, pc, mut next, mut out) || engine_call(mut h, code, pc, mut next, mut out) || sensitive_call(mut h, ins.words, mut out) || directory_call(mut h, code, ins.words, mut out) || filter_call(mut h, code, ins.words, mut out) || marker_call(mut h, code, ins.words, mut out) || reflection_call(mut h, code, ins.words, mut out)) {
+        } else if (op == "invoke" || op == "construct") && ((h.zend_test && zend_method(mut h, code, ins.words, mut out)) || array_iterator_call(mut h, code, pc, mut next, mut out) || engine_call(mut h, code, pc, mut next, mut out) || sensitive_call(mut h, ins.words, mut out) || directory_call(mut h, code, ins.words, mut out) || file_info_call(mut h, code, ins.words, mut out) || filter_call(mut h, code, ins.words, mut out) || marker_call(mut h, code, ins.words, mut out) || reflection_call(mut h, code, ins.words, mut out)) {
             if next == pc+1 && op == "invoke" && pc+1 < code.len() && code[pc+1].words[0] == "discard" {
                 // A throwing method may not have allocated a result slot.
                 let result = variable(ins.words[2])

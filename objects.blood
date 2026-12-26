@@ -280,6 +280,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
             continue
         }
         if std.text.eq_ignore_ascii_case(next, "stdClass") { lineage.push("stdClass"); break }
+        if std.text.eq_ignore_ascii_case(next, "SplFileInfo") { lineage.push("SplFileInfo"); break }
         if std.text.eq_ignore_ascii_case(next, "php_user_filter") { lineage.push("php_user_filter"); break }
         if std.text.eq_ignore_ascii_case(next, "EmptyIterator") { lineage.push("EmptyIterator"); break }
         if std.text.eq_ignore_ascii_case(next, "RecursiveFilterIterator") {
@@ -346,7 +347,7 @@ priv fn instantiate(mut h: Heap, code: Vec<Instruction>, name: str, mut out: Out
         h.tables[id].interfaces.push("Stringable")
         exception_fields(mut h, id, code, out.line, out.file)
     }
-    if implementation(code, name, "__toString") < code.len() { h.tables[id].interfaces.push("Stringable") }
+    if inherits(h.tables[id], "SplFileInfo") || implementation(code, name, "__toString") < code.len() { h.tables[id].interfaces.push("Stringable") }
     attach_interfaces(mut h, code, name, id)
     // Inherited slots precede child slots. Only private names get a separate
     // key when a subclass declares another property with the same spelling.
@@ -407,6 +408,8 @@ priv fn clone_object(mut h: Heap, src: u64) -> Value {
     let lineage = h.tables[src].lineage.clone()
     let interfaces = h.tables[src].interfaces.clone()
     h.tables[id].instant = h.tables[src].instant
+    let pathname = h.tables[src].pathname.clone()
+    h.tables[id].pathname = move pathname
     h.tables[id].spl_flags = h.tables[src].spl_flags
     let iterator = h.tables[src].iterator_class.clone()
     h.tables[id].iterator_class = move iterator
