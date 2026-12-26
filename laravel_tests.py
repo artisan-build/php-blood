@@ -378,13 +378,14 @@ def main():
                 'CarbonInterface', 'Carbon', 'CarbonTimeZone', 'CarbonConverterInterface', 'CarbonInterval',
                 'Factory', 'FactoryImmutable', 'CarbonImmutable',
             ]
-            probes['Kernel handle'] = (list(dict.fromkeys([
+            kernel = list(dict.fromkeys([
                 *application, *package_providers, 'Foundation/Http/Kernel.php', 'Contracts/Http/Kernel.php', 'Support/Carbon.php',
                 *(f'vendor/nesbot/carbon/src/Carbon/{name}.php' for name in carbon),
                 'vendor/symfony/clock/ClockInterface.php', 'vendor/psr/clock/src/ClockInterface.php',
                 'Support/Facades/Request.php', 'Foundation/Http/Events/RequestHandled.php', 'Foundation/Events/Terminating.php',
                 'Support/Str.php', 'Foundation/Bootstrap/LoadEnvironmentVariables.php', 'Foundation/Bootstrap/HandleExceptions.php',
-            ])), cached_app + route_setup + r'''
+            ]))
+            probes['Kernel handle'] = (kernel, cached_app + route_setup + r'''
                 $before = $app->isBooted();
                 $app->terminating(function() { echo "app terminated\n"; });
                 class StampRequest {
@@ -407,6 +408,22 @@ def main():
                 $app->handleRequest($request);
                 var_dump($before, $app->isBooted());
                 var_dump($app['request'] === $request, headers_sent(), http_response_code(), $kernel->requestStartedAt());''')
+            probes['Skeleton kernel'] = (list(dict.fromkeys([
+                *health, *HTTP_KERNEL, *kernel,
+                'Http/Middleware/ValidatePathEncoding.php', 'Foundation/Http/Middleware/InvokeDeferredCallbacks.php',
+                'Http/Middleware/TrustProxies.php', 'Http/Middleware/HandleCors.php', 'vendor/fruitcake/php-cors/src/CorsService.php',
+                'Http/Middleware/ValidatePostSize.php', 'Foundation/Http/Middleware/TrimStrings.php',
+                'Foundation/Http/Middleware/TransformsRequest.php', 'Foundation/Http/Middleware/ConvertEmptyStringsToNull.php',
+                'Support/Defer/DeferredCallbackCollection.php', 'View/Component.php',
+            ])), r'''
+                $app = require __DIR__.'/bootstrap/app.php';
+                $app->useBootstrapPath($bootstrap);
+                $_SERVER = ['REQUEST_METHOD'=>'GET', 'REQUEST_URI'=>'/up', 'HTTP_HOST'=>'kin.example',
+                            'HTTP_ACCEPT'=>'application/json'];
+                $_GET = ['name'=>'  Kin ', 'empty'=>'  ', 'password'=>'  keep  '];
+                $request = Illuminate\Http\Request::capture();
+                $app->handleRequest($request);
+                var_dump(http_response_code(), $app->isBooted(), $request->query());''')
             probes['Router dispatch'] = (list(dict.fromkeys(standalone)), r'''
                 $app = new Illuminate\Container\Container;
                 $events = new Illuminate\Events\Dispatcher($app);
@@ -446,7 +463,8 @@ def main():
             else:
                 manifest[file] = LOADER
         generated = {}
-        skeleton_probe = name in ('Skeleton routes', 'Skeleton health')
+        health_probe = name in ('Skeleton health', 'Skeleton kernel')
+        skeleton_probe = health_probe or name == 'Skeleton routes'
         if skeleton_probe or name in ('Package providers', 'Kernel handle'):
             # Laravel rewrites services.php when the configured provider list
             # changes. Warm a private cache, then compare two warm starts.
@@ -457,7 +475,7 @@ def main():
                 config = f'{root.name}/cache/config.php'
                 providers = r'Illuminate\Filesystem\FilesystemServiceProvider::class' if skeleton_probe else ''
                 view = ''
-                if name == 'Skeleton health':
+                if health_probe:
                     providers += r',Illuminate\View\ViewServiceProvider::class'
                     view = "'view'=>['paths'=>[]],"
                 generated[config] = f"<?php return [{view}'app'=>['env'=>'testing','timezone'=>'UTC','providers'=>[{providers}]]];".encode()
@@ -485,7 +503,7 @@ def main():
             manifest['routes/web.php'] = ILLUMINATE + 'Routing/RouteFileRegistrar.php'
         if name == 'Facade bootstrap':
             manifest[packages] = ILLUMINATE + 'Filesystem/Filesystem.php'
-        if name in ('Request capture', 'Kernel handle'):
+        if name in ('Request capture', 'Kernel handle', 'Skeleton kernel'):
             prefix = 'vendor/symfony/polyfill-mbstring/'
             manifest[prefix + 'Resources/unidata/lowerCase.php'] = prefix + 'Mbstring.php'
         for path, loader in manifest.items():
@@ -514,7 +532,7 @@ def main():
             if not (app / path).exists():
                 command.extend(['--missing-unit', path])
         actual = subprocess.run(command + ['--source-name', str(app / 'probe.php')],
-                                input=source, capture_output=True, timeout=240 if name in ('Kernel handle', 'Skeleton health') else 60)
+                                input=source, capture_output=True, timeout=240 if health_probe or name == 'Kernel handle' else 60)
         if (actual.returncode, actual.stdout, actual.stderr) != (0, reference.stdout, reference.stderr):
             print(f'FAIL {name}: PHP {reference.stdout!r} {reference.stderr!r}; Kin {actual.returncode} {actual.stdout!r} {actual.stderr!r}')
             failures += 1
