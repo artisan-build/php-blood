@@ -1148,6 +1148,19 @@ if __name__ == '__main__':
         }
         function keep($value): string|S { return $value; }
         $s = new S; var_dump(text($s), text(new Bad), keep($s) === $s);''')
+    compare_source('trait parent date calls use the importing scope and the current object', b'''<?php
+        trait CreateDate {
+            public function __construct() {
+                parent::__construct('2024-02-29 15:17:00', new DateTimeZone('+02:30'));
+                var_dump(parent::getLastErrors());
+            }
+            public function format(string $format): string { return 'clock:'.parent::format($format); }
+        }
+        class Clock extends DateTimeImmutable { use CreateDate; }
+        class ChildClock extends Clock {
+            public function format(string $format): string { return 'child:'.parent::format($format); }
+        }
+        echo (new ChildClock)->format('Y-m-d H:i P');''')
     compare_source('date override resolves a missing return class through autoload', b'''<?php
         spl_autoload_register(function($name){echo $name;class Result extends DateTime{}});
         class Clock extends DateTime {

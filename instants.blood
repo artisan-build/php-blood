@@ -229,6 +229,18 @@ priv fn interval_header(name: str) -> Vec<str> {
 }
 
 priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) -> Vec<str> {
+    if name.starts_with("parent::") {
+        // Resolve the declaring scope, even for an inherited trait method.
+        // A user-defined parent must still get its own override first.
+        let parent = class_name(h, code, "parent")
+        if !std.text.eq_ignore_ascii_case(parent, "DateTime") && !std.text.eq_ignore_ascii_case(parent, "DateTimeImmutable") { return [] }
+        let method = name[8..].clone()
+        if std.text.eq_ignore_ascii_case(method, "getLastErrors") { return static_date_header("$parent::$method") }
+        let .Object(id) = h.cells[h.vars[variable(slot)]].value else { return [] }
+        if !inherits(h.tables[id], parent) { return [] }
+        if h.tables[id].instant is .None && !std.text.eq_ignore_ascii_case(method, "__construct") { return [] }
+        return instant_method_header(method, false)
+    }
     if name.contains("::") { return static_date_header(name) }
     let .Object(id) = h.cells[h.vars[variable(slot)]].value else { return [] }
     if inherits(h.tables[id], "DateInterval") {
