@@ -78,6 +78,13 @@ def fixture_controls():
     if run(pdo, b'<?php class Db extends PDO {} new Db("sqlite::memory:");')[0] != 2:
         raise SystemExit('PDO metadata must not supply a working connection')
     sqlite = ['./php_blood', '--php', '--pdo-sqlite']
+    factory = br'''<?php
+        $db = PDO::connect('sqlite::memory:', null, null, [PDO::ATTR_STRINGIFY_FETCHES=>false]);
+        echo get_class(new PDO('sqlite::memory:')), ':', get_class($db), ':', $db instanceof PDO;'''
+    if run(sqlite, factory) != (0, br'PDO:Pdo\Sqlite:1', b''):
+        raise SystemExit('PDO::connect must return the driver subclass, unlike new PDO')
+    if run(sqlite, b'<?php PDO::connect("sqlite::memory:",null,null,[PDO::ATTR_STRINGIFY_FETCHES=>true]);')[0] != 2:
+        raise SystemExit('Unsupported PDO options must not silently change fetch types')
     query = br'''<?php
         $a = new PDO('sqlite::memory:'); $b = new PDO('sqlite::memory:');
         foreach ([$a,$b] as $db) $db->prepare('create table t (id integer, name text)')->execute();
