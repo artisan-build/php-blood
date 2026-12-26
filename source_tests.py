@@ -1308,6 +1308,10 @@ if __name__ == '__main__':
         namespace N;
         function run(){try {probe(print 1);} catch(\Throwable $e){echo $e->getMessage();}}
         run(); if(true){function probe($arg){echo $arg;}} run();''', br'Call to undefined function N\probe()11')
+    compare_source('namespace lookup precedes argument unpacking', br'''<?php
+        namespace A\B;
+        try { Missing(...[print 1]); } catch (\Error $e) { echo $e->getMessage(); }''',
+        br'Call to undefined function A\B\Missing()')
     compare_source('an imported alias retries its exact target before evaluating arguments', br'''<?php
         namespace Client { use function Lib\change as strlen;
             function run() { $x=2; try { STRLEN($x, print 5); } catch (\Error $e) { echo $e->getMessage(); } echo $x; }

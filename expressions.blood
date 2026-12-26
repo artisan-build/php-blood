@@ -375,6 +375,13 @@ priv fn closure_body(mut p: Parser, kind: str, attrs: CallAttributes) fails { st
     p.loops = move loops
 }
 
+priv fn namespace_call(mut p: Parser, line: u64, dst: str, move name: str, fallback: bool) fails { std.Malformed } {
+    let callback = temporary(mut p)
+    let local = if fallback { qualified(p.scope, name) } else { name.clone() }
+    emit(mut p, line, ["namespace_callback", callback.clone(), move local, move name])
+    arguments(mut p, line, ["callable", "", dst.clone(), move callback])?
+}
+
 priv fn primary(mut p: Parser) -> str fails { std.Malformed } {
     primary_operand(mut p, 0)?
 }
@@ -414,6 +421,7 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
     let fallback_callback = !p.scope.name.is_empty() && peek(p) == "call_user_func" &&
         !(for item in p.scope.imports { if item.kind == "function" && std.text.eq_ignore_ascii_case(item.alias, "call_user_func") { break true } } else { false })
     let global = peek(p) == "\\" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+2].text == "("
+    let namespace_fallback = false
     if global { p.cursor += 1 }
     if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" && !peek(p).is_empty() &&
         identifier_start(peek(p).byte(0)) {
@@ -429,15 +437,13 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
         // yet. Keep first-class captures literal: they already resolve at
         // execution and a dynamic name is illegal in a constant initializer.
         let capture = p.cursor+3 < p.tokens.len() && p.tokens[p.cursor+2].text == "..." && p.tokens[p.cursor+3].text == ")"
+        namespace_fallback = fallback && !capture && !p.scope.name.is_empty()
         if ((imported || explicit) && !capture && resolved.contains("\\")) ||
             (!p.disabled.is_empty() && p.disabled.contains(std.text.ascii_lower_str(resolved))) ||
             (fallback && !p.scope.conditional.is_empty() && p.scope.conditional.contains(std.text.ascii_lower_str(resolved))) {
-            let callback = temporary(mut p)
             let dst = temporary(mut p)
-            let local = if fallback { qualified(p.scope, resolved) } else { resolved.clone() }
-            emit(mut p, line, ["namespace_callback", callback.clone(), move local, move resolved])
             p.cursor += 1
-            arguments(mut p, line, ["callable", "", dst.clone(), move callback])?
+            namespace_call(mut p, line, dst, move resolved, fallback)?
             return members(mut p, move dst)?
         }
         p.tokens[p.cursor].text = move resolved
@@ -777,7 +783,8 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
     } else if p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" && p.tokens[p.cursor+2].text == "..." &&
         ((peek(p) != "var_dump" && peek(p) != "array_multisort" && !spread_lookup(peek(p)) && !variadic_window(peek(p))) || (p.cursor+3 < p.tokens.len() && p.tokens[p.cursor+3].text == ")")) {
         let name = identifier(mut p)?
-        arguments(mut p, line, ["call", move name, dst.clone()])?
+        if namespace_fallback { namespace_call(mut p, line, dst, move name, true)? }
+        else { arguments(mut p, line, ["call", move name, dst.clone()])? }
     } else if peek(p) == "var_dump" || peek(p) == "debug_zval_dump" {
         let name = take_token(mut p)?
         dump_arguments(mut p, line, name == "debug_zval_dump")?
@@ -920,6 +927,12 @@ priv fn primary_operand(mut p: Parser, pipe_line: u64) -> str fails { std.Malfor
     } else if p.cursor+1 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" {
         let name = take_token(mut p)?
         let op = if error_builtin(name) { "error_api" } else if name == "call_user_func" || name == "forward_static_call" { "callable" } else { "call" }
+        // An unqualified user call can still fall back to a global declaration.
+        // If neither exists, PHP reports the original namespaced spelling.
+        if namespace_fallback && op == "call" {
+            namespace_call(mut p, line, dst, move name, true)?
+            return members(mut p, move dst)?
+        }
         let start = p.code.len()
         arguments(mut p, line, [op, move name, dst.clone()])?
         // A namespace fallback goes through the internal wrapper. An explicit
