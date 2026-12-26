@@ -119,6 +119,13 @@ def fixture_controls():
     listing = ['--directory-order', 'res', 'bin,.,data,..']
     if run(assets + files + listing, read + b'\xff\0a\x80') != (0, b'data:\xff\0a', b''):
         raise SystemExit('Binary assets must preserve bytes and participate in directory listings')
+    times = b'''<?php var_dump(filemtime(__FILE__), filemtime(__DIR__.'/res/bin/../data'), filemtime(__DIR__.'/res//data'));'''
+    dated = assets[:3] + [str(len(times)), *assets[4:], *files, '--mtime', 'index.php', '0']
+    if run(dated + ['--mtime', 'res/data', '-3'], times + b'abcd') != (0, b'int(0)\nint(-3)\nint(-3)\n', b''):
+        raise SystemExit('Supplied modification times must preserve zero and pre-epoch seconds')
+    for extra in [[], ['--mtime', 'index.php', '2'], ['--mtime', 'missing', '0'], ['--mtime', 'res/data', '2.5']]:
+        if run(dated + extra, times + b'abcd')[0] != 2:
+            raise SystemExit('Missing, duplicate or malformed file metadata must not invent a timestamp')
     for name in ['../data', 'index.php', 'res/data', 'res//data']:
         if run(assets + files + ['--asset', name, '0'], read + b'abcd')[0] != 2:
             raise SystemExit('Accepted an invalid asset path or duplicate')

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -726,17 +727,20 @@ def main():
             if compiled_view is None:
                 raise SystemExit('Cannot render an unverified Blade compilation')
             with TemporaryDirectory(dir=app) as directory:
-                # Use Laravel's own cache name. Neither runtime receives a
-                # timestamp for bundled files, so use immutable cached views.
                 code += f'$view = __DIR__."/{health_view}"; $cache = __DIR__."/{Path(directory).name}";'
                 code += r'''$files = new Illuminate\Filesystem\Filesystem;
-                    $compiler = new Illuminate\View\Compilers\BladeCompiler($files, $cache, __DIR__, true, 'php', false);'''
+                    $compiler = new Illuminate\View\Compilers\BladeCompiler($files, $cache, __DIR__);'''
                 key = subprocess.check_output(php + ['-r', code + 'echo basename($compiler->getCompiledPath($view));'],
                                               cwd=app, env={}, timeout=30).decode()
                 if not re.fullmatch(r'[0-9a-f]{32}\.php', key):
                     raise SystemExit('Unexpected Blade cache filename')
                 path = f'{Path(directory).name}/{key}'
                 (app / path).write_bytes(compiled_view)
+                # Laravel treats equal whole seconds as expired. Only touch the
+                # private compiled copy, never the installed framework view.
+                original = (app / health_view).stat().st_mtime_ns // 1_000_000_000
+                os.utime(app / path, (original + 1, original + 1))
+                modified = {health_view: original, path: (app / path).stat().st_mtime_ns // 1_000_000_000}
                 generated[path] = compiled_view
                 manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
                 code += probe
@@ -836,6 +840,9 @@ def main():
             body = (app / health_view).read_bytes()
             ordering.extend(['--asset', health_view, str(len(body))])
             source += body
+        if name == 'Blade health render':
+            for file, seconds in modified.items():
+                ordering.extend(['--mtime', file, str(seconds)])
         if args.artisan:
             folder = 'vendor/symfony/console/Resources'
             for file in sorted((app / folder).rglob('*')):

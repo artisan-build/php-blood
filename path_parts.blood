@@ -45,12 +45,13 @@ priv fn file_status(h: Heap, op: str, name: Value, mut out: Output) -> Value {
     if wrapper == h.wrappers.len() || !h.wrappers[wrapper].owner.is_empty() { out.unsupported = true; return .Null }
     let path = binary_text(name)
     let key = local_file_key(path)
-    if !h.source_files.is_empty() && (key.contains("/../") || key.contains("/./")) {
+    if !h.source_files.is_empty() && (key.contains("/../") || key.contains("/./") || (key.starts_with("/") && key.contains("//"))) {
         key = manifest_path(h, key)
         if key.is_empty() { out.unsupported = true; return .Null }
     }
     let index = supplied_index(h, key)
     if index < h.source_files.len() {
+        if op == "filemtime" && h.source_files[index].modified is .Some(seconds) { return .Int(seconds) }
         if op == "filesize" { return .Int(h.source_files[index].bytes.len().to_i64()) }
         if op == "filetype" { return .Binary(std.bytes.of_str("file")) }
         if op == "is_dir" || op == "is_link" { return .Bool(false) }
