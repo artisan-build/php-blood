@@ -287,8 +287,8 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
             if name.startswith(b'highlight.'):
                 args.extend(['--highlight', name.decode(), value])
         for name, value in options.items():
-            if (name in (b'zend_test.quantity_value', b'disable_classes', b'error_log', b'opcache.enable_cli', b'opcache.optimization_level', b'opcache.jit_hot_func', b'pcre.jit')
-                    or name.startswith((b'session.', b'INI:')) or b'[' in name
+            if (name in (b'opcache.jit', b'disable_classes', b'error_log', b'opcache.enable_cli', b'opcache.optimization_level', b'opcache.jit_hot_func', b'pcre.jit')
+                    or name.startswith((b'session.', b'INI:', b'zend_test.')) or b'[' in name
                     or (name in (b'register_argc_argv', b'zend.exception_ignore_args') and not value)):
                 args.extend(['--config-only', name.decode(), str(value)])
         for name, value in environment.items():

@@ -199,9 +199,13 @@ def parse_fixture(data, path=None):
             return None
         if kind == b'EXTENSIONS':
             required = data[header.end():sections[index+1].start()].strip().splitlines()
-            if required == [b'zend_test'] and has_zend_test():
+            if b'zend_test' in required:
+                if required.count(b'zend_test') != 1 or not has_zend_test():
+                    return None
                 options[b'ZEND_TEST'] = True
-                continue
+                required.remove(b'zend_test')
+                if not required:
+                    continue
             if not required or any(not re.fullmatch(rb'[a-z0-9_]+', name) or name not in fixture_extensions()
                                    for name in required):
                 return None
@@ -302,6 +306,10 @@ def parse_fixture(data, path=None):
                     if helper is None:
                         return None
                     options[name] = (EXTERNAL_SECTIONS[path, name][0], helper)
+                elif name == b'zend_test.replace_zend_execute_ex' and value == b'1':
+                    options[name] = 1
+                elif name == b'opcache.jit' and value == b'disable':
+                    options[name] = 'disable'
                 elif name == b'opcache.enable_cli' and value == b'1':
                     # PHP runs with the requested setting. Kin exposes it as startup data only.
                     options[name] = 1
@@ -398,7 +406,7 @@ def parse_fixture(data, path=None):
                     return None
             if b'include_path' in directives and b'include_path' not in options and b'auto_prepend_file' not in options:
                 return None
-    if b'zend_test.quantity_value' in options and b'ZEND_TEST' not in options:
+    if any(name.startswith(b'zend_test.') for name in options) and b'ZEND_TEST' not in options:
         return None
     # A function guard queried the default CLI inventory, before INI overrides.
     if (b'disable_functions' in options or b'ZEND_TEST' in options) and b'SKIPIF' in seen:

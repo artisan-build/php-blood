@@ -255,6 +255,8 @@ bool(true)
     module = b'--EXTENSIONS--\nzend_test\n'
     quantity = b'--INI--\nzend_test.quantity_value=2K\n'
     for section in [quantity, module + function, module + quantity.replace(b'2K', b'2;bad'),
+                    module + b'not_loaded\n', module + b'zend_test\n', b'--INI--\nzend_test.replace_zend_execute_ex=1\n',
+                    module + b'--INI--\nopcache.jit=tracing\n', module + b'--INI--\nzend_test.replace_zend_execute_ex=2\n',
                     module + module, module.replace(b'zend_test', b'../zend_test.so')]:
         if parse_fixture(title + section + body) is not None:
             raise SystemExit('Accepted an unsafe zend_test prerequisite')
