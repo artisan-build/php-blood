@@ -243,6 +243,17 @@ def main():
             var_dump($request->getMethod(), $request->server->get('REQUEST_URI'),
                      $request->query('foo'), $request->query('n'));''')
         if args.filter:
+            probes['Request capture'] = ([*request, 'Macroable/Traits/Macroable.php', 'Support/Str.php',
+                                          'vendor/symfony/polyfill-mbstring/Mbstring.php'], r'''
+                $_SERVER = ['REQUEST_METHOD' => 'POST', 'REQUEST_URI' => '/orders/42?item=book',
+                            'HTTP_HOST' => 'shop.example', 'HTTP_X_ORDER' => 'abc', 'HTTPS' => 'on'];
+                $_GET = ['item' => 'book'];
+                $_POST = ['_method' => 'PATCH', 'item' => 'pen'];
+                $_COOKIE = ['cart' => '42'];
+                $request = Illuminate\Http\Request::capture();
+                var_dump($request->getRealMethod(), $request->getMethod(), $request->path(),
+                         $request->getSchemeAndHttpHost(), $request->header('X-Order'), $request->cookie('cart'),
+                         $request->query('item'), $request->input('item'));''')
             preloads['Console request'] = PRELOAD
             probes['Console request'] = ([
                 *configuration, 'Foundation/Bootstrap/SetRequestForConsole.php', *request,
@@ -318,11 +329,30 @@ def main():
                 *(f'vendor/nesbot/carbon/src/Carbon/{name}.php' for name in carbon),
                 'vendor/symfony/clock/ClockInterface.php', 'vendor/psr/clock/src/ClockInterface.php',
                 'Support/Facades/Request.php', 'Support/Facades/Facade.php', 'Foundation/Http/Events/RequestHandled.php',
+                'Config/Repository.php', 'Contracts/Config/Repository.php', 'Foundation/Events/Terminating.php',
+                'Support/Str.php', 'vendor/symfony/polyfill-mbstring/Mbstring.php',
             ], route_setup + r'''
-                $kernel = new Illuminate\Foundation\Http\Kernel($app, $router);
-                $request = Illuminate\Http\Request::create('/hi/Jo%20Li');
-                $response = $kernel->handle($request);
-                var_dump($app['request'] === $request, $response->getStatusCode(), $response->getContent());''')
+                $app->instance('config', new Illuminate\Config\Repository(['app' => ['timezone' => 'UTC']]));
+                $app->terminating(function() { echo "app terminated\n"; });
+                class StampRequest {
+                    function handle($request, $next) {
+                        $response = $next($request);
+                        $response->headers->set('X-Method', $request->getMethod());
+                        return $response;
+                    }
+                    function terminate($request, $response) {
+                        var_dump($request->path(), $response->headers->get('X-Method'));
+                        var_dump($response->getStatusCode(), $response->getContent());
+                    }
+                }
+                $app->singleton(Illuminate\Contracts\Http\Kernel::class, Illuminate\Foundation\Http\Kernel::class);
+                $kernel = $app->make(Illuminate\Contracts\Http\Kernel::class);
+                $kernel->pushMiddleware(StampRequest::class);
+                $app->terminating(function() use ($kernel) { var_dump(get_class($kernel->requestStartedAt())); });
+                $_SERVER = ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/hi/Jo%20Li', 'HTTP_HOST' => 'kin.example'];
+                $request = Illuminate\Http\Request::capture();
+                $app->handleRequest($request);
+                var_dump($app['request'] === $request, headers_sent(), http_response_code(), $kernel->requestStartedAt());''')
             probes['Router dispatch'] = (list(dict.fromkeys(standalone)), r'''
                 $app = new Illuminate\Container\Container;
                 $events = new Illuminate\Events\Dispatcher($app);
@@ -372,6 +402,9 @@ def main():
             manifest.update(dict.fromkeys(['bootstrap/app.php', 'routes/console.php']))
         if name == 'Facade bootstrap':
             manifest[packages] = ILLUMINATE + 'Filesystem/Filesystem.php'
+        if name in ('Request capture', 'Kernel handle'):
+            prefix = 'vendor/symfony/polyfill-mbstring/'
+            manifest[prefix + 'Resources/unidata/lowerCase.php'] = prefix + 'Mbstring.php'
         for path, loader in manifest.items():
             body = (app / path).read_bytes()
             command.extend(['--loader-unit', loader] if loader else ['--source-unit'])
