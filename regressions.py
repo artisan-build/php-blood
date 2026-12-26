@@ -153,6 +153,19 @@ string(1) "1"
 '''
     if check_fixture(Path('cli_cache.phpt'), parse_fixture(cli_cache)) != 'pass':
         raise SystemExit('Lost read-only CLI cache setting')
+    for mask, result in [(b'-1', b'-1'), (b'0x7FFEBFFF & ~0x400', b'0')]:
+        cached = title + b'''--EXTENSIONS--
+opcache
+--INI--
+opcache.enable=1
+opcache.enable_cli=1
+opcache.optimization_level=''' + mask + b'''
+--FILE--
+<?php echo basename(__FILE__), ':', ini_get('opcache.enable'), ':', ini_get('opcache.file_update_protection'), ':', get_cfg_var('opcache.optimization_level');
+--EXPECT--
+cached.php:1:0:''' + result
+        if check_fixture(Path('cached.phpt'), parse_fixture(cached)) != 'pass':
+            raise SystemExit('Lost file-backed cache settings')
     for invalid in [b'-1', b'256', b'02', b'2;foo', b'2\n#extension=foo', b'2\n;bad=value']:
         if parse_fixture(threshold.replace(b'func=2', b'func=' + invalid)) is not None:
             raise SystemExit('Accepted ambiguous JIT threshold or comment')
@@ -271,7 +284,7 @@ bool(true)
         if parse_fixture(title + section + metadata + body) != parse_fixture(title + body):
             raise SystemExit('Prerequisite changed the fixture')
     for invalid in [extensions * 2, b'--EXTENSIONS--\n', extensions + b'not_loaded\n',
-                    extensions + b'core\n', extensions + b'opcache\n', extensions + b'SPL\n',
+                    extensions + b'core\n', extensions + b'Zend OPcache\n', extensions + b'SPL\n',
                     extensions + b'../standard\n', extensions + b'<?php exit; ?>\n']:
         if parse_fixture(title + invalid + body) is not None:
             raise SystemExit(f'Accepted invalid extension requirements: {invalid!r}')
@@ -303,7 +316,7 @@ bool(true)
         fixture = parse_fixture(title + f'--INI--\nprecision={digits}\n'.encode() + body)
         if not fixture or fixture[3] != {b'precision': digits}:
             raise SystemExit(f'Lost PHPT precision: {digits}')
-    for section in [b'--INI--\nopcache.optimization_level=-1', b'--INI--\nopcache.optimization_level=0;foo',
+    for section in [b'--INI--\nopcache.optimization_level=-2', b'--INI--\nopcache.optimization_level=0;foo',
                     b'--INI--\nopcache.enable_cli=2', b'--INI--\nopcache.enable_cli=1;foo',
                     b'--INI--\narg_separator.output=;', b'--INI--\narg_separator.output=&amp;',
                     b'--INI--\npcre.jit=1', b'--INI--\npcre.recursion_limit=100001', b'--INI--\npcre.backtrack_limit=1000001',

@@ -20,6 +20,8 @@ MISSING_UNITS = {
 MATH_FUNCTIONS = 'sin cos tan asin acos atan log10 deg2rad rad2deg sinh cosh tanh asinh acosh atanh'.split()
 COMPANIONS = {
     FILTER_ERRORS: FILTER_ERRORS_SHA,
+    ROOT / 'name_collision/delayed_early_binding_redeclaration-1.inc': '08d0f08a1ce2b90059c4b639fd54ae5d71dd0427acd0de610aed86d8c34ad853',
+    ROOT / 'name_collision/delayed_early_binding_redeclaration-2.inc': '08d0f08a1ce2b90059c4b639fd54ae5d71dd0427acd0de610aed86d8c34ad853',
     ROOT / 'bug39542/bug39542.inc': '52f2585deb170949d48ee4f66e3867bfc36a1ac7a24d2d8af91b7d963dd1db79',
     ROOT / 'dim_assign_001.txt': '5b2d1e3e93b7342c999aaa368454f623e7d7f43ff218a89b825dd33b26f3d2ea',
     ROOT.parents[1] / 'ext/json/tests/json_validate_requires.inc': '192a9f16af196bff96c8e196665d227562fc29e0b16d15b63f37cac069df4114',
@@ -122,6 +124,10 @@ def check_fixture(path, parts):
     name = path.with_suffix('.php').name
     lists_files = b'get_included_files(' in source or b'get_required_files(' in source
     needs_filename = lists_files or name.encode() in expected or (kind == b'EXPECTF' and (b'%s.php' in expected or b'%d.php' in expected))
+    # OPcache bypasses stdin and, by default, newly written files. Match run-tests.php.
+    if (options or {}).get(b'opcache.enable_cli'):
+        needs_filename = True
+        options = {b'opcache.file_update_protection': 0, **options}
     needs_directory = b'__DIR__' in source and path.is_relative_to(ROOT.parents[1])
     readers = ('realpath', 'stream_resolve_include_path', 'fopen', 'file_get_contents', 'file', 'parse_ini_file', 'readfile',
                'filesize', 'filetype', 'file_exists', 'is_file', 'is_dir', 'is_link', 'is_readable',
@@ -179,7 +185,7 @@ def check_fixture(path, parts):
             target = folder / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
-        return check_output(*parts, script=script, units=units, missing=missing)
+        return check_output(kind, source, expected, options, script=script, units=units, missing=missing)
 
 
 def check_output(kind, source, expected, options=None, *, script=None, units=(), missing=None):
@@ -287,8 +293,8 @@ def check_output(kind, source, expected, options=None, *, script=None, units=(),
             if name.startswith(b'highlight.'):
                 args.extend(['--highlight', name.decode(), value])
         for name, value in options.items():
-            if (name in (b'opcache.jit', b'disable_classes', b'error_log', b'opcache.enable_cli', b'opcache.optimization_level', b'opcache.jit_hot_func', b'pcre.jit')
-                    or name.startswith((b'session.', b'INI:', b'zend_test.')) or b'[' in name
+            if (name in (b'disable_classes', b'error_log', b'pcre.jit')
+                    or name.startswith((b'session.', b'INI:', b'zend_test.', b'opcache.')) or b'[' in name
                     or (name in (b'register_argc_argv', b'zend.exception_ignore_args') and not value)):
                 args.extend(['--config-only', name.decode(), str(value)])
         for name, value in environment.items():

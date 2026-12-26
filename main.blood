@@ -985,7 +985,15 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 result.line = 1
                 result.file = "Standard input code"
             }
-            h.startup.push(StartupSetting { name: name.clone(), value: args[offset+2].clone() })
+            let value = args[offset+2].clone()
+            if name == "opcache.optimization_level" && value.contains("&") {
+                let i: u64 = 0
+                let line = IniLine { file: "Unknown", number: 1 }
+                let parsed = ini_expression(mut h, std.bytes.of_str(value), mut i, mut line, false, 0, mut result)
+                if parsed == Value.Undefined || i != value.len() { return 2 }
+                value = binary_text(parsed)
+            }
+            h.startup.push(StartupSetting { name: name.clone(), value: move value })
             offset += 3
         }
         while args.len() > offset && args[offset] == "--env" {
