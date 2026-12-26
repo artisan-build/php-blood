@@ -287,17 +287,42 @@ def main():
                 *(f'vendor/symfony/http-kernel/Exception/{name}.php' for name in
                   ('HttpException', 'HttpExceptionInterface', 'NotFoundHttpException', 'MethodNotAllowedHttpException')),
             ]
-            probes['Application dispatch'] = (list(dict.fromkeys(provider_boot + standalone)), r'''
+            application = list(dict.fromkeys(provider_boot + standalone))
+            route_setup = r'''
                 $app = new Illuminate\Foundation\Application(__DIR__);
                 $app->bootstrapWith([Illuminate\Foundation\Bootstrap\BootProviders::class]);
                 $router = $app['router'];
-                $router->get('/hi/{name}', fn($name) => 'hello '.$name);
+                $router->get('/hi/{name}', fn($name) => 'hello '.$name);'''
+            probes['Application dispatch'] = (application, route_setup + r'''
                 var_dump($app->isBooted(), $router === $app['router']);
                 foreach (['Jo%20Li', 'Ada'] as $name) {
                     $request = Illuminate\Http\Request::create('/hi/'.$name);
                     $response = $router->dispatch($request);
                     var_dump($response->getStatusCode(), $response->getContent());
                 }''')
+            # Supply dependencies before their importing traits to reduce compiler
+            # passes. Composer still decides when each declaration becomes visible.
+            carbon = [
+                *(f'Traits/{trait}' for trait in (
+                    'Boundaries', 'Comparison', 'ToStringFormat', 'Converter', 'ObjectInitialisation',
+                    'LocalFactory', 'Creator', 'Difference', 'Eras', 'Mixin', 'Macro', 'MagicParameter',
+                    'Modifiers', 'Cast', 'Mutability', 'StaticOptions', 'StaticLocalization', 'Localization',
+                    'Options', 'IntervalRounding', 'Rounding', 'Serialization', 'Test', 'Timestamp',
+                    'Units', 'Week', 'Date', 'IntervalStep')),
+                'Constants/DiffOptions', 'Constants/Format', 'Constants/TranslationOptions', 'Constants/UnitValue',
+                'CarbonInterface', 'Carbon', 'CarbonTimeZone', 'CarbonConverterInterface', 'CarbonInterval',
+                'Factory', 'FactoryImmutable', 'CarbonImmutable',
+            ]
+            probes['Kernel handle'] = ([
+                *application, 'Foundation/Http/Kernel.php', 'Contracts/Http/Kernel.php', 'Support/Carbon.php',
+                *(f'vendor/nesbot/carbon/src/Carbon/{name}.php' for name in carbon),
+                'vendor/symfony/clock/ClockInterface.php', 'vendor/psr/clock/src/ClockInterface.php',
+                'Support/Facades/Request.php', 'Support/Facades/Facade.php', 'Foundation/Http/Events/RequestHandled.php',
+            ], route_setup + r'''
+                $kernel = new Illuminate\Foundation\Http\Kernel($app, $router);
+                $request = Illuminate\Http\Request::create('/hi/Jo%20Li');
+                $response = $kernel->handle($request);
+                var_dump($app['request'] === $request, $response->getStatusCode(), $response->getContent());''')
             probes['Router dispatch'] = (list(dict.fromkeys(standalone)), r'''
                 $app = new Illuminate\Container\Container;
                 $events = new Illuminate\Events\Dispatcher($app);
@@ -339,7 +364,7 @@ def main():
         code += probe
         reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         source = ('<?php ' + code).encode()
-        mode = '--application-bundle' if name == 'Application dispatch' else '--bundle'
+        mode = '--application-bundle' if name in ('Application dispatch', 'Kernel handle') else '--bundle'
         command = ['./php_blood', '--php', mode, str(len(source))]
         if args.filter:
             command.append('--filter')
@@ -371,7 +396,7 @@ def main():
             if not (app / path).exists():
                 command.extend(['--missing-unit', path])
         actual = subprocess.run(command + ['--source-name', str(app / 'probe.php')],
-                                input=source, capture_output=True, timeout=60)
+                                input=source, capture_output=True, timeout=240 if name == 'Kernel handle' else 60)
         if (actual.returncode, actual.stdout, actual.stderr) != (0, reference.stdout, reference.stderr):
             print(f'FAIL {name}: PHP {reference.stdout!r} {reference.stderr!r}; Kin {actual.returncode} {actual.stdout!r} {actual.stderr!r}')
             failures += 1

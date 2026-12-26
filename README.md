@@ -134,6 +134,8 @@ With `--kernel --filter`, the runner also dispatches six requests through one st
 
 The application dispatch probe uses the larger manifest without preloading contracts. It boots the base providers of a minimal `Application`, resolves its own router and sends two GET requests through it. Both return 200, first with `hello Jo Li` and then `hello Ada`. This goes through the application’s router directly, without `Http\Kernel::handle()`.
 
+The kernel probe sends `/hi/Jo%20Li` through Laravel’s unchanged `Http\Kernel::handle()` on a fresh instance of that minimal application. It checks the container’s request identity, status 200 and body `hello Jo Li`. Laravel calls Carbon to record the start time before dispatch. The application already ran `BootProviders`, so the kernel skips its normal bootstrap list. This probe does not test the skeleton’s middleware, response transmission or termination.
+
 PHP activates `$_ENV` when it compiles a file mentioning the variable, even inside a function that never runs. Supplying the file is not enough: Kin waits until the loader selects it. This matters when dotenv loads its environment adapter.
 
 Dynamic libraries can contain calls to unavailable extensions. Kin stops with status 2 if execution reaches an unresolved call in a loader candidate or its dependencies. The main program still rejects unknown global calls before execution.
@@ -444,7 +446,7 @@ PHP 8.5's [`clone($obj, $updates)`](clone.blood) runs `__clone` before applying 
 
 Each part of a `for` header accepts comma-separated expressions. Only the last condition decides whether the body runs. PHP accepts `(void)` anywhere else in the header. Kin checks `break` and `continue` levels before execution, including exits that would cross a `finally` boundary.
 
-`--php` accepts trusted UTF-8 snippets on stdin, up to 1 MiB. The [compiler](control.blood) supports top-level named functions, forward calls, recursion, positional parameters, scalar and array defaults, references and early returns. Each call has its own locals. The prototype allows 52 named variables per scope, 256 active calls and 100,000 instructions per program. These are prototype limits, not PHP rules.
+`--php` accepts trusted UTF-8 snippets on stdin, up to 1 MiB. The [compiler](control.blood) supports top-level named functions, forward calls, recursion, positional parameters, scalar and array defaults, references and early returns. Each call has its own locals. The prototype allows 52 named variables per scope, 256 active calls and 100,000 instructions per execution pass (200,000 with `--application-bundle`). These are prototype limits, not PHP rules.
 
 [Variable variables](symbols.blood) share locals with ordinary variables, including names first spelled later in the function. `$$name`, `${expr}`, `global $$name` and individual `$GLOBALS[$key]` entries support computed names. Nested writes and increments reach the original variable. `get_defined_vars()` snapshots the current scope, while `$GLOBALS` snapshots the outer scope. Both preserve reference groups and separate ordinary values.
 

@@ -35,6 +35,12 @@ def fixture_controls():
             command.extend(['--loader-unit', '0.php', f'c{i}.php', '0'])
         if run(command, b'<?php echo 1;')[0] != expected:
             raise SystemExit('Incorrect bundle group limit')
+    for mode, iterations, succeeds in [('--bundle', 10000, False), ('--application-bundle', 10000, True),
+                                       ('--application-bundle', 30000, False)]:
+        loop = f'<?php for ($i=0;$i<{iterations};$i++) {{}} echo $i;'.encode()
+        expected = (0, str(iterations).encode(), b'') if succeeds else (2, b'', b'Prototype execution limit on line 1\n')
+        if run(['./php_blood', '--php', mode, str(len(loop))], loop) != expected:
+            raise SystemExit('Incorrect bundle execution limit')
     application = ['./php_blood', '--php', '--application-bundle', '13', '--source-unit', 'pad.php']
     size = 4 * 1024 * 1024 - 13 - len('pad.php')
     payload = b'<?php echo 1;' + b' ' * size
@@ -95,14 +101,20 @@ def fixture_controls():
         raise SystemExit('A loader method leaked its class scope or broke a function-local jump')
     if run(command, start + b'optional();')[0] != 2:
         raise SystemExit('Executed a library call without a supplied implementation')
+    dynamic = b'''<?php class Factory { static function source() { return 'echo 42;'; } }
+        eval(Factory::source());'''
+    if run(['./php_blood', '--php'], dynamic)[:2] != (2, b''):
+        raise SystemExit('Executed unlinked code returned by a static method')
     command = ['./php_blood', '--php', '--source-unit', 'load.php',
                '<?php spl_autoload_register(function($c){echo $c; $file=__DIR__."/".$c.".php";require $file;});',
                '--loader-unit', 'load.php', 'C.php', '<?php class C {use T;}',
                '--loader-unit', 'load.php', 'T.php', '<?php trait T {use U; function go(){return $this->leaf();}}',
-               '--loader-unit', 'load.php', 'U.php', '<?php trait U {public $x=5; function leaf(){return $this->x;}}',
+               '--loader-unit', 'load.php', 'U.php', '<?php trait U {use V;}',
+               '--loader-unit', 'load.php', 'V.php', '<?php trait V {use W;}',
+               '--loader-unit', 'load.php', 'W.php', '<?php trait W {public $x=5; function leaf(){return $this->x;}}',
                '--source-name', '/app/main.php']
     source = b'<?php require __DIR__."/load.php";var_dump(trait_exists("T",false));echo (new C)->go();'
-    if run(command, source) != (0, b'bool(false)\nCTU5', b''):
+    if run(command, source) != (0, b'bool(false)\nCTUVW5', b''):
         raise SystemExit('Nested traits must load in order and supply both fields and methods')
     command = ['./php_blood', '--php', '--variables-order', 'EGPCS', '--env', 'KIN', 'yes',
                '--source-unit', 'load.php', '<?php class Load { static $file="/app/env.php"; static function run(){require static::$file;} }',

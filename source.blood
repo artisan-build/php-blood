@@ -1575,6 +1575,12 @@ priv fn eval_literal(mut p: Parser) -> str fails { std.Malformed } {
     p.cursor += 1
     expect(mut p, "(")?
     let line = row(p)
+    if p.cursor+3 < p.tokens.len() && p.tokens[p.cursor+1].text == "::" && p.tokens[p.cursor+3].text == "(" {
+        // A static method can throw before eval receives any source. Only
+        // the empty string needs no linked body; refuse other results.
+        let slot = expression(mut p)?
+        return eval_candidates(mut p, line, slot, [""])?
+    }
     if peek(p) == "sprintf" && p.cursor+2 < p.tokens.len() && p.tokens[p.cursor+1].text == "(" && p.tokens[p.cursor+2].text.starts_with("'") {
         // Compile one property declaration, never arbitrary formatted source.
         let format = std.text.from_utf8_slice(quoted_bytes(mut p.code, p.tokens[p.cursor+2].text, line)?)?
@@ -1831,9 +1837,9 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
 
 priv fn compile_in(source: str, move directory: str, filename: str, units: Vec<SourceUnit>, short_tags: bool, disabled: Vec<str>, zend_test: bool, sjis_literals: Vec<u64>, budget: u64) -> Vec<Instruction> fails { std.Malformed } {
     let code = compile_program(source, directory.clone(), filename, units, short_tags, disabled, zend_test, sjis_literals.clone(), [], budget)?
-    // Resolve a leaf and then its importing trait without publishing either
-    // declaration before the loader runs. Never iterate on cyclic imports.
-    for _ in 0..2 {
+    // Each pass can resolve one more forward edge in a nested trait chain.
+    // Stop when no new header is ready, even if cyclic imports remain.
+    for _ in 0..4 {
         let pending = for i in 0..code.len() {
             if code[i].words[0] != "use" || code[i].words.len() != 3 { continue }
             let src = class_at(code, code[i].words[2])
