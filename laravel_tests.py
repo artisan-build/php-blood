@@ -493,9 +493,20 @@ def main():
                     $app->bootstrapWith([Illuminate\Foundation\Bootstrap\BootProviders::class]);
                     $sqlite = $app['db']->connection();
                     var_dump(Order::getConnectionResolver() === $app['db'], $sqlite->getRawPdo() instanceof Closure);
-                    $sqlite->statement('create table buyers (id integer primary key, name text)');
+                    $schema = $app['db.schema'];
+                    var_dump($schema->hasTable('buyers'));
+                    $schema->create('buyers', function (Illuminate\Database\Schema\Blueprint $table) {
+                        $table->id();
+                        $table->string('name')->unique();
+                    });
                     var_dump(get_class($sqlite->getPdo()), $sqlite->getRawPdo() === $sqlite->getPdo());
-                    $sqlite->statement('create table orders (id integer primary key, buyer_id integer, active integer, items text)');
+                    $schema->create('orders', function (Illuminate\Database\Schema\Blueprint $table) {
+                        $table->id();
+                        $table->unsignedBigInteger('buyer_id')->index();
+                        $table->boolean('active')->default(true);
+                        $table->json('items')->nullable();
+                    });
+                    var_dump($schema->hasTable('buyers'), $schema->hasTable('orders'));
                     $sqlite->table('buyers')->insert([['id'=>3,'name'=>"O'Reilly"], ['id'=>5,'name'=>'Bo']]);
                     $sqlite->table('orders')->insert([
                         ['id'=>7,'buyer_id'=>3,'active'=>true,'items'=>'["lamp"]'],
