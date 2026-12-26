@@ -144,11 +144,12 @@ def main():
         for path in absent:
             if (app / path).exists() or (app / path).is_symlink():
                 parser.error(f'--kernel needs a clean fixture without {path}')
-        probes['Provider boot'] = ([
+        provider_boot = [
             *PROVIDERS, *DISPATCHER, *COLLECTION, 'Foundation/Bootstrap/BootProviders.php',
             'Container/BoundMethod.php', 'Contracts/Container/ContextualAttribute.php', 'Reflection/Reflector.php',
             'Queue/Queue.php', 'Queue/Attributes/ReadsQueueAttributes.php', 'Support/InteractsWithTime.php',
-        ], r'''
+        ]
+        probes['Provider boot'] = (provider_boot, r'''
             $app = new Illuminate\Foundation\Application(__DIR__);
             class SampleProvider extends Illuminate\Support\ServiceProvider {
                 public function register() { echo 'register:'; $this->app->instance('answer', 42); }
@@ -286,6 +287,17 @@ def main():
                 *(f'vendor/symfony/http-kernel/Exception/{name}.php' for name in
                   ('HttpException', 'HttpExceptionInterface', 'NotFoundHttpException', 'MethodNotAllowedHttpException')),
             ]
+            probes['Application dispatch'] = (list(dict.fromkeys(provider_boot + standalone)), r'''
+                $app = new Illuminate\Foundation\Application(__DIR__);
+                $app->bootstrapWith([Illuminate\Foundation\Bootstrap\BootProviders::class]);
+                $router = $app['router'];
+                $router->get('/hi/{name}', fn($name) => 'hello '.$name);
+                var_dump($app->isBooted(), $router === $app['router']);
+                foreach (['Jo%20Li', 'Ada'] as $name) {
+                    $request = Illuminate\Http\Request::create('/hi/'.$name);
+                    $response = $router->dispatch($request);
+                    var_dump($response->getStatusCode(), $response->getContent());
+                }''')
             probes['Router dispatch'] = (list(dict.fromkeys(standalone)), r'''
                 $app = new Illuminate\Container\Container;
                 $events = new Illuminate\Events\Dispatcher($app);
@@ -327,10 +339,11 @@ def main():
         code += probe
         reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         source = ('<?php ' + code).encode()
-        command = ['./php_blood', '--php', '--bundle', str(len(source))]
+        mode = '--application-bundle' if name == 'Application dispatch' else '--bundle'
+        command = ['./php_blood', '--php', mode, str(len(source))]
         if args.filter:
             command.append('--filter')
-        if paths[:len(PROVIDERS)] == PROVIDERS:
+        if 'bootstrap/app.php' in probe:
             manifest.update(dict.fromkeys(['bootstrap/app.php', 'routes/console.php']))
         if name == 'Facade bootstrap':
             manifest[packages] = ILLUMINATE + 'Filesystem/Filesystem.php'
@@ -358,7 +371,7 @@ def main():
             if not (app / path).exists():
                 command.extend(['--missing-unit', path])
         actual = subprocess.run(command + ['--source-name', str(app / 'probe.php')],
-                                input=source, capture_output=True, timeout=30)
+                                input=source, capture_output=True, timeout=60)
         if (actual.returncode, actual.stdout, actual.stderr) != (0, reference.stdout, reference.stderr):
             print(f'FAIL {name}: PHP {reference.stdout!r} {reference.stderr!r}; Kin {actual.returncode} {actual.stdout!r} {actual.stderr!r}')
             failures += 1

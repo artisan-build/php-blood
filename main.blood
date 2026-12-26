@@ -728,14 +728,16 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         }
         return 0
     }
-    let input = std.sys.Stdio.read_all_bytes(1048576)?
+    let application = args.len() >= 3 && args[0] == "--php" && args[1] == "--application-bundle"
+    let budget: u64 = if application { 4194304 } else { 1048576 }
+    let input = std.sys.Stdio.read_all_bytes(budget)?
     // Large generated PHP files can exceed the OS limit for one argv entry.
     // Split stdin before decoding so __FILE__ and halt offsets see only main.
-    let bundled = args.len() >= 3 && args[0] == "--php" && args[1] == "--bundle"
+    let bundled = application || (args.len() >= 3 && args[0] == "--php" && args[1] == "--bundle")
     let helpers: Vec<u8> = []
     if bundled {
         let size = std.num.parse_u64(args[2]) ?? return 2
-        if size > input.len() { return 2 }
+        if size > input.len() || size > 1048576 { return 2 }
         helpers = input.view_of()[size..].to_vec()
         input = std.bytes.Bytes.from_vec(input.view_of()[..size].to_vec())
     }
@@ -1076,13 +1078,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             // Bound each computed include's fan-out independently. A bundled
             // class loader need not displace the startup loader's candidates.
             supplied += loader.len()
-            if supplied > 1048576 || units.len() >= (if bundled { 128 } else { 64 }) { return 2 }
+            if supplied > budget || units.len() >= (if application { 256 } else if bundled { 128 } else { 64 }) { return 2 }
             let siblings: u64 = 0
             for old in units {
                 if old.name == name { return 2 }
                 if old.loader == loader { siblings += 1 }
             }
-            if siblings >= 64 { return 2 }
+            if siblings >= (if application && !loader.is_empty() { 192 } else { 64 }) { return 2 }
             for part in name.split("/") {
                 if part.is_empty() || part == "." || part == ".." { return 2 }
             }
@@ -1130,7 +1132,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             if args[offset] != "--" || args.len()-offset > 1025 { return 2 }
             for i in offset+1..args.len() {
                 supplied += args[i].len()
-                if supplied > 1048576 { return 2 }
+                if supplied > budget { return 2 }
                 h.script_args.push(args[i].clone())
             }
         }
@@ -1144,7 +1146,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             std.sys.Stdio.write_err_bytes(result.errors)?
             return 255
         }
-        let code = compile_in(text, move directory, h.filename, units, short_tags, h.disabled, h.zend_test, sjis_literals) catch {
+        let code = compile_in(text, move directory, h.filename, units, short_tags, h.disabled, h.zend_test, sjis_literals, budget) catch {
             std.Malformed { at } => {
                 std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line $at\n")?
                 return 2

@@ -23,14 +23,25 @@ def fixture_controls():
     for payload in [main + one + two[:-1], main + one + two + b'x', main[:-1]]:
         if run(bundle, payload)[0] != 2:
             raise SystemExit('Accepted an incomplete or overlong source bundle')
-    for ordinary, candidates, expected in [(64, 64, 0), (65, 0, 2), (1, 65, 2)]:
-        command = ['./php_blood', '--php', '--bundle', '13']
+    for mode, ordinary, candidates, expected in [
+        ('--bundle', 64, 64, 0), ('--bundle', 65, 0, 2), ('--bundle', 1, 65, 2),
+        ('--application-bundle', 64, 192, 0), ('--application-bundle', 65, 0, 2),
+        ('--application-bundle', 1, 193, 2),
+    ]:
+        command = ['./php_blood', '--php', mode, '13']
         for i in range(ordinary):
             command.extend(['--source-unit', f'{i}.php', '0'])
         for i in range(candidates):
             command.extend(['--loader-unit', '0.php', f'c{i}.php', '0'])
         if run(command, b'<?php echo 1;')[0] != expected:
             raise SystemExit('Incorrect bundle group limit')
+    application = ['./php_blood', '--php', '--application-bundle', '13', '--source-unit', 'pad.php']
+    size = 4 * 1024 * 1024 - 13 - len('pad.php')
+    payload = b'<?php echo 1;' + b' ' * size
+    if run(application + [str(size)], payload) != (0, b'1', b''):
+        raise SystemExit('Rejected an application bundle at the byte limit')
+    if run(application + [str(size), '--', 'x'], payload)[0] != 2:
+        raise SystemExit('Script arguments must also count against the application budget')
     loader = '<?php class Loader { static function load() { require __DIR__."/target.php"; } }'
     source = b'''<?php require __DIR__."/loader.php";
         var_dump(class_exists("Target", false));
