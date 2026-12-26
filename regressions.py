@@ -69,12 +69,25 @@ def fixture_controls():
         if run(['./php_blood', '--php', mode, str(len(loop))], loop) != expected:
             raise SystemExit('Incorrect bundle execution limit')
     application = ['./php_blood', '--php', '--application-bundle', '13', '--source-unit', 'pad.php']
-    size = 5 * 1024 * 1024 - 13 - len('pad.php')
+    size = 6 * 1024 * 1024 - 13 - len('pad.php')
     payload = b'<?php echo 1;' + b' ' * size
     if run(application + [str(size)], payload) != (0, b'1', b''):
         raise SystemExit('Rejected an application bundle at the byte limit')
     if run(application + [str(size), '--', 'x'], payload)[0] != 2:
         raise SystemExit('Script arguments must also count against the application budget')
+    read = b'''<?php foreach(new DirectoryIterator(__DIR__.'/res') as $f)
+        if ($f->isFile()) echo $f->getBasename(), ':', file_get_contents($f->getPathname());'''
+    assets = ['./php_blood', '--php', '--application-bundle', str(len(read)), '--source-name', '/app/index.php']
+    files = ['--asset', 'res/data', '3', '--asset', 'res/bin/tool', '1']
+    listing = ['--directory-order', 'res', 'bin,.,data,..']
+    if run(assets + files + listing, read + b'\xff\0a\x80') != (0, b'data:\xff\0a', b''):
+        raise SystemExit('Binary assets must preserve bytes and participate in directory listings')
+    for name in ['../data', 'index.php', 'res/data', 'res//data']:
+        if run(assets + files + ['--asset', name, '0'], read + b'abcd')[0] != 2:
+            raise SystemExit('Accepted an invalid asset path or duplicate')
+    include = b'<?php require __DIR__."/data.php";'
+    if run(assets[:3] + [str(len(include)), *assets[4:], '--asset', 'data.php', '13'], include + b'<?php echo 1;')[:2] != (2, b''):
+        raise SystemExit('An asset became executable source')
     loader = '<?php class Loader { static function load() { require __DIR__."/target.php"; } }'
     source = b'''<?php require __DIR__."/loader.php";
         var_dump(class_exists("Target", false));

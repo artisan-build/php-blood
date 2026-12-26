@@ -702,6 +702,16 @@ priv fn report_uncaught(mut h: Heap, code: Vec<Instruction>, mut result: Output)
     result.file = h.filename.clone()
 }
 
+priv fn unit_name(name: str) -> bool {
+    for part in name.split("/") {
+        if part.is_empty() || part == "." || part == ".." { return false }
+    }
+    for b in std.bytes.of_str(name) {
+        if !identifier_byte(b) && b != '.' && b != '-' && b != '/' { return false }
+    }
+    true
+}
+
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let args = std.os.args()
     if args.len() == 2 && args[0] == "stress" {
@@ -718,7 +728,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         return 0
     }
     let application = args.len() >= 3 && args[0] == "--php" && args[1] == "--application-bundle"
-    let budget: u64 = if application { 5242880 } else { 1048576 }
+    let budget: u64 = if application { 6291456 } else { 1048576 }
     let input = std.sys.Stdio.read_all_bytes(budget)?
     // Large generated PHP files can exceed the OS limit for one argv entry.
     // Split stdin before decoding so __FILE__ and halt offsets see only main.
@@ -1093,16 +1103,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 if old.loader == loader { siblings += 1 }
             }
             if siblings >= (if application && !loader.is_empty() { 512 } else { 64 }) { return 2 }
-            for part in name.split("/") {
-                if part.is_empty() || part == "." || part == ".." { return 2 }
-            }
-            for b in std.bytes.of_str(name) {
-                if !identifier_byte(b) && b != '.' && b != '-' && b != '/' { return 2 }
-            }
+            if !unit_name(name) { return 2 }
             units.push(SourceUnit { name: name.clone(), source: move source, short_tags, prepend, missing, loader: move loader })
             offset += width
         }
-        if cursor != helpers.len() { return 2 }
         // Source identity only. Kin never opens the supplied path.
         let cwd = provide { Directory } { directory_literal() }
         if !cwd.is_empty() && literal(cwd) is .Binary(bytes) {
@@ -1127,6 +1131,19 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 if unit.missing { h.missing_files.push(move file); continue }
                 h.source_files.push(SuppliedFile { path: move file, bytes: std.bytes.of_str(unit.source) })
             }
+            // Data files participate in reads and listings, never in the compiler's units.
+            while application && offset < args.len() && args[offset] == "--asset" {
+                if offset+2 >= args.len() || h.source_files.len()+h.missing_files.len() > 576 { return 2 }
+                let name = args[offset+1]
+                let size = std.num.parse_u64(args[offset+2]) ?? return 2
+                if !unit_name(name) || size > helpers.len()-cursor { return 2 }
+                supplied += name.len()+size
+                let path = "$prefix$name"
+                if supplied > budget || h.missing_files.contains(path) || supplied_index(h, path) < h.source_files.len() { return 2 }
+                h.source_files.push(SuppliedFile { path: move path, bytes: helpers[cursor..cursor+size].to_vec() })
+                cursor += size
+                offset += 3
+            }
             while offset < args.len() && args[offset] == "--directory-order" {
                 if offset+2 >= args.len() || h.listings.len() >= 64 { return 2 }
                 supplied += args[offset+1].len()+args[offset+2].len()
@@ -1142,6 +1159,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             }
             "s${std.enc.hex_str(path[..end])}"
         } else if text.contains("__") { move cwd } else { "" }
+        if cursor != helpers.len() { return 2 }
         if offset < args.len() {
             if args[offset] != "--" || args.len()-offset > 1025 { return 2 }
             for i in offset+1..args.len() {
@@ -1161,8 +1179,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             return 255
         }
         // Multiple require sites can compile the same manifest candidates.
-        let include_budget = if application { 6291456 } else { budget }
-        let code = compile_in(text, move directory, h.filename, units, short_tags, h.disabled, stubs, sjis_literals, include_budget) catch {
+        let code = compile_in(text, move directory, h.filename, units, short_tags, h.disabled, stubs, sjis_literals, budget) catch {
             std.Malformed { at } => {
                 std.sys.Stdio.write_err_bytes("Unsupported PHP syntax on line $at\n")?
                 return 2
