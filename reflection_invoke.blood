@@ -231,6 +231,10 @@ priv fn invoke_reflector(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: 
         else {
             let at = h.tables[id].reflected_scope
             let owner = if at == code.len() { binary_text(detail(h, id, 0)) } else { reflected_name(h, code, code[at].words[1]) }
+            if owner.is_empty() && at < code.len() && !h.loaders.is_empty() && can_autoload(h, code[at].words[1]) {
+                let load = AutoloadCall { op: "attribute_class", dst: "", name: code[at].words[1].clone(), argument: "", inputs: [], roots: h.loaders.clone(), cursor: 0 }
+                return autoload_next(mut h, code, pc, move load, mut out)
+            }
             let values = if at == code.len() { attribute_metadata(mut h, code, id, "getarguments", mut out) }
                 else { attribute_arguments(mut h, code, id, owner, mut out) }
             if values is .Array(src) {

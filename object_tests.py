@@ -690,6 +690,19 @@ def final_properties():
         $r=new ReflectionClass('A');var_dump($r->getAttributes('missing'));
         var_dump($r->getAttributes('I',ReflectionAttribute::IS_INSTANCEOF));
         try{$r->getAttributes('Missing',2);}catch(Error $e){echo $e->getMessage();}''')
+    compare_source('attribute construction loads the class after exact filtering', b'''<?php
+        #[Tag(name:'kin')] class A{}
+        spl_autoload_register(function($name){
+            $frame=debug_backtrace()[1];var_dump($name,$frame['class'],$frame['function'],$frame['args']);
+            #[Attribute] class Tag{function __construct(public string $name){}}
+        });
+        $tag=(new ReflectionClass(A::class))->getAttributes('Tag')[0];
+        var_dump($tag->getArguments(),$tag->newInstance()->name,$tag->newInstance()->name);''')
+    compare_source('a missing attribute chains the loader exception', b'''<?php
+        #[Missing] class A{}
+        spl_autoload_register(function($name){throw new Exception($name);});
+        try{(new ReflectionClass(A::class))->getAttributes()[0]->newInstance();}
+        catch(Error $e){var_dump($e->getMessage(),$e->getPrevious()->getMessage(),$e->getTrace()[0]['function']);}''')
     compare_source('subtype filters load the interface even without attributes', b'''<?php
         function f($x){}
         spl_autoload_register(function($name){
