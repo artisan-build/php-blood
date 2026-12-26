@@ -11,6 +11,18 @@ from source_tests import survey
 
 
 def fixture_controls():
+    # A generated class map can exceed Linux's per-argument limit.
+    main = b'<?php echo strlen(file_get_contents(__FILE__)), ":"; require __DIR__."/one.php";'
+    one = b'<?php /*' + b'x' * 140000 + b'*/ require __DIR__."/two.php";'
+    two = b'<?php echo "ok";'
+    bundle = ['./php_blood', '--php', '--bundle', str(len(main)), '--inline',
+              '--source-unit', 'one.php', str(len(one)), '--source-unit', 'two.php', str(len(two)),
+              '--source-name', '/app/artisan']
+    if run(bundle, main + one + two) != (0, f'{len(main)}:ok'.encode(), b''):
+        raise SystemExit('Bundled sources lost their file boundaries')
+    for payload in [main + one + two[:-1], main + one + two + b'x', main[:-1]]:
+        if run(bundle, payload)[0] != 2:
+            raise SystemExit('Accepted an incomplete or overlong source bundle')
     # The CLI without mbstring calls both little-endian encodings UTF-32LE.
     script = '\ufeff<?php echo 42;'.encode('utf-16-le')
     diagnostic = b'\nFatal error: Could not convert the script from the detected encoding "UTF-32LE" to a compatible encoding in Unknown on line 0\n'

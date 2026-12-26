@@ -104,6 +104,8 @@ Kin accepts `include`, `require` and their `_once` forms in global scope, functi
 
 Repeat `--source-unit NAME SOURCE` for up to 64 helpers within the 1 MiB budget. Use an exact relative name like `includes/foo.inc` or `__DIR__ . '/includes/foo.inc'`. Kin rejects duplicate names and empty, `.` or `..` path components. Each helper shares variables with its caller but has its own namespace, imports, `__DIR__` and `__FILE__`.
 
+Generated Composer maps can exceed Linux’s limit for a single argument. With `--php --bundle MAIN_BYTES`, pass decimal byte counts instead of source text to `--source-unit` and `--prepend-unit`. Write the main program followed by each helper in argument order to stdin, with no separators. Missing units contribute no bytes. The same name, count and total size limits apply. Kin rejects truncated or trailing data and never opens the supplied paths.
+
 In a named main script, `require_once __DIR__ . "/{$classname}.inc"` can select among supplied `.inc` and `.php` files. Kin compiles the candidates in advance but links only the exact match. All candidates must parse. An unknown path stops execution without searching the host.
 
 With `--source-name`, `realpath`, `file`, `file_get_contents` and `fopen` recognize the exact absolute names of supplied files. Kin never asks the host filesystem to resolve a path. [Zend’s string-key test](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/dim_assign_001.phpt) opens its two-line helper with `r+` but only reads it. Kin permits those reads and rejects writes and truncation.
