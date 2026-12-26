@@ -2,6 +2,7 @@ namespace php_blood
 
 priv extern service Digest {
     fn compute(data: [u8], mut output: [u8]) -> i32 = "kin_digest"
+    fn hmac(data: [u8], key: [u8], mut output: [u8]) -> i32 = "kin_hmac"
     fn xxh128(data: [u8], seed: i64, mut output: [u8]) -> i32 = "kin_xxh128"
 }
 
@@ -11,7 +12,7 @@ priv fn iconv_window(op: str) -> bool { op == "iconv" || op == "iconv_substr" ||
 
 priv fn string_window(op: str) -> bool {
     if iconv_window(op) { return true }
-    if op == "hash" || op == "md5" || op == "sha1" || file_digest(op) { return true }
+    if op == "hash_hmac" || op == "hash" || op == "md5" || op == "sha1" || file_digest(op) { return true }
     if path_builtin(op) || stat_builtin(op) || op == "fnmatch" || op == "glob" || op == "strtr" || op == "substr_replace" { return true }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" || op == "realpath" || op == "readfile" { return true }
     byte_search(op) || byte_transform(op) || byte_comparison(op) || base_string(op) || op == "implode" || op == "join" || op == "explode" || op == "substr" || op == "version_compare"
@@ -111,6 +112,7 @@ priv fn window_required(op: str) -> u64 {
     if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" || op == "php_uname" { return 0 }
     if op == "get_html_translation_table" || op == "localeconv" { return 0 }
     if class_probe(op) { return 1 }
+    if op == "hash_hmac" { return 3 }
     if op == "hash" || op == "hash_file" { return 2 }
     if op == "md5" || op == "sha1" || file_digest(op) { return 1 }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" || op == "realpath" || op == "readfile" { return 1 }
@@ -299,6 +301,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "base64_decode" => ["string", "strict"],
         "hash" => ["algo", "data", "binary", "options"],
         "hash_file" => ["algo", "filename", "binary", "options"],
+        "hash_hmac" => ["algo", "data", "key", "binary"],
         "md5" | "sha1" => ["string", "binary"],
         "md5_file" | "sha1_file" => ["filename", "binary"],
         "image_type_to_extension" => ["image_type", "include_dot"],
@@ -747,8 +750,10 @@ priv fn continue_window(mut h: Heap, code: Vec<Instruction>, pc: u64, move call:
 priv fn window_error(mut h: Heap, code: Vec<Instruction>, op: str, inputs: Vec<Value>, mut out: Output) {
     // Ordinary internal calls expose the already converted arguments in traces.
     let args = allocate(mut h)
-    for input in inputs {
-        let cell = create(mut h, if input == Value.Undefined { Value.Null } else { input.clone() })
+    for i in 0..inputs.len() {
+        let value = if inputs[i] == Value.Undefined { Value.Null } else { inputs[i].clone() }
+        if op == "hash_hmac" && i == 2 { value = sensitive_value(mut h, move value) }
+        let cell = create(mut h, move value)
         append_dense(mut h, args, cell)
     }
     builtin_exception(mut h, code, op, args, mut out)
@@ -979,7 +984,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "decimals" | "precision" => "int", "decimal_separator" | "thousands_separator" => "?string",
             "ini_string" => "string", "scanner_mode" => "int",
             "allowed_tags" => "array|string|null",
-            "category" | "id" => "int", "code" | "algo" => "string",
+            "category" | "id" => "int", "code" | "algo" | "key" => "string",
             "short_options" => "string", "long_options" => "array",
             "from" | "to" => if stream { "resource" } else if label == "from" && argc == 2 { "array" } else { "string" },
             "numeric_prefix" => "string", "arg_separator" => "?string", "encoding_type" => "int",
@@ -1156,6 +1161,22 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "parse_url" { return parse_url(mut h, args, mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }
     if op == "token_get_all" || op == "token_name" { return tokenizer_result(mut h, op, args, mut out) }
+    if op == "hash_hmac" {
+        let size: u64 = match std.text.ascii_lower_str(binary_text(args[0])) {
+            "md5" => 16, "sha1" => 20, "sha256" => 32, "sha512" => 64,
+            "xxh128" => {
+                out.fatal = "ValueError: hash_hmac(): Argument #1 ($$algo) must be a valid cryptographic hashing algorithm"
+                return .Null
+            },
+            _ => { out.unsupported = true; return .Null },
+        }
+        let .Binary(data) = args[1] else { assert false; return .Null }
+        let .Binary(key) = args[2] else { assert false; return .Null }
+        let digest = std.bytes.of_str(std.text.repeat("\x00", size))
+        if Digest.hmac(data[..], key[..], mut digest) != 1 { out.unsupported = true; return .Null }
+        if args.len() == 4 && args[3] == Value.Bool(true) { return .Binary(move digest) }
+        return .Binary(std.bytes.of_str(std.enc.hex_str(digest)))
+    }
     if op == "hash" || op == "md5" || op == "sha1" || file_digest(op) {
         let offset: u64 = if op == "hash" || op == "hash_file" { 1 } else { 0 }
         let algo = if offset == 1 { std.text.ascii_lower_str(binary_text(args[0])) } else { op.clone() }
