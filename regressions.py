@@ -46,6 +46,20 @@ def fixture_controls():
         status, output, _ = run(command, start + f'$load("/app/{path}");'.encode())
         if status != 2 or output:
             raise SystemExit(f'Unexpected loader access: {path}')
+    library = '''<?php if (true) { class Example {} }
+        function attempt($n) {
+            again: $n instanceof Example ? print("ok") : print("retry");
+            if (!$n) { $n = new Example; goto again; }
+        }
+        function optional() { missing_extension(); }'''
+    command = ['./php_blood', '--php', '--source-unit', 'load.php',
+               '<?php class Loader { static function load($file) { require $file; } }',
+               '--loader-unit', 'load.php', 'library.php', library, '--source-name', '/app/main.php']
+    start = b'<?php require __DIR__."/load.php"; Loader::load(__DIR__."/library.php");'
+    if run(command, start + b'attempt(null);') != (0, b'retryok', b''):
+        raise SystemExit('A loader method leaked its class scope or broke a function-local jump')
+    if run(command, start + b'optional();')[0] != 2:
+        raise SystemExit('Executed a library call without a supplied implementation')
     # The CLI without mbstring calls both little-endian encodings UTF-32LE.
     script = '\ufeff<?php echo 42;'.encode('utf-16-le')
     diagnostic = b'\nFatal error: Could not convert the script from the detected encoding "UTF-32LE" to a compatible encoding in Unknown on line 0\n'

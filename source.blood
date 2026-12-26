@@ -620,10 +620,11 @@ priv fn statement_operand(mut p: Parser) -> str fails { std.Malformed } {
         }
         return root
     }
-    if precedence(peek(p)) != 0 || logical_level(peek(p)) != 0 || peek(p) == "??" || peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" {
+    if precedence(peek(p)) != 0 || logical_level(peek(p)) != 0 || peek(p) == "?" || peek(p) == "??" || peek(p) == "->" || peek(p) == "?->" || peek(p) == "::" || peek(p) == "(" {
         let value = path_operand(mut p, line, move dst, move name)?
         let lhs = binary_tail(mut p, move value, 1, line)?
-        return coalesce_tail(mut p, line, move lhs)?
+        let condition = coalesce_tail(mut p, line, move lhs)?
+        return ternary_tail(mut p, line, move condition)?
     }
     if accept(mut p, "??=") {
         return coalesce_assign(mut p, line, move dst)?
@@ -745,8 +746,13 @@ priv fn statement(mut p: Parser) fails { std.Malformed } {
         if accept(mut p, "function") {
             declaration(mut p, std.u64.MAX, "conditional", false, attrs)?
         } else {
-            for ins in p.code {
-                if ins.words[0] == "class" && ins.target == 0 {
+            // An include inside a method starts a new compilation scope.
+            let index = p.code.len()
+            while index > 0 {
+                index -= 1
+                if p.code[index].target != 0 { continue }
+                if p.code[index].words[0] == "include_unit" { break }
+                if p.code[index].words[0] == "class" {
                     emit(mut p, line, ["declaration_error", "Class declarations may not be nested"])
                     break
                 }
@@ -1704,7 +1710,7 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
     if !errors.is_empty() && (directive != "eval" || (errors[0].words[0] != "parse_error" && errors[0].words[0] != "modifier_error")) { fail std.Malformed { at: line } }
     if directive == "eval" && !prelude.is_empty() { fail std.Malformed { at: line } }
     for token in body {
-        if std.text.eq_ignore_ascii_case(token.text, "goto") || (directive == "eval" && std.text.eq_ignore_ascii_case(token.text, "eval")) { fail std.Malformed { at: token.line } }
+        if directive == "eval" && (std.text.eq_ignore_ascii_case(token.text, "goto") || std.text.eq_ignore_ascii_case(token.text, "eval")) { fail std.Malformed { at: token.line } }
     }
     let directory = p.directory.clone()
     if !unit.name.is_empty() { p.directory = p.root_directory.clone() }
@@ -1746,6 +1752,7 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
     let first = p.code.len()
     // Let a compile warning handler run before names in the new file exist.
     emit(mut p, line, ["link_unit"])
+    if !unit.loader.is_empty() { p.code[first].words.push("loader") }
     let loops = std.mem.take(mut p.loops)
     if !errors.is_empty() { p.code.push(errors[0].clone()) }
     else {
@@ -1766,6 +1773,9 @@ priv fn compile_unit(mut p: Parser, unit: SourceUnit, line: u64, move file: str,
         if i < nested { continue }
         let op = p.code[i].words[0].clone()
         if op == "include_unit" { nested = p.code[i].target; continue }
+        // Function bodies have resolved their own labels. Never let a
+        // remaining jump bind to a label in the including script.
+        if op == "goto" { fail std.Malformed { at: p.code[i].line } }
         // A failed eval never enters its body or registers its declarations.
         // An untaken branch must not report the failure at all.
         if eval && (op == "parse_error" || op == "declaration_error" || op == "modifier_error") {

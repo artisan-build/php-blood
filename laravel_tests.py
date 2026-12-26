@@ -2,11 +2,16 @@
 
 import argparse
 from pathlib import Path
+import re
 import subprocess
 
 
 ILLUMINATE = 'vendor/laravel/framework/src/Illuminate/'
+LOADER = 'vendor/composer/ClassLoader.php'
+BOOT = 'vendor/composer/autoload_real.php'
 COMPONENTS = {
+    'Composer': ([], r'var_dump(get_class($loader), array_keys($GLOBALS["__composer_autoload_files"]));'),
+    'retry': ([], r'var_dump(retry(3, function($n) { echo $n; if ($n < 3) throw new Exception; return "ok"; }));'),
     'Container': (['vendor/psr/container/src/ContainerInterface.php',
                    'Contracts/Container/Container.php', 'Reflection/Traits/ReflectsClosures.php',
                    'Container/Container.php'],
@@ -27,16 +32,26 @@ def main():
     php = [args.php.resolve(), '-n']
     if subprocess.check_output(php + ['-r', 'echo PHP_VERSION;']) != b'8.5.7':
         parser.error('use a PHP 8.5.7 CLI')
+    units = dict.fromkeys(['vendor/autoload.php', BOOT, LOADER, 'vendor/composer/platform_check.php',
+                           'vendor/composer/autoload_static.php'])
+    manifest = (app / 'vendor/composer/autoload_files.php').read_text()
+    for suffix in re.findall(r"\$vendorDir \. '(/[^']+)'", manifest):
+        path = 'vendor' + suffix
+        units[path] = BOOT
+        if path.endswith('/bootstrap.php'):
+            for helper in sorted((app / path).parent.glob('bootstrap[0-9]*.php')):
+                units[str(helper.relative_to(app))] = None
     failures = 0
     for name, (paths, probe) in COMPONENTS.items():
         files = [p if p.startswith('vendor/') else ILLUMINATE + p for p in paths]
-        code = ''.join(f'require __DIR__."/{p}";\n' for p in files) + probe
+        code = '$loader=require __DIR__."/vendor/autoload.php";\n' + probe
         reference = subprocess.run(php + ['-r', code], cwd=app, capture_output=True, timeout=30, check=True)
         source = ('<?php ' + code).encode()
         command = ['./php_blood', '--php', '--bundle', str(len(source))]
-        for path in files:
+        for path, loader in (units | dict.fromkeys(files, LOADER)).items():
             body = (app / path).read_bytes()
-            command.extend(['--source-unit', path, str(len(body))])
+            command.extend(['--loader-unit', loader] if loader else ['--source-unit'])
+            command.extend([path, str(len(body))])
             source += body
         actual = subprocess.run(command + ['--source-name', str(app / 'probe.php')],
                                 input=source, capture_output=True, timeout=30)
