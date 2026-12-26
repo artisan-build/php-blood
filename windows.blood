@@ -137,6 +137,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         return []
     }
     if op == "error_log" { return ["message", "message_type", "destination", "additional_headers"] }
+    if op == "touch" { return ["filename", "mtime", "atime"] }
     if stat_builtin(op) || op == "stream_resolve_include_path" { return ["filename"] }
     if ip_builtin(op) { return ["ip"] }
     if op == "number_format" { return ["num", "decimals", "decimal_separator", "thousands_separator"] }
@@ -833,7 +834,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         if args[i] == Value.Undefined {
             if (op == "hash" || op == "hash_file") && label == "binary" { args[i] = .Bool(false); continue }
             if op == "error_log" { args[i] = if i == 1 { .Int(0) } else { .Null }; continue }
-            if op == "stream_context_create" || label == "option_name" { args[i] = .Null; continue }
+            if op == "touch" || op == "stream_context_create" || label == "option_name" { args[i] = .Null; continue }
             if (preg_builtin(op) || op == "preg_split") && i >= 2 { args[i] = .Int(0); continue }
             if preg_replace_op(op) && i >= 3 { args[i] = .Int(-1); continue }
             if op == "getenv" && i == 0 { args[i] = .Null; continue }
@@ -991,6 +992,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "modifier" => "string",
             "object" => if op == "spl_object_hash" { "object" } else if op == "date_interval_format" { "DateInterval" } else if op.starts_with("timezone_") { "DateTimeZone" } else if op.ends_with("_set") || op == "date_add" || op == "date_sub" || op == "date_modify" { "DateTime" } else { "DateTimeInterface" },
             "timestampBegin" | "timestampEnd" | "whence" => "int",
+            "mtime" | "atime" => "?int",
             "timestamp" => if op == "date_timestamp_set" { "int" } else { "?int" },
             "hour" | "week" | "dayOfWeek" | "microsecond" | "seconds" | "microseconds" => "int", "baseTimestamp" => "?int",
             "month" | "day" | "year" | "minute" | "second" => if op == "gmmktime" || op == "mktime" { "?int" } else { "int" },
@@ -1038,7 +1040,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             out.fatal = "TypeError: $op(): Argument $parameter must be of type $expected, ${given_type(h, raw)} given"
             return .Null
         }
-        if (label == "destination" || label == "directory" || op == "fnmatch" || op == "glob" || (file_digest(op) && op != "hash_file") || file_highlight(op)) && value is .Binary(bytes) && bytes.contains(0) {
+        if (label == "destination" || label == "directory" || op == "touch" || op == "fnmatch" || op == "glob" || (file_digest(op) && op != "hash_file") || file_highlight(op)) && value is .Binary(bytes) && bytes.contains(0) {
             out.fatal = "ValueError: $op(): Argument $parameter must not contain any null bytes"
             return .Null
         }
@@ -1254,7 +1256,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if value_conversion(op) { return converted_value(mut h, op, args, mut out) }
     if op == "glob" { return literal_glob(mut h, args, mut out) }
     if op == "fnmatch" { return filename_match(h, args, mut out) }
-    if stat_builtin(op) { return file_status(h, op, args[0], mut out) }
+    if stat_builtin(op) { return file_status(mut h, op, args, mut out) }
     if path_builtin(op) { return path_result(mut h, op, args) }
     if byte_search(op) { return search_bytes(op, args, mut out) }
     if byte_comparison(op) { return compare_bytes(op, args, mut out) }

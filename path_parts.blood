@@ -4,7 +4,7 @@ priv fn path_builtin(op: str) -> bool { op == "basename" || op == "dirname" || o
 
 priv fn stat_builtin(op: str) -> bool {
     match op {
-        "file_exists" | "is_file" | "is_link" | "is_dir" | "is_readable" | "is_writable" | "is_writeable" | "is_executable" => true,
+        "touch" | "file_exists" | "is_file" | "is_link" | "is_dir" | "is_readable" | "is_writable" | "is_writeable" | "is_executable" => true,
         "stat" | "lstat" | "filetype" | "filesize" | "fileperms" | "fileowner" | "filegroup" | "fileinode" | "fileatime" | "filemtime" | "filectime" => true,
         _ => false,
     }
@@ -33,23 +33,38 @@ priv fn manifest_path(h: Heap, path: str) -> str {
 
 // Only answer from the request's file manifest or a failure determined
 // before PHP reaches the filesystem. Never infer absence from an unknown key.
-priv fn file_status(h: Heap, op: str, name: Value, mut out: Output) -> Value {
-    let .Binary(bytes) = name else { assert false; return .Null }
+priv fn file_status(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value {
+    let .Binary(bytes) = args[0] else { assert false; return .Null }
     let quiet = op == "file_exists" || op.starts_with("is_")
     if bytes.is_empty() { return .Bool(false) }
     if bytes.contains(0) {
         if !quiet { diagnose(mut out, "Warning: $op(): Filename contains null byte") }
         return .Bool(false)
     }
+    if op == "touch" && args.len() == 3 && args[1] == Value.Null && args[2] is .Int(_) {
+        out.fatal = "ValueError: touch(): Argument #2 ($$mtime) cannot be null when argument #3 ($$atime) is an integer"
+        return .Null
+    }
     let wrapper = wrapper_index(h, "file")
     if wrapper == h.wrappers.len() || !h.wrappers[wrapper].owner.is_empty() { out.unsupported = true; return .Null }
-    let path = binary_text(name)
+    let path = binary_text(args[0])
     let key = local_file_key(path)
     if !h.source_files.is_empty() && (key.contains("/../") || key.contains("/./") || (key.starts_with("/") && key.contains("//"))) {
         key = manifest_path(h, key)
         if key.is_empty() { out.unsupported = true; return .Null }
     }
     let index = supplied_index(h, key)
+    if op == "touch" {
+        // Limit the virtual timestamp to the reference ext4 range. Outside it
+        // the filesystem can clamp the time even when touch() succeeds.
+        if index < h.source_files.len() && h.source_files[index].modified is .Some(_) &&
+            args.len() >= 2 && args[1] is .Int(seconds) && seconds >= -2147483648 && seconds <= 15032385535 {
+            h.source_files[index].modified = .Some(seconds)
+            return .Bool(true)
+        }
+        out.unsupported = true
+        return .Null
+    }
     if index < h.source_files.len() {
         if op == "filemtime" && h.source_files[index].modified is .Some(seconds) { return .Int(seconds) }
         if op == "filesize" { return .Int(h.source_files[index].bytes.len().to_i64()) }
