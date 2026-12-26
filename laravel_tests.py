@@ -431,7 +431,8 @@ def main():
             var_dump($request->getMethod(), $request->server->get('REQUEST_URI'),
                      $request->query('foo'), $request->query('n'));''')
         if args.filter:
-            probes['Eloquent'] = (['vendor/symfony/polyfill-mbstring/Mbstring.php', 'vendor/symfony/polyfill-ctype/Ctype.php'], r'''
+            polyfills = ['vendor/symfony/polyfill-mbstring/Mbstring.php', 'vendor/symfony/polyfill-ctype/Ctype.php']
+            models = r'''
                 class Order extends Illuminate\Database\Eloquent\Model {
                     protected $table = 'orders';
                     protected $fillable = ['title', 'active', 'items'];
@@ -443,10 +444,15 @@ def main():
                     protected $table = 'buyers';
                     public function orders() { return $this->hasMany(Order::class, 'buyer_id'); }
                 }
-                $sqlite = new Illuminate\Database\SQLiteConnection(null);
+            '''
+            resolve = r'''
                 $resolver = new Illuminate\Database\ConnectionResolver(['local'=>$sqlite]);
                 $resolver->setDefaultConnection('local');
                 Order::setConnectionResolver($resolver);
+            '''
+            probes['Eloquent'] = (polyfills.copy(), models + r'''
+                $sqlite = new Illuminate\Database\SQLiteConnection(null);
+            ''' + resolve + r'''
                 $order = new Order(['title'=>'Desk', 'active'=>1, 'items'=>['book','lamp'], 'ignored'=>3]);
                 var_dump($order->getAttributes(), $order->items, $order->active);
                 $order->syncOriginal();
@@ -481,16 +487,22 @@ def main():
                     var_dump($db->table('orders')->whereIn('id', [])->toSql());
                 }''')
             if args.pdo_sqlite:
-                paths, model = probes['Eloquent']
-                probes['Eloquent'] = (paths, model + r'''
-                    $sqlite->setPdo(new PDO('sqlite::memory:'));
+                database = models + r'''
+                    $app = new Illuminate\Container\Container;
+                    $factory = new Illuminate\Database\Connectors\ConnectionFactory($app);
+                    $sqlite = $factory->make(['driver'=>'sqlite','database'=>':memory:'], 'local');
+                    var_dump($sqlite->getRawPdo() instanceof Closure);
+                ''' + resolve + r'''
                     $sqlite->statement('create table buyers (id integer primary key, name text)');
+                    var_dump(get_class($sqlite->getPdo()), $sqlite->getRawPdo() === $sqlite->getPdo());
                     $sqlite->statement('create table orders (id integer primary key, buyer_id integer, active integer, items text)');
                     $sqlite->table('buyers')->insert([['id'=>3,'name'=>"O'Reilly"], ['id'=>5,'name'=>'Bo']]);
                     $sqlite->table('orders')->insert([
                         ['id'=>7,'buyer_id'=>3,'active'=>true,'items'=>'["lamp"]'],
                         ['id'=>2,'buyer_id'=>3,'active'=>false,'items'=>null],
                     ]);
+                '''
+                probes['Eloquent SQLite'] = (polyfills.copy(), database + r'''
                     var_dump(Order::where('active',true)->get()->toJson());
                     var_dump(Buyer::with('orders')->orderBy('id')->get()->toJson());
                     var_dump(Order::where('buyer_id',5)->count());
@@ -501,6 +513,19 @@ def main():
                     $new->active = false;
                     var_dump($new->save(), $new->wasChanged('active'), Order::find($new->id)->toJson());
                     var_dump($new->delete(), $new->exists, Order::find($new->id));
+                ''')
+                probes['Eloquent routes'] = (polyfills.copy(), database + r'''
+                    $router = new Illuminate\Routing\Router(new Illuminate\Events\Dispatcher($app), $app);
+                    $app->instance(Illuminate\Routing\Contracts\CallableDispatcher::class,
+                                   new Illuminate\Routing\CallableDispatcher($app));
+                    $app->instance(Illuminate\Contracts\Routing\Registrar::class, $router);
+                    $router->get('/orders/{order}', fn(Order $order) => $order->load('buyer'))
+                        ->middleware(Illuminate\Routing\Middleware\SubstituteBindings::class)
+                        ->missing(fn() => new Illuminate\Http\JsonResponse(['error'=>'missing'],404));
+                    foreach ([7,42,2] as $id) {
+                        $response = $router->dispatch(Illuminate\Http\Request::create('/orders/'.$id));
+                        var_dump($response->getStatusCode(), $response->headers->get('Content-Type'), $response->getContent());
+                    }
                 ''')
             probes['Request capture'] = ([*request, 'Macroable/Traits/Macroable.php', 'Support/Str.php',
                                           'vendor/symfony/polyfill-mbstring/Mbstring.php'], r'''
@@ -855,6 +880,8 @@ def main():
     compiled_welcome = None
     discovered = None
     for name, (paths, probe) in probes.items():
+        eloquent = name.startswith('Eloquent')
+        sqlite_probe = eloquent and name != 'Eloquent'
         discovery = name == 'Package discovery'
         cold_services = name in ('Cold services GET /up', 'Uncached HTML GET /')
         stale_request = name == 'Stale HTML GET /up'
@@ -1074,8 +1101,8 @@ def main():
         else:
             code += probe
             cli = php
-            if name == 'Eloquent':
-                if args.pdo_sqlite:
+            if eloquent:
+                if sqlite_probe:
                     cli = php + ['-d', f'extension={args.pdo_sqlite.resolve(strict=True)}']
                 trace = subprocess.check_output(cli + ['-r', code + 'echo json_encode(get_included_files());'], cwd=app, env={}, timeout=30)
                 for filename in json.loads(trace.splitlines()[-1]):
@@ -1085,7 +1112,7 @@ def main():
                         paths.append(file.removeprefix(ILLUMINATE))
             reference = subprocess.run(cli + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         source = (app / 'artisan').read_bytes() if args.artisan else ('<?php ' + code).encode()
-        mode = '--application-bundle' if generated or uncached or tokenize or discovery or name in ('Application dispatch', 'Eloquent') else '--bundle'
+        mode = '--application-bundle' if generated or uncached or tokenize or discovery or eloquent or name == 'Application dispatch' else '--bundle'
         command = [str(Path('php_blood').resolve()), '--php', mode, str(len(source))]
         if args.filter:
             command.append('--filter')
@@ -1094,8 +1121,8 @@ def main():
             if session:
                 command.append('--openssl')
             command.extend(['--session-interfaces', '--pdo-constants'])
-        elif name == 'Eloquent':
-            command.extend(['--iconv', '--pdo-sqlite' if args.pdo_sqlite else '--pdo-constants'])
+        elif eloquent:
+            command.extend(['--iconv', '--pdo-sqlite' if sqlite_probe else '--pdo-constants'])
         elif name == 'Environment file':
             command.append('--iconv')
         if tokenize:
@@ -1123,14 +1150,14 @@ def main():
             manifest['storage/framework/views/.gitignore'] = None
             if front:
                 manifest['bootstrap/providers.php'] = ILLUMINATE + 'Foundation/Bootstrap/RegisterProviders.php'
-        if front or args.artisan or uncached or name in ('Request capture', 'JSON request', 'Application dispatch', 'Kernel handle', 'Eloquent'):
+        if front or args.artisan or uncached or eloquent or name in ('Request capture', 'JSON request', 'Application dispatch', 'Kernel handle'):
             prefix = 'vendor/symfony/polyfill-mbstring/'
             manifest[prefix + 'Resources/unidata/lowerCase.php'] = prefix + 'Mbstring.php'
-            if default_providers or name == 'Eloquent':
+            if default_providers or eloquent:
                 manifest[prefix + 'Resources/unidata/upperCase.php'] = prefix + 'Mbstring.php'
             if name == 'artisan env':
                 manifest[prefix + 'Resources/unidata/eastAsianWidthRegexp.php'] = prefix + 'Mbstring.php'
-            if args.defaults or name == 'Eloquent':
+            if args.defaults or eloquent:
                 for table in ('titleCaseRegexp', 'titleCase'):
                     manifest[prefix + f'Resources/unidata/{table}.php'] = prefix + 'Mbstring.php'
         for path, loader in manifest.items():
@@ -1193,7 +1220,7 @@ def main():
                     ordering.extend(['--asset', str(file.relative_to(app)), str(len(body))])
                     source += body
             ordering.extend(['--directory-order', folder, ','.join(directory_entries(folder)), '--', *probe])
-        timeout = 600 if args.artisan or html_request or session or (uncached and front) else 240 if health_probe or uncached or name in ('Kernel handle', 'Eloquent') else 60
+        timeout = 600 if args.artisan or html_request or session or (uncached and front) else 240 if health_probe or uncached or eloquent or name == 'Kernel handle' else 60
         filename = app / ('artisan' if args.artisan else 'probe.php')
         actual = subprocess.run(command + ['--source-name', str(filename), *ordering], cwd=app if args.artisan else None,
                                 input=source, capture_output=True, timeout=timeout)

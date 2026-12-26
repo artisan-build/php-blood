@@ -8,6 +8,8 @@ priv struct MemoryDatabase { owner: u64, image: Vec<u8>, state: Vec<i64> }
 
 priv fn sqlite_classes() -> str {
     let s = "const PARAM_NULL=0,PARAM_INT=1,PARAM_STR=2,PARAM_LOB=3,PARAM_BOOL=5;"
+    s.push("const ATTR_CASE=8,CASE_NATURAL=0,ATTR_ERRMODE=3,ERRMODE_EXCEPTION=2,ATTR_ORACLE_NULLS=11,NULL_NATURAL=0,ATTR_STRINGIFY_FETCHES=17;")
+    s.push("public static function connect(string $$dsn,?string $$username=null,?string $$password=null,?array $$options=null){return new Pdo\\Sqlite($$dsn,$$username,$$password,$$options);}")
     s.push("function prepare(string $$query){return new PDOStatement($$this,$$query);}}")
     s.push("class PDOStatement {private $$db;public $$queryString;private $$params=[],$$mode=4,$$rows=[],$$count=0;")
     s.push("function rowCount(){return $$this->count;}")
@@ -23,16 +25,32 @@ priv fn sqlite_classes() -> str {
 priv fn sqlite_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool needs { Sqlite } {
     let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return false }
     let owner = h.tables[id].lineage[0]
-    if owner == "PDO" && w[0] == "construct" {
-        if w.len() != 5 || binary_text(read_value(h, w[4], mut out)) != "sqlite::memory:" || h.databases.len() >= 4 {
+    let connection = owner == "PDO" || owner == "Pdo\\Sqlite"
+    if connection && w[0] == "construct" {
+        if w.len() < 5 || w.len() > 8 || binary_text(read_value(h, w[4], mut out)) != "sqlite::memory:" || h.databases.len() >= 4 {
             out.unsupported = true
             return true
+        }
+        for i in 5..w.len() {
+            let option = read_value(h, w[i], mut out)
+            if option == .Null { continue }
+            if i != 7 { out.unsupported = true; return true }
+            let .Array(options) = option else { out.unsupported = true; return true }
+            // Accept only settings whose semantics the in-memory driver already uses.
+            for entry in h.tables[options].entries {
+                if entry.cell == 0 { continue }
+                let expected: Value = match entry.key {
+                    .Int(8) | .Int(11) => .Int(0), .Int(3) => .Int(2),
+                    .Int(17) | .Int(20) => .Bool(false), _ => { out.unsupported = true; return true },
+                }
+                if h.cells[entry.cell].value != expected { out.unsupported = true; return true }
+            }
         }
         h.databases.push(MemoryDatabase { owner: id, image: std.bytes.of_str(std.text.repeat("\0", 262144)), state: [0,0,0] })
         write_slot(mut h, w[2], .Null, mut out)
         return true
     }
-    if owner == "PDO" && std.text.eq_ignore_ascii_case(w[1], "lastInsertId") {
+    if connection && std.text.eq_ignore_ascii_case(w[1], "lastInsertId") {
         // The SQLite driver ignores the optional sequence name, even when
         // Eloquent passes the primary key column rather than a sequence.
         let name = if w.len() == 5 { read_value(h, w[4], mut out) } else { Value.Null }
