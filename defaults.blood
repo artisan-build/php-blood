@@ -871,9 +871,17 @@ priv fn initializer(mut p: Parser, site: u64) -> str fails { std.Malformed } {
     if peek(p) != "[" && peek(p) != "array" { return scalar(mut p)? }
     let close = if accept(mut p, "[") { "]" } else { p.cursor += 1; expect(mut p, "(")?; ")" }
     let text = "["
+    let previous: u64 = 0
     while !accept(mut p, close) {
         let line = row(p)
         check_array_item(mut p, close)
+        if accept(mut p, ",") {
+            let message = "Cannot use empty array elements in arrays"
+            if previous == 0 { emit(mut p, site, ["declaration_error", move message]) }
+            else { emit(mut p, previous, ["declaration_error", move message, "element"]) }
+            continue
+        }
+        previous = line
         let spread = accept(mut p, "...")
         let first = declared_initializer(mut p, false, site)?
         if spread {
@@ -883,6 +891,7 @@ priv fn initializer(mut p: Parser, site: u64) -> str fails { std.Malformed } {
         } else if accept(mut p, "=>") {
             if first.starts_with("[") { fail std.Malformed { at: row(p) } }
             let at = row(p)
+            previous = at
             let value = declared_initializer(mut p, false, site)?
             text.push(",${array_operand(move first, line)},${array_operand(move value, at)}")
         } else { text.push(",+,${array_operand(move first, line)}") }

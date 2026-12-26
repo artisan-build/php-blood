@@ -251,11 +251,12 @@ priv fn scoped_method(h: Heap, code: Vec<Instruction>, obj: Value, method: str, 
         owner = unalias(h, parent_name(code, owner))
     }
     if target == code.len() {
-        if parts.len() == 2 && reflector_base(start) == "ReflectionClass" && !(obj is .Object(_)) {
+        let array_scope = std.text.eq_ignore_ascii_case(start, "ArrayIterator") || std.text.eq_ignore_ascii_case(start, "ArrayObject") || std.text.eq_ignore_ascii_case(start, "RecursiveArrayIterator")
+        if parts.len() == 2 && (reflector_base(start) == "ReflectionClass" || array_scope) && !(obj is .Object(id) && inherits(h.tables[id], start)) {
             start = internal_type(start)
             for member in internal_methods(start) {
                 if !std.text.eq_ignore_ascii_case(name, member) { continue }
-                let declaring = synthetic_owner(start, member)
+                let declaring = if start == "RecursiveArrayIterator" && internal_methods("ArrayIterator").contains(member) { "ArrayIterator" } else { synthetic_owner(start, member) }
                 if (internal_method_flags(start, member) & 4) != 0 {
                     let from = if scope.is_empty() { "global scope" } else { "scope $scope" }
                     out.fatal = "Error: Call to private method $declaring::$member() from $from"

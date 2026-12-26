@@ -879,6 +879,12 @@ if __name__ == '__main__':
     diagnostics('uncaught chain keeps both traces', b'''<?php
         function f($v){try{throw new Exception($v);}finally{throw new Error('second');}}
         f('first');''', 255)
+    diagnostics('edited trace warns by key but numbers valid frames densely', b'''<?php
+        $e = new Exception;
+        (new ReflectionProperty($e, 'trace'))->setValue($e, [
+            7 => null, ['line'=>42, 'file'=>'f'], 'str'=>false, ['args'=>null]
+        ]);
+        echo $e->getTraceAsString();''', 0)
     diagnostics('throwing an object created earlier', b'''<?php
         $e=new Exception('old');
         throw $e;''', 255)

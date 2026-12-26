@@ -11,6 +11,8 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+exceptions/bug48409 concat/bug79836_2 concat/bug81705 autoload/bug61011 ArrayAccess/bug69955
+bug53347 bug69420 bug78151 67468 gh18907 bug69534 gh19304 bug71221 bug47165 bug53629 gh11016 bug44184 bug69221
 multibyte/multibyte_encoding_001 multibyte/multibyte_encoding_004 multibyte/multibyte_encoding_005
 declare/gh18033_1 declare/gh18033_2 inheritance/bug60444
 type_declarations/scalar_strict_declaration_placement_006 type_declarations/scalar_strict_declaration_placement_007
@@ -659,6 +661,7 @@ closures/closure_const_expr/default_args
 closures/closure_compare
 closures/closure_024 closures/closure_028 closures/closure_029 closures/closure_036
 closures/closure_008 fibers/gh9735-001 fibers/gh9735-002 fibers/gh9735-003 fibers/gh9735-004
+fibers/gh10340-002 fibers/gh10340-003 fibers/gh10496-002
 closures/closure_037 closures/closure_045 closures/closure_047 closures/closure_048 closures/closure_049 closures/closure_050
 closures/closure_051 closures/closure_052 closures/closure_053 closures/closure_054
 closures/closure_055 closures/closure_056 closures/closure_bindTo_preserves_used_variables
@@ -1305,6 +1308,10 @@ if __name__ == '__main__':
         namespace N;
         function run(){try {probe(print 1);} catch(\Throwable $e){echo $e->getMessage();}}
         run(); if(true){function probe($arg){echo $arg;}} run();''', br'Call to undefined function N\probe()11')
+    compare_source('namespace lookup precedes argument unpacking', br'''<?php
+        namespace A\B;
+        try { Missing(...[print 1]); } catch (\Error $e) { echo $e->getMessage(); }''',
+        br'Call to undefined function A\B\Missing()')
     compare_source('an imported alias retries its exact target before evaluating arguments', br'''<?php
         namespace Client { use function Lib\change as strlen;
             function run() { $x=2; try { STRLEN($x, print 5); } catch (\Error $e) { echo $e->getMessage(); } echo $x; }
@@ -4488,7 +4495,8 @@ foreach (['stdout', 'stderr', 'output'] as $name) {
         print_r($a); var_dump($a);''')
     invalid = [f'function f({hint} $x) {{}}' for hint in (
         'int|INT', 'false|true', '(B&A)|(A&B)', 'A|(A&B)', 'mixed|int', 'iterable&Iterator', '?int|float', '?A&B')]
-    for suffix in [*invalid, 'function f() {} function F() {}', '$a = [', "$a = 'unterminated", 'echo "open\nline',
+    for suffix in [*invalid, '$a->{1+1}();', '$a?->{$name}(...);',
+                   'function f() {} function F() {}', '$a = [', "$a = 'unterminated", 'echo "open\nline',
                    'echo "first\r\n\\u{110000!}";', 'echo "first\n\\u{110000}";']:
         source = f'<?php $a = [1]; var_dump($a);\n{suffix}'.encode()
         reference = run([PHP, *FLAGS, '-d', 'display_errors=stderr'], source)

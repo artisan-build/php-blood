@@ -137,9 +137,9 @@ priv fn set_detail(mut h: Heap, id: u64, index: u64, move value: Value) {
     assign(mut h, cell, move value)
 }
 
-priv fn exception_trace(h: Heap, id: u64) -> str {
+priv fn exception_trace(h: Heap, id: u64, mut out: Output) -> str {
     let trace = detail(h, id, 5)
-    if trace is .Array(frames) { return "${render_trace(h, frames, 0)}#${h.tables[frames].entries.len()} {main}" }
+    if trace is .Array(frames) { return render_trace(h, frames, 0, true, mut out) }
     binary_text(trace)
 }
 
@@ -181,7 +181,7 @@ priv fn render_exception(mut h: Heap, id: u64, mut state: MessageRender, resumed
         }
         let .Int(line) = detail(h, current, 4) else { break }
         let file = binary_text(detail(h, current, 3))
-        let trace = exception_trace(h, current)
+        let trace = exception_trace(h, current, mut out)
         text.push_str(" in $file:$line\nStack trace:\n$trace")
         if !state.text.is_empty() { text.push_str("\n\nNext "); text.push_bytes(state.text) }
         state.text = text.into_vec()
@@ -345,7 +345,7 @@ priv fn exception_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut next: u
         next = read_message(mut h, code, pc, id, w[2], index == 0, mut out)
         return true
     }
-    let value = if index == 8 { Value.Binary(std.bytes.of_str(exception_trace(h, id))) } else { detail(h, id, index) }
+    let value = if index == 8 { Value.Binary(std.bytes.of_str(exception_trace(h, id, mut out))) } else { detail(h, id, index) }
     if index == 5 && !(value is .Array(_)) { out.unsupported = true; return true }
     write_slot(mut h, w[2], move value, mut out)
     true
