@@ -244,6 +244,17 @@ def main():
                      $app->environmentFile(), $app->isBooted(), $app->environment(), date_default_timezone_get());
             try { trigger_error('bootstrap warning', E_USER_WARNING); }
             catch (ErrorException $e) { var_dump($e->getMessage(), $e->getSeverity()); }''')
+        probes['Environment file'] = ([
+            *probes['Environment bootstrap'][0], 'vendor/symfony/polyfill-ctype/Ctype.php',
+            *(f'vendor/vlucas/phpdotenv/src/{name}.php' for name in
+              ('Util/Str', 'Util/Regex', 'Parser/Lines', 'Parser/EntryParser', 'Parser/Value',
+               'Parser/Entry', 'Parser/Lexer', 'Loader/Resolver')),
+            'vendor/graham-campbell/result-type/src/Success.php', 'vendor/graham-campbell/result-type/src/Result.php',
+        ], r'''
+            $app = require __DIR__.'/bootstrap/app.php';
+            $app->useEnvironmentPath($environmentPath);
+            $app->bootstrapWith([Illuminate\Foundation\Bootstrap\LoadEnvironmentVariables::class]);
+            var_dump(env('KIN_LABEL'), env('KIN_ENABLED'), env('KIN_NEST'));''')
         packages = 'bootstrap/cache/packages.php'
         if not (app / packages).is_file():
             parser.error(f'--kernel needs a generated {packages} to avoid rebuilding the manifest')
@@ -612,6 +623,16 @@ def main():
                         for kind in ('Strong', 'Weak'):
                             manifest[lazy + stem + kind + 'Type.php'] = carbon + stem + '.php'
                     manifest[carbon + 'Lang/en.php'] = carbon + 'AbstractTranslator.php'
+        elif name == 'Environment file':
+            # Keep synthetic settings separate from the application's own .env.
+            with TemporaryDirectory(dir=app) as directory:
+                root = Path(directory)
+                path = f'{root.name}/.env'
+                generated[path] = b'\xef\xbb\xbfKIN_LABEL="Kin Test"\nKIN_ENABLED=true\nKIN_NEST="${KIN_LABEL}!"\n'
+                (root / '.env').write_bytes(generated[path])
+                manifest[path] = None
+                code += f'$environmentPath = __DIR__."/{root.name}";\n' + probe
+                reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         else:
             code += probe
             reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
@@ -622,6 +643,8 @@ def main():
             command.append('--filter')
         if args.defaults:
             command.extend(['--iconv', '--session-interfaces', '--pdo-constants'])
+        elif name == 'Environment file':
+            command.append('--iconv')
         if front or 'bootstrap/app.php' in probe:
             manifest.update(dict.fromkeys(['bootstrap/app.php', 'routes/console.php']))
         if skeleton_probe:
@@ -647,7 +670,7 @@ def main():
         # Composer tries multiple directories for Illuminate\Support. Only
         # declare a failed lookup when the fixture proves the file is absent.
         missing = ['.laravel', 'resources/lang'] if 'Foundation/Application.php' in paths else []
-        if uncached or name == 'Environment bootstrap':
+        if uncached or name in ('Environment bootstrap', 'Environment file'):
             missing.extend(absent)
         if uncached and front:
             missing.append(config)
