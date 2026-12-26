@@ -729,6 +729,34 @@ def main():
                          $next->cookie('XSRF-TOKEN') === $token, $reply->getContent() === $response->getContent());
                 $kernel->terminate($next, $reply);
             }''')
+        probes['Form submission'] = (probes['Response cookies'][0], request_setup % ('GET', '/form', 'application/json') + r'''
+            require __DIR__.'/vendor/autoload.php';
+            $app = require __DIR__.'/bootstrap/app.php';
+            $kernel = $app->make(Illuminate\Contracts\Http\Kernel::class);
+            $kernel->bootstrap();
+            $app['router']->get('/form', function () { return ['ready'=>true]; })->middleware('web');
+            $app['router']->post('/form', function (Illuminate\Http\Request $request) {
+                $fields = $request->validate(['title'=>'required|string']);
+                return ['saved'=>$fields['title']];
+            })->middleware('web');
+            $first = Illuminate\Http\Request::capture();
+            $response = $kernel->handle($first);
+            if ($response->getStatusCode() !== 200) throw new Exception('Form did not load');
+            $_COOKIE = [];
+            foreach ($response->headers->getCookies() as $cookie) $_COOKIE[$cookie->getName()] = $cookie->getValue();
+            $kernel->terminate($first, $response);
+            $_SERVER['REQUEST_METHOD'] = 'POST';
+            foreach ([200, 419, 422] as $status) {
+                $first->session()->flush();
+                $first->session()->setId(null);
+                $_POST = ['title'=>$status === 422 ? '  ' : '  Kin  '];
+                $_SERVER['HTTP_X_XSRF_TOKEN'] = $status === 419 ? 'invalid' : $_COOKIE['XSRF-TOKEN'];
+                $request = Illuminate\Http\Request::capture();
+                $reply = $kernel->handle($request);
+                if ($reply->getStatusCode() !== $status) throw new Exception('Unexpected form status');
+                var_dump($reply->getStatusCode(), $reply->getContent());
+                $kernel->terminate($request, $reply);
+            }''')
         probes['Uncached HTML GET /'] = (probes['Uncached GET /up'][0], r'''
             $_ENV = ['SESSION_DRIVER'=>'array', 'CACHE_STORE'=>'array', 'LOG_CHANNEL'=>'stderr',
                      'APP_KEY'=>str_repeat('x', 32), 'VIEW_COMPILED_PATH'=>$bootstrap.'/views'];
@@ -750,6 +778,7 @@ def main():
         cold_services = name in ('Cold services GET /up', 'Uncached HTML GET /')
         stale_request = name == 'Stale HTML GET /up'
         home = name in ('HTML GET /', 'Uncached HTML GET /', 'Response cookies')
+        session = home or name == 'Form submission'
         welcome = home or name == 'Welcome view'
         html_request = stale_request or name == 'HTML GET /up' or welcome
         template = WELCOME if welcome or name in ('Blade welcome source', 'Blade cold welcome') else HEALTH
@@ -820,7 +849,7 @@ def main():
                         ('ROUTES', 'routes-v7.php'), ('EVENTS', 'events.php')]}
                     if html_request:
                         env['VIEW_COMPILED_PATH'] = str(views_dir)
-                    if home:
+                    if session:
                         # Only the isolated cache sees this disposable application key.
                         env.update(SESSION_DRIVER='array', CACHE_STORE='array', LOG_CHANNEL='stderr', APP_KEY='x' * 32)
                     subprocess.run(php + ['artisan', 'config:cache'], cwd=app, env=env,
@@ -856,6 +885,8 @@ def main():
                         if file.startswith(('vendor/', 'app/')):
                             manifest.setdefault(file, LOADER)
                     manifest['vendor/symfony/translation/Resources/data/parents.php'] = None
+                    if name == 'Form submission':
+                        manifest[ILLUMINATE + 'Translation/lang/en/validation.php'] = ILLUMINATE + 'Filesystem/Filesystem.php'
                 # The cache loaders must precede their candidates in the manifest.
                 if not uncached:
                     manifest[config] = ILLUMINATE + 'Foundation/Bootstrap/LoadConfiguration.php'
@@ -883,6 +914,9 @@ def main():
                 reference = subprocess.run(php + invocation, cwd=app, env=env, capture_output=True, timeout=30, check=True)
                 if cold_services and b'<?php return array' not in reference.stdout:
                     raise SystemExit('Expected Laravel to build a missing service manifest')
+                if name == 'Form submission' and not all(part in reference.stdout for part in (
+                        b'{"saved":"Kin"}', b'CSRF token mismatch.', b'The title field is required.')):
+                    raise SystemExit('Expected the trimmed title, CSRF rejection and translated validation error')
                 if stale_request and not reference.stdout.endswith(b'int(1)\n'):
                     raise SystemExit('Expected the request to refresh the stale view')
                 if welcome and not reference.stdout.startswith(b'<!DOCTYPE html>'):
@@ -966,7 +1000,7 @@ def main():
             command.append('--filter')
         if default_providers and not cold and not discovery:
             command.append('--iconv')
-            if home:
+            if session:
                 command.append('--openssl')
             command.extend(['--session-interfaces', '--pdo-constants'])
         elif name == 'Environment file':
@@ -1025,6 +1059,8 @@ def main():
             missing.extend(['storage/framework/maintenance.php', 'storage/framework/down'])
         if args.defaults and front:
             missing.extend('resources/views/vendor/' + namespace for namespace in views)
+        if name == 'Form submission':
+            missing.extend([ILLUMINATE + 'Translation/lang/en.json', 'lang/en.json', 'lang/en/validation.php'])
         if welcome:
             missing.extend(['public/hot', 'public/build/manifest.json', 'public/build/fonts-manifest.json'])
         if skeleton_probe:
@@ -1064,7 +1100,7 @@ def main():
                     ordering.extend(['--asset', str(file.relative_to(app)), str(len(body))])
                     source += body
             ordering.extend(['--directory-order', folder, ','.join(directory_entries(folder)), '--', *probe])
-        timeout = 600 if args.artisan or html_request or (uncached and front) else 240 if health_probe or uncached or name == 'Kernel handle' else 60
+        timeout = 600 if args.artisan or html_request or session or (uncached and front) else 240 if health_probe or uncached or name == 'Kernel handle' else 60
         filename = app / ('artisan' if args.artisan else 'probe.php')
         actual = subprocess.run(command + ['--source-name', str(filename), *ordering], cwd=app if args.artisan else None,
                                 input=source, capture_output=True, timeout=timeout)

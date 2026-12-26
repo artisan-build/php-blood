@@ -241,10 +241,13 @@ priv fn release_table(mut h: Heap, id: u64) {
     if h.tables[id].generator != 0 { release_generator(mut h, h.tables[id].generator-1) }
     if h.tables[id].fiber != 0 { release_fiber(mut h, id) }
     let count = h.tables[id].entries.len()
+    let ordinary = h.tables[id].handle == 0 && !h.tables[id].internal_storage
     for i in 0..count {
         let child = h.tables[id].entries[i].cell
         if h.tables[id].handle != 0 { detach_source(mut h, child, id, i) }
+        let spare = ordinary && child != 0 && reusable_slot(h, h.cells[child])
         release(mut h, child)
+        if spare { h.spare_temps.push(child) }
     }
     h.tables[id].entries = []
     let handle = h.tables[id].handle
@@ -378,7 +381,7 @@ priv fn duplicate(mut h: Heap, id: u64) -> u64 {
             c
         } else {
             let v = h.cells[c].value.clone()
-            let copy = create(mut h, move v)
+            let copy = if h.tables[id].internal_storage { create(mut h, move v) } else { frame_value(mut h, move v) }
             h.cells[copy].was_unset = h.cells[c].was_unset
             copy
         }
