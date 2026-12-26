@@ -144,6 +144,24 @@ def main():
         for path in absent:
             if (app / path).exists() or (app / path).is_symlink():
                 parser.error(f'--kernel needs a clean fixture without {path}')
+        probes['Provider boot'] = ([
+            *PROVIDERS, *DISPATCHER, *COLLECTION, 'Foundation/Bootstrap/BootProviders.php',
+            'Container/BoundMethod.php', 'Contracts/Container/ContextualAttribute.php', 'Reflection/Reflector.php',
+            'Queue/Queue.php', 'Queue/Attributes/ReadsQueueAttributes.php', 'Support/InteractsWithTime.php',
+        ], r'''
+            $app = new Illuminate\Foundation\Application(__DIR__);
+            class SampleProvider extends Illuminate\Support\ServiceProvider {
+                public function register() { echo 'register:'; $this->app->instance('answer', 42); }
+                public function boot(Illuminate\Contracts\Events\Dispatcher $events) {
+                    var_dump($events === $this->app['events'], $this->app['answer']);
+                }
+            }
+            $app->booting(fn() => print('booting:'));
+            $app->booted(fn() => print('booted:'));
+            $app->register(SampleProvider::class);
+            $app->bootstrapWith([Illuminate\Foundation\Bootstrap\BootProviders::class]);
+            $app->boot();
+            var_dump($app->isBooted());''')
         configuration = [
             *PROVIDERS, *DISPATCHER, 'Foundation/Bootstrap/LoadConfiguration.php', 'Container/BoundMethod.php',
             'Config/Repository.php', 'Contracts/Config/Repository.php', 'Foundation/EnvironmentDetector.php',
