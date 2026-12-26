@@ -736,7 +736,8 @@ def main():
             $kernel->bootstrap();
             $app['router']->get('/form', function () { return ['ready'=>true]; })->middleware('web');
             $app['router']->post('/form', function (Illuminate\Http\Request $request) {
-                return ['saved'=>$request->input('title')];
+                $fields = $request->validate(['title'=>'required|string']);
+                return ['saved'=>$fields['title']];
             })->middleware('web');
             $first = Illuminate\Http\Request::capture();
             $response = $kernel->handle($first);
@@ -745,14 +746,14 @@ def main():
             foreach ($response->headers->getCookies() as $cookie) $_COOKIE[$cookie->getName()] = $cookie->getValue();
             $kernel->terminate($first, $response);
             $_SERVER['REQUEST_METHOD'] = 'POST';
-            $_POST = ['title'=>'  Kin  '];
-            foreach ([true, false] as $valid) {
+            foreach ([200, 419, 422] as $status) {
                 $first->session()->flush();
                 $first->session()->setId(null);
-                $_SERVER['HTTP_X_XSRF_TOKEN'] = $valid ? $_COOKIE['XSRF-TOKEN'] : 'invalid';
+                $_POST = ['title'=>$status === 422 ? '  ' : '  Kin  '];
+                $_SERVER['HTTP_X_XSRF_TOKEN'] = $status === 419 ? 'invalid' : $_COOKIE['XSRF-TOKEN'];
                 $request = Illuminate\Http\Request::capture();
                 $reply = $kernel->handle($request);
-                if ($reply->getStatusCode() !== ($valid ? 200 : 419)) throw new Exception('Unexpected form status');
+                if ($reply->getStatusCode() !== $status) throw new Exception('Unexpected form status');
                 var_dump($reply->getStatusCode(), $reply->getContent());
                 $kernel->terminate($request, $reply);
             }''')
@@ -884,6 +885,8 @@ def main():
                         if file.startswith(('vendor/', 'app/')):
                             manifest.setdefault(file, LOADER)
                     manifest['vendor/symfony/translation/Resources/data/parents.php'] = None
+                    if name == 'Form submission':
+                        manifest[ILLUMINATE + 'Translation/lang/en/validation.php'] = ILLUMINATE + 'Filesystem/Filesystem.php'
                 # The cache loaders must precede their candidates in the manifest.
                 if not uncached:
                     manifest[config] = ILLUMINATE + 'Foundation/Bootstrap/LoadConfiguration.php'
@@ -911,8 +914,9 @@ def main():
                 reference = subprocess.run(php + invocation, cwd=app, env=env, capture_output=True, timeout=30, check=True)
                 if cold_services and b'<?php return array' not in reference.stdout:
                     raise SystemExit('Expected Laravel to build a missing service manifest')
-                if name == 'Form submission' and b'{"saved":"Kin"}' not in reference.stdout:
-                    raise SystemExit('Expected the valid POST to return the trimmed title')
+                if name == 'Form submission' and not all(part in reference.stdout for part in (
+                        b'{"saved":"Kin"}', b'CSRF token mismatch.', b'The title field is required.')):
+                    raise SystemExit('Expected the trimmed title, CSRF rejection and translated validation error')
                 if stale_request and not reference.stdout.endswith(b'int(1)\n'):
                     raise SystemExit('Expected the request to refresh the stale view')
                 if welcome and not reference.stdout.startswith(b'<!DOCTYPE html>'):
@@ -1055,6 +1059,8 @@ def main():
             missing.extend(['storage/framework/maintenance.php', 'storage/framework/down'])
         if args.defaults and front:
             missing.extend('resources/views/vendor/' + namespace for namespace in views)
+        if name == 'Form submission':
+            missing.extend([ILLUMINATE + 'Translation/lang/en.json', 'lang/en.json', 'lang/en/validation.php'])
         if welcome:
             missing.extend(['public/hot', 'public/build/manifest.json', 'public/build/fonts-manifest.json'])
         if skeleton_probe:
