@@ -41,8 +41,8 @@ def fixture_controls():
             raise SystemExit('Accepted an incomplete or overlong source bundle')
     for mode, ordinary, candidates, expected in [
         ('--bundle', 64, 64, 0), ('--bundle', 65, 0, 2), ('--bundle', 1, 65, 2),
-        ('--application-bundle', 64, 384, 0), ('--application-bundle', 65, 0, 2),
-        ('--application-bundle', 1, 385, 2),
+        ('--application-bundle', 64, 448, 0), ('--application-bundle', 65, 0, 2),
+        ('--application-bundle', 1, 449, 2),
     ]:
         command = ['./php_blood', '--php', mode, '13']
         for i in range(ordinary):
@@ -51,8 +51,13 @@ def fixture_controls():
             command.extend(['--loader-unit', '0.php', f'c{i}.php', '0'])
         if run(command, b'<?php echo 1;')[0] != expected:
             raise SystemExit('Incorrect bundle group limit')
-        if ordinary + candidates == 448 and run(command + ['--loader-unit', '1.php', 'extra.php', '0'], b'<?php echo 1;')[0] != 2:
-            raise SystemExit('Accepted an extra candidate from a second loader above the manifest limit')
+        if ordinary + candidates == 512:
+            for i in range(64):
+                command.extend(['--loader-unit', '1.php', f'd{i}.php', '0'])
+            if run(command, b'<?php echo 1;')[0] != 0:
+                raise SystemExit('Rejected a second loader at the manifest limit')
+            if run(command + ['--loader-unit', '1.php', 'extra.php', '0'], b'<?php echo 1;')[0] != 2:
+                raise SystemExit('Accepted an extra candidate from a second loader above the manifest limit')
     for mode, iterations, succeeds in [('--bundle', 10000, False), ('--application-bundle', 40000, True),
                                        ('--application-bundle', 60000, False)]:
         loop = f'<?php for ($i=0;$i<{iterations};$i++) {{}} echo $i;'.encode()
