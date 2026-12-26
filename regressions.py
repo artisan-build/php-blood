@@ -117,8 +117,8 @@ def fixture_controls():
                 raise SystemExit('Accepted an extra candidate from a second loader above the manifest limit')
             if run(command + ['--source-name', '/app/main.php', '--asset', 'extra', '0'], b'<?php echo 1;')[0] != 2:
                 raise SystemExit('Assets must share the manifest entry limit')
-    for mode, iterations, succeeds in [('--bundle', 10000, False), ('--application-bundle', 40000, True),
-                                       ('--application-bundle', 60000, False)]:
+    for mode, iterations, succeeds in [('--bundle', 10000, False), ('--application-bundle', 60000, True),
+                                       ('--application-bundle', 75000, False)]:
         loop = f'<?php for ($i=0;$i<{iterations};$i++) {{}} echo $i;'.encode()
         expected = (0, str(iterations).encode(), b'') if succeeds else (2, b'', b'Prototype execution limit on line 1\n')
         if run(['./php_blood', '--php', mode, str(len(loop))], loop) != expected:
@@ -153,6 +153,9 @@ def fixture_controls():
     if run(touch, update + b'abcd')[0] != 2:
         raise SystemExit('touch must refuse files without explicit timestamp metadata')
     scratch = ['--scratch-directory', 'cache', '18']
+    writable = b'''<?php $dir=__DIR__.'/cache'; var_dump(is_writable($dir), is_writeable($dir), is_writable($dir.'/new'));'''
+    if run(assets[:3] + [str(len(writable)), *assets[4:], *scratch], writable) != (0, b'bool(true)\nbool(true)\nbool(false)\n', b''):
+        raise SystemExit('A writable scratch directory does not make a missing child writable')
     write = br'''<?php $dir=__DIR__.'/cache'; $p=tempnam($dir, 'dir/'.str_repeat('a',70));
         echo strlen(basename($p)), ':', file_put_contents($p,"a\0b");
         rename($p, $dir.'/file'); var_dump(file_exists($p)); echo file_get_contents($dir.'/file');'''

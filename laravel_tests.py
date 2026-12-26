@@ -1,6 +1,7 @@
 """Opt-in comparisons against an installed, trusted Laravel application."""
 
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -203,6 +204,7 @@ def main():
                      $app->basePath(), $app->bound('events'), $app->bound('router'),
                      $app->isBooted());''')
     if args.kernel:
+        mask = subprocess.check_output(php + ['-r', 'echo umask();'], cwd=app, env={}, timeout=30).decode()
         probes['Cookie prefixes'] = (['Cookie/CookieValuePrefix.php'], r'''
             use Illuminate\Cookie\CookieValuePrefix;
             $key = "fixture\0key";
@@ -606,10 +608,11 @@ def main():
                             'APP_EVENTS_CACHE'=>$bootstrap.'/cache/events.php',
                             'APP_ROUTES_CACHE'=>$bootstrap.'/cache/routes-v7.php'];
                 $_GET = ['name'=>'  Kin ', 'empty'=>'  ', 'password'=>'  keep  '];'''
-            front_code = request_setup + r'''
+            dispatch = r'''
                 require __DIR__.'/public/index.php';
                 var_dump(http_response_code(), $app->isBooted(), is_float(LARAVEL_START),
                          $app->getCachedServicesPath() === $_SERVER['APP_SERVICES_CACHE'], $app['request']->query());'''
+            front_code = request_setup + dispatch
             probes['Front controller'] = (front_paths, front_code % ('GET', '/up', 'application/json'))
             probes['Router dispatch'] = (list(dict.fromkeys(standalone)), r'''
                 $app = new Illuminate\Container\Container;
@@ -641,9 +644,18 @@ def main():
                   'artisan route:list --json': ([], ['route:list', '--json']),
                   'artisan env': ([], ['env'])}
     elif args.defaults:
-        probes = {f'{method} {uri}': (front_paths, front_code % (method, uri, 'application/json')) for method, uri in [
-            ('GET', '/up'), ('HEAD', '/up'), ('POST', '/up'), ('GET', '/missing')]}
+        probes = {'Package discovery': ([*package_providers, *COLLECTION, 'Collections/Arr.php'], r'''
+            $packages = new Illuminate\Foundation\PackageManifest(new Illuminate\Filesystem\Filesystem, __DIR__, $path);
+            $packages->build();
+            echo file_get_contents($path);''')}
+        for method, uri in [('GET', '/up'), ('HEAD', '/up'), ('POST', '/up'), ('GET', '/missing')]:
+            probes[f'{method} {uri}'] = (front_paths, front_code % (method, uri, 'application/json'))
         probes['Uncached GET /up'] = ([*front_paths, 'vendor/symfony/polyfill-ctype/Ctype.php'], front_code % ('GET', '/up', 'application/json'))
+        cold_dispatch = r'''
+            $_SERVER['APP_SERVICES_CACHE'] = $services;
+            if (file_exists($services)) throw new Exception('Expected an empty service cache');''' + dispatch + r'''
+            echo file_get_contents($services), PHP_EOL;'''
+        probes['Cold services GET /up'] = (front_paths, request_setup % ('GET', '/up', 'application/json') + cold_dispatch)
         # index.php defines LARAVEL_START, which adds elapsed time to the HTML.
         # Enter the application directly so neither side needs output rewriting.
         html = request_setup + r'''
@@ -668,12 +680,13 @@ def main():
         probes['Blade cold welcome'] = ([*blade_paths, *COLLECTION], r'''
             $compiler->compile($view);
             echo file_get_contents($compiler->getCompiledPath($view));''')
-        probes['HTML GET /'] = (front_paths, incoming + front_code % ('GET', '/', 'text/html') + r'''
-            var_dump($app['request']->cookie('cart'), $app['request']->cookie('other'), $app['request']->cookie('invalid'));''')
+        home_setup = incoming + request_setup % ('GET', '/', 'text/html')
+        cookies = r'''var_dump($app['request']->cookie('cart'), $app['request']->cookie('other'), $app['request']->cookie('invalid'));'''
+        probes['HTML GET /'] = (front_paths, home_setup + dispatch + cookies)
         probes['Uncached HTML GET /'] = (probes['Uncached GET /up'][0], r'''
             $_ENV = ['SESSION_DRIVER'=>'array', 'CACHE_STORE'=>'array', 'LOG_CHANNEL'=>'stderr',
                      'APP_KEY'=>str_repeat('x', 32), 'VIEW_COMPILED_PATH'=>$bootstrap.'/views'];
-            ''' + probes['HTML GET /'][1])
+            ''' + home_setup + cold_dispatch + cookies)
         probes['Welcome view'] = (front_paths, request_setup % ('GET', '/', 'text/html') + r'''
             require __DIR__.'/vendor/autoload.php';
             $app = require __DIR__.'/bootstrap/app.php';
@@ -685,7 +698,10 @@ def main():
     failures = 0
     compiled_view = None
     compiled_welcome = None
+    discovered = None
     for name, (paths, probe) in probes.items():
+        discovery = name == 'Package discovery'
+        cold_services = name in ('Cold services GET /up', 'Uncached HTML GET /')
         stale_request = name == 'Stale HTML GET /up'
         home = name in ('HTML GET /', 'Uncached HTML GET /')
         welcome = home or name == 'Welcome view'
@@ -693,7 +709,7 @@ def main():
         template = WELCOME if welcome or name in ('Blade welcome source', 'Blade cold welcome') else HEALTH
         cold = name in ('Blade cold cache', 'Blade cold welcome')
         tokenize = cold or stale_request or name in ('Blade compiler', 'Blade health source', 'Blade welcome source', 'Blade stale cache')
-        front = (args.defaults and not cold) or name == 'Front controller'
+        front = (args.defaults and not cold and not discovery) or name == 'Front controller'
         manifest = units.copy()
         ordering = []
         uncached = name in ('Uncached configuration', 'Uncached GET /up', 'Uncached HTML GET /')
@@ -733,13 +749,22 @@ def main():
         skeleton_probe = health_probe or name == 'Skeleton routes' or args.artisan
         if skeleton_probe or name in ('Package providers', 'Kernel handle'):
             # Laravel rewrites services.php when the configured provider list
-            # changes. Warm a private cache, then compare two warm starts.
-            with TemporaryDirectory(dir=app) as directory:
-                root = Path(directory)
+            # changes. Keep every cache private, including the trace run.
+            with ExitStack() as stack:
+                root = Path(stack.enter_context(TemporaryDirectory(dir=app)))
+                if cold_services:
+                    services = Path(stack.enter_context(TemporaryDirectory(dir=app))) / 'services.php'
+                    code += f'$services = __DIR__."/{services.relative_to(app)}";'
+                    ordering.extend(['--scratch-directory', services.parent.name, mask])
                 cache = root / 'cache'
                 cache.mkdir()
                 config = f'{root.name}/cache/config.php'
-                (cache / 'packages.php').write_bytes((app / packages).read_bytes())
+                package_bytes = (app / packages).read_bytes()
+                if args.defaults:
+                    if not discovered or discovered != package_bytes:
+                        raise SystemExit('Cannot load an unverified package manifest')
+                    package_bytes = discovered
+                (cache / 'packages.php').write_bytes(package_bytes)
                 if html_request:
                     views_dir = root / 'views'
                     views_dir.mkdir()
@@ -789,6 +814,9 @@ def main():
                 if not uncached:
                     manifest[config] = ILLUMINATE + 'Foundation/Bootstrap/LoadConfiguration.php'
                 for file in ('packages.php', 'services.php'):
+                    if cold_services and file == 'services.php':
+                        services.unlink()  # Discard the trace run’s manifest before the reference request.
+                        continue
                     path = f'{root.name}/cache/{file}'
                     generated[path] = (cache / file).read_bytes()
                     manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
@@ -807,6 +835,8 @@ def main():
                         code += f'var_dump(filemtime(__DIR__."/{path}") - filemtime(__DIR__."/{template}"));'
                         invocation = ['-r', code]
                 reference = subprocess.run(php + invocation, cwd=app, env=env, capture_output=True, timeout=30, check=True)
+                if cold_services and b'<?php return array' not in reference.stdout:
+                    raise SystemExit('Expected Laravel to build a missing service manifest')
                 if stale_request and not reference.stdout.endswith(b'int(1)\n'):
                     raise SystemExit('Expected the request to refresh the stale view')
                 if welcome and not reference.stdout.startswith(b'<!DOCTYPE html>'):
@@ -836,6 +866,11 @@ def main():
                         for kind in ('Strong', 'Weak'):
                             manifest[lazy + stem + kind + 'Type.php'] = carbon + stem + '.php'
                     manifest[carbon + 'Lang/en.php'] = carbon + 'AbstractTranslator.php'
+        elif discovery:
+            with TemporaryDirectory(dir=app) as directory:
+                code += f'$path = __DIR__."/{Path(directory).name}/packages.php";' + probe
+                ordering.extend(['--scratch-directory', Path(directory).name, mask])
+                reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         elif cold or name in ('Blade health render', 'Blade stale cache'):
             if not cold and compiled_view is None:
                 raise SystemExit('Cannot render an unverified Blade compilation')
@@ -850,7 +885,6 @@ def main():
                 path = f'{Path(directory).name}/{key}'
                 expired = name == 'Blade stale cache'
                 if cold:
-                    mask = subprocess.check_output(php + ['-r', 'echo umask();'], cwd=app, env={}, timeout=30).decode()
                     ordering.extend(['--scratch-directory', Path(directory).name, mask])
                 else:
                     if expired:
@@ -880,11 +914,11 @@ def main():
             code += probe
             reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         source = (app / 'artisan').read_bytes() if args.artisan else ('<?php ' + code).encode()
-        mode = '--application-bundle' if generated or uncached or tokenize or name == 'Application dispatch' else '--bundle'
+        mode = '--application-bundle' if generated or uncached or tokenize or discovery or name == 'Application dispatch' else '--bundle'
         command = [str(Path('php_blood').resolve()), '--php', mode, str(len(source))]
         if args.filter:
             command.append('--filter')
-        if default_providers and not cold:
+        if default_providers and not cold and not discovery:
             command.append('--iconv')
             if home:
                 command.append('--openssl')
@@ -965,10 +999,15 @@ def main():
         if html_request or name in ('Blade health render', 'Blade stale cache'):
             for file, seconds in modified.items():
                 ordering[:0] = ['--mtime', file, str(seconds)]
+        assets = ['composer.json', 'vendor/composer/installed.json'] if discovery else []
         if cold or html_request or name in ('Blade health source', 'Blade welcome source', 'Blade health render', 'Blade stale cache'):
-            body = (app / template).read_bytes()
-            ordering[:0] = ['--asset', template, str(len(body))]
+            assets.append(template)
+        metadata = []
+        for file in assets:
+            body = (app / file).read_bytes()
+            metadata.extend(['--asset', file, str(len(body))])
             source += body
+        ordering[:0] = metadata
         if args.artisan:
             folder = 'vendor/symfony/console/Resources'
             for file in sorted((app / folder).rglob('*')):
@@ -995,6 +1034,8 @@ def main():
                 compiled_view = actual.stdout
             if name == 'Blade cold welcome':
                 compiled_welcome = actual.stdout
+            if discovery:
+                discovered = actual.stdout
             print(f'PASS {name}')
     return failures != 0
 
