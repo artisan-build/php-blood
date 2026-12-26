@@ -661,6 +661,7 @@ closures/closure_const_expr/default_args
 closures/closure_compare
 closures/closure_024 closures/closure_028 closures/closure_029 closures/closure_036
 closures/closure_008 fibers/gh9735-001 fibers/gh9735-002 fibers/gh9735-003 fibers/gh9735-004
+fibers/gh10340-002 fibers/gh10340-003 fibers/gh10496-002
 closures/closure_037 closures/closure_045 closures/closure_047 closures/closure_048 closures/closure_049 closures/closure_050
 closures/closure_051 closures/closure_052 closures/closure_053 closures/closure_054
 closures/closure_055 closures/closure_056 closures/closure_bindTo_preserves_used_variables
