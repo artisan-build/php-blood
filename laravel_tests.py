@@ -428,11 +428,17 @@ def main():
             var_dump($request->getMethod(), $request->server->get('REQUEST_URI'),
                      $request->query('foo'), $request->query('n'));''')
         if args.filter:
-            probes['Eloquent'] = (['vendor/symfony/polyfill-mbstring/Mbstring.php'], r'''
+            probes['Eloquent'] = (['vendor/symfony/polyfill-mbstring/Mbstring.php', 'vendor/symfony/polyfill-ctype/Ctype.php'], r'''
                 class Order extends Illuminate\Database\Eloquent\Model {
                     protected $table = 'orders';
                     protected $fillable = ['title', 'active', 'items'];
                     protected $casts = ['active'=>'boolean', 'items'=>'array'];
+                    protected $hidden = ['private_note'];
+                    public function buyer() { return $this->belongsTo(Buyer::class, 'buyer_id'); }
+                }
+                class Buyer extends Illuminate\Database\Eloquent\Model {
+                    protected $table = 'buyers';
+                    public function orders() { return $this->hasMany(Order::class, 'buyer_id'); }
                 }
                 $sqlite = new Illuminate\Database\SQLiteConnection(null);
                 $resolver = new Illuminate\Database\ConnectionResolver(['local'=>$sqlite]);
@@ -443,6 +449,20 @@ def main():
                 $order->syncOriginal();
                 $order->active = false;
                 var_dump($order->getDirty(), $order->toArray(), $order->toJson());
+                $rows = Order::hydrate([
+                    (object)['id'=>7, 'buyer_id'=>3, 'active'=>1, 'items'=>'["lamp"]', 'private_note'=>'a'],
+                    (object)['id'=>2, 'buyer_id'=>3, 'active'=>0, 'items'=>null, 'private_note'=>'b'],
+                ]);
+                $first = $rows->find(7);
+                $first->active = true;
+                var_dump($rows->modelKeys(), $first->exists, $first->isDirty(), $first->getRawOriginal('items'),
+                         $first->items, $first->private_note);
+                $buyers = Buyer::hydrate([['id'=>3, 'name'=>'Ada'], ['id'=>5, 'name'=>'Bo']]);
+                $many = $buyers->first()->orders();
+                $many->match($many->initRelation($buyers->all(), 'orders'), $rows, 'orders');
+                $inverse = $first->buyer();
+                $inverse->match($inverse->initRelation($rows->all(), 'buyer'), $buyers, 'buyer');
+                var_dump($first->buyer === $buyers->first(), $buyers->last()->orders->count(), $buyers->toJson());
                 $orders = Order::query()->where('active', true)->whereIn('id', [2,5])->orderByDesc('created_at')->limit(3);
                 var_dump($orders->toSql(), $orders->getBindings());
                 $emulated = ['options'=>[PDO::ATTR_EMULATE_PREPARES=>true]];
@@ -1145,7 +1165,7 @@ def main():
                     ordering.extend(['--asset', str(file.relative_to(app)), str(len(body))])
                     source += body
             ordering.extend(['--directory-order', folder, ','.join(directory_entries(folder)), '--', *probe])
-        timeout = 600 if args.artisan or html_request or session or (uncached and front) else 240 if health_probe or uncached or name == 'Kernel handle' else 60
+        timeout = 600 if args.artisan or html_request or session or (uncached and front) else 240 if health_probe or uncached or name in ('Kernel handle', 'Eloquent') else 60
         filename = app / ('artisan' if args.artisan else 'probe.php')
         actual = subprocess.run(command + ['--source-name', str(filename), *ordering], cwd=app if args.artisan else None,
                                 input=source, capture_output=True, timeout=timeout)
