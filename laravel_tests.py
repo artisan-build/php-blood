@@ -245,19 +245,21 @@ def main():
             $route = $app['router']->get('/hi/{name}', fn($name) => 'hi '.$name);
             $route->prefix('/api/');
             var_dump($route->uri(), $route->getPrefix(), $route->methods());''')
-        probes['Skeleton routes'] = (list(dict.fromkeys([
+        skeleton = list(dict.fromkeys([
             *package_providers, *routes, 'Filesystem/FilesystemServiceProvider.php',
             'Foundation/Support/Providers/EventServiceProvider.php', 'Collections/LazyCollection.php',
             'Foundation/Events/DiscoverEvents.php', 'Support/Facades/Event.php', 'Support/Facades/Route.php',
             'Support/Str.php', 'Foundation/Http/HealthCheck.php', 'Routing/RouteRegistrar.php',
             'Routing/RouteFileRegistrar.php', 'Routing/RouteGroup.php',
-        ])), r'''
+        ]))
+        boot_skeleton = r'''
             $app = require __DIR__.'/bootstrap/app.php';
             $app->useBootstrapPath($bootstrap);
             $app->bootstrapWith([Illuminate\Foundation\Bootstrap\LoadConfiguration::class,
                                  Illuminate\Foundation\Bootstrap\RegisterFacades::class,
                                  Illuminate\Foundation\Bootstrap\RegisterProviders::class,
-                                 Illuminate\Foundation\Bootstrap\BootProviders::class]);
+                                 Illuminate\Foundation\Bootstrap\BootProviders::class]);'''
+        probes['Skeleton routes'] = (skeleton, boot_skeleton + r'''
             var_dump($app->isBooted());
             foreach ($app['router']->getRoutes() as $route) {
                 var_dump($route->uri(), $route->methods(), $route->getActionName());
@@ -334,6 +336,22 @@ def main():
                   ('HttpException', 'HttpExceptionInterface', 'NotFoundHttpException', 'MethodNotAllowedHttpException')),
             ]
             application = list(dict.fromkeys(provider_boot + standalone))
+            health = list(dict.fromkeys([
+                *skeleton, *standalone, 'View/ViewServiceProvider.php', 'Foundation/Events/DiagnosingHealth.php',
+                'Routing/Attributes/Controllers/Middleware.php', 'Routing/Attributes/Controllers/WithoutMiddleware.php',
+                'Routing/ControllerDispatcher.php', 'Routing/Contracts/ControllerDispatcher.php',
+                'Routing/ResponseFactory.php', 'Contracts/Routing/ResponseFactory.php', 'Routing/Redirector.php',
+                'Routing/UrlGenerator.php', 'Contracts/Routing/UrlGenerator.php', 'View/Engines/EngineResolver.php',
+                'View/FileViewFinder.php', 'View/ViewFinderInterface.php', 'View/Factory.php', 'Contracts/View/Factory.php',
+                *(f'View/Concerns/Manages{name}.php' for name in
+                  ('Components', 'Events', 'Fragments', 'Layouts', 'Loops', 'Stacks', 'Translations')),
+                'vendor/symfony/polyfill-mbstring/Mbstring.php',
+            ]))
+            probes['Skeleton health'] = (health, boot_skeleton + r'''
+                $request = Illuminate\Http\Request::create('/up', 'GET', [], [], [], ['HTTP_ACCEPT'=>'application/json']);
+                $app->instance('request', $request);
+                $response = $app['router']->dispatch($request);
+                var_dump($response->getStatusCode(), $response->headers->get('Content-Type'), $response->getContent());''')
             route_setup = r'''
                 $router = $app['router'];
                 $router->get('/hi/{name}', fn($name) => 'hello '.$name);'''
@@ -428,7 +446,8 @@ def main():
             else:
                 manifest[file] = LOADER
         generated = {}
-        if name in ('Package providers', 'Kernel handle', 'Skeleton routes'):
+        skeleton_probe = name in ('Skeleton routes', 'Skeleton health')
+        if skeleton_probe or name in ('Package providers', 'Kernel handle'):
             # Laravel rewrites services.php when the configured provider list
             # changes. Warm a private cache, then compare two warm starts.
             with TemporaryDirectory(dir=app) as directory:
@@ -436,8 +455,12 @@ def main():
                 cache = root / 'cache'
                 cache.mkdir()
                 config = f'{root.name}/cache/config.php'
-                providers = r'Illuminate\Filesystem\FilesystemServiceProvider::class' if name == 'Skeleton routes' else ''
-                generated[config] = f"<?php return ['app'=>['env'=>'testing','timezone'=>'UTC','providers'=>[{providers}]]];".encode()
+                providers = r'Illuminate\Filesystem\FilesystemServiceProvider::class' if skeleton_probe else ''
+                view = ''
+                if name == 'Skeleton health':
+                    providers += r',Illuminate\View\ViewServiceProvider::class'
+                    view = "'view'=>['paths'=>[]],"
+                generated[config] = f"<?php return [{view}'app'=>['env'=>'testing','timezone'=>'UTC','providers'=>[{providers}]]];".encode()
                 (app / config).write_bytes(generated[config])
                 manifest[config] = ILLUMINATE + 'Foundation/Bootstrap/LoadConfiguration.php'
                 (cache / 'packages.php').write_bytes((app / packages).read_bytes())
@@ -458,7 +481,7 @@ def main():
             command.append('--filter')
         if 'bootstrap/app.php' in probe:
             manifest.update(dict.fromkeys(['bootstrap/app.php', 'routes/console.php']))
-        if name == 'Skeleton routes':
+        if skeleton_probe:
             manifest['routes/web.php'] = ILLUMINATE + 'Routing/RouteFileRegistrar.php'
         if name == 'Facade bootstrap':
             manifest[packages] = ILLUMINATE + 'Filesystem/Filesystem.php'
@@ -475,7 +498,7 @@ def main():
         missing = ['.laravel', 'resources/lang'] if 'Foundation/Application.php' in paths else []
         if name == 'Environment bootstrap':
             missing.extend(absent)
-        if name == 'Skeleton routes':
+        if skeleton_probe:
             missing.extend(['app/Listeners', f'{root.name}/cache/events.php', f'{root.name}/cache/routes-v7.php'])
         if paths == CONSOLE_KERNEL:
             missing.append('app/Console/Commands')
@@ -491,7 +514,7 @@ def main():
             if not (app / path).exists():
                 command.extend(['--missing-unit', path])
         actual = subprocess.run(command + ['--source-name', str(app / 'probe.php')],
-                                input=source, capture_output=True, timeout=240 if name == 'Kernel handle' else 60)
+                                input=source, capture_output=True, timeout=240 if name in ('Kernel handle', 'Skeleton health') else 60)
         if (actual.returncode, actual.stdout, actual.stderr) != (0, reference.stdout, reference.stderr):
             print(f'FAIL {name}: PHP {reference.stdout!r} {reference.stderr!r}; Kin {actual.returncode} {actual.stdout!r} {actual.stderr!r}')
             failures += 1

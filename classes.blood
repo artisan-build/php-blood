@@ -642,7 +642,9 @@ priv fn fetch_fields(mut p: Parser, line: u64, move path: str, update: bool) -> 
         emit(mut p, line, ["dimension", move path, dst.clone()])
         return dst
     }
-    if !path.contains("/.") { return path }
+    // Each offset read can return another ArrayAccess receiver. Keep writable
+    // and reference paths intact; link_calls rejoins reads passed by reference.
+    if (update || p.returns_ref) && !path.contains("/.") { return path }
     let src = parts[0].clone()
     for i in 1..parts.len() {
         if !parts[i].starts_with(".") {
