@@ -33,7 +33,8 @@ priv fn call_with_args(code: Vec<Instruction>, move args: Vec<str>, expected: st
 test "SQLite statements and in-memory databases release storage after each request" {
     let stubs = "<?php class PDO {"
     stubs.push(sqlite_classes())
-    let source = "<?php $$d=new PDO('sqlite::memory:');$$d->prepare('create table t (v)')->execute();$$s=$$d->prepare('insert into t values (?)');$$s->bindValue(1,7,1);$$s->execute();"
+    let source = "<?php $$d=new PDO('sqlite::memory:');$$d->prepare('create table t (v unique)')->execute();$$s=$$d->prepare('insert into t values (?)');$$s->bindValue(1,7,1);$$s->execute();"
+    source.push("try { $$s->execute(); } catch (PDOException $$e) { echo $$e->getCode(); }")
     source.push("$$d->beginTransaction();$$d->exec('SAVEPOINT s');$$d->prepare('delete from t')->execute();$$d->exec('ROLLBACK TO SAVEPOINT s');$$d->commit();")
     source.push("$$q=$$d->prepare('select v from t');$$q->execute();echo $$q->fetchAll(5)[0]->v;")
     let code = compile_in(source, "", "Standard input code", [], true, [], stubs, [], 1048576)?
@@ -47,7 +48,7 @@ test "SQLite statements and in-memory databases release storage after each reque
             let out = output(false)
             let program = code.clone()
             assert interpret(mut h, mut program, mut out, 100000)
-            assert !out.unsupported && out.errors.is_empty() && (out.data.to_str() ?? "") == "7"
+            assert !out.unsupported && out.errors.is_empty() && (out.data.to_str() ?? "") == "230007"
             audit(h)
         }
         assert Allocator.live() == baseline

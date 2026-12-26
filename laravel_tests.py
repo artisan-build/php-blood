@@ -442,6 +442,8 @@ def main():
                 }
                 class Buyer extends Illuminate\Database\Eloquent\Model {
                     protected $table = 'buyers';
+                    protected $fillable = ['name'];
+                    public $timestamps = false;
                     public function orders() { return $this->hasMany(Order::class, 'buyer_id'); }
                 }
             '''
@@ -514,6 +516,10 @@ def main():
                     ]);
                 '''
                 probes['Eloquent SQLite'] = (polyfills.copy(), database + r'''
+                    $lookup = Buyer::whereRaw("'?' = '?' and name = ?", ["O'Reilly"])->where('id',3);
+                    var_dump($lookup->toRawSql(), $lookup->first()->name);
+                    var_dump($sqlite->escape("a\0b", true));
+                    try { $sqlite->escape("a\0b"); } catch (RuntimeException $e) { echo $e->getMessage(), "\n"; }
                     var_dump(Order::where('active',true)->get()->toJson());
                     var_dump(Buyer::with('orders')->orderBy('id')->get()->toJson());
                     var_dump(Order::where('buyer_id',5)->count());
@@ -545,6 +551,53 @@ def main():
                     var_dump(Order::count());
                     $sqlite->rollBack();
                     var_dump($sqlite->getPdo()->inTransaction(), Order::count());
+                ''')
+                probes['Eloquent constraints'] = (polyfills.copy(), database + r'''
+                    foreach (['Bo', null] as $name) {
+                        try {
+                            $sqlite->transaction(function ($db) use ($name) {
+                                $db->table('buyers')->insert(['name'=>'Temporary']);
+                                $db->table('buyers')->insert(['name'=>$name]);
+                            });
+                        } catch (Illuminate\Database\QueryException $e) {
+                            var_dump(get_class($e), $e->getCode(), $e->getMessage(), $e->errorInfo,
+                                $e->getBindings(), $e->columns ?? null, get_class($e->getPrevious()),
+                                $e->getPrevious()->getCode(), $sqlite->transactionLevel(), Buyer::count());
+                        }
+                    }
+                    $sqlite->transaction(function () {
+                        foreach (['Temporary', 'Bo', 'Temporary'] as $name) {
+                            $buyer = Buyer::createOrFirst(['name'=>$name]);
+                            var_dump($buyer->getKey(), $buyer->wasRecentlyCreated);
+                        }
+                    });
+                    var_dump(Buyer::count());
+                ''')
+                probes['Eloquent cursor'] = (polyfills.copy(), database + r'''
+                    $orders = Order::orderBy('id')->cursor();
+                    $sqlite->table('orders')->insert(['buyer_id'=>5]);
+                    foreach ($orders as $key => $order) {
+                        var_dump($key, $order->getKey(), $order->active, $order->items);
+                        if ($key === 1) break;
+                    }
+                    var_dump($orders->pluck('id')->all());
+                    foreach ($sqlite->table('buyers')->orderByDesc('id')->cursor() as $buyer) {
+                        var_dump($buyer->id, $buyer->name);
+                    }
+                ''')
+                probes['Eloquent pagination'] = (polyfills.copy(), database + r'''
+                    $sqlite->table('orders')->insert([['buyer_id'=>5],['buyer_id'=>3],['buyer_id'=>5]]);
+                    $query = fn() => Order::orderBy('buyer_id')->orderByDesc('id');
+                    $page = $query()->paginate(2, ['*'], 'p', 2);
+                    var_dump($page->total(), $page->lastPage(), $page->pluck('id')->all(), $page->nextPageUrl());
+                    $first = $query()->cursorPaginate(2);
+                    $next = $first->nextCursor()->encode();
+                    $sqlite->table('orders')->where('id',9)->delete();
+                    $second = $query()->cursorPaginate(2, ['*'], 'cursor', $next);
+                    $back = $query()->cursorPaginate(2, ['*'], 'cursor', $second->previousCursor()->encode());
+                    foreach ([$first,$second,$back] as $batch) {
+                        var_dump($batch->pluck('id')->all(), $batch->previousPageUrl(), $batch->nextPageUrl());
+                    }
                 ''')
                 probes['Eloquent routes'] = (polyfills.copy(), database + r'''
                     $router = $app['router'];

@@ -134,6 +134,36 @@ def fixture_controls():
         echo json_encode([$s->rowCount(),$db->lastInsertId(),$db->inTransaction(),$s->fetchAll(3)]);'''
     if run(sqlite, rollback) != (0, b'[2,"12",true,[[7]]][2,"12",false,[]]', b''):
         raise SystemExit('SQLite rollback must restore rows without rewinding connection counters')
+    retry = br'''<?php $db=new PDO('sqlite::memory:');
+        $db->prepare('create table t(id integer primary key)')->execute();
+        $s=$db->prepare('insert into t values(?)');
+        foreach ([7,7,9] as $id) {
+            $s->bindValue(1,$id,1);
+            try { $s->execute(); } catch (PDOException $e) {
+                echo json_encode([$e->getCode(),$e->errorInfo,$e->getTrace()[0]['function']]);
+            }
+            echo json_encode([$s->errorCode(),$s->rowCount(),$db->lastInsertId()]);
+        }'''
+    expected = (b'["00000",1,"7"]["23000",["23000",19,"UNIQUE constraint failed: t.id"],"execute"]'
+                b'["23000",1,"7"]["00000",1,"9"]')
+    if run(sqlite, retry) != (0, expected, b''):
+        raise SystemExit('A failed execution keeps the prior row count, and a successful retry clears SQLSTATE')
+    cursor = br'''<?php $db=new PDO('sqlite::memory:');
+        $s=$db->prepare('select 2 as id,null as v union all select 4,0 union all select 9,8');
+        $s->setFetchMode(PDO::FETCH_COLUMN,1); $s->execute();
+        try { $s->fetchColumn(2); } catch (ValueError $e) { echo $e->getMessage(); }
+        echo json_encode([$s->fetch(),$s->fetchAll(),$s->fetchColumn(2)]);
+        $s->execute(); echo json_encode([$s->fetchColumn(1),$s->fetchAll(PDO::FETCH_COLUMN)]);
+        $s->execute(); $s->closeCursor(); echo json_encode([$s->columnCount(),$s->fetch()]);'''
+    if run(sqlite, cursor) != (0, b'Invalid column index[0,[8],false][null,[4,9]][2,false]', b''):
+        raise SystemExit('PDO fetch methods must share one position even when column selection fails')
+    quote = br'''<?php $db=PDO::connect('sqlite::memory:');
+        echo $db->quote("\xffO'Reilly",PDO::PARAM_INT);
+        try { $db->quote("a\0b",PDO::PARAM_LOB); }
+        catch (PDOException $e) { echo json_encode([$e->getCode(),$e->errorInfo,$e->getMessage()]); }'''
+    expected = b"'\xffO''Reilly'" + b'[0,null,"SQLite PDO::quote does not support null bytes"]'
+    if run(sqlite, quote) != (0, expected, b''):
+        raise SystemExit('SQLite quoting must preserve non-UTF-8 bytes but reject NUL even for LOBs')
     for sql in [b"attach ':memory:' as other", b'pragma database_list', b'select 1;select 2',
                 b"select load_extension('unused')", b'begin', b'create virtual table idx using fts5(t)']:
         if run(sqlite, b'<?php $db=new PDO("sqlite::memory:"); $db->prepare("' + sql + b'")->execute();')[0] != 2:
