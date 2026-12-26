@@ -1553,8 +1553,7 @@ priv fn declare_class(mut h: Heap, mut code: Vec<Instruction>, guard: u64, mut o
             if frame.resume is .Autoload(active) && active.op == "variance" && code[frame.caller+1].words[0].is_empty() &&
                 std.text.eq_ignore_ascii_case(code[frame.caller+1].words[1], code[at].words[2]) { parent = frame.caller; break }
         }
-        let dependency = missing_dependency(h, code, guard, parent < code.len())
-        if !dependency.name.is_empty() {
+        if missing_dependency(h, code, at, parent < code.len()) is .Some(dependency) {
             let call = AutoloadCall { op: "conditional_class", dst: "", name: move dependency.name, argument: move dependency.argument, inputs: [], roots: h.loaders.clone(), cursor: 0 }
             return autoload_next(mut h, code, guard, move call, mut out)
         }
@@ -2908,6 +2907,9 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             let .Object(id) = read_value(h, ins.words[1], mut out) else { out.unsupported = true; break }
             h.cells[h.vars[variable(ins.words[1])]].constructing = false
             constructed(mut h, code, id)
+        } else if op == "new" && ins.target != 0 && !h.loaders.is_empty() && missing_dependency(h, code, ins.target, false) is .Some(dependency) {
+            let call = AutoloadCall { op: "anonymous_class", dst: "", name: move dependency.name, argument: move dependency.argument, inputs: [], roots: h.loaders.clone(), cursor: 0 }
+            next = autoload_next(mut h, code, pc, move call, mut out)
         } else if op == "new" && !h.loaders.is_empty() && ins.target == 0 && ins.words[2] != "self" && ins.words[2] != "parent" && ins.words[2] != "static" {
             let name = runtime_class(h, code, ins.words[2], mut out)
             if out.fatal.is_empty() {
