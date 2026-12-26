@@ -11,6 +11,22 @@ from source_tests import survey
 
 
 def fixture_controls():
+    optional = b'''<?php var_dump(function_exists('iconv_substr'), interface_exists('SessionHandlerInterface'));'''
+    if run(['./php_blood', '--php'], optional) != (0, b'bool(false)\nbool(false)\n', b''):
+        raise SystemExit('Optional application extensions leaked into the default CLI')
+    extensions = ['./php_blood', '--php', '--iconv', '--session-interfaces']
+    pdo = ['./php_blood', '--php', '--pdo-constants']
+    if run(pdo, b'<?php echo PDO::FETCH_OBJ, ":", PDO::FETCH_GROUP | PDO::FETCH_ASSOC;') != (0, b'5:34', b''):
+        raise SystemExit('Incorrect PDO fetch modes')
+    if run(pdo, b'<?php class Db extends PDO {} new Db("sqlite::memory:");')[0] != 2:
+        raise SystemExit('PDO metadata must not supply a working connection')
+    source = br'''<?php
+        class Id implements SessionIdInterface { public function create_sid(): string { return 'id'; } }
+        $s = "a\xc3\xa9\xf0\x9f\x8c\x8aZ";
+        var_dump(new Id instanceof SessionIdInterface, iconv_strlen($s), iconv_substr($s,-3,-1),
+                 @iconv_substr("a\xff",0,1), iconv_strlen("\xf8\x88\x80\x80\x80"));'''
+    if run(extensions, source) != (0, 'bool(true)\nint(4)\nstring(6) "é🌊"\nbool(false)\nint(1)\n'.encode(), b''):
+        raise SystemExit('Session interface or iconv character boundaries differ from the application CLI')
     # A generated class map can exceed Linux's per-argument limit.
     main = b'<?php echo strlen(file_get_contents(__FILE__)), ":"; require __DIR__."/one.php";'
     one = b'<?php /*' + b'x' * 140000 + b'*/ require __DIR__."/two.php";'
@@ -25,8 +41,8 @@ def fixture_controls():
             raise SystemExit('Accepted an incomplete or overlong source bundle')
     for mode, ordinary, candidates, expected in [
         ('--bundle', 64, 64, 0), ('--bundle', 65, 0, 2), ('--bundle', 1, 65, 2),
-        ('--application-bundle', 64, 256, 0), ('--application-bundle', 65, 0, 2),
-        ('--application-bundle', 1, 257, 2),
+        ('--application-bundle', 64, 384, 0), ('--application-bundle', 65, 0, 2),
+        ('--application-bundle', 1, 385, 2),
     ]:
         command = ['./php_blood', '--php', mode, '13']
         for i in range(ordinary):
@@ -35,16 +51,16 @@ def fixture_controls():
             command.extend(['--loader-unit', '0.php', f'c{i}.php', '0'])
         if run(command, b'<?php echo 1;')[0] != expected:
             raise SystemExit('Incorrect bundle group limit')
-        if ordinary + candidates == 320 and run(command + ['--loader-unit', '1.php', 'extra.php', '0'], b'<?php echo 1;')[0] != 2:
+        if ordinary + candidates == 448 and run(command + ['--loader-unit', '1.php', 'extra.php', '0'], b'<?php echo 1;')[0] != 2:
             raise SystemExit('Accepted an extra candidate from a second loader above the manifest limit')
-    for mode, iterations, succeeds in [('--bundle', 10000, False), ('--application-bundle', 20000, True),
-                                       ('--application-bundle', 30000, False)]:
+    for mode, iterations, succeeds in [('--bundle', 10000, False), ('--application-bundle', 40000, True),
+                                       ('--application-bundle', 60000, False)]:
         loop = f'<?php for ($i=0;$i<{iterations};$i++) {{}} echo $i;'.encode()
         expected = (0, str(iterations).encode(), b'') if succeeds else (2, b'', b'Prototype execution limit on line 1\n')
         if run(['./php_blood', '--php', mode, str(len(loop))], loop) != expected:
             raise SystemExit('Incorrect bundle execution limit')
     application = ['./php_blood', '--php', '--application-bundle', '13', '--source-unit', 'pad.php']
-    size = 4 * 1024 * 1024 - 13 - len('pad.php')
+    size = 5 * 1024 * 1024 - 13 - len('pad.php')
     payload = b'<?php echo 1;' + b' ' * size
     if run(application + [str(size)], payload) != (0, b'1', b''):
         raise SystemExit('Rejected an application bundle at the byte limit')
@@ -65,9 +81,21 @@ def fixture_controls():
     source = b'<?php require __DIR__."/web/sub/index.php"; require_once __DIR__."/lib/init.php";'
     if run(front, source) != (0, b'/app/lib/init.php', b''):
         raise SystemExit('Parent-relative requires did not share the canonical file identity')
+    if run(front, b'<?php echo realpath(__DIR__."/web/sub/"), ":", realpath(__DIR__."/web/../lib");') != (0, b'/app/web/sub:/app/lib', b''):
+        raise SystemExit('Failed to resolve a directory proved by a bundled file')
+    if run(front, b'<?php echo realpath(__DIR__."/we");')[0] != 2:
+        raise SystemExit('Accepted a partial directory name as a supplied ancestor')
     front[4] = entry.replace('../../', '../../../')
     if run(front, source)[0] != 2:
         raise SystemExit('Accepted a parent step above the supplied root')
+    choice = ['./php_blood', '--php', '--source-unit', 'old.php', '<?php echo "old"; return 2;',
+              '--source-unit', 'new.php', '<?php echo "new"; return 5;', '--source-name', '/app/start.php']
+    source = b'''<?php foreach ([8.1, 8.3, 8.1] as $v) {
+        $result = require_once $v < 8.2 ? __DIR__.'/old.php' : __DIR__.'/new.php';
+        var_dump($result);
+    }'''
+    if run(choice, source) != (0, b'oldint(2)\nnewint(5)\nbool(true)\n', b''):
+        raise SystemExit('Conditional require_once lost the selected file or its return value')
     loader = '<?php return static function ($file) { return require_once $file; };'
     command = ['./php_blood', '--php', '--source-unit', 'lib/load.php', loader,
                '--loader-unit', 'lib/load.php', 'unused.php', '<?php echo "wrong";',
