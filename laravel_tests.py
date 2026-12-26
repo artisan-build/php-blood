@@ -293,6 +293,13 @@ def main():
             var_dump($app->isBooted(), array_keys($app->getLoadedProviders()), $app->getDeferredServices());
             $app->bootstrapWith([Illuminate\Foundation\Bootstrap\BootProviders::class]);
             var_dump($app->isBooted());''')
+        component = 'Console/View/Components/Component.php'
+        probes['Console templates'] = ([component, 'Console/View/Components/Line.php'], r'''
+            $line = new Illuminate\Console\View\Components\Line(null);
+            $compile = new ReflectionMethod($line, 'compile');
+            $data = ['marginTop'=>1, 'bgColor'=>'blue', 'fgColor'=>'white', 'title'=>'info', 'content'=>'a & <b>'];
+            var_dump($compile->invoke($line, 'line', $data),
+                     $compile->invoke($line, 'alert', ['content'=>'different']), ob_get_level());''')
         probes['Console kernel'] = (CONSOLE_KERNEL, r'''
             spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
             $app = require __DIR__.'/bootstrap/app.php';
@@ -602,6 +609,9 @@ def main():
                 code += f'require __DIR__."/{file}";\n'
             else:
                 manifest[file] = LOADER
+        if name == 'Console templates':
+            for view in ('alert', 'line'):
+                manifest[ILLUMINATE + f'Console/resources/views/components/{view}.php'] = ILLUMINATE + component
         generated = {}
         health_probe = front or name == 'Skeleton health'
         skeleton_probe = health_probe or name == 'Skeleton routes' or args.artisan
