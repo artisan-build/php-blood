@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 
 
 ILLUMINATE = 'vendor/laravel/framework/src/Illuminate/'
+WELCOME = 'resources/views/welcome.blade.php'
+HEALTH = ILLUMINATE + 'Foundation/resources/health-up.blade.php'
 LOADER = 'vendor/composer/ClassLoader.php'
 BOOT = 'vendor/composer/autoload_real.php'
 CONTAINER = ['vendor/psr/container/src/ContainerInterface.php', 'Contracts/Container/Container.php',
@@ -309,7 +311,6 @@ def main():
             $data = ['marginTop'=>1, 'bgColor'=>'blue', 'fgColor'=>'white', 'title'=>'info', 'content'=>'a & <b>'];
             var_dump($compile->invoke($line, 'line', $data),
                      $compile->invoke($line, 'alert', ['content'=>'different']), ob_get_level());''')
-        health_view = ILLUMINATE + 'Foundation/resources/health-up.blade.php'
         blade_paths = [
             'View/Compilers/BladeCompiler.php', 'View/Compilers/Compiler.php', 'View/Compilers/CompilerInterface.php',
             'View/Compilers/ComponentTagCompiler.php', 'Reflection/Traits/ReflectsClosures.php',
@@ -326,7 +327,8 @@ def main():
             foreach (['Hello, {{ $name }}!', '@if (str_contains($name, ")")) {!! $name !!} @endif',
                       '@foreach ($rows as $row){{ $row }}@endforeach', '{{-- hide --}} @verbatim {{ raw }} @endverbatim',
                       'before <?php echo "hello"; ?> after'] as $template) var_dump($compiler->compileString($template));''')
-        probes['Blade health source'] = (blade_paths, compiler + f'echo $compiler->compileString(file_get_contents(__DIR__."/{health_view}"));')
+        for label, template in [('health', HEALTH), ('welcome', WELCOME)]:
+            probes[f'Blade {label} source'] = (blade_paths, compiler + f'echo $compiler->compileString(file_get_contents(__DIR__."/{template}"));')
         probes['Blade health render'] = (list(dict.fromkeys([
             *blade_paths, 'View/Engines/CompilerEngine.php',
             *CONTAINER, 'Config/Repository.php', 'Macroable/Traits/Macroable.php', 'Contracts/Config/Repository.php',
@@ -629,13 +631,22 @@ def main():
                      $app->getCachedServicesPath() === $_SERVER['APP_SERVICES_CACHE'], $app['request']->query());'''
         probes['HTML GET /up'] = (front_paths, html)
         probes['Stale HTML GET /up'] = (front_paths, html)
+        probes['Welcome view'] = (front_paths, request_setup % ('GET', '/', 'text/html') + r'''
+            require __DIR__.'/vendor/autoload.php';
+            $app = require __DIR__.'/bootstrap/app.php';
+            $app->instance('request', Illuminate\Http\Request::capture());
+            $app->make(Illuminate\Contracts\Http\Kernel::class)->bootstrap();
+            echo view('welcome')->render(), PHP_EOL;''')
     classmap = (app / 'vendor/composer/autoload_classmap.php').read_text()
     mapped = {'vendor' + suffix for suffix in re.findall(r"\$vendorDir \. '(/[^']+)'", classmap)}
     failures = 0
     compiled_view = None
     for name, (paths, probe) in probes.items():
         stale_request = name == 'Stale HTML GET /up'
-        html_request = stale_request or name == 'HTML GET /up'
+        welcome = name == 'Welcome view'
+        html_request = stale_request or name == 'HTML GET /up' or welcome
+        template = WELCOME if welcome or name == 'Blade welcome source' else HEALTH
+        tokenize = stale_request or name in ('Blade compiler', 'Blade health source', 'Blade welcome source', 'Blade stale cache')
         front = args.defaults or name == 'Front controller'
         manifest = units.copy()
         ordering = []
@@ -736,19 +747,22 @@ def main():
                     path = str(view.relative_to(app))
                     generated[path] = view.read_bytes()
                     manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
-                    modified = view_times(app, health_view, path, expired=stale_request)
+                    modified = view_times(app, template, path, expired=stale_request)
                     if stale_request:
-                        code += f'var_dump(filemtime(__DIR__."/{path}") - filemtime(__DIR__."/{health_view}"));'
+                        code += f'var_dump(filemtime(__DIR__."/{path}") - filemtime(__DIR__."/{template}"));'
                         invocation = ['-r', code]
                 reference = subprocess.run(php + invocation, cwd=app, env=env, capture_output=True, timeout=30, check=True)
                 if stale_request and not reference.stdout.endswith(b'int(1)\n'):
                     raise SystemExit('Expected the request to refresh the stale view')
-                if html_request and (b'Application up' not in reference.stdout or b'Response rendered in' in reference.stdout):
+                if welcome and not reference.stdout.startswith(b'<!DOCTYPE html>'):
+                    raise SystemExit('Expected the Laravel welcome page')
+                if html_request and not welcome and (b'Application up' not in reference.stdout or b'Response rendered in' in reference.stdout):
                     raise SystemExit('Expected the untimed Laravel HTML health view')
                 if args.defaults:
                     # FileViewFinder resolves each directory even for JSON.
                     # Supply a real child to establish each directory.
-                    manifest['resources/views/welcome.blade.php'] = None
+                    if not welcome:
+                        manifest[WELCOME] = None
                     views = {
                         'laravel-exceptions': 'Foundation/Exceptions/views/404.blade.php',
                         'laravel-exceptions-renderer': 'Foundation/resources/exceptions/renderer/components/section-container.blade.php',
@@ -770,7 +784,7 @@ def main():
             if compiled_view is None:
                 raise SystemExit('Cannot render an unverified Blade compilation')
             with TemporaryDirectory(dir=app) as directory:
-                code += f'$view = __DIR__."/{health_view}"; $cache = __DIR__."/{Path(directory).name}";'
+                code += f'$view = __DIR__."/{HEALTH}"; $cache = __DIR__."/{Path(directory).name}";'
                 code += r'''$files = new Illuminate\Filesystem\Filesystem;
                     $compiler = new Illuminate\View\Compilers\BladeCompiler($files, $cache, __DIR__);'''
                 key = subprocess.check_output(php + ['-r', code + 'echo basename($compiler->getCompiledPath($view));'],
@@ -785,7 +799,7 @@ def main():
                                    capture_output=True, timeout=30, check=True)
                 else:
                     (app / path).write_bytes(compiled_view)
-                modified = view_times(app, health_view, path, expired=expired)
+                modified = view_times(app, HEALTH, path, expired=expired)
                 generated[path] = (app / path).read_bytes()
                 manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
                 code += probe
@@ -806,7 +820,7 @@ def main():
             code += probe
             reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         source = (app / 'artisan').read_bytes() if args.artisan else ('<?php ' + code).encode()
-        mode = '--application-bundle' if generated or uncached or name in ('Application dispatch', 'Blade compiler', 'Blade health source') else '--bundle'
+        mode = '--application-bundle' if generated or uncached or tokenize or name == 'Application dispatch' else '--bundle'
         command = [str(Path('php_blood').resolve()), '--php', mode, str(len(source))]
         if args.filter:
             command.append('--filter')
@@ -814,7 +828,7 @@ def main():
             command.extend(['--iconv', '--session-interfaces', '--pdo-constants'])
         elif name == 'Environment file':
             command.append('--iconv')
-        if stale_request or name in ('Blade compiler', 'Blade health source', 'Blade stale cache'):
+        if tokenize:
             command.append('--tokenizer')
         if name == 'artisan env':
             command.append('--dom-html')
@@ -868,6 +882,8 @@ def main():
             missing.extend(['storage/framework/maintenance.php', 'storage/framework/down'])
         if args.defaults:
             missing.extend('resources/views/vendor/' + namespace for namespace in views)
+        if welcome:
+            missing.extend(['public/hot', 'public/build/manifest.json', 'public/build/fonts-manifest.json'])
         if skeleton_probe:
             missing.extend(['app/Listeners', f'{root.name}/cache/events.php', f'{root.name}/cache/routes-v7.php'])
         if paths == CONSOLE_KERNEL:
@@ -883,9 +899,9 @@ def main():
         for path in missing:
             if not (app / path).exists():
                 command.extend(['--missing-unit', path])
-        if html_request or name in ('Blade health source', 'Blade health render', 'Blade stale cache'):
-            body = (app / health_view).read_bytes()
-            ordering.extend(['--asset', health_view, str(len(body))])
+        if html_request or name in ('Blade health source', 'Blade welcome source', 'Blade health render', 'Blade stale cache'):
+            body = (app / template).read_bytes()
+            ordering.extend(['--asset', template, str(len(body))])
             source += body
         if html_request or name in ('Blade health render', 'Blade stale cache'):
             for file, seconds in modified.items():
@@ -905,8 +921,8 @@ def main():
         actual = subprocess.run(command + ['--source-name', str(filename), *ordering], cwd=app if args.artisan else None,
                                 input=source, capture_output=True, timeout=timeout)
         if (actual.returncode, actual.stdout, actual.stderr) != (0, reference.stdout, reference.stderr):
-            if uncached:
-                # Never print configuration values, even on a mismatch.
+            if uncached or welcome or name == 'Blade welcome source':
+                # Avoid dumping configuration values or entire welcome pages.
                 print(f'FAIL {name}: PHP {len(reference.stdout)} bytes; Kin exit {actual.returncode}, {len(actual.stdout)} bytes')
             else:
                 print(f'FAIL {name}: PHP {reference.stdout!r} {reference.stderr!r}; Kin {actual.returncode} {actual.stdout!r} {actual.stderr!r}')
