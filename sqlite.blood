@@ -1,15 +1,16 @@
 namespace php_blood
 
 priv extern service Sqlite {
-    fn run(sql: [u8], args: [u8], mut image: [u8], used: i64, mut rows: [u8]) -> i64 = "kin_sqlite"
+    fn run(sql: [u8], args: [u8], mut image: [u8], mut state: [i64], mut rows: [u8]) -> i64 = "kin_sqlite"
 }
 
-priv struct MemoryDatabase { owner: u64, image: Vec<u8>, used: i64 }
+priv struct MemoryDatabase { owner: u64, image: Vec<u8>, state: Vec<i64> }
 
 priv fn sqlite_classes() -> str {
     let s = "const PARAM_NULL=0,PARAM_INT=1,PARAM_STR=2,PARAM_LOB=3,PARAM_BOOL=5;"
     s.push("function prepare(string $$query){return new PDOStatement($$this,$$query);}}")
-    s.push("class PDOStatement {private $$db;public $$queryString;private $$params=[],$$mode=4,$$rows=[];")
+    s.push("class PDOStatement {private $$db;public $$queryString;private $$params=[],$$mode=4,$$rows=[],$$count=0;")
+    s.push("function rowCount(){return $$this->count;}")
     s.push("function __construct(PDO $$db,string $$query){$$this->db=$$db;$$this->queryString=$$query;}")
     s.push("function bindValue($$param,$$value,$$type=2){$$this->params[$$param]=[$$value,$$type];return true;}")
     s.push("function setFetchMode($$mode){$$this->mode=$$mode;return true;}")
@@ -27,12 +28,27 @@ priv fn sqlite_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool needs { S
             out.unsupported = true
             return true
         }
-        h.databases.push(MemoryDatabase { owner: id, image: std.bytes.of_str(std.text.repeat("\0", 262144)), used: 0 })
+        h.databases.push(MemoryDatabase { owner: id, image: std.bytes.of_str(std.text.repeat("\0", 262144)), state: [0,0,0] })
         write_slot(mut h, w[2], .Null, mut out)
         return true
     }
+    if owner == "PDO" && std.text.eq_ignore_ascii_case(w[1], "lastInsertId") {
+        // The SQLite driver ignores the optional sequence name, even when
+        // Eloquent passes the primary key column rather than a sequence.
+        let name = if w.len() == 5 { read_value(h, w[4], mut out) } else { Value.Null }
+        if w.len() <= 5 && (name == .Null || name is .Binary(_)) {
+            for db in h.databases {
+                if db.owner != id { continue }
+                let value = std.bytes.of_str("${db.state[1]}")
+                write_slot(mut h, w[2], .Binary(move value), mut out)
+                return true
+            }
+        }
+        out.unsupported = true
+        return true
+    }
     if owner != "PDOStatement" || !std.text.eq_ignore_ascii_case(w[1], "execute") { return false }
-    if w.len() != 4 || h.tables[id].entries.len() < 5 { out.unsupported = true; return true }
+    if w.len() != 4 || h.tables[id].entries.len() < 6 { out.unsupported = true; return true }
     let .Object(db) = detail(h, id, 0) else { out.unsupported = true; return true }
     let .Binary(sql) = detail(h, id, 1) else { out.unsupported = true; return true }
     let .Array(params) = detail(h, id, 2) else { out.unsupported = true; return true }
@@ -55,12 +71,15 @@ priv fn sqlite_call(mut h: Heap, w: Vec<str>, mut out: Output) -> bool needs { S
     }
     let bindings = args.into_vec()
     let bytes = std.bytes.of_str(std.text.repeat("\0", 65536))
-    let used = h.databases[index].used
-    let size = Sqlite.run(sql[..], bindings[..], mut h.databases[index].image, used, mut bytes)
+    let state = h.databases[index].state.clone()
+    let size = Sqlite.run(sql[..], bindings[..], mut h.databases[index].image, mut state, mut bytes)
     if size <= 0 { out.unsupported = true; return true }
-    h.databases[index].used = size >> 32
+    // PDO SQLite only updates rowCount when the very first step returns DONE.
+    // An empty SELECT therefore inherits the connection's last change count.
+    if size == 1 { set_detail(mut h, id, 5, .Int(state[2])) }
+    h.databases[index].state = move state
     let cols = bytes[0].to_u64()
-    let text = std.text.from_utf8_slice(bytes[1..(size & 4294967295).to_u64()]) catch { std.Malformed { .. } => { out.unsupported = true; return true } }
+    let text = std.text.from_utf8_slice(bytes[1..size.to_u64()]) catch { std.Malformed { .. } => { out.unsupported = true; return true } }
     let fields = text.split("\0")
     let rows = allocate(mut h)
     let i: u64 = 0

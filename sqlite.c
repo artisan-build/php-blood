@@ -7,10 +7,13 @@
 // particular, ATTACH (including VACUUM INTO), PRAGMAs and temp schemas fail.
 static int authorize(void *ctx, int op, const char *a, const char *b,
                      const char *schema, const char *trigger) {
-    (void)ctx; (void)a;
+    (void)a;
     if (trigger || (schema && strcmp(schema, "main"))) return SQLITE_DENY;
     switch (op) {
-        case SQLITE_CREATE_TABLE: case SQLITE_CREATE_INDEX: case SQLITE_SELECT:
+        case SQLITE_CREATE_TABLE: case SQLITE_CREATE_INDEX:
+            *(int *)ctx = 1;
+            return SQLITE_OK;
+        case SQLITE_SELECT:
         case SQLITE_READ: case SQLITE_INSERT: case SQLITE_UPDATE: case SQLITE_DELETE:
             return SQLITE_OK;
         case SQLITE_FUNCTION:
@@ -24,19 +27,21 @@ static int authorize(void *ctx, int op, const char *a, const char *b,
 static int stop(void *budget) { return --*(int *)budget <= 0; }
 
 // One prepared statement per call. The VM owns the database image, never a
-// native handle. Return the new image length and used result bytes packed
-// into the high and low words; zero rejects the entire operation.
+// native handle. Keep the image length, last row ID and change count across
+// calls. Return the used result bytes; zero rejects the entire operation.
 int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
-                   uint8_t *image, size_t cap, int64_t used, uint8_t *out, size_t limit) {
+                   uint8_t *image, size_t cap, int64_t *state, size_t count,
+                   uint8_t *out, size_t limit) {
     sqlite3 *db = NULL;
     sqlite3_stmt *stmt = NULL;
     int64_t result = 0;
-    int budget = 1000;
+    int budget = 1000, ddl = 0;
     if (!len || len > 16384 || memchr(sql, 0, len) || size > 65536 ||
-        used < 0 || (size_t)used > cap || !limit) return 0;
+        count != 3 || state[0] < 0 || (size_t)state[0] > cap || !limit) return 0;
     if (sqlite3_open(":memory:", &db) != SQLITE_OK) goto done;
     if (sqlite3_exec(db, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL)) goto done;
-    if (sqlite3_deserialize(db, "main", image, used, cap, 0)) goto done;
+    if (sqlite3_deserialize(db, "main", image, state[0], cap, 0)) goto done;
+    sqlite3_set_last_insert_rowid(db, state[1]);
     sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 65536);
     sqlite3_limit(db, SQLITE_LIMIT_COLUMN, 64);
     sqlite3_limit(db, SQLITE_LIMIT_VARIABLE_NUMBER, 256);
@@ -44,7 +49,7 @@ int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
     sqlite3_limit(db, SQLITE_LIMIT_EXPR_DEPTH, 64);
     sqlite3_limit(db, SQLITE_LIMIT_VDBE_OP, 10000);
     sqlite3_progress_handler(db, 100, stop, &budget);
-    if (sqlite3_set_authorizer(db, authorize, NULL)) goto done;
+    if (sqlite3_set_authorizer(db, authorize, &ddl)) goto done;
     const char *tail;
     if (sqlite3_prepare_v3(db, sql, (int)len, SQLITE_PREPARE_NO_VTAB, &stmt, &tail) ||
         !stmt || tail != sql + len) goto done;
@@ -85,7 +90,10 @@ int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
     sqlite3_int64 length = 0;
     sqlite3_serialize(db, "main", &length, SQLITE_SERIALIZE_NOCOPY);
     if (length < 0 || (size_t)length > cap) goto done;
-    result = (length << 32) | pos;
+    state[0] = length;
+    state[1] = sqlite3_last_insert_rowid(db);
+    if (!ddl && !sqlite3_stmt_readonly(stmt)) state[2] = sqlite3_changes(db);
+    result = pos;
 done:
     sqlite3_finalize(stmt);
     sqlite3_close(db);

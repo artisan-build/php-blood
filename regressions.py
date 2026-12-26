@@ -92,6 +92,16 @@ def fixture_controls():
     expected = b'''[{"id":-3,"name":null,"kind":"text"},{"id":7,"name":"O'Reilly","kind":"text"}][][][]'''
     if run(sqlite, query) != (0, expected, b''):
         raise SystemExit('SQLite database isolation, binding types or cursor exhaustion differs')
+    counts = br'''<?php
+        $db = new PDO('sqlite::memory:');
+        foreach (['create table t(id integer primary key)', 'insert into t values(3),(9)',
+                  'select * from t where id=0', 'select * from t', 'create table other(id)',
+                  'update t set id=id where id=0', 'delete from t'] as $sql) {
+            $stmt = $db->prepare($sql); $stmt->execute();
+            echo json_encode([$stmt->rowCount(), $db->lastInsertId('unrelated')]);
+        }'''
+    if run(sqlite, counts) != (0, b'[0,"0"][2,"9"][2,"9"][0,"9"][2,"9"][0,"9"][2,"9"]', b''):
+        raise SystemExit('SQLite empty result counts or last insert ID differs')
     if run(sqlite, b'<?php new PDO("sqlite:other.db");')[0] != 2:
         raise SystemExit('Only private in-memory SQLite databases are allowed')
     for sql in [b"attach ':memory:' as other", b'pragma database_list', b'select 1;select 2',

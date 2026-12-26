@@ -494,6 +494,13 @@ def main():
                     var_dump(Order::where('active',true)->get()->toJson());
                     var_dump(Buyer::with('orders')->orderBy('id')->get()->toJson());
                     var_dump(Order::where('buyer_id',5)->count());
+                    $new = new Order(['active'=>true, 'items'=>['ink']]);
+                    $new->timestamps = false;
+                    $new->buyer_id = 5;
+                    var_dump($new->save(), $new->getKey(), $new->wasRecentlyCreated, $new->isDirty());
+                    $new->active = false;
+                    var_dump($new->save(), $new->wasChanged('active'), Order::find($new->id)->toJson());
+                    var_dump($new->delete(), $new->exists, Order::find($new->id));
                 ''')
             probes['Request capture'] = ([*request, 'Macroable/Traits/Macroable.php', 'Support/Str.php',
                                           'vendor/symfony/polyfill-mbstring/Mbstring.php'], r'''
