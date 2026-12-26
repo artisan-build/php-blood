@@ -1806,9 +1806,14 @@ priv fn interpret(mut h: Heap, mut code: Vec<Instruction>, mut out: Output) -> b
             let base = class_at(code, code[guard+1].words[2])
             if base < code.len() && (h.unit_at.is_empty() || h.unit_at[base] == 0) {
                 code[guard].words[0] = "early_class"
-                continue
             }
         }
+    }
+    // Park inner declarations first. Revealing a loader class must not
+    // also publish the classes required by its methods before they run.
+    while !guards.is_empty() {
+        let guard = guards.pop() ?? return false
+        if code[guard].words[0] == "early_class" && (h.unit_at.is_empty() || h.unit_at[guard] == 0) { continue }
         hide_declaration(mut code, guard)
     }
     // A type declared inside a loader cannot satisfy an early variance check.

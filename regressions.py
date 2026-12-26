@@ -23,6 +23,15 @@ def fixture_controls():
     for payload in [main + one + two[:-1], main + one + two + b'x', main[:-1]]:
         if run(bundle, payload)[0] != 2:
             raise SystemExit('Accepted an incomplete or overlong source bundle')
+    loader = '<?php class Loader { static function load() { require __DIR__."/target.php"; } }'
+    source = b'''<?php require __DIR__."/loader.php";
+        var_dump(class_exists("Target", false));
+        Loader::load();
+        var_dump(class_exists("Target", false));'''
+    if run(['./php_blood', '--php', '--source-unit', 'loader.php', loader,
+            '--source-unit', 'target.php', '<?php class Target {}',
+            '--source-name', '/app/main.php'], source) != (0, b'bool(false)\nbool(true)\n', b''):
+        raise SystemExit('Loading a class exposed declarations inside its methods too early')
     # The CLI without mbstring calls both little-endian encodings UTF-32LE.
     script = '\ufeff<?php echo 42;'.encode('utf-16-le')
     diagnostic = b'\nFatal error: Could not convert the script from the detected encoding "UTF-32LE" to a compatible encoding in Unknown on line 0\n'
