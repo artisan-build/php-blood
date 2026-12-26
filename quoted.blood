@@ -314,6 +314,36 @@ priv fn hex_value(b: u8) -> u64 {
     16
 }
 
+priv fn script_charset(name: str) -> bool {
+    name == "utf-8" || name == "utf8" || name == "iso-8859-1" || name == "big5" ||
+        name == "sjis" || name == "shift_jis" || name == "euc-jp" || name == "ascii"
+}
+
+// Strip the detected signature before lexing. The mbstring decoder replaces
+// each incomplete code unit or unpaired surrogate with a question mark.
+priv fn decode_script(raw: Vec<u8>, encoding: str) -> Option<str> {
+    let width: u64 = if encoding.starts_with("UTF-16") { 2 } else { 4 }
+    let little = encoding.ends_with("LE")
+    let bytes: Vec<u8> = []
+    let pending: u64 = 0
+    let i = width
+    while i+width <= raw.len() {
+        let n: u64 = 0
+        for j in 0..width { n = n*256 + raw[if little { i+width-1-j } else { i+j }].to_u64() }
+        i += width
+        if pending != 0 {
+            if n >= 56320 && n < 57344 { n = 65536 + (pending-55296)*1024 + n-56320 }
+            else { bytes.push(63) }
+            pending = 0
+        }
+        if width == 2 && n >= 55296 && n < 56320 { pending = n; continue }
+        if n > 1114111 || (n >= 55296 && n < 57344) { n = 63 }
+        codepoint_bytes(mut bytes, n)
+    }
+    if pending != 0 || i < raw.len() { bytes.push(63) }
+    .Some(std.text.from_utf8_slice(bytes) ?? return .None)
+}
+
 // PHP strings contain bytes. Even a surrogate escape produces three bytes,
 // so building an intermediate Unicode string would lose valid PHP output.
 priv fn codepoint_bytes(mut bytes: Vec<u8>, n: u64) {

@@ -58,8 +58,38 @@ priv fn query_field(mut h: Heap, table: u64, keys: Vec<Value>, move value: Value
     }
 }
 
-priv fn parse_query(mut h: Heap, input: Value, mut out: Output) -> Value {
+priv fn query_parser(op: str) -> bool { op == "parse_str" || op == "mb_parse_str" }
+
+// mbstring substitutes one question mark per maximal malformed UTF-8 prefix.
+priv fn query_bytes(raw: Vec<u8>, mb: bool) -> Vec<u8> {
+    let .Binary(bytes) = decode_url(raw, false) else { assert false; return [] }
+    if !mb { return move bytes }
+    let result: Vec<u8> = []
+    let i: u64 = 0
+    while i < bytes.len() {
+        let start = i
+        let first = bytes[i]
+        i += 1
+        if first < 128 { result.push(first); continue }
+        if first < 194 || first > 244 { result.push(63); continue }
+        let width: u64 = if first < 224 { 2 } else if first < 240 { 3 } else { 4 }
+        while i < bytes.len() && i-start < width {
+            let b = bytes[i]
+            if b < 128 || b > 191 { break }
+            if i == start+1 && ((first == 224 && b < 160) || (first == 237 && b >= 160) ||
+                (first == 240 && b < 144) || (first == 244 && b >= 144)) { break }
+            i += 1
+        }
+        if i-start == width { for j in start..i { result.push(bytes[j]) } }
+        else { result.push(63) }
+    }
+    move result
+}
+
+priv fn parse_query(mut h: Heap, op: str, input: Value, mut out: Output) -> Value {
     let .Binary(bytes) = input else { assert false; return .Null }
+    let mb = op == "mb_parse_str"
+    if mb && (bytes.is_empty() || bytes[0] == 0) { return .Null }
     let id = allocate(mut h)
     let i: u64 = 0
     let count: u64 = 0
@@ -67,7 +97,8 @@ priv fn parse_query(mut h: Heap, input: Value, mut out: Output) -> Value {
         if h.input_separators.contains(bytes[i]) { i += 1; continue }
         count += 1
         if count > 1000 {
-            diagnose(mut out, "Warning: parse_str(): Input variables exceeded 1000. To increase the limit change max_input_vars in php.ini.")
+            diagnose(mut out, "Warning: $op(): Input variables exceeded 1000. To increase the limit change max_input_vars in php.ini.")
+            if mb { release(mut h, create(mut h, .Array(id))); return .Null }
             break
         }
         let key: Vec<u8> = []
@@ -77,14 +108,14 @@ priv fn parse_query(mut h: Heap, input: Value, mut out: Output) -> Value {
             i += 1
             while i < bytes.len() && bytes[i] != 0 && !h.input_separators.contains(bytes[i]) { data.push(bytes[i]); i += 1 }
         }
-        let .Binary(name) = decode_url(key, false) else { assert false; return .Null }
+        let name = query_bytes(key, mb)
         let path = query_path(name)
         if path.len() > 65 {
             let index = position(h.tables[id], path[0])
             if index < h.tables[id].entries.len() { bind(mut h, .Item { table: id, index }, 0) }
             continue
         }
-        query_field(mut h, id, path, decode_url(data, false))
+        query_field(mut h, id, path, .Binary(query_bytes(data, mb)))
     }
     .Array(id)
 }

@@ -280,6 +280,19 @@ bool(true)
     for section, expected in [(b'', b'bool(false)\n' * 3), (module + quantity, b'bool(true)\nbool(true)\nstring(2) "2K"\n')]:
         if check_fixture(Path('module.phpt'), parse_fixture(title + section + probe + expected)) != 'pass':
             raise SystemExit('zend_test leaked across fixture boundaries')
+    mb = b'--EXTENSIONS--\nmbstring\n'
+    for section in [mb + function, mb + b'mbstring\n', b'--INI--\nzend.script_encoding=Shift_JIS\n',
+                    mb + b'--INI--\ninternal_encoding=arbitrary\n']:
+        if parse_fixture(title + section + body) is not None:
+            raise SystemExit('Unsafe mbstring prerequisite')
+    for section, code, expected in [
+        (mb + b'--INI--\nzend.multibyte=1\n', script + '?>'.encode('utf-16-le'), b'42?'),
+        (mb, b'<?php var_dump(mb_parse_str("",$a),mb_parse_str("x=%FF%E2%82",$a)); echo $a["x"];', b'bool(false)\nbool(true)\n??'),
+        (b'', b'<?php var_dump(extension_loaded("mbstring"),function_exists("mb_parse_str"));', b'bool(false)\nbool(false)'),
+    ]:
+        fixture = title + section + b'--FILE--\n' + code + b'\n--EXPECT--\n' + expected
+        if check_fixture(Path('mb.phpt'), parse_fixture(fixture)) != 'pass':
+            raise SystemExit('Incorrect isolated mbstring behavior')
     for section in [guard, braced, windows, preload, function, method, constant, extension, minimum, maximum, shifted, utf8, filters, guard.replace(b'!=', b'<'), extensions, extensions + guard]:
         if parse_fixture(title + section + metadata + body) != parse_fixture(title + body):
             raise SystemExit('Prerequisite changed the fixture')

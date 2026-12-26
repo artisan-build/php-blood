@@ -106,12 +106,14 @@ def fixture_extensions():
 
 ARCHIVE = Path('.tools/php-8.5.7')
 ZEND_TEST = ARCHIVE / 'modules/zend_test.so'
+MODULES = {b'zend_test': ZEND_TEST, b'mbstring': ARCHIVE / 'modules/mbstring.so'}
 
 
 @cache
-def has_zend_test():
-    return ZEND_TEST.is_file() and pinned_cli() and run(
-        [PHP, *FLAGS, '-d', f'extension={ZEND_TEST.resolve()}', '-r', 'echo (int)extension_loaded("zend_test");'],
+def has_module(name):
+    path = MODULES[name]
+    return path.is_file() and pinned_cli() and run(
+        [PHP, *FLAGS, '-d', f'extension={path.resolve()}', '-r', 'echo (int)extension_loaded($argv[1]);', '--', name],
         b'') == (0, b'1', b'')
 
 
@@ -200,16 +202,15 @@ def parse_fixture(data, path=None):
             return None
         if kind == b'EXTENSIONS':
             required = data[header.end():sections[index+1].start()].strip().splitlines()
-            if b'zend_test' in required:
-                if required.count(b'zend_test') != 1 or not has_zend_test():
-                    return None
-                options[b'ZEND_TEST'] = True
-                required.remove(b'zend_test')
-                if not required:
-                    continue
-            if not required or any(not re.fullmatch(rb'[a-z0-9_]+', name) or name not in fixture_extensions()
-                                   for name in required):
+            if not required or len(required) != len(set(required)):
                 return None
+            for name in required:
+                if name in MODULES:
+                    if not has_module(name):
+                        return None
+                    options[name.upper()] = True
+                elif not re.fullmatch(rb'[a-z0-9_]+', name) or name not in fixture_extensions():
+                    return None
         if kind == b'SKIPIF':
             guard = data[header.end():sections[index+1].start()].strip()
             # GH-13177 marks Windows before 8.4 as XFAIL. Reject additional conditions.
@@ -355,8 +356,12 @@ def parse_fixture(data, path=None):
                     options[name] = int(value != b'0')
                 elif name == b'variables_order' and re.fullmatch(rb'(?i)[egpcs]{1,5}|"[egpcs]{1,5}"', value):
                     options[name] = value.strip(b'"').decode('ascii')
-                elif name == b'internal_encoding' and value.lower() == b'utf-8':
+                elif name == b'internal_encoding' and value.lower() in (b'utf-8', b'iso-8859-1', b'big5', b'euc-jp', b'sjis', b'shift_jis'):
                     options[name] = value.decode('ascii')
+                elif name == b'zend.script_encoding' and value in (b'ISO-8859-1', b'Shift_JIS', b'pass'):
+                    options[name] = value.decode('ascii')
+                elif name == b'mbstring.encoding_translation' and value == b'On':
+                    options[name] = 1
                 elif name == b'default_charset' and value.lower() in (
                     b'utf-8', b'iso-8859-1', b'iso-8859-15', b'cp1252', b'windows-1252',
                     b'iso-8859-5', b'cp1251', b'windows-1251', b'cp866', b'koi8-r', b'macroman',
@@ -409,8 +414,11 @@ def parse_fixture(data, path=None):
                 return None
     if any(name.startswith(b'zend_test.') for name in options) and b'ZEND_TEST' not in options:
         return None
+    if b'MBSTRING' not in options and (b'zend.script_encoding' in options or b'mbstring.encoding_translation' in options
+                                       or options.get(b'internal_encoding', 'utf-8').lower() != 'utf-8'):
+        return None
     # A function guard queried the default CLI inventory, before INI overrides.
-    if (b'disable_functions' in options or b'ZEND_TEST' in options) and b'SKIPIF' in seen:
+    if (b'disable_functions' in options or any(name.upper() in options for name in MODULES)) and b'SKIPIF' in seen:
         return None
     if regex_guard is not None:
         settings = tuple((k, v) for k, v in options.items() if k.startswith(b'pcre.'))
