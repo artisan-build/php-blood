@@ -1161,6 +1161,17 @@ if __name__ == '__main__':
             public function format(string $format): string { return 'child:'.parent::format($format); }
         }
         echo (new ChildClock)->format('Y-m-d H:i P');''')
+    compare_source('timezone overrides leave the native offset available to date objects', b'''<?php
+        class Zone extends DateTimeZone {
+            public function __construct($name) { parent::__construct($name); }
+            public function getName(): string { return 'zone:'.parent::getName(); }
+        }
+        class LocalZone extends Zone {
+            public function getName(): string { return 'local:'.parent::getName(); }
+        }
+        $zone = new LocalZone('+02:30');
+        $date = new DateTime('2024-02-29 23:40:00', new DateTimeZone('UTC'));
+        var_dump($zone->getName(), $date->setTimezone($zone) === $date, $date->format('Y-m-d H:i P'));''')
     compare_source('date override resolves a missing return class through autoload', b'''<?php
         spl_autoload_register(function($name){echo $name;class Result extends DateTime{}});
         class Clock extends DateTime {
