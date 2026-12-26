@@ -657,13 +657,13 @@ priv fn enter_frame(mut h: Heap, code: Vec<Instruction>, caller: u64, call: Inst
             if !h.loaders.is_empty() && class_argument(header[5+3*i]) && !missing_scope_owner(h, code, header[5+3*i]).is_empty() { continue }
             let active: Vec<str> = []
             let value = class_default(mut h, code, scope, header[5+3*i], mut active, mut out)
-            create(mut h, move value)
+            frame_value(mut h, move value)
         } else {
             let cell = if i >= fixed { h.tables[spread].entries[i-fixed].cell } else { h.frames[depth].vars[variable(call.words[i+offset])] }
             // Internal invocation wrappers retain the original arguments for their trace.
             if wrapped && !tail && ((reflected && spread == 0) || !reference_parameter(header, i)) {
                 let value = h.cells[cell].value.clone()
-                create(mut h, move value)
+                frame_value(mut h, move value)
             } else {
                 if !tail {
                     if i >= fixed { h.tables[spread].entries[i-fixed].cell = 0 }
@@ -794,10 +794,10 @@ priv fn returned_cell(mut h: Heap, code: Vec<Instruction>, src: str, pending: bo
                 cell
             } else {
                 release(mut h, cell)
-                create(mut h, move result_value)
+                frame_value(mut h, move result_value)
             }
         } else {
-            let result = create(mut h, move result_value)
+            let result = frame_value(mut h, move result_value)
             // A bare return already emitted the callee's reference notice.
             if by_ref && (assigned || op == "call_ref" || op == "callable_ref") { h.cells[result].reference = true }
             result
@@ -871,7 +871,10 @@ priv fn leave_frame(mut h: Heap, code: Vec<Instruction>, src: str, strict: bool,
     }
     for i in 0..h.vars.len() {
         let local = h.vars[i]
+        if local == 0 { continue }
+        let spare = reusable_scalar(h.cells[local])
         release(mut h, local)
+        if spare { h.spare_temps.push(local) }
     }
     h.vars = move frame.vars
     // Local cleanup runs after popping the callee, at the caller's location.
