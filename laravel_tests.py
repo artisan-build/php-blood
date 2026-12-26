@@ -362,6 +362,12 @@ def main():
             var_dump($compiler->isExpired($view));
             $compiler->compile($view);
             var_dump($compiler->isExpired($view), filemtime($path) - filemtime($view), hash_file('xxh128', $path));''')
+        probes['Blade cold cache'] = ([*blade_paths, *COLLECTION], r'''
+            $path = $compiler->getCompiledPath($view);
+            var_dump(file_exists($path));
+            $compiler->compile($view);
+            var_dump(file_exists($path), fileperms($path));
+            echo file_get_contents($path);''')
         probes['Console kernel'] = (CONSOLE_KERNEL, r'''
             spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
             $app = require __DIR__.'/bootstrap/app.php';
@@ -659,8 +665,15 @@ def main():
         if not re.fullmatch(r'[A-Za-z0-9+/]+=*', cookie):
             raise SystemExit('Expected a Base64 Laravel cookie')
         incoming = f"$_COOKIE = ['cart'=>'{cookie}', 'other'=>'{cookie}', 'invalid'=>'invalid'];\n"
+        probes['Blade cold welcome'] = ([*blade_paths, *COLLECTION], r'''
+            $compiler->compile($view);
+            echo file_get_contents($compiler->getCompiledPath($view));''')
         probes['HTML GET /'] = (front_paths, incoming + front_code % ('GET', '/', 'text/html') + r'''
             var_dump($app['request']->cookie('cart'), $app['request']->cookie('other'), $app['request']->cookie('invalid'));''')
+        probes['Uncached HTML GET /'] = (probes['Uncached GET /up'][0], r'''
+            $_ENV = ['SESSION_DRIVER'=>'array', 'CACHE_STORE'=>'array', 'LOG_CHANNEL'=>'stderr',
+                     'APP_KEY'=>str_repeat('x', 32), 'VIEW_COMPILED_PATH'=>$bootstrap.'/views'];
+            ''' + probes['HTML GET /'][1])
         probes['Welcome view'] = (front_paths, request_setup % ('GET', '/', 'text/html') + r'''
             require __DIR__.'/vendor/autoload.php';
             $app = require __DIR__.'/bootstrap/app.php';
@@ -671,17 +684,19 @@ def main():
     mapped = {'vendor' + suffix for suffix in re.findall(r"\$vendorDir \. '(/[^']+)'", classmap)}
     failures = 0
     compiled_view = None
+    compiled_welcome = None
     for name, (paths, probe) in probes.items():
         stale_request = name == 'Stale HTML GET /up'
-        home = name == 'HTML GET /'
+        home = name in ('HTML GET /', 'Uncached HTML GET /')
         welcome = home or name == 'Welcome view'
         html_request = stale_request or name == 'HTML GET /up' or welcome
-        template = WELCOME if welcome or name == 'Blade welcome source' else HEALTH
-        tokenize = stale_request or name in ('Blade compiler', 'Blade health source', 'Blade welcome source', 'Blade stale cache')
-        front = args.defaults or name == 'Front controller'
+        template = WELCOME if welcome or name in ('Blade welcome source', 'Blade cold welcome') else HEALTH
+        cold = name in ('Blade cold cache', 'Blade cold welcome')
+        tokenize = cold or stale_request or name in ('Blade compiler', 'Blade health source', 'Blade welcome source', 'Blade stale cache')
+        front = (args.defaults and not cold) or name == 'Front controller'
         manifest = units.copy()
         ordering = []
-        uncached = name in ('Uncached configuration', 'Uncached GET /up')
+        uncached = name in ('Uncached configuration', 'Uncached GET /up', 'Uncached HTML GET /')
         directories = ['config', 'vendor/laravel/framework/config'] if uncached else []
         if name in ('Config directory', 'Finder iterator', 'Config discovery'):
             directories = ['config']
@@ -725,13 +740,14 @@ def main():
                 cache.mkdir()
                 config = f'{root.name}/cache/config.php'
                 (cache / 'packages.php').write_bytes((app / packages).read_bytes())
+                if html_request:
+                    views_dir = root / 'views'
+                    views_dir.mkdir()
                 if default_providers and not uncached:
                     env = {f'APP_{key}_CACHE': str(cache / file) for key, file in [
                         ('CONFIG', 'config.php'), ('PACKAGES', 'packages.php'), ('SERVICES', 'services.php'),
                         ('ROUTES', 'routes-v7.php'), ('EVENTS', 'events.php')]}
                     if html_request:
-                        views_dir = root / 'views'
-                        views_dir.mkdir()
                         env['VIEW_COMPILED_PATH'] = str(views_dir)
                     if home:
                         # Only the isolated cache sees this disposable application key.
@@ -779,7 +795,12 @@ def main():
                 if html_request:
                     view, = views_dir.glob('*.php')
                     path = str(view.relative_to(app))
-                    generated[path] = view.read_bytes()
+                    if home:
+                        if not compiled_welcome or compiled_welcome != view.read_bytes():
+                            raise SystemExit('Cannot dispatch with an unverified welcome view')
+                        generated[path] = compiled_welcome
+                    else:
+                        generated[path] = view.read_bytes()
                     manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
                     modified = view_times(app, template, path, expired=stale_request)
                     if stale_request:
@@ -815,11 +836,11 @@ def main():
                         for kind in ('Strong', 'Weak'):
                             manifest[lazy + stem + kind + 'Type.php'] = carbon + stem + '.php'
                     manifest[carbon + 'Lang/en.php'] = carbon + 'AbstractTranslator.php'
-        elif name in ('Blade health render', 'Blade stale cache'):
-            if compiled_view is None:
+        elif cold or name in ('Blade health render', 'Blade stale cache'):
+            if not cold and compiled_view is None:
                 raise SystemExit('Cannot render an unverified Blade compilation')
             with TemporaryDirectory(dir=app) as directory:
-                code += f'$view = __DIR__."/{HEALTH}"; $cache = __DIR__."/{Path(directory).name}";'
+                code += f'$view = __DIR__."/{template}"; $cache = __DIR__."/{Path(directory).name}";'
                 code += r'''$files = new Illuminate\Filesystem\Filesystem;
                     $compiler = new Illuminate\View\Compilers\BladeCompiler($files, $cache, __DIR__);'''
                 key = subprocess.check_output(php + ['-r', code + 'echo basename($compiler->getCompiledPath($view));'],
@@ -828,15 +849,19 @@ def main():
                     raise SystemExit('Unexpected Blade cache filename')
                 path = f'{Path(directory).name}/{key}'
                 expired = name == 'Blade stale cache'
-                if expired:
-                    # compile() adds a path comment that compileString() omits.
-                    subprocess.run(php + ['-r', code + '$compiler->compile($view);'], cwd=app, env={},
-                                   capture_output=True, timeout=30, check=True)
+                if cold:
+                    mask = subprocess.check_output(php + ['-r', 'echo umask();'], cwd=app, env={}, timeout=30).decode()
+                    ordering.extend(['--scratch-directory', Path(directory).name, mask])
                 else:
-                    (app / path).write_bytes(compiled_view)
-                modified = view_times(app, HEALTH, path, expired=expired)
-                generated[path] = (app / path).read_bytes()
-                manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
+                    if expired:
+                        # compile() adds a path comment that compileString() omits.
+                        subprocess.run(php + ['-r', code + '$compiler->compile($view);'], cwd=app, env={},
+                                       capture_output=True, timeout=30, check=True)
+                    else:
+                        (app / path).write_bytes(compiled_view)
+                    modified = view_times(app, HEALTH, path, expired=expired)
+                    generated[path] = (app / path).read_bytes()
+                    manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
                 code += probe
                 reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
                 if expired and not reference.stdout.startswith(b'bool(true)\nbool(false)\nint(1)\n'):
@@ -859,7 +884,7 @@ def main():
         command = [str(Path('php_blood').resolve()), '--php', mode, str(len(source))]
         if args.filter:
             command.append('--filter')
-        if default_providers:
+        if default_providers and not cold:
             command.append('--iconv')
             if home:
                 command.append('--openssl')
@@ -918,7 +943,7 @@ def main():
             missing.append(config)
         if front:
             missing.extend(['storage/framework/maintenance.php', 'storage/framework/down'])
-        if args.defaults:
+        if args.defaults and front:
             missing.extend('resources/views/vendor/' + namespace for namespace in views)
         if welcome:
             missing.extend(['public/hot', 'public/build/manifest.json', 'public/build/fonts-manifest.json'])
@@ -937,13 +962,13 @@ def main():
         for path in missing:
             if not (app / path).exists():
                 command.extend(['--missing-unit', path])
-        if html_request or name in ('Blade health source', 'Blade welcome source', 'Blade health render', 'Blade stale cache'):
-            body = (app / template).read_bytes()
-            ordering.extend(['--asset', template, str(len(body))])
-            source += body
         if html_request or name in ('Blade health render', 'Blade stale cache'):
             for file, seconds in modified.items():
-                ordering.extend(['--mtime', file, str(seconds)])
+                ordering[:0] = ['--mtime', file, str(seconds)]
+        if cold or html_request or name in ('Blade health source', 'Blade welcome source', 'Blade health render', 'Blade stale cache'):
+            body = (app / template).read_bytes()
+            ordering[:0] = ['--asset', template, str(len(body))]
+            source += body
         if args.artisan:
             folder = 'vendor/symfony/console/Resources'
             for file in sorted((app / folder).rglob('*')):
@@ -959,7 +984,7 @@ def main():
         actual = subprocess.run(command + ['--source-name', str(filename), *ordering], cwd=app if args.artisan else None,
                                 input=source, capture_output=True, timeout=timeout)
         if (actual.returncode, actual.stdout, actual.stderr) != (0, reference.stdout, reference.stderr):
-            if uncached or welcome or name == 'Blade welcome source':
+            if uncached or template == WELCOME:
                 # Avoid dumping configuration values or entire welcome pages.
                 print(f'FAIL {name}: PHP {len(reference.stdout)} bytes; Kin exit {actual.returncode}, {len(actual.stdout)} bytes')
             else:
@@ -968,6 +993,8 @@ def main():
         else:
             if name == 'Blade health source':
                 compiled_view = actual.stdout
+            if name == 'Blade cold welcome':
+                compiled_welcome = actual.stdout
             print(f'PASS {name}')
     return failures != 0
 

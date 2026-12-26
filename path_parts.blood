@@ -2,6 +2,84 @@ namespace php_blood
 
 priv fn path_builtin(op: str) -> bool { op == "basename" || op == "dirname" || op == "pathinfo" }
 
+priv fn scratch_builtin(op: str) -> bool {
+    op == "clearstatcache" || op == "tempnam" || op == "umask" || op == "chmod" || op == "file_put_contents" || op == "rename"
+}
+
+// A scratch directory starts empty and contains only direct children. Never
+// treat other paths as missing or overwrite an input unit with generated PHP.
+priv fn scratch_child(h: Heap, path: str) -> bool {
+    if h.scratch.path.is_empty() || !path.starts_with("${h.scratch.path}/") { return false }
+    let name = path[h.scratch.path.len()+1..]
+    name.len() <= 255 && !name.contains("/") && unit_name(name)
+}
+
+priv fn scratch_operation(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> Value needs { WallClock } {
+    // Kin reads the manifest on every lookup. There is no host stat cache.
+    if op == "clearstatcache" { return .Null }
+    let wrapper = wrapper_index(h, "file")
+    if h.scratch.path.is_empty() || wrapper == h.wrappers.len() || !h.wrappers[wrapper].owner.is_empty() { out.unsupported = true; return .Null }
+    if op == "umask" {
+        let previous = h.scratch.mask
+        if !args.is_empty() && args[0] is .Int(mask) { h.scratch.mask = mask & 511 }
+        return .Int(previous)
+    }
+    let path = binary_text(args[0])
+    if op == "tempnam" {
+        let .Binary(prefix) = path_result(mut h, "basename", [args[1].clone()]) else { assert false; return .Null }
+        if prefix.len() > 63 { prefix.truncate(63) }
+        if path != h.scratch.path || h.scratch.modes.len() >= 16 { out.unsupported = true; return .Null }
+        // PHP extends the basename with 64 random bits in base 32 before
+        // mkstemp supplies six more characters on Linux.
+        let end = h.scratch.suffixes.len()
+        if end < 14 { out.unsupported = true; return .Null }
+        let bits: u64 = 0
+        for _ in 0..8 { end -= 1; bits = (bits << 8) | h.scratch.suffixes[end].to_u64() }
+        for _ in 0..13 { prefix.push("0123456789abcdefghijklmnopqrstuv".byte(bits & 31)); bits = bits >> 5 }
+        let count: u64 = 0
+        while count < 6 {
+            if end == 0 { out.unsupported = true; return .Null }
+            end -= 1
+            let b = h.scratch.suffixes[end]
+            if b >= 248 { continue }
+            prefix.push("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".byte(b.to_u64()%62))
+            count += 1
+        }
+        let name = std.text.from_utf8_slice(prefix) ?? ""
+        let file = "$path/$name"
+        if !scratch_child(h, file) || supplied_index(h, file) < h.source_files.len() { out.unsupported = true; return .Null }
+        let .Some(now) = current_instant(.Utc) else { out.unsupported = true; return .Null }
+        h.scratch.suffixes.truncate(end)
+        h.scratch.modes.push(384 & (511-h.scratch.mask))
+        h.source_files.push(SuppliedFile { path: file.clone(), bytes: [], modified: .Some(now.seconds) })
+        return .Binary(std.bytes.of_str(file))
+    }
+    let index = supplied_index(h, path)
+    let first = h.source_files.len()-h.scratch.modes.len()
+    if index < first || index == h.source_files.len() || !scratch_child(h, path) { out.unsupported = true; return .Null }
+    if op == "chmod" && args[1] is .Int(mode) && mode >= 0 && mode <= 511 {
+        h.scratch.modes[index-first] = mode
+        return .Bool(true)
+    }
+    if op == "rename" && args.len() == 2 {
+        let target = binary_text(args[1])
+        if !scratch_child(h, target) || supplied_index(h, target) < h.source_files.len() { out.unsupported = true; return .Null }
+        h.source_files[index].path = move target
+        return .Bool(true)
+    }
+    if op == "file_put_contents" && args.len() == 2 && args[1] is .Binary(data) {
+        let size = data.len()
+        for i in first..h.source_files.len() { if i != index { size += h.source_files[i].bytes.len() } }
+        if size > 1048576 || (h.scratch.modes[index-first] & 128) == 0 { out.unsupported = true; return .Null }
+        let .Some(now) = current_instant(.Utc) else { out.unsupported = true; return .Null }
+        h.source_files[index].bytes = data.clone()
+        h.source_files[index].modified = .Some(now.seconds)
+        return .Int(data.len().to_i64())
+    }
+    out.unsupported = true
+    .Null
+}
+
 priv fn stat_builtin(op: str) -> bool {
     match op {
         "touch" | "file_exists" | "is_file" | "is_link" | "is_dir" | "is_readable" | "is_writable" | "is_writeable" | "is_executable" => true,
@@ -66,6 +144,9 @@ priv fn file_status(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
         return .Null
     }
     if index < h.source_files.len() {
+        if op == "fileperms" && scratch_child(h, key) {
+            return .Int(32768 + h.scratch.modes[index-(h.source_files.len()-h.scratch.modes.len())])
+        }
         if op == "filemtime" && h.source_files[index].modified is .Some(seconds) { return .Int(seconds) }
         if op == "filesize" { return .Int(h.source_files[index].bytes.len().to_i64()) }
         if op == "filetype" { return .Binary(std.bytes.of_str("file")) }
@@ -83,7 +164,7 @@ priv fn file_status(mut h: Heap, op: str, args: Vec<Value>, mut out: Output) -> 
     }
     let lower = std.text.ascii_lower_str(path)
     let remote = lower.starts_with("file://") && lower.len() > 7 && !lower.starts_with("file:///") && !lower.starts_with("file://localhost/")
-    if !remote && !h.missing_files.contains(key) { out.unsupported = true; return .Null }
+    if !remote && !h.missing_files.contains(key) && !scratch_child(h, key) { out.unsupported = true; return .Null }
     if !quiet {
         let label = if op == "lstat" || op == "filetype" { "Lstat" } else { "stat" }
         diagnose(mut out, "Warning: $op(): $label failed for $path")

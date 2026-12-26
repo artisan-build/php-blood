@@ -1174,6 +1174,23 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 if supplied > budget || !supply_listing(mut h, "$prefix${args[offset+1]}", args[offset+2]) { return 2 }
                 offset += 3
             }
+            if application && offset < args.len() && args[offset] == "--scratch-directory" {
+                if offset+2 >= args.len() || !unit_name(args[offset+1]) || args[offset+1].contains("/") { return 2 }
+                supplied += args[offset+1].len()+args[offset+2].len()
+                if supplied > budget { return 2 }
+                let path = "$prefix${args[offset+1]}"
+                let mask = std.num.parse_i64(args[offset+2]) ?? return 2
+                if mask < 0 || mask > 511 || path.len() >= 3840 || supplied_directory(h, path) || supplied_index(h, path) < h.source_files.len() { return 2 }
+                for miss in h.missing_files { if miss == path || miss.starts_with("$path/") { return 2 } }
+                if listing_index(h, h.filename[..end]) < h.listings.len() { return 2 }
+                let random = std.bytes.of_str(std.text.repeat("\x00", 256))
+                let status = provide { Entropy } { Entropy.fill(mut random) }
+                if status != 0 { return 2 }
+                h.scratch.suffixes = move random
+                h.scratch.path = move path
+                h.scratch.mask = mask
+                offset += 3
+            }
             if end > 1 { end -= 1 }
             // The PHPT runner puts the supplied root first for helper scripts.
             if h.source_files.len() > 1 && !local_search {

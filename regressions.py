@@ -152,6 +152,16 @@ def fixture_controls():
         raise SystemExit('touch must update only the supplied modification time and preserve the contents')
     if run(touch, update + b'abcd')[0] != 2:
         raise SystemExit('touch must refuse files without explicit timestamp metadata')
+    scratch = ['--scratch-directory', 'cache', '18']
+    write = br'''<?php $dir=__DIR__.'/cache'; $p=tempnam($dir, 'dir/'.str_repeat('a',70));
+        echo strlen(basename($p)), ':', file_put_contents($p,"a\0b");
+        rename($p, $dir.'/file'); var_dump(file_exists($p)); echo file_get_contents($dir.'/file');'''
+    if run(assets[:3] + [str(len(write)), *assets[4:], *scratch], write) != (0, b'82:3bool(false)\na\0b', b''):
+        raise SystemExit('Scratch rename must preserve bytes and remove the old name')
+    for target in ('/res/data', '/cache/../index.php', '/cache/sub/file'):
+        attempt = f'''<?php $p=tempnam(__DIR__.'/cache','test'); rename($p,__DIR__.'{target}');'''.encode()
+        if run(assets[:3] + [str(len(attempt)), *assets[4:], *files, *scratch], attempt + b'abcd')[0] != 2:
+            raise SystemExit('Scratch rename escaped its directory or overwrote a supplied asset')
     for extra in [[], ['--mtime', 'index.php', '2'], ['--mtime', 'missing', '0'], ['--mtime', 'res/data', '2.5']]:
         if run(dated + extra, times + b'abcd')[0] != 2:
             raise SystemExit('Missing, duplicate or malformed file metadata must not invent a timestamp')
