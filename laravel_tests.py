@@ -72,6 +72,13 @@ CONSOLE_INPUT = [f'vendor/symfony/console/Input/{name}.php' for name in
                   'StreamableInputInterface', 'InputDefinition')]
 COMPONENTS = {
     'Composer': ([], r'var_dump(get_class($loader), array_keys($GLOBALS["__composer_autoload_files"]));'),
+    'Config directory': ([], r'''
+        $path = __DIR__.'/config';
+        $dir = dir($path);
+        while (($entry = $dir->read()) !== false) { var_dump($entry); }
+        $dir->rewind();
+        var_dump(readdir($dir->handle), ftell($dir->handle), scandir($path));
+        $dir->close();'''),
     'Finder file': (['vendor/symfony/finder/SplFileInfo.php'], r'''
         $file = new Symfony\Component\Finder\SplFileInfo(__DIR__.'/config/app.php', 'config', 'config/app.php');
         var_dump($file->getPath(), $file->getFilename(), $file->getFilenameWithoutExtension(),
@@ -473,6 +480,18 @@ def main():
     for name, (paths, probe) in probes.items():
         front = args.defaults or name == 'Front controller'
         manifest = units.copy()
+        ordering = []
+        if name == 'Config directory':
+            entries = json.loads(subprocess.check_output(php + ['-r',
+                'echo json_encode(scandir("config", SCANDIR_SORT_NONE), JSON_THROW_ON_ERROR);'], cwd=app, env={}))
+            for entry in entries:
+                if entry in ('.', '..'):
+                    continue
+                path = app / 'config' / entry
+                if path.is_symlink() or not path.is_file() or path.suffix != '.php':
+                    parser.error('use a flat config directory containing only regular PHP files')
+                manifest[f'config/{entry}'] = None
+            ordering = ['--directory-order', 'config', ','.join(entries)]
         if name == 'Finder file':
             manifest['config/app.php'] = None
         if front:
@@ -601,7 +620,7 @@ def main():
         for path in missing:
             if not (app / path).exists():
                 command.extend(['--missing-unit', path])
-        actual = subprocess.run(command + ['--source-name', str(app / 'probe.php')],
+        actual = subprocess.run(command + ['--source-name', str(app / 'probe.php'), *ordering],
                                 input=source, capture_output=True, timeout=240 if health_probe or name == 'Kernel handle' else 60)
         if (actual.returncode, actual.stdout, actual.stderr) != (0, reference.stdout, reference.stderr):
             print(f'FAIL {name}: PHP {reference.stdout!r} {reference.stderr!r}; Kin {actual.returncode} {actual.stdout!r} {actual.stderr!r}')

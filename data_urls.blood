@@ -110,7 +110,7 @@ priv fn encode_url(text: Vec<u8>, raw: bool, mut out: Output) -> Vec<u8> {
 }
 
 @derive(Copy)
-priv enum StreamSink { Memory, Temporary, Input, Output, Stdout, Stderr, Directory }
+priv enum StreamSink { Memory, Temporary, Input, Output, Stdout, Stderr, Directory(u64) }
 
 @derive(Copy)
 priv enum ChunkPhase { Start, Size, Extension, HeaderLF, Body, Separator, BodyLF, Trailer, Raw }
@@ -1108,7 +1108,7 @@ priv fn stream_metadata(mut h: Heap, id: i64, mut out: Output) -> Value {
         if stream.buffered_end > stream.cursor { unread = stream.buffered_end-stream.cursor }
         unread += stream.decoded.len()-stream.consumed
         if stream.sink is .Input { wrapper = "plainfile" }
-        else if stream.sink is .Directory { wrapper = "plainfile"; kind = "dir" }
+        else if stream.sink is .Directory(_) { wrapper = "plainfile"; kind = "dir" }
         else if stream.sink is .Output { kind = "Output"; mode = "wb" }
         else if stream.data_url { wrapper = "RFC2397"; kind = "RFC2397" }
         else if stream.sink is .Memory {
@@ -1305,22 +1305,52 @@ priv fn supplied_directory(h: Heap, key: str) -> bool {
     false
 }
 
-priv fn directory_operation(mut h: Heap, id: i64, op: str, method: bool, mut out: Output) {
+// The caller attests completeness and order. Cross-check every immediate
+// child against the bundle, including subdirectories proved by descendants.
+priv fn supply_listing(mut h: Heap, path: str, order: str) -> bool {
+    if path.ends_with("/") || h.missing_files.contains(path) || supplied_index(h, path) < h.source_files.len() { return false }
+    for listing in h.listings { if listing.path == path { return false } }
+    let expected: Vec<str> = [".", ".."]
+    let prefix = "$path/"
+    for file in h.source_files {
+        if !file.path.starts_with(prefix) { continue }
+        let relative = file.path[prefix.len()..].clone()
+        let name = relative.split("/")[0].clone()
+        if !expected.contains(name) { expected.push(move name) }
+    }
+    if expected.len() == 2 || order.len() > 131072 { return false }
+    let names = order.split(",")
+    if names.len() != expected.len() { return false }
+    for name in expected { if !names.contains(name) { return false } }
+    h.listings.push(DirectoryListing { path: path.clone(), names: move names })
+    true
+}
+
+priv fn directory_operation(mut h: Heap, id: i64, op: str, method: bool, mut out: Output) -> Value {
     if resource_kind(h, id) != "stream" {
         out.fatal = if method { "TypeError: Directory::$op(): cannot use Directory resource after it has been closed" }
             else { "TypeError: $op(): Argument #1 ($$dir_handle) must be an open stream resource" }
-        return
+        return .Null
     }
     let index = stream_index(mut h, id)
-    if index == h.streams.len() || !(h.streams[index].sink is .Directory) {
+    if index == h.streams.len() || !(h.streams[index].sink is .Directory(_)) {
         out.fatal = if method { "Error: Internal directory stream has been altered" }
             else { "TypeError: $op(): Argument #1 ($$dir_handle) must be a valid Directory resource" }
     } else if op == "read" || op == "readdir" {
-        out.unsupported = true
+        let .Directory(list) = h.streams[index].sink else { assert false; return .Null }
+        if list == h.listings.len() { out.unsupported = true; return .Null }
+        let at = h.streams[index].cursor
+        if at == h.listings[list].names.len() { return .Bool(false) }
+        h.streams[index].cursor += 1
+        // Linux PHP reads one fixed-size php_stream_dirent per successful
+        // call. Rewinding the directory does not reset the stream counter.
+        h.streams[index].position += 4097
+        return .Binary(std.bytes.of_str(h.listings[list].names[at]))
     } else if op == "close" || op == "closedir" {
         h.streams[index].closed = true
         if h.last_directory == id { h.last_directory = 0 }
-    }
+    } else { h.streams[index].cursor = 0 }
+    .Null
 }
 
 priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Value>, mut out: Output) -> Value {
@@ -1356,10 +1386,28 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
             }
             return .Bool(false)
         }
-        if op == "scandir" || !supplied_directory(h, key) { out.unsupported = true; return .Null }
+        if !supplied_directory(h, key) { out.unsupported = true; return .Null }
+        let list = for i in 0..h.listings.len() {
+            if key == h.listings[i].path || key == "${h.listings[i].path}/" { break i }
+        } else { h.listings.len() }
+        if op == "scandir" {
+            if list == h.listings.len() { out.unsupported = true; return .Null }
+            let order = if args.len() > 1 && args[1] is .Int(n) { n } else { 0 }
+            let table = allocate(mut h)
+            for i in 0..h.listings[list].names.len() {
+                let bytes = std.bytes.of_str(h.listings[list].names[i])
+                let cell = create(mut h, .Binary(move bytes))
+                append_dense(mut h, table, cell)
+            }
+            if order != 2 {
+                let spec = sort_keys(mut h, table, 2, order != 0, false, mut out)
+                let _ = finish_array_sort(mut h, "sort", move spec, mut out)
+            }
+            return .Array(table)
+        }
         let id = h.next_resource
         h.next_resource += 1
-        let stream = empty_stream(id, .Directory)
+        let stream = empty_stream(id, .Directory(list))
         stream.mode = "r"
         stream.writable = false
         h.streams.push(move stream)
@@ -1373,8 +1421,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
             h.last_directory
         }
         if id == 0 { out.fatal = "TypeError: No resource supplied"; return .Null }
-        directory_operation(mut h, id, op, false, mut out)
-        return .Null
+        return directory_operation(mut h, id, op, false, mut out)
     }
     if op == "stream_is_local" && !(args[0] is .Stream(_)) { return local_path(mut h, args[0], mut out) }
     let .Stream(id) = args[0] else { assert false; return .Null }
@@ -1438,7 +1485,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         for stream in h.streams {
             if stream.id == id {
                 if op == "stream_is_local" { return .Bool(!stream.data_url || !stream.filter_prefix.is_empty()) }
-                return .Bool(!(stream.sink is .Memory) && !(stream.sink is .Output) && !(stream.sink is .Directory))
+                return .Bool(!(stream.sink is .Memory) && !(stream.sink is .Output) && !(stream.sink is .Directory(_)))
             }
             if stream.wrapped && stream.id+1 == id { return .Bool(false) }
         }
@@ -1449,10 +1496,10 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     if op == "stream_set_blocking" || op == "socket_set_blocking" { return .Bool(true) }
     let index = stream_index(mut h, id)
     if index == h.streams.len() { out.unsupported = true; return .Null }
-    if h.streams[index].sink is .Directory {
-        if op == "ftell" { return .Int(0) }
+    if h.streams[index].sink is .Directory(_) {
+        if op == "ftell" { return .Int(h.streams[index].position.to_i64()) }
         if op == "feof" { return .Bool(false) }
-        if op == "rewind" { return .Bool(true) }
+        if op == "rewind" { h.streams[index].cursor = 0; return .Bool(true) }
         if op == "fclose" {
             diagnose(mut out, "Warning: fclose(): cannot close the provided stream, as it must not be manually closed")
             return .Bool(false)
