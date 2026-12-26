@@ -428,6 +428,35 @@ def main():
             var_dump($request->getMethod(), $request->server->get('REQUEST_URI'),
                      $request->query('foo'), $request->query('n'));''')
         if args.filter:
+            probes['Eloquent'] = (['vendor/symfony/polyfill-mbstring/Mbstring.php'], r'''
+                class Order extends Illuminate\Database\Eloquent\Model {
+                    protected $table = 'orders';
+                    protected $fillable = ['title', 'active', 'items'];
+                    protected $casts = ['active'=>'boolean', 'items'=>'array'];
+                }
+                $sqlite = new Illuminate\Database\SQLiteConnection(null);
+                $resolver = new Illuminate\Database\ConnectionResolver(['local'=>$sqlite]);
+                $resolver->setDefaultConnection('local');
+                Order::setConnectionResolver($resolver);
+                $order = new Order(['title'=>'Desk', 'active'=>1, 'items'=>['book','lamp'], 'ignored'=>3]);
+                var_dump($order->getAttributes(), $order->items, $order->active);
+                $order->syncOriginal();
+                $order->active = false;
+                var_dump($order->getDirty());
+                $orders = Order::query()->where('active', true)->whereIn('id', [2,5])->orderByDesc('created_at')->limit(3);
+                var_dump($orders->toSql(), $orders->getBindings());
+                $emulated = ['options'=>[PDO::ATTR_EMULATE_PREPARES=>true]];
+                foreach ([$sqlite, new Illuminate\Database\MySqlConnection(null),
+                          new Illuminate\Database\PostgresConnection(null),
+                          new Illuminate\Database\PostgresConnection(null, '', '', $emulated)] as $db) {
+                    $query = $db->table('orders as o')->select('o.id','u.name as buyer')
+                        ->join('users as u', 'o.user_id', '=', 'u.id')
+                        ->where('o.active', true)->where(function ($q) {
+                            $q->whereIn('o.id', [2,5])->orWhereNull('o.paid_at');
+                        })->where('u.name', "O'Reilly")->orderByDesc('o.created_at')->limit(3)->offset(1);
+                    var_dump($query->toSql(), $query->getBindings(), $db->prepareBindings($query->getBindings()));
+                    var_dump($db->table('orders')->whereIn('id', [])->toSql());
+                }''')
             probes['Request capture'] = ([*request, 'Macroable/Traits/Macroable.php', 'Support/Str.php',
                                           'vendor/symfony/polyfill-mbstring/Mbstring.php'], r'''
                 $_SERVER = ['REQUEST_METHOD' => 'POST', 'REQUEST_URI' => '/orders/42?item=book',
@@ -999,9 +1028,16 @@ def main():
                 reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         else:
             code += probe
+            if name == 'Eloquent':
+                trace = subprocess.check_output(php + ['-r', code + 'echo json_encode(get_included_files());'], cwd=app, env={}, timeout=30)
+                for filename in json.loads(trace.splitlines()[-1]):
+                    file = str(Path(filename).relative_to(app))
+                    if file.startswith('vendor/') and file not in manifest:
+                        manifest[file] = LOADER
+                        paths.append(file.removeprefix(ILLUMINATE))
             reference = subprocess.run(php + ['-r', code], cwd=app, env={}, capture_output=True, timeout=30, check=True)
         source = (app / 'artisan').read_bytes() if args.artisan else ('<?php ' + code).encode()
-        mode = '--application-bundle' if generated or uncached or tokenize or discovery or name == 'Application dispatch' else '--bundle'
+        mode = '--application-bundle' if generated or uncached or tokenize or discovery or name in ('Application dispatch', 'Eloquent') else '--bundle'
         command = [str(Path('php_blood').resolve()), '--php', mode, str(len(source))]
         if args.filter:
             command.append('--filter')
@@ -1010,6 +1046,8 @@ def main():
             if session:
                 command.append('--openssl')
             command.extend(['--session-interfaces', '--pdo-constants'])
+        elif name == 'Eloquent':
+            command.extend(['--iconv', '--pdo-constants'])
         elif name == 'Environment file':
             command.append('--iconv')
         if tokenize:
@@ -1037,14 +1075,14 @@ def main():
             manifest['storage/framework/views/.gitignore'] = None
             if front:
                 manifest['bootstrap/providers.php'] = ILLUMINATE + 'Foundation/Bootstrap/RegisterProviders.php'
-        if front or args.artisan or uncached or name in ('Request capture', 'JSON request', 'Application dispatch', 'Kernel handle'):
+        if front or args.artisan or uncached or name in ('Request capture', 'JSON request', 'Application dispatch', 'Kernel handle', 'Eloquent'):
             prefix = 'vendor/symfony/polyfill-mbstring/'
             manifest[prefix + 'Resources/unidata/lowerCase.php'] = prefix + 'Mbstring.php'
-            if default_providers:
+            if default_providers or name == 'Eloquent':
                 manifest[prefix + 'Resources/unidata/upperCase.php'] = prefix + 'Mbstring.php'
             if name == 'artisan env':
                 manifest[prefix + 'Resources/unidata/eastAsianWidthRegexp.php'] = prefix + 'Mbstring.php'
-            if args.defaults:
+            if args.defaults or name == 'Eloquent':
                 for table in ('titleCaseRegexp', 'titleCase'):
                     manifest[prefix + f'Resources/unidata/{table}.php'] = prefix + 'Mbstring.php'
         for path, loader in manifest.items():
