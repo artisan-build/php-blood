@@ -794,6 +794,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             stubs.push("class PDO { const FETCH_DEFAULT=0,FETCH_LAZY=1,FETCH_ASSOC=2,FETCH_NUM=3,FETCH_BOTH=4,FETCH_OBJ=5,FETCH_BOUND=6,FETCH_COLUMN=7,FETCH_CLASS=8,FETCH_INTO=9,FETCH_FUNC=10,FETCH_NAMED=11,FETCH_KEY_PAIR=12;")
             stubs.push("const FETCH_GROUP=32,FETCH_UNIQUE=64,FETCH_CLASSTYPE=128,FETCH_PROPS_LATE=256,FETCH_SERIALIZE=512; }")
         }
+        if args.len() > offset && args[offset] == "--dom-html" {
+            offset += 1
+            h.dom_html = true
+            if stubs.is_empty() { stubs = "<?php " }
+            stubs.push(dom_classes())
+        }
         let reporting: i64 = -1
         if args.len() > offset && args[offset] == "--error-reporting" {
             let mask = if args.len() > offset+1 { std.num.parse_i64(args[offset+1]) ?? -1 } else { -1 }
@@ -1197,7 +1203,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         result.reporting_setting = ini_setting("$reporting")
         result.file = h.filename.clone()
         let steps: u64 = if application { 800000 } else { 100000 }
-        let finished = provide { LibMath, Entropy, WallClock, Regex, Digest } { interpret(mut h, mut code, mut result, steps) }
+        let finished = provide { LibMath, Entropy, WallClock, Regex, Digest, HtmlReader } { interpret(mut h, mut code, mut result, steps) }
         if !finished {
             std.sys.Stdio.write_err_bytes("Prototype execution limit on line ${result.line}\n")?
             return 2
@@ -1241,7 +1247,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         if !result.parser_error && !result.fatal.is_empty() && h.frames.is_empty() && (!result.fatal.starts_with("Fatal error:") || result.shutdown_index < result.shutdown.len()) {
             let original = std.mem.take(mut result.fatal)
             let end = code.len()
-            let drained = provide { LibMath, Entropy, WallClock, Regex, Digest } { execute_code(mut h, mut code, end, mut result, steps) }
+            let drained = provide { LibMath, Entropy, WallClock, Regex, Digest, HtmlReader } { execute_code(mut h, mut code, end, mut result, steps) }
             if !drained || result.unsupported {
                 std.sys.Stdio.write_err_bytes("Unsupported shutdown on line ${result.line}\n")?
                 return 2
