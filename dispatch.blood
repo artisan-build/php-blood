@@ -3,6 +3,9 @@ namespace php_blood
 priv fn parent_name(code: Vec<Instruction>, name: str) -> str {
     let at = class_at(code, name)
     if at < code.len() { return code[at].words[2].clone() }
+    if std.text.eq_ignore_ascii_case(name, "RecursiveDirectoryIterator") { return "FilesystemIterator" }
+    if std.text.eq_ignore_ascii_case(name, "FilesystemIterator") { return "DirectoryIterator" }
+    if std.text.eq_ignore_ascii_case(name, "DirectoryIterator") { return "SplFileInfo" }
     if std.text.eq_ignore_ascii_case(name, "SplStack") || std.text.eq_ignore_ascii_case(name, "SplQueue") { return "SplDoublyLinkedList" }
     if std.text.eq_ignore_ascii_case(name, "SplMinHeap") || std.text.eq_ignore_ascii_case(name, "SplMaxHeap") { return "SplHeap" }
     if std.text.eq_ignore_ascii_case(name, "RecursiveArrayIterator") { return "ArrayIterator" }
@@ -91,6 +94,7 @@ priv fn constant_at(code: Vec<Instruction>, name: str, key: str, scope: str, dyn
 }
 
 priv fn internal_constant(mut h: Heap, name: str, key: str) -> Value {
+    if std.text.eq_ignore_ascii_case(name, "FilesystemIterator") || std.text.eq_ignore_ascii_case(name, "RecursiveDirectoryIterator") { return directory_constant(key) }
     let date = date_constant_owner(name)
     if !date.is_empty() { return date_constant(date, key) }
     let enumeration = native_enum(name)
@@ -162,10 +166,12 @@ priv fn internal_constant(mut h: Heap, name: str, key: str) -> Value {
 }
 
 priv fn spl_constant_owner(h: Heap, code: Vec<Instruction>, name: str, key: str) -> str {
-    if key != "STD_PROP_LIST" && key != "ARRAY_AS_PROPS" && key != "CHILD_ARRAYS_ONLY" { return "" }
+    let directory = directory_constant(key) != Value.Undefined
+    if !directory && key != "STD_PROP_LIST" && key != "ARRAY_AS_PROPS" && key != "CHILD_ARRAYS_ONLY" { return "" }
     let owner = name.clone()
     for _ in code {
-        if spl_array(owner) {
+        if directory && (std.text.eq_ignore_ascii_case(owner, "FilesystemIterator") || std.text.eq_ignore_ascii_case(owner, "RecursiveDirectoryIterator")) { return "FilesystemIterator" }
+        if !directory && spl_array(owner) {
             if key == "CHILD_ARRAYS_ONLY" && !std.text.eq_ignore_ascii_case(owner, "RecursiveArrayIterator") { return "" }
             return internal_type(owner)
         }

@@ -103,6 +103,11 @@ def fixture_controls():
         $d->close();'''
     if run(front + ['--directory-order', 'web', 'sub,..,.'], listing) != (0, b'sub:..:8194:8194:sub:.,..,sub', b''):
         raise SystemExit('Directory reads lost the supplied order, shared cursor or stream position')
+    cursor = b'''<?php $it = new RecursiveDirectoryIterator('/app/web', FilesystemIterator::SKIP_DOTS);
+        foreach ($it as $key => $file) echo $key, ':', $it, ':', (int)$it->hasChildren();
+        echo ':', $file, ':', (int)$it->valid();'''
+    if run(front + ['--directory-order', 'web', '.,sub,..'], cursor) != (0, b'/app/web/sub:sub:1:/app/web/sub:0', b''):
+        raise SystemExit('Directory cursor did not preserve the file snapshot after exhaustion')
     for extra in [[], ['--directory-order', 'web', '.,..'], ['--directory-order', 'web', 'sub,sub,.'],
                   ['--directory-order', 'web', '.,..,sub,unknown']]:
         if run(front + extra, listing)[0] != 2:

@@ -79,6 +79,16 @@ COMPONENTS = {
         $dir->rewind();
         var_dump(readdir($dir->handle), ftell($dir->handle), scandir($path));
         $dir->close();'''),
+    'Finder iterator': (['vendor/symfony/finder/Iterator/RecursiveDirectoryIterator.php',
+                         'vendor/symfony/finder/SplFileInfo.php'], r'''
+        $it = new Symfony\Component\Finder\Iterator\RecursiveDirectoryIterator(
+            __DIR__.'/config', RecursiveDirectoryIterator::SKIP_DOTS);
+        foreach ($it as $key => $file) {
+            var_dump($key, $file->getFilename(), $file->getRelativePathname(),
+                     $file->getRealPath(), $it->hasChildren());
+        }
+        $it->rewind();
+        var_dump($it->current()->getFilename());'''),
     'Finder file': (['vendor/symfony/finder/SplFileInfo.php'], r'''
         $file = new Symfony\Component\Finder\SplFileInfo(__DIR__.'/config/app.php', 'config', 'config/app.php');
         var_dump($file->getPath(), $file->getFilename(), $file->getFilenameWithoutExtension(),
@@ -481,7 +491,7 @@ def main():
         front = args.defaults or name == 'Front controller'
         manifest = units.copy()
         ordering = []
-        if name == 'Config directory':
+        if name in ('Config directory', 'Finder iterator'):
             entries = json.loads(subprocess.check_output(php + ['-r',
                 'echo json_encode(scandir("config", SCANDIR_SORT_NONE), JSON_THROW_ON_ERROR);'], cwd=app, env={}))
             for entry in entries:

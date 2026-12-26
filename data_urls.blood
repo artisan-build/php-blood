@@ -1326,6 +1326,13 @@ priv fn supply_listing(mut h: Heap, path: str, order: str) -> bool {
     true
 }
 
+priv fn listing_index(h: Heap, key: str) -> u64 {
+    for i in 0..h.listings.len() {
+        if key == h.listings[i].path || key == "${h.listings[i].path}/" { return i }
+    }
+    h.listings.len()
+}
+
 priv fn directory_operation(mut h: Heap, id: i64, op: str, method: bool, mut out: Output) -> Value {
     if resource_kind(h, id) != "stream" {
         out.fatal = if method { "TypeError: Directory::$op(): cannot use Directory resource after it has been closed" }
@@ -1387,9 +1394,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
             return .Bool(false)
         }
         if !supplied_directory(h, key) { out.unsupported = true; return .Null }
-        let list = for i in 0..h.listings.len() {
-            if key == h.listings[i].path || key == "${h.listings[i].path}/" { break i }
-        } else { h.listings.len() }
+        let list = listing_index(h, key)
         if op == "scandir" {
             if list == h.listings.len() { out.unsupported = true; return .Null }
             let order = if args.len() > 1 && args[1] is .Int(n) { n } else { 0 }
