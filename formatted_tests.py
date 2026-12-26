@@ -730,6 +730,7 @@ if __name__ == '__main__':
                            'ReflectionClass_getConstant_error', 'ReflectionClass_getConstants_filter',
                            'ReflectionClass_getReflectionConstants_filter', 'ReflectionClassConstant_isDeprecated_userland'],
             'standard': ['array/array_count_values2', 'array/array_flip', 'array/array_flip_variation2',
+                         'http/request_parse_body/multipart_options_invalid_quantity',
                          'assert/assert', 'assert/assert03', 'assert/assert04', 'assert/assert_basic',
                          *(f'assert/assert_basic{i}' for i in range(1, 7)), 'assert/assert_variation',
                          'assert/assert_closures', 'assert/assert_closures_multiple',

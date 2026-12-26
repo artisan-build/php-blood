@@ -438,7 +438,14 @@ def main():
                 $request = Illuminate\Http\Request::capture();
                 var_dump($request->getRealMethod(), $request->getMethod(), $request->path(),
                          $request->getSchemeAndHttpHost(), $request->header('X-Order'), $request->cookie('cart'),
-                         $request->query('item'), $request->input('item'));''')
+                         $request->query('item'), $request->input('item'));
+                $_SERVER['CONTENT_TYPE'] = 'application/x-www-form-urlencoded';
+                foreach (['PUT', 'PATCH', 'DELETE', 'QUERY'] as $method) {
+                    $_SERVER['REQUEST_METHOD'] = $method;
+                    $_POST = ['item'=>'from '.$method];
+                    $request = Illuminate\Http\Request::capture();
+                    var_dump($request->getMethod(), $request->query('item'), $request->input('item'));
+                }''')
             probes['JSON request'] = ([*probes['Request capture'][0], 'Collections/Arr.php',
                                        'vendor/symfony/http-foundation/Exception/JsonException.php',
                                        'vendor/symfony/http-foundation/Exception/UnexpectedValueException.php',

@@ -2861,6 +2861,8 @@ for ($i = 0; $i < 2; ++$i) {
                  'SplObjectStorage/SplObjectStorage_seek']:
         compare_source('SPL '+case, *fixture_parts(spl / (case+'.phpt')))
     standard = root.parents[1] / 'ext/standard/tests'
+    for case in ['options_array_references', 'multipart_options_invalid_key', 'multipart_options_invalid_value_type']:
+        compare_source(case, *fixture_parts(standard / 'http/request_parse_body' / (case+'.phpt')))
     for case in ['setrawcookie_basic_001', 'setrawcookie_basic_002']:
         compare_source(case, *fixture_parts(standard / (case+'.phpt')))
     compare_source('CLI cookie validation precedes header delivery', br'''<?php

@@ -1,5 +1,32 @@
 namespace php_blood
 
+// The CLI has no SAPI content type, even when user code fills $_SERVER.
+// PHP still validates the options in insertion order before checking it.
+priv fn cli_request_body(h: Heap, args: Vec<Value>, mut out: Output) -> Value {
+    if !args.is_empty() && args[0] is .Array(id) {
+        for entry in h.tables[id].entries {
+            if entry.cell == 0 { continue }
+            let .Binary(bytes) = entry.key else { out.fatal = "ValueError: Invalid integer key in $$options argument"; return .Null }
+            if bytes.is_empty() { out.fatal = "ValueError: Invalid empty string key in $$options argument"; return .Null }
+            let name = std.text.from_utf8_slice(bytes) ?? ""
+            if name.is_empty() { out.unsupported = true; return .Null }
+            let key = std.text.ascii_lower_str(name)
+            if key != "max_file_uploads" && key != "max_input_vars" && key != "max_multipart_body_parts" && key != "post_max_size" && key != "upload_max_filesize" {
+                out.fatal = "ValueError: Invalid key \"${name.split("\0")[0]}\" in $$options argument"
+                return .Null
+            }
+            let value = h.cells[entry.cell].value
+            if value is .Binary(text) { let _ = ini_quantity(text, "", false, mut out) }
+            else if !(value is .Int(_)) {
+                out.fatal = "ValueError: Invalid ${given_type(h, value)} value in $$options argument"
+                return .Null
+            }
+        }
+    }
+    out.fatal = "RequestParseBodyException: Request does not provide a content type"
+    .Null
+}
+
 priv fn signed_int32(value: i64) -> i64 {
     let low = value & 4294967295
     if low >= 2147483648 { low-4294967296 } else { low }
