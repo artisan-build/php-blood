@@ -109,6 +109,38 @@ priv fn sqlite_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
     }
     if connection {
         let method = std.text.ascii_lower_str(w[1])
+        if method == "quote" {
+            if w.len() < 5 || w.len() > 6 { out.unsupported = true; return true }
+            let input = read_value(h, w[4], mut out)
+            if input is .Array(_) || input is .Object(_) || input == .Null || (h.strict && !(input is .Binary(_))) {
+                out.unsupported = true
+                return true
+            }
+            let .Binary(bytes) = convert(mut h, input, "string", mut out) else { out.unsupported = true; return true }
+            // SQLite ignores the parameter type, even PDO::PARAM_LOB. A null
+            // byte fails before SQLite runs and has no driver errorInfo.
+            let kind = if w.len() == 6 { read_value(h, w[5], mut out) } else { Value.Int(2) }
+            if !(kind is .Int(_)) { out.unsupported = true; return true }
+            if bytes.contains(0) {
+                let .Object(error) = instantiate(mut h, code, "PDOException", mut out) else { out.unsupported = true; return true }
+                set_detail(mut h, error, 0, .Binary(std.bytes.of_str("SQLite PDO::quote does not support null bytes")))
+                raise_value(mut h, .Object(error), mut out)
+                let values: Vec<Value> = [input.clone()]
+                if w.len() == 6 { values.push(move kind) }
+                let args = trace_inputs(mut h, values)
+                prepend_internal_frame(mut h, out.line, "quote", "PDO", h.vars[variable(w[3])], args)
+                return true
+            }
+            let text = std.bytes.Bytes.new()
+            text.push_byte(39)
+            for byte in bytes {
+                text.push_byte(byte)
+                if byte == 39 { text.push_byte(byte) }
+            }
+            text.push_byte(39)
+            write_slot(mut h, w[2], .Binary(text.into_vec()), mut out)
+            return true
+        }
         if method != "lastinsertid" && method != "exec" && method != "begintransaction" &&
             method != "commit" && method != "rollback" && method != "intransaction" { return false }
         let index = for i in 0..h.databases.len() { if h.databases[i].owner == id { break i } } else { out.unsupported = true; return true }

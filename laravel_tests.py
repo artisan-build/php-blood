@@ -516,6 +516,10 @@ def main():
                     ]);
                 '''
                 probes['Eloquent SQLite'] = (polyfills.copy(), database + r'''
+                    $lookup = Buyer::whereRaw("'?' = '?' and name = ?", ["O'Reilly"])->where('id',3);
+                    var_dump($lookup->toRawSql(), $lookup->first()->name);
+                    var_dump($sqlite->escape("a\0b", true));
+                    try { $sqlite->escape("a\0b"); } catch (RuntimeException $e) { echo $e->getMessage(), "\n"; }
                     var_dump(Order::where('active',true)->get()->toJson());
                     var_dump(Buyer::with('orders')->orderBy('id')->get()->toJson());
                     var_dump(Order::where('buyer_id',5)->count());

@@ -157,6 +157,13 @@ def fixture_controls():
         $s->execute(); $s->closeCursor(); echo json_encode([$s->columnCount(),$s->fetch()]);'''
     if run(sqlite, cursor) != (0, b'Invalid column index[0,[8],false][null,[4,9]][2,false]', b''):
         raise SystemExit('PDO fetch methods must share one position even when column selection fails')
+    quote = br'''<?php $db=PDO::connect('sqlite::memory:');
+        echo $db->quote("\xffO'Reilly",PDO::PARAM_INT);
+        try { $db->quote("a\0b",PDO::PARAM_LOB); }
+        catch (PDOException $e) { echo json_encode([$e->getCode(),$e->errorInfo,$e->getMessage()]); }'''
+    expected = b"'\xffO''Reilly'" + b'[0,null,"SQLite PDO::quote does not support null bytes"]'
+    if run(sqlite, quote) != (0, expected, b''):
+        raise SystemExit('SQLite quoting must preserve non-UTF-8 bytes but reject NUL even for LOBs')
     for sql in [b"attach ':memory:' as other", b'pragma database_list', b'select 1;select 2',
                 b"select load_extension('unused')", b'begin', b'create virtual table idx using fts5(t)']:
         if run(sqlite, b'<?php $db=new PDO("sqlite::memory:"); $db->prepare("' + sql + b'")->execute();')[0] != 2:
