@@ -4498,6 +4498,7 @@ foreach (['stdout', 'stderr', 'output'] as $name) {
     invalid = [f'function f({hint} $x) {{}}' for hint in (
         'int|INT', 'false|true', '(B&A)|(A&B)', 'A|(A&B)', 'mixed|int', 'iterable&Iterator', '?int|float', '?A&B')]
     for suffix in [*invalid, '$a->{1+1}();', '$a?->{$name}(...);',
+                   '[\n1,\n2]\n[];', '[[][]];',
                    'function f() {} function F() {}', '$a = [', "$a = 'unterminated", 'echo "open\nline',
                    'echo "first\r\n\\u{110000!}";', 'echo "first\n\\u{110000}";']:
         source = f'<?php $a = [1]; var_dump($a);\n{suffix}'.encode()
