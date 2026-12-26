@@ -206,6 +206,18 @@ priv fn construction_dependency(h: Heap, code: Vec<Instruction>, owner: str) -> 
 }
 
 priv fn initializer_dependency(h: Heap, code: Vec<Instruction>, text: str) -> str {
+    if text.starts_with("[") {
+        // Nested arrays share a flat token stream. Only the first deferred
+        // key or value can run before an earlier expression might throw.
+        for token in text.split(",") {
+            if token == "..." { return "" }
+            if !token.starts_with("~") { continue }
+            let operand = token.split("~")[2].clone()
+            if operand.starts_with("#") || operand.ends_with("::class") { return "" }
+            return missing_scope_owner(h, code, operand)
+        }
+        return ""
+    }
     for part in text.split(" ") {
         if part.starts_with("#") || part.starts_with("[") { break }
         if part.contains("::") && !part.ends_with("::class") { return missing_scope_owner(h, code, part) }

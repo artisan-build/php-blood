@@ -1161,6 +1161,21 @@ if __name__ == '__main__':
             public function format(string $format): string { return 'child:'.parent::format($format); }
         }
         echo (new ChildClock)->format('Y-m-d H:i P');''')
+    compare_source('interval overrides can retry a failed native parent constructor', b'''<?php
+        class Span extends DateInterval {
+            public function __construct($duration) {
+                try { parent::__construct($duration); }
+                catch (DateMalformedIntervalStringException $e) { parent::__construct('PT0S'); }
+            }
+            public function format(string $format): string { return 'span:'.parent::format($format); }
+        }
+        class ChildSpan extends Span {
+            public function format(string $format): string { return 'child:'.parent::format($format); }
+        }
+        foreach (['P2DT3M', 'bad'] as $duration) {
+            $span = new ChildSpan($duration);
+            var_dump($span->format('%d:%i'), $span->d, $span->i);
+        }''')
     compare_source('timezone overrides leave the native offset available to date objects', b'''<?php
         class Zone extends DateTimeZone {
             public function __construct($name) { parent::__construct($name); }
@@ -4695,6 +4710,13 @@ foreach (['stdout', 'stderr', 'output'] as $name) {
     compare_source('eval reads a map offset once and ignores invalid unselected declarations', br'''<?php
         $map=[0=>'return 7;',1=>'return 19;',2=>'class C { const X="$x"; }'];
         $i=1; var_dump(eval($map[$i--]),eval($map[$i]),$i);''')
+    compare_source('nested defaults autoload the first constant without skipping an earlier failure', br'''<?php
+        spl_autoload_register(function($name) { echo $name; interface Flags { const DAY=9; } });
+        class Broken { const OPTIONS=[MISSING, [Later::DAY]]; }
+        try { new Broken; } catch (Error $e) { echo $e->getMessage(); }
+        class Span { const OPTIONS=[1=>['option'=>Flags::DAY]]; }
+        new Span;
+        var_dump(Span::OPTIONS);''')
     compare_source('autoload resolves only the requested constant dependency', br'''<?php
         $map=['A'=>'class A { const OTHER=C::Y; const X=B::X; }','B'=>'class B { const X=42; }'];
         spl_autoload_register(function($n) use ($map) { echo $n; eval($map[$n]); });
