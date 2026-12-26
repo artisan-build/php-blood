@@ -114,7 +114,7 @@ def main():
     parser.add_argument('--bootstrap', action='store_true', help='also require bootstrap/app.php (PSR-4 install)')
     parser.add_argument('--kernel', action='store_true', help='also resolve the console and HTTP kernels (partial class map)')
     parser.add_argument('--filter', type=Path, help='PHP 8.5.7 filter.so for path and typed input comparisons')
-    parser.add_argument('--defaults', action='store_true', help='run only the front controller with Artisan-cached defaults')
+    parser.add_argument('--defaults', action='store_true', help='compare front controller requests with Artisan-cached defaults')
     args = parser.parse_args()
     if args.defaults and not args.filter:
         parser.error('--defaults requires --kernel and --filter')
@@ -412,15 +412,16 @@ def main():
                 $app->handleRequest($request);
                 var_dump($before, $app->isBooted());
                 var_dump($app['request'] === $request, headers_sent(), http_response_code(), $kernel->requestStartedAt());''')
-            probes['Front controller'] = (list(dict.fromkeys([
+            front_paths = list(dict.fromkeys([
                 *health, *HTTP_KERNEL, *kernel,
                 'Http/Middleware/ValidatePathEncoding.php', 'Foundation/Http/Middleware/InvokeDeferredCallbacks.php',
                 'Http/Middleware/TrustProxies.php', 'Http/Middleware/HandleCors.php', 'vendor/fruitcake/php-cors/src/CorsService.php',
                 'Http/Middleware/ValidatePostSize.php', 'Foundation/Http/Middleware/TrimStrings.php',
                 'Foundation/Http/Middleware/TransformsRequest.php', 'Foundation/Http/Middleware/ConvertEmptyStringsToNull.php',
                 'Support/Defer/DeferredCallbackCollection.php', 'View/Component.php',
-            ])), r'''
-                $_SERVER = ['REQUEST_METHOD'=>'GET', 'REQUEST_URI'=>'/up', 'HTTP_HOST'=>'kin.example',
+            ]))
+            front_code = r'''
+                $_SERVER = ['REQUEST_METHOD'=>'%s', 'REQUEST_URI'=>'%s', 'HTTP_HOST'=>'kin.example',
                             'HTTP_ACCEPT'=>'application/json',
                             'APP_CONFIG_CACHE'=>$bootstrap.'/cache/config.php',
                             'APP_SERVICES_CACHE'=>$bootstrap.'/cache/services.php',
@@ -430,7 +431,8 @@ def main():
                 $_GET = ['name'=>'  Kin ', 'empty'=>'  ', 'password'=>'  keep  '];
                 require __DIR__.'/public/index.php';
                 var_dump(http_response_code(), $app->isBooted(), is_float(LARAVEL_START),
-                         $app->getCachedServicesPath() === $_SERVER['APP_SERVICES_CACHE'], $app['request']->query());''')
+                         $app->getCachedServicesPath() === $_SERVER['APP_SERVICES_CACHE'], $app['request']->query());'''
+            probes['Front controller'] = (front_paths, front_code % ('GET', '/up'))
             probes['Router dispatch'] = (list(dict.fromkeys(standalone)), r'''
                 $app = new Illuminate\Container\Container;
                 $events = new Illuminate\Events\Dispatcher($app);
@@ -456,17 +458,18 @@ def main():
                         var_dump(get_class($e), $e->getStatusCode(), $e->getMessage(), $e->getHeaders());
                     }
                 }''')
+    if args.defaults:
+        probes = {f'{method} {uri}': (front_paths, front_code % (method, uri)) for method, uri in [
+            ('GET', '/up'), ('HEAD', '/up'), ('POST', '/up'), ('GET', '/missing')]}
     classmap = (app / 'vendor/composer/autoload_classmap.php').read_text()
     mapped = {'vendor' + suffix for suffix in re.findall(r"\$vendorDir \. '(/[^']+)'", classmap)}
     failures = 0
     for name, (paths, probe) in probes.items():
-        front = name == 'Front controller'
-        if args.defaults and not front:
-            continue
+        front = args.defaults or name == 'Front controller'
         manifest = units.copy()
         if front:
-            if (app / 'storage/framework/maintenance.php').exists():
-                parser.error('use a fixture without a maintenance script')
+            if any((app / 'storage/framework' / file).exists() for file in ('maintenance.php', 'down')):
+                parser.error('use a fixture outside maintenance mode')
             manifest['public/index.php'] = None
         code = '' if front else '$loader=require __DIR__."/vendor/autoload.php";\n'
         for path in paths:
@@ -572,7 +575,7 @@ def main():
         if name == 'Environment bootstrap':
             missing.extend(absent)
         if front:
-            missing.append('storage/framework/maintenance.php')
+            missing.extend(['storage/framework/maintenance.php', 'storage/framework/down'])
         if args.defaults:
             missing.extend('resources/views/vendor/' + namespace for namespace in views)
         if skeleton_probe:
