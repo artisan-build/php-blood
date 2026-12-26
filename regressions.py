@@ -124,6 +124,11 @@ def fixture_controls():
     listing = ['--directory-order', 'res', 'bin,.,data,..']
     if run(assets + files + listing, read + b'\xff\0a\x80') != (0, b'data:\xff\0a', b''):
         raise SystemExit('Binary assets must preserve bytes and participate in directory listings')
+    for directory, status in [('bin', 0), ('unknown', 2), ('data', 2), ('../..', 2)]:
+        source = f'''<?php echo file_get_contents(__DIR__.'/res/{directory}/..//data');'''.encode()
+        result = run(assets[:3] + [str(len(source)), *assets[4:], *files], source + b'abcd')
+        if result[:2] != (status, b'abc' if status == 0 else b''):
+            raise SystemExit('Stream reads may traverse only supplied directories within the bundle')
     times = b'''<?php var_dump(filemtime(__FILE__), filemtime(__DIR__.'/res/bin/../data'), filemtime(__DIR__.'/res//data'));'''
     dated = assets[:3] + [str(len(times)), *assets[4:], *files, '--mtime', 'index.php', '0']
     if run(dated + ['--mtime', 'res/data', '-3'], times + b'abcd') != (0, b'int(0)\nint(-3)\nint(-3)\n', b''):

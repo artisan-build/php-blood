@@ -621,18 +621,21 @@ def main():
         probes['Uncached GET /up'] = ([*front_paths, 'vendor/symfony/polyfill-ctype/Ctype.php'], front_code % ('GET', '/up', 'application/json'))
         # index.php defines LARAVEL_START, which adds elapsed time to the HTML.
         # Enter the application directly so neither side needs output rewriting.
-        probes['HTML GET /up'] = (front_paths, request_setup % ('GET', '/up', 'text/html') + r'''
+        html = request_setup % ('GET', '/up', 'text/html') + r'''
             require __DIR__.'/vendor/autoload.php';
             $app = require __DIR__.'/bootstrap/app.php';
             $app->handleRequest(Illuminate\Http\Request::capture());
             var_dump(http_response_code(), $app->isBooted(), defined('LARAVEL_START'),
-                     $app->getCachedServicesPath() === $_SERVER['APP_SERVICES_CACHE'], $app['request']->query());''')
+                     $app->getCachedServicesPath() === $_SERVER['APP_SERVICES_CACHE'], $app['request']->query());'''
+        probes['HTML GET /up'] = (front_paths, html)
+        probes['Stale HTML GET /up'] = (front_paths, html)
     classmap = (app / 'vendor/composer/autoload_classmap.php').read_text()
     mapped = {'vendor' + suffix for suffix in re.findall(r"\$vendorDir \. '(/[^']+)'", classmap)}
     failures = 0
     compiled_view = None
     for name, (paths, probe) in probes.items():
-        html_request = name == 'HTML GET /up'
+        stale_request = name == 'Stale HTML GET /up'
+        html_request = stale_request or name == 'HTML GET /up'
         front = args.defaults or name == 'Front controller'
         manifest = units.copy()
         ordering = []
@@ -733,8 +736,13 @@ def main():
                     path = str(view.relative_to(app))
                     generated[path] = view.read_bytes()
                     manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
-                    modified = view_times(app, health_view, path)
+                    modified = view_times(app, health_view, path, expired=stale_request)
+                    if stale_request:
+                        code += f'var_dump(filemtime(__DIR__."/{path}") - filemtime(__DIR__."/{health_view}"));'
+                        invocation = ['-r', code]
                 reference = subprocess.run(php + invocation, cwd=app, env=env, capture_output=True, timeout=30, check=True)
+                if stale_request and not reference.stdout.endswith(b'int(1)\n'):
+                    raise SystemExit('Expected the request to refresh the stale view')
                 if html_request and (b'Application up' not in reference.stdout or b'Response rendered in' in reference.stdout):
                     raise SystemExit('Expected the untimed Laravel HTML health view')
                 if args.defaults:
@@ -806,7 +814,7 @@ def main():
             command.extend(['--iconv', '--session-interfaces', '--pdo-constants'])
         elif name == 'Environment file':
             command.append('--iconv')
-        if name in ('Blade compiler', 'Blade health source', 'Blade stale cache'):
+        if stale_request or name in ('Blade compiler', 'Blade health source', 'Blade stale cache'):
             command.append('--tokenizer')
         if name == 'artisan env':
             command.append('--dom-html')
