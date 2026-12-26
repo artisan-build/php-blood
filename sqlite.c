@@ -11,8 +11,11 @@ static int authorize(void *ctx, int op, const char *a, const char *b,
     if (trigger || (schema && strcmp(schema, "main"))) return SQLITE_DENY;
     switch (op) {
         case SQLITE_CREATE_TABLE: case SQLITE_CREATE_INDEX:
-            *(int *)ctx = 1;
+            *(int *)ctx = op;
             return SQLITE_OK;
+        case SQLITE_REINDEX:
+            // SQLite populates a new index through the REINDEX action.
+            return *(int *)ctx == SQLITE_CREATE_INDEX ? SQLITE_OK : SQLITE_DENY;
         case SQLITE_SELECT:
         case SQLITE_READ: case SQLITE_INSERT: case SQLITE_UPDATE: case SQLITE_DELETE:
             return SQLITE_OK;

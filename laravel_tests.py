@@ -493,9 +493,20 @@ def main():
                     $app->bootstrapWith([Illuminate\Foundation\Bootstrap\BootProviders::class]);
                     $sqlite = $app['db']->connection();
                     var_dump(Order::getConnectionResolver() === $app['db'], $sqlite->getRawPdo() instanceof Closure);
-                    $sqlite->statement('create table buyers (id integer primary key, name text)');
+                    $schema = $app['db.schema'];
+                    var_dump($schema->hasTable('buyers'));
+                    $schema->create('buyers', function (Illuminate\Database\Schema\Blueprint $table) {
+                        $table->id();
+                        $table->string('name')->unique();
+                    });
                     var_dump(get_class($sqlite->getPdo()), $sqlite->getRawPdo() === $sqlite->getPdo());
-                    $sqlite->statement('create table orders (id integer primary key, buyer_id integer, active integer, items text)');
+                    $schema->create('orders', function (Illuminate\Database\Schema\Blueprint $table) {
+                        $table->id();
+                        $table->unsignedBigInteger('buyer_id')->index();
+                        $table->boolean('active')->default(true);
+                        $table->json('items')->nullable();
+                    });
+                    var_dump($schema->hasTable('buyers'), $schema->hasTable('orders'));
                     $sqlite->table('buyers')->insert([['id'=>3,'name'=>"O'Reilly"], ['id'=>5,'name'=>'Bo']]);
                     $sqlite->table('orders')->insert([
                         ['id'=>7,'buyer_id'=>3,'active'=>true,'items'=>'["lamp"]'],
@@ -513,6 +524,27 @@ def main():
                     $new->active = false;
                     var_dump($new->save(), $new->wasChanged('active'), Order::find($new->id)->toJson());
                     var_dump($new->delete(), $new->exists, Order::find($new->id));
+                ''')
+                probes['Eloquent transactions'] = (polyfills.copy(), database + r'''
+                    $sqlite->transaction(function ($db) {
+                        $db->afterCommit(fn() => print "outer committed\n");
+                        $db->table('orders')->insert(['buyer_id'=>5]);
+                        try {
+                            $db->transaction(function ($nested) {
+                                $nested->afterCommit(fn() => print "inner committed\n");
+                                $nested->table('orders')->insert(['buyer_id'=>5]);
+                                throw new RuntimeException('cancel nested insert');
+                            });
+                        } catch (RuntimeException $e) {
+                            var_dump($e->getMessage(), $db->transactionLevel(), $db->getPdo()->lastInsertId());
+                        }
+                        var_dump($db->getPdo()->inTransaction(), Order::where('buyer_id',5)->get()->toJson());
+                    });
+                    $sqlite->beginTransaction();
+                    $sqlite->table('orders')->delete();
+                    var_dump(Order::count());
+                    $sqlite->rollBack();
+                    var_dump($sqlite->getPdo()->inTransaction(), Order::count());
                 ''')
                 probes['Eloquent routes'] = (polyfills.copy(), database + r'''
                     $router = $app['router'];

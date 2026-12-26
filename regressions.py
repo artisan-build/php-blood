@@ -111,6 +111,29 @@ def fixture_controls():
         raise SystemExit('SQLite empty result counts or last insert ID differs')
     if run(sqlite, b'<?php new PDO("sqlite:other.db");')[0] != 2:
         raise SystemExit('Only private in-memory SQLite databases are allowed')
+    indexed = br'''<?php $db = new PDO('sqlite::memory:');
+        $db->prepare('create table t (n integer)')->execute();
+        $db->prepare('insert into t values (5),(9)')->execute();
+        $db->prepare('create unique index idx on t(n)')->execute();
+        $s = $db->prepare('select n from t indexed by idx order by n desc');
+        $s->execute(); echo json_encode($s->fetchAll(PDO::FETCH_NUM));'''
+    if run(sqlite, indexed) != (0, b'[[9],[5]]', b''):
+        raise SystemExit('Creating an index must populate it with existing rows')
+    if run(sqlite, indexed + b'$db->prepare("reindex idx")->execute();')[0] != 2:
+        raise SystemExit('Index creation permission must end with the statement')
+    rollback = br'''<?php $db = new PDO('sqlite::memory:');
+        $db->prepare('create table t(id integer primary key)')->execute();
+        $db->beginTransaction();
+        $db->prepare('insert into t values(7)')->execute();
+        $db->exec('SAVEPOINT a');
+        $db->prepare('insert into t values(9),(12)')->execute();
+        $n = $db->exec('ROLLBACK TO SAVEPOINT A');
+        $s = $db->prepare('select id from t'); $s->execute();
+        echo json_encode([$n,$db->lastInsertId(),$db->inTransaction(),$s->fetchAll(3)]);
+        $db->rollBack(); $s->execute();
+        echo json_encode([$s->rowCount(),$db->lastInsertId(),$db->inTransaction(),$s->fetchAll(3)]);'''
+    if run(sqlite, rollback) != (0, b'[2,"12",true,[[7]]][2,"12",false,[]]', b''):
+        raise SystemExit('SQLite rollback must restore rows without rewinding connection counters')
     for sql in [b"attach ':memory:' as other", b'pragma database_list', b'select 1;select 2',
                 b"select load_extension('unused')", b'begin', b'create virtual table idx using fts5(t)']:
         if run(sqlite, b'<?php $db=new PDO("sqlite::memory:"); $db->prepare("' + sql + b'")->execute();')[0] != 2:
