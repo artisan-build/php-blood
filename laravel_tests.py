@@ -665,6 +665,9 @@ def main():
         if not re.fullmatch(r'[A-Za-z0-9+/]+=*', cookie):
             raise SystemExit('Expected a Base64 Laravel cookie')
         incoming = f"$_COOKIE = ['cart'=>'{cookie}', 'other'=>'{cookie}', 'invalid'=>'invalid'];\n"
+        probes['Blade cold welcome'] = ([*blade_paths, *COLLECTION], r'''
+            $compiler->compile($view);
+            echo file_get_contents($compiler->getCompiledPath($view));''')
         probes['HTML GET /'] = (front_paths, incoming + front_code % ('GET', '/', 'text/html') + r'''
             var_dump($app['request']->cookie('cart'), $app['request']->cookie('other'), $app['request']->cookie('invalid'));''')
         probes['Welcome view'] = (front_paths, request_setup % ('GET', '/', 'text/html') + r'''
@@ -677,15 +680,16 @@ def main():
     mapped = {'vendor' + suffix for suffix in re.findall(r"\$vendorDir \. '(/[^']+)'", classmap)}
     failures = 0
     compiled_view = None
+    compiled_welcome = None
     for name, (paths, probe) in probes.items():
         stale_request = name == 'Stale HTML GET /up'
         home = name == 'HTML GET /'
         welcome = home or name == 'Welcome view'
         html_request = stale_request or name == 'HTML GET /up' or welcome
-        template = WELCOME if welcome or name == 'Blade welcome source' else HEALTH
-        cold = name == 'Blade cold cache'
+        template = WELCOME if welcome or name in ('Blade welcome source', 'Blade cold welcome') else HEALTH
+        cold = name in ('Blade cold cache', 'Blade cold welcome')
         tokenize = cold or stale_request or name in ('Blade compiler', 'Blade health source', 'Blade welcome source', 'Blade stale cache')
-        front = args.defaults or name == 'Front controller'
+        front = (args.defaults and not cold) or name == 'Front controller'
         manifest = units.copy()
         ordering = []
         uncached = name in ('Uncached configuration', 'Uncached GET /up')
@@ -786,7 +790,12 @@ def main():
                 if html_request:
                     view, = views_dir.glob('*.php')
                     path = str(view.relative_to(app))
-                    generated[path] = view.read_bytes()
+                    if home:
+                        if not compiled_welcome or compiled_welcome != view.read_bytes():
+                            raise SystemExit('Cannot dispatch with an unverified welcome view')
+                        generated[path] = compiled_welcome
+                    else:
+                        generated[path] = view.read_bytes()
                     manifest[path] = ILLUMINATE + 'Filesystem/Filesystem.php'
                     modified = view_times(app, template, path, expired=stale_request)
                     if stale_request:
@@ -826,7 +835,7 @@ def main():
             if not cold and compiled_view is None:
                 raise SystemExit('Cannot render an unverified Blade compilation')
             with TemporaryDirectory(dir=app) as directory:
-                code += f'$view = __DIR__."/{HEALTH}"; $cache = __DIR__."/{Path(directory).name}";'
+                code += f'$view = __DIR__."/{template}"; $cache = __DIR__."/{Path(directory).name}";'
                 code += r'''$files = new Illuminate\Filesystem\Filesystem;
                     $compiler = new Illuminate\View\Compilers\BladeCompiler($files, $cache, __DIR__);'''
                 key = subprocess.check_output(php + ['-r', code + 'echo basename($compiler->getCompiledPath($view));'],
@@ -870,7 +879,7 @@ def main():
         command = [str(Path('php_blood').resolve()), '--php', mode, str(len(source))]
         if args.filter:
             command.append('--filter')
-        if default_providers:
+        if default_providers and not cold:
             command.append('--iconv')
             if home:
                 command.append('--openssl')
@@ -929,7 +938,7 @@ def main():
             missing.append(config)
         if front:
             missing.extend(['storage/framework/maintenance.php', 'storage/framework/down'])
-        if args.defaults:
+        if args.defaults and front:
             missing.extend('resources/views/vendor/' + namespace for namespace in views)
         if welcome:
             missing.extend(['public/hot', 'public/build/manifest.json', 'public/build/fonts-manifest.json'])
@@ -970,7 +979,7 @@ def main():
         actual = subprocess.run(command + ['--source-name', str(filename), *ordering], cwd=app if args.artisan else None,
                                 input=source, capture_output=True, timeout=timeout)
         if (actual.returncode, actual.stdout, actual.stderr) != (0, reference.stdout, reference.stderr):
-            if uncached or welcome or name == 'Blade welcome source':
+            if uncached or template == WELCOME:
                 # Avoid dumping configuration values or entire welcome pages.
                 print(f'FAIL {name}: PHP {len(reference.stdout)} bytes; Kin exit {actual.returncode}, {len(actual.stdout)} bytes')
             else:
@@ -979,6 +988,8 @@ def main():
         else:
             if name == 'Blade health source':
                 compiled_view = actual.stdout
+            if name == 'Blade cold welcome':
+                compiled_welcome = actual.stdout
             print(f'PASS {name}')
     return failures != 0
 
