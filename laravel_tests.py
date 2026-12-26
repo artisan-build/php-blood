@@ -28,29 +28,41 @@ PROVIDERS = [
       ('ServerConstAdapter', 'AdapterInterface', 'ReaderInterface', 'WriterInterface', 'EnvConstAdapter',
        'PutenvAdapter', 'MultiReader', 'MultiWriter', 'ImmutableWriter')),
 ]
-KERNEL_BASE = [
-    *PROVIDERS, 'Support/InteractsWithTime.php', 'Container/Util.php', 'Contracts/Container/ContextualAttribute.php',
+DISPATCHER = [
+    'Container/Util.php', 'Contracts/Container/ContextualAttribute.php',
     'Events/Dispatcher.php', 'Support/Traits/ReadsClassAttributes.php',
     'Support/Queue/Concerns/ResolvesQueueRoutes.php', 'Contracts/Events/Dispatcher.php',
-    'Foundation/Configuration/Middleware.php',
 ]
-CONSOLE_KERNEL = [
-    *KERNEL_BASE, 'Foundation/Console/Kernel.php', 'Contracts/Console/Kernel.php',
+KERNEL_BASE = [*PROVIDERS, 'Support/InteractsWithTime.php', *DISPATCHER, 'Foundation/Configuration/Middleware.php']
+COLLECTION = [
     'Collections/Collection.php', 'Collections/Traits/EnumeratesValues.php',
     'Conditionable/Traits/Conditionable.php', 'Collections/Traits/TransformsToResourceCollection.php',
     'Contracts/Support/CanBeEscapedWhenCastToString.php', 'Collections/Enumerable.php',
     'Contracts/Support/Arrayable.php', 'Contracts/Support/Jsonable.php',
 ]
+CONSOLE_KERNEL = [*KERNEL_BASE, 'Foundation/Console/Kernel.php', 'Contracts/Console/Kernel.php', *COLLECTION]
 ROUTER = [
-    *KERNEL_BASE, 'Routing/Router.php',
+    'Routing/Router.php',
     'Support/Traits/Tappable.php', 'Contracts/Routing/BindingRegistrar.php', 'Contracts/Routing/Registrar.php',
     'Routing/RouteCollection.php', 'Routing/AbstractRouteCollection.php', 'Routing/RouteCollectionInterface.php',
 ]
 HTTP_KERNEL = [
-    *ROUTER, 'Foundation/Http/Kernel.php', 'Contracts/Http/Kernel.php',
+    *KERNEL_BASE, *ROUTER, 'Foundation/Http/Kernel.php', 'Contracts/Http/Kernel.php',
     'Auth/Middleware/Authenticate.php', 'Contracts/Auth/Middleware/AuthenticatesRequests.php',
     'Session/Middleware/AuthenticateSession.php', 'Contracts/Session/Middleware/AuthenticatesSessions.php',
     'Auth/AuthenticationException.php',
+]
+# Load independent contracts and traits explicitly in both runtimes to keep
+# the standalone router's Composer candidates under the per-loader ceiling.
+PRELOAD = [
+    'vendor/psr/container/src/ContainerInterface.php', 'Reflection/Traits/ReflectsClosures.php',
+    'Macroable/Traits/Macroable.php', 'Support/Traits/ReadsClassAttributes.php',
+    'Contracts/Events/Dispatcher.php', 'Support/Traits/Tappable.php', 'Conditionable/Traits/Conditionable.php',
+    'Contracts/Support/Arrayable.php', 'Routing/Contracts/CallableDispatcher.php',
+    'Routing/Matching/ValidatorInterface.php', 'Contracts/Support/CanBeEscapedWhenCastToString.php',
+    'Contracts/Support/Jsonable.php', 'Contracts/Support/Responsable.php', 'Contracts/Pipeline/Pipeline.php',
+    'Routing/RouteCollectionInterface.php', 'Routing/FiltersControllerMiddleware.php',
+    'vendor/symfony/http-kernel/Exception/HttpExceptionInterface.php', 'vendor/symfony/routing/RouteCompilerInterface.php',
 ]
 COMPONENTS = {
     'Composer': ([], r'var_dump(get_class($loader), array_keys($GLOBALS["__composer_autoload_files"]));'),
@@ -97,9 +109,14 @@ def main():
     parser.add_argument('--php', required=True, type=Path)
     parser.add_argument('--bootstrap', action='store_true', help='also require bootstrap/app.php (PSR-4 install)')
     parser.add_argument('--kernel', action='store_true', help='also resolve the console and HTTP kernels (partial class map)')
+    parser.add_argument('--filter', type=Path, help='PHP 8.5.7 filter.so for path and typed input comparisons')
     args = parser.parse_args()
     app = args.app.resolve()
     php = [args.php.resolve(), '-n']
+    if args.filter:
+        if not args.kernel:
+            parser.error('--filter requires --kernel')
+        php.extend(['-d', f'extension={args.filter.resolve(strict=True)}'])
     if subprocess.check_output(php + ['-r', 'echo PHP_VERSION;']) != b'8.5.7':
         parser.error('use a PHP 8.5.7 CLI')
     units = dict.fromkeys(['vendor/autoload.php', BOOT, LOADER, 'vendor/composer/platform_check.php',
@@ -132,18 +149,19 @@ def main():
             $kernel = $app->make(Illuminate\Contracts\Http\Kernel::class);
             var_dump(get_class($kernel), $app->make(Illuminate\Contracts\Http\Kernel::class) === $kernel,
                      get_class($app['router']), $app->isBooted());''')
-        probes['Route registration'] = ([
+        routes = [
             *ROUTER, 'Routing/Route.php', 'Conditionable/Traits/Conditionable.php',
             'Routing/CreatesRegularExpressionRouteConstraints.php', 'Routing/FiltersControllerMiddleware.php',
             'Routing/ResolvesRouteDependencies.php', 'Routing/RouteAction.php', 'Reflection/Reflector.php',
             'Routing/RouteUri.php',
-        ], r'''
+        ]
+        probes['Route registration'] = ([*KERNEL_BASE, *routes], r'''
             $app = require __DIR__.'/bootstrap/app.php';
             $route = $app['router']->get('/hi/{name}', fn($name) => 'hi '.$name);
             $route->prefix('/api/');
             var_dump($route->uri(), $route->getPrefix(), $route->methods());''')
-        probes['HTTP request'] = ([
-            *PROVIDERS, 'Http/Request.php',
+        request = [
+            'Http/Request.php',
             *(f'vendor/symfony/http-foundation/{name}.php' for name in
               ('Request', 'AcceptHeader', 'AcceptHeaderItem', 'FileBag', 'ParameterBag', 'HeaderBag',
                'HeaderUtils', 'InputBag', 'ServerBag')),
@@ -151,29 +169,93 @@ def main():
                                                       'InteractsWithFlashData', 'InteractsWithInput')),
             'Support/Traits/Dumpable.php', 'Support/Traits/InteractsWithData.php',
             'Conditionable/Traits/Conditionable.php', 'Contracts/Support/Arrayable.php',
-        ], r'''
+        ]
+        probes['HTTP request'] = ([*PROVIDERS, *request], r'''
             $app = require __DIR__.'/bootstrap/app.php';
             $request = Illuminate\Http\Request::create('/up?foo=bar&n=1&n=2');
             var_dump($request->getMethod(), $request->server->get('REQUEST_URI'),
                      $request->query('foo'), $request->query('n'));''')
-        probes['HTTP response'] = ([
-            *PROVIDERS, 'Http/Response.php', 'Http/ResponseTrait.php',
+        if args.filter:
+            probes['Validated input'] = ([
+                *PROVIDERS, *request, 'vendor/symfony/http-foundation/Exception/BadRequestException.php',
+                'vendor/symfony/http-foundation/Exception/UnexpectedValueException.php',
+                'vendor/symfony/http-foundation/Exception/RequestExceptionInterface.php',
+            ], r'''
+                $app = require __DIR__.'/bootstrap/app.php';
+                $request = Illuminate\Http\Request::create('/users/42?n=2&flag=yes&bad=02');
+                var_dump($request->path(), $request->query->getInt('n'), $request->query->getBoolean('flag'));
+                try { $request->query->getInt('bad'); }
+                catch (Throwable $e) { var_dump(get_class($e), $e->getMessage()); }''')
+        response = [
+            'Http/Response.php', 'Http/ResponseTrait.php',
             *(f'vendor/symfony/http-foundation/{name}.php' for name in
               ('Response', 'ResponseHeaderBag', 'HeaderBag')),
-        ], r'''
+        ]
+        probes['HTTP response'] = ([*PROVIDERS, *response], r'''
             $app = require __DIR__.'/bootstrap/app.php';
             $response = new Illuminate\Http\Response('hello', 201, ['X-Kin' => 'ok']);
             var_dump($response->getContent(), $response->getStatusCode(), $response->headers->get('x-kin'));''')
+        if args.filter:
+            standalone = [
+                *CONTAINER, 'Collections/Arr.php', 'Macroable/Traits/Macroable.php', *DISPATCHER,
+                *routes, *request, *response, *COLLECTION,
+                'Routing/CallableDispatcher.php', 'Routing/Contracts/CallableDispatcher.php',
+                'Routing/Events/Routing.php', 'Routing/Events/RouteMatched.php', 'Routing/RouteParameterBinder.php',
+                *(f'vendor/symfony/routing/{name}.php' for name in
+                  ('Route', 'RouteCompiler', 'RouteCompilerInterface', 'CompiledRoute')),
+                *(f'Routing/Matching/{name}.php' for name in
+                  ('UriValidator', 'ValidatorInterface', 'MethodValidator', 'SchemeValidator', 'HostValidator')),
+                'Routing/SortedMiddleware.php', 'Routing/Pipeline.php', 'Pipeline/Pipeline.php',
+                'Contracts/Pipeline/Pipeline.php', 'Routing/Events/PreparingResponse.php', 'Routing/Events/ResponsePrepared.php',
+                'Routing/MiddlewareNameResolver.php', 'Contracts/Support/Responsable.php',
+                'Http/JsonResponse.php', 'vendor/symfony/http-foundation/JsonResponse.php',
+                *(f'vendor/symfony/http-kernel/Exception/{name}.php' for name in
+                  ('HttpException', 'HttpExceptionInterface', 'NotFoundHttpException', 'MethodNotAllowedHttpException')),
+            ]
+            probes['Router dispatch'] = (list(dict.fromkeys(standalone)), r'''
+                $app = new Illuminate\Container\Container;
+                $events = new Illuminate\Events\Dispatcher($app);
+                $router = new Illuminate\Routing\Router($events, $app);
+                $app->instance(Illuminate\Routing\Contracts\CallableDispatcher::class,
+                               new Illuminate\Routing\CallableDispatcher($app));
+                class Stamp {
+                    function handle($request, $next) {
+                        $response = $next($request);
+                        $response->headers->set('X-Kin', $request->getMethod());
+                        return $response;
+                    }
+                }
+                $router->get('/hi/{name}', fn($name) => 'hello '.$name)->middleware(Stamp::class);
+                $router->get('/json/{name}', fn($name) => ['hello' => $name]);
+                foreach ([['GET','/hi/Kin'], ['HEAD','/hi/Kin'], ['GET','/json/Ada'],
+                          ['GET','/missing'], ['POST','/hi/Kin'], ['GET','/hi/Jo%20Li?x=7']] as [$method,$uri]) {
+                    try {
+                        $response = $router->dispatch(Illuminate\Http\Request::create($uri, $method));
+                        var_dump($response->getStatusCode(), $response->getContent(),
+                                 $response->headers->get('Content-Type'), $response->headers->get('X-Kin'));
+                    } catch (Symfony\Component\HttpKernel\Exception\HttpException $e) {
+                        var_dump(get_class($e), $e->getStatusCode(), $e->getMessage(), $e->getHeaders());
+                    }
+                }''')
     classmap = (app / 'vendor/composer/autoload_classmap.php').read_text()
     mapped = {'vendor' + suffix for suffix in re.findall(r"\$vendorDir \. '(/[^']+)'", classmap)}
     failures = 0
     for name, (paths, probe) in probes.items():
-        files = [p if p.startswith('vendor/') else ILLUMINATE + p for p in paths]
-        code = '$loader=require __DIR__."/vendor/autoload.php";\n' + probe
+        manifest = units.copy()
+        code = '$loader=require __DIR__."/vendor/autoload.php";\n'
+        for path in paths:
+            file = path if path.startswith('vendor/') else ILLUMINATE + path
+            if name == 'Router dispatch' and path in PRELOAD:
+                manifest[file] = None
+                code += f'require __DIR__."/{file}";\n'
+            else:
+                manifest[file] = LOADER
+        code += probe
         reference = subprocess.run(php + ['-r', code], cwd=app, capture_output=True, timeout=30, check=True)
         source = ('<?php ' + code).encode()
         command = ['./php_blood', '--php', '--bundle', str(len(source))]
-        manifest = units | dict.fromkeys(files, LOADER)
+        if args.filter:
+            command.append('--filter')
         if paths[:len(PROVIDERS)] == PROVIDERS:
             manifest.update(dict.fromkeys(['bootstrap/app.php', 'routes/console.php']))
         for path, loader in manifest.items():
