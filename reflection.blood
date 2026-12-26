@@ -203,6 +203,27 @@ priv fn legacy_method_lookup(mut h: Heap, code: Vec<Instruction>, pc: u64, move 
 
 priv fn reflection_loader(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Output) -> Option<u64> {
     let w = code[pc].words
+    if w.len() == 6 && std.text.eq_ignore_ascii_case(w[1], "getAttributes") {
+        let .Object(id) = h.cells[h.vars[variable(w[3])]].value else { return .None }
+        let kind = h.tables[id].lineage[0].clone()
+        if !reflector_kind(kind) || kind == "ReflectionAttribute" || kind == "ReflectionGenerator" || kind == "ReflectionFiber" || kind == "ReflectionExtension" { return .None }
+        let first = read_value(h, w[4], mut out)
+        if !(first is .Binary(_)) { return .None }
+        let flags = read_value(h, w[5], mut out)
+        // Leave conversions and their possible diagnostics to the call.
+        if flags != Value.Int(2) {
+            if h.strict || !is_numeric(flags) { return .None }
+            let number = operand(flags, false, mut out)
+            if as_float(number) != 2.0 { return .None }
+        }
+        // Exact filters compare names without loading anything. Subtype
+        // filters need the class even if the parameter has no attributes.
+        let name = binary_text(first)
+        if name.starts_with("\\") { name = name[1..].clone() }
+        if !can_autoload(h, name) || !reflected_name(h, code, name).is_empty() { return .None }
+        let call = AutoloadCall { op: "getAttributes", dst: "", name: move name, argument: move kind, inputs: [move first, move flags], roots: h.loaders.clone(), cursor: 0 }
+        return .Some(autoload_next(mut h, code, pc, move call, mut out))
+    }
     let factory = std.text.eq_ignore_ascii_case(w[1], "ReflectionMethod::createFromMethodName")
     let kind = if factory { "ReflectionMethod" } else {
         if w[1] != "__construct" { return .None }

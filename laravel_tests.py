@@ -33,6 +33,16 @@ COMPONENTS = {
     'retry': ([], r'var_dump(retry(3, function($n) { echo $n; if ($n < 3) throw new Exception; return "ok"; }));'),
     'Container': (CONTAINER,
                   r'$app=new Illuminate\Container\Container; $app->instance("key",42); var_dump($app->make("key"));'),
+    'Contextual attribute': (['Container/Util.php', 'Contracts/Container/ContextualAttribute.php'], r'''
+        function dependency($arg) {}
+        $param = new ReflectionParameter('dependency', 0);
+        var_dump(Illuminate\Container\Util::getContextualAttributeFromDependency($param),
+                 interface_exists(Illuminate\Contracts\Container\ContextualAttribute::class, false));'''),
+    'Console input': ([f'vendor/symfony/console/Input/{name}.php' for name in
+                       ('ArgvInput', 'Input', 'RawInputInterface', 'InputInterface',
+                        'StreamableInputInterface', 'InputDefinition')], r'''
+        $input = new Symfony\Component\Console\Input\ArgvInput(['artisan', '--version']);
+        var_dump($input->hasParameterOption('--version'), $input->hasParameterOption('--help'));'''),
     'Application paths': (APPLICATION, r'''
         spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
         $app = (new ReflectionClass(Illuminate\Foundation\Application::class))->newInstanceWithoutConstructor();
