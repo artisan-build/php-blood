@@ -110,7 +110,7 @@ priv fn encode_url(text: Vec<u8>, raw: bool, mut out: Output) -> Vec<u8> {
 }
 
 @derive(Copy)
-priv enum StreamSink { Memory, Temporary, Input, Output, Stdout, Stderr, Directory(u64) }
+priv enum StreamSink { Memory, Temporary, Input, RequestBody, Output, Stdout, Stderr, Directory(u64) }
 
 @derive(Copy)
 priv enum ChunkPhase { Start, Size, Extension, HeaderLF, Body, Separator, BodyLF, Trailer, Raw }
@@ -973,7 +973,7 @@ priv fn write_bytes(mut h: Heap, index: u64, op: str, data: Vec<u8>, count: u64,
     }
     if h.streams[index].sink is .Input && h.streams[index].writable { out.unsupported = true; return .Null }
     if count == 0 && !flush { return .Int(0) }
-    if h.streams[index].sink is .Input { return .Bool(false) }
+    if h.streams[index].sink is .Input || h.streams[index].sink is .RequestBody { return .Bool(false) }
     if !(h.streams[index].sink is .Memory) && !(h.streams[index].sink is .Temporary) {
         let map = stream_map(h.streams[index], 2)
         let mapped: Vec<u8> = []
@@ -1108,6 +1108,7 @@ priv fn stream_metadata(mut h: Heap, id: i64, mut out: Output) -> Value {
         if stream.buffered_end > stream.cursor { unread = stream.buffered_end-stream.cursor }
         unread += stream.decoded.len()-stream.consumed
         if stream.sink is .Input { wrapper = "plainfile" }
+        else if stream.sink is .RequestBody { kind = "Input"; mode = "rb" }
         else if stream.sink is .Directory(_) { wrapper = "plainfile"; kind = "dir" }
         else if stream.sink is .Output { kind = "Output"; mode = "wb" }
         else if stream.data_url { wrapper = "RFC2397"; kind = "RFC2397" }
@@ -1574,6 +1575,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
         h.streams[index].chain.push(move filter)
         return .Stream(handle)
     }
+    let body = h.streams[index].sink is .RequestBody
     if stream_setting(op) {
         let .Int(size) = args[1] else { assert false; return .Null }
         if op == "stream_set_chunk_size" {
@@ -1590,10 +1592,11 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
             h.streams[index].buffered = size != 0 && !h.streams[index].wrapped
             return .Int(0)
         }
-        return if h.streams[index].sink is .Memory || h.streams[index].sink is .Output { .Int(-1) } else { .Int(0) }
+        return if body || h.streams[index].sink is .Memory || h.streams[index].sink is .Output { .Int(-1) } else { .Int(0) }
     }
     if h.streams[index].sink is .Input && h.streams[index].writable && op == "ftruncate" { out.unsupported = true; return .Null }
-    if !(h.streams[index].sink is .Memory) && !(h.streams[index].sink is .Temporary) && !(h.streams[index].sink is .Input) && op != "fflush" && op != "fwrite" && op != "fputs" &&
+    if body && op == "fflush" { return .Bool(false) }
+    if !body && !(h.streams[index].sink is .Memory) && !(h.streams[index].sink is .Temporary) && !(h.streams[index].sink is .Input) && op != "fflush" && op != "fwrite" && op != "fputs" &&
         op != "ftell" && op != "feof" && !(op == "fclose" && id > 3) { out.unsupported = true; return .Null }
     let unread = h.streams[index].consumed < h.streams[index].decoded.len()
     if unread && (op == "fseek" || op == "ftruncate") { out.unsupported = true; return .Null }
@@ -1607,6 +1610,7 @@ priv fn stream_operation(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec
     if op == "ftruncate" {
         let .Int(size) = args[1] else { assert false; return .Null }
         if size < 0 { out.fatal = "ValueError: ftruncate(): Argument #2 ($$size) must be greater than or equal to 0"; return .Null }
+        if body { diagnose(mut out, "Warning: ftruncate(): Can't truncate this stream!"); return .Bool(false) }
         if !h.streams[index].writable && !h.streams[index].data_url { return .Bool(false) }
         resize_stream(mut h, index, size.to_u64(), mut out)
         return .Bool(true)
@@ -1881,7 +1885,7 @@ priv fn inline_data(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Valu
         if split == url.len() { out.fatal = "Error: No URL resource specified"; return .Null }
         let resource = url[split+10..].clone()
         // Restrict the inner open to terminal streams. No nested wrappers.
-        if resource != "php://memory" && resource != "php://temp" && !output_uri(resource) && !resource.starts_with("data:") && !resource.starts_with("/") { out.unsupported = true; return .Null }
+        if resource != "php://memory" && resource != "php://temp" && !std.text.eq_ignore_ascii_case(resource, "php://input") && !output_uri(resource) && !resource.starts_with("data:") && !resource.starts_with("/") { out.unsupported = true; return .Null }
         let inner = args.clone()
         inner[0] = .Binary(std.bytes.of_str(resource))
         let first = out.notices.len()
@@ -1950,7 +1954,8 @@ priv fn terminal_stream(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<
         if (!source && !directory) || key.contains("//") || key.contains("/./") || key.contains("/../") { out.unsupported = true; return .Null }
         return .Binary(std.bytes.of_str(key))
     }
-    let memory = !source && comma == input.len() && (prefix == "php://memory" || prefix == "php://temp")
+    let body = !source && comma == input.len() && std.text.eq_ignore_ascii_case(prefix, "php://input")
+    let memory = !source && comma == input.len() && (prefix == "php://memory" || prefix == "php://temp" || body)
     let sink = op == "fopen" && comma == input.len() && output_uri(prefix)
     let missing = !source && filters.is_empty() && h.missing_files.contains(key) &&
         (op == "file_get_contents" || op == "file" || op == "readfile" || op == "fopen")
@@ -2007,6 +2012,9 @@ priv fn terminal_stream(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<
         notice_origin(mut out, first, op, args)
         return .Bool(false)
     }
+    // CLI has no HTTP body. PHP still allocates one shared temporary stream
+    // (two resource IDs) on first access, then a read-only handle per open.
+    if body && !h.input_opened { h.input_opened = true; h.next_resource += 2 }
     if memory { return stream_result(mut h, code, op, args, [], limit, if prefix == "php://temp" { 2 } else { 1 }, filters, mut out) }
     if source {
         let bytes = h.source_files[index].bytes.clone()
@@ -2154,7 +2162,8 @@ priv fn stream_result(mut h: Heap, code: Vec<Instruction>, op: str, args: Vec<Va
             if b == 'a' { append = true }
             if !data_url && (append || b == 'w' || b == '+') { writable = true }
         }
-        let sink = if path == "php://output" { StreamSink.Output } else if path == "php://stdout" { StreamSink.Stdout }
+        let sink = if std.text.eq_ignore_ascii_case(path, "php://input") { writable = false; append = false; StreamSink.RequestBody }
+            else if path == "php://output" { StreamSink.Output } else if path == "php://stdout" { StreamSink.Stdout }
             else if path == "php://stderr" { StreamSink.Stderr } else if resources == 1 && path != "php://memory" { StreamSink.Input } else { StreamSink.Memory }
         if output_uri(path) {
             for filter in chain {

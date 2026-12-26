@@ -354,6 +354,22 @@ def main():
                 var_dump($request->getRealMethod(), $request->getMethod(), $request->path(),
                          $request->getSchemeAndHttpHost(), $request->header('X-Order'), $request->cookie('cart'),
                          $request->query('item'), $request->input('item'));''')
+            probes['JSON request'] = ([*probes['Request capture'][0], 'Collections/Arr.php',
+                                       'vendor/symfony/http-foundation/Exception/JsonException.php',
+                                       'vendor/symfony/http-foundation/Exception/UnexpectedValueException.php',
+                                       'vendor/symfony/http-foundation/Exception/RequestExceptionInterface.php'], r'''
+                $_SERVER = ['REQUEST_METHOD'=>'POST', 'CONTENT_TYPE'=>'application/json'];
+                $captured = Illuminate\Http\Request::capture();
+                var_dump($captured->getContent(), $captured->json()->all());
+                foreach (['{"id":3,"items":[{"qty":2}],"large":9223372036854775808}', '{bad', ''] as $body) {
+                    $base = Symfony\Component\HttpFoundation\Request::create('/orders?id=7', 'POST', [], [], [],
+                        ['CONTENT_TYPE'=>'application/problem+json'], $body);
+                    $request = Illuminate\Http\Request::createFromBase($base);
+                    var_dump($request->isJson(), $request->input('id'), $request->json('items.0.qty'),
+                             $request->json('large'), stream_get_contents($request->getContent(true)));
+                    try { var_dump($base->toArray()); }
+                    catch (Throwable $e) { var_dump(get_class($e), $e->getMessage()); }
+                }''')
             preloads['Console request'] = PRELOAD
             probes['Console request'] = ([
                 *configuration, 'Foundation/Bootstrap/SetRequestForConsole.php', *request,
@@ -656,7 +672,7 @@ def main():
             manifest['storage/framework/views/.gitignore'] = None
             if front:
                 manifest['bootstrap/providers.php'] = ILLUMINATE + 'Foundation/Bootstrap/RegisterProviders.php'
-        if front or uncached or name in ('Request capture', 'Kernel handle'):
+        if front or uncached or name in ('Request capture', 'JSON request', 'Kernel handle'):
             prefix = 'vendor/symfony/polyfill-mbstring/'
             manifest[prefix + 'Resources/unidata/lowerCase.php'] = prefix + 'Mbstring.php'
             if args.defaults:
