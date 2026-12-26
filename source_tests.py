@@ -11,6 +11,7 @@ from harness import FLAGS, PHP, fixture_parts, read_fixture, run
 # PHP's runner trims the EXPECT section and oracle output. Keep these apart
 # from the byte-literal controls below. Kin still has to match the raw CLI.
 PHPT_EXPECT = '''
+exceptions/bug48409 concat/bug79836_2 concat/bug81705 autoload/bug61011 ArrayAccess/bug69955
 bug53347 bug69420 bug78151 67468 gh18907 bug69534 gh19304 bug71221 bug47165 bug53629 gh11016 bug44184 bug69221
 multibyte/multibyte_encoding_001 multibyte/multibyte_encoding_004 multibyte/multibyte_encoding_005
 declare/gh18033_1 declare/gh18033_2 inheritance/bug60444
@@ -4489,7 +4490,8 @@ foreach (['stdout', 'stderr', 'output'] as $name) {
         print_r($a); var_dump($a);''')
     invalid = [f'function f({hint} $x) {{}}' for hint in (
         'int|INT', 'false|true', '(B&A)|(A&B)', 'A|(A&B)', 'mixed|int', 'iterable&Iterator', '?int|float', '?A&B')]
-    for suffix in [*invalid, 'function f() {} function F() {}', '$a = [', "$a = 'unterminated", 'echo "open\nline',
+    for suffix in [*invalid, '$a->{1+1}();', '$a?->{$name}(...);',
+                   'function f() {} function F() {}', '$a = [', "$a = 'unterminated", 'echo "open\nline',
                    'echo "first\r\n\\u{110000!}";', 'echo "first\n\\u{110000}";']:
         source = f'<?php $a = [1]; var_dump($a);\n{suffix}'.encode()
         reference = run([PHP, *FLAGS, '-d', 'display_errors=stderr'], source)

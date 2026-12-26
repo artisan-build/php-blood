@@ -19,7 +19,8 @@ priv fn static_access(p: Parser) -> bool {
 // throw, PHP runs the expression instead, after earlier side effects.
 priv fn fold_scope(mut p: Parser, begin: u64, path: str, line: u64) {
     if !path.starts_with("@") || path.contains("/") || p.code.len()-begin > 128 || p.cursor+2 >= p.tokens.len() { return }
-    let call = p.tokens[p.cursor+2].text == "("
+    let method_name = peek(p) == "("
+    let call = method_name || p.tokens[p.cursor+2].text == "("
     let class_name = !call && std.text.eq_ignore_ascii_case(p.tokens[p.cursor+1].text, "class")
     let constant = !class_name && !call && !p.tokens[p.cursor+1].text.starts_with("$$")
     let h = fresh()
@@ -27,7 +28,7 @@ priv fn fold_scope(mut p: Parser, begin: u64, path: str, line: u64) {
     let resume = begin
     // PHP folds a conditional receiver for a constant fetch, but still
     // resolves it at runtime for a method call or first-class callable.
-    let braced_constant = p.tokens[p.cursor+1].text == "{" && !braced_method(p)
+    let braced_constant = !method_name && p.tokens[p.cursor+1].text == "{" && !braced_method(p)
     let conditional = false
     for i in begin..p.code.len() {
         let w = p.code[i].words
@@ -50,9 +51,9 @@ priv fn fold_scope(mut p: Parser, begin: u64, path: str, line: u64) {
         }
         if w.len() < 3 || !w[1].starts_with("@") || w[1].contains("/") { return }
         if op == "lookup_const" {
-            let value = match std.text.ascii_lower_str(w[2]) {
-                "true" => Value.Bool(true), "false" => Value.Bool(false), "null" => Value.Null, _ => return,
-            }
+            if !method_name && !scalar_literal(w) { return }
+            let value = builtin_constant(w[2])
+            if value is .Undefined || value is .Array(_) || value is .Object(_) || value is .Stream(_) { return }
             write_slot(mut h, w[1], move value, mut out)
         } else if op == "set" { execute(mut h, w, mut out) }
         else if op == "cast" && constant && w[2].starts_with("@") && (w[3] == "int" || w[3] == "float" || w[3] == "bool") {
@@ -77,6 +78,10 @@ priv fn fold_scope(mut p: Parser, begin: u64, path: str, line: u64) {
     }
     let value = read_value(h, path, mut out)
     if value is .Undefined || out.last is .Some(_) { return }
+    if method_name {
+        if !(value is .Binary(_)) { emit(mut p, line, ["declaration_error", "Method name must be a string"]) }
+        return
+    }
     if value is .Binary(bytes) && (conditional || p.code[p.code.len()-1].words[0] == ".") {
         p.code.truncate(begin)
         emit(mut p, p.tokens[p.cursor-1].line, ["set", path.clone(), "s${std.enc.hex_str(bytes)}"])

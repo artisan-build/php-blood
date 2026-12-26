@@ -929,6 +929,18 @@ priv fn members(mut p: Parser, move path: str) -> str fails { std.Malformed } {
                 }
                 continue
             }
+            // A constant non-string method fails at compilation. A variable
+            // holding the same value instead throws a catchable runtime Error.
+            if p.tokens[begin].text == "{" && before_name < p.code.len() {
+                let at = p.code[before_name].line
+                if constant_array_operand(p.code, before_name, slot) {
+                    emit(mut p, at, ["declaration_error", "Method name must be a string"])
+                } else { fold_scope(mut p, before_name, slot, at) }
+            }
+            if (inherited || !skips.is_empty()) && callable_placeholder(mut p) {
+                emit(mut p, line, ["declaration_error", "Cannot combine nullsafe operator with Closure creation"])
+                continue
+            }
             method_operand(mut p, begin, qualified, slot, path, move receiver)
             continue
         }
