@@ -10,6 +10,27 @@ priv fn stat_builtin(op: str) -> bool {
     }
 }
 
+// Parent steps require evidence of a directory and cannot leave the manifest.
+priv fn manifest_path(h: Heap, path: str) -> str {
+    let root = binary_text(parent_path(std.bytes.of_str(h.filename), 1))
+    let prefix = if root == "/" { "/" } else { "$root/" }
+    if !path.starts_with(prefix) || path.len() >= 4096 || path.ends_with("/") || path.ends_with("/.") || path.ends_with("/..") { return "" }
+    let key = prefix[..prefix.len()-1].clone()
+    let parents: Vec<u64> = []
+    let relative = path[prefix.len()..].clone()
+    for part in relative.split("/") {
+        if part == ".." {
+            if parents.is_empty() || !supplied_directory(h, key) { return "" }
+            key = key[..parents[parents.len()-1]].clone()
+            parents.truncate(parents.len()-1)
+        } else if part != "." && !part.is_empty() {
+            parents.push(key.len())
+            key = "$key/$part"
+        }
+    }
+    move key
+}
+
 // Only answer from the request's file manifest or a failure determined
 // before PHP reaches the filesystem. Never infer absence from an unknown key.
 priv fn file_status(h: Heap, op: str, name: Value, mut out: Output) -> Value {
@@ -24,6 +45,10 @@ priv fn file_status(h: Heap, op: str, name: Value, mut out: Output) -> Value {
     if wrapper == h.wrappers.len() || !h.wrappers[wrapper].owner.is_empty() { out.unsupported = true; return .Null }
     let path = binary_text(name)
     let key = local_file_key(path)
+    if !h.source_files.is_empty() && (key.contains("/../") || key.contains("/./")) {
+        key = manifest_path(h, key)
+        if key.is_empty() { out.unsupported = true; return .Null }
+    }
     let index = supplied_index(h, key)
     if index < h.source_files.len() {
         if op == "filesize" { return .Int(h.source_files[index].bytes.len().to_i64()) }

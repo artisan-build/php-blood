@@ -9,13 +9,21 @@ import subprocess
 ILLUMINATE = 'vendor/laravel/framework/src/Illuminate/'
 LOADER = 'vendor/composer/ClassLoader.php'
 BOOT = 'vendor/composer/autoload_real.php'
+CONTAINER = ['vendor/psr/container/src/ContainerInterface.php', 'Contracts/Container/Container.php',
+             'Reflection/Traits/ReflectsClosures.php', 'Container/Container.php']
+APPLICATION = [*CONTAINER, 'Macroable/Traits/Macroable.php', 'Contracts/Foundation/Application.php',
+               'Contracts/Foundation/CachesConfiguration.php', 'Contracts/Foundation/CachesRoutes.php',
+               'vendor/symfony/http-kernel/HttpKernelInterface.php', 'Foundation/Application.php']
 COMPONENTS = {
     'Composer': ([], r'var_dump(get_class($loader), array_keys($GLOBALS["__composer_autoload_files"]));'),
     'retry': ([], r'var_dump(retry(3, function($n) { echo $n; if ($n < 3) throw new Exception; return "ok"; }));'),
-    'Container': (['vendor/psr/container/src/ContainerInterface.php',
-                   'Contracts/Container/Container.php', 'Reflection/Traits/ReflectsClosures.php',
-                   'Container/Container.php'],
+    'Container': (CONTAINER,
                   r'$app=new Illuminate\Container\Container; $app->instance("key",42); var_dump($app->make("key"));'),
+    'Application paths': (APPLICATION, r'''
+        spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
+        $app = (new ReflectionClass(Illuminate\Foundation\Application::class))->newInstanceWithoutConstructor();
+        $app->setBasePath(__DIR__);
+        var_dump($app->version(), $app->make('path.bootstrap'), $app->make('path.lang'));'''),
     'Arr': (['Macroable/Traits/Macroable.php', 'Collections/Arr.php'],
             r'var_dump(Illuminate\Support\Arr::get(["a"=>["b"=>42]],"a.b"));'),
     'Str': (['Macroable/Traits/Macroable.php', 'Support/Str.php'],
@@ -53,6 +61,20 @@ def main():
             command.extend(['--loader-unit', loader] if loader else ['--source-unit'])
             command.extend([path, str(len(body))])
             source += body
+        # Composer tries multiple directories for Illuminate\Support. Only
+        # declare a failed lookup when the fixture proves the file is absent.
+        missing = ['.laravel', 'resources/lang'] if paths == APPLICATION else []
+        for path in paths:
+            if path not in ('Collections/Arr.php', 'Support/Str.php', 'Reflection/Traits/ReflectsClosures.php'):
+                continue
+            directory, suffix = path.split('/', 1)
+            for prefix in ('Macroable', 'Collections', 'Conditionable', 'Reflection'):
+                if prefix == directory:
+                    break
+                missing.append(f'{ILLUMINATE}{prefix}/{suffix}')
+        for path in missing:
+            if not (app / path).exists():
+                command.extend(['--missing-unit', path])
         actual = subprocess.run(command + ['--source-name', str(app / 'probe.php')],
                                 input=source, capture_output=True, timeout=30)
         if (actual.returncode, actual.stdout, actual.stderr) != (0, reference.stdout, reference.stderr):

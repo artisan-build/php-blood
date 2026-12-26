@@ -37,7 +37,13 @@ def fixture_controls():
                '--loader-unit', 'lib/load.php', 'unused.php', '<?php echo "wrong";',
                '--loader-unit', 'lib/load.php', 'target.php', '<?php echo __FILE__; return 42;',
                '--source-unit', 'private.php', '<?php echo "private";',
+               '--missing-unit', 'absent.php',
                '--source-name', '/app/main.php']
+    checks = b'<?php var_dump(file_exists(__DIR__."/lib/../absent.php"), is_file(__DIR__."/lib/../target.php"));'
+    if run(command, checks) != (0, b'bool(false)\nbool(true)\n', b''):
+        raise SystemExit('PSR-4 file probes did not follow supplied directory parents')
+    if run(command, checks.replace(b'absent.php', b'unknown.php'))[0] != 2:
+        raise SystemExit('Unknown PSR-4 candidates must not count as absent')
     start = b'<?php $load=require __DIR__."/lib/load.php";'
     source = start + b'var_dump($load("/app/lib/../target.php"), $load("/app/target.php"));'
     if run(command, source) != (0, b'/app/target.phpint(42)\nbool(true)\n', b''):
