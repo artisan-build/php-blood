@@ -1293,6 +1293,18 @@ priv fn include_unit(mut p: Parser, move directive: str) -> str fails { std.Malf
         let end = name.len()
         while end > 0 && bytes[end-1] != '/' { end -= 1 }
         sibling = name[..end].clone()
+        // Only climb directories proved by this unit's own manifest name.
+        // Keep the literal prefix for matching, but compile the canonical unit.
+        if relative {
+            let literal = peek(p)
+            while literal.starts_with("'$prefix../") || literal.starts_with("\"$prefix../") {
+                if end == 0 { fail std.Malformed { at: line } }
+                end -= 1
+                while end > 0 && bytes[end-1] != '/' { end -= 1 }
+                sibling = name[..end].clone()
+                prefix.push("../")
+            }
+        }
     }
     let index: u64 = 0
     let base = if relative { sibling.clone() } else { "" }
@@ -1312,6 +1324,7 @@ priv fn include_unit(mut p: Parser, move directive: str) -> str fails { std.Malf
     }
     if p.including.len() >= 8 || p.including.contains(index) { fail std.Malformed { at: line } }
     let unit = p.units[index].clone()
+    if unit.missing && prefix.contains("../") { fail std.Malformed { at: line } }
     if wrapped { expect(mut p, ")")? }
     if peek(p) != ";" && peek(p) != ")" && peek(p) != "," && peek(p) != "]" { fail std.Malformed { at: line } }
     let file = unit_path(p, unit)

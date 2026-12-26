@@ -408,7 +408,7 @@ def main():
                 $app->handleRequest($request);
                 var_dump($before, $app->isBooted());
                 var_dump($app['request'] === $request, headers_sent(), http_response_code(), $kernel->requestStartedAt());''')
-            probes['Skeleton kernel'] = (list(dict.fromkeys([
+            probes['Front controller'] = (list(dict.fromkeys([
                 *health, *HTTP_KERNEL, *kernel,
                 'Http/Middleware/ValidatePathEncoding.php', 'Foundation/Http/Middleware/InvokeDeferredCallbacks.php',
                 'Http/Middleware/TrustProxies.php', 'Http/Middleware/HandleCors.php', 'vendor/fruitcake/php-cors/src/CorsService.php',
@@ -416,14 +416,17 @@ def main():
                 'Foundation/Http/Middleware/TransformsRequest.php', 'Foundation/Http/Middleware/ConvertEmptyStringsToNull.php',
                 'Support/Defer/DeferredCallbackCollection.php', 'View/Component.php',
             ])), r'''
-                $app = require __DIR__.'/bootstrap/app.php';
-                $app->useBootstrapPath($bootstrap);
                 $_SERVER = ['REQUEST_METHOD'=>'GET', 'REQUEST_URI'=>'/up', 'HTTP_HOST'=>'kin.example',
-                            'HTTP_ACCEPT'=>'application/json'];
+                            'HTTP_ACCEPT'=>'application/json',
+                            'APP_CONFIG_CACHE'=>$bootstrap.'/cache/config.php',
+                            'APP_SERVICES_CACHE'=>$bootstrap.'/cache/services.php',
+                            'APP_PACKAGES_CACHE'=>$bootstrap.'/cache/packages.php',
+                            'APP_EVENTS_CACHE'=>$bootstrap.'/cache/events.php',
+                            'APP_ROUTES_CACHE'=>$bootstrap.'/cache/routes-v7.php'];
                 $_GET = ['name'=>'  Kin ', 'empty'=>'  ', 'password'=>'  keep  '];
-                $request = Illuminate\Http\Request::capture();
-                $app->handleRequest($request);
-                var_dump(http_response_code(), $app->isBooted(), $request->query());''')
+                require __DIR__.'/public/index.php';
+                var_dump(http_response_code(), $app->isBooted(), is_float(LARAVEL_START),
+                         $app->getCachedServicesPath() === $_SERVER['APP_SERVICES_CACHE'], $app['request']->query());''')
             probes['Router dispatch'] = (list(dict.fromkeys(standalone)), r'''
                 $app = new Illuminate\Container\Container;
                 $events = new Illuminate\Events\Dispatcher($app);
@@ -454,7 +457,12 @@ def main():
     failures = 0
     for name, (paths, probe) in probes.items():
         manifest = units.copy()
-        code = '$loader=require __DIR__."/vendor/autoload.php";\n'
+        front = name == 'Front controller'
+        if front:
+            if (app / 'storage/framework/maintenance.php').exists():
+                parser.error('use a fixture without a maintenance script')
+            manifest['public/index.php'] = None
+        code = '' if front else '$loader=require __DIR__."/vendor/autoload.php";\n'
         for path in paths:
             file = path if path.startswith('vendor/') else ILLUMINATE + path
             if path in preloads.get(name, ()):
@@ -463,7 +471,7 @@ def main():
             else:
                 manifest[file] = LOADER
         generated = {}
-        health_probe = name in ('Skeleton health', 'Skeleton kernel')
+        health_probe = front or name == 'Skeleton health'
         skeleton_probe = health_probe or name == 'Skeleton routes'
         if skeleton_probe or name in ('Package providers', 'Kernel handle'):
             # Laravel rewrites services.php when the configured provider list
@@ -497,13 +505,13 @@ def main():
         command = ['./php_blood', '--php', mode, str(len(source))]
         if args.filter:
             command.append('--filter')
-        if 'bootstrap/app.php' in probe:
+        if front or 'bootstrap/app.php' in probe:
             manifest.update(dict.fromkeys(['bootstrap/app.php', 'routes/console.php']))
         if skeleton_probe:
             manifest['routes/web.php'] = ILLUMINATE + 'Routing/RouteFileRegistrar.php'
         if name == 'Facade bootstrap':
             manifest[packages] = ILLUMINATE + 'Filesystem/Filesystem.php'
-        if name in ('Request capture', 'Kernel handle', 'Skeleton kernel'):
+        if front or name in ('Request capture', 'Kernel handle'):
             prefix = 'vendor/symfony/polyfill-mbstring/'
             manifest[prefix + 'Resources/unidata/lowerCase.php'] = prefix + 'Mbstring.php'
         for path, loader in manifest.items():
@@ -516,6 +524,8 @@ def main():
         missing = ['.laravel', 'resources/lang'] if 'Foundation/Application.php' in paths else []
         if name == 'Environment bootstrap':
             missing.extend(absent)
+        if front:
+            missing.append('storage/framework/maintenance.php')
         if skeleton_probe:
             missing.extend(['app/Listeners', f'{root.name}/cache/events.php', f'{root.name}/cache/routes-v7.php'])
         if paths == CONSOLE_KERNEL:
