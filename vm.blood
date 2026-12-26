@@ -2220,6 +2220,22 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             }
             write_slot(mut h, ins.words[3], .Bool(true), mut out)
         }
+        else if op == "select_include" {
+            // One path lookup, not a PHP instruction per rejected candidate.
+            // Each link stays within this include site's manifest.
+            let key = binary_text(read_value(h, ins.words[1], mut out))
+            let candidate = pc
+            while code[candidate].words[2] != key {
+                let target = code[candidate].target
+                if target <= candidate || target >= code.len() || code[target].words[0] != "select_include" {
+                    out.unsupported = true
+                    break
+                }
+                candidate = target
+            }
+            if out.unsupported { break }
+            next = candidate+1
+        }
         else if op == "guard_literal" {
             if read_value(h, ins.words[1], mut out) != literal(ins.words[2]) {
                 if ins.target == 0 { out.unsupported = true; break }
