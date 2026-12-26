@@ -180,6 +180,8 @@ The separate HTML `GET /` probe dispatches the skeleton’s web route through it
 
 Kin first compiles the welcome template into an empty private directory. The runner checks the entire file, including Laravel’s path comment, against both PHP’s standalone compilation and the application’s warmed cache. Only then does it supply Kin’s bytes as a linked source for the request in a second process. The running application cannot execute arbitrary files written to its scratch directory.
 
+`Uncached HTML GET /` repeats the request without `config:cache`. Both runtimes get the same test settings in `$_ENV` and discover the configuration files themselves. This still uses the package and service manifests and the verified compiled view.
+
 Laravel running on PHP issues a `cart` cookie for both runtimes. The middleware must recover `basket` for `cart` and return `null` for the same encrypted value under another name and for malformed input. Laravel checks the MAC with `hash_equals()` before decrypting. Even in weak typing mode PHP refuses to compare a number with a string. Kin checks both types before passing the bytes to OpenSSL’s `CRYPTO_memcmp`. The [upstream hash test](https://github.com/php/php-src/blob/php-8.5.7/ext/hash/tests/hash_equals.phpt) runs separately from the Zend selection.
 
 For this request the runner adds `--openssl` after `--iconv`. Kin uses libcrypto for AES-128-CBC and AES-256-CBC with exact key and IV lengths, standard padding and either Base64 or raw output. PHP writes `null` to the caller’s tag variable for CBC, even when it already holds a string. Other ciphers, key resizing, IV repair and general OpenSSL support are outside this experiment.

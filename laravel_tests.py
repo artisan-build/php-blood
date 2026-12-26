@@ -670,6 +670,10 @@ def main():
             echo file_get_contents($compiler->getCompiledPath($view));''')
         probes['HTML GET /'] = (front_paths, incoming + front_code % ('GET', '/', 'text/html') + r'''
             var_dump($app['request']->cookie('cart'), $app['request']->cookie('other'), $app['request']->cookie('invalid'));''')
+        probes['Uncached HTML GET /'] = (probes['Uncached GET /up'][0], r'''
+            $_ENV = ['SESSION_DRIVER'=>'array', 'CACHE_STORE'=>'array', 'LOG_CHANNEL'=>'stderr',
+                     'APP_KEY'=>str_repeat('x', 32), 'VIEW_COMPILED_PATH'=>$bootstrap.'/views'];
+            ''' + probes['HTML GET /'][1])
         probes['Welcome view'] = (front_paths, request_setup % ('GET', '/', 'text/html') + r'''
             require __DIR__.'/vendor/autoload.php';
             $app = require __DIR__.'/bootstrap/app.php';
@@ -683,7 +687,7 @@ def main():
     compiled_welcome = None
     for name, (paths, probe) in probes.items():
         stale_request = name == 'Stale HTML GET /up'
-        home = name == 'HTML GET /'
+        home = name in ('HTML GET /', 'Uncached HTML GET /')
         welcome = home or name == 'Welcome view'
         html_request = stale_request or name == 'HTML GET /up' or welcome
         template = WELCOME if welcome or name in ('Blade welcome source', 'Blade cold welcome') else HEALTH
@@ -692,7 +696,7 @@ def main():
         front = (args.defaults and not cold) or name == 'Front controller'
         manifest = units.copy()
         ordering = []
-        uncached = name in ('Uncached configuration', 'Uncached GET /up')
+        uncached = name in ('Uncached configuration', 'Uncached GET /up', 'Uncached HTML GET /')
         directories = ['config', 'vendor/laravel/framework/config'] if uncached else []
         if name in ('Config directory', 'Finder iterator', 'Config discovery'):
             directories = ['config']
@@ -736,13 +740,14 @@ def main():
                 cache.mkdir()
                 config = f'{root.name}/cache/config.php'
                 (cache / 'packages.php').write_bytes((app / packages).read_bytes())
+                if html_request:
+                    views_dir = root / 'views'
+                    views_dir.mkdir()
                 if default_providers and not uncached:
                     env = {f'APP_{key}_CACHE': str(cache / file) for key, file in [
                         ('CONFIG', 'config.php'), ('PACKAGES', 'packages.php'), ('SERVICES', 'services.php'),
                         ('ROUTES', 'routes-v7.php'), ('EVENTS', 'events.php')]}
                     if html_request:
-                        views_dir = root / 'views'
-                        views_dir.mkdir()
                         env['VIEW_COMPILED_PATH'] = str(views_dir)
                     if home:
                         # Only the isolated cache sees this disposable application key.
@@ -957,13 +962,13 @@ def main():
         for path in missing:
             if not (app / path).exists():
                 command.extend(['--missing-unit', path])
+        if html_request or name in ('Blade health render', 'Blade stale cache'):
+            for file, seconds in modified.items():
+                ordering[:0] = ['--mtime', file, str(seconds)]
         if cold or html_request or name in ('Blade health source', 'Blade welcome source', 'Blade health render', 'Blade stale cache'):
             body = (app / template).read_bytes()
             ordering[:0] = ['--asset', template, str(len(body))]
             source += body
-        if html_request or name in ('Blade health render', 'Blade stale cache'):
-            for file, seconds in modified.items():
-                ordering.extend(['--mtime', file, str(seconds)])
         if args.artisan:
             folder = 'vendor/symfony/console/Resources'
             for file in sorted((app / folder).rglob('*')):
