@@ -54,6 +54,18 @@ COMPONENTS = {
                         'StreamableInputInterface', 'InputDefinition')], r'''
         $input = new Symfony\Component\Console\Input\ArgvInput(['artisan', '--version']);
         var_dump($input->hasParameterOption('--version'), $input->hasParameterOption('--help'));'''),
+    'Console output': ([
+        *(f'vendor/symfony/console/Output/{name}.php' for name in
+          ('ConsoleOutput', 'StreamOutput', 'Output', 'OutputInterface', 'ConsoleOutputInterface')),
+        *(f'vendor/symfony/console/Formatter/{name}.php' for name in
+          ('OutputFormatter', 'WrappableOutputFormatterInterface', 'OutputFormatterInterface',
+           'OutputFormatterStyle', 'OutputFormatterStyleInterface', 'OutputFormatterStyleStack')),
+        'vendor/symfony/console/Color.php', 'vendor/symfony/service-contracts/ResetInterface.php',
+    ], r'''
+        $out = new Symfony\Component\Console\Output\ConsoleOutput;
+        var_dump($out->isDecorated());
+        $out->writeln('<info>Kin</info>');
+        $out->getErrorOutput()->writeln('error');'''),
     'Application paths': (APPLICATION, r'''
         spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
         $app = (new ReflectionClass(Illuminate\Foundation\Application::class))->newInstanceWithoutConstructor();

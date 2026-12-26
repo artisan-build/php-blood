@@ -41,7 +41,7 @@ priv fn window_builtin(op: str) -> bool {
     if random_builtin(op) { return true }
     if op == "header" || op == "header_remove" || op == "http_response_code" { return true }
     if op == "headers_sent" || op == "headers_list" || op == "flush" { return true }
-    if op == "php_sapi_name" || op == "ini_parse_quantity" || op == "parse_ini_string" || op == "parse_ini_file" { return true }
+    if op == "php_sapi_name" || op == "php_uname" || op == "ini_parse_quantity" || op == "parse_ini_string" || op == "parse_ini_file" { return true }
     if op == "tmpfile" || context_builtin(op) || wrapper_builtin(op) { return true }
     if op == "str_getcsv" || op == "get_resources" || op == "fopen" || stream_builtin(op) { return true }
     if autoload_builtin(op) { return true }
@@ -98,7 +98,7 @@ priv fn window_required(op: str) -> u64 {
     if calendar_builtin(op) { return 1 }
     if op == "json_encode" || op == "json_decode" || op == "json_validate" { return 1 }
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return 0 }
-    if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" { return 0 }
+    if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" || op == "php_uname" { return 0 }
     if op == "get_html_translation_table" || op == "localeconv" { return 0 }
     if class_probe(op) { return 1 }
     if op == "md5" || op == "sha1" || file_digest(op) { return 1 }
@@ -219,6 +219,7 @@ priv fn window_labels(op: str) -> Vec<str> {
     if op == "json_validate" { return ["json", "depth", "flags"] }
     if declared_listing(op) || op == "get_included_files" || op == "get_required_files" { return [] }
     if op == "json_last_error" || op == "json_last_error_msg" || op == "php_sapi_name" { return [] }
+    if op == "php_uname" { return ["mode"] }
     if class_listing(op) { return ["object_or_class", "autoload"] }
     if class_probe(op) { return [op[0..op.len()-7].clone(), "autoload"] }
     if formatting(op) || op == "pack" { return ["format", "values"] }
@@ -971,7 +972,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "json" => "string", "associative" => if op == "localtime" { "bool" } else { "?bool" },
             "class" | "trait" | "enum" | "interface" | "protocol" | "filter_name" => "string",
             "format" => if op == "str_word_count" { "int" } else { "string" },
-            "mode" => if op == "round" { "RoundingMode|int" } else if op == "fopen" { "string" } else { "int" },
+            "mode" => if op == "round" { "RoundingMode|int" } else if op == "fopen" || op == "php_uname" { "string" } else { "int" },
             "characters" => if op == "str_word_count" { "?string" } else { "string" },
             "break" => "string", "width" => "int",
             "str" | "pattern" | "subject" => "string", "token" | "delimiter" => "?string",
@@ -1168,6 +1169,23 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     }
     if op == "define" { return register_constant(mut h, binary_text(args[0]), args[1], false, [], mut out) }
     if op == "constant" || op == "defined" { return .Null }
+    if op == "php_uname" {
+        // Only the OS and architecture belong to the pinned CLI profile.
+        // Never substitute the host's node name or kernel information.
+        if args.is_empty() { out.unsupported = true; return .Null }
+        let .Binary(mode) = args[0] else { assert false; return .Null }
+        if mode.len() != 1 {
+            out.fatal = "ValueError: php_uname(): Argument #1 ($$mode) must be a single character"
+        } else {
+            match binary_text(args[0]) {
+                "s" => { return named_constant(h, "PHP_OS") },
+                "m" => { return .Binary(std.bytes.of_str("x86_64")) },
+                "a" | "n" | "r" | "v" => { out.unsupported = true },
+                _ => { out.fatal = "ValueError: php_uname(): Argument #1 ($$mode) must be one of \"a\", \"m\", \"n\", \"r\", \"s\", or \"v\"" },
+            }
+        }
+        return .Null
+    }
     if op == "parse_ini_string" || op == "parse_ini_file" {
         let first = out.notices.len()
         let result = parse_ini_text(mut h, args, op == "parse_ini_file", mut out)

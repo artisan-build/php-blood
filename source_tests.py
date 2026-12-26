@@ -4176,6 +4176,10 @@ foreach (['stdout', 'stderr', 'output'] as $name) {
         foreach(['PHP_OUTPUT_HANDLER_START','PHP_URL_PORT','PREG_OFFSET_CAPTURE','MT_RAND_PHP','Values'] as $name){
             $r=new ReflectionConstant($name);var_dump($r->getExtensionName(),$r->getValue(),$r->isDeprecated());
         }''')
+    compare_source('uname modes count bytes before checking the mode', br'''<?php
+        foreach(['s','m','S',"s\0", "\xff",'long',[]] as $mode){
+            try{var_dump(php_uname(mode:$mode));}catch(Throwable $e){echo get_class($e),$e->getMessage();}
+        }''')
     compare_source('version lookup stops at a null byte even when extension_loaded does not', br'''<?php
         var_dump(phpversion(null),zend_version(),php_ini_loaded_file(),php_ini_scanned_files());
         foreach(get_loaded_extensions() as $name){
