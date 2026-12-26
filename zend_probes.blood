@@ -75,6 +75,7 @@ priv fn zend_method(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
 priv fn zend_test_builtin(op: str) -> bool {
     if !op.starts_with("zend_") { return false }
     match op {
+        "zend_weakmap_attach" | "zend_weakmap_remove" => true,
         "zend_get_unit_enum" | "zend_test_nullable_array_return" | "zend_test_void_return" | "zend_test_deprecated" |
         "zend_test_deprecated_attr" | "zend_test_deprecated_nodiscard" | "zend_test_nodiscard" | "zend_iterable" => true,
         _ => quantity_probe(op) || !zend_union(op).is_empty(),
@@ -91,6 +92,24 @@ priv fn zend_union(op: str) -> str {
 }
 
 priv fn zend_probe_result(mut h: Heap, op: str, args: Vec<Value>, mut pending: u64, mut out: Output) -> Value {
+    if op == "zend_weakmap_attach" || op == "zend_weakmap_remove" {
+        if !(args[0] is .Object(_)) {
+            out.fatal = "TypeError: $op(): Argument #1 ($$object) must be of type object, ${given_type(h, args[0])} given"
+            return .Null
+        }
+        // zend_test owns a request-wide hash table, not a visible WeakMap object.
+        if h.test_weakmap == 0 {
+            let table = allocate(mut h)
+            h.test_weakmap = create(mut h, .Array(table))
+        }
+        let .Array(table) = h.cells[h.test_weakmap].value else { assert false; return .Null }
+        let found = position(h.tables[table], args[0]) < h.tables[table].entries.len()
+        let remove = op == "zend_weakmap_remove"
+        if found != remove { return .Bool(false) }
+        let value = if remove { Value.Null } else { args[1].clone() }
+        let _ = weak_offset(mut h, table, if remove { "unset" } else { "copy" }, args[0], move value, mut out)
+        return .Bool(true)
+    }
     if op == "zend_get_unit_enum" { return .Object(enum_singleton(mut h, "ZendTestUnitEnum", "Foo")) }
     if op == "zend_test_nodiscard" || op == "zend_test_deprecated_nodiscard" { return .Int(1) }
     if op == "zend_iterable" {

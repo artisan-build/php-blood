@@ -293,6 +293,23 @@ bool(true)
     for section, expected in [(b'', b'bool(false)\n' * 3), (module + quantity, b'bool(true)\nbool(true)\nstring(2) "2K"\n')]:
         if check_fixture(Path('module.phpt'), parse_fixture(title + section + probe + expected)) != 'pass':
             raise SystemExit('zend_test leaked across fixture boundaries')
+    attachments = title + module + b'''--FILE--
+<?php
+$k = new stdClass;
+$r = WeakReference::create($k);
+var_dump(zend_weakmap_attach($k, $k), zend_weakmap_attach($k, null));
+unset($k);
+gc_collect_cycles();
+var_dump($r->get() === null, zend_weakmap_remove($r->get()), $r->get() === null);
+--EXPECT--
+bool(true)
+bool(false)
+bool(false)
+bool(true)
+bool(true)
+'''
+    if check_fixture(Path('attachments.phpt'), parse_fixture(attachments)) != 'pass':
+        raise SystemExit('zend_test weak attachments lost their request-wide value root')
     mb = b'--EXTENSIONS--\nmbstring\n'
     for section in [mb + function, mb + b'mbstring\n', b'--INI--\nzend.script_encoding=Shift_JIS\n',
                     mb + b'--INI--\ninternal_encoding=arbitrary\n']:
