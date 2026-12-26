@@ -71,6 +71,13 @@ priv fn file_info_value(mut h: Heap, code: Vec<Instruction>, id: u64, method: st
     if inherits(h.tables[id], "DirectoryIterator") {
         if method == "getPath" { return .Binary(move path) }
         let leaf = directory_leaf(h, id)
+        // Both dot entries in a confirmed listing are directories. No need
+        // to resolve the parent beyond the supplied tree to answer this.
+        if leaf == "." || leaf == ".." {
+            if method == "isFile" || method == "isLink" { return .Bool(false) }
+            if method == "isDir" { return .Bool(true) }
+            if method == "getType" { return .Binary(std.bytes.of_str("dir")) }
+        }
         if leaf.is_empty() && method == "getPathname" { return .Binary([]) }
         path.push('/')
         for b in std.bytes.of_str(leaf) { path.push(b) }
