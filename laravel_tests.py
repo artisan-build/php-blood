@@ -568,7 +568,8 @@ def main():
                     }
                 }''')
     if args.artisan:
-        probes = {'artisan --version': ([], '--version')}
+        probes = {'artisan --version': ([], ['--version']),
+                  'artisan route:list --json': ([], ['route:list', '--json'])}
     elif args.defaults:
         probes = {f'{method} {uri}': (front_paths, front_code % (method, uri)) for method, uri in [
             ('GET', '/up'), ('HEAD', '/up'), ('POST', '/up'), ('GET', '/missing')]}
@@ -646,7 +647,7 @@ def main():
                     # Artisan exits rather than returning to the caller.
                     trace = root / 'trace.php'
                     trace.write_text('<?php register_shutdown_function(function(){echo PHP_EOL,json_encode(get_included_files());});')
-                    invocation = ['artisan', probe]
+                    invocation = ['artisan', *probe]
                     warmup = ['-d', f'auto_prepend_file={trace}', *invocation]
                     manifest['bootstrap/app.php'] = None
                 else:
@@ -783,7 +784,7 @@ def main():
                     body = file.read_bytes()
                     ordering.extend(['--asset', str(file.relative_to(app)), str(len(body))])
                     source += body
-            ordering.extend(['--directory-order', folder, ','.join(directory_entries(folder)), '--', probe])
+            ordering.extend(['--directory-order', folder, ','.join(directory_entries(folder)), '--', *probe])
         timeout = 600 if args.artisan or (uncached and front) else 240 if health_probe or uncached or name == 'Kernel handle' else 60
         filename = app / ('artisan' if args.artisan else 'probe.php')
         actual = subprocess.run(command + ['--source-name', str(filename), *ordering], cwd=app if args.artisan else None,

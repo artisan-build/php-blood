@@ -1070,6 +1070,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             offset += 3
         }
         let units: Vec<SourceUnit> = []
+        let entry_limit: u64 = if application { 640 } else if bundled { 128 } else { 64 }
         let supplied = input.len()
         let cursor: u64 = 0
         while args.len() > offset && (args[offset] == "--source-unit" || args[offset] == "--prepend-unit" || args[offset] == "--missing-unit" || args[offset] == "--loader-unit") {
@@ -1096,13 +1097,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             // Bound each computed include's fan-out independently. A bundled
             // class loader need not displace the startup loader's candidates.
             supplied += loader.len()
-            if supplied > budget || units.len() >= (if application { 576 } else if bundled { 128 } else { 64 }) { return 2 }
+            if supplied > budget || units.len() >= entry_limit { return 2 }
             let siblings: u64 = 0
             for old in units {
                 if old.name == name { return 2 }
                 if old.loader == loader { siblings += 1 }
             }
-            if siblings >= (if application && !loader.is_empty() { 512 } else { 64 }) { return 2 }
+            if siblings >= (if application && !loader.is_empty() { 576 } else { 64 }) { return 2 }
             if !unit_name(name) { return 2 }
             units.push(SourceUnit { name: name.clone(), source: move source, short_tags, prepend, missing, loader: move loader })
             offset += width
@@ -1133,7 +1134,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             }
             // Data files participate in reads and listings, never in the compiler's units.
             while application && offset < args.len() && args[offset] == "--asset" {
-                if offset+2 >= args.len() || h.source_files.len()+h.missing_files.len() > 576 { return 2 }
+                if offset+2 >= args.len() || h.source_files.len()+h.missing_files.len() > entry_limit { return 2 }
                 let name = args[offset+1]
                 let size = std.num.parse_u64(args[offset+2]) ?? return 2
                 if !unit_name(name) || size > helpers.len()-cursor { return 2 }
