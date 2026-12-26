@@ -1069,8 +1069,16 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
                 std.text.from_utf8_slice(helpers[cursor-size..cursor]) ?? return 2
             } else { args[offset+2].clone() }
             supplied += name.len()+source.len()
-            if supplied > 1048576 || units.len() >= 64 { return 2 }
-            for old in units { if old.name == name { return 2 } }
+            // Bound each computed include's fan-out independently. A bundled
+            // class loader need not displace the startup loader's candidates.
+            supplied += loader.len()
+            if supplied > 1048576 || units.len() >= (if bundled { 128 } else { 64 }) { return 2 }
+            let siblings: u64 = 0
+            for old in units {
+                if old.name == name { return 2 }
+                if old.loader == loader { siblings += 1 }
+            }
+            if siblings >= 64 { return 2 }
             for part in name.split("/") {
                 if part.is_empty() || part == "." || part == ".." { return 2 }
             }

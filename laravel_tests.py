@@ -9,13 +9,35 @@ import subprocess
 ILLUMINATE = 'vendor/laravel/framework/src/Illuminate/'
 LOADER = 'vendor/composer/ClassLoader.php'
 BOOT = 'vendor/composer/autoload_real.php'
+CONTAINER = ['vendor/psr/container/src/ContainerInterface.php', 'Contracts/Container/Container.php',
+             'Reflection/Traits/ReflectsClosures.php', 'Container/Container.php']
+APPLICATION = [*CONTAINER, 'Macroable/Traits/Macroable.php', 'Contracts/Foundation/Application.php',
+               'Contracts/Foundation/CachesConfiguration.php', 'Contracts/Foundation/CachesRoutes.php',
+               'vendor/symfony/http-kernel/HttpKernelInterface.php', 'Foundation/Application.php']
+PROVIDERS = [
+    *APPLICATION, 'Foundation/Configuration/ApplicationBuilder.php', 'Events/EventServiceProvider.php',
+    'Support/ServiceProvider.php', 'Log/LogServiceProvider.php', 'Log/Context/ContextServiceProvider.php',
+    'Support/Env.php', 'Routing/RoutingServiceProvider.php', 'Foundation/Bootstrap/RegisterProviders.php',
+    'Foundation/Http/Middleware/PreventRequestsDuringMaintenance.php',
+    'Foundation/Http/Middleware/Concerns/ExcludesPaths.php', 'Collections/Arr.php',
+    'Foundation/Support/Providers/RouteServiceProvider.php', 'Support/Traits/ForwardsCalls.php',
+    *(f'vendor/phpoption/phpoption/src/PhpOption/{name}.php' for name in ('Option', 'Some', 'None')),
+    *(f'vendor/vlucas/phpdotenv/src/Repository/{name}.php' for name in
+      ('RepositoryBuilder', 'AdapterRepository', 'RepositoryInterface')),
+    *(f'vendor/vlucas/phpdotenv/src/Repository/Adapter/{name}.php' for name in
+      ('ServerConstAdapter', 'AdapterInterface', 'ReaderInterface', 'WriterInterface', 'EnvConstAdapter',
+       'PutenvAdapter', 'MultiReader', 'MultiWriter', 'ImmutableWriter')),
+]
 COMPONENTS = {
     'Composer': ([], r'var_dump(get_class($loader), array_keys($GLOBALS["__composer_autoload_files"]));'),
     'retry': ([], r'var_dump(retry(3, function($n) { echo $n; if ($n < 3) throw new Exception; return "ok"; }));'),
-    'Container': (['vendor/psr/container/src/ContainerInterface.php',
-                   'Contracts/Container/Container.php', 'Reflection/Traits/ReflectsClosures.php',
-                   'Container/Container.php'],
+    'Container': (CONTAINER,
                   r'$app=new Illuminate\Container\Container; $app->instance("key",42); var_dump($app->make("key"));'),
+    'Application paths': (APPLICATION, r'''
+        spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
+        $app = (new ReflectionClass(Illuminate\Foundation\Application::class))->newInstanceWithoutConstructor();
+        $app->setBasePath(__DIR__);
+        var_dump($app->version(), $app->make('path.bootstrap'), $app->make('path.lang'));'''),
     'Arr': (['Macroable/Traits/Macroable.php', 'Collections/Arr.php'],
             r'var_dump(Illuminate\Support\Arr::get(["a"=>["b"=>42]],"a.b"));'),
     'Str': (['Macroable/Traits/Macroable.php', 'Support/Str.php'],
@@ -27,6 +49,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('app', type=Path)
     parser.add_argument('--php', required=True, type=Path)
+    parser.add_argument('--bootstrap', action='store_true', help='also require bootstrap/app.php (PSR-4 install)')
     args = parser.parse_args()
     app = args.app.resolve()
     php = [args.php.resolve(), '-n']
@@ -41,18 +64,43 @@ def main():
         if path.endswith('/bootstrap.php'):
             for helper in sorted((app / path).parent.glob('bootstrap[0-9]*.php')):
                 units[str(helper.relative_to(app))] = None
+    probes = COMPONENTS.copy()
+    if args.bootstrap:
+        probes['Bootstrap'] = (PROVIDERS, r'''
+            spl_autoload_register(function ($class) { echo $class, "\n"; }, true, true);
+            $app = require __DIR__.'/bootstrap/app.php';
+            var_dump(get_class($app), $app->version(), $app->make('app') === $app,
+                     $app->basePath(), $app->bound('events'), $app->bound('router'),
+                     $app->isBooted());''')
     failures = 0
-    for name, (paths, probe) in COMPONENTS.items():
+    for name, (paths, probe) in probes.items():
         files = [p if p.startswith('vendor/') else ILLUMINATE + p for p in paths]
         code = '$loader=require __DIR__."/vendor/autoload.php";\n' + probe
         reference = subprocess.run(php + ['-r', code], cwd=app, capture_output=True, timeout=30, check=True)
         source = ('<?php ' + code).encode()
         command = ['./php_blood', '--php', '--bundle', str(len(source))]
-        for path, loader in (units | dict.fromkeys(files, LOADER)).items():
+        manifest = units | dict.fromkeys(files, LOADER)
+        if paths == PROVIDERS:
+            manifest.update(dict.fromkeys(['bootstrap/app.php', 'routes/console.php']))
+        for path, loader in manifest.items():
             body = (app / path).read_bytes()
             command.extend(['--loader-unit', loader] if loader else ['--source-unit'])
             command.extend([path, str(len(body))])
             source += body
+        # Composer tries multiple directories for Illuminate\Support. Only
+        # declare a failed lookup when the fixture proves the file is absent.
+        missing = ['.laravel', 'resources/lang'] if 'Foundation/Application.php' in paths else []
+        for path in paths:
+            if not path.startswith(('Collections/', 'Support/', 'Reflection/')):
+                continue
+            directory, suffix = path.split('/', 1)
+            for prefix in ('Macroable', 'Collections', 'Conditionable', 'Reflection'):
+                if prefix == directory:
+                    break
+                missing.append(f'{ILLUMINATE}{prefix}/{suffix}')
+        for path in missing:
+            if not (app / path).exists():
+                command.extend(['--missing-unit', path])
         actual = subprocess.run(command + ['--source-name', str(app / 'probe.php')],
                                 input=source, capture_output=True, timeout=30)
         if (actual.returncode, actual.stdout, actual.stderr) != (0, reference.stdout, reference.stderr):
