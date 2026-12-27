@@ -661,10 +661,36 @@ def main():
                     $job->fire();
                     var_dump($job->isDeleted(), $queue->size());
                 ''')
-                probes['Eloquent database sessions'] = (polyfills.copy(), database + r'''
+                users = database + r'''
                     Illuminate\Support\Facades\Facade::setFacadeApplication($app);
                     $migration = require __DIR__.'/database/migrations/0001_01_01_000000_create_users_table.php';
                     $migration->up();
+                '''
+                probes['Eloquent session guard'] = (polyfills.copy(), users + r'''
+                    $sqlite->table('users')->insert(['id'=>5, 'name'=>'Ada', 'email'=>'ada@example.test', 'password'=>'unused']);
+                    $provider = new Illuminate\Auth\EloquentUserProvider(new Illuminate\Hashing\BcryptHasher, App\Models\User::class);
+                    $id = str_repeat('x', 40);
+                    for ($i = 0; $i < 3; $i++) {
+                        $handler = new Illuminate\Session\DatabaseSessionHandler($sqlite, 'sessions', 60);
+                        $store = new Illuminate\Session\Store('kin', $handler, $id);
+                        $store->start();
+                        $guard = new Illuminate\Auth\SessionGuard('web', $provider, $store);
+                        $guard->setCookieJar(new Illuminate\Cookie\CookieJar);
+                        var_dump($guard->id());
+                        if ($i === 0) {
+                            $token = $store->token();
+                            var_dump($guard->loginUsingId(42), $guard->loginUsingId(5)->name);
+                            var_dump($id !== $store->getId(), $token !== $store->token());
+                        } elseif ($i === 1) {
+                            var_dump($guard->user()->toArray());
+                            $guard->logout();
+                            var_dump($guard->guest());
+                        }
+                        $id = $store->getId();
+                        $store->save();
+                    }
+                ''')
+                probes['Eloquent database sessions'] = (polyfills.copy(), users + r'''
                     $handler = new Illuminate\Session\DatabaseSessionHandler($sqlite, 'sessions', 60);
                     var_dump($handler->validateId('a'), $handler->read('a'));
                     var_dump($handler->write('a', "one\0two"), $handler->read('a'));
@@ -1079,8 +1105,11 @@ def main():
             manifest['database/migrations/0001_01_01_000001_create_cache_table.php'] = None
         if name in ('Eloquent database queue', 'Eloquent queued model'):
             manifest['database/migrations/0001_01_01_000002_create_jobs_table.php'] = None
-        if name == 'Eloquent database sessions':
+        database_session = name in ('Eloquent database sessions', 'Eloquent session guard')
+        if database_session:
             manifest['database/migrations/0001_01_01_000000_create_users_table.php'] = None
+        if name == 'Eloquent session guard':
+            manifest['app/Models/User.php'] = LOADER
         ordering = []
         uncached = name in ('Uncached configuration', 'Uncached GET /up', 'Uncached HTML GET /')
         directories = ['config', 'vendor/laravel/framework/config'] if uncached else []
@@ -1310,7 +1339,7 @@ def main():
             command.extend(['--session-interfaces', '--pdo-constants'])
         elif eloquent:
             command.append('--iconv')
-            if name == 'Eloquent database sessions':
+            if database_session:
                 command.append('--session-interfaces')
             command.append('--pdo-sqlite' if sqlite_probe else '--pdo-constants')
         elif name == 'Environment file':
