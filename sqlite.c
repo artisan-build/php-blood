@@ -39,7 +39,7 @@ static int authorize(void *ctx, int op, const char *a, const char *b,
                       !sqlite3_stricmp(b, "json_extract") || !sqlite3_stricmp(b, "json_type") ||
                       !sqlite3_stricmp(b, "json_array_length") || !sqlite3_stricmp(b, "json_patch") ||
                       !sqlite3_stricmp(b, "json") || !sqlite3_stricmp(b, "ifnull") ||
-                      !sqlite3_stricmp(b, "sum") || !sqlite3_stricmp(b, "max") ||
+                      !sqlite3_stricmp(b, "sum") || !sqlite3_stricmp(b, "avg") || !sqlite3_stricmp(b, "max") ||
                       !sqlite3_stricmp(b, "min"))) return SQLITE_OK;
     }
     return SQLITE_DENY;

@@ -60,10 +60,14 @@ priv fn query_field(mut h: Heap, table: u64, keys: Vec<Value>, move value: Value
 
 priv fn query_parser(op: str) -> bool { op == "parse_str" || op == "mb_parse_str" }
 
-// mbstring substitutes one question mark per maximal malformed UTF-8 prefix.
 priv fn query_bytes(raw: Vec<u8>, mb: bool) -> Vec<u8> {
     let .Binary(bytes) = decode_url(raw, false) else { assert false; return [] }
     if !mb { return move bytes }
+    mb_text(bytes, false)
+}
+
+// mbstring substitutes one question mark per maximal malformed UTF-8 prefix.
+priv fn mb_text(bytes: Vec<u8>, ascii: bool) -> Vec<u8> {
     let result: Vec<u8> = []
     let i: u64 = 0
     while i < bytes.len() {
@@ -71,7 +75,7 @@ priv fn query_bytes(raw: Vec<u8>, mb: bool) -> Vec<u8> {
         let first = bytes[i]
         i += 1
         if first < 128 { result.push(first); continue }
-        if first < 194 || first > 244 { result.push(63); continue }
+        if ascii || first < 194 || first > 244 { result.push(63); continue }
         let width: u64 = if first < 224 { 2 } else if first < 240 { 3 } else { 4 }
         while i < bytes.len() && i-start < width {
             let b = bytes[i]
