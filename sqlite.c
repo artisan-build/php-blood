@@ -3,6 +3,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+size_t kin_sqlite_version(uint8_t *out, size_t cap) {
+    const char *version = sqlite3_libversion();
+    size_t n = strlen(version);
+    if (n > cap) return 0;
+    memcpy(out, version, n);
+    return n;
+}
+
 // Only accept the operations needed by the in-memory query builder. In
 // particular, ATTACH (including VACUUM INTO), PRAGMAs and temp schemas fail.
 static int authorize(void *ctx, int op, const char *a, const char *b,

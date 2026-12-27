@@ -616,6 +616,33 @@ def main():
                     $b = $store->lock('order', 3600, 'b');
                     var_dump($a->get(), $b->get(), $b->release(), $a->release(), $b->get(), $b->release());
                 ''')
+                probes['Eloquent database queue'] = (polyfills.copy(), database + r'''
+                    foreach ([PDO::ATTR_DRIVER_NAME, PDO::ATTR_SERVER_VERSION, PDO::ATTR_CLIENT_VERSION] as $attr) {
+                        var_dump($sqlite->getPdo()->getAttribute($attr));
+                    }
+                    Illuminate\Support\Facades\Facade::setFacadeApplication($app);
+                    $migration = require __DIR__.'/database/migrations/0001_01_01_000002_create_jobs_table.php';
+                    $migration->up();
+                    class ProcessOrder {
+                        public function handle($job, $data) {
+                            var_dump($job->attempts(), Order::findOrFail($data['id'])->items);
+                            if ($job->attempts() === 1) $job->release(0);
+                            else $job->delete();
+                        }
+                    }
+                    $queue = new Illuminate\Queue\DatabaseQueue($sqlite, 'jobs', 'orders', 3600);
+                    $queue->setContainer($app);
+                    $payload = json_encode(['job'=>'ProcessOrder@handle','data'=>['id'=>7]]);
+                    var_dump($queue->pushRaw($payload), $queue->pushRaw($payload, 'other'));
+                    $job = $queue->pop();
+                    var_dump($queue->reservedSize(), $queue->pop());
+                    $job->fire();
+                    var_dump($job->isReleased(), $queue->pendingSize(), $queue->reservedSize());
+                    $retry = $queue->pop();
+                    var_dump($retry->getJobId(), $retry->getRawBody() === $payload);
+                    $retry->fire();
+                    var_dump($retry->isDeleted(), $queue->size(), $queue->size('other'));
+                ''')
                 probes['Eloquent routes'] = (polyfills.copy(), database + r'''
                     $router = $app['router'];
                     $kernel = new Illuminate\Foundation\Http\Kernel($app, $router);
@@ -999,6 +1026,8 @@ def main():
         manifest = units.copy()
         if name == 'Eloquent database cache':
             manifest['database/migrations/0001_01_01_000001_create_cache_table.php'] = None
+        if name == 'Eloquent database queue':
+            manifest['database/migrations/0001_01_01_000002_create_jobs_table.php'] = None
         ordering = []
         uncached = name in ('Uncached configuration', 'Uncached GET /up', 'Uncached HTML GET /')
         directories = ['config', 'vendor/laravel/framework/config'] if uncached else []

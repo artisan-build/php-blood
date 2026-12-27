@@ -20,7 +20,7 @@ priv fn weak_wrapper(mut h: Heap, target: Option<u64>) -> Value {
     .Object(id)
 }
 
-priv fn weak_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Output) -> bool {
+priv fn weak_call(mut h: Heap, code: Vec<Instruction>, pc: u64, w: Vec<str>, mut out: Output) -> bool {
     let factory = std.text.eq_ignore_ascii_case(w[1], "WeakReference::create")
     let receiver = if factory { 0 } else { h.vars[variable(w[3])] }
     let method = if factory { "create" } else {
@@ -58,11 +58,6 @@ priv fn weak_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: Out
         write_slot(mut h, w[2], move value, mut out)
         return true
     }
-    let args = allocate(mut h)
-    for item in actual {
-        let c = create(mut h, item.clone())
-        append_dense(mut h, args, c)
-    }
-    internal_exception(mut h, code, method, "WeakReference", if method == "create" { 0 } else { receiver }, args, mut out)
+    native_method_error(mut h, code, pc, method, "WeakReference", if method == "create" { 0 } else { receiver }, actual, mut out)
     true
 }

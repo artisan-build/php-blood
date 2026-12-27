@@ -147,6 +147,15 @@ priv fn dynamic_method(h: Heap, code: Vec<Instruction>, receiver: Value, method:
     resolve_method(h, code, receiver, method, mut out)
 }
 
+priv fn native_static_binding(code: Vec<Instruction>, owner: str, name: str) -> Binding {
+    let b = binding(code.len())
+    b.scope = owner.clone()
+    b.called = owner.clone()
+    b.unbound = true
+    b.builtin = "$owner::$name"
+    b
+}
+
 priv fn resolve_method(h: Heap, code: Vec<Instruction>, subject: Value, method: str, mut out: Output) -> Binding {
     let receiver = forwarded_receiver(h, code, subject, method)
     let parts = method.split("::")
@@ -160,10 +169,13 @@ priv fn resolve_method(h: Heap, code: Vec<Instruction>, subject: Value, method: 
         b.builtin = parts[parts.len()-1].clone()
         return b
     }
+    if std.text.eq_ignore_ascii_case(owner, "WeakReference") && std.text.eq_ignore_ascii_case(parts[parts.len()-1], "create") {
+        return native_static_binding(code, "WeakReference", "create")
+    }
     if class_kind(code, owner) == "enum" {
         let canonical = reflected_name(h, code, owner)
         for name in enum_methods(code, canonical) {
-            if std.text.eq_ignore_ascii_case(name, parts[parts.len()-1]) { return enum_binding(code, canonical, name) }
+            if std.text.eq_ignore_ascii_case(name, parts[parts.len()-1]) { return native_static_binding(code, canonical, name) }
         }
     }
     if parts.len() == 1 && receiver is .Object(id) && (h.tables[id].instant is .Some(_) || h.tables[id].timezone is .Some(_)) && implementation(code, owner, method) == code.len() {
@@ -828,6 +840,12 @@ priv fn invoke_callable(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: O
         let _ = invoke_instant(mut h, code, pc, header, receiver, offset, mut out)
         h.strict = strict
         release(mut h, receiver)
+        return pc+1
+    }
+    if b.builtin == "WeakReference::create" {
+        let args: Vec<str> = ["invoke", b.builtin.clone(), w[2].clone(), "this"]
+        for i in offset..w.len() { args.push(w[i].clone()) }
+        let _ = weak_call(mut h, code, pc, args, mut out)
         return pc+1
     }
     if !b.builtin.is_empty() && class_kind(code, b.scope) == "enum" {

@@ -1,6 +1,7 @@
 namespace php_blood
 
 priv extern service Sqlite {
+    fn version(mut output: [u8]) -> u64 = "kin_sqlite_version"
     fn run(sql: [u8], args: [u8], mut image: [u8], mut state: [i64], mut rows: [u8]) -> i64 = "kin_sqlite"
 }
 
@@ -54,6 +55,7 @@ priv fn sqlite_transaction(mut db: MemoryDatabase, command: str) -> bool {
 
 priv fn sqlite_classes() -> str {
     let s = "const PARAM_NULL=0,PARAM_INT=1,PARAM_STR=2,PARAM_LOB=3,PARAM_BOOL=5;"
+    s.push("const ATTR_DRIVER_NAME=16,ATTR_SERVER_VERSION=4,ATTR_CLIENT_VERSION=5;")
     s.push("const ATTR_CASE=8,CASE_NATURAL=0,ATTR_ERRMODE=3,ERRMODE_EXCEPTION=2,ATTR_ORACLE_NULLS=11,NULL_NATURAL=0,ATTR_STRINGIFY_FETCHES=17;")
     s.push("public static function connect(string $$dsn,?string $$username=null,?string $$password=null,?array $$options=null){return new Pdo\\Sqlite($$dsn,$$username,$$password,$$options);}")
     s.push("function prepare(string $$query){return new PDOStatement($$this,$$query);}}")
@@ -109,6 +111,23 @@ priv fn sqlite_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
     }
     if connection {
         let method = std.text.ascii_lower_str(w[1])
+        if method == "getattribute" {
+            if w.len() != 5 { out.unsupported = true; return true }
+            let result: Value = match read_value(h, w[4], mut out) {
+                .Int(16) => .Binary(std.bytes.of_str("sqlite")),
+                .Int(4) | .Int(5) => {
+                    let bytes = std.bytes.of_str(std.text.repeat("\0", 64))
+                    let length = Sqlite.version(mut bytes)
+                    if length == 0 { out.unsupported = true; return true }
+                    bytes.truncate(length)
+                    Value.Binary(move bytes)
+                },
+                .Int(3) => .Int(2), .Int(8) | .Int(11) => .Int(0), .Int(17) => .Bool(false),
+                _ => { out.unsupported = true; return true },
+            }
+            write_slot(mut h, w[2], move result, mut out)
+            return true
+        }
         if method == "quote" {
             if w.len() < 5 || w.len() > 6 { out.unsupported = true; return true }
             let input = read_value(h, w[4], mut out)
