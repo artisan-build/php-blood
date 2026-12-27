@@ -559,6 +559,8 @@ def main():
                     var_dump($buyers->insertOrIgnoreReturning($batch)->toJson());
                     var_dump($buyers->upsert([['id'=>5,'name'=>'Bea'], ['id'=>12,'name'=>'Kai']], ['id'], ['name']));
                     var_dump($buyers->orderBy('id')->get()->toJson());
+                    // Raw dumps also check handle reuse after the schema builder's collection loops.
+                    var_dump($sqlite->select('select id, name from buyers where id in (?, ?) order by id', [3, 9]));
                 ''')
                 probes['Eloquent named bindings'] = (polyfills.copy(), r'''
                     $sqlite = new Illuminate\Database\SQLiteConnection(new PDO('sqlite::memory:'));

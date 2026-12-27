@@ -254,6 +254,15 @@ def dispatch():
         class Box {private $a=0;public $b=1;public int $c;public $d=2;}
         $i=new ArrayIterator(new Box);$i->seek(1);var_dump($i->key());
         $i->append(3);''', 255)
+    diagnostics('SPL foreach reserves a handle before releasing a temporary aggregate', b'''<?php
+        class Items implements IteratorAggregate {
+            public function getIterator(): Traversable {return new ArrayIterator([1]);}
+        }
+        foreach (new Items as $v) { $inside=new stdClass; break; }
+        $after=new stdClass; $next=new stdClass;
+        var_dump($inside,$after,$next);
+        foreach (new ArrayIterator([]) as $v) {}
+        var_dump(new stdClass,new stdClass);''')
     diagnostics('SPL direct and indirect loop references disagree on property types', b'''<?php
         class Box { public string $a='x'; }
         $x=new Box;$y=new Box;

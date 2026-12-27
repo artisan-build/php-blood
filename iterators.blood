@@ -280,6 +280,16 @@ priv fn iterator_call(mut h: Heap, code: Vec<Instruction>, pc: u64, id: u64, met
     hook_frame(mut h, code, pc, target, .Object(id), owner, .Iteration(method.clone()), [], mut out)
 }
 
+// Reserve the hidden iterator before bind releases a temporary aggregate.
+// The loop owns the token even when the source variable is a reference.
+priv fn bind_iterator(mut h: Heap, root: u64, move view: Value) {
+    let cell = create(mut h, move view)
+    let token = handle(mut h)
+    h.cells[cell].iterator_handle = token
+    bind(mut h, .Var(root), cell)
+    release(mut h, cell)
+}
+
 // Only the loop's private slots survive between calls. In particular a key()
 // exception must leave both of the user's loop variables untouched.
 priv fn resume_iteration(mut h: Heap, code: Vec<Instruction>, pc: u64, method: str, result: u64, mut out: Output) -> u64 {
@@ -306,7 +316,9 @@ priv fn resume_iteration(mut h: Heap, code: Vec<Instruction>, pc: u64, method: s
             }
             return pc
         }
-        bind(mut h, .Var(root), result)
+        if value is .Object(view) && array_backed(h.tables[view]) && h.tables[view].fields[0].owner == "ArrayIterator" {
+            bind_iterator(mut h, root, move value)
+        } else { bind(mut h, .Var(root), result) }
         return pc
     }
     resume_step(mut h, code, pc, id, method, move value, mut out)
