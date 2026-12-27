@@ -1719,6 +1719,11 @@ if __name__ == '__main__':
         var_dump(rand(2, 2), $draw(PHP_INT_MIN, PHP_INT_MAX), rand(17, -10),
             array_map('mt_rand', [0, 0], [2147483648, 4294967296]), mt_rand());''')
     compare_source('hash_equals', *fixture_parts(root.parents[1] / 'ext/hash/tests/hash_equals.phpt'))
+    compare_source('bcrypt uses fresh salts and checks the requested cost', br'''<?php
+        $h = password_hash('fixture', PASSWORD_DEFAULT, ['cost'=>4]);
+        var_dump(password_algos(), password_get_info($h), $h !== password_hash('fixture', null, ['cost'=>4]));
+        var_dump(password_verify('fixture', $h), password_verify('other', $h));
+        var_dump(password_needs_rehash($h, PASSWORD_BCRYPT, ['cost'=>4]), password_needs_rehash($h, PASSWORD_BCRYPT));''')
     for case in ['random_bytes', 'random_bytes_error', 'random_int', 'random_int_error']:
         compare_source('random '+case, *fixture_parts(random_tests / (case+'.phpt')))
     compare_source('random integer intervals at signed boundaries', b'''<?php
@@ -3194,6 +3199,7 @@ for ($i = 0; $i < 2; ++$i) {
                  'strings/strrchr_basic', *(f'strings/strrchr_variation{i}' for i in range(2,8)),
                  'strings/parse_str_basic2', 'general_functions/bug66094', 'general_functions/bug71891', 'array/bug43505', 'array/sort/uasort_basic1',
                  'array/sort/uasort_basic2', 'array/sort/uasort_object1', 'array/sort/uasort_variation4',
+                 'password/password_get_info', 'password/password_needs_rehash_error',
                  'array/sort/uasort_variation8', 'array/sort/uasort_variation10', 'array/sort/uasort_variation11']:
         path = standard / (case + '.phpt')
         parts = read_fixture(path)
@@ -3201,6 +3207,8 @@ for ($i = 0; $i < 2; ++$i) {
             raise SystemExit(f'Failed standard extension PHPT: {case}')
         print('PASS', case)
     cases = '''
+        password/password_bcrypt_errors password/password_bcrypt_short password/password_default
+        password/password_hash_error password/password_verify_error
         gh11010 strings/bug51899 file/bug51094 file/bug63512
         general_functions/bug47859 general_functions/parse_ini_numeric_entry_name
         url/base64_encode_basic_001 url/base64_encode_basic_002 url/base64_decode_basic_003 url/base64_loop_001

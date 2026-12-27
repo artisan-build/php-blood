@@ -666,6 +666,22 @@ def main():
                     $migration = require __DIR__.'/database/migrations/0001_01_01_000000_create_users_table.php';
                     $migration->up();
                 '''
+                probes['Eloquent credentials'] = (polyfills.copy(), users + r'''
+                    $hasher = new Illuminate\Hashing\BcryptHasher(['verify'=>true]);
+                    $hash = $hasher->make('fixture');
+                    var_dump($hasher->info($hash), $hasher->needsRehash($hash), $hasher->needsRehash($hash, ['rounds'=>11]));
+                    $sqlite->table('users')->insert(['id'=>5, 'name'=>'Ada', 'email'=>'ada@example.test', 'password'=>$hash]);
+                    $provider = new Illuminate\Auth\EloquentUserProvider($hasher, App\Models\User::class);
+                    $handler = new Illuminate\Session\DatabaseSessionHandler($sqlite, 'sessions', 60);
+                    $store = new Illuminate\Session\Store('kin', $handler);
+                    $store->start();
+                    $guard = new Illuminate\Auth\SessionGuard('web', $provider, $store);
+                    $id = $store->getId();
+                    foreach (['incorrect', 'fixture'] as $value) {
+                        var_dump($guard->attempt(['email'=>'ada@example.test', 'password'=>$value]),
+                            $guard->id(), $store->getId() !== $id);
+                    }
+                ''')
                 probes['Eloquent session guard'] = (polyfills.copy(), users + r'''
                     $sqlite->table('users')->insert(['id'=>5, 'name'=>'Ada', 'email'=>'ada@example.test', 'password'=>'unused']);
                     $provider = new Illuminate\Auth\EloquentUserProvider(new Illuminate\Hashing\BcryptHasher, App\Models\User::class);
@@ -1105,10 +1121,10 @@ def main():
             manifest['database/migrations/0001_01_01_000001_create_cache_table.php'] = None
         if name in ('Eloquent database queue', 'Eloquent queued model'):
             manifest['database/migrations/0001_01_01_000002_create_jobs_table.php'] = None
-        database_session = name in ('Eloquent database sessions', 'Eloquent session guard')
+        database_session = name in ('Eloquent database sessions', 'Eloquent session guard', 'Eloquent credentials')
         if database_session:
             manifest['database/migrations/0001_01_01_000000_create_users_table.php'] = None
-        if name == 'Eloquent session guard':
+        if name in ('Eloquent session guard', 'Eloquent credentials'):
             manifest['app/Models/User.php'] = LOADER
         ordering = []
         uncached = name in ('Uncached configuration', 'Uncached GET /up', 'Uncached HTML GET /')

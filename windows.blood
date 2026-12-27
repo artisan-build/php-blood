@@ -1,6 +1,7 @@
 namespace php_blood
 
 priv extern service Digest {
+    fn bcrypt(password: [u8], cost: i32, mut hash: [u8]) -> i32 = "kin_bcrypt"
     fn cbc(encrypt: i32, data: [u8], key: [u8], iv: [u8], mut output: [u8]) -> i32 = "kin_cbc"
     fn equal(a: [u8], b: [u8]) -> i32 = "kin_hash_equals"
     fn compute(data: [u8], mut output: [u8]) -> i32 = "kin_digest"
@@ -37,6 +38,7 @@ priv fn class_probe(op: str) -> bool {
 priv fn image_label(op: str) -> bool { op == "image_type_to_extension" || op == "image_type_to_mime_type" }
 
 priv fn window_builtin(op: str) -> bool {
+    if op == "password_hash" || op == "password_verify" || op == "password_get_info" || op == "password_needs_rehash" || op == "password_algos" { return true }
     if op == "token_get_all" || op == "token_name" { return true }
     if zend_test_builtin(op) { return true }
     if op == "error_log" || op == "stream_resolve_include_path" { return true }
@@ -69,6 +71,9 @@ priv fn window_builtin(op: str) -> bool {
 }
 
 priv fn window_required(op: str) -> u64 {
+    if op == "password_algos" { return 0 }
+    if op == "password_get_info" { return 1 }
+    if op.starts_with("password_") { return 2 }
     if scratch_builtin(op) { return if op == "umask" || op == "clearstatcache" { 0 } else { 2 } }
     if openssl_window(op) { return if op == "openssl_cipher_iv_length" { 1 } else { 3 } }
     if op == "token_get_all" || op == "token_name" { return 1 }
@@ -319,6 +324,11 @@ priv fn window_labels(op: str) -> Vec<str> {
         "hash_file" => ["algo", "filename", "binary", "options"],
         "hash_hmac" => ["algo", "data", "key", "binary"],
         "hash_equals" => ["known_string", "user_string"],
+        "password_algos" => [],
+        "password_get_info" => ["hash"],
+        "password_verify" => ["password", "hash"],
+        "password_hash" => ["password", "algo", "options"],
+        "password_needs_rehash" => ["hash", "algo", "options"],
         "openssl_cipher_iv_length" => ["cipher_algo"],
         "openssl_decrypt" => ["data", "cipher_algo", "passphrase", "options", "iv", "tag", "aad"],
         "openssl_encrypt" => ["data", "cipher_algo", "passphrase", "options", "iv", "tag", "aad", "tag_length"],
@@ -779,7 +789,7 @@ priv fn window_error(mut h: Heap, code: Vec<Instruction>, op: str, inputs: Vec<V
     let args = allocate(mut h)
     for i in 0..inputs.len() {
         let value = if inputs[i] == Value.Undefined { Value.Null } else { inputs[i].clone() }
-        if (op == "hash_equals" && i < 2) || (op == "openssl_encrypt" && i == 0) ||
+        if (op == "hash_equals" && i < 2) || ((op == "openssl_encrypt" || op == "password_hash" || op == "password_verify") && i == 0) ||
             ((op == "hash_hmac" || op == "openssl_encrypt" || op == "openssl_decrypt") && i == 2) { value = sensitive_value(mut h, move value) }
         let cell = create(mut h, move value)
         append_dense(mut h, args, cell)
@@ -1026,7 +1036,8 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "decimals" | "precision" => "int", "decimal_separator" | "thousands_separator" => "?string",
             "ini_string" => "string", "scanner_mode" => "int",
             "allowed_tags" => "array|string|null",
-            "category" | "id" => "int", "code" | "algo" | "key" => "string",
+            "category" | "id" => "int", "code" | "key" | "password" | "hash" => "string",
+            "algo" => if op.starts_with("password_") { "string|int|null" } else { "string" },
             "short_options" => "string", "long_options" => "array",
             "prefix" => "string", "mask" => "?int", "permissions" => "int",
             "from" | "to" => if stream { "resource" } else if op == "strtr" && label == "from" && argc == 2 { "array" } else { "string" },
@@ -1207,6 +1218,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
     if op == "parse_url" { return parse_url(mut h, args, mut out) }
     if url_codec(op) { return url_bytes(op, args, mut out) }
     if op == "token_get_all" || op == "token_name" { return tokenizer_result(mut h, op, args, mut out) }
+    if op.starts_with("password_") { return password_result(mut h, op, args, mut out) }
     if op == "hash_equals" {
         let .Binary(a) = args[0] else { assert false; return .Null }
         let .Binary(b) = args[1] else { assert false; return .Null }
