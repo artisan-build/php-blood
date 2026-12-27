@@ -70,9 +70,20 @@ int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
     const char *tail;
     if (sqlite3_prepare_v3(db, sql, (int)len, SQLITE_PREPARE_NO_VTAB, &stmt, &tail) ||
         !stmt || tail != sql + len) goto done;
-    for (int i = 1; i <= sqlite3_bind_parameter_count(stmt); i++) {
-        if (!size || sqlite3_bind_parameter_name(stmt, i)) goto done;
+    // SQLite assigns one slot per distinct name, regardless of how often
+    // it occurs. Let its parser distinguish placeholders from SQL literals.
+    int slots = sqlite3_bind_parameter_count(stmt);
+    uint8_t bound[257] = {0};
+    for (int n = 0; n < slots; n++) {
+        if (!size) goto done;
         const char *end = memchr(args, 0, size);
+        if (!end || end == args) goto done;
+        int i = *args == ':' ? sqlite3_bind_parameter_index(stmt, args) : (int)strtol(args, NULL, 10);
+        if (i < 1 || i > slots || i > 256 || bound[i]) goto done;
+        bound[i] = 1;
+        size -= end + 1 - args;
+        args = end + 1;
+        end = memchr(args, 0, size);
         if (!end || end == args) goto done;
         int rc;
         switch (*args) {

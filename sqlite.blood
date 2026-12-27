@@ -64,7 +64,8 @@ priv fn sqlite_classes() -> str {
     s.push("function errorCode(){return $$this->error[0]??null;}function errorInfo(){return $$this->error??['',null,null];}")
     s.push("function rowCount(){return $$this->count;}")
     s.push("function __construct(PDO $$db,string $$query){$$this->db=$$db;$$this->queryString=$$query;}")
-    s.push("function bindValue($$param,$$value,$$type=2){$$this->params[$$param]=[$$value,$$type];return true;}")
+    s.push("function bindValue($$param,$$value,$$type=2){if(is_string($$param)&&!str_starts_with($$param,':'))$$param=':'.$$param;")
+    s.push("$$this->params[$$param]=[$$value,$$type];return true;}")
     s.push("function setFetchMode($$mode,$$column=0){$$this->mode=$$mode;$$this->column=$$column;return true;}")
     s.push("function columnCount(){return $$this->columns;}function closeCursor(){$$this->rows=[];$$this->cursor=0;return true;}")
     s.push("function fetch($$mode=0){$$mode=$$mode?:$$this->mode;if($$mode===7)return $$this->fetchColumn($$this->column);")
@@ -185,9 +186,12 @@ priv fn sqlite_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
     let .Array(params) = detail(h, id, 2) else { out.unsupported = true; return true }
     let index = for i in 0..h.databases.len() { if h.databases[i].owner == db { break i } } else { out.unsupported = true; return true }
     let args = std.bytes.Bytes.new()
-    for i in 0..h.tables[params].entries.len() {
-        let pos = position(h.tables[params], .Int(i.to_i64()+1))
-        if pos >= h.tables[params].entries.len() { out.unsupported = true; return true }
+    for pos in 0..h.tables[params].entries.len() {
+        let key = h.tables[params].entries[pos].key
+        if key is .Int(slot) && slot > 0 && slot <= 256 { args.push_str("$slot\0") }
+        else if key is .Binary(name) && name.len() > 1 && name[0] == ':' && !name.contains(0) {
+            args.push_bytes(name); args.push_byte(0)
+        } else { out.unsupported = true; return true }
         let .Array(pair) = detail(h, params, pos) else { out.unsupported = true; return true }
         if h.tables[pair].entries.len() != 2 { out.unsupported = true; return true }
         let value = detail(h, pair, 0)

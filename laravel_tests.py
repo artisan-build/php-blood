@@ -560,6 +560,15 @@ def main():
                     var_dump($buyers->upsert([['id'=>5,'name'=>'Bea'], ['id'=>12,'name'=>'Kai']], ['id'], ['name']));
                     var_dump($buyers->orderBy('id')->get()->toJson());
                 ''')
+                probes['Eloquent named bindings'] = (polyfills.copy(), r'''
+                    $sqlite = new Illuminate\Database\SQLiteConnection(new PDO('sqlite::memory:'));
+                    $sqlite->statement('create table buyers (id integer primary key, name text)');
+                    $sqlite->insert('insert into buyers values (:id, :name), (9, :other)', ['other'=>'Sam', 'name'=>"O'Reilly", 'id'=>3]);
+                    var_dump($sqlite->select("select id, name, ':buyer' as marker from buyers where id = :buyer or name = :name order by id",
+                        ['name'=>"O'Reilly", 'buyer'=>9]));
+                    var_dump($sqlite->update('update buyers set name = :name where id = :id and :id > 0', [':id'=>9, 'name'=>'Sam II']));
+                    var_dump($sqlite->selectOne('select name from buyers where id = :id', ['id'=>9]));
+                ''')
                 probes['Eloquent validation'] = (polyfills.copy(), database + r'''
                     $translator = new Illuminate\Translation\Translator(new Illuminate\Translation\ArrayLoader, 'en');
                     $factory = new Illuminate\Validation\Factory($translator, $app);

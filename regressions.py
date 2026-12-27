@@ -99,6 +99,12 @@ def fixture_controls():
     expected = b'''[{"id":-3,"name":null,"kind":"text"},{"id":7,"name":"O'Reilly","kind":"text"}][][][]'''
     if run(sqlite, query) != (0, expected, b''):
         raise SystemExit('SQLite database isolation, binding types or cursor exhaustion differs')
+    named = br'''<?php $db=new PDO('sqlite::memory:');
+        $s=$db->prepare("select :v, ':v', :id, :v as again, typeof(:id)");
+        $s->bindValue('id',3,PDO::PARAM_INT); $s->bindValue(':v','old'); $s->bindValue('v','new');
+        $s->execute(); echo json_encode($s->fetchAll(PDO::FETCH_NUM));'''
+    if run(sqlite, named) != (0, b'[["new",":v",3,"new","integer"]]', b''):
+        raise SystemExit('Named bindings must share a slot across spellings and leave quoted markers alone')
     counts = br'''<?php
         $db = new PDO('sqlite::memory:');
         foreach (['create table t(id integer primary key)', 'insert into t values(3),(9)',
