@@ -531,6 +531,10 @@ def dispatch():
         class A {public $x; function __destruct(){global $saved; $saved=$this;}}
         $o=new A; $o->x=$o; unset($o); var_dump(gc_collect_cycles(),$saved);
         unset($saved); var_dump(gc_collect_cycles(),gc_collect_cycles());''')
+    compare_source('comparison operands die in opcode order before the result is printed', b'''<?php
+        class T {function __construct(public $n){} function __destruct(){echo $this->n;}}
+        var_dump((new T(1)) == (new T(2)));
+        var_dump((new T(3)) > (new T(4)));''')
     compare_source('a throwing destructor cannot reuse the expiring key handle', b'''<?php
         $m=new WeakMap; $k=new stdClass;
         $m[$k]=new class{function __destruct(){var_dump(new stdClass); throw new Exception('failed');}};

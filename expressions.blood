@@ -1368,7 +1368,7 @@ priv fn binary_tail(mut p: Parser, move lhs: str, minimum: u64, start: u64) -> s
             lhs = evaluated_operand(mut p, line, move lhs)
             let equality = op == "===" || op == "!==" || op == "==" || op == "!=" || op == "<>"
             let commutative = op == "*" || op == "&" || op == "|" || op == "^"
-            let rank = if equality || commutative { operand_rank(p.code, lhs) } else { 0 }
+            let rank = if comparison_level(level) || commutative { operand_rank(p.code, lhs) } else { 0 }
             let rhs = binary_expr(mut p, if op == "**" { level } else { level+1 })?
             if op == "." {
                 lhs = stringify(mut p, line, move lhs)
@@ -1380,8 +1380,18 @@ priv fn binary_tail(mut p: Parser, move lhs: str, minimum: u64, start: u64) -> s
             } else if !comparison_level(level) && op != "." {
                 emit(mut p, line, ["copy", dst.clone(), move lhs])
                 emit(mut p, line, [arithmetic_name(op), dst.clone(), move rhs])
-            } else if equality && rank < operand_rank(p.code, rhs) {
-                emit(mut p, line, [move op, dst.clone(), move rhs, move lhs])
+            } else if comparison_level(level) {
+                let right = operand_rank(p.code, rhs)
+                let swap = equality && rank < right
+                // Zend evaluates both operands first, then releases them in
+                // opcode order. Greater-than uses a reversed less-than.
+                let release: Vec<str> = ["cleanup"]
+                if rank != 0 && lhs.starts_with("@") { release.push(lhs.clone()) }
+                if right != 0 && rhs.starts_with("@") && !rhs.contains("/") { release.push(rhs.clone()) }
+                if release.len() == 3 && (swap || op == ">" || op == ">=") { release.swap(1, 2) }
+                if swap { emit(mut p, line, [move op, dst.clone(), move rhs, move lhs]) }
+                else { emit(mut p, line, [move op, dst.clone(), move lhs, move rhs]) }
+                if release.len() > 1 { emit(mut p, line, move release) }
             } else { emit(mut p, line, [move op, dst.clone(), move lhs, move rhs]) }
         }
         lhs = move dst
