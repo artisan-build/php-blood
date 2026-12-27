@@ -416,6 +416,8 @@ Run `python3 object_tests.py` for 108 dispatch combinations, 72 method contracts
 
 If a later constructor argument throws, PHP runs destructors for temporary arguments before recycling the unfinished object's ID. For nested `new` expressions the inner arguments go first, in the order PHP received them. The unfinished objects never run their own destructors.
 
+When two temporary objects are compared, their destructors can print before `var_dump()` prints the result. If each destructor prints its number, `(new T(1)) < (new T(2))` prints `12`, while `(new T(1)) > (new T(2))` prints `21`. PHP still constructs both objects left to right. It implements greater-than by swapping the operands of less-than, and frees those operands in the swapped order.
+
 Run `python3 exception_tests.py` for 60 combinations of control flow, catch types and `finally` blocks. Separate cases check rethrows, destructor failures, suppressed warnings, handler return values and uncaught traces. The allocation suite checks 100 requests that chain an `Error` to an `Exception` across frames.
 
 An exception subclass can put an object in `$message`. PHP can [run its `__toString()` after the last user frame has unwound](https://github.com/php/php-src/blob/php-8.5.7/Zend/tests/exceptions/exception_delayed_message.phpt). Kin handles this for `getMessage()`, explicit string output and uncaught exceptions. Conversion through other builtins and messages that are themselves exceptions remain incomplete.
