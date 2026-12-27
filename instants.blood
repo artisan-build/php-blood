@@ -334,7 +334,7 @@ priv fn instant_call(mut h: Heap, code: Vec<Instruction>, pc: u64, mut out: Outp
     handled
 }
 
-priv fn instant_error(mut h: Heap, code: Vec<Instruction>, pc: u64, method: str, owner: str, receiver: u64, args: Vec<Value>, mut out: Output) {
+priv fn native_method_error(mut h: Heap, code: Vec<Instruction>, pc: u64, method: str, owner: str, receiver: u64, args: Vec<Value>, mut out: Output) {
     let w = code[pc].words
     let list = trace_inputs(mut h, args)
     if array_callback(w[1]) {
@@ -388,7 +388,7 @@ priv fn invoke_instant(mut h: Heap, code: Vec<Instruction>, pc: u64, header: Vec
         if (owner == "DateTimeZone" && args.len() != 1) || args.len() > 2 {
             let expected = if owner == "DateTimeZone" { "exactly 1 argument" } else { "at most 2 arguments" }
             out.fatal = "ArgumentCountError: $owner::__construct() expects $expected, ${args.len()} given"
-            instant_error(mut h, code, pc, method, owner, receiver, args, mut out)
+            native_method_error(mut h, code, pc, method, owner, receiver, args, mut out)
             return true
         }
         if args.is_empty() { args.push(.Binary([])) }
@@ -400,7 +400,7 @@ priv fn invoke_instant(mut h: Heap, code: Vec<Instruction>, pc: u64, header: Vec
                 if double_zone(input) is .None { out.unsupported = true; return true }
                 let text = std.text.from_utf8_slice(input) ?? ""
                 out.fatal = "DateInvalidTimeZoneException: DateTimeZone::__construct(): Unknown or bad timezone ($text)"
-                instant_error(mut h, code, pc, method, owner, receiver, args, mut out)
+                native_method_error(mut h, code, pc, method, owner, receiver, args, mut out)
                 return true
             }
             h.tables[id].timezone = .Some(zone)
@@ -411,7 +411,7 @@ priv fn invoke_instant(mut h: Heap, code: Vec<Instruction>, pc: u64, header: Vec
                 let text = std.text.from_utf8_slice(input) ?? ""
                 let digit = date_number(input, pos, 1)
                 out.fatal = "DateMalformedStringException: Failed to parse time string ($text) at position $pos ($digit): Unexpected character"
-                instant_error(mut h, code, pc, method, owner, receiver, args, mut out)
+                native_method_error(mut h, code, pc, method, owner, receiver, args, mut out)
                 return true
             }
             h.tables[id].instant = .Some(moment)
@@ -515,6 +515,6 @@ priv fn invoke_instant(mut h: Heap, code: Vec<Instruction>, pc: u64, header: Vec
         }
     }
     if out.fatal.is_empty() { write_slot(mut h, w[2], move result, mut out) }
-    else { instant_error(mut h, code, pc, method, owner, receiver, args, mut out) }
+    else { native_method_error(mut h, code, pc, method, owner, receiver, args, mut out) }
     true
 }

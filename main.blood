@@ -251,6 +251,10 @@ priv fn walk_destination(mut h: Heap, root: Place, parts: Vec<str>, start: u64, 
             if parts[i] == "+" { out.fatal = "Error: Cannot append to WeakMap"; return .None }
             let key = raw_key(h, parts[i], mut out)
             let src = iterator_storage(h, map)
+            if removing && i+1 == parts.len() {
+                let _ = weak_offset(mut h, src, "unset", key, .Null, mut out)
+                return .None
+            }
             if weak_offset(mut h, src, "ref", key, .Null, mut out) == 0 { return .None }
             p = .Item { table: src, index: position(h.tables[src], key) }
             continue
@@ -610,6 +614,18 @@ priv fn execute(mut h: Heap, words: Vec<str>, mut out: Output) {
         let .Some(parent) = walk_destination(mut h, root, parts, 1, last, .Assign, mut out) else { drop_value(mut h, v); return }
         let cell = lookup(h, parent)
         if words.len() == 5 && h.cells[cell].value is .Object(id) && fixed_backed(h.tables[id]) {
+            drop_value(mut h, v)
+            return
+        }
+        // A final offset write can insert a weak key. Intermediate offsets
+        // still need an existing value to modify through a reference.
+        if !parts[last].starts_with(".") && h.cells[cell].value is .Object(map) && h.tables[map].lineage[0] == "WeakMap" {
+            if parts[last] == "+" { out.fatal = "Error: Cannot append to WeakMap" }
+            else {
+                let key = raw_key(h, parts[last], mut out)
+                let src = iterator_storage(h, map)
+                let _ = weak_offset(mut h, src, "copy", key, v.clone(), mut out)
+            }
             drop_value(mut h, v)
             return
         }

@@ -1124,6 +1124,13 @@ if __name__ == '__main__':
         unset($m,$a); $i->next(); var_dump($i->key()===$c,$j->current());
         unset($c); var_dump($i->valid(),$i->key(),$i->current());
         foreach ($i as $k=>$v) var_dump($k===$b,$v);''')
+    compare_source('WeakMap property offsets can initialize and expire without retaining keys', b'''<?php
+        $holder = new stdClass; $holder->map = new WeakMap; $key = new stdClass;
+        unset($holder->map[$key]);
+        $holder->map[$key] ??= []; $holder->map[$key]['item'] = 7;
+        $holder->map[$key] ??= ['item'=>8]; var_dump($holder->map[$key]);
+        unset($holder->map[$key]); var_dump(count($holder->map));
+        $holder->map[$key] = 4; unset($key); var_dump(count($holder->map));''')
     compare_source('nested writes to native array storage separate the original array', b'''<?php
         $key=new stdClass; $initial=[4]; $map=new WeakMap; $map[$key]=$initial;
         $map[$key][]=3; $a=new ArrayObject; $a[0][2]??=5;

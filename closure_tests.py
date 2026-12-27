@@ -114,6 +114,14 @@ if __name__ == '__main__':
         $f=new Fiber(function($x){Fiber::suspend();throw new Exception($x);});
         $f->start('first');$f->resume(7);''', status=255)
     environments()
+    compare_source('a first-class weak factory reuses wrappers without keeping objects alive', b'''<?php
+        $factory = WeakReference::create(...); $a = new stdClass; $b = new stdClass;
+        $refs = array_map($factory, [$a,$b,$a]);
+        var_dump($factory(object:$a) === $refs[0], $refs[0] === $refs[2], $refs[1]->get() === $b);
+        unset($a,$b); var_dump($refs[0]->get(), $refs[1]->get());''')
+    compare_source('weak factory errors keep the array_map frame', b'''<?php
+        try { array_map(WeakReference::create(...), [new stdClass, 4]); }
+        catch (TypeError $e) { echo $e->getMessage(), $e->getTraceAsString(); }''')
     compare_source('a method attribute keeps the declaring scope but releases its receiver', b'''<?php
         class A {private const K=4; #[Tag(self::K)] public function f(){}}
         class B extends A {} $obj=new B;$w=WeakReference::create($obj);
