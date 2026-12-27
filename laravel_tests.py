@@ -599,6 +599,27 @@ def main():
                     var_dump((clone $users)->whereJsonLength('prefs->tags', 1)->count());
                     var_dump((clone $users)->whereJsonLength('prefs->mail->hour', 0)->pluck('id')->all());
                 ''')
+                probes['Eloquent string keys'] = (polyfills.copy(), database + r'''
+                    class Package extends Illuminate\Database\Eloquent\Model {
+                        use Illuminate\Database\Eloquent\Concerns\HasUuids;
+                        protected $fillable = ['name'];
+                        public $timestamps = false;
+                    }
+                    class Label extends Illuminate\Database\Eloquent\Model {
+                        use Illuminate\Database\Eloquent\Concerns\HasUlids;
+                        protected $fillable = ['name'];
+                        public $timestamps = false;
+                    }
+                    $schema->create('packages', function ($table) { $table->uuid('id')->primary(); $table->string('name'); });
+                    $schema->create('labels', function ($table) { $table->ulid('id')->primary(); $table->string('name'); });
+                    foreach ([Package::class, Label::class] as $class) {
+                        $first = $class::create(['name'=>'lamp']);
+                        $second = $class::create(['name'=>'desk']);
+                        var_dump($first->getKeyType(), $first->getIncrementing(), $first->id !== $second->id);
+                        var_dump($first instanceof Package ? Illuminate\Support\Str::isUuid($first->id, 7)
+                            : Illuminate\Support\Str::isUlid($first->id), $class::find($first->id)->name);
+                    }
+                ''')
                 probes['Eloquent timestamps'] = (polyfills.copy(), database + r'''
                     class Parcel extends Illuminate\Database\Eloquent\Model {
                         use Illuminate\Database\Eloquent\SoftDeletes;

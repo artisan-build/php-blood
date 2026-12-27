@@ -3,6 +3,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from subprocess import PIPE, Popen
 from tempfile import TemporaryDirectory
 
 from formatted_tests import check_fixture
@@ -11,6 +12,13 @@ from source_tests import survey
 
 
 def fixture_controls():
+    # Two interpreters cannot print the same PID. Check the upstream FILE
+    # against the actual child, rather than accepting an arbitrary integer.
+    _, source, expected, _ = read_fixture(ARCHIVE / 'ext/standard/tests/general_functions/getmypid_basic.phpt')
+    with Popen(['./php_blood', '--php'], stdin=PIPE, stdout=PIPE, stderr=PIPE) as child:
+        stdout, stderr = child.communicate(source, timeout=10)
+        if child.returncode or stderr or stdout.strip() != expected.strip().replace(b'%d', str(child.pid).encode()):
+            raise SystemExit('getmypid did not identify the running interpreter')
     optional = b'''<?php var_dump(function_exists('iconv_substr'), interface_exists('SessionHandlerInterface'),
                                   class_exists('DOMDocument'), defined('LIBXML_NOERROR'), function_exists('token_get_all'),
                                   function_exists('openssl_encrypt'), extension_loaded('openssl'));'''
