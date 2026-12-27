@@ -109,6 +109,17 @@ def fixture_controls():
         }'''
     if run(sqlite, counts) != (0, b'[0,"0"][2,"9"][2,"9"][0,"9"][2,"9"][0,"9"][2,"9"][2,"9"][2,"9"]', b''):
         raise SystemExit('SQLite empty result counts or last insert ID differs')
+    returning = br'''<?php $db=new PDO('sqlite::memory:');
+        $db->prepare('create table t(id integer primary key, n text unique)')->execute();
+        foreach (["insert into t(n) values ('a'),('b') returning id,n",
+                  "insert or ignore into t(n) values ('a') returning id",
+                  "update t set n='c' where id=2 returning n", "delete from t where id=1 returning id",
+                  "select * from t"] as $sql) {
+            $s=$db->prepare($sql); $s->execute();
+            echo json_encode([$s->rowCount(),$db->lastInsertId(),$s->fetchAll(PDO::FETCH_NUM)]);
+        }'''
+    if run(sqlite, returning) != (0, b'[0,"2",[[1,"a"],[2,"b"]]][0,"2",[]][0,"2",[["c"]]][0,"2",[[1]]][0,"2",[[2,"c"]]]', b''):
+        raise SystemExit('SQLite RETURNING must deliver rows and persist writes independently of rowCount')
     if run(sqlite, b'<?php new PDO("sqlite:other.db");')[0] != 2:
         raise SystemExit('Only private in-memory SQLite databases are allowed')
     indexed = br'''<?php $db = new PDO('sqlite::memory:');
