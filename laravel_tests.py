@@ -569,6 +569,19 @@ def main():
                     var_dump($sqlite->update('update buyers set name = :name where id = :id and :id > 0', [':id'=>9, 'name'=>'Sam II']));
                     var_dump($sqlite->selectOne('select name from buyers where id = :id', ['id'=>9]));
                 ''')
+                probes['Eloquent unprepared'] = (polyfills.copy(), r'''
+                    $sqlite = new Illuminate\Database\SQLiteConnection(new PDO('sqlite::memory:'));
+                    var_dump($sqlite->unprepared('create table prices (id integer primary key, amount real)'));
+                    $sqlite->forgetRecordModificationState();
+                    var_dump($sqlite->hasModifiedRecords());
+                    var_dump($sqlite->unprepared('insert into prices values (1, 3.75), (2, 0.125) returning id'));
+                    var_dump($sqlite->hasModifiedRecords(), $sqlite->table('prices')->sum('amount'));
+                    $sqlite->beginTransaction();
+                    $sqlite->unprepared('update prices set amount = amount * 2');
+                    var_dump($sqlite->table('prices')->sum('amount'));
+                    $sqlite->rollBack();
+                    var_dump($sqlite->getPdo()->query('select id, amount from prices order by id', PDO::FETCH_COLUMN, 1)->fetchAll());
+                ''')
                 probes['Eloquent validation'] = (polyfills.copy(), database + r'''
                     $translator = new Illuminate\Translation\Translator(new Illuminate\Translation\ArrayLoader, 'en');
                     $factory = new Illuminate\Validation\Factory($translator, $app);

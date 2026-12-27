@@ -105,6 +105,12 @@ def fixture_controls():
         $s->execute(); echo json_encode($s->fetchAll(PDO::FETCH_NUM));'''
     if run(sqlite, named) != (0, b'[["new",":v",3,"new","integer"]]', b''):
         raise SystemExit('Named bindings must share a slot across spellings and leave quoted markers alone')
+    direct = br'''<?php $db=new PDO('sqlite::memory:');
+        $db->exec('create table t(x real)');
+        var_dump($db->exec('insert into t values(1.0000000000000002),(-0.125) returning x'),$db->exec('select x from t'));
+        echo serialize($db->query('select x from t',PDO::FETCH_COLUMN,0)->fetchAll());'''
+    if run(sqlite, direct) != (0, b'int(2)\nint(2)\na:2:{i:0;d:1.0000000000000002;i:1;d:-0.125;}', b''):
+        raise SystemExit('SQLite exec reports the connection change count and query preserves double precision')
     counts = br'''<?php
         $db = new PDO('sqlite::memory:');
         foreach (['create table t(id integer primary key)', 'insert into t values(3),(9)',
@@ -190,8 +196,11 @@ def fixture_controls():
     for sql in [b"attach ':memory:' as other", b'pragma database_list', b'select 1;select 2',
                 b"select json_set('{}', '$.a', 1)",
                 b"select load_extension('unused')", b'begin', b'create virtual table idx using fts5(t)']:
-        if run(sqlite, b'<?php $db=new PDO("sqlite::memory:"); $db->prepare("' + sql + b'")->execute();')[0] != 2:
-            raise SystemExit(f'Out-of-scope SQLite operation accepted: {sql!r}')
+        for call in [b'prepare("%s")->execute()', b'query("%s")', b'exec("%s")']:
+            if sql == b'begin' and call.startswith(b'exec'):
+                continue  # Explicit transaction commands are supported through exec.
+            if run(sqlite, b'<?php $db=new PDO("sqlite::memory:"); $db->' + call % sql + b';')[0] != 2:
+                raise SystemExit(f'Out-of-scope SQLite operation accepted: {call % sql!r}')
     source = br'''<?php
         class Id implements SessionIdInterface { public function create_sid(): string { return 'id'; } }
         $s = "a\xc3\xa9\xf0\x9f\x8c\x8aZ";

@@ -1,4 +1,6 @@
 #include <sqlite3.h>
+#include <inttypes.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -107,7 +109,17 @@ int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
         for (int i = 0; i < cols; i++) {
             const char *key = sqlite3_column_name(stmt, i);
             int type = sqlite3_column_type(stmt, i);
-            if (!key || (type != SQLITE_INTEGER && type != SQLITE_NULL && type != SQLITE_TEXT)) goto done;
+            if (!key || type == SQLITE_BLOB) goto done;
+            if (type == SQLITE_FLOAT) {
+                // SQLite's text conversion can lose low bits of a double.
+                double value = sqlite3_column_double(stmt, i);
+                uint64_t bits;
+                memcpy(&bits, &value, sizeof bits);
+                int n = snprintf((char *)out + pos, limit - pos, "%s%cd%" PRIu64, key, 0, bits);
+                if (n < 0 || (size_t)n >= limit - pos) goto done;
+                pos += (size_t)n + 1;
+                continue;
+            }
             const unsigned char *v = type == SQLITE_NULL ? (const unsigned char *)"" : sqlite3_column_text(stmt, i);
             size_t n = sqlite3_column_bytes(stmt, i), k = strlen(key);
             if (!v || memchr(v, 0, n) || k + n + 3 > limit - pos) goto done;
