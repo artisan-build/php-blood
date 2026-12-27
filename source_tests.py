@@ -1830,6 +1830,9 @@ if __name__ == '__main__':
             $m = new ReflectionMethod(Child::class, $name);
             var_dump($m->class, $m->isInternal(), $m->getFileName() === false);
         }
+        $c = new ReflectionClass(Child::class);
+        var_dump($c->getConstructor()->class, $c->getMethod('format')->class);
+        foreach ($c->getMethods() as $method) { echo $method->class, ':', $method->name, ';'; }
     ''')
     compare_source('numeric and named weekdays use different clocks', b'''<?php
         $d = new DateTimeImmutable('2024-02-03 12:34:56.123456');

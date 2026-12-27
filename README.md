@@ -238,7 +238,7 @@ The users migration creates the sessions table. [Laravel’s handler](https://gi
 
 The session guard loads the skeleton’s unchanged `App\Models\User` through Eloquent. `loginUsingId()` rejects a missing record and rotates both the ID and CSRF token for a valid user. A new guard retrieves that user, serializes the visible fields and logs out. A third guard sees a guest. Login by ID does not check credentials.
 
-A separate `attempt()` probe uses Laravel’s `BcryptHasher` and Eloquent user provider. A wrong password leaves the guard anonymous and the session ID unchanged. The right one identifies user 5 and rotates the ID. The probe compares these outcomes and the algorithm metadata, never the random salts or IDs.
+The credentials probe creates a user through the skeleton model. Laravel ignores the supplied ID and verification date, hashes the password and hides it in JSON. Reassigning that hash leaves the password unchanged. The probe marks the email verified without sending mail, then calls `attempt()`. A wrong password leaves the guard anonymous and the session ID unchanged. The right one identifies user 1 and rotates the session ID. The probe compares these outcomes and the algorithm metadata, never the random salts or session IDs.
 
 The protected route sends five requests through one HTTP kernel and one session guard. A guest gets 401. After login by ID, the owner gets 200. Asking for someone else’s account gets 403 and consumes the second attempt: [Laravel counts the hit before calling the route](https://github.com/laravel/framework/blob/v13.49.0/src/Illuminate/Routing/Middleware/ThrottleRequests.php#L152-L166). Even the owner then gets 429. Logout returns to 401 because authentication runs before throttling. The probe compares JSON bytes, status, media type, remaining attempts and the presence of `Retry-After`, not elapsed time or a shared cache.
 
@@ -850,7 +850,9 @@ Selected [timezone abbreviations](date_input.blood) carry a fixed offset and day
 
 [`createFromFormat`](date_format_input.blood) and the two procedural factories read numeric dates, English months and weekdays, day-of-year fields, 12- and 24-hour times, fractions, timestamps and supported zones. Supply a complete date and time or use `!` or `|` to avoid clock-dependent defaults. `!` resets fields already read, while `|` fills only the missing ones. `+` turns trailing data into a warning. General error recovery and formats that require the current time remain outside this slice.
 
-An inherited `createFromFormat()` initializes the called subclass and its property defaults without running its constructor. Carbon also checks the source files of inherited methods before serializing dates. [The Eloquent probe](laravel_tests.py) freezes Carbon on either side of leap-day midnight, saves and reloads a model, then checks that `touch()` changes only the update timestamp. For ISO dates, `modify()` keeps the receiver’s zone even when given another offset. Omitting the clock preserves the original time down to the microsecond.
+An inherited `createFromFormat()` initializes the called subclass and its property defaults without running its constructor. Carbon also checks the source files of inherited methods before serializing dates. [The Eloquent probe](laravel_tests.py) freezes Carbon on either side of leap-day midnight, saves and reloads a model, then checks that `touch()` changes only the update timestamp. It soft-deletes the record, finds it with `onlyTrashed()`, restores it and finally deletes it permanently.
+
+For ISO dates, `modify()` keeps the receiver’s zone even when given another offset. Omitting the clock preserves the original time down to the microsecond.
 
 A weekday can move the date. PHP reads Monday, January 1, 2024 at 24:00 as Tuesday, January 2, then moves forward to the next Monday, January 8.
 

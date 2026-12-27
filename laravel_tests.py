@@ -601,18 +601,24 @@ def main():
                 ''')
                 probes['Eloquent timestamps'] = (polyfills.copy(), database + r'''
                     class Parcel extends Illuminate\Database\Eloquent\Model {
+                        use Illuminate\Database\Eloquent\SoftDeletes;
                         protected $fillable = ['name'];
                     }
                     $schema->create('parcels', function ($table) {
                         $table->id();
                         $table->string('name');
                         $table->timestamps();
+                        $table->softDeletes();
                     });
                     Illuminate\Support\Carbon::setTestNow('2024-02-29 23:59:59');
                     $parcel = Parcel::create(['name'=>'lamp']);
                     var_dump($parcel->getAttributes(), $parcel->fresh()->toJson());
                     Illuminate\Support\Carbon::setTestNow('2024-03-01 00:00:01');
                     var_dump($parcel->touch(), $parcel->wasChanged('updated_at'), $parcel->fresh()->toJson());
+                    var_dump($parcel->delete(), $parcel->trashed(), Parcel::find(1), Parcel::withTrashed()->count());
+                    $deleted = Parcel::onlyTrashed()->firstOrFail();
+                    var_dump($deleted->toJson(), $deleted->restore(), Parcel::first()->toJson());
+                    var_dump($deleted->forceDelete(), Parcel::withTrashed()->count());
                 ''')
                 probes['Eloquent foreign keys'] = (polyfills.copy(), r'''
                     $app = new Illuminate\Foundation\Application(__DIR__);
@@ -816,10 +822,18 @@ def main():
                     $migration->up();
                 '''
                 probes['Eloquent credentials'] = (polyfills.copy(), users + r'''
+                    Illuminate\Support\Carbon::setTestNow('2024-02-29 23:59:59');
+                    $app->register(Illuminate\Hashing\HashServiceProvider::class);
+                    $user = App\Models\User::create([
+                        'name'=>'Ada', 'email'=>'ada@example.test', 'password'=>'fixture',
+                        'id'=>5, 'email_verified_at'=>'2020-01-01',
+                    ])->fresh();
                     $hasher = new Illuminate\Hashing\BcryptHasher(['verify'=>true]);
-                    $hash = $hasher->make('fixture');
+                    $hash = $user->password;
                     var_dump($hasher->info($hash), $hasher->needsRehash($hash), $hasher->needsRehash($hash, ['rounds'=>11]));
-                    $sqlite->table('users')->insert(['id'=>5, 'name'=>'Ada', 'email'=>'ada@example.test', 'password'=>$hash]);
+                    var_dump($user->toJson(), $hasher->check('fixture', $hash), $user->hasVerifiedEmail());
+                    $user->password = $hash;
+                    var_dump($user->isDirty('password'), $user->markEmailAsVerified(), $user->fresh()->toJson());
                     $provider = new Illuminate\Auth\EloquentUserProvider($hasher, App\Models\User::class);
                     $handler = new Illuminate\Session\DatabaseSessionHandler($sqlite, 'sessions', 60);
                     $store = new Illuminate\Session\Store('kin', $handler);

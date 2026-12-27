@@ -306,6 +306,18 @@ priv fn enum_return_type(name: str) -> str {
     match name { "cases" => "array", "from" => "static", _ => "?static" }
 }
 
+priv fn reflected_method_base(code: Vec<Instruction>, owner: str) -> str {
+    let base = owner.clone()
+    for _ in code {
+        if base.is_empty() || class_at(code, base) == code.len() { break }
+        base = parent_name(code, base)
+    }
+    for date in ["DateTime", "DateTimeImmutable", "DateTimeZone", "DateInterval"] {
+        if std.text.eq_ignore_ascii_case(base, date) { return date.clone() }
+    }
+    owner.clone()
+}
+
 priv fn reflected_methods(mut h: Heap, code: Vec<Instruction>, owner: str, label: str, inspected: Value, mut args: Vec<Value>, mut out: Output) -> Value {
     let many = label == "getMethods"
     let ctor = label == "getConstructor"
@@ -316,7 +328,8 @@ priv fn reflected_methods(mut h: Heap, code: Vec<Instruction>, owner: str, label
     if !many && reflector_constructor(owner, key) {
         return reflector(mut h, "ReflectionMethod", .Binary(std.bytes.of_str("__construct")), owner)
     }
-    let synthetic = if owner == "Closure" { closure_methods() } else if native_method_table(owner) { internal_methods(owner) } else { enum_methods(code, owner) }
+    let native = reflected_method_base(code, owner)
+    let synthetic = if owner == "Closure" { closure_methods() } else if native_method_table(native) { internal_methods(native) } else { enum_methods(code, owner) }
     if class_at(code, owner) == code.len() && owner != "stdClass" && owner != "Traversable" && synthetic.is_empty() { out.unsupported = true; return .Null }
     let result = if many { allocate(mut h) } else { 0 }
     let seen: Vec<str> = []
@@ -339,13 +352,14 @@ priv fn reflected_methods(mut h: Heap, code: Vec<Instruction>, owner: str, label
     }
     for name in synthetic {
         if !many && !std.text.eq_ignore_ascii_case(name, key) { continue }
+        if many && native != owner && seen.contains(std.text.ascii_lower_str(name)) { continue }
         if many && name == "__clone" && synthetic_owner(owner, name) != owner { continue }
-        let flags: i64 = if owner == "Closure" || native_method_table(owner) { internal_method_flags(owner, name) } else if owner == "BackedEnum" || owner == "UnitEnum" { 81 } else { 17 }
+        let flags: i64 = if owner == "Closure" || native_method_table(native) { internal_method_flags(native, name) } else if owner == "BackedEnum" || owner == "UnitEnum" { 81 } else { 17 }
         if many && (mask & flags) == 0 { continue }
         // ReflectionClass borrows a temporary empty Closure for __invoke.
         // ReflectionObject already has a real one to inspect.
         let temporary = if owner == "Closure" && name == "__invoke" && inspected == Value.Null { handle(mut h) } else { 0 }
-        let value = reflector(mut h, "ReflectionMethod", .Binary(std.bytes.of_str(name)), synthetic_owner(owner, name))
+        let value = reflector(mut h, "ReflectionMethod", .Binary(std.bytes.of_str(name)), synthetic_owner(native, name))
         if temporary != 0 { h.handles.push(temporary) }
         if value is .Object(id) {
             h.tables[id].attribute_scope = owner.clone()
@@ -456,17 +470,13 @@ priv fn construct_method(mut h: Heap, code: Vec<Instruction>, id: u64, mut args:
     }
     // An inherited native method has no source file. A user override still
     // belongs to its PHP declaration, including one imported from a trait.
-    let native = owner.clone()
-    if class_at(code, owner) < code.len() && implementation(code, owner, key) == code.len() {
-        for base in ["DateTime", "DateTimeImmutable", "DateTimeZone", "DateInterval"] {
-            if derives(code, owner, base) { native = base.clone(); break }
-        }
-    }
+    let native = reflected_method_base(code, owner)
     let synthetic: Vec<str> = if reflector_constructor(owner, key) { ["__construct"] }
         else if owner == "Closure" { closure_methods() }
         else if native_method_table(native) { internal_methods(native) } else { enum_methods(code, owner) }
     for name in synthetic {
         if !std.text.eq_ignore_ascii_case(name, key) { continue }
+        if native != owner && implementation(code, owner, key) < code.len() { break }
         share_reflected_closure(mut h, id, 0)
         h.tables[id].invoke_snapshot = false
         h.tables[id].reflected_scope = code.len()
