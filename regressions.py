@@ -99,6 +99,18 @@ def fixture_controls():
     expected = b'''[{"id":-3,"name":null,"kind":"text"},{"id":7,"name":"O'Reilly","kind":"text"}][][][]'''
     if run(sqlite, query) != (0, expected, b''):
         raise SystemExit('SQLite database isolation, binding types or cursor exhaustion differs')
+    named = br'''<?php $db=new PDO('sqlite::memory:');
+        $s=$db->prepare("select :v, ':v', :id, :v as again, typeof(:id)");
+        $s->bindValue('id',3,PDO::PARAM_INT); $s->bindValue(':v','old'); $s->bindValue('v','new');
+        $s->execute(); echo json_encode($s->fetchAll(PDO::FETCH_NUM));'''
+    if run(sqlite, named) != (0, b'[["new",":v",3,"new","integer"]]', b''):
+        raise SystemExit('Named bindings must share a slot across spellings and leave quoted markers alone')
+    direct = br'''<?php $db=new PDO('sqlite::memory:');
+        $db->exec('create table t(x real)');
+        var_dump($db->exec('insert into t values(1.0000000000000002),(-0.125) returning x'),$db->exec('select x from t'));
+        echo serialize($db->query('select x from t',PDO::FETCH_COLUMN,0)->fetchAll());'''
+    if run(sqlite, direct) != (0, b'int(2)\nint(2)\na:2:{i:0;d:1.0000000000000002;i:1;d:-0.125;}', b''):
+        raise SystemExit('SQLite exec reports the connection change count and query preserves double precision')
     counts = br'''<?php
         $db = new PDO('sqlite::memory:');
         foreach (['create table t(id integer primary key)', 'insert into t values(3),(9)',
@@ -132,6 +144,17 @@ def fixture_controls():
         raise SystemExit('Creating an index must populate it with existing rows')
     if run(sqlite, indexed + b'$db->prepare("reindex idx")->execute();')[0] != 2:
         raise SystemExit('Index creation permission must end with the statement')
+    foreign = br'''<?php $db=new PDO('sqlite::memory:'); $other=new PDO('sqlite::memory:');
+        $db->exec('pragma foreign_keys=on');
+        $db->exec('create table p(id integer primary key)');
+        $db->exec('create table c(pid integer references p(id) on delete cascade)');
+        $db->exec('insert into p values(3)'); $db->exec('insert into c values(3),(3)');
+        $db->beginTransaction(); $db->exec('pragma foreign_keys=off');
+        echo $other->query('pragma foreign_keys')->fetchColumn(), $db->exec('delete from p');
+        echo $db->query('select count(*) from c')->fetchColumn(); $db->rollBack();
+        echo $db->query('select count(*) from c')->fetchColumn();'''
+    if run(sqlite, foreign) != (0, b'0102', b''):
+        raise SystemExit('SQLite must isolate foreign key settings and roll back cascaded deletes')
     rollback = br'''<?php $db = new PDO('sqlite::memory:');
         $db->prepare('create table t(id integer primary key)')->execute();
         $db->beginTransaction();
@@ -184,8 +207,11 @@ def fixture_controls():
     for sql in [b"attach ':memory:' as other", b'pragma database_list', b'select 1;select 2',
                 b"select json_set('{}', '$.a', 1)",
                 b"select load_extension('unused')", b'begin', b'create virtual table idx using fts5(t)']:
-        if run(sqlite, b'<?php $db=new PDO("sqlite::memory:"); $db->prepare("' + sql + b'")->execute();')[0] != 2:
-            raise SystemExit(f'Out-of-scope SQLite operation accepted: {sql!r}')
+        for call in [b'prepare("%s")->execute()', b'query("%s")', b'exec("%s")']:
+            if sql == b'begin' and call.startswith(b'exec'):
+                continue  # Explicit transaction commands are supported through exec.
+            if run(sqlite, b'<?php $db=new PDO("sqlite::memory:"); $db->' + call % sql + b';')[0] != 2:
+                raise SystemExit(f'Out-of-scope SQLite operation accepted: {call % sql!r}')
     source = br'''<?php
         class Id implements SessionIdInterface { public function create_sid(): string { return 'id'; } }
         $s = "a\xc3\xa9\xf0\x9f\x8c\x8aZ";

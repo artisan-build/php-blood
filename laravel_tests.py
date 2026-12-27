@@ -559,6 +559,72 @@ def main():
                     var_dump($buyers->insertOrIgnoreReturning($batch)->toJson());
                     var_dump($buyers->upsert([['id'=>5,'name'=>'Bea'], ['id'=>12,'name'=>'Kai']], ['id'], ['name']));
                     var_dump($buyers->orderBy('id')->get()->toJson());
+                    // Raw dumps also check handle reuse after the schema builder's collection loops.
+                    var_dump($sqlite->select('select id, name from buyers where id in (?, ?) order by id', [3, 9]));
+                ''')
+                probes['Eloquent named bindings'] = (polyfills.copy(), r'''
+                    $sqlite = new Illuminate\Database\SQLiteConnection(new PDO('sqlite::memory:'));
+                    $sqlite->statement('create table buyers (id integer primary key, name text)');
+                    $sqlite->insert('insert into buyers values (:id, :name), (9, :other)', ['other'=>'Sam', 'name'=>"O'Reilly", 'id'=>3]);
+                    var_dump($sqlite->select("select id, name, ':buyer' as marker from buyers where id = :buyer or name = :name order by id",
+                        ['name'=>"O'Reilly", 'buyer'=>9]));
+                    var_dump($sqlite->update('update buyers set name = :name where id = :id and :id > 0', [':id'=>9, 'name'=>'Sam II']));
+                    var_dump($sqlite->selectOne('select name from buyers where id = :id', ['id'=>9]));
+                ''')
+                probes['Eloquent unprepared'] = (polyfills.copy(), r'''
+                    $sqlite = new Illuminate\Database\SQLiteConnection(new PDO('sqlite::memory:'));
+                    var_dump($sqlite->unprepared('create table prices (id integer primary key, amount real)'));
+                    $sqlite->forgetRecordModificationState();
+                    var_dump($sqlite->hasModifiedRecords());
+                    var_dump($sqlite->unprepared('insert into prices values (1, 3.75), (2, 0.125) returning id'));
+                    var_dump($sqlite->hasModifiedRecords(), $sqlite->table('prices')->sum('amount'));
+                    $sqlite->beginTransaction();
+                    $sqlite->unprepared('update prices set amount = amount * 2');
+                    var_dump($sqlite->table('prices')->sum('amount'));
+                    $sqlite->rollBack();
+                    var_dump($sqlite->getPdo()->query('select id, amount from prices order by id', PDO::FETCH_COLUMN, 1)->fetchAll());
+                ''')
+                probes['Eloquent JSON updates'] = (polyfills.copy(), r'''
+                    $sqlite = new Illuminate\Database\SQLiteConnection(new PDO('sqlite::memory:'));
+                    $sqlite->statement('create table users (id integer primary key, prefs json)');
+                    $users = $sqlite->table('users');
+                    $users->insert([
+                        ['id'=>1, 'prefs'=>'{"mail":{"daily":true,"hour":9},"tags":[1,2,3],"note":null}'],
+                        ['id'=>2, 'prefs'=>null],
+                    ]);
+                    var_dump((clone $users)->whereJsonContainsKey('prefs->note')->count());
+                    var_dump($users->update(['prefs->mail->daily'=>false, 'prefs->tags'=>['new'], 'prefs->note'=>null]));
+                    var_dump((clone $users)->orderBy('id')->pluck('prefs')->all());
+                    var_dump((clone $users)->whereJsonContainsKey('prefs->note')->count());
+                    var_dump((clone $users)->whereJsonLength('prefs->tags', 1)->count());
+                    var_dump((clone $users)->whereJsonLength('prefs->mail->hour', 0)->pluck('id')->all());
+                ''')
+                probes['Eloquent foreign keys'] = (polyfills.copy(), r'''
+                    $app = new Illuminate\Foundation\Application(__DIR__);
+                    $config = require __DIR__.'/config/database.php';
+                    $config['connections']['sqlite']['database'] = ':memory:';
+                    $config['connections']['sqlite']['url'] = null;
+                    $app->instance('config', new Illuminate\Config\Repository(['database'=>$config]));
+                    $app->register(Illuminate\Database\DatabaseServiceProvider::class);
+                    $sqlite = $app['db']->connection('sqlite');
+                    $schema = $sqlite->getSchemaBuilder();
+                    $schema->create('buyers', function ($t) { $t->id(); });
+                    $schema->create('orders', function ($t) {
+                        $t->id();
+                        $t->foreignId('buyer_id')->constrained('buyers')->cascadeOnDelete();
+                    });
+                    $sqlite->table('buyers')->insert(['id'=>5]);
+                    $sqlite->table('orders')->insert([['buyer_id'=>5], ['buyer_id'=>5]]);
+                    $sqlite->beginTransaction();
+                    $schema->disableForeignKeyConstraints();
+                    try { $sqlite->table('orders')->insert(['buyer_id'=>7]); }
+                    catch (Illuminate\Database\QueryException $e) { var_dump($e->errorInfo); }
+                    var_dump($sqlite->table('buyers')->delete(5), $sqlite->table('orders')->count());
+                    $sqlite->rollBack();
+                    var_dump($sqlite->table('orders')->count());
+                    $schema->withoutForeignKeyConstraints(fn() => $sqlite->table('orders')->insert(['buyer_id'=>7]));
+                    var_dump($sqlite->scalar('pragma foreign_keys'), $sqlite->table('buyers')->delete(5));
+                    var_dump($sqlite->table('orders')->pluck('buyer_id')->all());
                 ''')
                 probes['Eloquent validation'] = (polyfills.copy(), database + r'''
                     $translator = new Illuminate\Translation\Translator(new Illuminate\Translation\ArrayLoader, 'en');
@@ -1222,6 +1288,8 @@ def main():
         tokenize = cold or stale_request or name in ('Blade compiler', 'Blade health source', 'Blade welcome source', 'Blade stale cache')
         front = (args.defaults and not cold and not discovery) or name == 'Front controller'
         manifest = units.copy()
+        if name == 'Eloquent foreign keys':
+            manifest['config/database.php'] = None
         if name == 'Eloquent database cache':
             manifest['database/migrations/0001_01_01_000001_create_cache_table.php'] = None
         if name in ('Eloquent database queue', 'Eloquent queued model'):

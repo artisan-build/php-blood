@@ -1,4 +1,6 @@
 #include <sqlite3.h>
+#include <inttypes.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,12 +14,13 @@ size_t kin_sqlite_version(uint8_t *out, size_t cap) {
 }
 
 // Only accept the operations needed by the in-memory query builder. In
-// particular, ATTACH (including VACUUM INTO), PRAGMAs and temp schemas fail.
+// particular, ATTACH (including VACUUM INTO) and temp schemas fail.
 static int authorize(void *ctx, int op, const char *a, const char *b,
                      const char *schema, const char *trigger) {
-    (void)a;
     if (trigger || (schema && strcmp(schema, "main"))) return SQLITE_DENY;
     switch (op) {
+        case SQLITE_PRAGMA:
+            return a && !sqlite3_stricmp(a, "foreign_keys") ? SQLITE_OK : SQLITE_DENY;
         case SQLITE_CREATE_TABLE: case SQLITE_CREATE_INDEX: case SQLITE_DROP_TABLE:
             *(int *)ctx = op;
             return SQLITE_OK;
@@ -34,6 +37,8 @@ static int authorize(void *ctx, int op, const char *a, const char *b,
         case SQLITE_FUNCTION:
             if (b && (!sqlite3_stricmp(b, "count") || !sqlite3_stricmp(b, "typeof") ||
                       !sqlite3_stricmp(b, "json_extract") || !sqlite3_stricmp(b, "json_type") ||
+                      !sqlite3_stricmp(b, "json_array_length") || !sqlite3_stricmp(b, "json_patch") ||
+                      !sqlite3_stricmp(b, "json") || !sqlite3_stricmp(b, "ifnull") ||
                       !sqlite3_stricmp(b, "sum") || !sqlite3_stricmp(b, "max") ||
                       !sqlite3_stricmp(b, "min"))) return SQLITE_OK;
     }
@@ -52,12 +57,13 @@ int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
     sqlite3 *db = NULL;
     sqlite3_stmt *stmt = NULL;
     int64_t result = 0;
-    int budget = 1000, action = 0;
+    int budget = 1000, action = 0, foreign_keys;
     if (!len || len > 16384 || memchr(sql, 0, len) || size > 65536 ||
-        count != 3 || state[0] < 0 || (size_t)state[0] > cap || !limit) return 0;
+        count != 4 || state[0] < 0 || (size_t)state[0] > cap || !limit) return 0;
     if (sqlite3_open(":memory:", &db) != SQLITE_OK) goto done;
     if (sqlite3_exec(db, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL)) goto done;
     if (sqlite3_deserialize(db, "main", image, state[0], cap, 0)) goto done;
+    if (sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_FKEY, (int)state[3], &foreign_keys)) goto done;
     sqlite3_set_last_insert_rowid(db, state[1]);
     sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 65536);
     sqlite3_limit(db, SQLITE_LIMIT_COLUMN, 64);
@@ -70,9 +76,20 @@ int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
     const char *tail;
     if (sqlite3_prepare_v3(db, sql, (int)len, SQLITE_PREPARE_NO_VTAB, &stmt, &tail) ||
         !stmt || tail != sql + len) goto done;
-    for (int i = 1; i <= sqlite3_bind_parameter_count(stmt); i++) {
-        if (!size || sqlite3_bind_parameter_name(stmt, i)) goto done;
+    // SQLite assigns one slot per distinct name, regardless of how often
+    // it occurs. Let its parser distinguish placeholders from SQL literals.
+    int slots = sqlite3_bind_parameter_count(stmt);
+    uint8_t bound[257] = {0};
+    for (int n = 0; n < slots; n++) {
+        if (!size) goto done;
         const char *end = memchr(args, 0, size);
+        if (!end || end == args) goto done;
+        int i = *args == ':' ? sqlite3_bind_parameter_index(stmt, args) : (int)strtol(args, NULL, 10);
+        if (i < 1 || i > slots || i > 256 || bound[i]) goto done;
+        bound[i] = 1;
+        size -= end + 1 - args;
+        args = end + 1;
+        end = memchr(args, 0, size);
         if (!end || end == args) goto done;
         int rc;
         switch (*args) {
@@ -96,7 +113,17 @@ int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
         for (int i = 0; i < cols; i++) {
             const char *key = sqlite3_column_name(stmt, i);
             int type = sqlite3_column_type(stmt, i);
-            if (!key || (type != SQLITE_INTEGER && type != SQLITE_NULL && type != SQLITE_TEXT)) goto done;
+            if (!key || type == SQLITE_BLOB) goto done;
+            if (type == SQLITE_FLOAT) {
+                // SQLite's text conversion can lose low bits of a double.
+                double value = sqlite3_column_double(stmt, i);
+                uint64_t bits;
+                memcpy(&bits, &value, sizeof bits);
+                int n = snprintf((char *)out + pos, limit - pos, "%s%cd%" PRIu64, key, 0, bits);
+                if (n < 0 || (size_t)n >= limit - pos) goto done;
+                pos += (size_t)n + 1;
+                continue;
+            }
             const unsigned char *v = type == SQLITE_NULL ? (const unsigned char *)"" : sqlite3_column_text(stmt, i);
             size_t n = sqlite3_column_bytes(stmt, i), k = strlen(key);
             if (!v || memchr(v, 0, n) || k + n + 3 > limit - pos) goto done;
@@ -116,6 +143,8 @@ int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
     sqlite3_int64 length = 0;
     sqlite3_serialize(db, "main", &length, SQLITE_SERIALIZE_NOCOPY);
     if (length < 0 || (size_t)length > cap) { result = 0; goto done; }
+    if (sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_FKEY, -1, &foreign_keys)) { result = 0; goto done; }
+    state[3] = foreign_keys;
     state[0] = length;
     state[1] = sqlite3_last_insert_rowid(db);
     // DROP IF EXISTS on a missing table requests no action at all.
