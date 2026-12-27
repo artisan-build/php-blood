@@ -447,6 +447,26 @@ def main():
                     public function orders() { return $this->hasMany(Order::class, 'buyer_id'); }
                 }
             '''
+            probes['Eloquent signed URLs'] = (polyfills.copy(), models + r'''
+                $app = new Illuminate\Foundation\Application(__DIR__);
+                $app->instance('config', new Illuminate\Config\Repository(['app'=>['key'=>'fixture']]));
+                $app->instance('request', Illuminate\Http\Request::create('https://shop.example/'));
+                $router = $app['router'];
+                $router->get('/orders/{order}', fn() => 'ok')->name('order');
+                $router->getRoutes()->refreshNameLookups();
+                $url = $app['url'];
+                $order = new Order;
+                $order->id = 7;
+                $params = ['z'=>'x+y', 'order'=>$order, 'a'=>'red blue'];
+                foreach ([true, false] as $absolute) {
+                    $link = $url->signedRoute('order', $params, null, $absolute);
+                    echo $link, PHP_EOL;
+                    $request = Illuminate\Http\Request::create($link);
+                    var_dump($url->hasValidSignature($request, $absolute));
+                    $extra = Illuminate\Http\Request::create($link.'&page=3');
+                    var_dump($url->hasValidSignature($extra, $absolute), $url->hasValidSignature($extra, $absolute, ['page']));
+                }
+            ''')
             probes['Eloquent'] = (polyfills.copy(), models + r'''
                 $sqlite = new Illuminate\Database\SQLiteConnection(null);
                 $resolver = new Illuminate\Database\ConnectionResolver(['local'=>$sqlite]);
@@ -1155,7 +1175,7 @@ def main():
     discovered = None
     for name, (paths, probe) in probes.items():
         eloquent = name.startswith('Eloquent')
-        sqlite_probe = eloquent and name != 'Eloquent'
+        sqlite_probe = eloquent and name not in ('Eloquent', 'Eloquent signed URLs')
         discovery = name == 'Package discovery'
         cold_services = name in ('Cold services GET /up', 'Uncached HTML GET /')
         stale_request = name == 'Stale HTML GET /up'
