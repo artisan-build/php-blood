@@ -582,6 +582,21 @@ def main():
                     $sqlite->rollBack();
                     var_dump($sqlite->getPdo()->query('select id, amount from prices order by id', PDO::FETCH_COLUMN, 1)->fetchAll());
                 ''')
+                probes['Eloquent JSON updates'] = (polyfills.copy(), r'''
+                    $sqlite = new Illuminate\Database\SQLiteConnection(new PDO('sqlite::memory:'));
+                    $sqlite->statement('create table users (id integer primary key, prefs json)');
+                    $users = $sqlite->table('users');
+                    $users->insert([
+                        ['id'=>1, 'prefs'=>'{"mail":{"daily":true,"hour":9},"tags":[1,2,3],"note":null}'],
+                        ['id'=>2, 'prefs'=>null],
+                    ]);
+                    var_dump((clone $users)->whereJsonContainsKey('prefs->note')->count());
+                    var_dump($users->update(['prefs->mail->daily'=>false, 'prefs->tags'=>['new'], 'prefs->note'=>null]));
+                    var_dump((clone $users)->orderBy('id')->pluck('prefs')->all());
+                    var_dump((clone $users)->whereJsonContainsKey('prefs->note')->count());
+                    var_dump((clone $users)->whereJsonLength('prefs->tags', 1)->count());
+                    var_dump((clone $users)->whereJsonLength('prefs->mail->hour', 0)->pluck('id')->all());
+                ''')
                 probes['Eloquent validation'] = (polyfills.copy(), database + r'''
                     $translator = new Illuminate\Translation\Translator(new Illuminate\Translation\ArrayLoader, 'en');
                     $factory = new Illuminate\Validation\Factory($translator, $app);
