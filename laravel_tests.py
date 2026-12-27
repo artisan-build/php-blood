@@ -1220,6 +1220,7 @@ def main():
     if args.artisan:
         probes = {'artisan --version': ([], ['--version']),
                   'artisan route:list --json': ([], ['route:list', '--json']),
+                  'artisan help migrate --format=json': ([], ['help', 'migrate', '--format=json']),
                   'artisan env': ([], ['env'])}
     elif args.defaults:
         probes = {'Package discovery': ([*package_providers, *COLLECTION, 'Collections/Arr.php'], r'''
