@@ -599,6 +599,23 @@ def main():
                         var_dump($batch->pluck('id')->all(), $batch->previousPageUrl(), $batch->nextPageUrl());
                     }
                 ''')
+                probes['Eloquent database cache'] = (polyfills.copy(), database + r'''
+                    Illuminate\Support\Facades\Facade::setFacadeApplication($app);
+                    $migration = require __DIR__.'/database/migrations/0001_01_01_000001_create_cache_table.php';
+                    $migration->up();
+                    $store = new Illuminate\Cache\DatabaseStore($sqlite, 'cache', 'demo:', 'cache_locks', []);
+                    $cache = new Illuminate\Cache\Repository($store);
+                    var_dump($cache->put('cart', ['id'=>7], 3600), $cache->add('cart', [], 3600), $cache->pull('cart'));
+                    $limiter = new Illuminate\Cache\RateLimiter($cache);
+                    foreach ([1,2,3] as $i) {
+                        var_dump($limiter->attempt('order', 2, fn() => $i, 3600));
+                    }
+                    $limiter->clear('order');
+                    var_dump($limiter->attempt('order', 2, fn() => null, 3600));
+                    $a = $store->lock('order', 3600, 'a');
+                    $b = $store->lock('order', 3600, 'b');
+                    var_dump($a->get(), $b->get(), $b->release(), $a->release(), $b->get(), $b->release());
+                ''')
                 probes['Eloquent routes'] = (polyfills.copy(), database + r'''
                     $router = $app['router'];
                     $kernel = new Illuminate\Foundation\Http\Kernel($app, $router);
@@ -980,6 +997,8 @@ def main():
         tokenize = cold or stale_request or name in ('Blade compiler', 'Blade health source', 'Blade welcome source', 'Blade stale cache')
         front = (args.defaults and not cold and not discovery) or name == 'Front controller'
         manifest = units.copy()
+        if name == 'Eloquent database cache':
+            manifest['database/migrations/0001_01_01_000001_create_cache_table.php'] = None
         ordering = []
         uncached = name in ('Uncached configuration', 'Uncached GET /up', 'Uncached HTML GET /')
         directories = ['config', 'vendor/laravel/framework/config'] if uncached else []

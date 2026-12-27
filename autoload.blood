@@ -140,25 +140,25 @@ priv fn probe_kind(op: str, kind: str) -> Value {
 
 priv struct Lookup { name: str, argument: str }
 
-// Keep the declaration hidden until the parent, traits and interfaces have
-// loaded in that order. A throwing callback leaves the guard intact for retry.
-priv fn missing_dependency(h: Heap, code: Vec<Instruction>, guard: u64, pending_parent: bool) -> Lookup {
+// Resolve the parent, traits and interfaces in that order. Named classes
+// keep their opcodes on the guard until linking; anonymous bodies are inline.
+priv fn missing_dependency(h: Heap, code: Vec<Instruction>, at: u64, pending_parent: bool) -> Option<Lookup> {
     let lookup = Lookup { name: "", argument: "" }
-    let parent = code[guard+1].words[2]
-    if !pending_parent && !parent.is_empty() && defer_lookup(h, code, parent, "Class", mut lookup) { return lookup }
+    let parent = code[at].words[2]
+    if !pending_parent && !parent.is_empty() && defer_lookup(h, code, parent, "Class", mut lookup) { return .Some(move lookup) }
     for kind in ["use", "implements"] {
-        let i = guard+2
-        while i < code[guard].target {
-            let op = code[guard].words[i-guard]
+        let i = at+1
+        while i < code[at].target {
+            let op = if code[at].words[0].is_empty() { code[at-1].words[i-at+1].clone() } else { code[i].words[0].clone() }
             if op == kind {
                 let label = if kind == "use" { "Trait" } else { "Interface" }
-                if defer_lookup(h, code, code[i].words[2], label, mut lookup) { return lookup }
+                if defer_lookup(h, code, code[i].words[2], label, mut lookup) { return .Some(move lookup) }
             }
             if (concrete(op) || op == "hook" || op == "lambda") && code[i].target > i { i = code[i].target }
             else { i += 1 }
         }
     }
-    lookup
+    .None
 }
 
 // Suspend only after validation. A loader can change the caller's variables,
@@ -320,9 +320,10 @@ priv fn autoload_next(mut h: Heap, code: Vec<Instruction>, pc: u64, move call: A
         return pc+1
     }
     if call.op == "variance" { return if code[pc+1].words[0] == "class" { code[pc].target } else { pc } }
-    if call.op == "conditional_class" {
+    if call.op == "conditional_class" || call.op == "anonymous_class" {
         if kind.is_empty() {
             out.fatal = "Error: ${call.argument} \"${call.name}\" not found"
+            if call.op == "anonymous_class" { return pc+1 }
             if code[pc].words[0] == "bound_class" {
                 engine_error(mut h, code, mut out)
                 inheritance_failure(mut h, code[pc+1].words[1], "", mut out)

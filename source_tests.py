@@ -2144,6 +2144,21 @@ namespace A; class ParentClass {}
 namespace B; use A\\ParentClass as Base;
 var_dump(get_class(new class extends Base {}));
 ''')
+    compare_source('anonymous dependencies load before arguments and retry after a throw', b'''<?php
+spl_autoload_register(function ($name) {
+    static $first = true;
+    echo $name, ':';
+    if ($name === 'Base') { class Base {} }
+    if ($name === 'Feature') {
+        if ($first) { $first = false; throw new Exception('retry'); }
+        trait Feature { function value() { return 7; } }
+    }
+    if ($name === 'Contract') { interface Contract {} }
+});
+function build() { return new class(print 'argument') extends Base implements Contract { use Feature; }; }
+try { build(); } catch (Exception $e) { echo $e->getMessage(); }
+var_dump(build()->value(), build() instanceof Contract);
+''')
     compare_source('doc comments require scanner whitespace', b'''<?php
 /**\f ignored */ class A {}
 /**\v ignored */ class B {}
