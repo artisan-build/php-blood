@@ -164,7 +164,14 @@ def fixture_controls():
     expected = b"'\xffO''Reilly'" + b'[0,null,"SQLite PDO::quote does not support null bytes"]'
     if run(sqlite, quote) != (0, expected, b''):
         raise SystemExit('SQLite quoting must preserve non-UTF-8 bytes but reject NUL even for LOBs')
+    selectors = br'''<?php $db=new PDO('sqlite::memory:');
+        $s=$db->prepare("select json_extract(?, '$[0]'), json_extract(?, '$[1]'), json_type(?, '$[2]'), json_type(?, '$[3]')");
+        for ($i=1;$i<=4;$i++) $s->bindValue($i, '[42,"42",null]');
+        $s->execute(); echo json_encode($s->fetchAll(PDO::FETCH_NUM));'''
+    if run(sqlite, selectors) != (0, b'[[42,"42","null",null]]', b''):
+        raise SystemExit('SQLite JSON selectors must distinguish numbers, strings, explicit null and missing keys')
     for sql in [b"attach ':memory:' as other", b'pragma database_list', b'select 1;select 2',
+                b"select json_set('{}', '$.a', 1)",
                 b"select load_extension('unused')", b'begin', b'create virtual table idx using fts5(t)']:
         if run(sqlite, b'<?php $db=new PDO("sqlite::memory:"); $db->prepare("' + sql + b'")->execute();')[0] != 2:
             raise SystemExit(f'Out-of-scope SQLite operation accepted: {sql!r}')
