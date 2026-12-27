@@ -1655,7 +1655,7 @@ def main():
             manifest[prefix + 'Resources/unidata/lowerCase.php'] = prefix + 'Mbstring.php'
             if default_providers or eloquent:
                 manifest[prefix + 'Resources/unidata/upperCase.php'] = prefix + 'Mbstring.php'
-            if name == 'artisan env' or config_show:
+            if name == 'artisan env':
                 manifest[prefix + 'Resources/unidata/eastAsianWidthRegexp.php'] = prefix + 'Mbstring.php'
             if args.defaults or eloquent:
                 for table in ('titleCaseRegexp', 'titleCase'):
