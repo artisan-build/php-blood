@@ -551,6 +551,15 @@ def main():
                     var_dump($new->save(), $new->wasChanged('active'), Order::find($new->id)->toJson());
                     var_dump($new->delete(), $new->exists, Order::find($new->id));
                 ''')
+                probes['Eloquent returning'] = (polyfills.copy(), database + r'''
+                    $buyers = $sqlite->table('buyers');
+                    $batch = [['name'=>'Jo'], ['name'=>'Ada']];
+                    var_dump($buyers->insertReturning($batch, ['name','id'])->toJson());
+                    var_dump($buyers->insertOrIgnoreReturning([['name'=>'Jo'], ['name'=>'Sam']], ['id','name'], 'name')->toJson());
+                    var_dump($buyers->insertOrIgnoreReturning($batch)->toJson());
+                    var_dump($buyers->upsert([['id'=>5,'name'=>'Bea'], ['id'=>12,'name'=>'Kai']], ['id'], ['name']));
+                    var_dump($buyers->orderBy('id')->get()->toJson());
+                ''')
                 probes['Eloquent validation'] = (polyfills.copy(), database + r'''
                     $translator = new Illuminate\Translation\Translator(new Illuminate\Translation\ArrayLoader, 'en');
                     $factory = new Illuminate\Validation\Factory($translator, $app);

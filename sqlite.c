@@ -87,10 +87,12 @@ int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
     }
     if (size) goto done;
     int cols = sqlite3_column_count(stmt), rows = 0, rc;
+    int dml = action == SQLITE_INSERT || action == SQLITE_UPDATE || action == SQLITE_DELETE;
     size_t pos = 1;
     out[0] = (uint8_t)cols;
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
-        if (++rows > 256 || !cols || !sqlite3_stmt_readonly(stmt)) goto done;
+        // RETURNING uses the same bounded row buffer as SELECT.
+        if (++rows > 256 || !cols || (!dml && !sqlite3_stmt_readonly(stmt))) goto done;
         for (int i = 0; i < cols; i++) {
             const char *key = sqlite3_column_name(stmt, i);
             int type = sqlite3_column_type(stmt, i);
@@ -117,8 +119,7 @@ int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
     state[0] = length;
     state[1] = sqlite3_last_insert_rowid(db);
     // DROP IF EXISTS on a missing table requests no action at all.
-    if (action == SQLITE_INSERT || action == SQLITE_UPDATE || action == SQLITE_DELETE)
-        state[2] = sqlite3_changes(db);
+    if (dml) state[2] = sqlite3_changes(db);
 done:
     sqlite3_finalize(stmt);
     sqlite3_close(db);
