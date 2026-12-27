@@ -454,9 +454,17 @@ priv fn construct_method(mut h: Heap, code: Vec<Instruction>, id: u64, mut args:
         } else { out.fatal = "ReflectionException: Method $owner::$key() does not exist" }
         return
     }
+    // An inherited native method has no source file. A user override still
+    // belongs to its PHP declaration, including one imported from a trait.
+    let native = owner.clone()
+    if class_at(code, owner) < code.len() && implementation(code, owner, key) == code.len() {
+        for base in ["DateTime", "DateTimeImmutable", "DateTimeZone", "DateInterval"] {
+            if derives(code, owner, base) { native = base.clone(); break }
+        }
+    }
     let synthetic: Vec<str> = if reflector_constructor(owner, key) { ["__construct"] }
         else if owner == "Closure" { closure_methods() }
-        else if native_method_table(owner) { internal_methods(owner) } else { enum_methods(code, owner) }
+        else if native_method_table(native) { internal_methods(native) } else { enum_methods(code, owner) }
     for name in synthetic {
         if !std.text.eq_ignore_ascii_case(name, key) { continue }
         share_reflected_closure(mut h, id, 0)
@@ -464,7 +472,7 @@ priv fn construct_method(mut h: Heap, code: Vec<Instruction>, id: u64, mut args:
         h.tables[id].reflected_scope = code.len()
         h.tables[id].attribute_scope = owner.clone()
         set_detail(mut h, id, 0, .Binary(std.bytes.of_str(name)))
-        set_detail(mut h, id, 1, .Binary(std.bytes.of_str(synthetic_owner(owner, name))))
+        set_detail(mut h, id, 1, .Binary(std.bytes.of_str(synthetic_owner(native, name))))
         return
     }
     if class_at(code, owner) == code.len() && owner != "stdClass" && synthetic.is_empty() { out.unsupported = true; return }

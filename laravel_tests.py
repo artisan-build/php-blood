@@ -599,6 +599,21 @@ def main():
                     var_dump((clone $users)->whereJsonLength('prefs->tags', 1)->count());
                     var_dump((clone $users)->whereJsonLength('prefs->mail->hour', 0)->pluck('id')->all());
                 ''')
+                probes['Eloquent timestamps'] = (polyfills.copy(), database + r'''
+                    class Parcel extends Illuminate\Database\Eloquent\Model {
+                        protected $fillable = ['name'];
+                    }
+                    $schema->create('parcels', function ($table) {
+                        $table->id();
+                        $table->string('name');
+                        $table->timestamps();
+                    });
+                    Illuminate\Support\Carbon::setTestNow('2024-02-29 23:59:59');
+                    $parcel = Parcel::create(['name'=>'lamp']);
+                    var_dump($parcel->getAttributes(), $parcel->fresh()->toJson());
+                    Illuminate\Support\Carbon::setTestNow('2024-03-01 00:00:01');
+                    var_dump($parcel->touch(), $parcel->wasChanged('updated_at'), $parcel->fresh()->toJson());
+                ''')
                 probes['Eloquent foreign keys'] = (polyfills.copy(), r'''
                     $app = new Illuminate\Foundation\Application(__DIR__);
                     $config = require __DIR__.'/config/database.php';

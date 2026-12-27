@@ -850,6 +850,8 @@ Selected [timezone abbreviations](date_input.blood) carry a fixed offset and day
 
 [`createFromFormat`](date_format_input.blood) and the two procedural factories read numeric dates, English months and weekdays, day-of-year fields, 12- and 24-hour times, fractions, timestamps and supported zones. Supply a complete date and time or use `!` or `|` to avoid clock-dependent defaults. `!` resets fields already read, while `|` fills only the missing ones. `+` turns trailing data into a warning. General error recovery and formats that require the current time remain outside this slice.
 
+An inherited `createFromFormat()` initializes the called subclass and its property defaults without running its constructor. Carbon also checks the source files of inherited methods before serializing dates. [The Eloquent probe](laravel_tests.py) freezes Carbon on either side of leap-day midnight, saves and reloads a model, then checks that `touch()` changes only the update timestamp. For ISO dates, `modify()` keeps the receiver’s zone even when given another offset. Omitting the clock preserves the original time down to the microsecond.
+
 A weekday can move the date. PHP reads Monday, January 1, 2024 at 24:00 as Tuesday, January 2, then moves forward to the next Monday, January 8.
 
 `setTimezone()` preserves the timestamp and fractional second. Kin also supports `date_timezone_get`, `date_timezone_set`, `timezone_open` and the procedural name, offset, location and transition queries for these zones. Only UTC has location and transition records. Its transition list contains the state at the start of the requested range, even if the end comes first.
