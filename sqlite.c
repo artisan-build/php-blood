@@ -33,6 +33,7 @@ static int authorize(void *ctx, int op, const char *a, const char *b,
             return SQLITE_OK;
         case SQLITE_FUNCTION:
             if (b && (!sqlite3_stricmp(b, "count") || !sqlite3_stricmp(b, "typeof") ||
+                      !sqlite3_stricmp(b, "json_extract") || !sqlite3_stricmp(b, "json_type") ||
                       !sqlite3_stricmp(b, "sum") || !sqlite3_stricmp(b, "max") ||
                       !sqlite3_stricmp(b, "min"))) return SQLITE_OK;
     }

@@ -551,6 +551,31 @@ def main():
                     var_dump($new->save(), $new->wasChanged('active'), Order::find($new->id)->toJson());
                     var_dump($new->delete(), $new->exists, Order::find($new->id));
                 ''')
+                probes['Eloquent validation'] = (polyfills.copy(), database + r'''
+                    $translator = new Illuminate\Translation\Translator(new Illuminate\Translation\ArrayLoader, 'en');
+                    $factory = new Illuminate\Validation\Factory($translator, $app);
+                    $factory->setPresenceVerifier(new Illuminate\Validation\DatabasePresenceVerifier($app['db']));
+                    $buyer = Buyer::findOrFail(3);
+                    $rules = [
+                        'name'=>['required', Illuminate\Validation\Rule::unique('buyers', 'name')->ignore($buyer)],
+                        'buyers'=>['array', Illuminate\Validation\Rule::exists('buyers', 'id')],
+                        'order'=>[Illuminate\Validation\Rule::exists('orders', 'id')->where('active', 1)],
+                    ];
+                    foreach ([["O'Reilly", [3,5,3], 7], ['Bo', [3,9], 2], ['Jo', [], 7]] as [$name,$buyers,$order]) {
+                        $validator = $factory->make(compact('name','buyers','order'), $rules);
+                        $valid = $validator->passes();
+                        var_dump($valid, $validator->errors()->toArray());
+                        if ($valid) var_dump($validator->validated());
+                    }
+                    $sqlite->table('orders')->where('id', 7)->update(['items'=>'{"sku":42,"note":null}']);
+                    $query = Order::where('items->sku', '42');
+                    var_dump($query->toSql(), $query->count(), Order::where('items->sku', 42)->count());
+                    var_dump(Order::whereJsonContainsKey('items->note')->count(), Order::whereJsonContainsKey('items->missing')->count());
+                    $rules = ['sku'=>[Illuminate\Validation\Rule::exists('orders', 'items->sku')]];
+                    foreach (['42', '042', 42, 43] as $sku) {
+                        var_dump($factory->make(['sku'=>$sku], $rules)->passes());
+                    }
+                ''')
                 probes['Eloquent transactions'] = (polyfills.copy(), database + r'''
                     $sqlite->transaction(function ($db) {
                         $db->afterCommit(fn() => print "outer committed\n");
