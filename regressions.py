@@ -805,6 +805,7 @@ bool(true)
         (mb, '<?php echo mb_strimwidth("漢A🙂BC",1,4,"…"), "|", mb_strimwidth("abc",0,1,"...");'.encode(),
          'A🙂…|...'.encode()),
         (mb, '<?php echo mb_strwidth("漢A🙂"), "|", mb_strwidth("漢A🙂", "ASCII");'.encode(), b'5|8'),
+        (b'', b'<?php if (!function_exists("mb_strwidth")) { function mb_strwidth($s) { return strlen($s); } } echo mb_strwidth("abc");', b'3'),
         (b'', b'<?php var_dump(extension_loaded("mbstring"),function_exists("mb_parse_str"));', b'bool(false)\nbool(false)'),
     ]:
         fixture = title + section + b'--FILE--\n' + code + b'\n--EXPECT--\n' + expected
