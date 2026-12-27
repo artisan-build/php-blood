@@ -2036,6 +2036,19 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
         steps += 1
         if steps > step_limit || op == "skipped_command" || op == "unlinked_call" { return false }
         let next = pc+1
+        if op == "cleanup" {
+            // A destructor must run before the next temporary dies. On return
+            // the released slots are empty, so the same instruction can resume.
+            for i in 1..ins.words.len() {
+                let slot = variable(ins.words[i])
+                if slot >= h.vars.len() || h.vars[slot] == 0 { continue }
+                execute(mut h, ["unset", ins.words[i].clone()], mut out)
+                if h.pending.len() > base { next = pc; break }
+            }
+            recount(h, mut refs, mut arrays)
+            pc = next
+            continue
+        }
         if op == "yield" || op == "relay" { next = pause_generator(mut h, code, pc, mut out) }
         else if op == "tick" {
             out.tick_count += 1

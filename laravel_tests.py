@@ -1219,6 +1219,7 @@ def main():
                 }''')
     if args.artisan:
         probes = {'artisan --version': ([], ['--version']),
+                  'artisan list --format=json --short': ([], ['list', '--format=json', '--short']),
                   'artisan route:list --json': ([], ['route:list', '--json']),
                   'artisan help migrate --format=json': ([], ['help', 'migrate', '--format=json']),
                   'artisan config:show hashing.bcrypt': ([], ['config:show', 'hashing.bcrypt']),
@@ -1713,6 +1714,7 @@ def main():
             source += body
         ordering[:0] = metadata
         if args.artisan:
+            ordering[:0] = ['--script-name', 'artisan']
             folder = 'vendor/symfony/console/Resources'
             for file in sorted((app / folder).rglob('*')):
                 if file.is_symlink():
@@ -1727,8 +1729,8 @@ def main():
         actual = subprocess.run(command + ['--source-name', str(filename), *ordering], cwd=app if args.artisan else None,
                                 input=source, capture_output=True, timeout=timeout)
         if (actual.returncode, actual.stdout, actual.stderr) != (0, reference.stdout, reference.stderr):
-            if uncached or template == WELCOME:
-                # Avoid dumping configuration values or entire welcome pages.
+            if uncached or template == WELCOME or (args.artisan and probe[0] == 'list'):
+                # Avoid dumping configuration values, command catalogs or entire welcome pages.
                 print(f'FAIL {name}: PHP {len(reference.stdout)} bytes; Kin exit {actual.returncode}, {len(actual.stdout)} bytes')
             else:
                 print(f'FAIL {name}: PHP {reference.stdout!r} {reference.stderr!r}; Kin {actual.returncode} {actual.stdout!r} {actual.stderr!r}')

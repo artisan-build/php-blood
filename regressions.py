@@ -260,8 +260,9 @@ def fixture_controls():
                 raise SystemExit('Accepted an extra candidate from a second loader above the manifest limit')
             if run(command + ['--source-name', '/app/main.php', '--asset', 'extra', '0'], b'<?php echo 1;')[0] != 2:
                 raise SystemExit('Assets must share the manifest entry limit')
-    for mode, iterations, succeeds in [('--bundle', 10000, False), ('--application-bundle', 60000, True),
-                                       ('--application-bundle', 75000, False)]:
+    # The loop now spends one instruction per temporary cleanup group.
+    for mode, iterations, succeeds in [('--bundle', 10000, False), ('--application-bundle', 75000, True),
+                                       ('--application-bundle', 80000, False)]:
         loop = f'<?php for ($i=0;$i<{iterations};$i++) {{}} echo $i;'.encode()
         expected = (0, str(iterations).encode(), b'') if succeeds else (2, b'', b'Prototype execution limit on line 1\n')
         if run(['./php_blood', '--php', mode, str(len(loop))], loop) != expected:
@@ -598,6 +599,13 @@ echo count($opts['a']), ':', $opts['name'], ':', $i;
 '''
     if check_fixture(Path('cli.phpt'), parse_fixture(args)) != 'pass':
         raise SystemExit('Script arguments were lost or interpreted as interpreter options')
+    invocation = b'''<?php echo $argv[0], ':', $_SERVER['argv'][0], ':', $_SERVER['PHP_SELF'], ':',
+        $_SERVER['SCRIPT_NAME'], ':', $_SERVER['SCRIPT_FILENAME'], ':', $_SERVER['PATH_TRANSLATED'], ':', __FILE__;'''
+    cli = ['./php_blood', '--php', '--register-args', '--source-name', '/app/bin/task', '--script-name']
+    if run(cli + ['bin/task'], invocation) != (0, b'bin/task:' * 6 + b'/app/bin/task', b''):
+        raise SystemExit('CLI invocation spelling changed the resolved source path')
+    if run(cli + ['ask'], invocation)[0] != 2:
+        raise SystemExit('Accepted a partial path component as the CLI invocation')
     metadata = b'--DESCRIPTION--\ntext\n--CREDITS--\nname\n--INI--\nprecision = 14\nserialize_precision=-1\nzend.assertions=1\ndate.timezone=UTC\nallow_url_fopen=1\nopcache.save_comments=1\n'
     if parse_fixture(title + metadata + body) != (b'EXPECT', b'<?php echo "x";\r\n', b'x\x00\r\n', None):
         raise SystemExit('PHPT metadata changed source or expectation bytes')
@@ -797,6 +805,7 @@ bool(true)
         (mb, '<?php echo mb_strimwidth("漢A🙂BC",1,4,"…"), "|", mb_strimwidth("abc",0,1,"...");'.encode(),
          'A🙂…|...'.encode()),
         (mb, '<?php echo mb_strwidth("漢A🙂"), "|", mb_strwidth("漢A🙂", "ASCII");'.encode(), b'5|8'),
+        (b'', b'<?php if (!function_exists("mb_strwidth")) { function mb_strwidth($s) { return strlen($s); } } echo mb_strwidth("abc");', b'3'),
         (b'', b'<?php var_dump(extension_loaded("mbstring"),function_exists("mb_parse_str"));', b'bool(false)\nbool(false)'),
     ]:
         fixture = title + section + b'--FILE--\n' + code + b'\n--EXPECT--\n' + expected
