@@ -144,6 +144,17 @@ def fixture_controls():
         raise SystemExit('Creating an index must populate it with existing rows')
     if run(sqlite, indexed + b'$db->prepare("reindex idx")->execute();')[0] != 2:
         raise SystemExit('Index creation permission must end with the statement')
+    foreign = br'''<?php $db=new PDO('sqlite::memory:'); $other=new PDO('sqlite::memory:');
+        $db->exec('pragma foreign_keys=on');
+        $db->exec('create table p(id integer primary key)');
+        $db->exec('create table c(pid integer references p(id) on delete cascade)');
+        $db->exec('insert into p values(3)'); $db->exec('insert into c values(3),(3)');
+        $db->beginTransaction(); $db->exec('pragma foreign_keys=off');
+        echo $other->query('pragma foreign_keys')->fetchColumn(), $db->exec('delete from p');
+        echo $db->query('select count(*) from c')->fetchColumn(); $db->rollBack();
+        echo $db->query('select count(*) from c')->fetchColumn();'''
+    if run(sqlite, foreign) != (0, b'0102', b''):
+        raise SystemExit('SQLite must isolate foreign key settings and roll back cascaded deletes')
     rollback = br'''<?php $db = new PDO('sqlite::memory:');
         $db->prepare('create table t(id integer primary key)')->execute();
         $db->beginTransaction();

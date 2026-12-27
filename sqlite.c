@@ -14,12 +14,13 @@ size_t kin_sqlite_version(uint8_t *out, size_t cap) {
 }
 
 // Only accept the operations needed by the in-memory query builder. In
-// particular, ATTACH (including VACUUM INTO), PRAGMAs and temp schemas fail.
+// particular, ATTACH (including VACUUM INTO) and temp schemas fail.
 static int authorize(void *ctx, int op, const char *a, const char *b,
                      const char *schema, const char *trigger) {
-    (void)a;
     if (trigger || (schema && strcmp(schema, "main"))) return SQLITE_DENY;
     switch (op) {
+        case SQLITE_PRAGMA:
+            return a && !sqlite3_stricmp(a, "foreign_keys") ? SQLITE_OK : SQLITE_DENY;
         case SQLITE_CREATE_TABLE: case SQLITE_CREATE_INDEX: case SQLITE_DROP_TABLE:
             *(int *)ctx = op;
             return SQLITE_OK;
@@ -56,12 +57,13 @@ int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
     sqlite3 *db = NULL;
     sqlite3_stmt *stmt = NULL;
     int64_t result = 0;
-    int budget = 1000, action = 0;
+    int budget = 1000, action = 0, foreign_keys;
     if (!len || len > 16384 || memchr(sql, 0, len) || size > 65536 ||
-        count != 3 || state[0] < 0 || (size_t)state[0] > cap || !limit) return 0;
+        count != 4 || state[0] < 0 || (size_t)state[0] > cap || !limit) return 0;
     if (sqlite3_open(":memory:", &db) != SQLITE_OK) goto done;
     if (sqlite3_exec(db, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL)) goto done;
     if (sqlite3_deserialize(db, "main", image, state[0], cap, 0)) goto done;
+    if (sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_FKEY, (int)state[3], &foreign_keys)) goto done;
     sqlite3_set_last_insert_rowid(db, state[1]);
     sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 65536);
     sqlite3_limit(db, SQLITE_LIMIT_COLUMN, 64);
@@ -141,6 +143,8 @@ int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
     sqlite3_int64 length = 0;
     sqlite3_serialize(db, "main", &length, SQLITE_SERIALIZE_NOCOPY);
     if (length < 0 || (size_t)length > cap) { result = 0; goto done; }
+    if (sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_FKEY, -1, &foreign_keys)) { result = 0; goto done; }
+    state[3] = foreign_keys;
     state[0] = length;
     state[1] = sqlite3_last_insert_rowid(db);
     // DROP IF EXISTS on a missing table requests no action at all.

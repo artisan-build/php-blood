@@ -599,6 +599,33 @@ def main():
                     var_dump((clone $users)->whereJsonLength('prefs->tags', 1)->count());
                     var_dump((clone $users)->whereJsonLength('prefs->mail->hour', 0)->pluck('id')->all());
                 ''')
+                probes['Eloquent foreign keys'] = (polyfills.copy(), r'''
+                    $app = new Illuminate\Foundation\Application(__DIR__);
+                    $config = require __DIR__.'/config/database.php';
+                    $config['connections']['sqlite']['database'] = ':memory:';
+                    $config['connections']['sqlite']['url'] = null;
+                    $app->instance('config', new Illuminate\Config\Repository(['database'=>$config]));
+                    $app->register(Illuminate\Database\DatabaseServiceProvider::class);
+                    $sqlite = $app['db']->connection('sqlite');
+                    $schema = $sqlite->getSchemaBuilder();
+                    $schema->create('buyers', function ($t) { $t->id(); });
+                    $schema->create('orders', function ($t) {
+                        $t->id();
+                        $t->foreignId('buyer_id')->constrained('buyers')->cascadeOnDelete();
+                    });
+                    $sqlite->table('buyers')->insert(['id'=>5]);
+                    $sqlite->table('orders')->insert([['buyer_id'=>5], ['buyer_id'=>5]]);
+                    $sqlite->beginTransaction();
+                    $schema->disableForeignKeyConstraints();
+                    try { $sqlite->table('orders')->insert(['buyer_id'=>7]); }
+                    catch (Illuminate\Database\QueryException $e) { var_dump($e->errorInfo); }
+                    var_dump($sqlite->table('buyers')->delete(5), $sqlite->table('orders')->count());
+                    $sqlite->rollBack();
+                    var_dump($sqlite->table('orders')->count());
+                    $schema->withoutForeignKeyConstraints(fn() => $sqlite->table('orders')->insert(['buyer_id'=>7]));
+                    var_dump($sqlite->scalar('pragma foreign_keys'), $sqlite->table('buyers')->delete(5));
+                    var_dump($sqlite->table('orders')->pluck('buyer_id')->all());
+                ''')
                 probes['Eloquent validation'] = (polyfills.copy(), database + r'''
                     $translator = new Illuminate\Translation\Translator(new Illuminate\Translation\ArrayLoader, 'en');
                     $factory = new Illuminate\Validation\Factory($translator, $app);
@@ -1261,6 +1288,8 @@ def main():
         tokenize = cold or stale_request or name in ('Blade compiler', 'Blade health source', 'Blade welcome source', 'Blade stale cache')
         front = (args.defaults and not cold and not discovery) or name == 'Front controller'
         manifest = units.copy()
+        if name == 'Eloquent foreign keys':
+            manifest['config/database.php'] = None
         if name == 'Eloquent database cache':
             manifest['database/migrations/0001_01_01_000001_create_cache_table.php'] = None
         if name in ('Eloquent database queue', 'Eloquent queued model'):

@@ -108,7 +108,7 @@ priv fn sqlite_call(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out: O
                 if h.cells[entry.cell].value != expected { out.unsupported = true; return true }
             }
         }
-        h.databases.push(MemoryDatabase { owner: id, image: std.bytes.of_str(std.text.repeat("\0", 262144)), state: [0,0,0], snapshots: [] })
+        h.databases.push(MemoryDatabase { owner: id, image: std.bytes.of_str(std.text.repeat("\0", 262144)), state: [0,0,0,0], snapshots: [] })
         write_slot(mut h, w[2], .Null, mut out)
         return true
     }
@@ -220,6 +220,8 @@ priv fn sqlite_execute(mut h: Heap, code: Vec<Instruction>, w: Vec<str>, mut out
     let state = h.databases[index].state.clone()
     let size = Sqlite.run(sql[..], bindings[..], mut h.databases[index].image, mut state, mut bytes)
     if size == 0 { out.unsupported = true; return true }
+    // SQLite ignores PRAGMA foreign_keys assignments inside a transaction.
+    if !h.databases[index].snapshots.is_empty() { state[3] = h.databases[index].state[3] }
     if direct && size > 0 {
         // exec discards even RETURNING rows and reports sqlite3_changes().
         write_slot(mut h, w[2], .Int(state[2]), mut out)
