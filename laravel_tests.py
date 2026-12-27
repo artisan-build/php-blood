@@ -641,6 +641,34 @@ def main():
                     var_dump($deleted->toJson(), $deleted->restore(), Parcel::first()->toJson());
                     var_dump($deleted->forceDelete(), Parcel::withTrashed()->count());
                 ''')
+                probes['Eloquent pivot'] = (polyfills.copy(), database + r'''
+                    class Subscriber extends Buyer {
+                        public function subscriptions() {
+                            return $this->belongsToMany(Order::class, 'subscriptions', 'buyer_id', 'order_id')
+                                ->withPivot('copies')->orderByPivot('copies');
+                        }
+                    }
+                    $schema->create('subscriptions', function ($table) {
+                        $table->integer('buyer_id');
+                        $table->integer('order_id');
+                        $table->integer('copies');
+                        $table->primary(['buyer_id', 'order_id']);
+                    });
+                    $buyer = Subscriber::findOrFail(3);
+                    $buyer->subscriptions()->attach([2=>['copies'=>4], 7=>['copies'=>1]]);
+                    var_dump($buyer->subscriptions->toJson());
+                    var_dump($buyer->subscriptions()->sync([2=>['copies'=>3]]));
+                    var_dump($buyer->subscriptions->count(), $buyer->refresh()->subscriptions->toJson());
+                    var_dump($buyer->subscriptions()->detach(), $buyer->subscriptions()->count());
+                ''')
+                probes['Eloquent aggregates'] = (polyfills.copy(), database + r'''
+                    $buyers = Buyer::withCount('orders')->withExists('orders')
+                        ->withAvg('orders', 'id')->withSum('orders', 'id')->orderBy('id')->get();
+                    var_dump($buyers->toJson());
+                    var_dump(Buyer::whereHas('orders', fn($query) => $query->where('active', true))->pluck('id')->all());
+                    $empty = Order::where('buyer_id', 5);
+                    var_dump($empty->sum('id'), $empty->avg('id'));
+                ''')
                 probes['Eloquent foreign keys'] = (polyfills.copy(), r'''
                     $app = new Illuminate\Foundation\Application(__DIR__);
                     $config = require __DIR__.'/config/database.php';
