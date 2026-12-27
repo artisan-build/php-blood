@@ -696,6 +696,43 @@ def main():
                             $guard->id(), $store->getId() !== $id);
                     }
                 ''')
+                probes['Eloquent protected route'] = (polyfills.copy(), users + r'''
+                    $sqlite->table('users')->insert(['id'=>5, 'name'=>'Ada', 'email'=>'ada@example.test', 'password'=>'unused']);
+                    $app['config']->set('auth', [
+                        'defaults'=>['guard'=>'web'],
+                        'guards'=>['web'=>['driver'=>'session', 'provider'=>'users']],
+                        'providers'=>['users'=>['driver'=>'eloquent', 'model'=>App\Models\User::class]],
+                    ]);
+                    $app->instance('hash', new Illuminate\Hashing\BcryptHasher);
+                    $app->instance('cookie', new Illuminate\Cookie\CookieJar);
+                    $handler = new Illuminate\Session\DatabaseSessionHandler($sqlite, 'sessions', 60);
+                    $app->instance('session.store', new Illuminate\Session\Store('kin', $handler));
+                    $app['session.store']->start();
+                    $app->register(Illuminate\Auth\AuthServiceProvider::class);
+                    $app['config']->set('view.paths', []);
+                    $app->register(Illuminate\Filesystem\FilesystemServiceProvider::class);
+                    $app->register(Illuminate\View\ViewServiceProvider::class);
+                    $app->singleton(Illuminate\Contracts\Debug\ExceptionHandler::class, Illuminate\Foundation\Exceptions\Handler::class);
+                    $gate = $app->make(Illuminate\Contracts\Auth\Access\Gate::class);
+                    $gate->define('edit-order', fn($user, $owner) => $user->id === $owner);
+                    $cache = new Illuminate\Cache\Repository(new Illuminate\Cache\ArrayStore);
+                    $app->instance(Illuminate\Cache\RateLimiter::class, new Illuminate\Cache\RateLimiter($cache));
+                    $router = $app['router'];
+                    $kernel = new Illuminate\Foundation\Http\Kernel($app, $router);
+                    $router->get('/account/{owner}', function (Illuminate\Http\Request $request, $owner) use ($gate) {
+                        $gate->authorize('edit-order', (int)$owner);
+                        return ['name'=>$request->user()->name];
+                    })->middleware([Illuminate\Auth\Middleware\Authenticate::class, Illuminate\Routing\Middleware\ThrottleRequests::class.':2,10']);
+                    foreach (['guest'=>5, 'login'=>5, 'forbidden'=>6, 'limited'=>5, 'logout'=>5] as $step=>$owner) {
+                        $request = Illuminate\Http\Request::create('/account/'.$owner, 'GET', [], [], [], ['HTTP_ACCEPT'=>'application/json']);
+                        if ($step === 'login') $app['auth']->guard()->loginUsingId(5);
+                        if ($step === 'logout') $app['auth']->guard()->logout();
+                        $response = $kernel->handle($request);
+                        $kernel->terminate($request, $response);
+                        var_dump($response->getStatusCode(), $response->headers->get('Content-Type'), $response->getContent());
+                        var_dump($response->headers->get('X-RateLimit-Remaining'), $response->headers->has('Retry-After'));
+                    }
+                ''')
                 probes['Eloquent session guard'] = (polyfills.copy(), users + r'''
                     $sqlite->table('users')->insert(['id'=>5, 'name'=>'Ada', 'email'=>'ada@example.test', 'password'=>'unused']);
                     $provider = new Illuminate\Auth\EloquentUserProvider(new Illuminate\Hashing\BcryptHasher, App\Models\User::class);
@@ -1135,10 +1172,11 @@ def main():
             manifest['database/migrations/0001_01_01_000001_create_cache_table.php'] = None
         if name in ('Eloquent database queue', 'Eloquent queued model'):
             manifest['database/migrations/0001_01_01_000002_create_jobs_table.php'] = None
-        database_session = name in ('Eloquent database sessions', 'Eloquent session guard', 'Eloquent credentials')
+        user_model = name in ('Eloquent session guard', 'Eloquent credentials', 'Eloquent protected route')
+        database_session = name == 'Eloquent database sessions' or user_model
         if database_session:
             manifest['database/migrations/0001_01_01_000000_create_users_table.php'] = None
-        if name in ('Eloquent session guard', 'Eloquent credentials'):
+        if user_model:
             manifest['app/Models/User.php'] = LOADER
         ordering = []
         uncached = name in ('Uncached configuration', 'Uncached GET /up', 'Uncached HTML GET /')
@@ -1435,6 +1473,8 @@ def main():
             missing.extend(['storage/framework/maintenance.php', 'storage/framework/down'])
         if args.defaults and front:
             missing.extend('resources/views/vendor/' + namespace for namespace in views)
+        if name == 'Eloquent protected route':
+            missing.append('bootstrap/cache/routes-v7.php')
         if name == 'Form submission':
             missing.extend([ILLUMINATE + 'Translation/lang/en.json', 'lang/en.json', 'lang/en/validation.php'])
         if welcome:
