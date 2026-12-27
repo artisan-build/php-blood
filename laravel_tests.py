@@ -616,13 +616,17 @@ def main():
                     $b = $store->lock('order', 3600, 'b');
                     var_dump($a->get(), $b->get(), $b->release(), $a->release(), $b->get(), $b->release());
                 ''')
-                probes['Eloquent database queue'] = (polyfills.copy(), database + r'''
-                    foreach ([PDO::ATTR_DRIVER_NAME, PDO::ATTR_SERVER_VERSION, PDO::ATTR_CLIENT_VERSION] as $attr) {
-                        var_dump($sqlite->getPdo()->getAttribute($attr));
-                    }
+                jobs = database + r'''
                     Illuminate\Support\Facades\Facade::setFacadeApplication($app);
                     $migration = require __DIR__.'/database/migrations/0001_01_01_000002_create_jobs_table.php';
                     $migration->up();
+                    $queue = new Illuminate\Queue\DatabaseQueue($sqlite, 'jobs', 'orders', 3600);
+                    $queue->setContainer($app);
+                '''
+                probes['Eloquent database queue'] = (polyfills.copy(), jobs + r'''
+                    foreach ([PDO::ATTR_DRIVER_NAME, PDO::ATTR_SERVER_VERSION, PDO::ATTR_CLIENT_VERSION] as $attr) {
+                        var_dump($sqlite->getPdo()->getAttribute($attr));
+                    }
                     class ProcessOrder {
                         public function handle($job, $data) {
                             var_dump($job->attempts(), Order::findOrFail($data['id'])->items);
@@ -630,8 +634,6 @@ def main():
                             else $job->delete();
                         }
                     }
-                    $queue = new Illuminate\Queue\DatabaseQueue($sqlite, 'jobs', 'orders', 3600);
-                    $queue->setContainer($app);
                     $payload = json_encode(['job'=>'ProcessOrder@handle','data'=>['id'=>7]]);
                     var_dump($queue->pushRaw($payload), $queue->pushRaw($payload, 'other'));
                     $job = $queue->pop();
@@ -642,6 +644,81 @@ def main():
                     var_dump($retry->getJobId(), $retry->getRawBody() === $payload);
                     $retry->fire();
                     var_dump($retry->isDeleted(), $queue->size(), $queue->size('other'));
+                ''')
+                probes['Eloquent queued model'] = (polyfills.copy(), jobs + r'''
+                    $app->register(Illuminate\Bus\BusServiceProvider::class);
+                    class ShipOrder implements Illuminate\Contracts\Queue\ShouldQueue {
+                        use Illuminate\Queue\SerializesModels;
+                        public function __construct(public Order $order) {}
+                        public function handle() { var_dump($this->order->getKey(), $this->order->items); }
+                    }
+                    $order = Order::findOrFail(7);
+                    var_dump($queue->push(new ShipOrder($order)));
+                    $sqlite->table('orders')->where('id', 7)->update(['items'=>json_encode(['chair'])]);
+                    var_dump($order->items);
+                    $job = $queue->pop();
+                    var_dump($job->resolveName(), $job->attempts());
+                    $job->fire();
+                    var_dump($job->isDeleted(), $queue->size());
+                ''')
+                users = database + r'''
+                    Illuminate\Support\Facades\Facade::setFacadeApplication($app);
+                    $migration = require __DIR__.'/database/migrations/0001_01_01_000000_create_users_table.php';
+                    $migration->up();
+                '''
+                probes['Eloquent session guard'] = (polyfills.copy(), users + r'''
+                    $sqlite->table('users')->insert(['id'=>5, 'name'=>'Ada', 'email'=>'ada@example.test', 'password'=>'unused']);
+                    $provider = new Illuminate\Auth\EloquentUserProvider(new Illuminate\Hashing\BcryptHasher, App\Models\User::class);
+                    $id = str_repeat('x', 40);
+                    for ($i = 0; $i < 3; $i++) {
+                        $handler = new Illuminate\Session\DatabaseSessionHandler($sqlite, 'sessions', 60);
+                        $store = new Illuminate\Session\Store('kin', $handler, $id);
+                        $store->start();
+                        $guard = new Illuminate\Auth\SessionGuard('web', $provider, $store);
+                        $guard->setCookieJar(new Illuminate\Cookie\CookieJar);
+                        var_dump($guard->id());
+                        if ($i === 0) {
+                            $token = $store->token();
+                            var_dump($guard->loginUsingId(42), $guard->loginUsingId(5)->name);
+                            var_dump($id !== $store->getId(), $token !== $store->token());
+                        } elseif ($i === 1) {
+                            var_dump($guard->user()->toArray());
+                            $guard->logout();
+                            var_dump($guard->guest());
+                        }
+                        $id = $store->getId();
+                        $store->save();
+                    }
+                ''')
+                probes['Eloquent database sessions'] = (polyfills.copy(), users + r'''
+                    $handler = new Illuminate\Session\DatabaseSessionHandler($sqlite, 'sessions', 60);
+                    var_dump($handler->validateId('a'), $handler->read('a'));
+                    var_dump($handler->write('a', "one\0two"), $handler->read('a'));
+                    $handler->write('a', 'updated');
+                    var_dump($sqlite->table('sessions')->value('payload'), $handler->read('a'));
+                    $sqlite->table('sessions')->update(['last_activity'=>1]);
+                    var_dump($handler->validateId('a'), $handler->read('a'));
+                    var_dump($handler->gc(3600), $handler->validateId('a'));
+                    $id = str_repeat('a', 40);
+                    for ($i = 0; $i < 3; $i++) {
+                        $handler = new Illuminate\Session\DatabaseSessionHandler($sqlite, 'sessions', 60);
+                        $store = new Illuminate\Session\Store('kin', $handler, $id);
+                        $store->start();
+                        if ($i === 0) {
+                            $store->put('order', 7);
+                            $store->flash('notice', 'saved');
+                            $token = $store->token();
+                        } else {
+                            var_dump($store->get('order'), $store->get('notice'), $store->token() === $token);
+                        }
+                        if ($i === 1) {
+                            $store->migrate(true);
+                            var_dump($handler->validateId($id), $store->getId() !== $id);
+                            $id = $store->getId();
+                        }
+                        $store->save();
+                    }
+                    var_dump($sqlite->table('sessions')->count());
                 ''')
                 probes['Eloquent routes'] = (polyfills.copy(), database + r'''
                     $router = $app['router'];
@@ -1026,8 +1103,13 @@ def main():
         manifest = units.copy()
         if name == 'Eloquent database cache':
             manifest['database/migrations/0001_01_01_000001_create_cache_table.php'] = None
-        if name == 'Eloquent database queue':
+        if name in ('Eloquent database queue', 'Eloquent queued model'):
             manifest['database/migrations/0001_01_01_000002_create_jobs_table.php'] = None
+        database_session = name in ('Eloquent database sessions', 'Eloquent session guard')
+        if database_session:
+            manifest['database/migrations/0001_01_01_000000_create_users_table.php'] = None
+        if name == 'Eloquent session guard':
+            manifest['app/Models/User.php'] = LOADER
         ordering = []
         uncached = name in ('Uncached configuration', 'Uncached GET /up', 'Uncached HTML GET /')
         directories = ['config', 'vendor/laravel/framework/config'] if uncached else []
@@ -1256,7 +1338,10 @@ def main():
                 command.append('--openssl')
             command.extend(['--session-interfaces', '--pdo-constants'])
         elif eloquent:
-            command.extend(['--iconv', '--pdo-sqlite' if sqlite_probe else '--pdo-constants'])
+            command.append('--iconv')
+            if database_session:
+                command.append('--session-interfaces')
+            command.append('--pdo-sqlite' if sqlite_probe else '--pdo-constants')
         elif name == 'Environment file':
             command.append('--iconv')
         if tokenize:
