@@ -140,6 +140,21 @@ priv fn store_path(mut p: Parser, line: u64, move path: str, src: str, result: s
     // Ordinary arrays keep their original path for copy-on-write separation.
     let parts = path.split("/")
     let exits: Vec<u64> = []
+    // Only split a property from its offsets when it holds an ArrayAccess
+    // object. Fetching an ordinary array by value would lose the write.
+    if parts.len() > 2 && parts[1].starts_with(".") && !parts[2].starts_with(".") && !parts[parts.len()-1].starts_with(".") {
+        let branch = p.code.len()
+        emit(mut p, line, ["overloaded", parts[0].clone(), parts[1][1..].clone()])
+        store_value(mut p, line, path.clone(), src, result)
+        exits.push(p.code.len())
+        jump(mut p, 0)
+        patch_here(mut p, branch)
+        let root = temporary(mut p)
+        emit(mut p, line, ["fetch", parts[0].clone(), root.clone(), parts[1][1..].clone(), "receiver"])
+        path = move root
+        for j in 2..parts.len() { path.push("/${parts[j]}") }
+        parts = path.split("/")
+    }
     if parts.len() > 2 && !parts[1].starts_with(".") {
         if parts.len() > 65 { fail std.Malformed { at: line } }
         for i in 1..parts.len()-1 {

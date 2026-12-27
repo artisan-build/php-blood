@@ -661,6 +661,20 @@ def main():
                     $job->fire();
                     var_dump($job->isDeleted(), $queue->size());
                 ''')
+                probes['Eloquent migrations'] = (polyfills.copy(), database + r'''
+                    Illuminate\Support\Facades\Facade::setFacadeApplication($app);
+                    $repository = new Illuminate\Database\Migrations\DatabaseMigrationRepository($app['db'], 'migrations');
+                    $repository->createRepository();
+                    $migrator = new Illuminate\Database\Migrations\Migrator($repository, $app['db'], new Illuminate\Filesystem\Filesystem);
+                    $folder = __DIR__.'/database/migrations';
+                    var_dump(array_map('basename', $migrator->run($folder)), $repository->getRan());
+                    var_dump($repository->getLastBatchNumber(), $migrator->run($folder));
+                    $tables = ['users', 'password_reset_tokens', 'sessions', 'cache', 'cache_locks', 'jobs', 'job_batches', 'failed_jobs'];
+                    foreach ($tables as $table) var_dump($schema->hasTable($table));
+                    var_dump(array_map('basename', $migrator->rollback([$folder])), $repository->getRan());
+                    foreach ($tables as $table) var_dump($schema->hasTable($table));
+                    var_dump(array_map('basename', $migrator->run($folder)), $repository->getRan());
+                ''')
                 users = database + r'''
                     Illuminate\Support\Facades\Facade::setFacadeApplication($app);
                     $migration = require __DIR__.'/database/migrations/0001_01_01_000000_create_users_table.php';
@@ -1131,16 +1145,23 @@ def main():
         directories = ['config', 'vendor/laravel/framework/config'] if uncached else []
         if name in ('Config directory', 'Finder iterator', 'Config discovery'):
             directories = ['config']
-        configs = {}
+        if name == 'Eloquent migrations':
+            directories = ['database/migrations']
+        directory_files = {}
         for folder in directories:
+            loader = None
+            if uncached:
+                loader = ILLUMINATE + 'Foundation/Bootstrap/LoadConfiguration.php'
+            elif name == 'Eloquent migrations':
+                loader = ILLUMINATE + 'Filesystem/Filesystem.php'
             entries = directory_entries(folder)
             for entry in entries:
                 if entry in ('.', '..'):
                     continue
                 path = app / folder / entry
                 if path.is_symlink() or not path.is_file() or path.suffix != '.php':
-                    parser.error('use a flat config directory containing only regular PHP files')
-                configs[f'{folder}/{entry}'] = ILLUMINATE + 'Foundation/Bootstrap/LoadConfiguration.php' if uncached else None
+                    parser.error(f'use a flat {folder} directory containing only regular PHP files')
+                directory_files[f'{folder}/{entry}'] = loader
             ordering.extend(['--directory-order', folder, ','.join(entries)])
         if name == 'Finder file':
             manifest['config/app.php'] = None
@@ -1380,7 +1401,7 @@ def main():
             manifest['routes/web.php'] = ILLUMINATE + 'Routing/RouteFileRegistrar.php'
         if name == 'Facade bootstrap':
             manifest[packages] = ILLUMINATE + 'Filesystem/Filesystem.php'
-        manifest.update(configs)
+        manifest.update(directory_files)
         if uncached:
             manifest['storage/framework/views/.gitignore'] = None
             if front:

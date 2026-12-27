@@ -18,14 +18,18 @@ static int authorize(void *ctx, int op, const char *a, const char *b,
     (void)a;
     if (trigger || (schema && strcmp(schema, "main"))) return SQLITE_DENY;
     switch (op) {
-        case SQLITE_CREATE_TABLE: case SQLITE_CREATE_INDEX:
+        case SQLITE_CREATE_TABLE: case SQLITE_CREATE_INDEX: case SQLITE_DROP_TABLE:
             *(int *)ctx = op;
             return SQLITE_OK;
         case SQLITE_REINDEX:
             // SQLite populates a new index through the REINDEX action.
             return *(int *)ctx == SQLITE_CREATE_INDEX ? SQLITE_OK : SQLITE_DENY;
-        case SQLITE_SELECT:
-        case SQLITE_READ: case SQLITE_INSERT: case SQLITE_UPDATE: case SQLITE_DELETE:
+        case SQLITE_INSERT: case SQLITE_UPDATE: case SQLITE_DELETE:
+            // Schema changes also issue internal writes. Keep the DDL action
+            // once seen, even when DROP deletes rows from the table.
+            if (!*(int *)ctx) *(int *)ctx = op;
+            return SQLITE_OK;
+        case SQLITE_SELECT: case SQLITE_READ:
             return SQLITE_OK;
         case SQLITE_FUNCTION:
             if (b && (!sqlite3_stricmp(b, "count") || !sqlite3_stricmp(b, "typeof") ||
@@ -47,7 +51,7 @@ int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
     sqlite3 *db = NULL;
     sqlite3_stmt *stmt = NULL;
     int64_t result = 0;
-    int budget = 1000, ddl = 0;
+    int budget = 1000, action = 0;
     if (!len || len > 16384 || memchr(sql, 0, len) || size > 65536 ||
         count != 3 || state[0] < 0 || (size_t)state[0] > cap || !limit) return 0;
     if (sqlite3_open(":memory:", &db) != SQLITE_OK) goto done;
@@ -61,7 +65,7 @@ int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
     sqlite3_limit(db, SQLITE_LIMIT_EXPR_DEPTH, 64);
     sqlite3_limit(db, SQLITE_LIMIT_VDBE_OP, 10000);
     sqlite3_progress_handler(db, 100, stop, &budget);
-    if (sqlite3_set_authorizer(db, authorize, &ddl)) goto done;
+    if (sqlite3_set_authorizer(db, authorize, &action)) goto done;
     const char *tail;
     if (sqlite3_prepare_v3(db, sql, (int)len, SQLITE_PREPARE_NO_VTAB, &stmt, &tail) ||
         !stmt || tail != sql + len) goto done;
@@ -111,7 +115,9 @@ int64_t kin_sqlite(const char *sql, size_t len, const char *args, size_t size,
     if (length < 0 || (size_t)length > cap) { result = 0; goto done; }
     state[0] = length;
     state[1] = sqlite3_last_insert_rowid(db);
-    if (!ddl && !sqlite3_stmt_readonly(stmt)) state[2] = sqlite3_changes(db);
+    // DROP IF EXISTS on a missing table requests no action at all.
+    if (action == SQLITE_INSERT || action == SQLITE_UPDATE || action == SQLITE_DELETE)
+        state[2] = sqlite3_changes(db);
 done:
     sqlite3_finalize(stmt);
     sqlite3_close(db);
