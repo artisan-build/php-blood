@@ -1221,6 +1221,7 @@ def main():
         probes = {'artisan --version': ([], ['--version']),
                   'artisan route:list --json': ([], ['route:list', '--json']),
                   'artisan help migrate --format=json': ([], ['help', 'migrate', '--format=json']),
+                  'artisan config:show hashing.bcrypt': ([], ['config:show', 'hashing.bcrypt']),
                   'artisan env': ([], ['env'])}
     elif args.defaults:
         probes = {'Package discovery': ([*package_providers, *COLLECTION, 'Collections/Arr.php'], r'''
@@ -1606,6 +1607,9 @@ def main():
         source = (app / 'artisan').read_bytes() if args.artisan else ('<?php ' + code).encode()
         mode = '--application-bundle' if generated or uncached or tokenize or discovery or eloquent or name == 'Application dispatch' else '--bundle'
         command = [str(Path('php_blood').resolve()), '--php', mode, str(len(source))]
+        config_show = name == 'artisan config:show hashing.bcrypt'
+        if config_show:
+            command.append('--mbstring')
         if args.filter:
             command.append('--filter')
         if default_providers and not cold and not discovery:
@@ -1622,9 +1626,10 @@ def main():
             command.append('--iconv')
         if tokenize:
             command.append('--tokenizer')
-        if name == 'artisan env':
+        if name == 'artisan env' or config_show:
             command.append('--dom-html')
-            manifest[ILLUMINATE + 'Console/resources/views/components/line.php'] = ILLUMINATE + component
+            view = 'two-column-detail' if config_show else 'line'
+            manifest[ILLUMINATE + f'Console/resources/views/components/{view}.php'] = ILLUMINATE + component
         if args.artisan:
             command.append('--register-args')
             for key, value in env.items():
@@ -1650,7 +1655,7 @@ def main():
             manifest[prefix + 'Resources/unidata/lowerCase.php'] = prefix + 'Mbstring.php'
             if default_providers or eloquent:
                 manifest[prefix + 'Resources/unidata/upperCase.php'] = prefix + 'Mbstring.php'
-            if name == 'artisan env':
+            if name == 'artisan env' or config_show:
                 manifest[prefix + 'Resources/unidata/eastAsianWidthRegexp.php'] = prefix + 'Mbstring.php'
             if args.defaults or eloquent:
                 for table in ('titleCaseRegexp', 'titleCase'):

@@ -794,6 +794,8 @@ bool(true)
         (mb + b'--INI--\nzend.multibyte=1\ninternal_encoding=UTF-8\n',
          '<?php declare(encoding="SJIS"); echo "ﾊ表";'.encode('shift_jis'), 'ﾊ表'.encode()),
         (mb, b'<?php var_dump(mb_parse_str("",$a),mb_parse_str("x=%FF%E2%82",$a)); echo $a["x"];', b'bool(false)\nbool(true)\n??'),
+        (mb, '<?php echo mb_strimwidth("漢A🙂BC",1,4,"…"), "|", mb_strimwidth("abc",0,1,"...");'.encode(),
+         'A🙂…|...'.encode()),
         (b'', b'<?php var_dump(extension_loaded("mbstring"),function_exists("mb_parse_str"));', b'bool(false)\nbool(false)'),
     ]:
         fixture = title + section + b'--FILE--\n' + code + b'\n--EXPECT--\n' + expected

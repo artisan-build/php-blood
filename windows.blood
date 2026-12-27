@@ -21,7 +21,7 @@ priv fn openssl_window(op: str) -> bool { op == "openssl_cipher_iv_length" || op
 
 priv fn string_window(op: str) -> bool {
     if scratch_builtin(op) { return true }
-    if iconv_window(op) || openssl_window(op) { return true }
+    if iconv_window(op) || openssl_window(op) || op == "mb_strimwidth" { return true }
     if op == "hash_equals" || op == "hash_hmac" || op == "hash" || op == "md5" || op == "sha1" || file_digest(op) { return true }
     if path_builtin(op) || stat_builtin(op) || op == "fnmatch" || op == "glob" || op == "strtr" || op == "substr_replace" { return true }
     if html_codec(op) || url_codec(op) || op == "file_get_contents" || op == "file" || op == "realpath" || op == "readfile" { return true }
@@ -81,7 +81,7 @@ priv fn window_required(op: str) -> u64 {
     if scratch_builtin(op) { return if op == "umask" || op == "clearstatcache" { 0 } else { 2 } }
     if openssl_window(op) { return if op == "openssl_cipher_iv_length" { 1 } else { 3 } }
     if op == "token_get_all" || op == "token_name" { return 1 }
-    if op == "iconv" { return 3 }
+    if op == "iconv" || op == "mb_strimwidth" { return 3 }
     if op == "iconv_strlen" { return 1 }
     if op == "zend_weakmap_attach" { return 2 }
     if zend_test_builtin(op) { return if quantity_probe(op) || op == "zend_iterable" || op == "zend_weakmap_remove" || !zend_union(op).is_empty() { 1 } else { 0 } }
@@ -382,6 +382,7 @@ priv fn window_labels(op: str) -> Vec<str> {
         "iconv" => ["from_encoding", "to_encoding", "string"],
         "iconv_substr" => ["string", "offset", "length", "encoding"],
         "iconv_strlen" => ["string", "encoding"],
+        "mb_strimwidth" => ["string", "start", "width", "trim_marker", "encoding"],
         "array_slice" => ["array", "offset", "length", "preserve_keys"],
         "array_chunk" => ["array", "length", "preserve_keys"],
         "array_keys" => ["array", "filter_value", "strict"],
@@ -412,7 +413,7 @@ priv fn window_header(op: str) -> Vec<str> {
 
 priv fn window_call(mut h: Heap, code: Vec<Instruction>, pc: u64, op: str, base: u64, dst: str, mut out: Output) -> u64 needs { LibMath, Entropy, WallClock, Regex, Digest } {
     if !h.zend_test && zend_test_builtin(op) { out.unsupported = true; return pc+1 }
-    if !h.mbstring && op == "mb_parse_str" { out.unsupported = true; return pc+1 }
+    if !h.mbstring && (op == "mb_parse_str" || op == "mb_strimwidth") { out.unsupported = true; return pc+1 }
     if !h.filter_enabled && op == "filter_var" { out.unsupported = true; return pc+1 }
     if !h.iconv && iconv_window(op) { out.unsupported = true; return pc+1 }
     if !h.openssl && openssl_window(op) { out.unsupported = true; return pc+1 }
@@ -874,6 +875,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         if scan_builtin(op) && i >= 2 { break }
         let label = labels[i]
         let parameter = "#${i+1} ($$$label)"
+        if label == "trim_marker" && args[i] == Value.Undefined { args[i] = .Binary([]); continue }
         if op == "openssl_encrypt" && i == 5 { continue }
         if label == "callback" && autoload_builtin(op) { continue }
         if filter_attach(op) {
@@ -1066,7 +1068,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
             "format" => if op == "str_word_count" { "int" } else { "string" },
             "mode" => if op == "round" { "RoundingMode|int" } else if op == "fopen" || op == "php_uname" { "string" } else { "int" },
             "characters" => if op == "str_word_count" { "?string" } else { "string" },
-            "break" => "string", "width" => "int",
+            "break" | "trim_marker" => "string", "width" | "start" => "int",
             "str" | "pattern" | "subject" => "string", "token" | "delimiter" => "?string",
             "insertion_cost" | "replacement_cost" | "deletion_cost" => "int",
             "character" | "filename" | "directory" | "timezoneId" | "shorthand" => "string",
@@ -1381,6 +1383,7 @@ priv fn window_result(mut h: Heap, code: Vec<Instruction>, op: str, mut args: Ve
         return decode_base(text, base, mut out)
     }
     if op == "explode" { return explode_bytes(mut h, args, mut out) }
+    if op == "mb_strimwidth" { return trim_width(args, mut out) }
     if byte_transform(op) { return transform_bytes(mut h, code, op, args, mut out) }
     if rekeys_array(op) { return rekey_array(mut h, op, args, mut join, mut out) }
     if op == "array_fill" || op == "array_pad" { return fill_array(mut h, args, mut out) }

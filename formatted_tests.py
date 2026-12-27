@@ -664,6 +664,7 @@ if __name__ == '__main__':
         if result != 'xfail':
             raise SystemExit('Expected the constructor prototype XFAIL to reproduce')
         extensions = {
+            'mbstring': ['mb_strimwidth_deprecated'],
             'pcre': ['preg_match_error1', 'bug74183', 'errors03', 'pcre_extra',
                      'match_flags3', 'preg_match_all_error1', 'preg_match_all_error3', 'preg_split_error1', 'split',
                      '002', 'preg_replace_error1', 'bug44925', 'preg_grep_error1',

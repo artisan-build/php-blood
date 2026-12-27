@@ -1,0 +1,63 @@
+namespace php_blood
+
+priv fn column_width(point: u64, ranges: Vec<u64>) -> i64 {
+    if point < ranges[0] { return 1 }
+    let lo: u64 = 0
+    let hi = ranges.len()/2
+    while lo < hi {
+        let mid = (lo+hi)/2
+        if point < ranges[2*mid] { hi = mid }
+        else if point > ranges[2*mid+1] { lo = mid+1 }
+        else { return 2 }
+    }
+    1
+}
+
+priv fn trim_width(args: Vec<Value>, mut out: Output) -> Value {
+    let ascii = false
+    if args.len() == 5 && args[4] != Value.Null {
+        let name = std.text.ascii_lower_str(binary_text(args[4]))
+        ascii = name == "ascii" || name == "us-ascii"
+        if !ascii && name != "utf-8" && name != "utf8" { out.unsupported = true; return .Null }
+    }
+    let .Binary(input) = args[0] else { assert false; return .Null }
+    let text = mb_text(input, ascii)
+    let .Int(offset) = args[1] else { assert false; return .Null }
+    let .Int(limit) = args[2] else { assert false; return .Null }
+    let marker = if args.len() > 3 && args[3] is .Binary(bytes) { bytes.clone() } else { [] }
+    let ranges = wide_ranges()
+    let start = offset
+    if start < 0 { for b in text { if b < 128 || b >= 192 { start += 1 } } }
+    let pos: u64 = 0
+    while start > 0 && pos < text.len() {
+        let _ = html_scalar(text, mut pos)
+        start -= 1
+    }
+    if start != 0 { out.fatal = "ValueError: mb_strimwidth(): Argument #2 ($$start) is out of range"; return .Null }
+    // Start counts characters, but the budget and marker count display columns.
+    let first = pos
+    let total: i64 = 0
+    while pos < text.len() {
+        total += column_width(html_scalar(text, mut pos), ranges)
+    }
+    let width = limit
+    if width < 0 {
+        diagnose(mut out, "Deprecated: mb_strimwidth(): passing a negative integer to argument #3 ($$width) is deprecated")
+        width += total
+        if width < 0 { out.fatal = "ValueError: mb_strimwidth(): Argument #3 ($$width) is out of range"; return .Null }
+    }
+    if total <= width { return .Binary(text[first..].to_vec()) }
+    pos = 0
+    // Measure decoded characters, then append the original marker bytes.
+    let measured = mb_text(marker, ascii)
+    while pos < measured.len() { width -= column_width(html_scalar(measured, mut pos), ranges) }
+    pos = first
+    while width > 0 && pos < text.len() {
+        let before = pos
+        width -= column_width(html_scalar(text, mut pos), ranges)
+        if width < 0 { pos = before; break }
+    }
+    let result = text[first..pos].to_vec()
+    for b in marker { result.push(b) }
+    .Binary(move result)
+}
