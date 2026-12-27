@@ -38,6 +38,22 @@ def dispatch():
         $app=new Bag; $apps=[$app];
         var_dump($app['config']['view.paths'], $apps[0]['config']['view.paths'][0]);
         $set=function(&$v){$v=42;}; $a=[[1]]; $set($a[0][0]); $set($b[2][3]); var_dump($a,$b);''')
+    compare_source('property offsets dispatch writes without detaching ordinary arrays', b'''<?php
+        class Bag implements ArrayAccess {
+            function offsetExists($key):bool { return true; }
+            function offsetGet($key):mixed { global $v; $v=9; echo $key; return $this; }
+            function offsetSet($key,$value):void { var_dump($key,$value); }
+            function offsetUnset($key):void {}
+        }
+        class Holder {
+            private $bag;
+            function write($bag) {
+                global $v; $v=2; $this->bag=$bag;
+                var_dump($this->bag['config']['db']=$v);
+                if (is_array($bag)) var_dump($bag,$this->bag);
+            }
+        }
+        $h=new Holder; $h->write(new Bag); $h->write([]);''')
     diagnostics('quiet reads keep the original receiver and key through offsetExists', b'''<?php
         class A implements ArrayAccess {
             function offsetExists($n):bool { global $obj,$key; $obj=null; $key='new'; return $n==='old'; }

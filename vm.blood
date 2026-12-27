@@ -2997,7 +2997,20 @@ priv fn execute_code(mut h: Heap, mut code: Vec<Instruction>, start: u64, mut ou
             if read_value(h, ins.words[1], mut out) != Value.Null { next = ins.target }
         }
         else if op == "overloaded" {
-            if h.cells[h.vars[variable(ins.words[1])]].value is .Object(id) && inherits(h.tables[id], "ArrayAccess") {
+            let cell = h.vars[variable(ins.words[1])]
+            if ins.words.len() == 3 {
+                let parent = cell
+                cell = 0
+                if h.cells[parent].value is .Object(obj) && !dormant(h.tables[obj]) {
+                    let probe = output(false)
+                    let name = property_name(h, ins.words[2], mut probe)
+                    let index = field_index(h, obj, name, mut probe)
+                    if probe.fatal.is_empty() && !probe.unsupported && index < h.tables[obj].fields.len() && h.tables[obj].fields[index].hooks.read == 0 {
+                        cell = h.tables[obj].entries[index].cell
+                    }
+                }
+            }
+            if h.cells[cell].value is .Object(id) && inherits(h.tables[id], "ArrayAccess") {
                 next = ins.target
             }
         }

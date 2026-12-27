@@ -103,11 +103,11 @@ def fixture_controls():
         $db = new PDO('sqlite::memory:');
         foreach (['create table t(id integer primary key)', 'insert into t values(3),(9)',
                   'select * from t where id=0', 'select * from t', 'create table other(id)',
-                  'update t set id=id where id=0', 'delete from t'] as $sql) {
+                  'update t set id=id where id=0', 'delete from t', 'drop table t', 'drop table if exists t'] as $sql) {
             $stmt = $db->prepare($sql); $stmt->execute();
             echo json_encode([$stmt->rowCount(), $db->lastInsertId('unrelated')]);
         }'''
-    if run(sqlite, counts) != (0, b'[0,"0"][2,"9"][2,"9"][0,"9"][2,"9"][0,"9"][2,"9"]', b''):
+    if run(sqlite, counts) != (0, b'[0,"0"][2,"9"][2,"9"][0,"9"][2,"9"][0,"9"][2,"9"][2,"9"][2,"9"]', b''):
         raise SystemExit('SQLite empty result counts or last insert ID differs')
     if run(sqlite, b'<?php new PDO("sqlite:other.db");')[0] != 2:
         raise SystemExit('Only private in-memory SQLite databases are allowed')
@@ -228,6 +228,13 @@ def fixture_controls():
     listing = ['--directory-order', 'res', 'bin,.,data,..']
     if run(assets + files + listing, read + b'\xff\0a\x80') != (0, b'data:\xff\0a', b''):
         raise SystemExit('Binary assets must preserve bytes and participate in directory listings')
+    patterns = b'''<?php echo json_encode([glob('/app/res/*', GLOB_MARK),
+        glob('/app/res/[bd]*', GLOB_NOSORT), glob('/app/res/???', GLOB_ONLYDIR),
+        glob('/app/res/*.php', GLOB_NOCHECK)], JSON_UNESCAPED_SLASHES);'''
+    listed = assets[:3] + [str(len(patterns)), *assets[4:], *files, '--directory-order', 'res', 'data,.,bin,..']
+    expected = b'[["/app/res/bin/","/app/res/data"],["/app/res/data","/app/res/bin"],["/app/res/bin"],["/app/res/*.php"]]'
+    if run(listed, patterns + b'abcd') != (0, expected, b''):
+        raise SystemExit('Wildcard glob must distinguish sorted matches from supplied directory order')
     for directory, status in [('bin', 0), ('unknown', 2), ('data', 2), ('../..', 2)]:
         source = f'''<?php echo file_get_contents(__DIR__.'/res/{directory}/..//data');'''.encode()
         result = run(assets[:3] + [str(len(source)), *assets[4:], *files], source + b'abcd')
